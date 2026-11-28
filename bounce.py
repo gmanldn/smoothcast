@@ -154,10 +154,14 @@ def qualified_handoff() -> bool:
             return True
         if mode != "transcode":
             return False
-        sys.path[:0] = [str(ROOT / "src")]
+        sys.path[:0] = [str(ROOT / "setup"), str(ROOT / "src")]
+        import launch
         import startup_cleanup
         kinds = {p.pid: p.kind for p in startup_cleanup.discover()}
-        return kinds.get(state.get("server_pid")) == "server" and kinds.get(state.get("ffmpeg_pid")) == "encoder"
+        return all(
+            kinds.get(pid) == kind and launch.systemd_service_cgroup(pid) is None
+            for pid, kind in ((state.get("server_pid"), "server"), (state.get("ffmpeg_pid"), "encoder"))
+        )
     except Exception:  # unknown means defer, never guess
         return False
 

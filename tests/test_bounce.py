@@ -99,6 +99,23 @@ def test_qualified_handoff_table(tmp_path, monkeypatch):
         assert bounce.qualified_handoff() is False, body
 
 
+def test_handoff_defers_service_owned_encoder(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    _session(tmp_path, monkeypatch, '{"mode":"transcode","server_pid":21,"ffmpeg_pid":22}')
+    monkeypatch.syspath_prepend(str(Path(bounce.__file__).parent / "setup"))
+    import launch
+    import startup_cleanup
+
+    monkeypatch.setattr(startup_cleanup, "discover", lambda: [
+        SimpleNamespace(pid=21, kind="server"), SimpleNamespace(pid=22, kind="encoder"),
+    ])
+    monkeypatch.setattr(launch, "systemd_service_cgroup", lambda pid: "/example.service" if pid == 22 else None)
+    assert not bounce.qualified_handoff()
+    monkeypatch.setattr(launch, "systemd_service_cgroup", lambda pid: None)
+    assert bounce.qualified_handoff()
+
+
 def test_failed_handoff_clears_intent_and_leaves_primary(tmp_path, monkeypatch):
     monkeypatch.syspath_prepend(str(Path(bounce.__file__).parent / "setup"))
     monkeypatch.syspath_prepend(str(Path(bounce.__file__).parent / "src"))
