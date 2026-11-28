@@ -16,11 +16,12 @@ from preferences_picture_ui import PicturePreferencesMixin
 from preferences_tracks_ui import TrackPreferencesMixin
 from preferences_update_ui import UpdatePreferencesMixin
 from preferences_link_ui import LinkSetupMixin
+from preferences_diagnose_ui import DiagnosePreferencesMixin
 from preferences_room_ui import RoomPreferencesMixin
 from cast_widgets import save_config
 
 
-class PreferencesWindow(PicturePreferencesMixin, TrackPreferencesMixin, UpdatePreferencesMixin, LinkSetupMixin, RoomPreferencesMixin, Adw.PreferencesWindow):
+class PreferencesWindow(PicturePreferencesMixin, TrackPreferencesMixin, UpdatePreferencesMixin, LinkSetupMixin, DiagnosePreferencesMixin, RoomPreferencesMixin, Adw.PreferencesWindow):
     def __init__(self, owner) -> None:
         super().__init__(transient_for=owner, modal=True)
         self.owner = owner
@@ -162,6 +163,7 @@ class PreferencesWindow(PicturePreferencesMixin, TrackPreferencesMixin, UpdatePr
                      "Develop (default) receives frequent tested builds; Main follows releases. "
                      "Only read-only checks work so far; installing safely in the background is pending.")
         self._build_update_row(updates)
+        self._build_diagnose_row(updates)
         self._switch(updates, "check_release_updates", "Check for releases on startup",
                      "Off by default. Uses the Internet only when enabled, after "
                      "the window appears; a check never changes the running code.")

@@ -303,6 +303,7 @@ py-modules = [
     "position_tracker",
     "power_port",
     "preference_choices",
+    "preferences_diagnose_ui",
     "preferences_link_ui",
     "preferences_picture_ui",
     "preferences_room_ui",

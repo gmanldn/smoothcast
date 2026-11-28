@@ -34,3 +34,12 @@ def test_latency_summary_and_buckets_are_included_when_supplied(tmp_path):
 
 def test_latency_defaults_to_empty(tmp_path):
     assert json.loads(db.write_bundle(tmp_path, tmp_path / "d.json").read_text())["latency"] == {}
+
+
+def test_write_default_names_file_and_redacts(tmp_path):
+    root = tmp_path / "cache"
+    a = attempt_log.begin(root, argv=["ffmpeg", "-i", "/home/sam/secret.mkv"], plan_reason="x", correlation_id="c1")
+    a.write("stderr.txt", "open /home/sam/secret.mkv")
+    out = db.write_default(root, tmp_path / "home", now=123)
+    assert out.name == "smoothcast-diagnostics-123.json"
+    assert "secret.mkv" not in out.read_text()

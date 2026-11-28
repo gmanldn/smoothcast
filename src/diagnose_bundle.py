@@ -46,3 +46,12 @@ def write_bundle(root: Path, dest: Path, **kwargs) -> Path:
     except OSError:
         pass
     return dest
+
+
+def write_default(root: Path, dest_dir: Path, *, now: float | None = None) -> Path:
+    """Write a bundle into ``dest_dir`` with the cache's latency stats and current version (GUI + CLI)."""
+    import time
+    import latency_stats
+    import version
+    dest = Path(dest_dir) / f"smoothcast-diagnostics-{int(now if now is not None else time.time())}.json"
+    return write_bundle(root, dest, app_version=version.__version__, latency=latency_stats.load(Path(root)))
