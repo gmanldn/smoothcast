@@ -8,15 +8,21 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: 05c443a4e09f4bff60259b123fbe037f32f39918 -->
+<!-- sc-changelog-through: 31c81d9341187b4cf973c13972e7a8431ef58586 -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **19:46:56 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **19:48:40 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **19:48:40 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`31c81d934118`](https://github.com/gmanldn/smoothcast/commit/31c81d9341187b4cf973c13972e7a8431ef58586)
+
+- 🟥 **19:48:32 · Fix** — fix: recover ticket claims after a lost response (Refs #766) · [`e23282a30dd0`](https://github.com/gmanldn/smoothcast/commit/e23282a30dd0024535287b91bcc2aefacc45ae70)
 
 - ⬜ **19:46:56 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`05c443a4e09f`](https://github.com/gmanldn/smoothcast/commit/05c443a4e09f4bff60259b123fbe037f32f39918)
 
 - 🟥 **19:46:56 · Fix** — fix: report only measured transfer benchmark metrics (Refs #573) · [`418f48bd1649`](https://github.com/gmanldn/smoothcast/commit/418f48bd16493ba8df6848d21628cc334ab0f3f9)
+
+- ⬜ **19:46:56 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`496687b6725b`](https://github.com/gmanldn/smoothcast/commit/496687b6725be9bae86b719537823809e1e4a708)
 
 - ⬜ **19:46:42 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`39007942059f`](https://github.com/gmanldn/smoothcast/commit/39007942059f6095dda8302a71eb45aa5f337e1c)
 
