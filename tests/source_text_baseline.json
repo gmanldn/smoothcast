@@ -82,7 +82,6 @@
   "test_startup_cleanup.py",
   "test_stop_acknowledgement.py",
   "test_stream_watchdog.py",
-  "test_streamer_startup_window.py",
   "test_subtitle_preview.py",
   "test_subtitle_restart.py",
   "test_subtitle_search.py",

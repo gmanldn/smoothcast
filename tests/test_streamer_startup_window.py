@@ -1,8 +1,57 @@
-import inspect
+from unittest import mock
+
+import pytest
+
 import streamer
 
 
-def test_subtitle_burn_in_gets_longer_startup_window():
-    src = inspect.getsource(streamer.Session.start_transcode)
-    assert "timeout *= 3" in src and "embedded_subtitle_index is not None" in src
-    assert "ffmpeg was silent" in src
+@pytest.mark.parametrize(("embedded_subtitle_index", "expected_timeout"), [
+    (None, 30),
+    (2, 90),
+])
+def test_transcode_silent_startup_budget_is_extended_for_embedded_subtitles(
+        tmp_path, embedded_subtitle_index, expected_timeout):
+    source = tmp_path / "film.mkv"
+    source.write_bytes(b"fixture")
+    media = streamer.MediaInfo(
+        path=source, duration=60, vcodec="h264", acodec="aac",
+        pix_fmt="yuv420p", width=1280, height=720, fps=24,
+    )
+    if embedded_subtitle_index is not None:
+        media.subtitle_tracks = [streamer.SubtitleTrack(
+            index=embedded_subtitle_index, codec="subrip")]
+
+    session = streamer.Session()
+    session.used_software_fallback = True
+    process = mock.MagicMock(pid=4321)
+    with mock.patch.object(streamer, "ROOT", tmp_path), \
+         mock.patch.object(streamer, "FFMPEG_LOG", tmp_path / "ffmpeg.log"), \
+         mock.patch.object(streamer, "PROGRESS_FILE", tmp_path / "progress.log"), \
+         mock.patch.object(streamer, "host_ip", return_value="192.168.1.9"), \
+         mock.patch.object(streamer, "require_compatible_ffmpeg", return_value=(7, 0)), \
+         mock.patch.object(streamer, "cache_privacy") as privacy, \
+         mock.patch.object(streamer, "media_tools") as media_tools, \
+         mock.patch.object(streamer.video_policy, "make_plan",
+                           return_value=streamer.video_policy.EMPTY_PLAN), \
+         mock.patch.object(streamer, "font_attachments") as fonts, \
+         mock.patch.object(streamer.process_priority, "launch_kwargs", return_value={}), \
+         mock.patch.object(streamer.process_priority, "lower"), \
+         mock.patch.object(streamer.subprocess, "Popen", return_value=process), \
+         mock.patch.object(session, "_filter_args", return_value=[]), \
+         mock.patch.object(session, "_start_server"), \
+         mock.patch.object(session, "_start_sampler"), \
+         mock.patch.object(session, "_begin_attempt", return_value="fixture plan"), \
+         mock.patch.object(session, "_end_attempt"), \
+         mock.patch.object(session, "_wait_for_segments", return_value=False) as wait, \
+         mock.patch.object(streamer, "_terminate"):
+        privacy.ensure_private_directory.return_value = None
+        media_tools.resolve_media_tool.return_value = "ffmpeg"
+        fonts.cleanup_fonts.return_value = None
+        with pytest.raises(streamer.StreamError, match="ffmpeg was silent") as raised:
+            session.start_transcode(
+                media, 0, device="TV", quality="balanced", audio_profile="original",
+                subs_file=None, burn_subs=False, title="Film",
+                embedded_subtitle_index=embedded_subtitle_index)
+
+    wait.assert_called_once_with(expected_timeout)
+    assert raised.value.code == "ffmpeg.encoder_stalled"
