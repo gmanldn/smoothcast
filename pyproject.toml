@@ -425,6 +425,7 @@ py-modules = [
     "wake_on_lan",
     "warm_registry",
     "watch_history",
+    "win_console",
     "zoom_pan",
 ]
 
