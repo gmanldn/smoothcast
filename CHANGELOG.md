@@ -8,15 +8,21 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: 5e7246766fb4bf4b37ec2c02e1d20ffc5058dfd3 -->
+<!-- sc-changelog-through: 5c1b3f45d8c08ef5555313d55ff8611d4da531aa -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **19:26:06 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **19:26:19 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **19:26:19 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`5c1b3f45d8c0`](https://github.com/gmanldn/smoothcast/commit/5c1b3f45d8c08ef5555313d55ff8611d4da531aa)
+
+- 🟨 **19:26:19 · Documentation** — docs: Windows MSI physical qualification run sheet, all BLOCKED (Refs #537) · [`1eaaa01bc3c1`](https://github.com/gmanldn/smoothcast/commit/1eaaa01bc3c154c1f6b16341b999516404bc03fa)
 
 - ⬜ **19:26:06 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`5e7246766fb4`](https://github.com/gmanldn/smoothcast/commit/5e7246766fb4bf4b37ec2c02e1d20ffc5058dfd3)
 
 - 🟪 **19:26:06 · Tests** — test: execute picture settings through cast and restart (Refs #699) · [`c41bd1d2bf57`](https://github.com/gmanldn/smoothcast/commit/c41bd1d2bf57f0c13b4bcb78786f747ba06a8e65)
+
+- ⬜ **19:26:06 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`bcf379d0d79b`](https://github.com/gmanldn/smoothcast/commit/bcf379d0d79b6bdd5a2b5ad74c300a47f7d6cd2f)
 
 - ⬜ **19:24:01 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`b52399cfdafa`](https://github.com/gmanldn/smoothcast/commit/b52399cfdafa9548b78f0036daf3333dcbe04ad0)
 
