@@ -56,6 +56,7 @@ House PIN is enabled.
 - On an open room, being on the Wi-Fi is the invitation; the House PIN becomes
   the room authority when enabled. Keep the desktop screen and any House PIN
   private; closing SmoothCast stops the listener.
-- Capability declarations are documented policy and the contract test keeps
-  them in step with the routes; enforcement at the dispatcher is tracked
-  separately (issue #702 remaining slices).
+- Capability declarations in `src/api_spec.py` are checked at request
+  dispatch. The route contract test keeps declarations in step with the
+  handlers, and requests missing a required participant capability are denied
+  with HTTP 403.
