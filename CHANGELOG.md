@@ -8,15 +8,21 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: 96a14fda6dc9c7deed8b57587043596750f4627e -->
+<!-- sc-changelog-through: f1c5962a8f22d71d25ad9c6ab8a634d7c64d5bae -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **19:21:25 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **19:24:00 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **19:24:00 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`f1c5962a8f22`](https://github.com/gmanldn/smoothcast/commit/f1c5962a8f22d71d25ad9c6ab8a634d7c64d5bae)
+
+- 🟨 **19:24:00 · Documentation** — docs: Windows FFmpeg provenance record, blocked on owner decision (Refs #529) · [`3ed03699d0fc`](https://github.com/gmanldn/smoothcast/commit/3ed03699d0fc781f78264479df456cf71e83f566)
 
 - ⬜ **19:21:25 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`96a14fda6dc9`](https://github.com/gmanldn/smoothcast/commit/96a14fda6dc9c7deed8b57587043596750f4627e)
 
 - 🟩 **19:21:25 · Feature** — feat: update button preserves a qualified live stream via restart handoff (Refs #626) · [`e031b8a6c0d6`](https://github.com/gmanldn/smoothcast/commit/e031b8a6c0d62f015d766426e3033b84f89dd6cb)
+
+- ⬜ **19:21:25 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`cbeb45a74e01`](https://github.com/gmanldn/smoothcast/commit/cbeb45a74e0179e69e8f248fc6bda36869135e0c)
 
 - ⬜ **19:18:03 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`663f203b3531`](https://github.com/gmanldn/smoothcast/commit/663f203b3531fdf76d16ab39729402f9a5c19ee5)
 
