@@ -177,7 +177,22 @@ def test_cycle_is_quiet_offline_current_failed_stage_or_disabled(tmp_path):
     assert _cycle(tmp_path, tip="b" * 40)[:2] == ("none", [])
     assert _cycle(tmp_path, stage_error=True)[0] == "none"
     action, events, _ = _cycle(tmp_path, enabled=False)
-    assert action == "none" and [e[0] for e in events] == ["stage"]
+    assert action == "none" and events == []
+
+
+def test_disabled_consent_skips_host_facts_and_network_check(tmp_path):
+    calls = []
+    result = A.run_once(
+        tmp_path, stage_root=tmp_path / "stage",
+        facts=lambda _installed: calls.append("facts"),
+        flip=lambda *_: calls.append("flip"),
+        apply=lambda *_: calls.append("apply"),
+        tip_fn=lambda: calls.append("tip"),
+        stage_fn=lambda *_: calls.append("stage"),
+        log=lambda _message: None, enabled=False,
+    )
+    assert result == "none"
+    assert calls == []
 
 
 def test_cycle_skips_source_checkouts(tmp_path):

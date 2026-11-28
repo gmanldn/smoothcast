@@ -186,6 +186,8 @@ def run_once(installed: Path, *, stage_root: Path, facts, flip, apply, enabled: 
     if (Path(installed) / ".git").exists():
         log("SmoothCast update: this is a source checkout, not an installed node; skipped.")
         return "none"
+    if not enabled:
+        return "none"                      # consent covers checks and staging, not only activation
     f = facts(Path(installed))
     tip = tip_fn()
     if tip is None:
