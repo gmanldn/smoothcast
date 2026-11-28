@@ -6,8 +6,11 @@ Thread-safe behind one lock; payload fields are type- and length-checked before 
 from __future__ import annotations
 
 import math
+import secrets
 import threading
 import types
+from collections.abc import Callable
+from typing import Protocol
 
 import room_playback as rp
 import room_store as rs
@@ -18,6 +21,11 @@ PLAYBACK_KINDS = frozenset({
     "attach_poller", "detach_poller", "report",
 })
 MAX_FIELD = 512
+
+
+class StatusBackend(Protocol):
+    def subscribe(self, device: str,
+                  listener: Callable[[dict], None]) -> Callable[[], None] | None: ...
 
 
 def _text(payload: dict, name: str) -> str | None:
@@ -43,6 +51,94 @@ class RoomService:
         self._lock = threading.Lock()
         self.queue = rs.RoomStore()
         self.playback = rp.PlaybackStore()
+        self._poller_receiver: str | None = None
+        self._poller_unsubscribe: Callable[[], None] | None = None
+        self._poller_token: str | None = None
+        self._poller_sequence = 0
+
+    def bind_receiver(self, backend: StatusBackend, receiver: str) -> bool:
+        """Attach one backend status stream to this room's playback store.
+
+        Backend callbacks may run on arbitrary worker threads. They only send
+        validated commands into the thread-safe store; they never touch GTK.
+        """
+        if not isinstance(receiver, str) or not receiver or len(receiver) > MAX_FIELD:
+            return False
+        token = secrets.token_hex(12)
+        with self._lock:
+            if self._poller_receiver is not None:
+                return False
+            # Reserve before calling user/backend code, which may synchronously
+            # publish its current status from inside subscribe().
+            self._poller_receiver = receiver
+            self._poller_token = token
+        attached = self.command({
+            "kind": "attach_poller", "key": f"poller-attach:{token}",
+            "receiver": receiver,
+        })
+        if not attached["ok"]:
+            with self._lock:
+                if self._poller_token == token:
+                    self._poller_receiver = None
+                    self._poller_token = None
+            return False
+
+        def on_status(status: dict) -> None:
+            if not isinstance(status, dict):
+                return
+            if str(status.get("player_state") or "").upper() not in {"PLAYING", "BUFFERING"}:
+                return
+            position = status.get("current_time")
+            normalized = _position({"position": position})
+            if normalized is None:
+                return
+            with self._lock:
+                if self._poller_receiver != receiver or self._poller_token != token:
+                    return
+                if self.playback.state.position == normalized:
+                    return
+                self._poller_sequence += 1
+                sequence = self._poller_sequence
+            self.command({
+                "kind": "report", "key": f"poller-report:{token}:{sequence}",
+                "receiver": receiver, "position": normalized,
+            })
+
+        try:
+            unsubscribe = backend.subscribe(receiver, on_status)
+        except BaseException:
+            self.unbind_receiver(receiver)
+            raise
+        if unsubscribe is None:
+            self.unbind_receiver(receiver)
+            return False
+        with self._lock:
+            if self._poller_receiver == receiver and self._poller_token == token:
+                self._poller_unsubscribe = unsubscribe
+                return True
+        # An unbind raced a slow subscribe. Do not leave an orphan callback.
+        unsubscribe()
+        return False
+
+    def unbind_receiver(self, receiver: str) -> bool:
+        """Detach only the currently bound receiver and ignore late callbacks."""
+        with self._lock:
+            if self._poller_receiver != receiver or self._poller_token is None:
+                return False
+            token = self._poller_token
+            unsubscribe = self._poller_unsubscribe
+            self._poller_receiver = None
+            self._poller_unsubscribe = None
+            self._poller_token = None
+        try:
+            if unsubscribe is not None:
+                unsubscribe()
+        finally:
+            self.command({
+                "kind": "detach_poller", "key": f"poller-detach:{token}",
+                "receiver": receiver,
+            })
+        return True
 
     def command(self, payload) -> dict:
         """Apply one command dict. Returns ``{ok, reason, duplicate, revision}``; never raises on bad input."""

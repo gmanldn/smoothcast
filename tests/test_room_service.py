@@ -4,6 +4,19 @@ import threading
 import room_service as svc
 
 
+class FakeBackend:
+    def __init__(self, status=None):
+        self.status = status
+        self.listener = None
+        self.unsubscribed = False
+
+    def subscribe(self, _receiver, listener):
+        self.listener = listener
+        if self.status is not None:
+            listener(self.status)
+        return lambda: setattr(self, "unsubscribed", True)
+
+
 def test_queue_and_playback_commands_share_one_snapshot():
     r = svc.RoomService()
     assert r.command({"kind": "add", "key": "k1", "item": "a", "title": "A"})["ok"]
@@ -66,6 +79,33 @@ def test_poller_positions_require_finite_nonnegative_numbers():
     for value in (True, "2", -1, math.inf, math.nan):
         result = r.command({"kind": "report", "key": str(value), "receiver": "tv", "position": value})
         assert (result["ok"], result["reason"]) == (False, "bad_payload")
+
+
+def test_backend_status_subscription_reports_position_without_blocking_ui():
+    r = svc.RoomService()
+    assert r.command({"kind": "claim", "key": "c", "owner": "gui"})["ok"]
+    assert r.command({"kind": "play", "key": "p", "owner": "gui", "item": "film"})["ok"]
+    backend = FakeBackend({"player_state": "PLAYING", "current_time": 12.5})
+    assert r.bind_receiver(backend, "tv")
+    assert r.snapshot()["playback"]["position"] == 12.5
+    assert not r.bind_receiver(FakeBackend(), "other-tv")
+    backend.listener({"player_state": "PAUSED", "current_time": 20})
+    assert r.snapshot()["playback"]["position"] == 12.5
+    assert r.unbind_receiver("tv")
+    before = r.snapshot()["playback"]
+    backend.listener({"player_state": "PLAYING", "current_time": 25})
+    assert r.snapshot()["playback"] == before
+    assert backend.unsubscribed
+
+
+def test_backend_without_push_subscription_does_not_leave_poller_attached():
+    class NoPushBackend:
+        def subscribe(self, _receiver, _listener):
+            return None
+
+    r = svc.RoomService()
+    assert not r.bind_receiver(NoPushBackend(), "tv")
+    assert r.snapshot()["playback"]["poller"] is None
 
 
 def test_concurrent_adds_keep_a_gapless_log():
