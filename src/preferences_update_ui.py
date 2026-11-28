@@ -31,6 +31,20 @@ class UpdatePreferencesMixin:
         self.update_status_row.add_suffix(self.update_cancel_button)
         self.update_status_row.add_suffix(self.update_check_button)
         group.add(self.update_status_row)
+        self._build_release_notes_row(group)
+
+    def _build_release_notes_row(self, group) -> None:
+        """Collapsed "What's new" list from the local changelog; offline, read once on build."""
+        import update_release_notes
+        notes = update_release_notes.load(_ROOT)
+        if not notes:
+            return
+        row = Adw.ExpanderRow(title="What's new", subtitle="Recent changes in this build")
+        for note in notes:
+            item = Adw.ActionRow(title=GLib.markup_escape_text(note))
+            item.set_title_lines(0)
+            row.add_row(item)
+        group.add(row)
 
     def _check_updates_now(self) -> None:
         import task_runtime
