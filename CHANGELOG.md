@@ -8,11 +8,17 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: 064d336d4368752db3df9a37307de4e2b9a33459 -->
+<!-- sc-changelog-through: eea363b3306baa732f7616c97c956e18b7a6ee86 -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **21:05:39 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **21:09:59 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **21:09:59 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`eea363b3306b`](https://github.com/gmanldn/smoothcast/commit/eea363b3306baa732f7616c97c956e18b7a6ee86)
+
+- 🟥 **21:09:59 · Fix** — fix: rename the native pump meter to compressor (Refs #764) · [`eaa1889c1838`](https://github.com/gmanldn/smoothcast/commit/eaa1889c18384b4a68b2b319b09a0c18972c66b8)
+
+- ⬜ **21:05:39 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`fd89b3331fde`](https://github.com/gmanldn/smoothcast/commit/fd89b3331fdeb781757106b0c518a3a8d4d160b1)
 
 - ⬜ **21:05:38 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`064d336d4368`](https://github.com/gmanldn/smoothcast/commit/064d336d4368752db3df9a37307de4e2b9a33459)
 
