@@ -69,11 +69,11 @@ def stage_candidate(stage_root: Path, tip: str, *, origin: str = ORIGIN, run=sub
     if origin != ORIGIN or not _SHA.fullmatch(tip or ""):
         raise StageError("candidate is not an exact commit from the official origin")
     final = Path(stage_root) / tip[:12]
-    try:
-        if final.is_dir() and _git("rev-parse", "HEAD", cwd=final, timeout=10.0, run=run) == tip:
-            return final
-    except (OSError, subprocess.SubprocessError):
-        shutil.rmtree(final, ignore_errors=True)
+    if final.exists() or final.is_symlink():
+        # Never remove a stage another installer may already be reading.
+        # A reused checkout must still match the pinned revision and be clean.
+        _verify_stage(final, tip, run)
+        return final
     Path(stage_root).mkdir(parents=True, exist_ok=True)
     scratch = Path(tempfile.mkdtemp(prefix=".stage-", dir=stage_root))
     try:
@@ -81,21 +81,40 @@ def stage_candidate(stage_root: Path, tip: str, *, origin: str = ORIGIN, run=sub
         if _git("rev-parse", "refs/heads/develop", cwd=cache, timeout=10.0, run=run) != tip:
             raise StageError("develop advanced during download; will retry next cycle")
         work = scratch / "src"
-        _git("clone", "--quiet", "--shared", "--branch", "develop", str(cache), str(work),
+        # A normal local clone owns its object references. Unlike --shared,
+        # deleting/rebuilding the download cache cannot invalidate this stage.
+        _git("clone", "--quiet", "--branch", "develop", str(cache), str(work),
              timeout=120.0, run=run)
         if _git("rev-parse", "HEAD", cwd=work, timeout=10.0, run=run) != tip:
             raise StageError("develop advanced during download; will retry next cycle")
         _verify_signature_if_present(work, tip, run)
         _git("-c", "core.hooksPath=/dev/null", "reset", "--hard", tip, cwd=work, timeout=60.0, run=run)
-        if final.exists():
-            shutil.rmtree(final, ignore_errors=True)
-        os.replace(work, final)
+        _verify_stage(work, tip, run)
+        if final.exists() or final.is_symlink():
+            _verify_stage(final, tip, run)
+        else:
+            os.replace(work, final)
     except (OSError, subprocess.SubprocessError) as exc:
         raise StageError(f"staging failed: {type(exc).__name__}") from exc
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
     prune(stage_root)
     return final
+
+
+def _verify_stage(work: Path, tip: str, run) -> None:
+    """Recheck a staged checkout before reuse; never execute its bootstrap to verify it."""
+    try:
+        if work.is_symlink() or not work.is_dir():
+            raise StageError("staged path is not a private checkout directory")
+        if _git("rev-parse", "HEAD", cwd=work, timeout=10.0, run=run) != tip:
+            raise StageError("staged revision does not match pinned candidate")
+        if _git("status", "--porcelain", "--untracked-files=all", cwd=work,
+                timeout=30.0, run=run):
+            raise StageError("staged checkout has local changes; refusing activation")
+        _verify_signature_if_present(work, tip, run)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise StageError("staged checkout could not be verified") from exc
 
 
 def _sync_cache(stage_root: Path, origin: str, run) -> Path:
@@ -202,6 +221,13 @@ def run_once(installed: Path, *, stage_root: Path, facts, flip, apply, enabled: 
     except StageError as exc:
         log(f"SmoothCast update: {exc}")
         return "none"
+    # Staging can take minutes. Never use the pre-download playback, transfer
+    # or singleton snapshot to authorise stopping the current primary.
+    try:
+        f = facts(Path(installed))
+    except Exception as exc:  # noqa: BLE001 - unknown live state must defer activation
+        log(f"SmoothCast update: staged; live safety check failed ({type(exc).__name__}).")
+        return "wait"
     action, message = decide_flip(
         installed=True, enabled=enabled, staged_commit=tip, running_commit=f.get("running_commit"),
         primaries=f.get("primaries", 1), playback=bool(f.get("playback", True)),

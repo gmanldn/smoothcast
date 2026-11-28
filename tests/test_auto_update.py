@@ -463,3 +463,61 @@ def test_timer_preferences_detect_actual_install_target(monkeypatch, tmp_path):
     (unit / "timers.target.wants").mkdir()
     (unit / "timers.target.wants" / name).write_text("enabled")
     assert ns["_auto_stage_timer_installed"]()
+
+
+def test_stage_reuse_rejects_modified_checkout_without_deleting_it(tmp_path):
+    stage = tmp_path / TIP[:12]
+    stage.mkdir()
+    keep = stage / "keep"
+    keep.write_text("changed", encoding="utf-8")
+    runner = _fake(lambda cmd: TIP if "rev-parse" in cmd else
+                   " M keep" if "status" in cmd else "N")
+    import pytest
+    with pytest.raises(A.StageError, match="local changes"):
+        A.stage_candidate(tmp_path, TIP, run=runner)
+    assert keep.read_text(encoding="utf-8") == "changed"
+    assert not any("clone" in cmd for cmd in runner.calls)
+
+
+def test_new_stage_does_not_borrow_download_cache_objects(tmp_path):
+    runner = _clone_runner(TIP)
+    A.stage_candidate(tmp_path, TIP, run=runner)
+    clone = next(cmd for cmd in runner.calls if "clone" in cmd and "--bare" not in cmd)
+    assert "--shared" not in clone
+
+
+def test_cycle_rechecks_live_safety_after_staging(tmp_path):
+    import pytest
+    initial = dict(running_commit="b" * 40, primaries=1, playback=False,
+                   handoff_ok=False, transfers=False)
+    for change in ({"playback": True}, {"transfers": True}, {"primaries": 2},
+                   {"transfers": None}):
+        current = initial.copy()
+
+        def stage(root, tip):
+            current.update(change)
+            return root / tip[:12]
+
+        action = A.run_once(
+            tmp_path, stage_root=tmp_path / "stage", facts=lambda _: current.copy(),
+            flip=lambda *_: pytest.fail("unsafe flip"),
+            apply=lambda *_: pytest.fail("unsafe install"),
+            tip_fn=lambda: TIP, stage_fn=stage, log=lambda _: None)
+        assert action == "wait"
+
+
+def test_cycle_does_not_flip_if_another_update_finished_during_download(tmp_path):
+    import pytest
+    state = dict(running_commit="b" * 40, primaries=1, playback=False,
+                 handoff_ok=False, transfers=False)
+
+    def stage(root, tip):
+        state["running_commit"] = tip
+        return root / tip[:12]
+
+    assert A.run_once(
+        tmp_path, stage_root=tmp_path / "stage", facts=lambda _: state.copy(),
+        flip=lambda *_: pytest.fail("duplicate flip"),
+        apply=lambda *_: pytest.fail("duplicate install"),
+        tip_fn=lambda: TIP, stage_fn=stage, log=lambda _: None) == "none"
+
