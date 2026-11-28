@@ -8,11 +8,19 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: 47c749a22cdce5ec30135197fd4a83a7c37588ca -->
+<!-- sc-changelog-through: ad57247a79b0046f080fbab34493997af6a0c608 -->
 
 ## 2026-11-28 · UTC
 
-- 🟪 **16:44:47 · Tests** — test: exercise CLI control API routing behavior (Refs #699) (Refs #699) <!-- sc-changelog-pending -->
+- ⬜ **16:46:45 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **16:46:45 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`ad57247a79b0`](https://github.com/gmanldn/smoothcast/commit/ad57247a79b0046f080fbab34493997af6a0c608)
+
+- 🟪 **16:46:45 · Tests** — test(playlist): headless PlaylistController behaviour tests (Refs #691) · [`c2edb929c4ac`](https://github.com/gmanldn/smoothcast/commit/c2edb929c4ac64603c3ccfef04e19c5b94ca5145)
+
+- 🟪 **16:46:45 · Tests** — test(playlist): headless PlaylistController behaviour tests (Refs #691) · [`6b17ae5c542d`](https://github.com/gmanldn/smoothcast/commit/6b17ae5c542dca04aa878408b7fb0319eb2c7b0a)
+
+- 🟪 **16:44:55 · Tests** — test: exercise CLI control API routing behavior (Refs #699) (Refs #699) · [`c7f159288940`](https://github.com/gmanldn/smoothcast/commit/c7f159288940cc6fb11d04a525e9e8287999331c)
 
 - ⬜ **16:40:32 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`c042f2d39a49`](https://github.com/gmanldn/smoothcast/commit/c042f2d39a4903e74718168e70fcce6a04a8aeee)
 
