@@ -43,3 +43,4 @@ def test_upload_manager_registers_arriving_source_on_early_start(tmp_path):
     text = open(src).read()
     assert "early_cast_policy.decide(" in text and "growing_http.register(" in text
     assert portal_uploads.EARLY_CAST_MIN_BYTES == 4 * 1024 * 1024
+
