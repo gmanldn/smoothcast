@@ -346,3 +346,58 @@ def test_background_work_runs_below_normal_priority():
         assert extra == {"creationflags": 0x00004000}
     else:
         assert cmd[-2:] == ["git", "x"] and ("-n" in cmd or cmd == ["git", "x"]) and "preexec_fn" not in extra
+
+
+# Regression: the service must not confuse files on disk with the live primary.
+def test_current_disk_does_not_hide_stale_running_build(tmp_path):
+    action, events, _ = _cycle(tmp_path, facts={"installed_commit": TIP})
+    assert action == "flip" and events[-1] == ("flip", TIP)
+
+
+def test_unknown_live_identity_is_not_reported_current(tmp_path):
+    action, events, _ = _cycle(tmp_path, facts={"running_commit": None, "installed_commit": TIP})
+    assert action == "flip" and events[-1] == ("flip", TIP)
+
+
+def test_quit_timeout_clears_intent_and_never_installs(monkeypatch, tmp_path):
+    st = _fake_world(monkeypatch, tmp_path, [111])
+
+    def quit_app():
+        raise subprocess.TimeoutExpired("quit", 5)
+
+    assert not A.handoff_and_install(tmp_path, tmp_path / "s", TIP, quit_app=quit_app,
+                                     install=lambda *a: st["events"].append("install"),
+                                     launch_app=lambda i: st["events"].append("launch"))
+    assert st["events"] == []
+    assert st["intent"] == [("write", 111), ("clear",)]
+
+
+def test_dbus_quit_targets_unique_owner_and_checks_pid(monkeypatch):
+    import types
+    monkeypatch.setitem(sys.modules, "launch", types.SimpleNamespace(
+        app_identity=lambda: ("local.cast-control", "/local/cast_control")))
+    run = _fake(lambda cmd: "(':1.42',)\n" if "org.freedesktop.DBus.GetNameOwner" in cmd
+                else "(uint32 111,)\n" if "org.freedesktop.DBus.GetConnectionUnixProcessID" in cmd
+                else "()")
+    assert A.request_primary_quit(111, run=run)
+    assert run.calls[-1][-4:] == ["org.gtk.Actions.Activate", "quit", "[]", "{}"]
+    assert ":1.42" in run.calls[-1]
+    assert not A.request_primary_quit(112, run=run)
+    assert run.calls[-1][-2:] == ["org.freedesktop.DBus.GetConnectionUnixProcessID", ":1.42"]
+
+
+def test_live_build_receipt_is_bound_to_pid_birth_and_install(tmp_path):
+    import version
+    proc = tmp_path / "proc"
+    (proc / "sys/kernel/random").mkdir(parents=True)
+    (proc / "sys/kernel/random/boot_id").write_text("boot-one")
+    (proc / "111").mkdir()
+    stat = proc / "111/stat"
+    stat.write_text("111 (name with ) spaces) S " + "0 " * 18 + "1234")
+    cache, root = tmp_path / "cache", tmp_path / "install"
+    assert version.publish_live_revision(cache, root=root, revision=TIP, pid=111, proc=proc)
+    assert version.live_revision(cache, 111, root, proc=proc) == TIP
+    assert version.live_revision(cache, 111, root / "other", proc=proc) is None
+    assert version.live_revision(cache, 112, root, proc=proc) is None
+    stat.write_text("111 (name) S " + "0 " * 18 + "5678")
+    assert version.live_revision(cache, 111, root, proc=proc) is None
