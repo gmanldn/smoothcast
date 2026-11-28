@@ -8,13 +8,19 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: 5288af1f521b93f14fbe790e71ca78ae4e4787d6 -->
+<!-- sc-changelog-through: 1b7adc97f695e23045c2fda81a8c3c4a9e7d86dd -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **18:48:47 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **18:49:19 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **18:49:19 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`1b7adc97f695`](https://github.com/gmanldn/smoothcast/commit/1b7adc97f695e23045c2fda81a8c3c4a9e7d86dd)
+
+- 🟪 **18:49:19 · Tests** — test: measure shared queue acknowledgement and sync p95 (Refs #324) · [`a46aafd1906d`](https://github.com/gmanldn/smoothcast/commit/a46aafd1906dddf5b64934f60025c7f10d7ffe59)
 
 - ⬜ **18:48:47 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`5288af1f521b`](https://github.com/gmanldn/smoothcast/commit/5288af1f521b93f14fbe790e71ca78ae4e4787d6)
+
+- ⬜ **18:48:47 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`6025a9195342`](https://github.com/gmanldn/smoothcast/commit/6025a919534242ea0edb5aca5dfa688e9c10703f)
 
 - 🟥 **18:48:35 · Fix** — fix(packaging): align Pillow HarfBuzz with macOS GTK (Refs #535) · [`fe0b351b99bb`](https://github.com/gmanldn/smoothcast/commit/fe0b351b99bbbc01721b82a3ec3cc2926630f07e)
 
