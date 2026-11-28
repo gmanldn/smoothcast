@@ -184,6 +184,44 @@ def test_duplicate_disconnect_does_not_block_another_receivers_status(same_uuid)
     backend.close()
 
 
+def test_slow_initial_status_request_does_not_lock_other_receivers():
+    existing = FakeCast()
+    backend, _ = discovered_backend([existing])
+    backend.scan(timeout=0)
+    assert backend.info("Living Room")["player_state"] == "PLAYING"
+    newcomer = FakeCast(name="Kitchen", host="192.168.1.26")
+    entered = threading.Event()
+    release = threading.Event()
+    finished = threading.Event()
+    observed = []
+
+    def slow_request():
+        newcomer.media_controller.calls.append(("update_status",))
+        entered.set()
+        release.wait(5)
+
+    def read_existing():
+        observed.append(backend.info("Living Room"))
+        finished.set()
+
+    newcomer.media_controller.update_status = slow_request
+    register = threading.Thread(target=backend._discovered, args=(newcomer,))
+    reader = threading.Thread(target=read_existing)
+    register.start()
+    try:
+        assert entered.wait(2)
+        reader.start()
+        assert finished.wait(1), "initial status request held the registry lock"
+        assert observed[0]["player_state"] == "PLAYING"
+    finally:
+        release.set()
+        register.join(2)
+        if reader.ident is not None:
+            reader.join(2)
+        backend.close()
+    assert newcomer.media_controller.calls.count(("update_status",)) == 1
+
+
 def test_scan_keeps_one_browser_and_returns_device_identity():
     cast = FakeCast()
     backend, browser = discovered_backend([cast])

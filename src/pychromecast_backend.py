@@ -175,6 +175,7 @@ class PyChromecastBackend:
     def _register(self, cast: Any) -> str:
         cast_info = cast.cast_info
         identifier = str(cast_info.uuid)
+        admitted = False
         with self._changed:
             if self._casts.get(identifier) is cast:
                 return identifier
@@ -186,8 +187,18 @@ class PyChromecastBackend:
                 )
                 if endpoint_device is None:
                     self._admit_locked(cast, cast_info, identifier)
-                    return identifier
-                identifier = endpoint_device.uuid
+                    admitted = True
+                else:
+                    identifier = endpoint_device.uuid
+
+        if admitted:
+            # A new receiver's socket may be slow to accept a status request.
+            # Never hold the shared registry lock during that request.
+            try:
+                cast.media_controller.update_status()
+            except Exception:  # noqa: BLE001 - the initial status request is optional
+                pass
+            return identifier
 
         # A rejected connection can wait on its socket thread. Keep unrelated
         # receiver status and commands free to acquire the registry lock.
@@ -217,12 +228,6 @@ class PyChromecastBackend:
         cast.media_controller.register_status_listener(media_listener)
         cast.register_status_listener(cast_status_listener)
         cast.register_connection_listener(connection_listener)
-        try:
-            # Request one initial snapshot; subsequent reads use the cache
-            # refreshed by PyChromecast's media and receiver listeners.
-            cast.media_controller.update_status()
-        except Exception:  # noqa: BLE001 - the initial status request is optional
-            pass
         self._changed.notify_all()
 
     def connect_manual(self, address: str, *, port: int = 8009) -> Device:
