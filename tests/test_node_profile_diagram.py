@@ -39,6 +39,18 @@ def test_diagram_is_valid_escaped_svg_with_text_state():
     assert "9 ms" in svg and "+3 more" in svg and "script" not in svg
 
 
+def test_diagram_lists_every_receiver_and_client_with_its_host():
+    targets = tuple(mm.TargetObservation(f"t{i}", "cast", f"TV {i}") for i in range(8))
+    clients = tuple(mm.ClientSummary(f"c{i}", "screen", name=f"Screen {i}") for i in range(3))
+    profile = node_profile.profile(rec("a" * 32, "Lounge", targets=targets, clients=clients))
+
+    root = ET.fromstring(mesh_diagram.render([profile]))
+    text = [item.text for item in root.findall("{*}text")]
+    assert all(f"Lounge → receiver: TV {i} (cast, ready)" in text for i in range(8))
+    assert all(f"Lounge → client: Screen {i} (screen)" in text for i in range(3))
+    assert root.get("viewBox", "").split()[-1] == "620"
+
+
 def test_empty_and_single_node():
     assert "No devices found yet" in mesh_diagram.render([])
     ET.fromstring(mesh_diagram.render([node_profile.profile(rec())]))
