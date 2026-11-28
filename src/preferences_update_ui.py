@@ -30,7 +30,12 @@ class UpdatePreferencesMixin:
         self.update_cancel_button = Gtk.Button(label="Cancel", valign=Gtk.Align.CENTER, visible=False)
         self.update_cancel_button.set_tooltip_text("Stop waiting for the update check. Nothing is changed.")
         self.update_cancel_button.connect("clicked", lambda _b: self._cancel_update_check())
+        self.update_install_button = Gtk.Button(label="Update and restart", valign=Gtk.Align.CENTER,
+                                                visible=False)
+        self.update_install_button.add_css_class("suggested-action")
+        self.update_install_button.connect("clicked", lambda _b: self._install_update())
         self.update_status_row.add_suffix(self.update_cancel_button)
+        self.update_status_row.add_suffix(self.update_install_button)
         self.update_status_row.add_suffix(self.update_check_button)
         group.add(self.update_status_row)
         self.auto_stage_row = Adw.SwitchRow(
@@ -116,6 +121,17 @@ class UpdatePreferencesMixin:
             self.update_cancel_button.set_visible(False)
             return False
 
+        runner = getattr(self.owner, "update_runner", None)
+        if runner is not None:        # the live updater: check, stage ahead, offer the install (#138)
+            def run_check(_scope) -> str:
+                return runner.check()["message"]
+
+            def finished(text, error) -> None:
+                GLib.idle_add(done, "The update check failed. Please try again." if error else text)
+                GLib.idle_add(self._show_install, runner.snapshot()["can_update"])
+            if task_runtime.shared().submit("network", scope, run_check, finished) is None:
+                GLib.idle_add(done, "The update check could not start. Please try again.")
+            return
         try:
             started = update_facts.start_check(
                 dict(self.owner.cfg), _ROOT, lambda text: GLib.idle_add(done, text), scope
@@ -124,6 +140,17 @@ class UpdatePreferencesMixin:
                 GLib.idle_add(done, "The update check could not start. Please try again.")
         except Exception:  # noqa: BLE001 - a rejected background task must leave retry available
             GLib.idle_add(done, "The update check could not start. Please try again.")
+
+    def _show_install(self, can_update: bool) -> bool:
+        self.update_install_button.set_visible(bool(can_update))
+        return False
+
+    def _install_update(self) -> None:
+        """Same confirmed, playback-aware flow as the front-page button."""
+        front = getattr(self.owner, "_update_button", None)
+        if front is not None:
+            self.update_install_button.set_sensitive(False)
+            front._clicked()
 
     def _cancel_update_check(self) -> None:
         scope = getattr(self, "_update_check_scope", None)
