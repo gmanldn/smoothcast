@@ -92,7 +92,7 @@ a.btn:focus-visible{{outline:3px solid var(--accent);outline-offset:3px}}
 @media(prefers-reduced-motion:no-preference){{.btn{{transition:background .15s}}a.btn:hover{{background:color-mix(in srgb,var(--accent) 20%,transparent)}}}}
 </style></head><body><main>
 <h1>SmoothCast Founders</h1><p>{TAGLINE}</p>
-<p>Every feature is free. Support is optional, one-time or monthly, and gives no equity, return or tax relief. Payment and receipts are handled by Stripe; SmoothCast never sees card details.</p>
+<p>Every feature is free. Support is optional, one-time or monthly. It is not a charitable donation, gives no equity or financial return, and is not eligible for Gift Aid. Stripe handles payments and receipts; SmoothCast never sees card details. You can cancel monthly support through the link in your Stripe receipt.</p>
 {note}<h2>One-time</h2><div class="row">{once}</div>
 <h2>Monthly (never preselected)</h2><div class="row">{monthly}</div>
 <h2>Alternative</h2><div class="row">{_control("GitHub Sponsors", cfg["sponsors"])}</div>
