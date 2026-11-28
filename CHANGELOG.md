@@ -8,15 +8,21 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: c49201fe9970f0d83c242fcbcc5ed7456af618a1 -->
+<!-- sc-changelog-through: cda666bf5eb6c0ea524025965a7953d0dc1bf0d7 -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **18:38:23 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **18:41:39 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **18:41:39 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`cda666bf5eb6`](https://github.com/gmanldn/smoothcast/commit/cda666bf5eb6c0ea524025965a7953d0dc1bf0d7)
+
+- 🟥 **18:41:23 · Fix** — fix(errors): tag discovery boundaries and room\_service cleanup re-raise; ratchet green (Refs #694) · [`c613fbd6668e`](https://github.com/gmanldn/smoothcast/commit/c613fbd6668ef3089439b831cd011c230fd77a44)
 
 - ⬜ **18:38:23 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`c49201fe9970`](https://github.com/gmanldn/smoothcast/commit/c49201fe9970f0d83c242fcbcc5ed7456af618a1)
 
 - 🟩 **18:38:23 · Feature** — feat: feed receiver observations into room playback log (Refs #695) · [`eec9314f5ed5`](https://github.com/gmanldn/smoothcast/commit/eec9314f5ed5911e1d1800aac0c32df3835a1b5f)
+
+- ⬜ **18:38:23 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`ee2e29af857c`](https://github.com/gmanldn/smoothcast/commit/ee2e29af857cdb723b853316a31876ffa00dca23)
 
 - ⬜ **18:34:27 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`3388e5f6a1c1`](https://github.com/gmanldn/smoothcast/commit/3388e5f6a1c1acb38b0cb9f556c2cfaf729cca1b)
 
