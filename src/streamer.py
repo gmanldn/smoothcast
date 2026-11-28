@@ -183,6 +183,25 @@ QUALITY_DETAILS = {
     "saver": "Softer picture, lighter network use (QP 28)",
 }
 
+# Multiband, linked-feeling compression without pumping (#compressor). Three bands
+# (low <250 Hz, speech 250 Hz-4 kHz, air >4 kHz) each get a soft 6 dB knee, a gentle
+# ratio and a slow, band-appropriate release, so a loud effect only dips the band
+# it lives in and the level recovers over ~0.2-0.7 s instead of audibly breathing.
+# Band tuple: (crossover Hz, attack s, release s, threshold dB, ratio, makeup dB).
+def _multiband(bands) -> str:
+    parts = []
+    for freq, attack, release, thr, ratio, makeup in bands:
+        out_thr = thr + makeup
+        top = out_thr + (0 - thr) / ratio          # output level at 0 dBFS input
+        parts.append(f"{attack:g},{release:g} 6 -90/{-90 + makeup:g},{thr:g}/{out_thr:g},0/{top:g} {freq}")
+    return "mcompand='" + " | ".join(parts) + "'"
+
+
+# Lookahead limiter with auto-release: a slow, programme-dependent release avoids the
+# audible gain "pump" a fixed short release causes after a transient.
+_LIMITER = "alimiter=limit=0.95:attack=5:release=200:asc=1"
+
+
 AUDIO_FILTERS = {
     "original": [],
     # Dialogue: a compressor does the real work — it pulls loud passages *down*
@@ -193,13 +212,15 @@ AUDIO_FILTERS = {
     # old dynaudnorm chain this adds no multi-second buffering, so audio stays in
     # sync with the video.
     "dialogue": [
-        "acompressor=threshold=0.125:ratio=2:attack=25:release=450:knee=4:makeup=1.25",
-        "alimiter=limit=0.95:attack=5:release=80",
+        _multiband(((250, 0.040, 0.60, -26, 2.2, 0.0), (4000, 0.025, 0.30, -24, 2.0, 1.5),
+                    (20000, 0.020, 0.25, -26, 2.0, 0.0))),
+        _LIMITER,
     ],
-    # Night: stronger compression for low-volume late-night viewing.
+    # Night: stronger compression for late-night, low-volume viewing.
     "night": [
-        "acompressor=threshold=0.08:ratio=3:attack=25:release=550:knee=4:makeup=1.5",
-        "alimiter=limit=0.95:attack=5:release=80",
+        _multiband(((250, 0.050, 0.70, -32, 3.0, 1.0), (4000, 0.030, 0.40, -32, 3.0, 2.5),
+                    (20000, 0.025, 0.30, -32, 3.0, 0.5))),
+        _LIMITER,
     ],
 }
 

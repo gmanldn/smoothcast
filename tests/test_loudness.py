@@ -36,7 +36,7 @@ class StreamerChainTests(unittest.TestCase):
     def test_audio_filters_appends_loudness_after_the_limiter(self):
         chain = streamer.audio_filters("dialogue", 6.0, "programme")
         self.assertEqual(chain[0], "volume=6dB")
-        self.assertIn("alimiter=limit=0.95:attack=5:release=80", chain)
+        self.assertIn(streamer._LIMITER, chain)
         self.assertEqual(chain[-1], "loudnorm=I=-16:TP=-1.5:LRA=11")
 
     def test_original_profile_can_still_be_normalised(self):
