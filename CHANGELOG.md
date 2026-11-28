@@ -8,13 +8,21 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: df9c8660100fa15191eeecec1e6c66b302028778 -->
+<!-- sc-changelog-through: 711df32aedafd9638ab491c0be5ec18666ff3d4f -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **21:25:45 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **21:30:37 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **21:30:37 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`711df32aedaf`](https://github.com/gmanldn/smoothcast/commit/711df32aedafd9638ab491c0be5ec18666ff3d4f)
+
+- 🟥 **21:30:36 · Fix** — fix(setup): tolerate slow ffmpeg probe on busy nodes so updates do not fail under load; preferences live updater (Refs #138) · [`a34971c204bc`](https://github.com/gmanldn/smoothcast/commit/a34971c204bc76e4f46a69dbba8ce021e18428f1)
+
+- 🟩 **21:30:36 · Feature** — feat(update): Preferences Check now uses the live updater and offers Update and restart (Refs #138) · [`cb1ba052e9dd`](https://github.com/gmanldn/smoothcast/commit/cb1ba052e9dd309831541c647f9ef8509a0b90b4)
 
 - ⬜ **21:25:45 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`df9c8660100f`](https://github.com/gmanldn/smoothcast/commit/df9c8660100fa15191eeecec1e6c66b302028778)
+
+- ⬜ **21:25:45 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`5fd202f399ba`](https://github.com/gmanldn/smoothcast/commit/5fd202f399bad77fe6c86503cdf7b3ca5b51a1ee)
 
 - 🟥 **21:25:15 · Fix** — fix: honor update staging consent before checks (Refs #582) · [`4cc2a322e305`](https://github.com/gmanldn/smoothcast/commit/4cc2a322e30520fdd57ea8b71316f9eddd55b670)
 
