@@ -8,13 +8,21 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: 91384daae0cbc470d111d3da032f9aa6a9e27753 -->
+<!-- sc-changelog-through: bb5963d4d0142ce842869619b5da7257672ea65b -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **18:03:23 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **18:05:47 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **18:05:47 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`bb5963d4d014`](https://github.com/gmanldn/smoothcast/commit/bb5963d4d0142ce842869619b5da7257672ea65b)
+
+- 🟪 **18:05:47 · Tests** — test: MainWindow guard allows queue-state property delegates (Refs #691) · [`661f6dd6c48d`](https://github.com/gmanldn/smoothcast/commit/661f6dd6c48d22bd2a1a414bf8fd1b5a9c3618de)
+
+- 🟪 **18:05:47 · Tests** — test(shutdown): lifecycle test namespace provides restart\_intent, paths, os (Refs #626) · [`c19f0f1cc174`](https://github.com/gmanldn/smoothcast/commit/c19f0f1cc174fbc7e114cec9131f8b0609bf59fc)
 
 - ⬜ **18:03:23 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`91384daae0cb`](https://github.com/gmanldn/smoothcast/commit/91384daae0cbc470d111d3da032f9aa6a9e27753)
+
+- ⬜ **18:03:23 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`732f3d25ec06`](https://github.com/gmanldn/smoothcast/commit/732f3d25ec06236ec75737a87eb966161f72f39b)
 
 - 🟥 **18:03:14 · Fix** — fix: narrow optional volume analysis failures (Refs #694) · [`0563f609ba75`](https://github.com/gmanldn/smoothcast/commit/0563f609ba753bb92b111f4578612c1b21ce1aa8)
 
