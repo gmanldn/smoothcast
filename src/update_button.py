@@ -21,7 +21,7 @@ def should_check(state: str, last_check: float, now: float) -> bool:
 
 def label_for(state: str) -> str | None:
     return {"available": "Update and restart", "blocked": "Update unavailable", "updating": "Updating…",
-            "restarting": "Restarting…"}.get(state)
+            "restarting": "Restarting…", "failed": "Update failed"}.get(state)
 
 
 class UpdateButton:

@@ -10,3 +10,8 @@ def test_check_cadence_and_labels():
     assert ub.label_for("available") == "Update and restart" and ub.label_for("current") is None
     assert ub.label_for("restarting") == "Restarting…"
     assert ub.label_for("blocked") == "Update unavailable" and ub.should_check("blocked", 0, 1000)
+
+
+def test_failed_update_is_visible():
+    assert ub.label_for("failed") == "Update failed"
+    assert ub.should_check("failed", 0, 1000)

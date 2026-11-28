@@ -234,3 +234,24 @@ def test_name_only_change_is_saved_and_restored_before_queue_rebuild(tmp_path):
     restored._rebuild_queue = rebuild
     restored._recover_room_checkpoint()
     assert restored.rebuilds == 1
+
+
+def test_injected_checkpoint_path_never_needs_gtk(tmp_path, monkeypatch):
+    """All controller operations must use the injected path before a GUI import."""
+    import pytest
+
+    def unexpected_default():
+        pytest.fail("injected recovery path consulted GUI-only default")
+
+    monkeypatch.setattr(room_checkpoint_ui, "_default_checkpoint", unexpected_default)
+    checkpoint = tmp_path / "injected-room.json"
+    media = tmp_path / "movie.mkv"
+    media.write_bytes(b"film")
+    room_checkpoint.write_checkpoint(checkpoint, [str(media)])
+    host = window(checkpoint)
+    host._offer_room_recovery()
+    host._recover_room_checkpoint()
+    assert host.queue == [str(media)]
+    host._discard_room_checkpoint()
+    assert room_checkpoint.load_checkpoint(checkpoint).items == ()
+
