@@ -392,6 +392,14 @@ class OneSegmentHlsTests(unittest.TestCase):
         session.ffmpeg = proc
         return session
 
+    def test_segment_wait_surfaces_unexpected_progress_reader_errors(self):
+        session = self._session(Path("."), None)
+        with mock.patch.object(
+                session, "_read_progress",
+                side_effect=RuntimeError("broken progress reader")):
+            with self.assertRaisesRegex(RuntimeError, "broken progress reader"):
+                session._wait_for_segments(1.0)
+
     def test_finalised_single_segment_playlist_is_accepted(self):
         from tempfile import TemporaryDirectory
         with TemporaryDirectory() as work:

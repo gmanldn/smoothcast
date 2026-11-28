@@ -2185,11 +2185,8 @@ class Session:
         hard_cap = start + max(timeout, max_wait)
         last_progress: tuple[float, int | None] | None = None
         while time.monotonic() < deadline:
-            try:
-                current = self._read_progress()
-                marker = (current.out_time, current.frame)
-            except Exception:
-                marker = None
+            current = self._read_progress()
+            marker = (current.out_time, current.frame)
             if marker is not None and marker != (0.0, None):
                 if last_progress is not None and marker != last_progress:
                     deadline = max(deadline, min(hard_cap, time.monotonic() + 10.0))
