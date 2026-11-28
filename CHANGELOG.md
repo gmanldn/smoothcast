@@ -8,11 +8,17 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: 2fac8a79bd87ea815eb86f6ad8a5b280b20abceb -->
+<!-- sc-changelog-through: 4cad94308f1b78e1a63452d39d35d19899bb60df -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **20:40:12 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **20:43:34 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **20:43:34 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`4cad94308f1b`](https://github.com/gmanldn/smoothcast/commit/4cad94308f1b78e1a63452d39d35d19899bb60df)
+
+- 🟩 **20:43:34 · Feature** — feat(update): front-page Update button works on installed copies: stage from GitHub ahead, install on click, detached bounce (Refs #138 #579) · [`b33180d3650e`](https://github.com/gmanldn/smoothcast/commit/b33180d3650e5791331d55ffc1644a24ba1c0bbc)
+
+- ⬜ **20:40:13 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`e3185d3bad05`](https://github.com/gmanldn/smoothcast/commit/e3185d3bad05575782c188cbc784ec1d2f6cb75f)
 
 - ⬜ **20:40:12 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`2fac8a79bd87`](https://github.com/gmanldn/smoothcast/commit/2fac8a79bd87ea815eb86f6ad8a5b280b20abceb)
 
