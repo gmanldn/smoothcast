@@ -154,8 +154,14 @@ class AgentTokenEfficiencyTests(unittest.TestCase):
             node for node in ast.parse(source).body
             if isinstance(node, ast.ClassDef) and node.name == "MainWindow"
         )
-        own = [m.name for m in window.body if isinstance(m, ast.FunctionDef)]
+        # Queue state lives in QueueComponent (#691); the window only delegates to it.
+        delegates = {"queue", "queue_durations", "selected_index"}
+        own = [m.name for m in window.body
+               if isinstance(m, ast.FunctionDef) and m.name not in delegates]
         self.assertEqual(own, ["__init__"], "MainWindow should only define __init__")
+        for member in window.body:
+            if isinstance(member, ast.FunctionDef) and member.name in delegates:
+                self.assertTrue(member.decorator_list, f"{member.name} must be a property accessor")
         bases = [b.id for b in window.bases if isinstance(b, ast.Name)]
         self.assertEqual(
             bases[:2],
