@@ -22,3 +22,40 @@ def test_payload_is_json_safe_and_hidden_when_healthy():
     import json
     v = recovery_view.view(StreamWatchdog().status())
     assert json.loads(json.dumps(v))["show"] is False
+
+
+class _Label:
+    def __init__(self):
+        self.css, self.text, self.visible, self.sets = set(), "", False, 0
+
+    def add_css_class(self, c): self.css.add(c)
+    def remove_css_class(self, c): self.css.discard(c)
+    def set_visible(self, v): self.visible = v
+    def set_text(self, t): self.text, self.sets = t, self.sets + 1
+
+
+def test_native_banner_follows_watchdog_without_redundant_redraws():
+    import types
+
+    import stream_watchdog
+    w = types.SimpleNamespace(recovery_banner=_Label(), _stream_watchdog=StreamWatchdog())
+    s = object()
+    def obs(t, e):
+        return w._stream_watchdog.observe(session=s, epoch=1, now=t, receiver_state="PLAYING",
+                                          owned=True, busy=False, encoder_seconds=e, receiver_seconds=e)
+    obs(0, 0)
+    obs(1, 1)
+    stream_watchdog.show_recovery(w)
+    assert not w.recovery_banner.visible
+    obs(9, 1)
+    stream_watchdog.show_recovery(w)
+    stream_watchdog.show_recovery(w)
+    assert w.recovery_banner.visible and "warning" in w.recovery_banner.css and w.recovery_banner.sets == 1
+    assert "Playback is slow" in w.recovery_banner.text
+    obs(10, 10)  # progress resumes -> banner clears
+    stream_watchdog.show_recovery(w)
+    assert not w.recovery_banner.visible
+
+
+def test_native_window_builds_the_banner():
+    assert "self.recovery_banner = Gtk.Label" in (SRC / "cast_ui.py").read_text()

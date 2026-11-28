@@ -152,12 +152,35 @@ class StreamWatchdog:
         return {**base, "stage": "ok"}
 
 
+_LEVEL_CLASS = {"warn": "warning", "info": "accent", "error": "error"}
+
+
+def show_recovery(window) -> None:
+    """Mirror ``StreamWatchdog.status`` into the native banner (duck-typed, cheap, idempotent)."""
+    label = getattr(window, "recovery_banner", None)
+    if label is None:
+        return
+    import recovery_view  # local: keeps this module importable without the view
+    v = recovery_view.view(window._stream_watchdog.status())
+    key = (v["show"], v["level"], v["title"], v["detail"])
+    if getattr(window, "_recovery_key", None) == key:
+        return  # no redundant redraw
+    window._recovery_key = key
+    for css in _LEVEL_CLASS.values():
+        label.remove_css_class(css)
+    if v["show"]:
+        label.add_css_class(_LEVEL_CLASS.get(v["level"], "accent"))
+        label.set_text(f"{v['title']} — {v['detail']}")
+    label.set_visible(bool(v["show"]))
+
+
 def recover_window(window, snapshot: progress_model.Progress, position: float | None) -> None:
     """Apply pure health verdicts to the current GTK window without blocking."""
     session = window.session
     state = session.state if session is not None else None
     if (session is None or session.mode != "transcode" or state is None):
         window._stream_watchdog.reset()
+        show_recovery(window)
         return
     info = window.device_info
     owned = playback_state.hls_session_matches(
@@ -176,6 +199,7 @@ def recover_window(window, snapshot: progress_model.Progress, position: float | 
         encoder_done=snapshot.done,
         seconds_remaining=remaining,
     )
+    show_recovery(window)
     if outcome in {"encoder_stalled", "receiver_stalled"}:
         # Restart is local/async and only permitted while the receiver
         # reports our *exact* HLS URL. Never hijack unrelated TV content.
