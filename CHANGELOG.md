@@ -8,11 +8,17 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: 0c9ea04063a03b6585aa036c044dd24b7e93f203 -->
+<!-- sc-changelog-through: f4674a2ea5f667d902849df18a1a502faec57dea -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **21:52:27 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **21:54:02 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **21:54:01 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`f4674a2ea5f6`](https://github.com/gmanldn/smoothcast/commit/f4674a2ea5f667d902849df18a1a502faec57dea)
+
+- 🟥 **21:53:36 · Fix** — fix: migrate shutdown ledger into durable state path (Refs #701) · [`ac6b5b695293`](https://github.com/gmanldn/smoothcast/commit/ac6b5b69529316a5b86479ad0285746eccd3a593)
+
+- ⬜ **21:52:28 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`d43bcc8ba00a`](https://github.com/gmanldn/smoothcast/commit/d43bcc8ba00a0f50eed9d474b5bba268d507644d)
 
 - ⬜ **21:52:26 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`0c9ea04063a0`](https://github.com/gmanldn/smoothcast/commit/0c9ea04063a03b6585aa036c044dd24b7e93f203)
 
