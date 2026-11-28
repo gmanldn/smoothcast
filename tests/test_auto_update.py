@@ -36,6 +36,24 @@ def test_cadence_is_ten_minutes_with_bounded_backoff():
     assert A.next_delay(99, rng=lambda: 0) == 3600
 
 
+def test_automatic_update_requires_explicit_consent_and_fails_closed(tmp_path, monkeypatch):
+    config_root = tmp_path / "config"
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(config_root))
+    config = config_root / "cast-control" / "config.json"
+    assert not A.setting_enabled(tmp_path / "app")
+    config.parent.mkdir(parents=True)
+    config.write_text('{"auto_update_installed": false}', encoding="utf-8")
+    assert not A.setting_enabled(tmp_path / "app")
+    config.write_text('{"auto_update_installed": true}', encoding="utf-8")
+    assert A.setting_enabled(tmp_path / "app")
+    config.write_text('{"auto_update_installed": true, "update_channel": "main"}', encoding="utf-8")
+    assert not A.setting_enabled(tmp_path / "app")
+    config.write_text('{"auto_update_installed": true, "update_channel": "develop"}', encoding="utf-8")
+    assert A.setting_enabled(tmp_path / "app")
+    config.write_text("broken", encoding="utf-8")
+    assert not A.setting_enabled(tmp_path / "app")
+
+
 def _fake(outputs):
     calls = []
 

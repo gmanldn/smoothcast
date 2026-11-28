@@ -46,7 +46,11 @@ to repeat). It never uses the working directory, so a dirty or missing checkout 
    (`*.partial`, `.*.upload.tmp` touched within 2 min; unreadable counts as busy), and either no
    playback or a qualified direct/HLS cast. The primary is asked to quit cooperatively, the build is
    installed, SmoothCast relaunches and re-adopts the stream. Otherwise it waits for the next cycle.
-4. **Off switch:** set `"auto_update_installed": false` in `config.json`.
+4. **Consent:** automatic staging is off unless Preferences saves
+   `"auto_update_installed": true` in `config.json`. Missing or unreadable
+   settings keep the timer inactive. Preferences shows this control only when
+   the installed Linux systemd timer is present; it is unavailable on the `main`
+   channel because this timer currently follows `develop`.
 
 **UNVERIFIED:** no real switch has been run on a live node; Linux/systemd only; the relaunch needs the
 timer's session to have display variables. The portal and mesh listener live in the primary, so peers

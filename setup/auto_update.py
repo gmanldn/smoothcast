@@ -211,7 +211,7 @@ def run_once(installed: Path, *, stage_root: Path, facts, flip, apply, enabled: 
 
 # ---- real wiring (Linux): facts, cooperative handoff, install, relaunch ----------------------
 
-SETTING = "auto_update_installed"      # config.json; on unless explicitly false
+SETTING = "auto_update_installed"      # config.json; requires explicit user consent
 UNIT = "smoothcast-update"
 
 
@@ -229,9 +229,10 @@ def setting_enabled(installed: Path) -> bool:
     try:
         import paths
         cfg = json.loads((paths.config_dir() / "config.json").read_text(encoding="utf-8"))
-        return not (isinstance(cfg, dict) and cfg.get(SETTING) is False)
+        return (isinstance(cfg, dict) and cfg.get(SETTING) is True
+                and cfg.get("update_channel", "develop") == "develop")
     except (OSError, ValueError, ImportError):
-        return True
+        return False
 
 
 def qualified_handoff(installed: Path) -> bool:
