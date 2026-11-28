@@ -8,13 +8,19 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: 3388e5f6a1c1acb38b0cb9f556c2cfaf729cca1b -->
+<!-- sc-changelog-through: c49201fe9970f0d83c242fcbcc5ed7456af618a1 -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **18:34:27 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **18:38:23 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **18:38:23 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`c49201fe9970`](https://github.com/gmanldn/smoothcast/commit/c49201fe9970f0d83c242fcbcc5ed7456af618a1)
+
+- 🟩 **18:38:23 · Feature** — feat: feed receiver observations into room playback log (Refs #695) · [`eec9314f5ed5`](https://github.com/gmanldn/smoothcast/commit/eec9314f5ed5911e1d1800aac0c32df3835a1b5f)
 
 - ⬜ **18:34:27 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`3388e5f6a1c1`](https://github.com/gmanldn/smoothcast/commit/3388e5f6a1c1acb38b0cb9f556c2cfaf729cca1b)
+
+- ⬜ **18:34:27 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`e2f3dd7efc8b`](https://github.com/gmanldn/smoothcast/commit/e2f3dd7efc8b1f6d8e9d92520c4d963cff3abb6f)
 
 - 🟦 **18:34:17 · Refactor** — refactor(store): hw encoder state reads through Store, quarantining corrupt records (Refs #701) · [`8c0d2ce91507`](https://github.com/gmanldn/smoothcast/commit/8c0d2ce915077dc8c52e1b1d8ea6445caa2ef1a1)
 
