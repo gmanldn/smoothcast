@@ -8,13 +8,19 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: 1d8b1f850cbbaf7972e598b9afecb869cfa4f4d7 -->
+<!-- sc-changelog-through: 04c9746390e810347b7dbd3bccdbcbee1d8c2681 -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **19:30:15 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **19:32:36 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **19:32:36 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`04c9746390e8`](https://github.com/gmanldn/smoothcast/commit/04c9746390e810347b7dbd3bccdbcbee1d8c2681)
+
+- 🟩 **19:32:35 · Feature** — feat(update): installed-node self-update core: 10-min cadence, pinned-SHA stage clone, flip gate (Refs #626 #579) (Refs #580) · [`7be9c97523a7`](https://github.com/gmanldn/smoothcast/commit/7be9c97523a743be38dd2f967979a9a0cc538e38)
 
 - ⬜ **19:30:15 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`1d8b1f850cbb`](https://github.com/gmanldn/smoothcast/commit/1d8b1f850cbbaf7972e598b9afecb869cfa4f4d7)
+
+- ⬜ **19:30:15 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`5da67091d03c`](https://github.com/gmanldn/smoothcast/commit/5da67091d03c0920b38360dc1f55082f483e8052)
 
 - 🟪 **19:30:08 · Tests** — test: assert portal media updates through event behavior (Refs #699) · [`b02bd90465d0`](https://github.com/gmanldn/smoothcast/commit/b02bd90465d0e93397fe0d0decc0dd2acd5b5814)
 
