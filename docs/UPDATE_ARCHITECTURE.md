@@ -26,9 +26,11 @@ a successful Linux/macOS/Windows regression verdict alongside trust, health and
 rollback checks. `setup/auto_update.py:qualified_regression` reads the
 push-triggered `develop-regressions.yml` verdict from the public Actions API and
 fails closed when it is pending, failed, missing, rate-limited or unreadable.
-Wiring the managed generation activation/rollback path and native launcher
-evidence remain open under #580–#582. Portable tests alone do not prove
-zero-downtime playback.
+The installed runner (`src/update_installed.py`) applies the same verdict before
+it advertises a staged build as ready, and the detached `--apply` helper checks
+it again before touching the install. Wiring the managed generation
+activation/rollback path and native launcher evidence remain open under
+#580–#582. Portable tests alone do not prove zero-downtime playback.
 
 ## Non-negotiable contracts
 

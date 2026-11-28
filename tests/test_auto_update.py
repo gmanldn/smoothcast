@@ -351,6 +351,21 @@ def test_apply_leaves_everything_alone_if_gui_never_exits(tmp_path):
     assert not ok and ev == []
 
 
+def test_apply_refuses_unqualified_build_before_touching_the_gui(tmp_path):
+    ev = []
+    stage_root = _stage_dir(tmp_path)
+
+    def boom(_sha):
+        raise OSError("offline")
+
+    for verdict in (lambda _sha: False, boom):
+        ok = A.apply_staged(tmp_path / "app", TIP, wait_pid=42, stage_root=stage_root,
+                            alive=lambda p: ev.append("alive") or False, sleep=lambda s: None,
+                            install=lambda *a: ev.append("install"), launch_app=lambda i: ev.append("launch"),
+                            verdict_fn=verdict, log=lambda m: None)
+        assert not ok and ev == []
+
+
 def test_apply_rejects_bad_sha_and_missing_stage_and_relaunches_after_failed_install(tmp_path):
     assert not A.apply_staged(tmp_path, "nope", stage_root=tmp_path, log=lambda m: None)
     assert not A.apply_staged(tmp_path, TIP, stage_root=tmp_path / "none", log=lambda m: None)
