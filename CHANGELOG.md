@@ -8,13 +8,21 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: 8d2412fbd768715962d75e49b767b1698286e155 -->
+<!-- sc-changelog-through: 6054efe88d87449175527325d8a99a43d4cf3cbd -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **22:43:54 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **22:45:58 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **22:45:58 · Maintenance** — chore(version): PATCH for issue #572 \[sc-auto-patch\] · [`6054efe88d87`](https://github.com/gmanldn/smoothcast/commit/6054efe88d87449175527325d8a99a43d4cf3cbd)
+
+- 🟥 **22:45:57 · Fix** — fix(upload): wake early-cast readers on progress (Refs #572) · [`97f171842824`](https://github.com/gmanldn/smoothcast/commit/97f1718428243ed8530a27a24eb5dd3e71eee0ef)
+
+- ⬜ **22:44:04 · Maintenance** — Merge pull request #828 from gmanldn/sc/issue-692-agent-71d5169a · [`478e1f4bb9aa`](https://github.com/gmanldn/smoothcast/commit/478e1f4bb9aa7be0fa530c35dc6f604661798e91)
 
 - ⬜ **22:43:54 · Maintenance** — chore(version): PATCH for issue #692 \[sc-auto-patch\] · [`8d2412fbd768`](https://github.com/gmanldn/smoothcast/commit/8d2412fbd768715962d75e49b767b1698286e155)
+
+- ⬜ **22:43:54 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`f7509ebd16b5`](https://github.com/gmanldn/smoothcast/commit/f7509ebd16b52befa70436bfbb8daf7542ec75ae)
 
 - 🟩 **22:43:20 · Feature** — feat: report unclean shutdown ratio (Refs #692) · [`36f537fe2720`](https://github.com/gmanldn/smoothcast/commit/36f537fe272047eb32df86b9befc76dd7a1a2b08)
 
