@@ -29,6 +29,7 @@ class StreamWatchdog:
         self.encoder_timeout = encoder_timeout
         self.receiver_timeout = receiver_timeout
         self.max_restarts = max_restarts
+        self.suspect_after = 6.0  # show "slow" long before the restart timeouts
         self.reset()
 
     def reset(self) -> None:
@@ -40,6 +41,10 @@ class StreamWatchdog:
         self._receiver_advanced_at: float | None = None
         self.restarts = 0
         self._exhausted_reported = False
+        self._eligible = False
+        self._seen_at: float | None = None
+        self._restart_at: float | None = None
+        self._restart_kind = ""
 
     @staticmethod
     def _seconds(value: object) -> float | None:
@@ -88,7 +93,11 @@ class StreamWatchdog:
             # Resume from pause/network loss without counting those seconds
             # as lost frames. Keep the session-level retry budget.
             self._encoder_advanced_at = self._receiver_advanced_at = now
+            self._eligible = False
+            self._seen_at = now
             return None
+        self._eligible = True
+        self._seen_at = now
 
         encoder_stalled = (
             self._encoder_value is not None and
@@ -113,7 +122,34 @@ class StreamWatchdog:
             return "recovery_exhausted"
         self.restarts += 1
         self._encoder_advanced_at = self._receiver_advanced_at = now
+        self._restart_at = now
+        self._restart_kind = "encoder" if encoder_stalled else "receiver"
         return "encoder_stalled" if encoder_stalled else "receiver_stalled"
+
+    def status(self) -> dict:
+        """What the user should see right now; pure read of the last ``observe``.
+
+        stage: idle | ok | suspect | recovering | exhausted. ``stalled_for`` is
+        seconds without progress on the side that is stuck (None when ok).
+        """
+        now = self._seen_at
+        base = {"stage": "idle", "stalled_for": None, "side": "", "restarts": self.restarts,
+                "max_restarts": self.max_restarts}
+        if now is None or self._session is None:
+            return base
+        if self._exhausted_reported:
+            return {**base, "stage": "exhausted", "side": self._restart_kind}
+        if not self._eligible:
+            return {**base, "stage": "ok"}
+        enc = now - self._encoder_advanced_at if self._encoder_advanced_at is not None else 0.0
+        rcv = now - self._receiver_advanced_at if self._receiver_advanced_at is not None else 0.0
+        if self._restart_at is not None and now - self._restart_at < 20.0 and max(enc, rcv) < self.suspect_after:
+            return {**base, "stage": "recovering", "side": self._restart_kind,
+                    "stalled_for": round(now - self._restart_at, 1)}
+        worst, side = (enc, "encoder") if enc >= rcv else (rcv, "receiver")
+        if worst >= self.suspect_after:
+            return {**base, "stage": "suspect", "side": side, "stalled_for": round(worst, 1)}
+        return {**base, "stage": "ok"}
 
 
 def recover_window(window, snapshot: progress_model.Progress, position: float | None) -> None:

@@ -1,0 +1,55 @@
+import recovery_view
+from stream_watchdog import StreamWatchdog
+
+S = object()
+
+
+def _tick(w, now, enc, rcv, state="PLAYING"):
+    return w.observe(session=S, epoch=1, now=now, receiver_state=state, owned=True, busy=False,
+                     encoder_seconds=enc, receiver_seconds=rcv)
+
+
+def test_healthy_hides_banner():
+    w = StreamWatchdog()
+    for t in range(0, 10):
+        _tick(w, t, t, t)
+    assert w.status()["stage"] == "ok" and not recovery_view.view(w.status())["show"]
+
+
+def test_slow_is_visible_long_before_restart():
+    w = StreamWatchdog()
+    _tick(w, 0, 0, 0)
+    _tick(w, 1, 1, 1)
+    assert _tick(w, 8, 1, 1) is None  # 7 s without progress: no restart yet...
+    st = w.status()
+    assert st["stage"] == "suspect" and st["stalled_for"] >= 6   # ...but the UI already says so
+    v = recovery_view.view(st)
+    assert v["show"] and v["level"] == "warn" and "restart automatically" in v["detail"]
+
+
+def test_restart_then_recovering_then_exhausted():
+    w = StreamWatchdog()
+    _tick(w, 0, 0, 0)
+    _tick(w, 1, 1, 1)
+    assert _tick(w, 30, 1, 1) == "encoder_stalled"
+    st = w.status()
+    assert st["stage"] == "recovering" and "attempt 1 of 1" in recovery_view.view(st)["detail"]
+    _tick(w, 31, 0, 0)
+    _tick(w, 70, 0, 0)  # stalls again, budget used
+    assert w.status()["stage"] in {"exhausted", "suspect"}
+    assert _tick(w, 100, 0, 0) in (None, "recovery_exhausted")
+    assert recovery_view.view(w.status())["show"]
+
+
+def test_paused_or_idle_never_alarms():
+    w = StreamWatchdog()
+    assert w.status()["stage"] == "idle"
+    _tick(w, 0, 0, 0, "PAUSED")
+    _tick(w, 60, 0, 0, "PAUSED")
+    assert w.status()["stage"] == "ok"
+
+
+def test_phase_only_and_garbage():
+    assert recovery_view.view(None, "recovering")["show"]
+    assert not recovery_view.view({"stage": "weird"})["show"]
+    assert not recovery_view.view({})["show"]

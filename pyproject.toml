@@ -341,6 +341,7 @@ py-modules = [
     "receiver_memory",
     "receiver_profiles",
     "receiver_sessions",
+    "recovery_view",
     "reliability_metrics",
     "remote_affordances",
     "remote_link",
