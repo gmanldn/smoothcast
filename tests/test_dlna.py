@@ -144,6 +144,51 @@ class DlnaCapabilityTests(unittest.TestCase):
             with self.assertRaisesRegex(dlna.DlnaError, "no supported MP4 or MPEG-TS"):
                 dlna.negotiate_media_type(renderer)
 
+    def test_mixed_sink_entries_choose_compatible_http_video_in_every_order(self):
+        from dataclasses import replace
+        from itertools import permutations
+        from xml.etree import ElementTree
+
+        renderer = dlna.parse_renderer(DESCRIPTION, LOCATION, "192.168.12.25")
+        entries = (
+            "malformed-entry",
+            "http-get:*:audio/mpeg:*",  # valid protocol entry, incompatible media family
+            "http-get:*:video/mp4:*",
+        )
+        for index, ordered in enumerate(permutations(entries)):
+            receiver = replace(
+                renderer,
+                connection_url=f"http://192.168.12.25:1400/mixed-{index}",
+            )
+            response = ElementTree.fromstring(
+                f"<GetProtocolInfoResponse><Sink>{','.join(ordered)}</Sink>"
+                "</GetProtocolInfoResponse>"
+            )
+            with self.subTest(entries=ordered), mock.patch.object(
+                dlna, "_soap", return_value=response
+            ) as soap:
+                self.assertEqual(dlna.negotiate_media_type(receiver), "video/mp4")
+                soap.assert_called_once_with(
+                    receiver, "GetProtocolInfo", {}, connection=True
+                )
+
+    def test_explicit_audio_only_sink_does_not_fall_back_to_supported_video(self):
+        from dataclasses import replace
+        from xml.etree import ElementTree
+
+        renderer = replace(
+            dlna.parse_renderer(DESCRIPTION, LOCATION, "192.168.12.25"),
+            connection_url="http://192.168.12.25:1400/audio-only",
+        )
+        response = ElementTree.fromstring(
+            "<GetProtocolInfoResponse><Sink>malformed-entry,"
+            "http-get:*:audio/mpeg:*,rtsp-rtp-udp:*:video/mpeg:*</Sink>"
+            "</GetProtocolInfoResponse>"
+        )
+        with mock.patch.object(dlna, "_soap", return_value=response):
+            with self.assertRaisesRegex(dlna.DlnaError, "no supported MP4 or MPEG-TS"):
+                dlna.negotiate_media_type(renderer)
+
     def test_absent_service_does_not_make_a_request(self):
         renderer = dlna.parse_renderer(DESCRIPTION, LOCATION, "192.168.12.25")
         with mock.patch.object(dlna, "_soap") as soap:
