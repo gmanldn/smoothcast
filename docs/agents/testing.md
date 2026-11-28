@@ -6,18 +6,22 @@ GNOME dock pins, discover/control the user's TV, or touch real media. Never use
 `python3 src/cast_control.py`, or bare `--self-test` in a test loop.
 Do not use the user's live X11/Wayland display or desktop DBus (D-Bus).
 
-**Owner policy:** rapid, coherent `develop` commits do not require tests.
-Physical hardware/device tests are desirable, never a prerequisite for a
-`develop` push (27 Nov 2026). Ship coherent changes without waiting for
-receivers or native hardware; record unrun checks as UNVERIFIED. This does
-not waive release qualification, ticket acceptance evidence, or the required
-lease and version-history guards.
-The Verify workflow runs manually, not on every push, and does not promote
-to `main`. Use `scripts/agent.py ship --skip-checks` for an explicitly
-unverified fast push; plain `ship` runs optional affected checks.
+**Owner policy (28 Nov 2026):** lazy scheduling, not lazy coverage or evidence.
+Each behavioural change requires a linked regression assertion, ideally proven
+red before the fix and green afterwards. Run affected headless checks before
+shipping when available; otherwise record UNVERIFIED. Coherent develop pushes
+need not wait for remote CI or native hardware, but are not release qualification.
+The automatic `develop-regressions.yml` runs the complete portable suite on
+Linux, macOS and Windows for each pushed head, without coalescing other SHAs.
+Each platform publishes SHA-bound JUnit results; the aggregate verdict requires
+all three to pass. Version transitions across the push and exact running identity
+are sanity checked. Intermediate commits in a multi-commit push are not
+individually qualified by the head result. Manual Verify, native packaging,
+real-device qualification and owner-only main integration remain separate.
 
-Use focused checks for individual tickets. Batch deeper testing for acceptance
-or on owner request. Run the full suite before a MINOR or MAJOR release bump.
+Link the issue, changed paths, regression tests, actual commands and results to
+the exact SHA in the durable handover. Missing, skipped, pending, stale or failed
+qualification is not a pass. Never weaken assertions or hide platform gaps.
 
 When testing is requested, use the headless lanes (`scripts/ci/test_scope.py`):
 
@@ -34,7 +38,7 @@ Never remove these guards or run tests repeatedly to check whether the GUI
 raises a window. `tests/gui_source.py` is for source/AST UI assertions
 without importing GTK.
 
-**Optional manual CI checks (#250-#255, #260, #262):** `ruff check src scripts setup tests smoothcast
+**Additional manual CI checks (#250-#255, #260, #262):** `ruff check src scripts setup tests smoothcast
 setup.py` fails on new violations; the 3.13 job gates `--cov-fail-under=38`
 (raise, never lower). **Types (#251):** `mypy` gates only `[tool.mypy] files`;
 widen by making `mypy src/<module>.py` clean, then listing it. `pip-audit`,

@@ -1,0 +1,82 @@
+name: Develop regression gate
+
+# Lazy scheduling: do not block a coherent push; qualify only tested SHAs.
+on:
+  push:
+    branches: [develop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  SMOOTHCAST_TEST_CONTEXT: '1'
+
+concurrency:
+  group: smoothcast-develop-regression-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  portable:
+    name: Regression suite (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Sanity-check exact checkout and complete running identity
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python -c 'import os,sys,subprocess; sys.path.insert(0,"src"); import version,commit_identity; sha=os.environ["GITHUB_SHA"]; stamp=subprocess.check_output(["git","show","-s","--format=%cI",sha],text=True).strip(); date=stamp[:10]+" "+stamp[11:13]+stamp[14:16]; assert version.RUNNING_REVISION==sha; assert version.RUNNING_COMMIT_DATE==date; assert version.identity_label()==f"{version.label()} - {date} - {commit_identity.codename(sha)}"; assert commit_identity.codename(sha)'
+          echo "Tested commit: $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+      - name: Check every version transition in the shipment
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          BASE: ${{ github.event.before }}
+        run: |
+          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
+            BASE="$(git rev-parse HEAD^)"
+          fi
+          python scripts/ci/check_version_history.py --before "$BASE" --after "$GITHUB_SHA"
+      - name: Install headless portable test dependencies
+        run: python -m pip install 'pytest>=8,<10' 'pytest-xdist>=3,<4' 'hypothesis>=6,<7' 'psutil>=5.9,<8' 'PyChromecast>=13.1.0,<15' 'catt>=0.12,<0.14'
+      - name: Compile application and launchers
+        run: |
+          python -m compileall -q src scripts setup tests
+          python -m py_compile sc.py smoothcast
+      - name: Run full portable regression suite
+        run: python -m pytest -q tests -p no:cacheprovider --tb=short -n auto --junitxml=regression-results.xml
+      - name: Preserve per-platform test evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: regressions-${{ github.sha }}-${{ matrix.os }}
+          path: regression-results.xml
+          if-no-files-found: error
+          retention-days: 30
+
+  verdict:
+    name: Exact-SHA regression verdict
+    needs: [portable]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every platform to pass
+        env:
+          RESULT: ${{ needs.portable.result }}
+        run: |
+          echo "Commit: $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          echo "Linux/macOS/Windows: $RESULT" >> "$GITHUB_STEP_SUMMARY"
+          test "$RESULT" = success

@@ -8,13 +8,15 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: d0dbf960369aeecd7e7718cf4266b45390c65baf -->
+<!-- sc-changelog-through: 1ae1ead5690167aeabf14ecb2473f5d9e3c1920a -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **20:02:49 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- 🟪 **20:10:00 · CI** — ci: require exact-SHA cross-platform regression evidence and complete trusted-stage identity (Refs #579) <!-- sc-changelog-pending -->
 
 - ⬜ **20:02:49 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`d0dbf960369a`](https://github.com/gmanldn/smoothcast/commit/d0dbf960369aeecd7e7718cf4266b45390c65baf)
+
+- ⬜ **20:02:49 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`1ae1ead56901`](https://github.com/gmanldn/smoothcast/commit/1ae1ead5690167aeabf14ecb2473f5d9e3c1920a)
 
 - 🟪 **20:01:20 · Tests** — test: prove corrupted MSI candidates fail preflight (Refs #535) · [`0c5571df43a2`](https://github.com/gmanldn/smoothcast/commit/0c5571df43a273695d1d4c020f1b030ad4b1bd5f)
 

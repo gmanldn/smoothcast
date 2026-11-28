@@ -12,6 +12,7 @@ fetch of the selected branch (and tags when provenance is verified).
 """
 from __future__ import annotations
 
+from datetime import datetime
 import re
 import subprocess
 import shutil
@@ -100,10 +101,19 @@ def candidate_manifest(repo: Path, commit: str, *, timeout: int = GIT_TIMEOUT,
 
 
 def commit_display_date(repo: Path, commit: str, timeout: int = GIT_TIMEOUT) -> str | None:
-    """The commit's committer date and time as "YYYY-MM-DD HHMM" in its own timezone, else None."""
+    """Return the exact committer date and HHMM, rejecting invalid provenance."""
+    if not _SHA.fullmatch(commit or ""):
+        return None
     value = _git(repo, ["show", "-s", "--format=%cI", commit], timeout)
-    found = re.fullmatch(r"(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2}):\d{2}(?:Z|[+-]\d{2}:\d{2})", value or "")
-    return f"{found[1]} {found[2]}{found[3]}" if found else None
+    if value is None or not re.fullmatch(
+        r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2})", value
+    ):
+        return None
+    try:
+        moment = datetime.strptime(value, "%Y-%m-%dT%H:%M:%S%z")
+    except ValueError:
+        return None
+    return f"{moment.date().isoformat()} {moment:%H%M}"
 
 
 def require_free_space(root: Path, entries: object, generations: int = 2) -> None:
@@ -134,9 +144,12 @@ def stage_trusted_candidate(root: Path, repo: Path, *, channel: str,
     commit = pin_channel_commit(repo, channel, timeout)
     if not verify(repo, commit, timeout):
         raise SourceError("Candidate signature could not be verified against a trusted key")
+    stamp = commit_display_date(repo, commit, timeout)
+    if stamp is None:
+        raise SourceError("Candidate committer date and time could not be verified; update not staged")
     with tempfile.TemporaryDirectory(prefix="smoothcast-candidate-") as scratch:
         entries = export_manifest(repo, commit, Path(scratch), timeout)
         require_free_space(root, entries)
         return managed_generations.stage_local_snapshot(
             root, Path(scratch) / "tree", commit, entries,
-            commit_date=commit_display_date(repo, commit, timeout))
+            commit_date=stamp)

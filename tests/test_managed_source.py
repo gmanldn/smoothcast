@@ -136,3 +136,43 @@ def test_staged_candidate_marker_carries_the_commit_time(tmp_path, checkout):
                                                     verify=lambda *a: True)
     lines = (staged / "src" / ".smoothcast-build").read_text().splitlines()
     assert lines == [sha, managed_source.commit_display_date(checkout, sha)]
+
+
+@pytest.mark.parametrize(("value", "expected"), [
+    ("2026-11-09T23:30:00-05:00", "2026-11-09 2330"),
+    ("2026-11-28T07:06:00Z", "2026-11-28 0706"),
+    ("2026-11-28T00:00:00+05:30", "2026-11-28 0000"),
+    (None, None),
+    ("", None),
+    ("2026-02-30T12:30:00Z", None),
+    ("2026-11-28T24:00:00Z", None),
+    ("2026-11-28T07:60:00Z", None),
+    ("2026-11-28T07:26:00+01:60", None),
+    ("2026-11-28", None),
+])
+def test_commit_display_date_requires_complete_valid_provenance(
+    tmp_path, monkeypatch, value, expected
+):
+    monkeypatch.setattr(managed_source, "_git", lambda *args: value)
+    assert managed_source.commit_display_date(tmp_path, "a" * 40) == expected
+
+
+def test_trusted_stage_refuses_missing_identity_before_export(tmp_path, checkout, monkeypatch):
+    root = tmp_path / "installed"
+    first = managed_source.stage_trusted_candidate(root, checkout, channel="develop",
+                                                   verify=lambda *a: True)
+    marker = first / "src" / ".smoothcast-build"
+    original = marker.read_bytes()
+    monkeypatch.setattr(managed_source, "commit_display_date", lambda *a: None)
+
+    def unexpected_export(*args):
+        pytest.fail("must not export a candidate without a verified date")
+
+    monkeypatch.setattr(managed_source, "export_manifest", unexpected_export)
+    with pytest.raises(managed_source.SourceError, match="committer date and time"):
+        managed_source.stage_trusted_candidate(root, checkout, channel="develop",
+                                               verify=lambda *a: True)
+    assert marker.read_bytes() == original
+    assert list((root / "releases").iterdir()) == [first]
+    assert not (root / "current").exists()
+

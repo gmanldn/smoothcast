@@ -52,6 +52,25 @@ vX.Y.Z - YYYY-MM-DD HHMM - Codename
   beside their SHA. Legacy date-only markers remain valid; no time is fabricated. Frozen distributions without embedded provenance report
   SemVer only; the Git SHA remains authoritative (`smoothcast --build-id`).
 
+## Regression evidence and rolling deployment (P0)
+
+Every pushed develop head runs [Develop regression gate](../.github/workflows/develop-regressions.yml)
+on Linux, macOS and Windows. Link the exact SHA, issue, tests, commands and
+actual results in the handover. New failures are defects, not reasons to weaken
+assertions or expand skip lists. The gate checks each version transition in the
+push and sanity-checks running identity against Git's committer date. The three
+JUnit artefacts and `Exact-SHA regression verdict` belong only to the tested head.
+Pending, failed, cancelled, missing or stale results never qualify another SHA.
+Intermediate commits require their own run before becoming deployment candidates.
+
+Rolling deployment stages immutable trusted candidates while the current generation
+stays live. New trusted stages require the exact committer date/time; missing
+provenance is an error, not a reduced identity badge. Preserve current, previous,
+user data and active media on staging failure. Before enabling automatic activation,
+#579 must enforce the exact-SHA green verdict in the updater, then complete
+platform-specific health acknowledgement and rollback; unsupported active streams
+defer activation. Native package/receiver qualification remains separate.
+
 ## Owner-controlled integration and publishing
 
 1. Explicitly inspect and review the desired develop revision and reconcile

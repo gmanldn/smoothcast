@@ -86,15 +86,18 @@ Never reserve or manually edit the changelog during feature development.
 Use `agent.py scope --files src/one.py` to drop unused production paths while
 keeping the issue lease. See [format and recovery](../CHANGELOG.md).
 
-## Lazy, risk-weighted CI — never a develop merge gate
+## Lazy scheduling, mandatory regression evidence — deployment gate
 
-Ship coherent changes to `develop` without waiting for CI or hardware. Use
-focused checks where useful. Record unrun checks as UNVERIFIED and close only
-with acceptance evidence.
+Ship coherent changes to `develop` without waiting for remote CI or hardware;
+add linked regression assertions and run affected tests where available. Each
+pushed head receives an exact-SHA three-OS portable regression run. Record unrun
+checks as UNVERIFIED and close only with acceptance evidence. Automatic activation
+requires that exact candidate's green verdict plus existing trust, staging and
+health checks. Wiring the verdict into the updater remains open under #579.
 
 | Event | Work scheduled | Purpose |
 | --- | --- | --- |
-| Ordinary `develop` push | No full Verify, native packaging or CodeQL | Eliminate redundant work from parallel agents |
+| Ordinary `develop` push | Full portable suite on Linux/macOS/Windows; exact SHA and JUnit evidence | Catch regressions asynchronously without delaying pushes |
 | One nightly deferred run (after owner merges workflow into `main`) | Headless compile, Ruff and a compact security/reliability regression set on latest `develop` | Batch many commits into one bounded check; skip real GUI and native packaging |
 | Security-sensitive portal/auth/room/transfer file push | Headless Portal Security suite only | Catch auth/ownership regressions |
 | Explicit Verify dispatch | Fast lane by default; full lane on MINOR/MAJOR | Owner-requested qualification |
@@ -104,7 +107,7 @@ with acceptance evidence.
 
 - The nightly deferred workflow checks out **`develop` explicitly**, even though GitHub's cron uses the default branch's workflow definition. Its 15-minute budget and coalescing prevent runaway checks, and it never merges, pushes or tags anything.
 - Portal push paths are intentionally narrow: cosmetic changes, general UI tweaks and most docs/tests do not trigger heavy integration tests. Obsolete security runs are cancelled when a newer revision arrives.
-- Individual agents may run small deterministic local or headless tests for risky code, but they are not a push prerequisite. Avoid re-running checks a different agent has already supplied.
+- Run focused deterministic checks and link the regression assertion to the behavioural change. Reuse evidence only for the exact same SHA.
 - **Before an owner-requested manual `develop → main` promotion**, use GitHub Actions' **Run workflow** on `develop` for Verify and security/packaging workflows. Read actual run results. Manual `main` merging is always the owner's action.
 - A scheduled GitHub workflow executes from the **default branch**; weekly CodeQL schedule modifications in `develop` take effect after merging to `main`. Manual runs on `develop` use the current workflow immediately.
 

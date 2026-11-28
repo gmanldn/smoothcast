@@ -49,9 +49,10 @@ playback, ownership, privacy and consent. Never fake readiness, hide failure or
 weaken security. [UX](docs/agents/preferences.md#ux-and-orchestration) and
 [architecture](docs/agents/architecture.md).
 
-Ship small complete slices promptly. Test lazily; hardware/device qualification
-is desirable but never blocks develop. Record skipped checks UNVERIFIED;
-ticket acceptance and release qualification are distinct. Lease, non-force
+Ship small slices promptly; lazy scheduling does not waive testing.
+Every pushed head runs the three-OS regression gate; link behaviour regression tests.
+Only exact-SHA green evidence qualifies deployment; skipped checks are UNVERIFIED.
+Native hardware and ticket acceptance remain separate gates. Lease, non-force
 and version-integrity guards still apply. **Never launch the real GUI** or
 control real receivers in tests. Use `scripts/test_gui_isolated.py`; full suite
 `python3 -m pytest -q tests`. See [testing](docs/agents/testing.md).

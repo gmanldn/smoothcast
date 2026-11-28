@@ -18,6 +18,14 @@ end-to-end playback evidence remain unverified. Owner P0: #579; related #138
 (update UI), #540 (stale GUI), #350 (source installations), #533 (Windows MSI),
 #426 (playback handoff). Reviewed 28 November 2026.
 
+## Regression qualification (P0, 28 November 2026)
+
+A new trusted stage rejects incomplete or invalid committer date/time before
+exporting files. Automatic activation must require the candidate's exact SHA to
+have a successful Linux/macOS/Windows regression verdict, alongside trust, health
+and rollback checks. CI produces the verdict; wiring it into automatic activation
+remains open under #579. Portable tests alone do not prove zero-downtime playback.
+
 ## Non-negotiable contracts
 
 1. **Running ≠ installed ≠ downloaded ≠ available.** `src/version.py` reports the version imported by the running process. A file changed on disk does not replace loaded Python/GTK DLLs, and an upstream release check is never an installation.
