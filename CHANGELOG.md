@@ -8,15 +8,21 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: 9479df554b4a4e07c430390dbc99ee3ba2f7e65b -->
+<!-- sc-changelog-through: 970d6908eb71f8ed3c10051606cb000d95a2809c -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **17:51:39 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **17:52:26 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **17:52:25 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`970d6908eb71`](https://github.com/gmanldn/smoothcast/commit/970d6908eb71f8ed3c10051606cb000d95a2809c)
+
+- 🟥 **17:52:14 · Fix** — fix(preferences): report rejected update check tasks (Refs #582) · [`022018a2bb37`](https://github.com/gmanldn/smoothcast/commit/022018a2bb376d7e3c2137711bbad6ccff998b53)
 
 - ⬜ **17:51:39 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`9479df554b4a`](https://github.com/gmanldn/smoothcast/commit/9479df554b4a4e07c430390dbc99ee3ba2f7e65b)
 
 - 🟪 **17:51:39 · Tests** — test: drive file selection by keyboard in isolated GUI (Refs #449) · [`1922cc075fc4`](https://github.com/gmanldn/smoothcast/commit/1922cc075fc476b447541c6ae8ce489b96139e09)
+
+- ⬜ **17:51:39 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`186092f683c4`](https://github.com/gmanldn/smoothcast/commit/186092f683c4ec33cf9d43c37cae19374c1ef479)
 
 - ⬜ **17:50:15 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`9bd2b13ac93e`](https://github.com/gmanldn/smoothcast/commit/9bd2b13ac93e8650bbb11334c9b14a2726cb2d0b)
 
