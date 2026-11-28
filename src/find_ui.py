@@ -64,7 +64,8 @@ class FindWindow(Adw.Window):
         self.status.set_text("Searching...")
         Async.run(lambda: self.owner._house_search(text),
                   done=lambda data: ticket == self._ticket and self._render(data, text),
-                  failed=lambda _e: self.status.set_text("Search is unavailable right now."),
+                  failed=lambda _e: ticket == self._ticket and self.status.set_text(
+                      "Search is unavailable right now."),
                   domain="media", valid=lambda: self.get_visible())
         return False
 
