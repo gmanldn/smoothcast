@@ -102,6 +102,31 @@ def test_error_log_and_support_bundle_include_only_opaque_ids(tmp_path):
     assert "Private receiver name" not in str(payload["command_traces"])
 
 
+def test_receiver_confirmation_error_log_and_diagnostics_share_one_command_id(tmp_path):
+    backend = mock.Mock()
+    backend.command.return_value = (True, "accepted")
+    backend.info.return_value = {"player_state": "PAUSED"}
+    log = error_log.ErrorLog(tmp_path / "errors.log")
+    try:
+        with mock.patch.object(castctl, "_backend", backend):
+            with command_trace.scope("cli", "pause") as record:
+                assert castctl.pause("Private receiver name")[0]
+                assert castctl.info("Private receiver name")["player_state"] == "PAUSED"
+                log.add("Playback change confirmed")
+
+        trace = next(row for row in command_trace.recent() if row["id"] == record.id)
+        assert any(event["stage"] == "receiver_confirmed" for event in trace["stages"])
+        assert f"[command:{record.id}]" in log.read()[-1]
+        payload = diagnostics.collect(error_log=log.read(), server_log=[], activity=[],
+                                      config={}, home=str(tmp_path))
+        bundled = next(row for row in payload["command_traces"] if row["id"] == record.id)
+        assert any(event["stage"] == "receiver_confirmed" for event in bundled["stages"])
+        serialized = str((log.read()[-1], bundled))
+        assert "Private receiver name" not in serialized
+    finally:
+        command_trace.clear_receiver_expectation("Private receiver name")
+
+
 def test_cross_context_wiring_and_desktop_handler_boundaries_are_explicit():
     files = {name: (ROOT / "src" / name).read_text(encoding="utf-8")
              for name in ("cast_portal.py", "async_jobs.py", "cast_session.py",
