@@ -187,3 +187,22 @@ def test_windows_virtual_adapters_lose_to_physical_without_a_receiver(virtual):
     """#210: WSL/Hyper-V/VM adapters sort ahead lexically but must not be advertised."""
     records = {virtual: [rec("10.0.0.1")], "Ethernet": [rec("192.168.1.20")]}
     assert choose(records) == "192.168.1.20"
+
+
+def test_configured_interface_reads_a_pinned_adapter_and_ignores_junk(tmp_path):
+    path = tmp_path / "config.json"
+    assert lan_interfaces.configured_interface(path) is None
+    path.write_text('{"network_interface": "  Wi-Fi 2 "}', encoding="utf-8")
+    assert lan_interfaces.configured_interface(path) == "Wi-Fi 2"
+    for bad in ('{"network_interface": 5}', '{"network_interface": ""}', "[]", "not json",
+                '{"network_interface": "' + "x" * 65 + '"}'):
+        path.write_text(bad, encoding="utf-8")
+        assert lan_interfaces.configured_interface(path) is None
+
+
+def test_pinned_adapter_wins_between_two_physical_adapters(tmp_path):
+    records = {"Ethernet": [rec("192.168.1.20")], "Wi-Fi 2": [rec("10.0.0.5")]}
+    got = lan_interfaces.select_private_lan_ip(
+        interface_addrs=interfaces(**records), interface_stats=lambda: {},
+        hostname_lookup=no_dns, preferred_interface="Wi-Fi 2")
+    assert got == "10.0.0.5"

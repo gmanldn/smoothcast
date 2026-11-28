@@ -15,6 +15,23 @@ import network_scoring
 psutil = _UNSET = object()   # imported on first use: ~25 ms we keep off the startup path (#463)
 
 
+SETTING = "network_interface"
+
+
+def configured_interface(path=None) -> str | None:
+    """Adapter name the user pinned in config.json, or None; never raises (#210)."""
+    import json
+    try:
+        if path is None:
+            import paths
+            path = paths.config_dir() / "config.json"
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RuntimeError):
+        return None
+    value = raw.get(SETTING) if isinstance(raw, dict) else None
+    return value.strip() if isinstance(value, str) and 0 < len(value.strip()) <= 64 else None
+
+
 def _load_psutil():
     global psutil
     if psutil is _UNSET:
@@ -65,6 +82,8 @@ def select_private_lan_ip(
     except ipaddress.AddressValueError:
         target = None
     if interface_addrs is None or interface_stats is None:
+        if preferred_interface is None:  # only on real enumeration; tests inject
+            preferred_interface = configured_interface()
         ps = _load_psutil()
         if interface_addrs is None:
             interface_addrs = ps.net_if_addrs if ps else lambda: {}
