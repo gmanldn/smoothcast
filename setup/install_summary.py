@@ -20,7 +20,8 @@ def facts(root: Path) -> dict[str, str]:
     added = src not in sys.path
     if added:
         sys.path.insert(0, src)
-    try:
+    stale = {name: sys.modules.pop(name) for name in ("version", "commit_identity") if name in sys.modules}
+    try:  # fresh import per root: a cached module from another checkout would mislabel this one
         import commit_identity
         import version
         out["version"] = version.label()
@@ -32,6 +33,9 @@ def facts(root: Path) -> dict[str, str]:
     except Exception:  # noqa: BLE001 - a report must never fail the install
         pass
     finally:
+        for name in ("version", "commit_identity"):
+            sys.modules.pop(name, None)
+        sys.modules.update(stale)
         if added and src in sys.path:
             sys.path.remove(src)
     return out
