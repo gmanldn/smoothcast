@@ -129,6 +129,32 @@ def test_reopening_reads_latest_config_and_updates_on_main_context():
     prefs.gain.set_value.assert_called_with(12.0)
 
 
+def test_rejected_manual_update_check_restores_retry_button():
+    UI = extracted_preferences("_check_updates_now")
+    prefs = UI()
+    prefs.owner = SimpleNamespace(cfg={"update_channel": "develop"})
+    prefs.update_check_button = mock.Mock()
+    prefs.update_status_row = mock.Mock()
+    glib = UI._check_updates_now.__globals__["GLib"]
+    dispatch = getattr(glib, "idle_add", None)
+    glib.idle_add = lambda callback, text: callback(text)
+    failed = SimpleNamespace(start_check=mock.Mock(side_effect=RuntimeError("pool closed")))
+    try:
+        with mock.patch.dict(sys.modules, {"update_facts": failed}):
+            prefs._check_updates_now()
+    finally:
+        if dispatch is None:
+            del glib.idle_add
+        else:
+            glib.idle_add = dispatch
+
+    prefs.update_check_button.set_sensitive.assert_any_call(False)
+    prefs.update_check_button.set_sensitive.assert_any_call(True)
+    prefs.update_status_row.set_subtitle.assert_any_call(
+        "The update check could not start. Please try again."
+    )
+
+
 def test_preferences_choices_delegate_to_existing_owner_callbacks():
     UI = extracted_preferences("_change_choice", "_change_switch", "_change_gain")
     prefs = UI()

@@ -38,7 +38,12 @@ class UpdatePreferencesMixin:
             self.update_check_button.set_sensitive(True)
             return False
 
-        update_facts.start_check(dict(self.owner.cfg), _ROOT, lambda text: GLib.idle_add(done, text))
+        try:
+            update_facts.start_check(
+                dict(self.owner.cfg), _ROOT, lambda text: GLib.idle_add(done, text)
+            )
+        except Exception:  # noqa: BLE001 - a rejected background task must leave retry available
+            GLib.idle_add(done, "The update check could not start. Please try again.")
 
     def _sync_update_status(self, cfg: dict) -> None:
         """Offline, read-only: running build and channel, never a check result."""
