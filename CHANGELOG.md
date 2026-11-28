@@ -8,11 +8,17 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: c4182d79fab4c69a49c678125c319c0658cd25c7 -->
+<!-- sc-changelog-through: 5fa29777ecf63b8440e2912a6475a61baf7e8afa -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **18:19:46 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **18:23:14 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **18:23:14 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`5fa29777ecf6`](https://github.com/gmanldn/smoothcast/commit/5fa29777ecf63b8440e2912a6475a61baf7e8afa)
+
+- 🟩 **18:22:59 · Feature** — feat: bind receiver status subscription to room playback store (Refs #695) · [`912dd15f5b28`](https://github.com/gmanldn/smoothcast/commit/912dd15f5b28e1694b1fe017a37041159899bb8f)
+
+- ⬜ **18:19:46 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`0f5941855cdd`](https://github.com/gmanldn/smoothcast/commit/0f5941855cdd93d2582274398a4852184d86bdd7)
 
 - ⬜ **18:19:45 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`c4182d79fab4`](https://github.com/gmanldn/smoothcast/commit/c4182d79fab4c69a49c678125c319c0658cd25c7)
 
