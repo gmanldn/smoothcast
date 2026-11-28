@@ -8,13 +8,19 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: fb5a0c3efff72bed1ebe024c0d2b90ec321e6276 -->
+<!-- sc-changelog-through: 3b75ca9c23392bcd4ccc7cf94511b5124cac9e03 -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **20:34:43 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **20:36:49 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **20:36:49 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`3b75ca9c2339`](https://github.com/gmanldn/smoothcast/commit/3b75ca9c23392bcd4ccc7cf94511b5124cac9e03)
+
+- 🟥 **20:36:28 · Fix** — fix: propagate unexpected DLNA discovery worker failures (Refs #694) · [`d8e8b813ef5b`](https://github.com/gmanldn/smoothcast/commit/d8e8b813ef5bacf091983c4b59daca470b5f354c)
 
 - ⬜ **20:34:43 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`fb5a0c3efff7`](https://github.com/gmanldn/smoothcast/commit/fb5a0c3efff72bed1ebe024c0d2b90ec321e6276)
+
+- ⬜ **20:34:43 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`3db62f32179a`](https://github.com/gmanldn/smoothcast/commit/3db62f32179a0d371bf42608a180fb9553575e3c)
 
 - 🟩 **20:34:42 · Feature** — feat(storage): read the chosen storage folder from config (Refs #767) · [`be543858779c`](https://github.com/gmanldn/smoothcast/commit/be543858779c00345caee10bda87753fb8511476)
 
