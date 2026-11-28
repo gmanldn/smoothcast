@@ -8,13 +8,19 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: 04c9746390e810347b7dbd3bccdbcbee1d8c2681 -->
+<!-- sc-changelog-through: 9fe3d1a4effd37f4a956e1d399b11929b5b3aff9 -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **19:32:36 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **19:33:48 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **19:33:48 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`9fe3d1a4effd`](https://github.com/gmanldn/smoothcast/commit/9fe3d1a4effd37f4a956e1d399b11929b5b3aff9)
+
+- 🟪 **19:33:47 · Tests** — test: Windows user data stays in profile, outside MSI tree, Unicode-safe (Refs #533) · [`8b2d22e46b99`](https://github.com/gmanldn/smoothcast/commit/8b2d22e46b9985de66642aa3ab5f23bdc6fffb1f)
 
 - ⬜ **19:32:36 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`04c9746390e8`](https://github.com/gmanldn/smoothcast/commit/04c9746390e810347b7dbd3bccdbcbee1d8c2681)
+
+- ⬜ **19:32:36 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`6168c8946834`](https://github.com/gmanldn/smoothcast/commit/6168c89468345ec3b04943b0d4758ba0cb49f27e)
 
 - 🟩 **19:32:35 · Feature** — feat(update): installed-node self-update core: 10-min cadence, pinned-SHA stage clone, flip gate (Refs #626 #579) (Refs #580) · [`7be9c97523a7`](https://github.com/gmanldn/smoothcast/commit/7be9c97523a743be38dd2f967979a9a0cc538e38)
 
