@@ -8,15 +8,21 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: 858e41bb11114a346cc6eae456e21c32e3036aca -->
+<!-- sc-changelog-through: cab539bc8da69e3697afaef9d51b694068d6ba84 -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **18:55:00 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **18:55:59 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **18:55:59 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`cab539bc8da6`](https://github.com/gmanldn/smoothcast/commit/cab539bc8da69e3697afaef9d51b694068d6ba84)
+
+- 🟦 **18:55:22 · Refactor** — refactor: move receiver status into GTK-free state (Refs #691) · [`d0b80ee33e4d`](https://github.com/gmanldn/smoothcast/commit/d0b80ee33e4de0e86e96b054a7e7e01e09fc1900)
 
 - ⬜ **18:55:00 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`858e41bb1111`](https://github.com/gmanldn/smoothcast/commit/858e41bb11114a346cc6eae456e21c32e3036aca)
 
 - 🟩 **18:55:00 · Feature** — feat: put subtitle controls on both home screens (Refs #765) · [`609db5654473`](https://github.com/gmanldn/smoothcast/commit/609db56544732b6e6899d7edca6131d24ba99f04)
+
+- ⬜ **18:55:00 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`cc49aaaa7f55`](https://github.com/gmanldn/smoothcast/commit/cc49aaaa7f551a94b4c4f03fe72edb43314e98cb)
 
 - ⬜ **18:54:46 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`2e813609d3ee`](https://github.com/gmanldn/smoothcast/commit/2e813609d3ee01d5669747d8e1d238c8a9b9a99d)
 
