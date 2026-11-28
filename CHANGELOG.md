@@ -8,15 +8,21 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: 5c1b3f45d8c08ef5555313d55ff8611d4da531aa -->
+<!-- sc-changelog-through: 241d2f49bb1a92d1868766463e792108f3301afb -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **19:26:19 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **19:27:22 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **19:27:22 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`241d2f49bb1a`](https://github.com/gmanldn/smoothcast/commit/241d2f49bb1a92d1868766463e792108f3301afb)
+
+- 🟩 **19:27:17 · Feature** — feat: fail-closed Windows MSI release evidence gate, dry-run only (Refs #538) · [`72989411fc7c`](https://github.com/gmanldn/smoothcast/commit/72989411fc7c3fa5dcc39cc4635ba200e904ca9a)
 
 - ⬜ **19:26:19 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`5c1b3f45d8c0`](https://github.com/gmanldn/smoothcast/commit/5c1b3f45d8c08ef5555313d55ff8611d4da531aa)
 
 - 🟨 **19:26:19 · Documentation** — docs: Windows MSI physical qualification run sheet, all BLOCKED (Refs #537) · [`1eaaa01bc3c1`](https://github.com/gmanldn/smoothcast/commit/1eaaa01bc3c154c1f6b16341b999516404bc03fa)
+
+- ⬜ **19:26:19 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`ffd85d93d9e7`](https://github.com/gmanldn/smoothcast/commit/ffd85d93d9e74870b73262b621280082fd177494)
 
 - ⬜ **19:26:06 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`5e7246766fb4`](https://github.com/gmanldn/smoothcast/commit/5e7246766fb4bf4b37ec2c02e1d20ffc5058dfd3)
 
