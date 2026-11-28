@@ -924,9 +924,11 @@ class _Handler(BaseHTTPRequestHandler):
             "session_id", "revision", "queue_revision", "music_autogain",
             "can_delay_subtitles", "can_toggle_subtitles",
             "length_label", "media_size", "media_details"))
+        rec = state.get("recovery")
+        recovery = (rec.get("stage"), rec.get("detail")) if isinstance(rec, dict) else None
         jobs = self.server.link_jobs
         activity = getattr(self.server, "mesh_acquisition_activity", None)
-        return (fields, items, self.server.room.seq, jobs.revision() if jobs is not None else 0,
+        return (fields, recovery, items, self.server.room.seq, jobs.revision() if jobs is not None else 0,
                 activity.revision() if activity is not None else 0, transfers)
 
     def _events(self) -> None:

@@ -74,3 +74,14 @@ def test_defaults_detect_stalls_fast_and_allow_two_restarts():
     assert obs(14, 1) == "encoder_stalled"   # was 24 s
     assert obs(40, 1) == "encoder_stalled"   # second chance
     assert obs(70, 1) == "recovery_exhausted"
+
+
+def test_recovery_change_pushes_an_event_immediately_not_after_the_resend_interval():
+    import types
+    h = types.SimpleNamespace(server=types.SimpleNamespace(
+        status_peek=None, uploads=None, link_jobs=None, room=types.SimpleNamespace(seq=1)))
+    keys = []
+    for rec in (None, {"stage": "suspect", "detail": "slow"}, {"stage": "recovering", "detail": "x"}):
+        h.server.status_peek = lambda r=rec: (0, {"recovery": r, "queue": []})
+        keys.append(portal._Handler._event_key(h))
+    assert len(set(keys)) == 3
