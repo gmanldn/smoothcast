@@ -5,7 +5,6 @@
   "test_audio_delay.py",
   "test_audio_only_media.py",
   "test_backlog_regressions.py",
-  "test_bookmarks_ui.py",
   "test_buffer_health.py",
   "test_caller_media_paths.py",
   "test_capability_gate.py",
