@@ -45,3 +45,10 @@ def test_granted_intent_survives_a_slow_install(tmp_path):
     ri.write(tmp_path, 42, now=100)
     assert ri.grant(tmp_path, 42, now=101)
     assert ri.consume(tmp_path, now=101 + 120)   # two-minute install on a busy node
+
+
+def test_pending_names_only_the_bounced_pid(tmp_path):
+    assert not ri.pending(tmp_path, 42)
+    ri.write(tmp_path, 42, now=100)
+    assert ri.pending(tmp_path, 42, now=101) and not ri.pending(tmp_path, 7, now=101)
+    assert not ri.pending(tmp_path, 42, now=100 + ri.TTL + 1)

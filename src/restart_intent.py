@@ -66,6 +66,12 @@ def grant(root: Path, pid: int, *, now: float | None = None) -> bool:
     return True
 
 
+def pending(root: Path, pid: int, *, now: float | None = None) -> bool:
+    """True when a live intent names ``pid``: this primary is being bounced, not quit."""
+    data = _load(root, time.time() if now is None else now)
+    return data is not None and data["pid"] == pid
+
+
 def consume(root: Path, *, now: float | None = None) -> bool:
     """New primary at startup: True once if a granted intent is live; always deletes the file."""
     now = time.time() if now is None else now
