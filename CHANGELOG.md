@@ -8,13 +8,19 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: 9fe3d1a4effd37f4a956e1d399b11929b5b3aff9 -->
+<!-- sc-changelog-through: 666db2096def05d84a2e67b3408c3a135acbb6e7 -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **19:33:48 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **19:34:33 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **19:34:33 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`666db2096def`](https://github.com/gmanldn/smoothcast/commit/666db2096def05d84a2e67b3408c3a135acbb6e7)
+
+- 🟥 **19:34:18 · Fix** — fix: bound portal shutdown during window close (Refs #692) · [`6bb4d3565af2`](https://github.com/gmanldn/smoothcast/commit/6bb4d3565af208f568d494c61c995fbf0ee739c1)
 
 - ⬜ **19:33:48 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`9fe3d1a4effd`](https://github.com/gmanldn/smoothcast/commit/9fe3d1a4effd37f4a956e1d399b11929b5b3aff9)
+
+- ⬜ **19:33:48 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`479b6e9429b1`](https://github.com/gmanldn/smoothcast/commit/479b6e9429b109db4334b548c751bee958cbe867)
 
 - 🟪 **19:33:47 · Tests** — test: Windows user data stays in profile, outside MSI tree, Unicode-safe (Refs #533) · [`8b2d22e46b99`](https://github.com/gmanldn/smoothcast/commit/8b2d22e46b9985de66642aa3ab5f23bdc6fffb1f)
 
