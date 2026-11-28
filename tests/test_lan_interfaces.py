@@ -177,3 +177,13 @@ def test_no_shell_command_and_portable_enumerator_is_packaged():
     assert '["hostname", "-I"]' not in source
     assert '"lan_interfaces"' in manifest
     assert '"psutil>=' in manifest
+
+
+@pytest.mark.parametrize("virtual", [
+    "vEthernet (WSL (Hyper-V firewall))", "vEthernet (Default Switch)",
+    "VMware Network Adapter VMnet8", "VirtualBox Host-Only Network", "Npcap Loopback Adapter",
+])
+def test_windows_virtual_adapters_lose_to_physical_without_a_receiver(virtual):
+    """#210: WSL/Hyper-V/VM adapters sort ahead lexically but must not be advertised."""
+    records = {virtual: [rec("10.0.0.1")], "Ethernet": [rec("192.168.1.20")]}
+    assert choose(records) == "192.168.1.20"
