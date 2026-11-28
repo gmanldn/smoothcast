@@ -8,11 +8,17 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: 0684bf6ec3f76f790665998f1bce871b8221deb9 -->
+<!-- sc-changelog-through: badfc4eba06b96184a4ff9819b910e1cfe063897 -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **19:54:53 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **20:00:38 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **20:00:38 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`badfc4eba06b`](https://github.com/gmanldn/smoothcast/commit/badfc4eba06b96184a4ff9819b910e1cfe063897)
+
+- 🟥 **20:00:18 · Fix** — fix: share adapter scoring in LAN source fallback (Refs #210) · [`e38f2b980690`](https://github.com/gmanldn/smoothcast/commit/e38f2b980690592b7cc5a167278e68579b767d80)
+
+- ⬜ **19:54:54 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`9254065f6d79`](https://github.com/gmanldn/smoothcast/commit/9254065f6d79a4fc309c469c90a64d291aaef19f)
 
 - ⬜ **19:54:53 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`0684bf6ec3f7`](https://github.com/gmanldn/smoothcast/commit/0684bf6ec3f76f790665998f1bce871b8221deb9)
 
