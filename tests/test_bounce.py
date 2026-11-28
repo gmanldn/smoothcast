@@ -70,3 +70,49 @@ def test_offline_fetch_leaves_everything_alone(tmp_path, monkeypatch, capsys):
     assert bounce.main([]) == 1
     assert not launched
     assert "untouched" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("kw,action", [
+    ({"running": True, "playback": True, "handoff": True}, "handoff"),
+    ({"running": True, "playback": True, "handoff": False}, "defer"),
+    ({"target": A, "running": True, "playback": True, "handoff": True, "restart": True}, "handoff"),
+    ({"target": A, "running": True, "playback": True, "handoff": True}, "noop"),
+    ({"running": True, "handoff": True, "dirty": True}, "refuse"),
+    ({"running": True, "handoff": True, "ancestor": False}, "refuse"),
+])
+def test_handoff_only_for_qualified_streams(kw, action):
+    assert plan(**kw) == action
+
+
+def _session(tmp_path, monkeypatch, body):
+    (tmp_path / ".cache" / "cast-control").mkdir(parents=True)
+    (tmp_path / ".cache" / "cast-control" / "session.json").write_text(body)
+    monkeypatch.setattr(bounce.Path, "home", classmethod(lambda cls: tmp_path))
+
+
+def test_qualified_handoff_table(tmp_path, monkeypatch):
+    _session(tmp_path, monkeypatch, '{"mode": "direct"}')
+    assert bounce.qualified_handoff() is True
+    _session_dir = tmp_path / ".cache" / "cast-control" / "session.json"
+    for body in ('{"mode": "dlna"}', '{"mode": "local"}', "{broken", '{"mode": "transcode", "server_pid": 0, "ffmpeg_pid": 0}'):
+        _session_dir.write_text(body)
+        assert bounce.qualified_handoff() is False, body
+
+
+def test_failed_handoff_clears_intent_and_leaves_primary(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(bounce.__file__).parent / "setup"))
+    monkeypatch.syspath_prepend(str(Path(bounce.__file__).parent / "src"))
+    import launch, paths, restart_intent
+    monkeypatch.setattr(launch, "gui_instances", lambda **kw: [4242])      # never exits
+    monkeypatch.setattr(paths, "cache_dir", lambda home=None: tmp_path)
+    monkeypatch.setattr(bounce.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 0))
+    assert bounce._handoff_quit(timeout=0.3) is False
+    assert not (tmp_path / restart_intent.NAME).exists()
+
+
+def test_two_primaries_refuse_handoff(monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(bounce.__file__).parent / "setup"))
+    monkeypatch.syspath_prepend(str(Path(bounce.__file__).parent / "src"))
+    import launch
+    monkeypatch.setattr(launch, "gui_instances", lambda **kw: [1, 2])
+    assert bounce._handoff_quit(timeout=0.1) is False

@@ -45,6 +45,8 @@ import jank_ui
 import interaction_benchmark
 import local_playback
 import demo_mode
+import paths
+import restart_intent
 import startup_cleanup
 from cast_widgets import APP_ID, APP_NAME, ICON_NAME, CSS, load_config, save_config, LevelMeter, PreviewScreen, Async
 from cast_ui import UiMixin
@@ -294,7 +296,8 @@ class CastControlApp(AppLifecycleMixin, jank_ui.JankMonitorMixin,
             shutdown_plan.begin_ledger()  # previous exit clean? (#465)
             try:
                 self._startup_report = startup_cleanup.cleanup_before_window(
-                    keep_streaming=bool(load_config().get("keep_streaming", True)),
+                    keep_streaming=bool(load_config().get("keep_streaming", True))
+                    or restart_intent.consume(paths.cache_dir()),   # a bounce handoff (#626)
                 )
                 report = self._startup_report
                 if report.stopped or report.files_removed or report.temp_dirs_removed:

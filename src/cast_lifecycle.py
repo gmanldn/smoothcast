@@ -7,6 +7,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 
+import os
 import pathlib
 
 import threading
@@ -14,7 +15,9 @@ import diagnostics
 import reliability_metrics
 
 
+import paths
 import playback_state
+import restart_intent
 
 import screenshot
 
@@ -97,8 +100,10 @@ class LifecycleController(LifecycleActionsController):
         plan.run("settings", save_settings)
         # DLNA's local HTTP server is process-owned; unlike Chromecast's HLS
         # keep-streaming path it cannot survive closing this application.
-        if w.session is not None and (
-                not w.cfg["keep_streaming"] or w.session.mode == "dlna"):
+        keep = bool(w.cfg["keep_streaming"]) or (
+            w.session is not None and w.session.mode in ("direct", "transcode")
+            and restart_intent.grant(paths.cache_dir(), os.getpid()))   # bounce handoff, one use (#626)
+        if w.session is not None and (not keep or w.session.mode == "dlna"):
             session, w.session = w.session, None
             device = w._device()
             thread = threading.Thread(target=lambda: session.stop(device), daemon=False)
