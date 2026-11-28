@@ -8,11 +8,19 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: 1ae1ead5690167aeabf14ecb2473f5d9e3c1920a -->
+<!-- sc-changelog-through: a538fbb741ac206bf52a053fd0db58244b6c6137 -->
 
 ## 2026-11-28 · UTC
 
-- 🟪 **20:10:00 · CI** — ci: require exact-SHA cross-platform regression evidence and complete trusted-stage identity (Refs #579) <!-- sc-changelog-pending -->
+- ⬜ **20:10:42 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **20:10:41 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`a538fbb741ac`](https://github.com/gmanldn/smoothcast/commit/a538fbb741ac206bf52a053fd0db58244b6c6137)
+
+- 🟥 **20:10:41 · Fix** — fix: control API token lives under %APPDATA% on Windows via paths.config\_dir (Refs #265) · [`4d1ae1c901b1`](https://github.com/gmanldn/smoothcast/commit/4d1ae1c901b166563a3a4a13cef8b6c0cdead32d)
+
+- 🟥 **20:10:41 · Fix** — fix: control API token lives under %APPDATA% on Windows via paths.config\_dir (Refs #265) · [`9ee50135a803`](https://github.com/gmanldn/smoothcast/commit/9ee50135a803955a38c8c373c26f6b67e8e44253)
+
+- 🟪 **20:09:14 · CI** — ci: require exact-SHA cross-platform regression evidence and complete trusted-stage identity (Refs #579) · [`f0b3b5bd0156`](https://github.com/gmanldn/smoothcast/commit/f0b3b5bd0156935d344ba69213250644512ab962)
 
 - ⬜ **20:02:49 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`d0dbf960369a`](https://github.com/gmanldn/smoothcast/commit/d0dbf960369aeecd7e7718cf4266b45390c65baf)
 
