@@ -51,3 +51,19 @@ to repeat). It never uses the working directory, so a dirty or missing checkout 
 **UNVERIFIED:** no real switch has been run on a live node; Linux/systemd only; the relaunch needs the
 timer's session to have display variables. The portal and mesh listener live in the primary, so peers
 see this node drop and rejoin during the restart (install time is not yet measured or pre-staged).
+
+## Front-page "Update and restart" on an installed copy (#138)
+An installed copy (no `.git`) uses `src/update_installed.py`; it never reads a source checkout.
+The button's 10-minute check compares the installed commit with the official develop tip
+(`ls-remote`, ~1 s) and stages it at once through a persistent bare cache (first stage ~8 s,
+later ones fetch only new commits), so the button appears only when the build is **already
+downloaded**. A click writes the restart intent when the cast can survive, starts a detached
+`setup/auto_update.py --apply <sha> --wait-pid <gui>`, and quits the GUI. The helper waits for that
+exact PID, runs `<stage>/setup/bootstrap.py --target <os> --yes --no-shortcuts --install-dir <install>`
+(all three platforms; forward-only: the installed commit must be an ancestor), verifies the installed
+revision, then relaunches. A failed install relaunches the previous build. Staging and install run
+niced / below-normal so the cast keeps priority. Workers outliving the GUI keep the stream running;
+the portal and mesh listener are in the GUI process, so mesh peers drop until it is back.
+
+**UNVERIFIED:** no real click-through; install duration not measured (venv is reused when healthy, so
+expected to be file copy plus health probes); macOS/Windows paths are unit-tested with fakes only.

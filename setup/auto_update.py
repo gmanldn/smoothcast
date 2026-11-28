@@ -45,9 +45,9 @@ def next_delay(failures: int = 0, rng=random.random) -> float:
 def _git(*args: str, cwd: Path | None = None, timeout: float = 30.0, run=subprocess.run) -> str:
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env.update(GIT_TERMINAL_PROMPT="0", GIT_ASKPASS="true", LC_ALL="C")
-    cmd = ["git", *(("-C", str(cwd)) if cwd else ()), *args]
+    cmd, extra = _lower(["git", *(("-C", str(cwd)) if cwd else ()), *args])
     done = run(cmd, capture_output=True, text=True, timeout=timeout, env=env,
-               stdin=subprocess.DEVNULL, check=True)
+               stdin=subprocess.DEVNULL, check=True, **extra)
     return done.stdout.strip()
 
 
@@ -278,11 +278,12 @@ def target_name() -> str | None:
         "linux" if sys.platform.startswith("linux") else sys.platform)
 
 
-def _low_priority():
-    """Run staging/installs below the cast: nice 10 on POSIX, BELOW_NORMAL on Windows."""
+def _lower(cmd: list[str]) -> tuple[list[str], dict]:
+    """Run below the cast: ``nice -n 10`` on POSIX (no preexec_fn: the GUI is threaded), BELOW_NORMAL on Windows."""
     if os.name == "nt":
-        return {"creationflags": 0x00004000}
-    return {"preexec_fn": lambda: os.nice(10)}
+        return cmd, {"creationflags": 0x00004000}
+    nice = shutil.which("nice")
+    return ([nice, "-n", "10", *cmd] if nice else cmd), {}
 
 
 def is_forward(stage: Path, installed_rev: str | None, tip: str, run=subprocess.run) -> bool:
@@ -309,9 +310,9 @@ def install_build(installed: Path, stage: Path, tip: str, *, run=subprocess.run,
         return False
     import sys
     try:
-        done = run([sys.executable, str(Path(stage) / "setup" / "bootstrap.py"), "--target", target,
-                    "--yes", "--no-shortcuts", "--install-dir", str(installed)],
-                   timeout=1800, check=False, **_low_priority())
+        cmd, extra = _lower([sys.executable, str(Path(stage) / "setup" / "bootstrap.py"), "--target", target,
+                             "--yes", "--no-shortcuts", "--install-dir", str(installed)])
+        done = run(cmd, timeout=1800, check=False, **extra)
     except (OSError, subprocess.SubprocessError):
         return False
     return done.returncode == 0 and checkout_refresh.installed_revision(Path(installed)) == tip

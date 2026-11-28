@@ -302,5 +302,14 @@ def test_install_build_runs_bootstrap_with_install_dir_and_verifies(monkeypatch,
         seen["cmd"], seen["ran"] = cmd, True
         return subprocess.CompletedProcess(cmd, 0)
     assert A.install_build(tmp_path / "app", tmp_path / "stage", TIP, run=run)
-    assert seen["cmd"][1].endswith("stage/setup/bootstrap.py")
-    assert ["--yes", "--no-shortcuts", "--install-dir", str(tmp_path / "app")] == seen["cmd"][4:8]
+    cmd = [c for c in seen["cmd"] if c not in ("-n", "10") and not c.endswith("/nice")]
+    assert cmd[1].endswith("stage/setup/bootstrap.py")
+    assert ["--yes", "--no-shortcuts", "--install-dir", str(tmp_path / "app")] == cmd[4:8]
+
+
+def test_background_work_runs_below_normal_priority():
+    cmd, extra = A._lower(["git", "x"])
+    if os.name == "nt":
+        assert extra == {"creationflags": 0x00004000}
+    else:
+        assert cmd[-2:] == ["git", "x"] and ("-n" in cmd or cmd == ["git", "x"]) and "preexec_fn" not in extra
