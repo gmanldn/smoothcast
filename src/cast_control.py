@@ -17,10 +17,8 @@ import settings
 import sys
 import threading
 import accent
-import castctl
 import density
 import sleep_fade
-import dlna
 import streamer
 import smoothcast_assets
 import stream_watchdog
@@ -71,6 +69,7 @@ from room_checkpoint_ui import RoomCheckpointController
 from room_service import RoomService
 from operation_state import OperationState
 from playback_status_state import PlaybackStatusState
+from device_catalog_state import DeviceCatalogState
 
 
 class MainWindow(UiMixin, SessionMixin, Adw.ApplicationWindow):
@@ -80,6 +79,7 @@ class MainWindow(UiMixin, SessionMixin, Adw.ApplicationWindow):
         self._room_service = RoomService()
         self._operation_state = OperationState()
         self._playback_status = PlaybackStatusState()
+        self._device_catalog = DeviceCatalogState()
         self._retry = RetryController(self)
         self._portal_queue = PortalQueueController.install(self)
         self._lifecycle = LifecycleController.install(self)
@@ -176,9 +176,6 @@ class MainWindow(UiMixin, SessionMixin, Adw.ApplicationWindow):
         self.session: streamer.Session | None = None
         self.media: streamer.MediaInfo | None = None
         self.device_info: dict | None = None
-        self.devices: list[castctl.Device] = []
-        self.dlna_devices: list[dlna.Renderer] = []
-        self._dlna_by_key: dict[str, dlna.Renderer] = {}
         # A remote URL cast has no local Session. Remember the exact URL we sent
         # so the sleep timer can stop our own stream but never a replacement.
         self._url_cast_url: str | None = None
@@ -328,6 +325,30 @@ class MainWindow(UiMixin, SessionMixin, Adw.ApplicationWindow):
     @now_playing.setter
     def now_playing(self, value: str | None) -> None:
         self._playback_status.now_playing = value
+
+    @property
+    def devices(self) -> list:
+        return self._device_catalog.devices
+
+    @devices.setter
+    def devices(self, value: list) -> None:
+        self._device_catalog.devices = value
+
+    @property
+    def dlna_devices(self) -> list:
+        return self._device_catalog.dlna_devices
+
+    @dlna_devices.setter
+    def dlna_devices(self, value: list) -> None:
+        self._device_catalog.dlna_devices = value
+
+    @property
+    def _dlna_by_key(self) -> dict:
+        return self._device_catalog.dlna_by_key
+
+    @_dlna_by_key.setter
+    def _dlna_by_key(self, value: dict) -> None:
+        self._device_catalog.dlna_by_key = value
 
 
 class CastControlApp(AppLifecycleMixin, jank_ui.JankMonitorMixin,

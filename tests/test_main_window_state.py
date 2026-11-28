@@ -20,10 +20,10 @@ SRC = pathlib.Path(__file__).parents[1] / "src" / "cast_control.py"
 
 BUSINESS_STATE = frozenset({
     "ab_repeat", "cfg", "device_info",
-    "devices", "dlna_devices", "local_playback", "media", "meter",
+    "local_playback", "media", "meter",
     "monitor", "preview", "session",
     "tracker", "update_notice",
-    "_operation_state", "_playback_status",
+    "_operation_state", "_playback_status", "_device_catalog",
 })
 
 UI_AND_WIRING = frozenset({
@@ -33,7 +33,7 @@ UI_AND_WIRING = frozenset({
     "_adjust_audio_delay", "_adjust_subtitle_delay", "_attach_update_runner", "_av",
     "_bind_surface_resize", "_build_network_activity_card", "_build_settings_card",
     "_cancel_seek_resume", "_cast_starting", "_closing", "_closing_hold", "_copy_portal_link",
-    "_discard_room_checkpoint", "_discovery", "_dlna_by_key", "_dlna_cancel", "_drop_subtitle",
+    "_discard_room_checkpoint", "_discovery", "_dlna_cancel", "_drop_subtitle",
     "_ensure_library_indexer", "_ensure_mesh_library", "_find", "_finish_shutdown",
     "_finished_handled", "_flush_reflow", "_hidden_watchdog_tick", "_house_search",
     "_hover_time", "_join_slate", "_join_slate_clear_now", "_join_slate_observe",
@@ -113,3 +113,31 @@ def test_queue_properties_forward_legacy_callers_to_the_component():
     assert proxy.queue is proxy._queue_component.paths
     assert proxy.queue_durations == {"film.mkv": 90.0}
     assert proxy.selected_index == 0
+
+
+def test_discovery_properties_forward_lists_and_lookup_to_catalog():
+    source = SRC.read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    window = next(node for node in tree.body
+                  if isinstance(node, ast.ClassDef) and node.name == "MainWindow")
+    names = {"devices", "dlna_devices", "_dlna_by_key"}
+    methods = [node for node in window.body
+               if isinstance(node, ast.FunctionDef) and node.name in names]
+    lines = source.splitlines()
+    definitions = "\n\n".join(
+        textwrap.indent("\n".join(lines[min(d.lineno for d in method.decorator_list) - 1:
+                                              method.end_lineno]), "    ")
+        for method in methods
+    )
+    namespace = {}
+    exec(compile("class DiscoveryProxy:\n" + definitions, "<discovery-proxy>", "exec"), namespace)
+    proxy = namespace["DiscoveryProxy"]()
+    proxy._device_catalog = SimpleNamespace(devices=[], dlna_devices=[], dlna_by_key={})
+    casts, renderers, by_key = ["cast"], ["renderer"], {"renderer-key": "renderer"}
+
+    proxy.devices = casts
+    proxy.dlna_devices = renderers
+    proxy._dlna_by_key = by_key
+    assert proxy.devices is casts
+    assert proxy.dlna_devices is renderers
+    assert proxy._dlna_by_key is by_key
