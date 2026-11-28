@@ -20,6 +20,7 @@ import time
 from urllib.parse import urlsplit
 
 import error_log
+import pid_probe
 import stream_health
 from stream_health import StreamHealth
 
@@ -514,7 +515,7 @@ def _session_encoder_alive(root: Path) -> bool:
         pid = int(json.loads((root / "session.json").read_text("utf-8")).get("ffmpeg_pid") or 0)
     except (OSError, ValueError, TypeError, AttributeError):
         return False
-    return pid > 1 and Path(f"/proc/{pid}").exists()
+    return pid > 1 and pid_probe.alive(pid)
 
 
 def _idle_watchdog(servers: list[ThreadingHTTPServer], *, interval: float = 60.0) -> None:

@@ -287,6 +287,7 @@ py-modules = [
     "photo_slideshow",
     "picture_adjustments",
     "picture_check",
+    "pid_probe",
     "pip_support",
     "play_from_search",
     "playback_state",
