@@ -58,7 +58,7 @@ class UpdatePreferencesMixin:
             unit_root = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
             unit_dir = unit_root / "systemd" / "user"
             timer = unit_dir / "smoothcast-update.timer"
-            enabled = unit_dir / "default.target.wants" / timer.name
+            enabled = unit_dir / "timers.target.wants" / timer.name
             return timer.is_file() and enabled.exists()
         except OSError:
             return False
