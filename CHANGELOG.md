@@ -8,11 +8,19 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: 1b7adc97f695e23045c2fda81a8c3c4a9e7d86dd -->
+<!-- sc-changelog-through: 99d3acdbd871f8d12ed2ac034327049d3d85c0e8 -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **18:49:19 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **18:51:41 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **18:51:41 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`99d3acdbd871`](https://github.com/gmanldn/smoothcast/commit/99d3acdbd871f8d12ed2ac034327049d3d85c0e8)
+
+- 🟦 **18:51:24 · Refactor** — refactor: move receiver operation flags into state (Refs #691) · [`74e9885e9eab`](https://github.com/gmanldn/smoothcast/commit/74e9885e9eabeb67be5c1087d69ba46d1f97dd87)
+
+- 🟦 **18:50:35 · Refactor** — refactor: move receiver operation flags into state (Refs #691) · [`e15151d9ec6b`](https://github.com/gmanldn/smoothcast/commit/e15151d9ec6ba5ee107fd396a9e6004519b272eb)
+
+- ⬜ **18:49:20 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`9f694391c651`](https://github.com/gmanldn/smoothcast/commit/9f694391c6510d1d63f26c9848c1dc6cba264e4a)
 
 - ⬜ **18:49:19 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`1b7adc97f695`](https://github.com/gmanldn/smoothcast/commit/1b7adc97f695e23045c2fda81a8c3c4a9e7d86dd)
 
