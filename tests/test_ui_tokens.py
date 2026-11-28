@@ -56,3 +56,19 @@ def test_snap_space():
     assert ui_tokens.snap_space(18) == 16 and ui_tokens.snap_space(5) == 4 and ui_tokens.snap_space(10) == 8
     assert ui_tokens.snap_gtk_spacing(b".a { padding: 6px 14px; margin-top: 2px; }") == \
         b".a { padding: 4px 12px; margin-top: 2px; }"
+
+
+def test_room_sections_exist_on_both_surfaces_or_state_the_gap():
+    import re
+    import panel_ui
+    tabs = {key for key, _label, _icon in panel_ui.PANEL_TABS}
+    blades = set(re.findall(r'data-room-blade="(\w+)"', portal._HTML))
+    for item in ui_tokens.ROOM_SECTIONS:
+        if item["web"] is None or item["gtk"] is None:
+            assert item.get("gap"), f"{item['key']} is on one surface only with no stated gap"
+        if item["web"]:
+            assert item["web"] in portal._HTML, item  # some panels are built client-side
+        if item["gtk"]:
+            assert item["gtk"] in tabs, item
+    assert tabs <= {i["gtk"] for i in ui_tokens.ROOM_SECTIONS}, "GTK tab missing from the model"
+    assert blades <= {i["web"] for i in ui_tokens.ROOM_SECTIONS}, "web panel missing from the model"

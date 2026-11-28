@@ -26,6 +26,18 @@ ROOM_GLANCE_FIELDS = (
     {"key": "people", "label": "People here", "web_id": "glanceWho",
      "initial": "Just you", "gtk_slot": "summary", "gtk_initial": "Just you"},
 )
+# Room sections on both surfaces (#708). ``web`` is the browser panel id, ``gtk`` the
+# ``panel_ui.PANEL_TABS`` key; None means the surface lacks it, which must be a stated gap.
+ROOM_SECTIONS = (
+    {"key": "queue", "web": "queuePanel", "gtk": "queue"},
+    {"key": "devices", "web": "screensPanel", "gtk": "devices"},
+    {"key": "people", "web": "peoplePanel", "gtk": "room"},
+    {"key": "mesh", "web": "meshPanel", "gtk": "room"},
+    {"key": "settings", "web": "advancedPanel", "gtk": "settings"},
+    {"key": "home", "web": "homePanel", "gtk": None, "gap": "GTK opens on the queue tab, no separate home panel"},
+    {"key": "find", "web": "findPanel", "gtk": None, "gap": "GTK searches from the queue toolbar, no Find tab"},
+    {"key": "info", "web": None, "gtk": "info", "gap": "browser has no Info pane"},
+)
 ROOM_GLANCE_LABELS = {item["key"]: item["label"] for item in ROOM_GLANCE_FIELDS}
 _STEPS = sorted(v for k, v in RADIUS.items() if k != "pill")
 
