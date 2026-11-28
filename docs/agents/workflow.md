@@ -1,9 +1,10 @@
 # SmoothCast agent workflow — ticket branches and automatic PR integration
 
-**Authority:** [GitHub Issues](../ISSUES.md). `develop` is the only integration
-branch. Agents never check out, commit to, or push to `develop`; every ticket
-gets a private worktree on its own `sc/issue-N-*` branch and a PR targeting
-`develop`. `main` remains owner-controlled.
+**Authority:** [GitHub Issues](../ISSUES.md). `develop` is the only active development
+branch and the only integration branch. Agents never check out, commit to, or
+push to `develop`; every ticket gets a private worktree on its own
+`sc/issue-N-*` branch and a PR targeting `develop`. `main` remains
+owner-controlled.
 
 ## Start and work
 
@@ -13,11 +14,11 @@ gets a private worktree on its own `sc/issue-N-*` branch and a PR targeting
    branch and private worktree from the latest `origin/develop`, writes a
    scoped brief and records the lease. Do not run ticket implementation from
    the owner checkout.
-2. Keep the change small, stage named files and commit via
-   `python3 scripts/agent.py ship --message "fix: concrete outcome"`.
-   Optional checks may be skipped when they delay a coherent slice; report
-   those checks as UNVERIFIED. Correctness, safety and mandatory integrity
-   checks remain required.
+2. Keep the change small, stage **named files** and commit via
+   `python3 scripts/agent.py ship --message "fix: concrete outcome (Refs #N)"`.
+   **Lazy, risk-weighted CI**: optional checks may be skipped when they delay a
+   coherent slice; report those checks as UNVERIFIED. Correctness, safety and
+   mandatory integrity checks remain required.
 3. `ship` pushes only the issue branch, creates or reuses its PR, and requests
    automatic merge into `develop`. It never pushes `develop`. GitHub merges the
    PR when repository merge rules permit; if checks or a conflict prevent
@@ -29,18 +30,26 @@ gets a private worktree on its own `sc/issue-N-*` branch and a PR targeting
 
 ## Versions and changelog
 
-`ship` adds the next PATCH and regenerates `CHANGELOG.md` on the ticket branch
-when allocation succeeds. The version-history guard checks the branch before
-opening its PR. If PATCH allocation alone fails, `ship` continues with the
-unchanged valid version; the code PR is still opened and merged. Slow test
-suites, packaging jobs and physical receiver checks do not gate source
-integration.
+`src/version.py` is canonical. `ship` adds the next PATCH and regenerates
+`CHANGELOG.md` on the ticket branch when allocation succeeds. Keep
+`pyproject.toml` aligned with `python3 scripts/sync_pyproject.py`. The
+version-history guard checks the branch before opening its PR. If PATCH
+allocation alone fails, `ship` continues with the unchanged valid version; the
+code PR is still opened and merged. Slow test suites, packaging jobs and
+physical receiver checks do not gate source integration.
 
 MINOR and MAJOR remain owner-directed. Exact-SHA CI results qualify deployment;
 they do not retroactively gate integration. Agents never push to `develop` or
 `main`, tag, publish, force-update another branch, or rewrite a colleague's
 ticket branch. `ship` may use `--force-with-lease` only on its own ticket branch
 when rebasing an open PR onto current `develop`.
+
+## Main — manual owner action only
+
+`main` is release-only. No automatic `develop → main` promotion, tagging or
+publishing happens from agent work; the owner promotes and tags manually.
+**Never lose work**: keep branches, worktrees and delivery receipts until their
+content is merged and accepted.
 
 ## Claims, recovery and cleanup
 
