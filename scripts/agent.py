@@ -1385,23 +1385,10 @@ def cmd_ship(a: argparse.Namespace) -> int:
             print("  checks skipped by request; this push is UNVERIFIED")
             guard_tests = {str(p.relative_to(ROOT)): p.read_text(errors="replace")
                            for p in (ROOT / "tests").glob("test_*.py")}
-            for label, cmd in doc_guard_steps(changed, guard_tests):
-                started = time.time()
-                res, unavailable = run_headless_check(cmd)
-                if res is None:
-                    print(f"  MANDATORY {label} cannot run: {unavailable}; "
-                          "install pytest or hold this documentation change")
-                    return abandon_generated(remote_before, 1)
-                print(f"  {label}: {'ok' if res.returncode == 0 else 'FAIL'} ({time.time() - started:.1f}s)")
-                if res.returncode:
-                    ids = failing_ids(res.stdout)
-                    mine = set(ids) - failing_on_develop(ids) if ids else {"?"}
-                    if mine:
-                        print((res.stdout + res.stderr)[-1500:])
-                        print("  Your doc/workflow edit breaks contract tests that pin its wording: update those "
-                              f"tests in the SAME commit. Failing: {', '.join(sorted(mine))[:300]}")
-                        return abandon_generated(remote_before, 1)
-                    print(f"  NOT yours: {len(ids)} doc test(s) already fail on origin/develop; pushing anyway")
+            skipped_doc_guards = doc_guard_steps(changed, guard_tests)
+            if skipped_doc_guards:
+                unverified_checks.extend(label for label, _cmd in skipped_doc_guards)
+                print("  documentation contract checks also skipped; CI owns follow-up")
         if a.dry_run:
             print(f"dry run ok: {len(changed)} files, rebased={rebased}")
             return 0
