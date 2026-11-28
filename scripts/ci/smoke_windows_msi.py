@@ -96,26 +96,29 @@ def _keep_logs(source: Path, destination: Path) -> None:
 
 
 def smoke(directory: Path, report: Path) -> None:
-    require_disposable(dict(os.environ), platform.system())
-    msi, digest, version = candidate_from(directory)
-    windows = Path(os.environ["SystemRoot"]).resolve(strict=True)
-    executable = windows / "System32" / "msiexec.exe"
-    install = Path(os.environ["LOCALAPPDATA"]) / "Programs" / "SmoothCast"
-    shortcut = (Path(os.environ["APPDATA"]) / "Microsoft" / "Windows" /
-                "Start Menu" / "Programs" / "SmoothCast" / "SmoothCast.lnk")
-    if install.exists() or shortcut.exists() or install.is_symlink():
-        raise InstallerError("existing SmoothCast installation; target is not clean")
-    if not executable.is_file():
-        raise InstallerError("trusted system msiexec missing")
-    evidence = {"source_commit": os.environ.get("GITHUB_SHA"), "version": version,
-                "sha256": digest, "os": platform.version(),
+    evidence = {"source_commit": os.environ.get("GITHUB_SHA"), "version": None,
+                "sha256": None, "os": platform.version(),
                 "target": "separate github-hosted Windows worker; sanitised CLI PATH",
                 "upgrade": "untested", "physical_gui_cast": "untested",
-                "offline_vm": "untested", "steps": {}}
+                "offline_vm": "untested", "steps": {"preflight": "pending"}}
     steps = evidence["steps"]
-    env = runtime_environment(dict(os.environ), windows)
     report.parent.mkdir(parents=True, exist_ok=True)
     try:
+        require_disposable(dict(os.environ), platform.system())
+        msi, digest, version = candidate_from(directory)
+        evidence["version"] = version
+        evidence["sha256"] = digest
+        steps["preflight"] = "pass"
+        windows = Path(os.environ["SystemRoot"]).resolve(strict=True)
+        executable = windows / "System32" / "msiexec.exe"
+        install = Path(os.environ["LOCALAPPDATA"]) / "Programs" / "SmoothCast"
+        shortcut = (Path(os.environ["APPDATA"]) / "Microsoft" / "Windows" /
+                    "Start Menu" / "Programs" / "SmoothCast" / "SmoothCast.lnk")
+        if install.exists() or shortcut.exists() or install.is_symlink():
+            raise InstallerError("existing SmoothCast installation; target is not clean")
+        if not executable.is_file():
+            raise InstallerError("trusted system msiexec missing")
+        env = runtime_environment(dict(os.environ), windows)
         with tempfile.TemporaryDirectory(prefix="SmoothCast MSI smoke ") as temp:
             root = Path(temp)
             cli = install / "SmoothCastCLI.exe"
@@ -145,6 +148,8 @@ def smoke(directory: Path, report: Path) -> None:
                 _keep_logs(root, report.parent)
                 raise
     except (InstallerError, OSError, subprocess.SubprocessError):
+        if steps["preflight"] == "pending":
+            steps["preflight"] = "fail"
         evidence["result"] = "fail"
         raise
     else:
