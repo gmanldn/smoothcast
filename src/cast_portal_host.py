@@ -91,7 +91,6 @@ class PortalHostController:
             sys.path[:0] = [str(root / "setup")]
             try:
                 import auto_update
-                import checkout_refresh
             except ImportError:
                 auto_update = None
             if auto_update is not None:
