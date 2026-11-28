@@ -8,7 +8,7 @@ TIP = "a" * 40
 
 
 def make(*, running="b" * 40, latest=TIP, stage_error=None, busy=False, preserve=False, spawn_ok=True,
-         intent_error=False, events=None):
+         intent_error=False, events=None, qualified=True):
     ev = events if events is not None else []
 
     def stage(root, tip):
@@ -26,7 +26,8 @@ def make(*, running="b" * 40, latest=TIP, stage_error=None, busy=False, preserve
         ev.append(("intent",))
     r = U.InstalledRunner("/app", stage_root="/stage", installed_rev=lambda r: running, latest=lambda: latest,
                           stage=stage, spawn_apply=spawn, busy=lambda: busy, preserve=lambda: preserve,
-                          intent=(write, lambda: ev.append(("clear",))), quit_app=lambda: ev.append(("quit",)))
+                          intent=(write, lambda: ev.append(("clear",))), quit_app=lambda: ev.append(("quit",)),
+                          qualified=qualified if callable(qualified) else (lambda _sha: qualified))
     return r, ev
 
 
@@ -42,6 +43,32 @@ def test_check_current_offline_and_stage_failure():
     r, _ = make(stage_error=RuntimeError("disk full"))
     snap = r.check()
     assert snap["state"] == "failed" and not snap["can_update"] and "disk full" in snap["message"]
+
+
+def test_check_stages_but_waits_for_green_verdict():
+    r, ev = make(qualified=False)
+    snap = r.check()
+    assert snap["state"] == "waiting" and not snap["can_update"] and "safety check" in snap["message"]
+    assert ev == [("stage", TIP)]
+    assert r.apply()["ok"] is False and ("spawn", TIP) not in ev
+    assert "waiting" in r.apply()["message"]
+
+
+def test_check_never_advertises_ready_when_verdict_is_unknown():
+    def boom(_sha):
+        raise OSError("offline")
+
+    r, _ = make(qualified=boom)
+    assert r.check()["state"] == "waiting"
+
+
+def test_waiting_update_becomes_ready_once_the_verdict_is_green():
+    verdict = {"ok": False}
+    r, ev = make(qualified=lambda _sha: verdict["ok"])
+    assert r.check()["state"] == "waiting"
+    verdict["ok"] = True
+    assert r.check()["state"] == "available"
+    assert r.apply()["ok"] is True and [e[0] for e in ev] == ["stage", "stage", "spawn", "quit"]
 
 
 def test_apply_requires_a_ready_update():

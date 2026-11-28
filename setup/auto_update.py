@@ -579,13 +579,21 @@ def pid_alive(pid: int) -> bool:
 
 def apply_staged(installed: Path, tip: str, *, wait_pid: int | None = None, stage_root: Path | None = None,
                  wait_s: float = 45.0, alive=pid_alive, sleep=time.sleep, install=None,
-                 launch_app=None, log=print) -> bool:
+                 launch_app=None, verdict_fn=None, log=print) -> bool:
     """Detached helper: wait for the GUI that asked, install the staged build, relaunch. Never kills anything.
 
     A failed install still relaunches the previous build (the installer rolls itself back).
     """
     if not _SHA.fullmatch(tip or ""):
         return False
+    if verdict_fn is not None:
+        try:
+            qualified = bool(verdict_fn(tip))
+        except Exception:  # noqa: BLE001 - an unavailable verdict must not install
+            qualified = False
+        if not qualified:
+            log("SmoothCast update: exact-SHA regression verdict is not green; nothing changed.")
+            return False
     _paths(installed)
     if stage_root is None:
         import paths
@@ -629,7 +637,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"SmoothCast update: wrote {path}")
         return 0
     if args.apply:
-        return 0 if apply_staged(installed, args.apply, wait_pid=args.wait_pid) else 1
+        return 0 if apply_staged(installed, args.apply, wait_pid=args.wait_pid,
+                                 verdict_fn=qualified_regression) else 1
     if args.run:
         _paths(installed)
         import paths
