@@ -8,6 +8,7 @@ from dataclasses import dataclass
 class PlaybackStatusState:
     """Small mutable read model shared by transport and presentation controllers."""
 
+    device_info: dict | None = None
     device_state: str = "IDLE"
     external: bool = False
     now_playing: str | None = None

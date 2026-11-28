@@ -175,7 +175,6 @@ class MainWindow(UiMixin, SessionMixin, Adw.ApplicationWindow):
         self.connect("notify::is-active", self._refresh_config_on_focus)
         self.session: streamer.Session | None = None
         self.media: streamer.MediaInfo | None = None
-        self.device_info: dict | None = None
         # A remote URL cast has no local Session. Remember the exact URL we sent
         # so the sleep timer can stop our own stream but never a replacement.
         self._url_cast_url: str | None = None
@@ -309,6 +308,14 @@ class MainWindow(UiMixin, SessionMixin, Adw.ApplicationWindow):
     @device_state.setter
     def device_state(self, value: str) -> None:
         self._playback_status.device_state = value
+
+    @property
+    def device_info(self) -> dict | None:
+        return self._playback_status.device_info
+
+    @device_info.setter
+    def device_info(self, value: dict | None) -> None:
+        self._playback_status.device_info = value
 
     @property
     def external(self) -> bool:

@@ -10,9 +10,14 @@ def test_playback_status_defaults_and_independent_instances():
     first = PlaybackStatusState()
     second = PlaybackStatusState()
 
-    assert (first.device_state, first.external, first.now_playing) == ("IDLE", False, None)
+    assert (first.device_info, first.device_state, first.external, first.now_playing) == (
+        None, "IDLE", False, None)
+    info = {"player_state": "PLAYING"}
+    first.device_info = info
     first.device_state = "PLAYING"
     first.external = True
     first.now_playing = "Film title"
     assert (first.device_state, first.external, first.now_playing) == ("PLAYING", True, "Film title")
-    assert (second.device_state, second.external, second.now_playing) == ("IDLE", False, None)
+    assert first.device_info is info
+    assert (second.device_info, second.device_state, second.external, second.now_playing) == (
+        None, "IDLE", False, None)

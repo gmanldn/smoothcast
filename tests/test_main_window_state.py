@@ -19,7 +19,7 @@ from types import SimpleNamespace
 SRC = pathlib.Path(__file__).parents[1] / "src" / "cast_control.py"
 
 BUSINESS_STATE = frozenset({
-    "ab_repeat", "cfg", "device_info",
+    "ab_repeat", "cfg",
     "local_playback", "media", "meter",
     "monitor", "preview", "session",
     "tracker", "update_notice",
@@ -120,7 +120,7 @@ def test_discovery_properties_forward_lists_and_lookup_to_catalog():
     tree = ast.parse(source)
     window = next(node for node in tree.body
                   if isinstance(node, ast.ClassDef) and node.name == "MainWindow")
-    names = {"devices", "dlna_devices", "_dlna_by_key"}
+    names = {"device_info", "devices", "dlna_devices", "_dlna_by_key"}
     methods = [node for node in window.body
                if isinstance(node, ast.FunctionDef) and node.name in names]
     lines = source.splitlines()
@@ -133,11 +133,15 @@ def test_discovery_properties_forward_lists_and_lookup_to_catalog():
     exec(compile("class DiscoveryProxy:\n" + definitions, "<discovery-proxy>", "exec"), namespace)
     proxy = namespace["DiscoveryProxy"]()
     proxy._device_catalog = SimpleNamespace(devices=[], dlna_devices=[], dlna_by_key={})
+    proxy._playback_status = SimpleNamespace(device_info=None)
     casts, renderers, by_key = ["cast"], ["renderer"], {"renderer-key": "renderer"}
 
     proxy.devices = casts
     proxy.dlna_devices = renderers
     proxy._dlna_by_key = by_key
+    info = {"player_state": "PLAYING"}
+    proxy.device_info = info
     assert proxy.devices is casts
     assert proxy.dlna_devices is renderers
     assert proxy._dlna_by_key is by_key
+    assert proxy.device_info is info
