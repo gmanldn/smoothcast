@@ -78,9 +78,26 @@ class PortalHostController:
             if app is not None:
                 GLib.idle_add(app.quit)
 
+        root = Path(__file__).resolve().parents[1]
+
+        def preserve() -> bool:
+            import importlib.util
+            spec = importlib.util.spec_from_file_location("sc_bounce", root / "bounce.py")
+            if spec is None or spec.loader is None:
+                return False
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return bool(mod.qualified_handoff())
+
+        import os
+        import paths
+        import restart_intent
+        intent = (lambda: restart_intent.write(paths.cache_dir(), os.getpid()),
+                  lambda: restart_intent.clear(paths.cache_dir()))
         server.update_runner = w.update_runner = update_action.UpdateRunner(
-            Path(__file__).resolve().parents[1], channel=settings.UpdateSettings.from_config(cfg).channel,
-            verify=cfg.get("verify_updates") is True, busy=busy, quit_app=quit_app)
+            root, channel=settings.UpdateSettings.from_config(cfg).channel,
+            verify=cfg.get("verify_updates") is True, busy=busy, quit_app=quit_app,
+            preserve=preserve, intent=intent)
 
     def _portal_timing(self) -> tuple[float | None, float]:
         """Position and total runtime for guests; external media uses the receiver's own length."""

@@ -136,3 +136,29 @@ def test_blocked_checkout_recovers_when_the_tree_is_clean(tmp_path):
     assert r.check()["state"] == "blocked"
     state["dirty"] = ""
     assert r.check()["state"] == "available"
+
+
+def test_preservable_stream_updates_without_confirmation_and_writes_intent(tmp_path):
+    log = []
+    r = ua.UpdateRunner(tmp_path, git=git_table(), busy=lambda: True, preserve=lambda: True,
+                        intent=(lambda: log.append("intent"), lambda: log.append("clear")),
+                        relaunch=lambda: log.append("relaunch") or True, quit_app=lambda: log.append("quit"))
+    r.check()
+    assert r.apply()["ok"] and log == ["intent", "relaunch", "quit"]
+    assert "playback continues" in r.message
+
+
+def test_unpreservable_or_intentless_stream_still_confirms(tmp_path):
+    for kw in ({"preserve": lambda: False, "intent": (lambda: None, lambda: None)},
+               {"preserve": lambda: True, "intent": None}):
+        r = ua.UpdateRunner(tmp_path, git=git_table(), busy=lambda: True, relaunch=lambda: True, **kw)
+        r.check()
+        assert r.apply()["needs_confirmation"]
+
+
+def test_failed_relaunch_clears_intent(tmp_path):
+    log = []
+    r = ua.UpdateRunner(tmp_path, git=git_table(), busy=lambda: True, preserve=lambda: True,
+                        intent=(lambda: log.append("intent"), lambda: log.append("clear")), relaunch=lambda: False)
+    r.check()
+    assert not r.apply()["ok"] and log == ["intent", "clear"]

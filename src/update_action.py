@@ -41,11 +41,15 @@ def spawn_relaunch(root: Path, delay: float = 3.0) -> bool:
 
 class UpdateRunner:
     def __init__(self, repo, *, channel: str = "develop", verify: bool = False,
-                 busy=lambda: False, quit_app=lambda: None, relaunch=None, git=_git) -> None:
+                 busy=lambda: False, quit_app=lambda: None, relaunch=None, git=_git,
+                 preserve=lambda: False, intent=None) -> None:
         self.repo = Path(repo)
         self.channel = channel if channel in CHANNELS else "develop"
         self.verify = verify
         self._busy, self._quit, self._git = busy, quit_app, git
+        # preserve(): the live stream can survive a restart (qualified direct/HLS handoff).
+        # intent: (write, clear) callables for the one-use restart intent (#626).
+        self._preserve, self._intent = preserve, intent
         self._relaunch = relaunch or (lambda: spawn_relaunch(self.repo))
         self._lock = threading.Lock()
         self.state, self.message, self.behind = "idle", "Not checked yet.", 0
@@ -107,9 +111,12 @@ class UpdateRunner:
         with self._lock:
             if self.state != "available":
                 return {"ok": False, "message": "No update is ready. Check for updates first."}
-            if self._busy() and not confirmed:
-                return {"ok": False, "needs_confirmation": True,
-                        "message": "Something is playing. Updating restarts SmoothCast and interrupts it."}
+            keep = False
+            if self._busy():
+                keep = bool(self._intent) and bool(self._preserve())
+                if not keep and not confirmed:
+                    return {"ok": False, "needs_confirmation": True,
+                            "message": "Something is playing. Updating restarts SmoothCast and interrupts it."}
             self.state, self.message = "updating", "Installing the update…"
         if self.verify:
             import update_control
@@ -120,8 +127,16 @@ class UpdateRunner:
         if self._git(self.repo, ["merge", "--ff-only", f"origin/{self.channel}"], 60) is None:
             self._set("failed", "The update could not be applied cleanly. Nothing was changed.")
             return {"ok": False, "message": self.message}
-        self._set("restarting", "Updated. Restarting SmoothCast…", 0)
+        if keep:
+            try:
+                self._intent[0]()
+            except Exception:  # noqa: BLE001 - no intent means the stream would stop; fall back to asking
+                keep = False
+        self._set("restarting", "Updated. Restarting controls; playback continues…" if keep
+                  else "Updated. Restarting SmoothCast…", 0)
         if not self._relaunch():
+            if keep:
+                self._intent[1]()
             self._set("failed", "Updated, but SmoothCast could not restart itself. Please reopen it.")
             return {"ok": False, "message": self.message}
         self._quit()
