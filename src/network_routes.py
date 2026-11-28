@@ -42,6 +42,28 @@ _VPN_INTERFACE = re.compile(
 )
 
 
+_VIRTUAL_INTERFACE = re.compile(r"^(?:docker|br-|veth|virbr|vmnet|vboxnet|lo\b|vEthernet|cni|flannel|podman)", re.I)
+
+
+def score_interfaces(names: list[str], route_iface: str | None = None) -> list[tuple[str, int]]:
+    """Rank interface names best-first for LAN casting (#210). Pure.
+
+    The interface the OS actually routes to the receiver wins; real NICs beat
+    VPN/tunnel adapters, which beat virtual bridges and loopback. Ties keep input order.
+    """
+    def score(name: str) -> int:
+        if route_iface and name == route_iface:
+            return 100
+        if name.lower() == "lo" or name.lower().startswith("lo"):
+            return 0
+        if _VIRTUAL_INTERFACE.match(name):
+            return 5
+        if _VPN_INTERFACE.match(name):
+            return 10
+        return 50
+    return sorted(((n, score(n)) for n in names), key=lambda t: -t[1])
+
+
 def _valid_source(value: str) -> str | None:
     try:
         address = ipaddress.IPv4Address(value)

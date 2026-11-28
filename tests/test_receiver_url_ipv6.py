@@ -59,3 +59,10 @@ def test_route_source6_reports_unroutable():
     import network_routes as nr
     src, why = nr.route_source6("2001:db8::1", socket_factory=lambda *a: _Sock(fail=True))
     assert src is None and "OSError" in why
+
+
+def test_score_interfaces_prefers_route_then_real_nics():
+    import network_routes as nr
+    names = ["lo", "docker0", "tun0", "eth0", "wlan0", "br-1a2b"]
+    assert [n for n, _ in nr.score_interfaces(names)] == ["eth0", "wlan0", "tun0", "docker0", "br-1a2b", "lo"]
+    assert nr.score_interfaces(names, route_iface="tun0")[0][0] == "tun0"   # tunnel is the real route
