@@ -182,6 +182,8 @@ def main(argv: list[str] | None = None) -> int:
     checks.append(firewall)
     from doctor_ssdp import ssdp
     checks.append(ssdp)
+    from doctor_storage import storage
+    checks.append(storage)
     if args.receiver:
         from doctor_vpn import receiver_checks
         checks.extend(receiver_checks(args.receiver))
