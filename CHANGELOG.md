@@ -8,13 +8,19 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: e5e65e75839e8517444f42656f21864907f4d86b -->
+<!-- sc-changelog-through: c822de8c48eed5a990fd2c270d61fcf721f337c9 -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **19:02:11 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **19:02:48 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **19:02:48 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`c822de8c48ee`](https://github.com/gmanldn/smoothcast/commit/c822de8c48eed5a990fd2c270d61fcf721f337c9)
+
+- 🟦 **19:02:48 · Refactor** — refactor: low-end probe runs on task\_runtime, not a raw thread (Refs #696) · [`8333b1ad14c6`](https://github.com/gmanldn/smoothcast/commit/8333b1ad14c6e1e69251d159f0b04b800fd69f54)
 
 - ⬜ **19:02:11 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`e5e65e75839e`](https://github.com/gmanldn/smoothcast/commit/e5e65e75839e8517444f42656f21864907f4d86b)
+
+- ⬜ **19:02:11 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`97f52a4dc8f2`](https://github.com/gmanldn/smoothcast/commit/97f52a4dc8f2a3ddf54bc03f20f1145a010ba4eb)
 
 - 🟦 **19:02:10 · Refactor** — refactor: move discovery catalog into state (Refs #691) · [`caf4e691d34c`](https://github.com/gmanldn/smoothcast/commit/caf4e691d34c31174417e763c06e4bb951b3945c)
 
