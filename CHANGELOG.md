@@ -8,11 +8,17 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: 92dd1b0bbd272954bd3550bdaecf8f6b617d432d -->
+<!-- sc-changelog-through: 536614ab0e18c359e7c7483a1e3dd9bbb4f10cf3 -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **22:10:43 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **22:13:38 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **22:13:38 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`536614ab0e18`](https://github.com/gmanldn/smoothcast/commit/536614ab0e18c359e7c7483a1e3dd9bbb4f10cf3)
+
+- 🟪 **22:13:37 · Tests** — test: fence rejected DLNA seeks to their session (Refs #802) · [`54d327f7be76`](https://github.com/gmanldn/smoothcast/commit/54d327f7be76d9243e463ca14a781812162cef39)
+
+- ⬜ **22:10:44 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`dd1ff4a1b0d9`](https://github.com/gmanldn/smoothcast/commit/dd1ff4a1b0d94dd555f51e211c5d709948dd9d8a)
 
 - ⬜ **22:10:43 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`92dd1b0bbd27`](https://github.com/gmanldn/smoothcast/commit/92dd1b0bbd272954bd3550bdaecf8f6b617d432d)
 
