@@ -1,3 +1,4 @@
+import math
 import threading
 
 import room_service as svc
@@ -41,6 +42,30 @@ def test_stale_base_revision_is_refused():
     r = svc.RoomService()
     r.command({"kind": "add", "key": "k1", "item": "a"})
     assert r.command({"kind": "add", "key": "k2", "item": "b", "base_revision": 0})["reason"] == "stale_revision"
+
+
+def test_receiver_poller_is_single_flight_and_only_its_reports_update_playback():
+    r = svc.RoomService()
+    assert r.command({"kind": "claim", "key": "c", "owner": "gui"})["ok"]
+    assert r.command({"kind": "play", "key": "p", "owner": "gui", "item": "film"})["ok"]
+    assert r.command({"kind": "attach_poller", "key": "a", "receiver": "tv-a"})["ok"]
+    rejected = r.command({"kind": "attach_poller", "key": "b", "receiver": "tv-b"})
+    assert (rejected["ok"], rejected["reason"]) == (False, "rejected")
+    assert r.command({"kind": "report", "key": "wrong", "receiver": "tv-b", "position": 30})["ok"] is False
+    assert r.command({"kind": "report", "key": "pos", "receiver": "tv-a", "position": 30})["ok"]
+    assert r.snapshot()["playback"] == {
+        "revision": 4, "owner": "gui", "status": "playing", "item": "film",
+        "position": 30.0, "poller": "tv-a",
+    }
+    assert r.command({"kind": "detach_poller", "key": "d", "receiver": "tv-a"})["ok"]
+    assert r.command({"kind": "attach_poller", "key": "e", "receiver": "tv-b"})["ok"]
+
+
+def test_poller_positions_require_finite_nonnegative_numbers():
+    r = svc.RoomService()
+    for value in (True, "2", -1, math.inf, math.nan):
+        result = r.command({"kind": "report", "key": str(value), "receiver": "tv", "position": value})
+        assert (result["ok"], result["reason"]) == (False, "bad_payload")
 
 
 def test_concurrent_adds_keep_a_gapless_log():
