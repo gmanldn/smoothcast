@@ -18,7 +18,7 @@ STATES = ("idle", "checking", "current", "blocked", "available", "updating", "re
 
 def _git(repo: Path, args: list[str], timeout: int = 30) -> str | None:
     try:
-        done = subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True, timeout=timeout)
+        done = subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
     except (OSError, subprocess.TimeoutExpired):
         return None
     return done.stdout.strip() if done.returncode == 0 else None

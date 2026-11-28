@@ -7,7 +7,8 @@ import ast
 import pathlib
 
 SRC = pathlib.Path(__file__).resolve().parents[1] / "src"
-FILES = ("loudness.py", "font_attachments.py", "hdr_tonemap.py", "screenshot.py", "preflight.py")
+FILES = ("loudness.py", "font_attachments.py", "hdr_tonemap.py", "screenshot.py", "preflight.py",
+         "error_tail.py", "update_action.py", "update_control.py")
 
 
 def test_media_tool_text_captures_name_encoding_and_errors():

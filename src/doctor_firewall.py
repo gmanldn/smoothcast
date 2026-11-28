@@ -17,7 +17,7 @@ PORT_HINT = "the SmoothCast portal and HLS ports (shown in Preferences)"
 
 def _run(cmd: list[str]) -> tuple[int, str]:
     try:
-        p = subprocess.run(cmd, capture_output=True, text=True, timeout=3)
+        p = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=3)
         return p.returncode, p.stdout
     except (OSError, subprocess.SubprocessError):
         return 127, ""
