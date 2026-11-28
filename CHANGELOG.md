@@ -8,13 +8,21 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: 5fe06a941b15dd327f3ea0b19642df712e70df3a -->
+<!-- sc-changelog-through: c042f2d39a4903e74718168e70fcce6a04a8aeee -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **11:34:31 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **16:40:32 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **16:40:32 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`c042f2d39a49`](https://github.com/gmanldn/smoothcast/commit/c042f2d39a4903e74718168e70fcce6a04a8aeee)
+
+- 🟪 **16:40:30 · Tests** — test(hw\_port): replace lambda assignment flagged by ruff (Refs #703) · [`e72210f2d7e1`](https://github.com/gmanldn/smoothcast/commit/e72210f2d7e12386f38e774a1fc9e3fef667bf08)
+
+- 🟥 **16:39:56 · Fix** — fix(streamer): VAAPI device from probed render node, drop fixed path (Refs #703) · [`0831f9a94875`](https://github.com/gmanldn/smoothcast/commit/0831f9a9487521cfd7d030cc875839ce6ac46d38)
 
 - ⬜ **11:34:31 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`5fe06a941b15`](https://github.com/gmanldn/smoothcast/commit/5fe06a941b15dd327f3ea0b19642df712e70df3a)
+
+- ⬜ **11:34:31 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`c87524111887`](https://github.com/gmanldn/smoothcast/commit/c8752411188755a561f378dcf6392e397f1b9730)
 
 - 🟪 **11:34:27 · Tests** — test(arch): contract test for all nine extracted MainWindow controllers (Refs #691) · [`d6aa2df4cd88`](https://github.com/gmanldn/smoothcast/commit/d6aa2df4cd8855c0e77c502f84afda6cd12c74c0)
 
