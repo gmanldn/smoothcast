@@ -12,6 +12,7 @@ import threading
 from typing import Callable
 
 import command_trace
+import failure_boundary
 
 # (workers, waiting jobs).  Short control/status work cannot queue behind
 # FFmpeg conversion or library scanning.  No new runtime dependency.
@@ -147,7 +148,11 @@ class WorkDomains:
                     value = job.work()
                 except Exception as exc:  # noqa: BLE001 - worker failure is logged and reported
                     suffix = f" [command:{job.trace_id}]" if job.trace_id else ""
-                    self._log(f"Async {domain} work failed{suffix}", exc_info=True)
+                    failure = failure_boundary.describe(exc)
+                    self._log(
+                        f"Async {domain} work failed [code:{failure.code}]{suffix}",
+                        exc_info=True,
+                    )
                     expected = exc if isinstance(exc, UserFacingError) else exc.__cause__
                     message = (expected.user_message if isinstance(expected, UserFacingError)
                                else _FAILURE_MESSAGES.get(domain, _DEFAULT_FAILURE))

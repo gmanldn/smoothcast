@@ -198,6 +198,7 @@ def test_worker_failure_log_carries_original_command_trace_id():
                                  domain="transport")
         callbacks.get(timeout=2)()
         assert any(f"[command:{trace.id}]" in item for item in failures)
+        assert any("[code:internal.unexpected]" in item for item in failures)
         assert not any("Private filename" in item for item in failures)
     finally:
         domain.shutdown()
