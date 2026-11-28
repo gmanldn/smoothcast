@@ -11,14 +11,13 @@ automatic release PR or dependency on main's version or CI verdict.
   `develop` and merged there; no agent, test or CI promotes `main`.
 - Every development slice is also identified by its Git SHA (`smoothcast
   --build-id`); `smoothcast --version` remains the semantic baseline.
-- `agent.py ship` refreshes `origin/develop`, checks claims and version
-  integrity, rebases only unpublished code and fast-forward pushes. It never
-  automatically promotes a release or writes to main.
-- Owner policy (27 Nov 2026): strongly prefer one canonical PATCH increment per
-  nonempty shipment to `develop`, independent of ticket closure or release
-  qualification. Allocation failure alone must not block a valid unchanged-version
-  shipment; version-history integrity remains mandatory. MINOR and MAJOR are
-  owner-directed. Historical generated unpublished version-only commits remain recoverable.
+- `agent.py ship` works from a private per-ticket branch, opens/reuses a PR into
+  `develop`, and requests automatic merge. Agents never push ticket code
+  directly to `develop`.
+- `ship` adds one PATCH and regenerates the changelog on the ticket branch
+  when allocation succeeds. A PATCH allocation failure alone falls back to an
+  unchanged valid version, so it cannot block the source PR. MINOR and MAJOR
+  are owner-directed.
 - Source checkout, downloaded, installed and running processes can differ;
   changing a file on disk does not activate a running build.
 

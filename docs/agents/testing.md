@@ -9,8 +9,11 @@ Do not use the user's live X11/Wayland display or desktop DBus (D-Bus).
 **Owner policy (28 Nov 2026):** lazy scheduling, not lazy coverage or evidence.
 Each behavioural change requires a linked regression assertion, ideally proven
 red before the fix and green afterwards. Run affected headless checks before
-shipping when available; otherwise record UNVERIFIED. Coherent develop pushes
-need not wait for remote CI or native hardware, but are not release qualification.
+opening a PR when available; otherwise record UNVERIFIED. Ticket PRs may merge
+without waiting for remote CI or native hardware under current repository
+rules, but merge is not release qualification. The PATCH and changelog travel
+in the ticket branch when allocation succeeds; a PATCH allocation failure
+does not block source integration.
 The automatic `develop-regressions.yml` runs the complete portable suite on
 Linux, macOS and Windows for each pushed head, without coalescing other SHAs.
 Each platform publishes SHA-bound JUnit results; the aggregate verdict requires
