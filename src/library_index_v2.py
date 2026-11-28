@@ -225,6 +225,25 @@ class LibraryIndexer:
         import stat as _stat
         return path if _stat.S_ISREG(info.st_mode) and os.access(path, os.R_OK) else None
 
+    def revalidate(self, key: object) -> tuple[int, int] | None:
+        """Return current size and only if a shared indexed file still hashes to its key."""
+        if not isinstance(key, str):
+            return None
+        entry = self.entry(key)
+        path = self.resolve_path(key)
+        if entry is None or path is None:
+            return None
+        try:
+            before = path.stat()
+            current_key = fingerprint.quick_hash(path)
+            after = path.stat()
+        except OSError:
+            return None
+        if (current_key != key or before.st_size != after.st_size
+                or before.st_mtime_ns != after.st_mtime_ns):
+            return None
+        return after.st_size, entry["folder_id"]
+
     def search_rows(self, text: object, limit: int = 50) -> list[dict]:
         """Ranked local rows (shared folders only) for peers' live queries."""
         with self._lock:
