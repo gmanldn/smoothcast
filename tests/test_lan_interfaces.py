@@ -60,6 +60,20 @@ def test_up_physical_wins_over_virtual_or_down_interface():
     assert choose(records, states=states) == "192.168.5.26"
 
 
+def test_shared_interface_scorer_rejects_newer_vpn_names_and_honours_preference():
+    records = {
+        "WireGuard": [rec("10.0.0.220")],
+        "Ethernet": [rec("10.0.0.12")],
+        "Wi-Fi": [rec("10.0.0.14")],
+    }
+    assert choose(records, "10.0.0.5") == "10.0.0.12"
+    assert lan_interfaces.select_private_lan_ip(
+        "10.0.0.5", interface_addrs=interfaces(**records),
+        interface_stats=lambda: {}, hostname_lookup=no_dns,
+        preferred_interface="Wi-Fi",
+    ) == "10.0.0.14"
+
+
 def test_portal_client_address_ignores_receiver_route():
     records = {
         "wg0": [rec("10.6.0.10", "255.255.255.0")],
