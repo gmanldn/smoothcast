@@ -8,15 +8,21 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: d5b84e32cd106f68f0197895f163d83d5d08209a -->
+<!-- sc-changelog-through: cc95a00686dacbea7dc338139d5b0eb90150f092 -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **19:43:46 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **19:44:17 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **19:44:17 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`cc95a00686da`](https://github.com/gmanldn/smoothcast/commit/cc95a00686dacbea7dc338139d5b0eb90150f092)
+
+- 🟩 **19:44:17 · Feature** — feat: Windows route interface lookup so the VPN doctor check works on Windows (Refs #210) · [`f0b3bcb4e37e`](https://github.com/gmanldn/smoothcast/commit/f0b3bcb4e37ef95838d40b898132a06b26d25f70)
 
 - ⬜ **19:43:46 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`d5b84e32cd10`](https://github.com/gmanldn/smoothcast/commit/d5b84e32cd106f68f0197895f163d83d5d08209a)
 
 - 🟥 **19:43:46 · Fix** — fix: retain Windows MSI preflight failure evidence (Refs #535) · [`f5bbbbc94627`](https://github.com/gmanldn/smoothcast/commit/f5bbbbc94627095dc55b4ba6c8ae8b3128969af9)
+
+- ⬜ **19:43:46 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`2e0b9b2408ed`](https://github.com/gmanldn/smoothcast/commit/2e0b9b2408edf66988fcd79a9ba9421b2683e3d0)
 
 - ⬜ **19:43:14 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`2cc885474223`](https://github.com/gmanldn/smoothcast/commit/2cc885474223e37f905e04f59a4d460ae748838d)
 
