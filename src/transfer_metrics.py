@@ -24,18 +24,22 @@ def jain(xs: list[float]) -> float:
 
 
 def summarise(run: dict) -> dict:
-    """run: bytes, elapsed_s, link_bps?, ttfb_s, playable_s, chunk_ms[], per_client_bytes[], corrupt_bytes, retransmitted, cpu_pct, rss_mb, fsyncs, fds_before/after, stalls."""
+    """Summarise measured transfer data; unknown or inapplicable values stay None."""
     el = max(float(run.get("elapsed_s") or 0), 1e-9)
     b = float(run.get("bytes") or 0)
     link = run.get("link_bps")
-    ch = list(run.get("chunk_ms") or [])
+    latency = list(run.get("operation_ms", run.get("chunk_ms", [])) or [])
+    fds_before, fds_after = run.get("fds_before"), run.get("fds_after")
+    leaked_fds = (int(fds_after) - int(fds_before)
+                  if isinstance(fds_before, int) and isinstance(fds_after, int) else None)
+    stalls = run.get("stalls")
     return {"mib_s": round(b / MIB / el, 3), "link_fraction": round(b / el * 8 / link, 3) if link else None,
             "ttfb_s": run.get("ttfb_s"), "playable_s": run.get("playable_s"),
-            "chunk_ms": {f"p{p}": percentile(ch, p) for p in (50, 95, 99)},
+            "operation_ms": {f"p{p}": percentile(latency, p) for p in (50, 95, 99)},
             "fairness": round(jain(list(run.get("per_client_bytes") or [])), 3),
             "corrupt_bytes": int(run.get("corrupt_bytes") or 0), "retransmitted": int(run.get("retransmitted") or 0),
-            "cpu_pct": run.get("cpu_pct"), "rss_mb": run.get("rss_mb"), "fsyncs": int(run.get("fsyncs") or 0),
-            "leaked_fds": int(run.get("fds_after") or 0) - int(run.get("fds_before") or 0), "stalls": int(run.get("stalls") or 0)}
+            "cpu_pct": run.get("cpu_pct"), "rss_mb": run.get("rss_mb"), "fsyncs": run.get("fsyncs"),
+            "leaked_fds": leaked_fds, "stalls": int(stalls) if isinstance(stalls, int) else None}
 
 
 def invariants(s: dict) -> list[str]:
@@ -43,9 +47,9 @@ def invariants(s: dict) -> list[str]:
     bad = []
     if s["corrupt_bytes"]:
         bad.append(f"corrupt bytes: {s['corrupt_bytes']}")
-    if s["leaked_fds"] > 0:
+    if s["leaked_fds"] is not None and s["leaked_fds"] > 0:
         bad.append(f"leaked file descriptors: {s['leaked_fds']}")
-    if s["stalls"]:
+    if s["stalls"] is not None and s["stalls"] > 0:
         bad.append(f"active playback stalled {s['stalls']} time(s)")
     if s["fairness"] < 0.5:
         bad.append(f"unfair shares (Jain {s['fairness']})")
@@ -57,9 +61,10 @@ def compare(base: dict, now: dict, tolerance: float = 0.25) -> list[str]:
     out = []
     if base.get("mib_s") and now["mib_s"] < base["mib_s"] * (1 - tolerance):
         out.append(f"throughput {now['mib_s']} MiB/s < baseline {base['mib_s']} by more than {int(tolerance * 100)}%")
-    b99 = (base.get("chunk_ms") or {}).get("p99")
-    if b99 and now["chunk_ms"]["p99"] > b99 * (1 + tolerance):
-        out.append(f"p99 chunk latency {now['chunk_ms']['p99']} ms > baseline {b99}")
+    b99 = (base.get("operation_ms", base.get("chunk_ms")) or {}).get("p99")
+    current_latency = now.get("operation_ms", now.get("chunk_ms", {})) or {}
+    if b99 and current_latency.get("p99", 0) > b99 * (1 + tolerance):
+        out.append(f"p99 operation latency {current_latency['p99']} ms > baseline {b99}")
     return out
 
 

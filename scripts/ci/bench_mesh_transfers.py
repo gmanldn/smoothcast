@@ -17,6 +17,10 @@ from pathlib import Path
 from threading import Thread
 import time
 import urllib.request
+try:
+    import resource
+except ImportError:  # resource is not available on Windows.
+    resource = None
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 import transfer_metrics
@@ -31,6 +35,15 @@ CHUNK = 64 * 1024
 def payload(size: int, seed: int) -> bytes:
     rng = random.Random(seed)
     return rng.randbytes(size)
+
+
+def _usage():
+    if resource is None:
+        return None, None
+    usage = resource.getrusage(resource.RUSAGE_SELF)
+    # Linux reports KiB; macOS reports bytes.
+    rss_bytes = usage.ru_maxrss if sys.platform == "darwin" else usage.ru_maxrss * 1024
+    return usage.ru_utime + usage.ru_stime, rss_bytes
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -86,6 +99,7 @@ def run_scenario(name: str, data: bytes, clients: int, rtt_ms: float, bandwidth_
     destination, dest_thread, dest_url = server(rtt_ms, bandwidth_mbps, int(drop_first))
     latencies, delivered = [], []
     started = time.perf_counter()
+    cpu_before, _ = _usage()
     first_byte = None
     retries = 0
     try:
@@ -152,13 +166,25 @@ def run_scenario(name: str, data: bytes, clients: int, rtt_ms: float, bandwidth_
             if name not in {"guests-playing", "progressive-playing"}:
                 delivered.append(len(received))
             elapsed = time.perf_counter() - started
+            cpu_after, rss_peak_bytes = _usage()
             record = {"bytes": sum(delivered), "elapsed_s": elapsed,
-                      "ttfb_s": first_byte, "playable_s": first_byte,
-                      "chunk_ms": latencies, "per_client_bytes": delivered,
-                      "corrupt_bytes": corrupt, "retransmitted": len(data) * retries, "stalls": 0,
-                      "fds_before": 0, "fds_after": 0}
+                      "ttfb_s": first_byte, "playable_s": None,
+                      "operation_ms": latencies, "per_client_bytes": delivered,
+                      "corrupt_bytes": corrupt, "retransmitted": len(data) * retries,
+                      # This synthetic transport has no decoder, fsync, or active
+                      # playback owner. Unknown is safer than claiming zero stalls.
+                      "stalls": None, "fsyncs": None, "fds_before": None, "fds_after": None,
+                      "cpu_pct": (max(0.0, (cpu_after - cpu_before) / elapsed * 100)
+                                  if cpu_before is not None and cpu_after is not None else None),
+                      "rss_mb": rss_peak_bytes / (1024 * 1024) if rss_peak_bytes is not None else None}
             summary = transfer_metrics.summarise(record)
             return {"scenario": name, "summary": summary,
+                    "measurement_limits": [
+                        "latency samples are full transfer-operation durations, not per-chunk timings",
+                        "playable_s and active-playback stalls require a real player",
+                        "fsync count requires a disk-backed production-path run",
+                        "file-descriptor leak delta is unavailable in this synthetic transport",
+                    ],
                     "bottleneck_hypothesis": transfer_metrics.bottleneck(record),
                     "invariants": transfer_metrics.invariants(summary)}
     finally:
@@ -189,7 +215,7 @@ def main() -> int:
     scenarios = SCENARIOS if args.scenario == "all" else (args.scenario,)
     runs = [run_scenario(scenario, payload(size, args.seed), args.clients, args.rtt_ms, args.bandwidth_mbps, args.drop_first_upload)
             for size in sizes.values() for scenario in scenarios]
-    report = {"schema": 1, "machine": platform.platform(), "python": platform.python_version(),
+    report = {"schema": 2, "machine": platform.platform(), "python": platform.python_version(),
               "seed": args.seed, "size_bytes": sizes, "runs": runs}
     if args.baseline:
         baseline = json.loads(args.baseline.read_text(encoding="utf-8"))
