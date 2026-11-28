@@ -8,13 +8,19 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: a0ab55d7005833f49593136e19f0a83b6a490424 -->
+<!-- sc-changelog-through: 43263ae96fe7cd4018c650f1d58831f53d39f9e9 -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **22:04:35 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **22:06:08 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **22:06:08 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`43263ae96fe7`](https://github.com/gmanldn/smoothcast/commit/43263ae96fe7cd4018c650f1d58831f53d39f9e9)
+
+- 🟥 **22:05:53 · Fix** — fix: ignore disconnects from replaced Cast connections (Refs #786) · [`0c39aa8f9e33`](https://github.com/gmanldn/smoothcast/commit/0c39aa8f9e333ce688225fa67ba78d3e820c6997)
 
 - ⬜ **22:04:35 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`a0ab55d70058`](https://github.com/gmanldn/smoothcast/commit/a0ab55d7005833f49593136e19f0a83b6a490424)
+
+- ⬜ **22:04:35 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`497c2ab55204`](https://github.com/gmanldn/smoothcast/commit/497c2ab552042e1751ecb28c865f5fcd614b0d19)
 
 - 🟩 **22:04:34 · Feature** — feat: add persistent install state database (Refs #823) · [`c1fd67382daa`](https://github.com/gmanldn/smoothcast/commit/c1fd67382daa9f7870f71a0f44a8a3d3d9f22d3d)
 
