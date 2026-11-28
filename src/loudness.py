@@ -184,7 +184,7 @@ def analyze(path: str | os.PathLike, track: int, profile: str,
             [media_tools.resolve_media_tool("ffmpeg"), "-hide_banner", "-loglevel", "info", "-nostats", "-i", str(path), "-map",
              f"0:a:{track}", "-vn", "-sn", "-dn", "-af", ",".join(filters),
              "-f", "null", "-"],
-            capture_output=True, text=True, timeout=max(1.0, min(float(timeout), 60.0)),
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=max(1.0, min(float(timeout), 60.0)),
         )
     except (OSError, subprocess.SubprocessError, ValueError, OverflowError):
         return None

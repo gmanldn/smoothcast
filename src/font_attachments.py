@@ -69,7 +69,7 @@ def list_fonts(path: pathlib.Path) -> list[FontAttachment]:
                 "-show_entries", "stream=index,codec_type:stream_tags=filename,mimetype",
                 "-of", "json", str(path),
             ],
-            capture_output=True, text=True, timeout=30, check=False,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30, check=False,
         )
     except Exception:  # noqa: BLE001 - a probe failure must never break a cast
         return []
@@ -115,7 +115,7 @@ def _extract_one(source: pathlib.Path, attachment: FontAttachment, destination: 
                 "-dump_attachment:t:" + str(attachment.ordinal), str(destination),
                 "-i", str(source), "-map", "0", "-c", "copy", "-f", "null", "-",
             ],
-            capture_output=True, text=True, timeout=60, check=False,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60, check=False,
         )
     except Exception:  # noqa: BLE001 - a failed dump must never break a cast
         destination.unlink(missing_ok=True)

@@ -44,7 +44,7 @@ def filters_available() -> bool:
     try:
         result = subprocess.run(
             [media_tools.resolve_media_tool("ffmpeg"), "-hide_banner", "-filters"],
-            capture_output=True, text=True, timeout=8, check=False,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=8, check=False,
         )
     except (OSError, subprocess.TimeoutExpired):
         return False

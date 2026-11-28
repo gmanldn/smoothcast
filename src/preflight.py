@@ -77,7 +77,7 @@ def check_media(
             ]
             try:
                 result = subprocess.run(
-                    args, capture_output=True, text=True, timeout=max(2, min(timeout, 60)),
+                    args, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=max(2, min(timeout, 60)),
                 )
             except subprocess.TimeoutExpired as exc:
                 raise PreflightError("Audio decoder check timed out", code="ffmpeg.decoder_timeout") from exc
@@ -168,7 +168,7 @@ def check_media(
         ])
         try:
             result = subprocess.run(
-                args, capture_output=True, text=True, timeout=max(2, min(timeout, 60)),
+                args, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=max(2, min(timeout, 60)),
             )
         except subprocess.TimeoutExpired as exc:
             raise PreflightError("MKV decoder check timed out", code="ffmpeg.decoder_timeout") from exc
@@ -193,7 +193,7 @@ def check_media(
                 [media_tools.resolve_media_tool("ffprobe"), "-v", "error", "-select_streams", "v:0",
                  "-count_frames", "-show_entries", "stream=nb_read_frames",
                  "-of", "json", str(output)],
-                capture_output=True, text=True, timeout=8,
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=8,
             )
             streams = (json.loads(verify.stdout or "{}").get("streams") or [])
             frames = int(streams[0].get("nb_read_frames") or 0) if streams else 0
