@@ -8,13 +8,19 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: 7a0b8d5bf33f0be28a320b0a0e0c22704b6caba5 -->
+<!-- sc-changelog-through: 663f203b3531fdf76d16ab39729402f9a5c19ee5 -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **19:17:31 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **19:18:03 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **19:18:03 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`663f203b3531`](https://github.com/gmanldn/smoothcast/commit/663f203b3531fdf76d16ab39729402f9a5c19ee5)
+
+- 🟩 **19:18:03 · Feature** — feat: secret-free signing-order contract for Windows MSI candidate (Refs #536) · [`6f9e4ac08a80`](https://github.com/gmanldn/smoothcast/commit/6f9e4ac08a807602b2959a816f492f0e07c98148)
 
 - ⬜ **19:17:31 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`7a0b8d5bf33f`](https://github.com/gmanldn/smoothcast/commit/7a0b8d5bf33f0be28a320b0a0e0c22704b6caba5)
+
+- ⬜ **19:17:31 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`b4d936ab575d`](https://github.com/gmanldn/smoothcast/commit/b4d936ab575d4c9b120d6c2e67389a4cd11df96c)
 
 - 🟪 **19:16:12 · Tests** — test: exercise bookmark mixin behavior directly (Refs #699) · [`e7c40ea0e2a0`](https://github.com/gmanldn/smoothcast/commit/e7c40ea0e2a017182f820744389f7a39e66e165b)
 
