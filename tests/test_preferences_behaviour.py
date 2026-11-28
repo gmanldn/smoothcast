@@ -135,6 +135,7 @@ def test_rejected_manual_update_check_restores_retry_button():
     prefs = UI()
     prefs.owner = SimpleNamespace(cfg={"update_channel": "develop"})
     prefs.update_check_button = mock.Mock()
+    prefs.update_cancel_button = mock.Mock()
     prefs.update_status_row = mock.Mock()
     glib = UI._check_updates_now.__globals__["GLib"]
     dispatch = getattr(glib, "idle_add", None)
@@ -163,6 +164,7 @@ def test_unaccepted_manual_update_check_restores_retry_button():
     prefs = UI()
     prefs.owner = SimpleNamespace(cfg={"update_channel": "develop"})
     prefs.update_check_button = mock.Mock()
+    prefs.update_cancel_button = mock.Mock()
     prefs.update_status_row = mock.Mock()
     glib = UI._check_updates_now.__globals__["GLib"]
     dispatch = getattr(glib, "idle_add", None)
@@ -294,3 +296,41 @@ def test_picture_changes_without_a_film_update_the_global_defaults():
         "picture_contrast", SimpleNamespace(get_value=lambda: 1.2))
     assert prefs.owner.cfg["picture_contrast"] == 1.2
     assert "picture_by_file" not in prefs.owner.cfg
+
+
+def test_cancelling_a_manual_update_check_restores_retry_and_ignores_late_result():
+    UI = extracted_preferences("_check_updates_now", "_cancel_update_check")
+    UI._check_updates_now.__globals__["_ROOT"] = ROOT
+    prefs = UI()
+    prefs.owner = SimpleNamespace(cfg={"update_channel": "develop"})
+    prefs.update_check_button = mock.Mock()
+    prefs.update_cancel_button = mock.Mock()
+    prefs.update_status_row = mock.Mock()
+    glib = UI._check_updates_now.__globals__["GLib"]
+    queued = []
+    dispatch = getattr(glib, "idle_add", None)
+    glib.idle_add = lambda callback, text: queued.append((callback, text))
+    import update_facts
+    seen = {}
+
+    def fake_start(cfg, root, on_done, scope=None):
+        seen["scope"], seen["on_done"] = scope, on_done
+        return True
+    try:
+        with mock.patch.object(update_facts, "start_check", fake_start):
+            prefs._check_updates_now()
+            prefs.update_cancel_button.set_visible.assert_called_with(True)
+            prefs._cancel_update_check()
+            assert seen["scope"].cancelled
+            seen["on_done"]("late result")
+            for callback, text in queued:
+                callback(text)
+    finally:
+        if dispatch is None:
+            del glib.idle_add
+        else:
+            glib.idle_add = dispatch
+    prefs.update_check_button.set_sensitive.assert_called_with(True)
+    prefs.update_cancel_button.set_visible.assert_called_with(False)
+    prefs.update_status_row.set_subtitle.assert_called_with("Update check cancelled. Nothing was changed.")
+    prefs._cancel_update_check()  # idempotent

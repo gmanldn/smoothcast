@@ -56,12 +56,16 @@ def check_now(cfg: dict, root) -> str:
     return f"{status.headline}. {status.detail} Version {release}. No files were changed."
 
 
-def start_check(cfg: dict, root, on_done) -> bool:
-    """Run ``check_now`` on the bounded network pool; report whether it was accepted."""
+def start_check(cfg: dict, root, on_done, scope=None) -> bool:
+    """Run ``check_now`` on the bounded network pool; report whether it was accepted.
+
+    Pass a ``scope`` from ``task_runtime`` to let the caller cancel; a cancelled
+    check never calls ``on_done``.
+    """
     import task_runtime
     rt = task_runtime.shared()
     future = rt.submit(
-        "network", rt.scope(deadline=60.0), lambda _s: check_now(cfg, root),
+        "network", scope or rt.scope(deadline=60.0), lambda _s: check_now(cfg, root),
         lambda result, error: on_done(
             result if error is None else f"Update check failed: {error}"
         ),

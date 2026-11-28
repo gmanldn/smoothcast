@@ -25,27 +25,49 @@ class UpdatePreferencesMixin:
         self.update_check_button.set_tooltip_text(
             "Contacts the update source once, read-only. Nothing is installed or restarted.")
         self.update_check_button.connect("clicked", lambda _b: self._check_updates_now())
+        self.update_cancel_button = Gtk.Button(label="Cancel", valign=Gtk.Align.CENTER, visible=False)
+        self.update_cancel_button.set_tooltip_text("Stop waiting for the update check. Nothing is changed.")
+        self.update_cancel_button.connect("clicked", lambda _b: self._cancel_update_check())
+        self.update_status_row.add_suffix(self.update_cancel_button)
         self.update_status_row.add_suffix(self.update_check_button)
         group.add(self.update_status_row)
 
     def _check_updates_now(self) -> None:
+        import task_runtime
         import update_facts
+        scope = task_runtime.shared().scope(deadline=60.0)
+        self._update_check_scope = scope
         self.update_check_button.set_sensitive(False)
+        self.update_cancel_button.set_visible(True)
         self.update_status_row.set_subtitle("Checking for updates… playback is not interrupted.")
 
         def done(text: str) -> bool:
+            if self._update_check_scope is not scope:  # cancelled: ignore the late result
+                return False
+            self._update_check_scope = None
             self.update_status_row.set_subtitle(text)
             self.update_check_button.set_sensitive(True)
+            self.update_cancel_button.set_visible(False)
             return False
 
         try:
             started = update_facts.start_check(
-                dict(self.owner.cfg), _ROOT, lambda text: GLib.idle_add(done, text)
+                dict(self.owner.cfg), _ROOT, lambda text: GLib.idle_add(done, text), scope
             )
             if not started:
                 GLib.idle_add(done, "The update check could not start. Please try again.")
         except Exception:  # noqa: BLE001 - a rejected background task must leave retry available
             GLib.idle_add(done, "The update check could not start. Please try again.")
+
+    def _cancel_update_check(self) -> None:
+        scope = getattr(self, "_update_check_scope", None)
+        if scope is None:
+            return
+        self._update_check_scope = None
+        scope.cancel()
+        self.update_status_row.set_subtitle("Update check cancelled. Nothing was changed.")
+        self.update_check_button.set_sensitive(True)
+        self.update_cancel_button.set_visible(False)
 
     def _sync_update_status(self, cfg: dict) -> None:
         """Offline, read-only: running build and channel, never a check result."""
