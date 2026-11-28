@@ -142,7 +142,9 @@ def stop(window: object, *, graceful: bool | None = None) -> None:
     from a live restart intent naming this process."""
     if graceful is None:
         try:
-            import os, paths, restart_intent
+            import os
+            import paths
+            import restart_intent
             graceful = not restart_intent.pending(paths.cache_dir(), os.getpid())
         except Exception:  # noqa: BLE001 - unknown means the normal goodbye
             graceful = True
