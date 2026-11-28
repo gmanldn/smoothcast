@@ -8,13 +8,19 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: 2b1f6e9e3f49084b4f70eb4d5a2217786b11afa6 -->
+<!-- sc-changelog-through: 9cb3cefd2521e5f956d7024d1c5a54cb54c59165 -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **19:45:41 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **19:46:41 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **19:46:41 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`9cb3cefd2521`](https://github.com/gmanldn/smoothcast/commit/9cb3cefd2521e5f956d7024d1c5a54cb54c59165)
+
+- 🟥 **19:46:41 · Fix** — fix: preserve ticket lease duration through shipment (Refs #766) · [`f912462bc9fe`](https://github.com/gmanldn/smoothcast/commit/f912462bc9feceee334f8a5b793d19bd227a7888)
 
 - ⬜ **19:45:41 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`2b1f6e9e3f49`](https://github.com/gmanldn/smoothcast/commit/2b1f6e9e3f49084b4f70eb4d5a2217786b11afa6)
+
+- ⬜ **19:45:41 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`276c910d9f03`](https://github.com/gmanldn/smoothcast/commit/276c910d9f039557d499d0826807d647ea465d52)
 
 - 🟪 **19:45:36 · Tests** — test: ratchet against new unreviewed POSIX-only API in src (Refs #265) · [`07988f5c802b`](https://github.com/gmanldn/smoothcast/commit/07988f5c802b77b4c9cb7d72e3f82c1947064544)
 
