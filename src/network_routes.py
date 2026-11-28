@@ -64,6 +64,31 @@ def score_interfaces(names: list[str], route_iface: str | None = None) -> list[t
     return sorted(((n, score(n)) for n in names), key=lambda t: -t[1])
 
 
+def classify_topology(*, source: str | None, receiver: str, tcp_ok: bool | None,
+                      discovered: bool | None, route_iface: str | None = None,
+                      netmask_bits: int = 24) -> tuple[str, str]:
+    """Name the likely network problem as (code, plain advice). Pure (#210).
+
+    ``tcp_ok``/``discovered`` are None when untested. Codes: ok, no_route, vpn_route,
+    other_subnet, client_isolation, mdns_blocked, unreachable.
+    """
+    if source is None:
+        return "no_route", "No network route to the TV. Check Wi-Fi/Ethernet is connected."
+    if route_iface and _VPN_INTERFACE.match(route_iface):
+        return "vpn_route", "Traffic to the TV goes through a VPN. Enable local network access or split tunnel."
+    try:
+        same = ipaddress.ip_address(receiver) in ipaddress.ip_network(f"{source}/{netmask_bits}", strict=False)
+    except ValueError:
+        same = True
+    if not same and tcp_ok is not True:
+        return "other_subnet", "The TV is on a different network or VLAN; put both on one network or enter its address manually."
+    if tcp_ok is False:
+        return "client_isolation", "The TV does not answer. Guest Wi-Fi or client isolation may block devices from each other."
+    if tcp_ok and discovered is False:
+        return "mdns_blocked", "The TV is reachable but not discovered. Multicast looks blocked; add it by address."
+    return "ok", ""
+
+
 def _valid_source(value: str) -> str | None:
     try:
         address = ipaddress.IPv4Address(value)

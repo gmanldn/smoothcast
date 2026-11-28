@@ -66,3 +66,16 @@ def test_score_interfaces_prefers_route_then_real_nics():
     names = ["lo", "docker0", "tun0", "eth0", "wlan0", "br-1a2b"]
     assert [n for n, _ in nr.score_interfaces(names)] == ["eth0", "wlan0", "tun0", "docker0", "br-1a2b", "lo"]
     assert nr.score_interfaces(names, route_iface="tun0")[0][0] == "tun0"   # tunnel is the real route
+
+
+def test_classify_topology_cases():
+    import network_routes as nr
+    c = nr.classify_topology
+    base = dict(receiver="192.168.1.50", tcp_ok=True, discovered=True)
+    assert c(source=None, **base)[0] == "no_route"
+    assert c(source="192.168.1.9", route_iface="wg0", **base)[0] == "vpn_route"
+    assert c(source="10.0.0.9", receiver="192.168.1.50", tcp_ok=False, discovered=None)[0] == "other_subnet"
+    assert c(source="192.168.1.9", receiver="192.168.1.50", tcp_ok=False, discovered=None)[0] == "client_isolation"
+    assert c(source="192.168.1.9", receiver="192.168.1.50", tcp_ok=True, discovered=False)[0] == "mdns_blocked"
+    assert c(source="192.168.1.9", **base) == ("ok", "")
+    assert c(source="10.0.0.9", receiver="192.168.1.50", tcp_ok=True, discovered=True)[0] == "ok"   # routed fine
