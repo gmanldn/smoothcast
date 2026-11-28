@@ -8,13 +8,19 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: f301f1d5ad8ba9a8b13c7212d4d8ffb82a712aae -->
+<!-- sc-changelog-through: 06b7e99120d301d17df704ff41f09baca5599e40 -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **21:55:33 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **21:56:51 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **21:56:51 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`06b7e99120d3`](https://github.com/gmanldn/smoothcast/commit/06b7e99120d301d17df704ff41f09baca5599e40)
+
+- 🟩 **21:56:50 · Feature** — feat: payload verifier names files whose path would breach Windows MAX\_PATH for per-user installs (Refs #265) · [`b4efc1253ac9`](https://github.com/gmanldn/smoothcast/commit/b4efc1253ac9a06358cee154d5a146591e618a6f)
 
 - ⬜ **21:55:33 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`f301f1d5ad8b`](https://github.com/gmanldn/smoothcast/commit/f301f1d5ad8ba9a8b13c7212d4d8ffb82a712aae)
+
+- ⬜ **21:55:33 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`43cda86099ea`](https://github.com/gmanldn/smoothcast/commit/43cda86099ea301a24f66f6db84a42ef1f16f35d)
 
 - 🟪 **21:55:32 · Tests** — test: verify media HEAD avoids payload reads (Refs #814) · [`4745f1c549ba`](https://github.com/gmanldn/smoothcast/commit/4745f1c549ba6546a3d4d347c5153b42a8e5c278)
 
