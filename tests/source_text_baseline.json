@@ -37,7 +37,6 @@
   "test_hls_port.py",
   "test_hls_recovery.py",
   "test_idle_chrome.py",
-  "test_idle_slate.py",
   "test_idle_timers.py",
   "test_import_budget.py",
   "test_installed_artifact_contract.py",

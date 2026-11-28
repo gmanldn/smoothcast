@@ -8,11 +8,13 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: ad57247a79b0046f080fbab34493997af6a0c608 -->
+<!-- sc-changelog-through: e22b401d9f2baeff87ba1971bb702b6e6507e620 -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **16:46:45 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- 🟪 **16:48:17 · Tests** — test: remove idle slate source-text assertion (Refs #699) (Refs #699) <!-- sc-changelog-pending -->
+
+- ⬜ **16:46:46 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`e22b401d9f2b`](https://github.com/gmanldn/smoothcast/commit/e22b401d9f2baeff87ba1971bb702b6e6507e620)
 
 - ⬜ **16:46:45 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`ad57247a79b0`](https://github.com/gmanldn/smoothcast/commit/ad57247a79b0046f080fbab34493997af6a0c608)
 
