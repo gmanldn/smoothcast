@@ -119,6 +119,54 @@ class ServerLogTests(unittest.TestCase):
         self.assertEqual(body, b"")
         payload_read.assert_not_called()
 
+    def test_sparse_media_ranges_read_only_the_requested_slices(self):
+        media = self.root / "segment-00000.ts"
+        size = 1024 * 1024 * 1024
+        first = bytes(index % 251 for index in range(1024))
+        last = b"Z" * 4096
+        with media.open("wb") as fixture:
+            fixture.write(first)
+            fixture.seek(size - len(last))
+            fixture.write(last)
+
+        read_sizes = []
+        seek_offsets = []
+        real_read = server.os.read
+        real_lseek = server.os.lseek
+
+        def counted_read(fd, count):
+            read_sizes.append(count)
+            return real_read(fd, count)
+
+        def counted_lseek(fd, offset, whence):
+            seek_offsets.append(offset)
+            return real_lseek(fd, offset, whence)
+
+        with mock.patch.object(server.os, "read", side_effect=counted_read), \
+             mock.patch.object(server.os, "lseek", side_effect=counted_lseek):
+            end_status, end_headers, end_body = self.request(
+                "GET", "/segment-00000.ts",
+                {"Range": f"bytes={size - len(last)}-{size - 1}"},
+            )
+            start_status, start_headers, start_body = self.request(
+                "GET", "/segment-00000.ts", {"Range": "bytes=0-1023"},
+            )
+            invalid_status, invalid_headers, invalid_body = self.request(
+                "GET", "/segment-00000.ts", {"Range": f"bytes={size}-"},
+            )
+
+        self.assertEqual((end_status, end_headers["Content-Range"]),
+                         (206, f"bytes {size - 4096}-{size - 1}/{size}"))
+        self.assertEqual((end_headers["Content-Length"], end_body), ("4096", last))
+        self.assertEqual((start_status, start_headers["Content-Range"]),
+                         (206, f"bytes 0-1023/{size}"))
+        self.assertEqual((start_headers["Content-Length"], start_body), ("1024", first))
+        self.assertEqual((invalid_status, invalid_headers["Content-Range"], invalid_body),
+                         (416, f"bytes */{size}", b""))
+        self.assertEqual(seek_offsets, [size - 4096, 0])
+        self.assertEqual(read_sizes, [4096, 1024])
+        self.assertLessEqual(sum(read_sizes), 4096 + 1024)
+
     def test_log_reuses_the_error_log_limits_and_stays_bounded(self):
         self.assertIsInstance(server.server_log(), error_log.ErrorLog)
         with mock.patch.object(error_log, "MAX_LOG_BYTES", 4096), \
