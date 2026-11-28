@@ -132,11 +132,13 @@ class QueueController:
     def set_selection(self, path: str) -> None:
         w = self.w
         if path not in w.queue:
-            w.queue.append(path)
-            record = getattr(w, "_portal_record_contribution", None)
-            if callable(record):
-                record(path, "Host", "local")
-            w._rebuild_queue()
+            events = room_events.store_for(w).submit(secrets.token_hex(8), "add", [path])
+            added = any(path in event.data for event in events)
+            if added:
+                record = getattr(w, "_portal_record_contribution", None)
+                if callable(record):
+                    record(path, "Host", "local")
+                w._rebuild_queue()
         index = w.queue.index(path)
         w.selected_index = index
         row = w.queue_list.get_row_at_index(index)

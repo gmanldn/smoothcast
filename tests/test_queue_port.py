@@ -1,5 +1,7 @@
 """Contract test: every QueuePort implementation behaves the same (#691)."""
 import pytest
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 from room_events import QueuePort, QueueState, QueueStore
 
@@ -71,3 +73,21 @@ def test_revision_fence_rejects_stale_edit(port):
     port.submit("2", "add", ["b"])
     assert port.submit("3", "clear", expected_revision=rev) == ()
     assert list(port.state.items) == ["a", "b"]
+
+
+def test_host_selection_adds_through_queue_port():
+    from cast_queue import QueueController
+
+    window = SimpleNamespace(
+        queue=[], selected_index=None,
+        queue_list=SimpleNamespace(get_row_at_index=lambda _index: None),
+        now_playing=None, busy=True, external=False, session=None,
+        _rebuild_queue=Mock(), _refresh_controls=Mock(),
+    )
+    QueueController(window).set_selection("/media/film.mkv")
+
+    assert window.queue == ["/media/film.mkv"]
+    assert isinstance(window._queue_store, QueueStore)
+    assert window._queue_store.state.revision == 1
+    assert window._queue_store.log[-1].kind == "added"
+    window._rebuild_queue.assert_called_once_with()
