@@ -365,7 +365,7 @@ def test_quit_timeout_clears_intent_and_never_installs(monkeypatch, tmp_path):
     def quit_app():
         raise subprocess.TimeoutExpired("quit", 5)
 
-    assert not A.handoff_and_install(tmp_path, tmp_path / "s", TIP, quit_app=quit_app,
+    assert not A.handoff_and_install(tmp_path, tmp_path / "s", TIP, quit_app=quit_app, timeout=0,
                                      install=lambda *a: st["events"].append("install"),
                                      launch_app=lambda i: st["events"].append("launch"))
     assert st["events"] == []
@@ -387,6 +387,9 @@ def test_dbus_quit_targets_unique_owner_and_checks_pid(monkeypatch):
 
 
 def test_live_build_receipt_is_bound_to_pid_birth_and_install(tmp_path):
+    import pytest
+    if not sys.platform.startswith("linux"):
+        pytest.skip("Linux /proc identity contract")
     import version
     proc = tmp_path / "proc"
     (proc / "sys/kernel/random").mkdir(parents=True)
@@ -401,3 +404,62 @@ def test_live_build_receipt_is_bound_to_pid_birth_and_install(tmp_path):
     assert version.live_revision(cache, 112, root, proc=proc) is None
     stat.write_text("111 (name) S " + "0 " * 18 + "5678")
     assert version.live_revision(cache, 111, root, proc=proc) is None
+
+
+def test_gather_facts_uses_live_receipt_not_disk(monkeypatch, tmp_path):
+    import types
+    disk, running = TIP, "b" * 40
+    monkeypatch.setitem(sys.modules, "checkout_refresh", types.SimpleNamespace(
+        installed_revision=lambda root: disk))
+    monkeypatch.setitem(sys.modules, "launch", types.SimpleNamespace(gui_instances=lambda **kw: [111]))
+    monkeypatch.setitem(sys.modules, "paths", types.SimpleNamespace(cache_dir=lambda: tmp_path))
+    monkeypatch.setitem(sys.modules, "version", types.SimpleNamespace(live_revision=lambda *a: running))
+    monkeypatch.setitem(sys.modules, "portal_uploads", types.SimpleNamespace(default_upload_root=lambda: tmp_path))
+    assert A.gather_facts(tmp_path)["running_commit"] == running
+    monkeypatch.setitem(sys.modules, "launch", types.SimpleNamespace(gui_instances=lambda **kw: []))
+    assert A.gather_facts(tmp_path)["running_commit"] == disk
+
+
+def test_already_installed_tip_does_not_reinstall(monkeypatch, tmp_path):
+    import types
+    monkeypatch.setitem(sys.modules, "checkout_refresh", types.SimpleNamespace(
+        installed_revision=lambda root: TIP))
+    def forbidden(*a, **kw):
+        raise AssertionError("must not reinstall the current disk build")
+    monkeypatch.setattr(A, "target_name", lambda: "linux")
+    assert A.install_build(tmp_path, tmp_path / "stage", TIP, run=forbidden)
+
+
+def test_activation_requires_exact_live_ack(monkeypatch, tmp_path):
+    import types
+    st = _fake_world(monkeypatch, tmp_path, [111])
+    current = {"revision": "b" * 40}
+    monkeypatch.setitem(sys.modules, "version", types.SimpleNamespace(
+        live_revision=lambda *a: current["revision"]))
+    assert not A.await_live_build(tmp_path, TIP, timeout=0)
+    current["revision"] = TIP
+    assert A.await_live_build(tmp_path, TIP, timeout=0)
+    st["pids"].append(222)
+    assert not A.await_live_build(tmp_path, TIP, timeout=0)
+
+
+def test_timer_preferences_detect_actual_install_target(monkeypatch, tmp_path):
+    # Execute just the pure static method without importing GTK.
+    import ast
+    source = ROOT / "src" / "preferences_update_ui.py"
+    tree = ast.parse(source.read_text(encoding="utf-8"))
+    method = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)
+                  and n.name == "_auto_stage_timer_installed")
+    method.decorator_list = []
+    ns = {"os": os, "sys": sys, "Path": Path}
+    exec(compile(ast.Module(body=[method], type_ignores=[]), str(source), "exec"), ns)
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    unit = tmp_path / "systemd/user"
+    unit.mkdir(parents=True)
+    name = "smoothcast-update.timer"
+    (unit / name).write_text(A.unit_files(tmp_path, "python3")[name])
+    assert not ns["_auto_stage_timer_installed"]()
+    (unit / "timers.target.wants").mkdir()
+    (unit / "timers.target.wants" / name).write_text("enabled")
+    assert ns["_auto_stage_timer_installed"]()
