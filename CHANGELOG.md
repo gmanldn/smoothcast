@@ -8,11 +8,17 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: 3559455070957dda3722f8178a12ae8528883379 -->
+<!-- sc-changelog-through: 4bed1b46aefb0404f345330d9794c4f759ec1ce2 -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **20:37:46 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **20:39:06 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **20:39:06 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`4bed1b46aefb`](https://github.com/gmanldn/smoothcast/commit/4bed1b46aefb0404f345330d9794c4f759ec1ce2)
+
+- 🟩 **20:39:05 · Feature** — feat: honour a pinned network\_interface config setting when choosing the LAN adapter (Refs #210) · [`552412f98580`](https://github.com/gmanldn/smoothcast/commit/552412f9858007e586c2111dbe2c010da7ae2092)
+
+- ⬜ **20:37:46 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`dfae50472e9f`](https://github.com/gmanldn/smoothcast/commit/dfae50472e9fe938b56c4bde8d463a486f6fcc9b)
 
 - ⬜ **20:37:45 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`355945507095`](https://github.com/gmanldn/smoothcast/commit/3559455070957dda3722f8178a12ae8528883379)
 
