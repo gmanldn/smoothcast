@@ -253,7 +253,7 @@ def git(*args: str, check: bool = True) -> str:
     return r.stdout
 
 
-def recent_comments(hours: float = TTL_MAX / 60 + 0.5, pages: int = 6) -> list[dict]:
+def recent_comments(hours: float = TTL_MAX / 60 + 0.5, pages: int = 12) -> list[dict]:
     since = (utcnow() - timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
     out: list[dict] = []
     for page in range(1, pages + 1):

@@ -256,6 +256,25 @@ def test_recent_claim_feed_empty_second_page_is_complete(monkeypatch):
     assert len(requested) == 2
 
 
+def test_recent_claim_feed_reads_busy_window_past_six_pages(monkeypatch):
+    """Busy parallel work must not fail at the old 600-comment cutoff."""
+    pages = [
+        [comment(page * 100 + i, 584, 1, "claim") for i in range(100)]
+        for page in range(7)
+    ]
+    pages.append([comment(701 + i, 584, 1, "claim") for i in range(17)])
+    requested = []
+
+    def fake_gh(*args):
+        requested.append(args[0])
+        index = len(requested) - 1
+        return pages[index]
+
+    monkeypatch.setattr(agent, "gh", fake_gh)
+    assert len(agent.recent_comments()) == 717
+    assert len(requested) == 8
+
+
 def test_recent_claim_feed_invalid_response_fails_closed(monkeypatch):
     import pytest
     monkeypatch.setattr(agent, "gh", lambda *args: None)
