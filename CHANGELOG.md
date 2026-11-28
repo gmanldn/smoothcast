@@ -8,11 +8,17 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: 406f479862c8f1a644fe9ba3451ec328f210cced -->
+<!-- sc-changelog-through: 3a954ec415ea4d3ab0ed4a9506a80c0ccd06a386 -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **21:41:29 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **21:43:37 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **21:43:37 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`3a954ec415ea`](https://github.com/gmanldn/smoothcast/commit/3a954ec415ea4d3ab0ed4a9506a80c0ccd06a386)
+
+- 🟥 **21:43:37 · Fix** — fix(update): keep granted restart intent 300s so slow installs still re-adopt the stream (Refs #626) (Refs #138) · [`1ee892769957`](https://github.com/gmanldn/smoothcast/commit/1ee89276995712099d3463e6ec22abc88ffc784d)
+
+- ⬜ **21:41:30 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`803e76fa5958`](https://github.com/gmanldn/smoothcast/commit/803e76fa595882cc6b69d436948acb00cef7ccbe)
 
 - ⬜ **21:41:28 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`406f479862c8`](https://github.com/gmanldn/smoothcast/commit/406f479862c8f1a644fe9ba3451ec328f210cced)
 
