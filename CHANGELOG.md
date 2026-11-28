@@ -8,15 +8,21 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: c1ebf05bcbf1ab0955eb22519a87c886585db3d2 -->
+<!-- sc-changelog-through: 9e95578f3df637e6250223608cd22b8d38099beb -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **18:13:17 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **18:18:06 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **18:18:06 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`9e95578f3df6`](https://github.com/gmanldn/smoothcast/commit/9e95578f3df637e6250223608cd22b8d38099beb)
+
+- 🟩 **18:17:52 · Feature** — feat: route receiver poller reports through room service (Refs #695) · [`dba903ab3dee`](https://github.com/gmanldn/smoothcast/commit/dba903ab3deee751c1e7aa709e155e15805ebb1f)
 
 - ⬜ **18:13:17 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`c1ebf05bcbf1`](https://github.com/gmanldn/smoothcast/commit/c1ebf05bcbf1ab0955eb22519a87c886585db3d2)
 
 - 🟥 **18:13:17 · Fix** — fix(diagnostics): preferences row uses paths.home and Async, clearing path and thread ratchets (Refs #698) · [`266497d0b068`](https://github.com/gmanldn/smoothcast/commit/266497d0b06831073bbbc247b063f4cbd8e087ce)
+
+- ⬜ **18:13:17 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`c7636fffb0a9`](https://github.com/gmanldn/smoothcast/commit/c7636fffb0a930fb19695afc6ff0bdeb13a99e81)
 
 - ⬜ **18:11:25 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`3a50ebe6bbf1`](https://github.com/gmanldn/smoothcast/commit/3a50ebe6bbf11430e6923f87d10141772ea6d1b1)
 
