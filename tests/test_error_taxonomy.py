@@ -7,6 +7,7 @@ catalogue itself, so the taxonomy cannot accumulate dead or malformed codes.
 """
 from __future__ import annotations
 
+import ast
 import re
 from pathlib import Path
 import sys
@@ -16,6 +17,11 @@ sys.path.insert(0, str(ROOT / "src"))
 import errors
 
 CODE_LITERAL = re.compile(r'(?:code=|errors\.record\()"([a-z_]+\.[a-z_]+)"')
+NON_FAILURE_CONTROL_CODES = {
+    # Portal uses this protocol sentinel to make old page bundles reload after
+    # an update; it is not a user-visible failure code.
+    "client_reload_required",
+}
 CATALOGUE_ONLY = {
     "src/errors.py",
     "docs/ERRORS.md",
@@ -44,6 +50,26 @@ def _references() -> str:
     return "\n".join(texts)
 
 
+def _call_site_codes() -> set[str]:
+    """Return literal catalogue codes attached to source error call sites."""
+    found: set[str] = set()
+    for source in sorted((ROOT / "src").glob("*.py")):
+        tree = ast.parse(source.read_text(encoding="utf-8"), filename=str(source))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            for keyword in node.keywords:
+                if (keyword.arg in {"code", "catalogue_code"}
+                        and isinstance(keyword.value, ast.Constant)
+                        and isinstance(keyword.value.value, str)):
+                    found.add(keyword.value.value)
+            if (isinstance(node.func, ast.Attribute) and node.func.attr == "coded"
+                    and node.args and isinstance(node.args[-1], ast.Constant)
+                    and isinstance(node.args[-1].value, str)):
+                found.add(node.args[-1].value)
+    return found - NON_FAILURE_CONTROL_CODES
+
+
 def test_every_raised_code_is_catalogued():
     unknown = {code: where for code, where in _raised_codes().items()
                if code not in errors.CATALOGUE}
@@ -69,10 +95,11 @@ _REQUIRED_PREFIXES = ("discovery.", "cast.receiver_offline", "ffmpeg.decoder_fai
 
 
 def test_issue_207_named_failure_classes_are_all_catalogued():
-    codes = list(errors.CATALOGUE)
+    codes = _call_site_codes()
+    assert len(codes) >= 20, f"only {len(codes)} distinct source failure codes are mapped"
+    assert codes <= errors.CATALOGUE.keys(), sorted(codes - errors.CATALOGUE.keys())
     for prefix in _REQUIRED_PREFIXES:
         assert any(c.startswith(prefix) for c in codes), prefix
-    assert len(codes) >= 20
 
 
 def test_coded_tags_legacy_exceptions_and_ignores_unknown_codes():
