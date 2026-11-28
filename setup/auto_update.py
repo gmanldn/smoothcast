@@ -30,6 +30,11 @@ QUIET_S = 120.0          # an upload/transfer file touched this recently means "
 KEEP_STAGED = 2
 _SHA = re.compile(r"[0-9a-f]{40}")
 _TRANSFER_GLOBS = ("*.partial", ".*.upload.tmp")
+REGRESSION_WORKFLOW = "develop-regressions.yml"
+API_ROOT = "https://api.github.com/repos/gmanldn/smoothcast"
+VERDICT_TIMEOUT = 8.0
+MAX_VERDICT_BYTES = 65536
+MAX_VERDICT_RUNS = 20
 
 
 class StageError(RuntimeError):
@@ -59,6 +64,48 @@ def latest_tip(*, origin: str = ORIGIN, run=subprocess.run) -> str | None:
         return None
     tip, sep, ref = line.partition("\t")
     return tip if sep and ref == BRANCH and _SHA.fullmatch(tip) else None
+
+
+def _verdict_payload(url: str) -> object:
+    """One bounded anonymous GET of the public Actions API; never sends credentials."""
+    import json
+    import urllib.request
+    request = urllib.request.Request(url, headers={
+        "Accept": "application/vnd.github+json",
+        "User-Agent": "smoothcast-updater",
+        "X-GitHub-Api-Version": "2022-11-28",
+    })
+    with urllib.request.urlopen(request, timeout=VERDICT_TIMEOUT) as response:
+        if getattr(response, "status", 200) != 200:
+            raise ValueError("verdict endpoint refused the request")
+        raw = response.read(MAX_VERDICT_BYTES + 1)
+    if len(raw) > MAX_VERDICT_BYTES:
+        raise ValueError("verdict response is too large")
+    return json.loads(raw.decode("utf-8"))
+
+
+def qualified_regression(sha: str, *, fetch=_verdict_payload) -> bool:
+    """True only when every run for this exact SHA completed green.
+
+    The push-triggered regression gate produces the verdict. Pending, failed,
+    cancelled, missing, offline, rate-limited or malformed results never qualify
+    a build, so automatic activation stays deferred instead of guessing.
+    """
+    if not _SHA.fullmatch(sha or ""):
+        return False
+    url = (f"{API_ROOT}/actions/workflows/{REGRESSION_WORKFLOW}/runs"
+           f"?head_sha={sha}&per_page={MAX_VERDICT_RUNS}")
+    try:
+        payload = fetch(url)
+    except Exception:  # noqa: BLE001 - an unavailable verdict never qualifies
+        return False
+    runs = payload.get("workflow_runs") if isinstance(payload, dict) else None
+    if not isinstance(runs, list) or not 0 < len(runs) <= MAX_VERDICT_RUNS:
+        return False
+    exact = [run for run in runs if isinstance(run, dict) and run.get("head_sha") == sha]
+    return bool(exact) and all(
+        run.get("status") == "completed" and run.get("conclusion") == "success"
+        for run in exact)
 
 
 def stage_candidate(stage_root: Path, tip: str, *, origin: str = ORIGIN, run=subprocess.run) -> Path:
@@ -170,7 +217,7 @@ def transfers_busy(roots, *, now: float | None = None, quiet_s: float = QUIET_S)
 
 def decide_flip(*, installed: bool, enabled: bool, running_commit: str | None, staged_commit: str | None,
                 primaries: int, playback: bool, handoff_ok: bool,
-                transfers: bool | None) -> tuple[str, str]:
+                transfers: bool | None, qualified: bool = False) -> tuple[str, str]:
     """Pure gate: (action, message). Actions: none | wait | start | flip. Unknown facts fail closed."""
     if not installed:
         return "none", "Not an installed build; it updates through its checkout."
@@ -180,6 +227,8 @@ def decide_flip(*, installed: bool, enabled: bool, running_commit: str | None, s
         return "none", "No newer build is staged."
     if staged_commit == running_commit:
         return "none", "Already running the staged build."
+    if not qualified:
+        return "wait", "Update staged; exact-SHA regression verdict is not green yet."
     if transfers is not False:
         return "wait", "Update staged; waiting for uploads or mesh transfers to finish."
     if primaries == 0:
@@ -195,10 +244,11 @@ def decide_flip(*, installed: bool, enabled: bool, running_commit: str | None, s
 # ---- one automatic cycle -------------------------------------------------------------------
 
 def run_once(installed: Path, *, stage_root: Path, facts, flip, apply, enabled: bool = True,
-             tip_fn=latest_tip, stage_fn=stage_candidate, log=print) -> str:
+             tip_fn=latest_tip, stage_fn=stage_candidate, verdict_fn=None, log=print) -> str:
     """Check, stage and (only when the gate allows) switch. Returns the action taken.
 
     ``facts(installed)`` -> dict(running_commit, primaries, playback, handoff_ok, transfers);
+    ``verdict_fn(sha)`` -> True only for an exact-SHA green regression verdict;
     ``flip(stage, tip)`` hands the running primary off and installs; ``apply(stage, tip)`` installs
     when nothing is running. Every failure is a quiet "none": the running node is never touched.
     """
@@ -228,10 +278,15 @@ def run_once(installed: Path, *, stage_root: Path, facts, flip, apply, enabled: 
     except Exception as exc:  # noqa: BLE001 - unknown live state must defer activation
         log(f"SmoothCast update: staged; live safety check failed ({type(exc).__name__}).")
         return "wait"
+    try:
+        qualified = bool(verdict_fn(tip)) if verdict_fn is not None else False
+    except Exception:  # noqa: BLE001 - an unavailable verdict must defer activation
+        qualified = False
     action, message = decide_flip(
         installed=True, enabled=enabled, staged_commit=tip, running_commit=f.get("running_commit"),
         primaries=f.get("primaries", 1), playback=bool(f.get("playback", True)),
-        handoff_ok=bool(f.get("handoff_ok", False)), transfers=f.get("transfers"))
+        handoff_ok=bool(f.get("handoff_ok", False)), transfers=f.get("transfers"),
+        qualified=qualified)
     log(f"SmoothCast update: {message}")
     if action == "flip":
         return "flip" if flip(stage, tip) else "wait"
@@ -434,7 +489,8 @@ def handoff_and_install(installed: Path, stage: Path, tip: str, *, log=print, ti
     cache = paths.cache_dir()
     restart_intent.write(cache, pids[0])
     if quit_app is None:
-        quit_app = lambda: request_primary_quit(pids[0])
+        def quit_app():
+            return request_primary_quit(pids[0])
     gone = False
     try:
         if not quit_app():
@@ -579,7 +635,8 @@ def main(argv: list[str] | None = None) -> int:
         import paths
         run_once(installed, stage_root=paths.cache_dir() / "staged-develop", facts=gather_facts,
                  flip=lambda s, t: handoff_and_install(installed, s, t),
-                 apply=lambda s, t: install_build(installed, s, t), enabled=setting_enabled(installed))
+                 apply=lambda s, t: install_build(installed, s, t), enabled=setting_enabled(installed),
+                 verdict_fn=qualified_regression)
         return 0
     parser.print_help()
     return 0

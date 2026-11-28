@@ -21,10 +21,14 @@ end-to-end playback evidence remain unverified. Owner P0: #579; related #138
 ## Regression qualification (P0, 28 November 2026)
 
 A new trusted stage rejects incomplete or invalid committer date/time before
-exporting files. Automatic activation must require the candidate's exact SHA to
-have a successful Linux/macOS/Windows regression verdict, alongside trust, health
-and rollback checks. CI produces the verdict; wiring it into automatic activation
-remains open under #579. Portable tests alone do not prove zero-downtime playback.
+exporting files. Automatic activation requires the candidate's exact SHA to have
+a successful Linux/macOS/Windows regression verdict alongside trust, health and
+rollback checks. `setup/auto_update.py:qualified_regression` reads the
+push-triggered `develop-regressions.yml` verdict from the public Actions API and
+fails closed when it is pending, failed, missing, rate-limited or unreadable.
+Wiring the managed generation activation/rollback path and native launcher
+evidence remain open under #580–#582. Portable tests alone do not prove
+zero-downtime playback.
 
 ## Non-negotiable contracts
 
