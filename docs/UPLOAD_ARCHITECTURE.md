@@ -22,8 +22,9 @@ Source of truth: `src/portal_uploads.py` (`UploadManager`). Tests:
   returns. A progressive cast can retain the original path.
 - **Retry and rollback.** Short or disconnected chunks are truncated back to
   their starting offset for retry. If checkpoint sync fails after a full write,
-  the file rolls back but the reported received offset can stay ahead, blocking
-  that retry. A lost acknowledged prefix is rejected to avoid zero-filled data.
+  the file and received, committed and checkpoint offsets roll back together,
+  so the client can retry the same range. A lost acknowledged prefix is
+  rejected to avoid zero-filled data.
 - **Resume.** While the host process is running, the browser can resume at
   `received`. Queue-only uploads also persist an owner digest, safe file
   identity and committed offset in a private atomic sidecar at each durable
