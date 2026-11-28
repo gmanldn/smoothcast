@@ -8,11 +8,17 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: a48ad31009906caa8d772ad238e36677a9bdb849 -->
+<!-- sc-changelog-through: 0c9ea04063a03b6585aa036c044dd24b7e93f203 -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **21:50:59 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **21:52:27 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **21:52:26 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`0c9ea04063a0`](https://github.com/gmanldn/smoothcast/commit/0c9ea04063a03b6585aa036c044dd24b7e93f203)
+
+- 🟩 **21:52:25 · Feature** — feat(network): report() names the topology problem (Refs #210) · [`94927fa6b4fa`](https://github.com/gmanldn/smoothcast/commit/94927fa6b4fa0dc5759d7b46f418633955cc0f33)
+
+- ⬜ **21:50:59 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`6adff317ddcd`](https://github.com/gmanldn/smoothcast/commit/6adff317ddcd0d2a67ef2453e9db11b56e0a1d79)
 
 - ⬜ **21:50:58 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`a48ad3100990`](https://github.com/gmanldn/smoothcast/commit/a48ad31009906caa8d772ad238e36677a9bdb849)
 
