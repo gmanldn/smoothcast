@@ -187,12 +187,15 @@ def run_once(installed: Path, *, stage_root: Path, facts, flip, apply, enabled: 
         log("SmoothCast update: this is a source checkout, not an installed node; skipped.")
         return "none"
     if not enabled:
+        log("SmoothCast update: automatic updates are disabled; enable them in Preferences.")
         return "none"                      # consent covers checks and staging, not only activation
     f = facts(Path(installed))
     tip = tip_fn()
     if tip is None:
-        return "none"                      # offline: nothing to do, try again next cycle
+        log("SmoothCast update: could not resolve develop; will retry next cycle.")
+        return "none"
     if tip == f.get("running_commit"):
+        log(f"SmoothCast update: build {tip[:12]} is current.")
         return "none"
     try:
         stage = stage_fn(Path(stage_root), tip)
@@ -264,8 +267,18 @@ def gather_facts(installed: Path) -> dict:
         import checkout_refresh
         import launch
         import paths
-        out["running_commit"] = checkout_refresh.installed_revision(installed)
-        out["primaries"] = len(launch.gui_instances(all_installations=True))
+        import version
+        pids = launch.gui_instances(all_installations=True)
+        selected = launch.gui_instances(target=installed / "src" / "cast_control.py")
+        out["primaries"] = len(pids)
+        # On-disk provenance is not the identity of imported Python code.
+        if not pids:
+            out["running_commit"] = checkout_refresh.installed_revision(installed)
+        elif len(pids) == 1 and pids == selected:
+            out["running_commit"] = version.live_revision(paths.cache_dir(), pids[0], installed)
+        else:
+            # Never request a restart of an unrelated installation.
+            out["primaries"] = max(2, len(pids))
         out["playback"] = (paths.cache_dir() / "session.json").exists()
         out["handoff_ok"] = out["playback"] and qualified_handoff(installed)
         import portal_uploads
@@ -329,13 +342,38 @@ def relaunch(installed: Path) -> None:
                      env={**os.environ, "SMOOTHCAST_UPDATE_APPLIED": "1"}, **detach)
 
 
+def request_primary_quit(pid: int, *, run=subprocess.run) -> bool:
+    """Send quit to the exact primary via the session bus, not the GUI launcher."""
+    import launch
+    app_id, object_path = launch.app_identity()
+    base = ["gdbus", "call", "--session"]
+    bus = ["--dest", "org.freedesktop.DBus", "--object-path", "/org/freedesktop/DBus"]
+    try:
+        owner = run([*base, *bus, "--method", "org.freedesktop.DBus.GetNameOwner", app_id],
+                    capture_output=True, text=True, timeout=5, check=True).stdout
+        match = re.fullmatch(r"\('(:[0-9.]+)',\)\s*", owner)
+        if not match:
+            return False
+        name = match.group(1)
+        actual = run([*base, *bus, "--method",
+                      "org.freedesktop.DBus.GetConnectionUnixProcessID", name],
+                     capture_output=True, text=True, timeout=5, check=True).stdout
+        if not re.fullmatch(r"\(uint32 " + str(pid) + r",\)\s*", actual):
+            return False
+        run([*base, "--dest", name, "--object-path", object_path, "--method",
+             "org.gtk.Actions.Activate", "quit", "[]", "{}"],
+            capture_output=True, text=True, timeout=5, check=True)
+        return True
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
 def handoff_and_install(installed: Path, stage: Path, tip: str, *, log=print, timeout: float = 20.0,
                         sleep=time.sleep, quit_app=None, install=None, launch_app=None) -> bool:
     """Ask the one primary to quit cooperatively (its stream keeps running), install, relaunch.
 
     If it does not hand off, nothing is changed. If the install fails, the previous build is relaunched.
     """
-    import sys
     _paths(installed)
     import launch
     import paths
@@ -346,17 +384,22 @@ def handoff_and_install(installed: Path, stage: Path, tip: str, *, log=print, ti
     cache = paths.cache_dir()
     restart_intent.write(cache, pids[0])
     if quit_app is None:
-        quit_app = lambda: subprocess.run([sys.executable, str(Path(installed) / "sc.py"), "--action", "quit"],  # noqa: E731
-                                          cwd=str(installed), capture_output=True, timeout=30,
-                                          check=False).returncode == 0
-    deadline = time.monotonic() + timeout
+        quit_app = lambda: request_primary_quit(pids[0])
     gone = False
-    if quit_app():
-        while time.monotonic() < deadline:
-            if not launch.gui_instances(all_installations=True):
-                gone = True
-                break
-            sleep(0.2)
+    try:
+        accepted = quit_app()
+    except (OSError, subprocess.SubprocessError):
+        accepted = False
+    # Start the exit budget after the bounded request; a failed reply can
+    # still have been delivered, so observe whether the primary actually exits.
+    deadline = time.monotonic() + timeout
+    while True:
+        if not launch.gui_instances(all_installations=True):
+            gone = True
+            break
+        if not accepted or time.monotonic() >= deadline:
+            break
+        sleep(0.2)
     if not gone:
         restart_intent.clear(cache)        # the old primary keeps running, untouched
         log("SmoothCast update: the running node did not hand off; it is untouched.")
