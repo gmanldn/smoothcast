@@ -114,6 +114,28 @@ def test_required_buffer_tracks_bitrate_and_throughput_deficit():
         policy()).required_buffer_bytes
 
 
+def test_required_buffer_uses_both_transfer_legs_and_request_rtt():
+    fast = choose_stream_route(
+        source(), dest(), caps(),
+        meas(warm=True, source_throughput_bps=100_000_000,
+             target_throughput_bps=100_000_000), policy())
+    slow_target = choose_stream_route(
+        source(), dest(), caps(),
+        meas(warm=True, source_throughput_bps=100_000_000,
+             target_throughput_bps=1_000_000), policy())
+    slow_request = choose_stream_route(
+        source(), dest(), caps(),
+        meas(warm=True, source_throughput_bps=100_000_000,
+             target_throughput_bps=100_000_000, rtt_ms=500), policy())
+    assert slow_target.required_buffer_bytes > fast.required_buffer_bytes
+    assert slow_request.required_buffer_bytes > fast.required_buffer_bytes
+
+
+def test_required_buffer_is_capped_at_known_source_size():
+    decision = choose_stream_route(source(size_bytes=1024), dest(), caps(), meas(), policy())
+    assert decision.required_buffer_bytes == 1024
+
+
 def test_invalid_inputs_refuse_and_never_raise():
     for bad in (None, object(), "mp4", 5):
         assert choose_stream_route(bad, dest(), caps(), meas(), policy()).route == "refuse"

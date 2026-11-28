@@ -30,6 +30,10 @@ tried in order on failure)::
     codec not ok, transcode at source           transcode_at_source      transcode_at_destination, complete
     otherwise                                   must_complete_upload     -
 
+Startup buffer bytes use the slower of the source and target transfer legs;
+unmeasured legs use the 8 Mbps cold-start estimate. One measured request RTT is
+added to the startup window, and a known file size caps the result.
+
 Never returned: any ``direct_*``/``progressive_*`` route for an unplayable codec,
 any route at all for an offline/refused source, and any route for a
 public-address source unless the policy explicitly allows it.
@@ -209,20 +213,29 @@ def _progressive_safe(source: Source, policy: Policy) -> bool:
 
 
 def _throughput_bps(measurements: Measurements) -> int:
-    if measurements.warm and measurements.source_throughput_bps > 0:
-        return measurements.source_throughput_bps
-    return COLD_THROUGHPUT_BPS
+    """Estimate end-to-end media throughput from both independently measured legs."""
+    if not measurements.warm:
+        return COLD_THROUGHPUT_BPS
+    # A missing leg keeps its conservative cold-start estimate. The slowest
+    # leg limits the bytes that can reach the playback buffer.
+    source = measurements.source_throughput_bps or COLD_THROUGHPUT_BPS
+    target = measurements.target_throughput_bps or COLD_THROUGHPUT_BPS
+    return min(source, target)
 
 
 def _required_buffer(source: Source, measurements: Measurements, policy: Policy) -> int:
-    """Startup bytes: the bitrate over the budget, inflated when throughput lags."""
+    """Startup bytes, including one request RTT and the slower transfer leg."""
     if source.bitrate_bps <= 0:
         return 0
     throughput = _throughput_bps(measurements)
     inflation = 1.0
     if throughput < source.bitrate_bps:
         inflation = min(MAX_BUFFER_INFLATION, source.bitrate_bps / max(1, throughput))
-    return int(source.bitrate_bps * policy.min_startup_buffer_s * inflation / 8.0)
+    request_s = measurements.rtt_ms / 1000.0
+    required = int(source.bitrate_bps * (policy.min_startup_buffer_s + request_s)
+                   * inflation / 8.0)
+    # A known finite source cannot require more startup bytes than it contains.
+    return min(required, source.size_bytes) if source.size_bytes else required
 
 
 def _can_transcode(destination: Destination, capabilities: Capabilities,
