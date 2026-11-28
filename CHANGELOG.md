@@ -8,15 +8,21 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: 2603459b5ee2c94952dcb59f7137846c0887b51f -->
+<!-- sc-changelog-through: a48ad31009906caa8d772ad238e36677a9bdb849 -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **21:48:26 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **21:50:59 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **21:50:58 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`a48ad3100990`](https://github.com/gmanldn/smoothcast/commit/a48ad31009906caa8d772ad238e36677a9bdb849)
+
+- 🟥 **21:50:42 · Fix** — fix: discard stale search errors after query changes (Refs #776) · [`a1a9a86d3d10`](https://github.com/gmanldn/smoothcast/commit/a1a9a86d3d10fdfda96e2cb337fe801a52c2e1d7)
 
 - ⬜ **21:48:26 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`2603459b5ee2`](https://github.com/gmanldn/smoothcast/commit/2603459b5ee2c94952dcb59f7137846c0887b51f)
 
 - 🟦 **21:48:26 · Performance** — perf: render house search results in bounded batches (Refs #775) · [`8e842518e33e`](https://github.com/gmanldn/smoothcast/commit/8e842518e33ec58e0af5a20a0693d569995c7dc2)
+
+- ⬜ **21:48:26 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`cf3d2ade3c8e`](https://github.com/gmanldn/smoothcast/commit/cf3d2ade3c8eea62cfbec1c69670948dee9529f3)
 
 - ⬜ **21:47:55 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`966bf6f99fa4`](https://github.com/gmanldn/smoothcast/commit/966bf6f99fa48a783c6b56385dd0c16e3f60bbb0)
 
