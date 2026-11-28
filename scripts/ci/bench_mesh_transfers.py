@@ -50,6 +50,20 @@ def _usage():
     return usage.ru_utime + usage.ru_stime, rss_bytes
 
 
+def _simulated_link_capacity_bps(name: str, clients: int,
+                                 bandwidth_mbps: float) -> float | None:
+    """Capacity of the GET response path shaped by this harness.
+
+    The HTTP fixture applies the cap independently to each concurrent GET, so
+    fan-out scenarios have one configured cap per response. Uploads and local
+    disk copies are not shaped and must not claim a link utilization figure.
+    """
+    if bandwidth_mbps <= 0 or name in {"browser-upload-node", "node-copy"}:
+        return None
+    streams = clients if name in {"progressive-playing", "guests-playing"} else 1
+    return bandwidth_mbps * 1_000_000 * streams
+
+
 class Handler(BaseHTTPRequestHandler):
     def do_PUT(self):
         time.sleep(self.server.rtt_ms / 1000)
@@ -272,6 +286,8 @@ def run_scenario(name: str, data: bytes, clients: int, rtt_ms: float, bandwidth_
             elapsed = time.perf_counter() - started
             cpu_after, rss_peak_bytes = _usage()
             record = {"bytes": sum(delivered), "elapsed_s": elapsed,
+                      "link_bps": _simulated_link_capacity_bps(
+                          name, clients, bandwidth_mbps),
                       "ttfb_s": first_byte, "playable_s": None,
                       "operation_ms": latencies, "per_client_bytes": delivered,
                       "corrupt_bytes": corrupt, "retransmitted": len(data) * retries,
@@ -305,7 +321,8 @@ def main() -> int:
     parser.add_argument("--clients", type=int, default=4)
     parser.add_argument("--seed", type=int, default=573)
     parser.add_argument("--rtt-ms", type=float, choices=(0, .1, 1, 10, 100), default=0)
-    parser.add_argument("--bandwidth-mbps", type=float, default=0, help="0 means unshaped")
+    parser.add_argument("--bandwidth-mbps", type=float, default=0,
+                        help="simulated cap per GET response; 0 means unshaped")
     parser.add_argument("--drop-first-upload", action="store_true", help="inject one deterministic disconnect and retry")
     parser.add_argument("--baseline", type=Path, help="compare against prior JSON report")
     parser.add_argument("--tolerance", type=float, default=.25)
