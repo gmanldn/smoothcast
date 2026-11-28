@@ -8,13 +8,19 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: 23299cb24c64907d98f8c27eb2fcca3fc3802408 -->
+<!-- sc-changelog-through: 6d09b9c7ebd1c270f3279498ef0f93b2523c938b -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **20:28:47 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **20:30:03 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **20:30:03 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`6d09b9c7ebd1`](https://github.com/gmanldn/smoothcast/commit/6d09b9c7ebd1c270f3279498ef0f93b2523c938b)
+
+- 🟥 **20:30:03 · Fix** — fix: back off portal restart attempts after health failures (Refs #692) · [`fb48d0e0b4d4`](https://github.com/gmanldn/smoothcast/commit/fb48d0e0b4d4a38bee896d8d2d2128da1ed45836)
 
 - ⬜ **20:28:47 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`23299cb24c64`](https://github.com/gmanldn/smoothcast/commit/23299cb24c64907d98f8c27eb2fcca3fc3802408)
+
+- ⬜ **20:28:47 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`571d382a178b`](https://github.com/gmanldn/smoothcast/commit/571d382a178b7ab1280b7cac832d8b94dfb2daea)
 
 - 🟥 **20:28:46 · Fix** — fix: scan a larger busy lease comment window (Refs #766) · [`aee381dab528`](https://github.com/gmanldn/smoothcast/commit/aee381dab528a9b223702f7c053bd612ed269979)
 
