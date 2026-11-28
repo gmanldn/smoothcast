@@ -192,3 +192,39 @@ def test_installed_copy_refuses_unpreservable_playback(tmp_path):
 
 def test_spawn_bounce_needs_the_script(tmp_path):
     assert ua.spawn_bounce(tmp_path, handoff=True) is False
+
+
+def test_concurrent_check_callers_share_the_in_flight_check(tmp_path):
+    import threading
+
+    entered = threading.Event()
+    release = threading.Event()
+    calls = []
+
+    def git(repo, args, timeout=30):
+        if args == ["rev-parse", "--is-inside-work-tree"]:
+            return "true"
+        if args == ["rev-parse", "--abbrev-ref", "HEAD"]:
+            return "develop"
+        if args == ["status", "--porcelain"]:
+            return ""
+        if args == ["fetch", "--quiet", "origin", "develop"]:
+            calls.append("fetch")
+            entered.set()
+            assert release.wait(2)
+            return ""
+        if args == ["rev-list", "--count", "HEAD..origin/develop"]:
+            return "0"
+        return None
+
+    r = ua.UpdateRunner(tmp_path, git=git)
+    first = threading.Thread(target=r.check)
+    first.start()
+    assert entered.wait(2)
+    second = r.check()
+    assert second["state"] == "checking"
+    release.set()
+    first.join(2)
+    assert not first.is_alive()
+    assert calls == ["fetch"]
+    assert r.snapshot()["state"] == "current"

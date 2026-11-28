@@ -105,7 +105,9 @@ class UpdateRunner:
                 return self.snapshot_unlocked()
             if self.state == "checking":
                 return self.snapshot_unlocked()
-        self._set("checking", "Checking for updates…")
+            # Claim the check before releasing the lock. Otherwise two GTK/web
+            # callers can both pass the guard and issue overlapping fetches.
+            self.state, self.message, self.behind = "checking", "Checking for updates…", 0
         blocked = self._eligible()
         if blocked:
             self._set(blocked[0], blocked[1], 0)
