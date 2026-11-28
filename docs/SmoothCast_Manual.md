@@ -144,6 +144,10 @@ Open local media and inspect its duration, tracks and picture. Scrub on the orig
 
 Select a preferred audio language or subtitle track. Use captions, adjust timing, choose a playback speed or rotate the image where supported. Picture controls include brightness, contrast, saturation and hue, with neutral defaults and per-film presets.
 
+**Check stream health**
+
+The desktop diagnostics show the receiver's reported decoder state, HLS segments served and failed, and encoder recoveries. HTTP throughput and HLS response time appear only when measured; missing measurements stay marked as not measured.
+
 **Keep your place**
 
 Remembered positions and playlists let you come back later. Queue filters, reorder controls, repeat-one and M3U save/load keep your library practical. Screenshots can be taken without making the interface wait for FFmpeg.
