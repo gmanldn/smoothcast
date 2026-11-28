@@ -269,6 +269,7 @@ py-modules = [
     "node_trust",
     "notifications",
     "offline_rules",
+    "operation_state",
     "panel_ui",
     "participant_panel",
     "paths",

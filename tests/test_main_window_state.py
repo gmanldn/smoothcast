@@ -19,16 +19,16 @@ from types import SimpleNamespace
 SRC = pathlib.Path(__file__).parents[1] / "src" / "cast_control.py"
 
 BUSINESS_STATE = frozenset({
-    "ab_repeat", "busy", "cfg", "device_info",
+    "ab_repeat", "cfg", "device_info",
     "device_state", "devices", "dlna_devices", "external", "local_playback", "media", "meter",
-    "monitor", "now_playing", "poll_busy", "preview",
-    "scan_busy", "session",
+    "monitor", "now_playing", "preview", "session",
     "tracker", "update_notice",
 })
 
 UI_AND_WIRING = frozenset({
     "action_find_house", "app", "console_lines", "on_library_folders_changed", "reload_house_services",
     "_queue_component",
+    "_operation_state",
     "_adjust_audio_delay", "_adjust_subtitle_delay", "_attach_update_runner", "_av",
     "_bind_surface_resize", "_build_network_activity_card", "_build_settings_card",
     "_cancel_seek_resume", "_cast_starting", "_closing", "_closing_hold", "_copy_portal_link",

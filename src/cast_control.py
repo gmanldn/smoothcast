@@ -69,6 +69,7 @@ from cast_subtitles import SubtitleController
 from cast_audio_sync import AudioSyncController
 from room_checkpoint_ui import RoomCheckpointController
 from room_service import RoomService
+from operation_state import OperationState
 
 
 class MainWindow(UiMixin, SessionMixin, Adw.ApplicationWindow):
@@ -76,6 +77,7 @@ class MainWindow(UiMixin, SessionMixin, Adw.ApplicationWindow):
         super().__init__(application=app)
         self._queue_component = QueueComponent()
         self._room_service = RoomService()
+        self._operation_state = OperationState()
         self._retry = RetryController(self)
         self._portal_queue = PortalQueueController.install(self)
         self._lifecycle = LifecycleController.install(self)
@@ -182,10 +184,7 @@ class MainWindow(UiMixin, SessionMixin, Adw.ApplicationWindow):
         self._url_cast_url: str | None = None
         self._url_cast_seen = False
         self._sleep_fader = sleep_fade.make_fader(Async.run)
-        self.busy = False
         self._dlna_cancel: threading.Event | None = None
-        self.poll_busy = False
-        self.scan_busy = False
         self._scan_again = False
         self.now_playing: str | None = None
         self.tracker = PositionTracker()
@@ -282,6 +281,30 @@ class MainWindow(UiMixin, SessionMixin, Adw.ApplicationWindow):
     @selected_index.setter
     def selected_index(self, value: int | None) -> None:
         self._queue_component.selected_index = value
+
+    @property
+    def busy(self) -> bool:
+        return self._operation_state.busy
+
+    @busy.setter
+    def busy(self, value: bool) -> None:
+        self._operation_state.busy = bool(value)
+
+    @property
+    def poll_busy(self) -> bool:
+        return self._operation_state.poll_busy
+
+    @poll_busy.setter
+    def poll_busy(self, value: bool) -> None:
+        self._operation_state.poll_busy = bool(value)
+
+    @property
+    def scan_busy(self) -> bool:
+        return self._operation_state.scan_busy
+
+    @scan_busy.setter
+    def scan_busy(self, value: bool) -> None:
+        self._operation_state.scan_busy = bool(value)
 
 
 class CastControlApp(AppLifecycleMixin, jank_ui.JankMonitorMixin,
