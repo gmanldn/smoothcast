@@ -133,6 +133,7 @@ py-modules = [
     "doctor_vpn",
     "donate",
     "drain",
+    "early_cast_policy",
     "encode_plan",
     "encoder_ladder",
     "energy_aware",
