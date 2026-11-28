@@ -66,6 +66,7 @@ class PortalHostController:
         from pathlib import Path
         from gi.repository import GLib
         import update_action
+        import version
         cfg = getattr(w, "cfg", {}) or {}
 
         def busy() -> bool:
@@ -90,14 +91,13 @@ class PortalHostController:
             sys.path[:0] = [str(root / "setup")]
             try:
                 import auto_update
-                import checkout_refresh
             except ImportError:
                 auto_update = None
             if auto_update is not None:
                 import update_installed
                 server.update_runner = w.update_runner = update_installed.InstalledRunner(
                     root, stage_root=paths.cache_dir() / "staged-develop",
-                    installed_rev=checkout_refresh.installed_revision, latest=auto_update.latest_tip,
+                    installed_rev=lambda _root: version.RUNNING_REVISION, latest=auto_update.latest_tip,
                     stage=auto_update.stage_candidate, busy=busy, intent=intent, quit_app=quit_app,
                     preserve=lambda: auto_update.qualified_handoff(root),
                     spawn_apply=lambda tip, pid: update_installed.spawn_apply(root, tip, pid))
