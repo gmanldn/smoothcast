@@ -235,6 +235,7 @@ def run_matrix(fixture_a: Path, fixture_b: Path, version_a: str, version_b: str,
     started = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     began = time.monotonic()
     steps: list[dict] = []
+    report = Path(report).absolute()
     report.parent.mkdir(parents=True, exist_ok=True)
     logs = report.parent / "msi-upgrade-logs"
     logs.mkdir(exist_ok=True)

@@ -88,6 +88,7 @@ def test_user_settings_fixture_restores_existing_and_absent_state(tmp_path):
 
 
 def test_matrix_really_uninstalls_and_checks_registration(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
     windows = tmp_path / "Windows"
     executable = windows / "System32" / "msiexec.exe"
     executable.parent.mkdir(parents=True)
@@ -101,10 +102,12 @@ def test_matrix_really_uninstalls_and_checks_registration(tmp_path, monkeypatch)
     for fixture in (a, b):
         write_checksum(fixture)
     calls = []
+    commands = []
     registrations = iter(["", "2.0.40", "2.0.41", "2.0.41", ""])
 
     def installer(argv, *, timeout):
         calls.append(argv[1])
+        commands.append(argv)
         if len(calls) == 3:
             Path(argv[-1]).write_text("A newer SmoothCast is already installed.", encoding="utf-16")
             raise matrix.InstallerError("Windows Installer failed (1603)")
@@ -113,11 +116,12 @@ def test_matrix_really_uninstalls_and_checks_registration(tmp_path, monkeypatch)
         return subprocess.CompletedProcess([], 0, stdout=next(registrations))
 
     with patch.object(matrix, "require_disposable"), patch.object(matrix, "run_installer", installer):
-        result = matrix.run_matrix(a, b, "2.0.40", "2.0.41", report=tmp_path / "report.json",
+        result = matrix.run_matrix(a, b, "2.0.40", "2.0.41", report=Path("dist/report.json"),
                                    os_build="fixture", runner="mock", commit="fixture", run=registry)
     assert result["ok"]
     assert all("user settings preserved" in step["detail"] for step in result["steps"])
     assert calls == ["/i", "/i", "/i", "/x"]
+    assert all(Path(command[-1]).is_absolute() for command in commands)
     assert next(registrations, None) is None
     assert not appdata.exists()  # the disposable settings sentinel and dirs are restored
 
