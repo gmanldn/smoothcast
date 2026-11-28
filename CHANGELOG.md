@@ -8,13 +8,19 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: 6c170fa4d39a8344990b9280774ff25c405cdee9 -->
+<!-- sc-changelog-through: 0d6a63eb4879b77269f367e55e153826b8b33f1a -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **16:56:26 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **16:57:44 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **16:57:44 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`0d6a63eb4879`](https://github.com/gmanldn/smoothcast/commit/0d6a63eb4879b77269f367e55e153826b8b33f1a)
+
+- 🟩 **16:57:43 · Feature** — feat(obs): record portal request latency histogram, persist at shutdown (Refs #698) · [`2eeb2e209e91`](https://github.com/gmanldn/smoothcast/commit/2eeb2e209e91c4c9b9f60f8d6b1157b991ebe2fc)
 
 - ⬜ **16:56:26 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`6c170fa4d39a`](https://github.com/gmanldn/smoothcast/commit/6c170fa4d39a8344990b9280774ff25c405cdee9)
+
+- ⬜ **16:56:26 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`2b1e653ac330`](https://github.com/gmanldn/smoothcast/commit/2b1e653ac3309ccea46254121f84fbfd2e0bd267)
 
 - 🟩 **16:56:25 · Feature** — feat(diagnostics): Preferences saves redacted diagnostics bundle; fix room\_service to use PlaybackStore (Refs #698, #695) (Refs #588) · [`5ed306b13fc4`](https://github.com/gmanldn/smoothcast/commit/5ed306b13fc4810f865687aaa22d2733c4e8850c)
 
