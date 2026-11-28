@@ -8,11 +8,17 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: 27c5397fc7581ec9e986819e0fc8723e5263e542 -->
+<!-- sc-changelog-through: 739e390869c7bef3e7ae004588f56fee57b347e0 -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **22:14:04 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **22:16:53 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **22:16:53 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`739e390869c7`](https://github.com/gmanldn/smoothcast/commit/739e390869c7bef3e7ae004588f56fee57b347e0)
+
+- 🟥 **22:16:52 · Fix** — fix: coalesce concurrent update checks (Refs #582) · [`f1317bea509a`](https://github.com/gmanldn/smoothcast/commit/f1317bea509a3ac5e3815a171c7a0dc51719f22f)
+
+- ⬜ **22:14:05 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`09873e10091f`](https://github.com/gmanldn/smoothcast/commit/09873e10091fae19b109ae205cedb794942fcc43)
 
 - 🟦 **22:14:03 · Performance** — perf: measure disk-backed upload durability (Refs #573) · [`27c5397fc758`](https://github.com/gmanldn/smoothcast/commit/27c5397fc7581ec9e986819e0fc8723e5263e542)
 
