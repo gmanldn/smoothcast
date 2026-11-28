@@ -8,13 +8,19 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: 5f8d53c363391881d26b589bf2e15a25c1f42993 -->
+<!-- sc-changelog-through: 799d8fd2c93f670f1813ba32f50792bd48b13b1c -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **21:13:02 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **21:14:14 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **21:14:14 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`799d8fd2c93f`](https://github.com/gmanldn/smoothcast/commit/799d8fd2c93f670f1813ba32f50792bd48b13b1c)
+
+- 🟦 **21:14:13 · Refactor** — refactor: move URL cast ownership into playback state (Refs #691) · [`fcafe4016a0c`](https://github.com/gmanldn/smoothcast/commit/fcafe4016a0c389b6ec306b8059c631799473a99)
 
 - ⬜ **21:13:02 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`5f8d53c36339`](https://github.com/gmanldn/smoothcast/commit/5f8d53c363391881d26b589bf2e15a25c1f42993)
+
+- ⬜ **21:13:02 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`dc93e70b7edd`](https://github.com/gmanldn/smoothcast/commit/dc93e70b7edd7d24e523e9f2e7e3bd77c482bf1f)
 
 - 🟩 **21:13:01 · Feature** — feat(network): pure interface scoring, route interface wins (Refs #210) · [`8033d7d25e03`](https://github.com/gmanldn/smoothcast/commit/8033d7d25e0341ae395c30252b77ddb3d6239d5f)
 
