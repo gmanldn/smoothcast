@@ -164,3 +164,12 @@ def test_cli_returns_status_codes(dist, tmp_path, capsys):
     (dist / "_internal" / "base.txt").write_text("tampered", encoding="utf-8")
     assert cli.main(["--dist", str(dist)]) == 1
     assert "PROBLEM: _internal/base.txt: changed" in capsys.readouterr().err
+
+
+def test_a_path_too_long_for_a_per_user_install_is_named(dist):
+    deep = dist / "_internal" / ("d" * 60) / ("e" * 60) / ("f" * 60)
+    deep.mkdir(parents=True)
+    (deep / "x.txt").write_text("x", encoding="utf-8")
+    wp.write_manifest(dist, VERSION)
+    problems = wp.verify(dist, VERSION)
+    assert len(problems) == 1 and "MAX_PATH" in problems[0] and "x.txt" in problems[0]

@@ -21,6 +21,11 @@ MACHINE_X64 = 0x8664
 SUBSYSTEM_GUI, SUBSYSTEM_CONSOLE = 2, 3
 PE_SUFFIXES = (".exe", ".dll", ".pyd")
 TEXT_SUFFIXES = (".cfg", ".pth", ".json", ".txt", ".bat", ".cmd", ".ps1", ".ini", ".env")
+# Win32 MAX_PATH is 260. The per-user install root is
+# C:\\Users\\<name up to 32>\\AppData\\Local\\Programs\\SmoothCast\\ (about 75
+# characters), so a payload-relative path longer than this can fail to install
+# or load for users with long profile names.
+MAX_RELATIVE_PATH = 180
 BUILD_ROOT_MARKERS = ("msys64", "msys2", "\\mingw64\\", "\\ucrt64\\", "/ucrt64/")
 
 # Imports the operating system always provides. Anything else a PE imports
@@ -171,6 +176,10 @@ def verify(dist: Path, version: str | None = None) -> list[str]:
     for needed in (GUI_EXE, CLI_EXE):
         if needed not in actual:
             problems.append(f"{needed}: required executable is missing")
+    for rel in actual:
+        if len(rel) > MAX_RELATIVE_PATH:
+            problems.append(f"{rel}: path is {len(rel)} characters; over the {MAX_RELATIVE_PATH} "
+                            "budget that keeps installs under Windows MAX_PATH (260)")
     present = {PurePosixPath(rel).name.casefold() for rel in actual}
     for rel in actual:
         path = root / rel
