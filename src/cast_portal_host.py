@@ -85,19 +85,24 @@ class PortalHostController:
         import restart_intent
         intent = (lambda: restart_intent.write(paths.cache_dir(), os.getpid()),
                   lambda: restart_intent.clear(paths.cache_dir()))
-        repo, bounce = root, None
-        if not (root / ".git").exists():     # installed copy: update through its recorded source checkout
+        if not (root / ".git").exists():     # installed copy: stage from GitHub, install on click (#138)
             import sys
             sys.path[:0] = [str(root / "setup")]
             try:
+                import auto_update
                 import checkout_refresh
-                source = checkout_refresh.installed_source(root)
             except ImportError:
-                source = None
-            if source is not None:
-                repo = source
-                bounce = lambda handoff, delay: update_action.spawn_bounce(  # noqa: E731
-                    source, handoff=handoff, delay=delay)
+                auto_update = None
+            if auto_update is not None:
+                import update_installed
+                server.update_runner = w.update_runner = update_installed.InstalledRunner(
+                    root, stage_root=paths.cache_dir() / "staged-develop",
+                    installed_rev=checkout_refresh.installed_revision, latest=auto_update.latest_tip,
+                    stage=auto_update.stage_candidate, busy=busy, intent=intent, quit_app=quit_app,
+                    preserve=lambda: auto_update.qualified_handoff(root),
+                    spawn_apply=lambda tip, pid: update_installed.spawn_apply(root, tip, pid))
+                return
+        repo, bounce = root, None
 
         def preserve() -> bool:
             import importlib.util

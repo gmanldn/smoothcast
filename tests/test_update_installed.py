@@ -1,0 +1,89 @@
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+import update_installed as U  # noqa: E402
+
+TIP = "a" * 40
+
+
+def make(*, running="b" * 40, latest=TIP, stage_error=None, busy=False, preserve=False, spawn_ok=True,
+         intent_error=False, events=None):
+    ev = events if events is not None else []
+
+    def stage(root, tip):
+        if stage_error:
+            raise stage_error
+        ev.append(("stage", tip))
+
+    def spawn(tip, pid):
+        ev.append(("spawn", tip))
+        return spawn_ok
+
+    def write():
+        if intent_error:
+            raise OSError("no")
+        ev.append(("intent",))
+    r = U.InstalledRunner("/app", stage_root="/stage", installed_rev=lambda r: running, latest=lambda: latest,
+                          stage=stage, spawn_apply=spawn, busy=lambda: busy, preserve=lambda: preserve,
+                          intent=(write, lambda: ev.append(("clear",))), quit_app=lambda: ev.append(("quit",)))
+    return r, ev
+
+
+def test_check_stages_ahead_so_available_means_ready():
+    r, ev = make()
+    snap = r.check()
+    assert snap["state"] == "available" and snap["can_update"] and ev == [("stage", TIP)]
+
+
+def test_check_current_offline_and_stage_failure():
+    assert make(running=TIP)[0].check()["state"] == "current"
+    assert make(latest=None)[0].check()["state"] == "failed"
+    r, _ = make(stage_error=RuntimeError("disk full"))
+    snap = r.check()
+    assert snap["state"] == "failed" and not snap["can_update"] and "disk full" in snap["message"]
+
+
+def test_apply_requires_a_ready_update():
+    r, ev = make()
+    assert r.apply()["ok"] is False and ev == []
+
+
+def test_apply_idle_spawns_helper_then_quits():
+    r, ev = make()
+    r.check()
+    assert r.apply()["ok"] is True
+    assert [e[0] for e in ev] == ["stage", "spawn", "quit"] and r.snapshot()["state"] == "restarting"
+
+
+def test_apply_playing_preserved_writes_intent_first():
+    r, ev = make(busy=True, preserve=True)
+    r.check()
+    assert r.apply()["ok"] is True
+    assert [e[0] for e in ev] == ["stage", "intent", "spawn", "quit"]
+
+
+def test_apply_playing_not_preservable_asks_then_proceeds_when_confirmed():
+    r, ev = make(busy=True)
+    r.check()
+    first = r.apply()
+    assert first["needs_confirmation"] and [e[0] for e in ev] == ["stage"] and r.snapshot()["state"] == "available"
+    assert r.apply(confirmed=True)["ok"] is True and ev[-1] == ("quit",)
+
+
+def test_apply_intent_failure_asks_instead_of_dropping_the_stream():
+    r, ev = make(busy=True, preserve=True, intent_error=True)
+    r.check()
+    res = r.apply()
+    assert res["needs_confirmation"] and ("spawn", TIP) not in ev and r.snapshot()["state"] == "available"
+
+
+def test_apply_spawn_failure_clears_intent_and_does_not_quit():
+    r, ev = make(busy=True, preserve=True, spawn_ok=False)
+    r.check()
+    assert r.apply()["ok"] is False
+    assert ("clear",) in ev and ("quit",) not in ev and r.snapshot()["state"] == "failed"
+
+
+def test_spawn_apply_needs_the_helper_script(tmp_path):
+    assert U.spawn_apply(tmp_path, TIP, 1) is False
