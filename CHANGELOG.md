@@ -8,11 +8,15 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: 536614ab0e18c359e7c7483a1e3dd9bbb4f10cf3 -->
+<!-- sc-changelog-through: 27c5397fc7581ec9e986819e0fc8723e5263e542 -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **22:13:38 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **22:14:04 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- 🟦 **22:14:03 · Performance** — perf: measure disk-backed upload durability (Refs #573) · [`27c5397fc758`](https://github.com/gmanldn/smoothcast/commit/27c5397fc7581ec9e986819e0fc8723e5263e542)
+
+- ⬜ **22:13:39 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`a05a9fcf0702`](https://github.com/gmanldn/smoothcast/commit/a05a9fcf0702180593db11f4ca9766220f640481)
 
 - ⬜ **22:13:38 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`536614ab0e18`](https://github.com/gmanldn/smoothcast/commit/536614ab0e18c359e7c7483a1e3dd9bbb4f10cf3)
 
