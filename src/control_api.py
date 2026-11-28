@@ -87,8 +87,7 @@ class RequestError(Exception):
 # --- configuration ---------------------------------------------------------
 
 def default_token_path() -> Path:
-    base = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
-    return Path(base) / paths.APP_DIR / "control_api_token"
+    return paths.config_dir() / "control_api_token"  # %APPDATA% on Windows (#265)
 
 
 def validate_bind(address: str) -> str:
