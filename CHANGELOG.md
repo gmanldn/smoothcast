@@ -8,15 +8,21 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: 2355d844629a7ef57b571d21469ad749940939b3 -->
+<!-- sc-changelog-through: b878fbb22da64f13878520242de2aabac662015b -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **18:26:07 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **18:26:15 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **18:26:15 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`b878fbb22da6`](https://github.com/gmanldn/smoothcast/commit/b878fbb22da64f13878520242de2aabac662015b)
+
+- 🟥 **18:26:15 · Fix** — fix(msi): read registration from both Windows hives (Refs #535) · [`4b0481f59d80`](https://github.com/gmanldn/smoothcast/commit/4b0481f59d80b352f08a0cb88f7129345a01d20a)
 
 - ⬜ **18:26:07 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`2355d844629a`](https://github.com/gmanldn/smoothcast/commit/2355d844629a7ef57b571d21469ad749940939b3)
 
 - 🟩 **18:26:07 · Feature** — feat(updates): cancellable manual update check in Preferences (Refs #582) · [`466c7495813d`](https://github.com/gmanldn/smoothcast/commit/466c7495813dd4f2fe11f85481dafa0df24de898)
+
+- ⬜ **18:26:07 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`5d99303186cc`](https://github.com/gmanldn/smoothcast/commit/5d99303186cce6a7e1ae80f937a7d170a887a612)
 
 - ⬜ **18:25:52 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`c85ce5fafdfc`](https://github.com/gmanldn/smoothcast/commit/c85ce5fafdfc31bf1a2e235fbe04ec761ee286b1)
 
