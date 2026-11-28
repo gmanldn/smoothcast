@@ -8,15 +8,21 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: fc4829322be1a79548b06d62a98ab5a7b12b8a9f -->
+<!-- sc-changelog-through: 2560019a9ab97256501776204b95875ded873a90 -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **21:16:15 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **21:19:26 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **21:19:26 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`2560019a9ab9`](https://github.com/gmanldn/smoothcast/commit/2560019a9ab97256501776204b95875ded873a90)
+
+- 🟦 **21:19:02 · Refactor** — refactor: put recovery watchdog in playback state (Refs #691) · [`cc09373611de`](https://github.com/gmanldn/smoothcast/commit/cc09373611de1ffc2005f9962f79d3615ba7d2f3)
 
 - ⬜ **21:16:15 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`fc4829322be1`](https://github.com/gmanldn/smoothcast/commit/fc4829322be1a79548b06d62a98ab5a7b12b8a9f)
 
 - 🟥 **21:16:15 · Fix** — fix: decode setup git output as UTF-8 with replacement for Windows ANSI code page (Refs #265) · [`43083684657e`](https://github.com/gmanldn/smoothcast/commit/43083684657e25fb84de01ff79f3a21b7a49ce17)
+
+- ⬜ **21:16:15 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`9172cecce522`](https://github.com/gmanldn/smoothcast/commit/9172cecce52232c6db9014144a1c5cf7c41b70e0)
 
 - ⬜ **21:15:07 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`2ac7dd6786d8`](https://github.com/gmanldn/smoothcast/commit/2ac7dd6786d806c1c3e4fe032300df17f3bbde30)
 
