@@ -184,6 +184,7 @@ py-modules = [
     "idle_slate",
     "idle_timers",
     "importers",
+    "install_store",
     "interaction_benchmark",
     "interaction_probe",
     "issue_report",

@@ -42,6 +42,10 @@ a = Analysis(
         "gi.repository.Gst",
         "portal",
         "cast_portal",
+        # The install-state store uses stdlib sqlite3. Keep its native module
+        # in every frozen OS payload instead of relying on host Python.
+        "sqlite3",
+        "_sqlite3",
     ],
     hookspath=[],
     hooksconfig={

@@ -852,6 +852,18 @@ def main() -> int:
         return 2
     argv = [arg for arg in sys.argv if arg != "--self-test"]
 
+    # The per-install diagnostics database is optional runtime state. Initialize
+    # off the GTK thread and keep storage failures from delaying playback/UI.
+    def initialize_install_store() -> None:
+        try:
+            import install_store
+            install_store.initialize()
+        except Exception as exc:
+            print(f"Install state database unavailable: {exc}", file=sys.stderr)
+
+    threading.Thread(target=initialize_install_store,
+                     name="install-state-init", daemon=True).start()
+
     # GTK startup is never delayed by a network-based git pull.
     # The first visible window schedules a non-blocking update check.
     # GTK/GApplication handles single-instance D-Bus activation: launching
