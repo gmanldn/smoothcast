@@ -8,13 +8,19 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: d2e1e335a444c2a8288b0aacecd333b2aef4cd7c -->
+<!-- sc-changelog-through: d0dbf960369aeecd7e7718cf4266b45390c65baf -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **20:01:02 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **20:02:49 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **20:02:49 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`d0dbf960369a`](https://github.com/gmanldn/smoothcast/commit/d0dbf960369aeecd7e7718cf4266b45390c65baf)
+
+- 🟪 **20:01:20 · Tests** — test: prove corrupted MSI candidates fail preflight (Refs #535) · [`0c5571df43a2`](https://github.com/gmanldn/smoothcast/commit/0c5571df43a273695d1d4c020f1b030ad4b1bd5f)
 
 - ⬜ **20:01:02 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`d2e1e335a444`](https://github.com/gmanldn/smoothcast/commit/d2e1e335a444c2a8288b0aacecd333b2aef4cd7c)
+
+- ⬜ **20:01:02 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`1427b9d0208d`](https://github.com/gmanldn/smoothcast/commit/1427b9d0208d64e91b7322205231c8db88d8b0ae)
 
 - 🟥 **20:01:01 · Fix** — fix: suppress console-window flashes from child processes in the windowed Windows app (Refs #265) · [`969d07c6e6a2`](https://github.com/gmanldn/smoothcast/commit/969d07c6e6a2e77131ef60f36b67cd82b10f1ce9)
 
