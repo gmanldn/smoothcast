@@ -8,11 +8,17 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: 4748cd7a526a6c8ecd2b5b92448aa28c4ee01263 -->
+<!-- sc-changelog-through: b4ce21c1269b987db4491ded7962894f6f70cd8c -->
 
 ## 2026-11-28 · UTC
 
-- 🟥 **21:35:27 · Fix** — fix: fence stopped mesh generations and forward available Range bytes (Refs #571) (Refs #626) (Refs #696) <!-- sc-changelog-pending -->
+- ⬜ **21:40:43 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **21:40:42 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`b4ce21c1269b`](https://github.com/gmanldn/smoothcast/commit/b4ce21c1269b987db4491ded7962894f6f70cd8c)
+
+- 🟦 **21:40:00 · Performance** — perf: avoid copying unchanged room status snapshots (Refs #772) · [`45a1f8df67b3`](https://github.com/gmanldn/smoothcast/commit/45a1f8df67b3ed49bc3932fa26ff8acc1e9e5947)
+
+- 🟥 **21:35:34 · Fix** — fix: fence stopped mesh generations and forward available Range bytes (Refs #571) (Refs #626) (Refs #696) · [`4ee3a831c661`](https://github.com/gmanldn/smoothcast/commit/4ee3a831c6615c76926d48ec36fe1c872df81d7c)
 
 - ⬜ **21:35:12 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`6d91cae89758`](https://github.com/gmanldn/smoothcast/commit/6d91cae89758e9cb971f8606a2e2cacbd265371e)
 
