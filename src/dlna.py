@@ -542,7 +542,7 @@ def info(renderer: Renderer, *, include_volume: bool = True) -> dict | None:
 def _traced_mutation(renderer: Renderer, action: str, params: dict[str, str],
                      *, rendering: bool = False) -> None:
     """Record SOAP command ACK/failure; verify playback only on a later status read."""
-    command_trace.clear_receiver_expectation()
+    command_trace.clear_receiver_expectation(renderer.key)
     command_trace.stage("receiver_call")
     try:
         _soap(renderer, action, params, rendering=rendering)
