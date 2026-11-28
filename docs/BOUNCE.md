@@ -32,3 +32,22 @@ DLNA, local playback, portal uploads and mesh transfers are treated as process-o
 deferred, never interrupted. Zero-interruption handoff is **UNVERIFIED** on real receivers and
 on macOS and Windows; no gap time has been measured. Candidate signature verification
 (#579) is not part of this script yet.
+
+## Automatic self-update for installed nodes (Linux)
+An **installed** node (not a source checkout) checks `develop` about every 10 minutes through a
+systemd user timer (`smoothcast-update.timer`, written by setup; `setup/auto_update.py --install-timer`
+to repeat). It never uses the working directory, so a dirty or missing checkout cannot block it.
+
+1. **Check:** `git ls-remote` for the develop tip; offline or unchanged is a silent no-op.
+2. **Stage:** a fresh clone at exactly that SHA into `<cache>/staged-develop/<sha12>` (newest 2 kept).
+   Trust rule (owner decision 2026-11-28): the exact SHA from the official HTTPS origin; an unsigned
+   commit is accepted, a bad or revoked signature is refused. The live install is not written.
+3. **Switch** only when all hold: exactly one primary (or none), no recent upload/mesh-transfer files
+   (`*.partial`, `.*.upload.tmp` touched within 2 min; unreadable counts as busy), and either no
+   playback or a qualified direct/HLS cast. The primary is asked to quit cooperatively, the build is
+   installed, SmoothCast relaunches and re-adopts the stream. Otherwise it waits for the next cycle.
+4. **Off switch:** set `"auto_update_installed": false` in `config.json`.
+
+**UNVERIFIED:** no real switch has been run on a live node; Linux/systemd only; the relaunch needs the
+timer's session to have display variables. The portal and mesh listener live in the primary, so peers
+see this node drop and rejoin during the restart (install time is not yet measured or pre-staged).

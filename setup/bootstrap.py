@@ -25,6 +25,7 @@ import urllib.request
 
 import native_runtime
 import install_location
+import auto_update
 import install_summary
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -724,6 +725,12 @@ def main(argv: list[str] | None = None) -> int:
         say(f"Verified Python/GTK4/libadwaita/catt/FFmpeg: {isolated}")
         if not args.check:
             say(f"Installed. Launch with: {isolated} {ROOT / 'sc.py'}")
+        if args.target == "linux" and not args.check and not args.no_shortcuts:
+            try:       # best effort: self-update every ~10 min while the node runs (#626)
+                auto_update.install_timer(ROOT)
+                say("Automatic updates: checking develop every 10 minutes; switches only when playback and transfers are safe.")
+            except OSError as exc:
+                say(f"Automatic update timer not installed ({exc}); update with bounce.py.")
         install_summary.report(ROOT, checked=args.check)
         return 0
     except (SetupError, ValueError, OSError) as exc:

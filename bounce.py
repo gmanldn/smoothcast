@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Bring this checkout to the latest develop build without interrupting playback (#626).
 
-An explicit, operator-triggered update. It never runs on ordinary launch, never
+An explicit, operator-triggered update for a source checkout (installed nodes self-update via
+setup/auto_update.py; see docs/BOUNCE.md). It never runs on ordinary launch, never
 touches ``main``, never overwrites a dirty or diverged checkout and never stops
 a running SmoothCast: a live primary keeps its code and its media, and the new
 build is simply ready for the next start. With no primary running it starts the
