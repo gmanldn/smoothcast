@@ -2,8 +2,9 @@
 
 ## Optional manual validation
 
-The project owner has opted for **fast, direct agent commits to `develop`**.
-Tests are not a push prerequisite, and the `Verify SmoothCast` workflow is
+Ticket code is integrated through automatically completed PRs targeting
+`develop`; agents do not push directly to it. Tests are not a PR merge
+prerequisite, and the `Verify SmoothCast` workflow is
 launched by `workflow_dispatch` rather than on each push. This optimises
 commit throughput but increases the risk of regressions; an untested commit
 must be labelled **unverified** rather than green.
@@ -20,8 +21,12 @@ python3 -m pytest -q tests/test_relevant_feature.py
 python3 -m pytest -q tests -n auto
 ```
 
-`python3 scripts/agent.py ship --skip-checks` performs a fast unverified
-fast-forward push; plain `ship` retains optional affected checks.
+`python3 scripts/agent.py ship --skip-checks` publishes the ticket branch and
+requests automatic PR merge with optional local checks marked unverified;
+plain `ship` retains optional affected checks. PATCH and changelog bookkeeping
+runs on the private ticket branch before PR integration. PATCH allocation
+failure alone falls back to the unchanged valid version and does not block
+source integration.
 Never open or focus the real GUI, control a television, or treat green
 automated tests as physical-device qualification. See
 [agent testing safety](agents/testing.md).

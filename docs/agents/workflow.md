@@ -1,131 +1,62 @@
-# SmoothCast agent workflow — develop-only
+# SmoothCast agent workflow — ticket branches and automatic PR integration
 
-**Authority:** [GitHub Issues](https://github.com/gmanldn/smoothcast/issues) and
-[docs/ISSUES.md](../ISSUES.md). `develop` is the **only active development
-branch**. `main` is owner-controlled archival/release integration: nobody and
-no workflow automatically merges, promotes, creates a release PR or pushes
-to `main`. The owner manually decides when (and whether) to merge it.
+**Authority:** [GitHub Issues](../ISSUES.md). `develop` is the only integration
+branch. Agents never check out, commit to, or push to `develop`; every ticket
+gets a private worktree on its own `sc/issue-N-*` branch and a PR targeting
+`develop`. `main` remains owner-controlled.
 
-## Choose the transport first (P0)
+## Start and work
 
-- Hosted ChatGPT containers: assume no native internet. Use the GitHub connector
-  from the outset for reads, claims and guarded shipments per
-  [sandbox networking](sandbox-network.md); do not try native clone/pull/push,
-  gh, curl or downloads first.
-- Network-enabled machines: use the native agent CLI below.
-- Both preserve claim arbitration, SHA-pinned changes, non-force develop
-  publication and truthful evidence. Connector progress automatically attempts the next PATCH and cannot close
-  tickets; a standalone PATCH uses the
-  [guarded release lane](sandbox-network.md#guarded-patch-release).
+1. Read root `AGENTS.md`, inspect `python3 scripts/agent.py board` and
+   `python3 scripts/agent.py next`, then claim with
+   `python3 scripts/agent.py start [ISSUE]`. The command creates a ticket
+   branch and private worktree from the latest `origin/develop`, writes a
+   scoped brief and records the lease. Do not run ticket implementation from
+   the owner checkout.
+2. Keep the change small, stage named files and commit via
+   `python3 scripts/agent.py ship --message "fix: concrete outcome"`.
+   Optional checks may be skipped when they delay a coherent slice; report
+   those checks as UNVERIFIED. Correctness, safety and mandatory integrity
+   checks remain required.
+3. `ship` pushes only the issue branch, creates or reuses its PR, and requests
+   automatic merge into `develop`. It never pushes `develop`. GitHub merges the
+   PR when repository merge rules permit; if checks or a conflict prevent
+   immediate merge, the PR and worktree remain available for recovery. Rerun
+   `ship` after resolving the stated blocker.
+4. Once the PR is merged, record the handover with `agent.py finish`. Close an
+   issue only with demonstrated acceptance evidence; a merged PR alone is not
+   acceptance. Keep real-device checks in #208.
 
-## Many agents, one trunk
+## Versions and changelog
 
-1. Prefer `python3 scripts/agent.py start [ISSUE]` (auto-picks a free ticket if
-   omitted). It refreshes develop, coordinates the claim, creates a private
-   detached worktree and writes a bounded, source-grounded task brief there. Or
-   inspect with `python3 scripts/agent.py board` and `agent.py next`, which check
-   live claims and hot files before choosing a P0/P1 issue or small fix. Read
-   current issue comments before editing; `ticket_digest.py` cannot see every claim.
-2. Claim using `python3 scripts/agent.py claim N --files src/file.py`
-   (structured comment with a bounded TTL, not an assignee-only claim).
-   Agents often share one GitHub identity, so assignees and stale `in-flight`
-   labels are **not** locks; the earliest active structured claim wins. On exit 3
-   choose another issue. The lease defaults to 90 minutes (30–180); renew during
-   real work with `agent.py heartbeat N` and release via `release N`. Split large
-   issues into file-level scopes for concurrency.
-3. Work in one independent detached worktree per task (never the user's
-   checkout: edits there block launches), stage **named files only**, and make small cohesive commits with
-   `Refs #N`. No feature branches or agent PRs.
-4. Push each finished coherent slice **directly to `origin/develop`**.
-   Preferred command in a private worktree: `python3 scripts/agent.py ship
-   --message "concise change"` (auto-stages tracked changes, then targeted
-   checks); add `--files` to stage new files. Use `--skip-checks` by default
-   when optional local tests delay a coherent change. Integrity and version
-   history checks remain mandatory.
-   A successful ship records a SHA-based handover, including the next step.
-   On push rejection, fetch and rebase only YOUR unpublished commits.
-   Never force-push, reset away user changes, rewrite published history, or
-   delete other agents' worktrees/stashes.
-5. **Record permanent progress before relinquishing temporary ownership:**
-   `python3 scripts/agent.py finish --done "landed…" --next "remaining…"
-   --verification "actual tests or not run (UNVERIFIED)"` saves a handover
-   and releases the claim. Mark a pushed implementation `worddone` when it is
-   source-ready, record pending checks, then move to the next ticket. CI catches
-   up asynchronously. Never report unrun tests as passed.
-   Closure additionally needs `--next none --checklist "acceptance…" --close`.
-   Legacy `progress N --done … --next … --commit SHA --verification … --release`
-   still works: it posts the same durable evidence and ends the lease;
-   `agent.py next`
-   previews the latest progress/handover for successors. On a partially
-   complete issue, identify exactly which criteria remain. Close only when
-   acceptance criteria have genuinely been demonstrated; a pushed commit alone
-   is not proof of functionality. [Claim and handover protocol](../COORDINATION.md).
+`ship` adds the next PATCH and regenerates `CHANGELOG.md` on the ticket branch
+when allocation succeeds. The version-history guard checks the branch before
+opening its PR. If PATCH allocation alone fails, `ship` continues with the
+unchanged valid version; the code PR is still opened and merged. Slow test
+suites, packaging jobs and physical receiver checks do not gate source
+integration.
 
-## Concurrency and token efficiency
+MINOR and MAJOR remain owner-directed. Exact-SHA CI results qualify deployment;
+they do not retroactively gate integration. Agents never push to `develop` or
+`main`, tag, publish, force-update another branch, or rewrite a colleague's
+ticket branch. `ship` may use `--force-with-lease` only on its own ticket branch
+when rebasing an open PR onto current `develop`.
 
-- Never lock the entire repository for an agent or run a long task in the
-  shared checkout. **Partition by file ownership and subsystem**, not by
-  overlapping full-application refactors.
-- Read the minimal relevant documentation and callers. Fetch current
-  `develop` immediately before modifying shared configuration and version
-  files; stale blob/HEAD rejection is a **refresh signal**, never force through.
-- Prefer completing small independent tickets rather than keeping many broad
-  tickets claimed. Push a minimal commit as soon as a useful self-contained
-  change is ready; no artificial batches or waits for unrelated agents.
-- Every `agent.py ship` has an immutable commit SHA; `src/version.py` is release
-  SemVer. Owner policy (27 Nov 2026): **each nonempty shipment should increment PATCH in `develop`**, never
-  `main`. Allocation failure alone does not block an unchanged valid version. MINOR and MAJOR remain owner-directed. The old `--assign-patch` flag is unnecessary. The version-history guard runs
-  regardless of `--skip-checks`. If targeted checks already ran, use
-  `--skip-checks` and record the evidence at finish; never claim unrun checks passed.
-- Source/module manifests in `pyproject.toml` must remain coherent. When
-  adding modules run `python3 scripts/ci/sync_pyproject.py` or make equivalent
-  precise updates; do not clobber another agent's additions.
+## Claims, recovery and cleanup
 
-### Changelog and scope handback
+- Structured issue-comment leases arbitrate duplicate tickets and overlapping
+  production files. Assignees and `in-flight` labels are advisory.
+- Keep the private worktree after failed pushes, PR creation failures, merge
+  conflicts, uncertain outcomes or pending handovers. Never discard a delivery
+  receipt without checking the remote branch and PR state.
+- `python3 scripts/agent.py prune` removes only clean issue worktrees whose
+  branch head is already merged into `origin/develop` and whose issue has no
+  active claim. It preserves dirty, unmerged, leased, owner, Kilo, Claude and
+  manual worktrees.
+- The hosted GitHub connector must follow the same branch → PR → merge path.
+  Connector code that attempts to update `develop` directly is retired and
+  must fail closed.
 
-Every nonempty shipment records its commits in the root [CHANGELOG.md](../../CHANGELOG.md).
-Use clear conventional commit subjects describing the actual behaviour; the
-transport generates dated entries from Git history at the publication boundary.
-Never reserve or manually edit the changelog during feature development.
-Use `agent.py scope --files src/one.py` to drop unused production paths while
-keeping the issue lease. See [format and recovery](../CHANGELOG.md).
-
-## Lazy scheduling, mandatory regression evidence — deployment gate
-
-Ship coherent changes to `develop` without waiting for remote CI or hardware;
-add linked regression assertions and run affected tests where available. Each
-pushed head receives an exact-SHA three-OS portable regression run. Record unrun
-checks as UNVERIFIED and close only with acceptance evidence. Automatic activation
-requires that exact candidate's green verdict plus existing trust, staging and
-health checks. Wiring the verdict into the updater remains open under #579.
-
-| Event | Work scheduled | Purpose |
-| --- | --- | --- |
-| Ordinary `develop` push | Full portable suite on Linux/macOS/Windows; exact SHA and JUnit evidence | Catch regressions asynchronously without delaying pushes |
-| One nightly deferred run (after owner merges workflow into `main`) | Headless compile, Ruff and a compact security/reliability regression set on latest `develop` | Batch many commits into one bounded check; skip real GUI and native packaging |
-| Security-sensitive portal/auth/room/transfer file push | Headless Portal Security suite only | Catch auth/ownership regressions |
-| Explicit Verify dispatch | Fast lane by default; full lane on MINOR/MAJOR | Owner-requested qualification |
-| Explicit Portal Security dispatch or PR into `develop` | Headless suite plus private Xvfb GTK smoke | Deeper qualification, no user desktop |
-| Explicit Package dispatch or `v*` tag | Native Linux/macOS/Windows bundles | Avoid three-platform builds per edit |
-| Weekly CodeQL schedule or manual dispatch | Static security analysis | Detect accumulated issues without per-commit scans |
-
-- The nightly deferred workflow checks out **`develop` explicitly**, even though GitHub's cron uses the default branch's workflow definition. Its 15-minute budget and coalescing prevent runaway checks, and it never merges, pushes or tags anything.
-- Portal push paths are intentionally narrow: cosmetic changes, general UI tweaks and most docs/tests do not trigger heavy integration tests. Obsolete security runs are cancelled when a newer revision arrives.
-- Run focused deterministic checks and link the regression assertion to the behavioural change. Reuse evidence only for the exact same SHA.
-- **Before an owner-requested manual `develop → main` promotion**, use GitHub Actions' **Run workflow** on `develop` for Verify and security/packaging workflows. Read actual run results. Manual `main` merging is always the owner's action.
-- A scheduled GitHub workflow executes from the **default branch**; weekly CodeQL schedule modifications in `develop` take effect after merging to `main`. Manual runs on `develop` use the current workflow immediately.
-
-## Main — manual owner action only
-
-- No automatic `develop → main` pull request, merge, release promotion,
-  tag publication or GitHub Actions writer to main.
-- The owner alone may merge develop into main when desired. All agents,
-  installers and CI automation must otherwise ignore main as a development
-  dependency, including version and test-scope comparisons.
-- Existing release-specific historical documentation or scripts may remain
-  for manual maintenance; never invoke their main-mutating operations without
-  the owner's explicit instruction.
-
-**Never lose work:** preserve pending commits, user files, stashes and active
-media sessions. If a conflict or broken install is uncertain, fail safely and
-record the blocker rather than overwriting it.
+See [coordination](../COORDINATION.md), [testing](testing.md), and
+[sandbox networking](sandbox-network.md) for detailed claim, check and
+transport behavior.

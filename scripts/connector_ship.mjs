@@ -1,5 +1,4 @@
-// Connector-only, develop-only progress and independently authorised PATCH release transport (#598, #631).
-// Every nonempty progress shipment receives a single PATCH, independent of issue closure.
+// RETIRED ticket publication transport. Hosted agents now require a ticket branch + PR.
 // versionBlob MUST come from offline
 // canonical AST validation of exact pinned bytes; the connector re-derives
 // the same proof from the served bytes and refuses mismatches.
@@ -400,6 +399,7 @@ async function recordPending(api,p,candidate){
 }
 
 async function publishPending(api,p,candidate){
+  throw Error("direct develop publication is retired; use a per-ticket branch and PR");
   validate(p);await verifyCandidate(api,p,candidate);
   if(await landed(api,candidate))return candidate;
   const latest=await checkClaims(api,p);checkPending(latest,candidate);
@@ -486,10 +486,7 @@ async function closeTicket(api,p,candidate){
 }
 
 async function ship(api,p,candidate){
-  await recordPending(api,p,candidate);
-  await publishPending(api,p,candidate);
-  if(p.kind==="finalise")return closeTicket(api,p,candidate);
-  return recordHandover(api,p,candidate);
+  throw Error("direct develop updates are retired; publish a per-ticket branch, create a PR, and merge through GitHub");
 }
 
 function connectorAdapter(tools){
@@ -500,7 +497,7 @@ function connectorAdapter(tools){
     file:async(ref,path)=>(await tools.mcp__GitHub__fetch_file({repository_full_name:repo,path,ref})).result,
     tree:async(base,entries)=>(await tools.mcp__GitHub__create_tree({repository_full_name:repo,base_tree_sha:base,tree_elements:entries})).result.sha,
     commit:async(tree,parent,message)=>(await tools.mcp__GitHub__create_commit({repository_full_name:repo,tree_sha:tree,parent_sha:parent,message})).result.sha,
-    update:async(base,candidate)=>{const x=await tools.mcp__GitHub__update_ref({repository_full_name:repo,branch_name:"develop",sha:candidate,expected_sha:base,force:false});check(x.result.success===true,"ref update rejected")},
+    update:async()=>{throw Error("agent connector may not update develop; use a ticket branch and PR")},
     comment:async(issue,comment)=>(await tools.mcp__GitHub__add_comment_to_issue({repo_full_name:repo,pr_number:issue,comment})).result.id,
     close:async issue=>{
       const x=await tools.mcp__GitHub__update_issue({repo_full_name:repo,issue_number:issue,state:"closed"});

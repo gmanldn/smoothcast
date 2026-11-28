@@ -14,25 +14,25 @@ tickets. Use the small-ticket/near-complete lanes first after P0 safety issues.
 ```sh
 python3 scripts/agent.py board           # short lease + hot-file snapshot
 python3 scripts/agent.py next            # available, prioritised ticket and handover
-python3 scripts/agent.py start N         # claim, private worktree, bounded context
+python3 scripts/agent.py start N         # claim, private ticket branch/worktree, bounded context
 # cd into printed worktree; implement a complete narrow acceptance slice
-python3 scripts/agent.py ship --message "fix: actual behaviour" --next "none" --skip-checks
-python3 scripts/agent.py finish --done "what landed" --next none \
+python3 scripts/agent.py ship --message "fix: actual behaviour" --next "remaining acceptance"
+python3 scripts/agent.py finish --done "what landed" --next "remaining acceptance" \
     --verification "actual targeted checks" --checklist "acceptance evidence" --close
 ```
 
-`ship` fetches/rebases only unpublished code, checks current issue/lease
-state, runs mandatory lightweight version-integrity checks and fast-forward
-pushes to `develop`. `--skip-checks` bypasses optional local tests, **not** integrity checks. Use
-it to keep a coherent source-ready change moving. Record skipped checks as
-UNVERIFIED and let CI catch up asynchronously. `worddone` marks a pushed source
-change with pending checks and a clear handover. Never claim unrun tests passed.
+`ship` pushes only the ticket branch, creates or reuses a PR into `develop`,
+and requests automatic merge. Agents never push ticket code directly to
+`develop`. `--skip-checks` skips optional local tests, **not** claim or version
+integrity checks. Record skipped checks as UNVERIFIED. `ship` allocates PATCH
+and changelog metadata on the ticket branch. PATCH allocation failure alone
+does not block the source PR. Never claim unrun tests passed.
 
-Each nonempty agent shipment should allocate the next PATCH in `develop`;
-allocation failure alone does not block a valid unchanged-version shipment. MINOR and
+Each successful shipment receives a PATCH when allocation succeeds. MINOR and
 MAJOR remain owner-directed. The exact development identity is also the Git SHA
 (`smoothcast --build-id`). The legacy `--assign-patch` option is unnecessary.
-`main` remains entirely owner-controlled. Raw pushes bypass the local
+`main` remains entirely owner-controlled. A repository ruleset requires PRs
+for `develop` updates. Raw ticket-branch pushes bypass lease and version
 preflight, so use the coordinator.
 
 `python3 scripts/ticket_digest.py --next --label agent-ready` is only a read-only
@@ -162,10 +162,10 @@ additional requirements rather than creating competing tasks.
    and `in-flight` labels are advisory and may be stale. Exit 3 means another
    live claim won. Use `heartbeat N` only when real work is ongoing. Read
    earlier handover comments and `develop` before restarting unfinished work.
-3. Use an **isolated detached Git worktree** of `origin/develop` and commit to
-   `develop` directly (see [workflow](agents/workflow.md)). Do not modify or
-   force-reset a colleague's checkout; preserve stashes and uncommitted user
-   work. Keep commits small and pushed frequently.
+3. Use the **isolated ticket branch worktree** created by `agent.py start`
+   (see [workflow](agents/workflow.md)). Never work directly on or push to
+   `develop`. Do not force-reset a colleague's checkout; preserve stashes and
+   uncommitted user work. Keep commits small and push them through the PR.
 4. Implement the **smallest complete change**: production code, callers,
    error handling, cleanup, tests and docs. Avoid feature claims without a real
    protocol adapter. Refuse shortcuts that lose subtitle, track, seek, session
@@ -177,13 +177,14 @@ additional requirements rather than creating competing tasks.
    require the **explicit** isolated Xvfb runner
    `python3 scripts/test_gui_isolated.py`. Optional device checks use a
    separately authorised, controlled environment and are tracked in #208.
-6. Push the coherent commit to `develop` (`Refs #68`, never a PR for agents)
-   and record a durable `agent.py progress N --done "..." --next "..."
+6. Publish through the ticket PR targeting `develop` and record a durable
+   `agent.py progress N --done "..." --next "..."
    --commit SHA --verification "..." --release` comment. Identify actual
    passed/unrun checks, outstanding acceptance criteria, blockers and touched
    files so a successor can continue without duplicating code. Keep the issue
-   open for remaining work. If CI later goes red, prioritise a fix or safe
-   revert. `Fixes #N` does not close on `develop` because `main` is manual.
+   open for remaining work. PR bodies use `Refs #N` so GitHub does not
+   auto-close the issue before acceptance evidence is recorded. If CI later
+   goes red, prioritise a fix or safe revert.
 7. Comment final evidence and close as **completed** once the specified
    software and CI criteria pass; record device checks in #208. Use a compact, parseable close comment:
    `Implementation: <SHA>`, `Why: <outcome>`, `Files: <paths>`,
