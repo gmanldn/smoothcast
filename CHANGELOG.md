@@ -8,11 +8,17 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: c190c4f171b367b08db2d22965c0f52e805250f0 -->
+<!-- sc-changelog-through: 8e670b28c893c9c619c98964dc59385376a73ea8 -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **19:04:24 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **19:06:15 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **19:06:15 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`8e670b28c893`](https://github.com/gmanldn/smoothcast/commit/8e670b28c893c9c619c98964dc59385376a73ea8)
+
+- 🟩 **19:06:14 · Feature** — feat(update): What's new expander in Preferences from offline changelog (Refs #582) · [`558d72894534`](https://github.com/gmanldn/smoothcast/commit/558d728945348018a21ce1ace9a261d10afd4ab3)
+
+- ⬜ **19:04:25 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`dcaf5d210c74`](https://github.com/gmanldn/smoothcast/commit/dcaf5d210c7496a056ae3f401631898a24e536f7)
 
 - ⬜ **19:04:24 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`c190c4f171b3`](https://github.com/gmanldn/smoothcast/commit/c190c4f171b367b08db2d22965c0f52e805250f0)
 
