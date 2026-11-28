@@ -8,11 +8,17 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: e22b401d9f2baeff87ba1971bb702b6e6507e620 -->
+<!-- sc-changelog-through: f0186d46f9356961faea289e91ba06951225e239 -->
 
 ## 2026-11-28 · UTC
 
-- 🟪 **16:48:17 · Tests** — test: remove idle slate source-text assertion (Refs #699) (Refs #699) <!-- sc-changelog-pending -->
+- ⬜ **16:49:53 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **16:49:53 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`f0186d46f935`](https://github.com/gmanldn/smoothcast/commit/f0186d46f9356961faea289e91ba06951225e239)
+
+- 🟪 **16:49:53 · Tests** — test(queue): headless QueueRowController reorder tests (Refs #691) · [`d1908d27545d`](https://github.com/gmanldn/smoothcast/commit/d1908d27545d3b8d6605313fa5181a3fcebd99da)
+
+- 🟪 **16:48:25 · Tests** — test: remove idle slate source-text assertion (Refs #699) (Refs #699) · [`f9ce938fb292`](https://github.com/gmanldn/smoothcast/commit/f9ce938fb29229ec176f4bc3e90da057ee624702)
 
 - ⬜ **16:46:46 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`e22b401d9f2b`](https://github.com/gmanldn/smoothcast/commit/e22b401d9f2baeff87ba1971bb702b6e6507e620)
 
