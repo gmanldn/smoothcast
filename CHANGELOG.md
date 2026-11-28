@@ -8,13 +8,19 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: 026367384801620870d7200c36a076588d8e8f59 -->
+<!-- sc-changelog-through: b7cba66128336a882ed5ef23214b4d11eb599a3b -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **20:59:34 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **21:01:36 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **21:01:35 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`b7cba6612833`](https://github.com/gmanldn/smoothcast/commit/b7cba66128336a882ed5ef23214b4d11eb599a3b)
+
+- 🟥 **21:01:33 · Fix** — fix: decode git/gh/firewall tool output with explicit encoding/replace so Windows ANSI code page cannot crash (Refs #265) · [`b34b6d011e78`](https://github.com/gmanldn/smoothcast/commit/b34b6d011e78275300dcd39df910e43cb37921e4)
 
 - ⬜ **20:59:34 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`026367384801`](https://github.com/gmanldn/smoothcast/commit/026367384801620870d7200c36a076588d8e8f59)
+
+- ⬜ **20:59:34 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`765b33f29526`](https://github.com/gmanldn/smoothcast/commit/765b33f29526413867eecbf0f9ed00e1e61c6615)
 
 - 🟩 **20:59:33 · Feature** — feat(network): route-based IPv6 source selection, global/ULA only (Refs #210) · [`b38704cb7c32`](https://github.com/gmanldn/smoothcast/commit/b38704cb7c325faeb89a4bbaf8052351b8a8d182)
 
