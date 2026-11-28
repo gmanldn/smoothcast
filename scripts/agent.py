@@ -78,7 +78,7 @@ def claim_marker(agent: str, files: list[str], ttl: int, beat: float | None = No
             f"files={','.join(sorted(files))} -->")
 
 
-def safe_claim_ttl(raw: str | None) -> int:
+def safe_claim_ttl(raw: str | int | None) -> int:
     """Malformed GitHub claim metadata never crashes the whole agent fleet.
 
     A malformed TTL gets the maximum supported lease, conservatively
@@ -585,7 +585,8 @@ def cmd_start(a: argparse.Namespace) -> int:
         head = git("rev-parse", "origin/develop").strip()
         metadata = {"issue": number, "title": issue.get("title") or "",
                     "files": sorted(p for p in chosen_files.split(",") if p),
-                    "source_head": head, "started_at": utcnow().isoformat()}
+                    "source_head": head, "started_at": utcnow().isoformat(),
+                    "lease_ttl": safe_claim_ttl(a.ttl)}
         folder.joinpath("sc-agent-task.json").write_text(
             json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
         comments = issue_comments(number)
@@ -706,7 +707,7 @@ def ensure_live_task_claim(task: dict) -> bool:
             # Private task metadata may lag a confirmed scope change. Reclaim
             # missing paths with normal race arbitration; never assume coverage.
             return cmd_claim(argparse.Namespace(number=number, files=",".join(sorted(files)),
-                                                ttl=90)) == 0
+                                                ttl=safe_claim_ttl(task.get("lease_ttl", mine[-1]["ttl"])))) == 0
         remaining = (mine[-1]["at"] + timedelta(minutes=mine[-1]["ttl"]) - utcnow()).total_seconds()
         if remaining < 900:
             return cmd_heartbeat(argparse.Namespace(number=number)) == 0
@@ -714,7 +715,7 @@ def ensure_live_task_claim(task: dict) -> bool:
     # Claim expiry grants no ownership. Existing race arbitration must win.
     print(f"claim on #{number} expired; attempting a fresh short-lived lease")
     return cmd_claim(argparse.Namespace(number=number, files=",".join(sorted(files)),
-                                        ttl=90)) == 0
+                                        ttl=safe_claim_ttl(task.get("lease_ttl", TTL_MIN)))) == 0
 
 
 def ensure_task_scope(task: dict, changed: list[str]) -> bool:
@@ -733,7 +734,8 @@ def ensure_task_scope(task: dict, changed: list[str]) -> bool:
     combined = sorted(owned | scoped)
     print(f"source scope expanded: {', '.join(sorted(missing)[:8])}; checking other leases")
     claimed = cmd_claim(argparse.Namespace(number=task["issue"],
-                                           files=",".join(combined), ttl=90))
+                                           files=",".join(combined),
+                                           ttl=safe_claim_ttl(task.get("lease_ttl", TTL_MIN))))
     if claimed:
         print("new source files conflict with another lease; worktree preserved")
         return False
@@ -775,9 +777,10 @@ def cmd_scope(a: argparse.Namespace) -> int:
         return 3
     if not ensure_live_task_claim(task):
         return 3
-    if cmd_claim(argparse.Namespace(number=task["issue"], files=",".join(sorted(wanted)), ttl=a.ttl)):
+    ttl = safe_claim_ttl(a.ttl if a.ttl is not None else task.get("lease_ttl", TTL_MIN))
+    if cmd_claim(argparse.Namespace(number=task["issue"], files=",".join(sorted(wanted)), ttl=ttl)):
         return 3
-    newer = dict(task, files=sorted(wanted))
+    newer = dict(task, files=sorted(wanted), lease_ttl=ttl)
     if not persist_private_task(newer):
         print("scope changed remotely but private metadata could not be persisted; reconcile before shipping")
         return 3
@@ -1699,7 +1702,7 @@ def build_parser() -> argparse.ArgumentParser:
     c.set_defaults(fn=cmd_claim)
     scope = sub.add_parser("scope", help="relinquish unused production paths in a private task")
     scope.add_argument("--files", required=True, help="comma-separated subset of current paths")
-    scope.add_argument("--ttl", type=int, default=30, help="remaining short-lived lease minutes")
+    scope.add_argument("--ttl", type=int, help="override the private task lease duration in minutes")
     scope.set_defaults(fn=cmd_scope)
     progress = sub.add_parser("progress", help="post durable work evidence and next steps")
     progress.add_argument("number", type=int)

@@ -103,6 +103,15 @@ def test_existing_task_lease_allows_independent_other_issue(monkeypatch):
     assert agent.ensure_live_task_claim({"issue": 584, "files": ["src/streaming.py"]})
 
 
+def test_expired_task_reclaims_at_its_original_duration(monkeypatch):
+    monkeypatch.setattr(agent, "issue_comments", lambda number: [])
+    monkeypatch.setattr(agent, "recent_comments", lambda: [])
+    requested = []
+    monkeypatch.setattr(agent, "cmd_claim", lambda args: requested.append(args) or 0)
+    assert agent.ensure_live_task_claim({"issue": 584, "files": ["src/a.py"], "lease_ttl": 35})
+    assert requested[0].ttl == 35
+
+
 def test_conflicts_same_ticket_and_overlapping_files_but_not_shared_or_own():
     live = claims(marker_comment(1, 10, 5, "a1", ["src/a.py", "src/b.py"]))
     assert agent.conflicts(10, set(), "a2", live)
@@ -463,7 +472,7 @@ def test_heartbeat_requires_server_confirmation(monkeypatch):
 
 def test_scope_expansion_fences_new_source_files_and_persists_metadata(monkeypatch, tmp_path):
     import json
-    task = {"issue": 584, "files": ["src/first.py"]}
+    task = {"issue": 584, "files": ["src/first.py"], "lease_ttl": 40}
     acquired = []
     monkeypatch.setattr(agent, "cmd_claim",
                         lambda args: acquired.append(args) or 0)
@@ -473,6 +482,7 @@ def test_scope_expansion_fences_new_source_files_and_persists_metadata(monkeypat
     )
     assert len(acquired) == 1
     assert acquired[0].number == 584
+    assert acquired[0].ttl == 40
     assert acquired[0].files == "src/first.py,src/second.py"
     assert task["files"] == ["src/first.py", "src/second.py"]
     assert json.loads((tmp_path / "sc-agent-task.json").read_text())["files"] == task["files"]
@@ -530,6 +540,7 @@ def test_scope_narrows_remote_claim_and_private_journal(monkeypatch):
     assert agent.cmd_scope(args) == 0
     assert [(claim.number, claim.files) for claim in renewed] == [(584, "src/keep.py")]
     assert persisted == [task]
+    assert renewed[0].ttl == task["lease_ttl"] == agent.TTL_MIN
     assert task["files"] == ["src/keep.py"]
 
 
