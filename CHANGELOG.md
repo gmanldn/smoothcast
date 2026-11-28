@@ -8,17 +8,23 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: 5b0d453eea4b67ad71004b576f3ae7cc692bb8fd -->
+<!-- sc-changelog-through: 686ccf47ab107e5d1e84d137ec301a66911282cd -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **21:19:47 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **21:20:28 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **21:20:28 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`686ccf47ab10`](https://github.com/gmanldn/smoothcast/commit/686ccf47ab107e5d1e84d137ec301a66911282cd)
+
+- 🟪 **21:20:28 · Tests** — test: verify receiver confirmation correlation end to end (Refs #698) · [`47d205e18e38`](https://github.com/gmanldn/smoothcast/commit/47d205e18e38a719f1c3488b6ba574121d3c0bf5)
 
 - ⬜ **21:19:47 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`5b0d453eea4b`](https://github.com/gmanldn/smoothcast/commit/5b0d453eea4b67ad71004b576f3ae7cc692bb8fd)
 
 - 🟨 **21:19:47 · Documentation** — docs: formalize worddone and lazy verification workflow (Refs #708) · [`fd0a64da27c0`](https://github.com/gmanldn/smoothcast/commit/fd0a64da27c08767173e611267bf031e853a9d09)
 
 - 🟩 **21:19:47 · Feature** — feat: derive GTK panel tabs from shared section model (Refs #708) · [`9c96ca5fecd4`](https://github.com/gmanldn/smoothcast/commit/9c96ca5fecd4c50ae058fb82c498b2dc5e8337ee)
+
+- ⬜ **21:19:47 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`1dfd9cae53b6`](https://github.com/gmanldn/smoothcast/commit/1dfd9cae53b60c0f7239fcd80d5e3e1654412c93)
 
 - 🟩 **21:19:46 · Feature** — feat: derive GTK panel tabs from shared section model (Refs #708) · [`b53ec4428547`](https://github.com/gmanldn/smoothcast/commit/b53ec4428547bacc556f88416bc6a8ffb7ddc98a)
 
