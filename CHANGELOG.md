@@ -8,15 +8,21 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: 055ea61532b3253e236eb345b5e4d4c134fb6bb7 -->
+<!-- sc-changelog-through: 5b0b8a51faa01388f34003f611a287b4f35f60fb -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **19:13:24 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **19:14:06 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **19:14:06 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`5b0b8a51faa0`](https://github.com/gmanldn/smoothcast/commit/5b0b8a51faa01388f34003f611a287b4f35f60fb)
+
+- 🟨 **19:14:06 · Documentation** — docs: record what Windows MSI CI covers and leaves UNVERIFIED (Refs #535) · [`398bbbb53ba1`](https://github.com/gmanldn/smoothcast/commit/398bbbb53ba16d1858c91fab1a136cfc5a7a0ee8)
 
 - ⬜ **19:13:24 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`055ea61532b3`](https://github.com/gmanldn/smoothcast/commit/055ea61532b3253e236eb345b5e4d4c134fb6bb7)
 
 - 🟪 **19:13:24 · Tests** — test: exercise the configured empty receiver default (Refs #699) · [`a3c585b18bae`](https://github.com/gmanldn/smoothcast/commit/a3c585b18baeb809661700518add7d0d1dcf20f9)
+
+- ⬜ **19:13:24 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`c3cb89d67a6d`](https://github.com/gmanldn/smoothcast/commit/c3cb89d67a6da6997944d5a22903545ee6e6d676)
 
 - ⬜ **19:11:13 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`f784e1a0d3a4`](https://github.com/gmanldn/smoothcast/commit/f784e1a0d3a485fe3791f0c1bb86e52fead67880)
 
