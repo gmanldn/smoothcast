@@ -8,13 +8,19 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: 771930552c34005e68f2378b6a562fee7725e9bf -->
+<!-- sc-changelog-through: c85ce5fafdfc31bf1a2e235fbe04ec761ee286b1 -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **18:25:07 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **18:25:52 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **18:25:52 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`c85ce5fafdfc`](https://github.com/gmanldn/smoothcast/commit/c85ce5fafdfc31bf1a2e235fbe04ec761ee286b1)
+
+- 🟪 **18:25:52 · Tests** — test: verify browser transfer reconnect and responsiveness (Refs #570) · [`a413c11c63f2`](https://github.com/gmanldn/smoothcast/commit/a413c11c63f2b4240bf6ce414d40bec07d947a13)
 
 - ⬜ **18:25:07 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`771930552c34`](https://github.com/gmanldn/smoothcast/commit/771930552c34005e68f2378b6a562fee7725e9bf)
+
+- ⬜ **18:25:07 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`99c0bd7b32c3`](https://github.com/gmanldn/smoothcast/commit/99c0bd7b32c30086d21b37b5fb2a24a2527134c5)
 
 - 🟥 **18:25:02 · Fix** — fix: soften cast audio compression (Refs #764) · [`35be933c8e7b`](https://github.com/gmanldn/smoothcast/commit/35be933c8e7b1f85d7c839a7abe51fe265188729)
 
