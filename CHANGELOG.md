@@ -8,13 +8,19 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: ad96842df6738f6ed5559af1d953ca25584f73e4 -->
+<!-- sc-changelog-through: 5f32d7c2a2d95f3652b3df9a8acb4778f24141d0 -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **20:19:18 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **20:20:03 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **20:20:03 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`5f32d7c2a2d9`](https://github.com/gmanldn/smoothcast/commit/5f32d7c2a2d95f3652b3df9a8acb4778f24141d0)
+
+- 🟥 **20:20:02 · Fix** — fix: read session.json as UTF-8 in setup auto-update; ratchet setup text IO encoding (Refs #265) · [`c06ab363849b`](https://github.com/gmanldn/smoothcast/commit/c06ab363849bc065f6d92e7e542536ab95528894)
 
 - ⬜ **20:19:18 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`ad96842df673`](https://github.com/gmanldn/smoothcast/commit/ad96842df6738f6ed5559af1d953ca25584f73e4)
+
+- ⬜ **20:19:18 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`5afa00168370`](https://github.com/gmanldn/smoothcast/commit/5afa00168370a489f13d39d2eab7e7ce6b828009)
 
 - 🟩 **20:19:17 · Feature** — feat: pure early-cast admission policy from upload rate and bitrate (Refs #768) · [`9a04d106cb5f`](https://github.com/gmanldn/smoothcast/commit/9a04d106cb5f7989daf5e61f647658412b861ef3)
 
