@@ -35,7 +35,7 @@ def _git(repo: Path, args: list[str], timeout: int) -> str | None:
     """Return stdout for a successful git command, else None (never raises)."""
     try:
         result = subprocess.run(["git", "-C", str(repo), *args], capture_output=True,
-                                text=True, timeout=timeout, check=False)
+                                text=True, encoding="utf-8", errors="replace", timeout=timeout, check=False)
     except (OSError, subprocess.SubprocessError):
         return None
     return result.stdout.strip() if result.returncode == 0 else None

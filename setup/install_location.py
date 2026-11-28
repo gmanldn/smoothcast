@@ -138,7 +138,7 @@ def _clean_source_revision(source: Path) -> str | None:
     def git(*args: str) -> str:
         return subprocess.run(
             ["git", "-C", str(source), *args],
-            capture_output=True, text=True, timeout=8, check=True,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=8, check=True,
         ).stdout.strip()
 
     try:
@@ -157,7 +157,7 @@ def _clean_commit_date(source: Path, revision: str) -> str | None:
     try:
         value = subprocess.run(
             ["git", "-C", str(source), "show", "-s", "--format=%cI", revision],
-            capture_output=True, text=True, timeout=8, check=True,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=8, check=True,
         ).stdout.strip()
     except (OSError, subprocess.SubprocessError, UnicodeError):
         return None

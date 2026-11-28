@@ -69,7 +69,7 @@ def _git(repo: Path, *args: str, timeout: int = 30) -> str:
     env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
     env["GIT_TERMINAL_PROMPT"] = "0"
     result = subprocess.run(["git", "-C", str(repo), *args], env=env,
-                            capture_output=True, text=True, timeout=timeout, check=True)
+                            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, check=True)
     return result.stdout.strip()
 
 
