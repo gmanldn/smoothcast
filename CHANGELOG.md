@@ -8,15 +8,21 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: 2cc885474223e37f905e04f59a4d460ae748838d -->
+<!-- sc-changelog-through: d5b84e32cd106f68f0197895f163d83d5d08209a -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **19:43:14 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **19:43:46 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **19:43:46 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`d5b84e32cd10`](https://github.com/gmanldn/smoothcast/commit/d5b84e32cd106f68f0197895f163d83d5d08209a)
+
+- 🟥 **19:43:46 · Fix** — fix: retain Windows MSI preflight failure evidence (Refs #535) · [`f5bbbbc94627`](https://github.com/gmanldn/smoothcast/commit/f5bbbbc94627095dc55b4ba6c8ae8b3128969af9)
 
 - ⬜ **19:43:14 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`2cc885474223`](https://github.com/gmanldn/smoothcast/commit/2cc885474223e37f905e04f59a4d460ae748838d)
 
 - 🟩 **19:43:14 · Feature** — feat(update): bootstrap installs the 10-min self-update timer; document auto-update (Refs #626 #579) (Refs #580) · [`e9beb131622b`](https://github.com/gmanldn/smoothcast/commit/e9beb131622b9a51981315e16619bd386d13c3af)
+
+- ⬜ **19:43:14 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`4c9cea48e25d`](https://github.com/gmanldn/smoothcast/commit/4c9cea48e25dde990c3d13f7fc8a96e2fb018414)
 
 - ⬜ **19:41:22 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`6cfd4bd1e2d0`](https://github.com/gmanldn/smoothcast/commit/6cfd4bd1e2d04ac6e26e589010050f9ba75a692f)
 
