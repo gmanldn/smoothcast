@@ -8,15 +8,21 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: b6fe3b8f0eafe787ca9b261e10935df833cc2d0d -->
+<!-- sc-changelog-through: f784e1a0d3a485fe3791f0c1bb86e52fead67880 -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **19:10:14 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **19:11:13 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **19:11:13 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`f784e1a0d3a4`](https://github.com/gmanldn/smoothcast/commit/f784e1a0d3a485fe3791f0c1bb86e52fead67880)
+
+- 🟥 **19:10:55 · Fix** — fix: resume transfers from durable offset (Refs #569) · [`5e2f13b1e7bc`](https://github.com/gmanldn/smoothcast/commit/5e2f13b1e7bc27cf5d7921df5822e2e8deb5b54e)
 
 - ⬜ **19:10:14 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`b6fe3b8f0eaf`](https://github.com/gmanldn/smoothcast/commit/b6fe3b8f0eafe787ca9b261e10935df833cc2d0d)
 
 - 🟪 **19:10:14 · Tests** — test: exercise GUI mixin behavior at runtime (Refs #699) · [`4dd9490428d8`](https://github.com/gmanldn/smoothcast/commit/4dd9490428d8a8502f7663d1de831143588902b7)
+
+- ⬜ **19:10:14 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`9836f9c3e1fc`](https://github.com/gmanldn/smoothcast/commit/9836f9c3e1fc2f64c8699b57684ef3b3c570bdab)
 
 - ⬜ **19:09:01 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`85edf2fd982b`](https://github.com/gmanldn/smoothcast/commit/85edf2fd982b5e393e0fa6ac657742879862f57f)
 
