@@ -585,7 +585,8 @@ def test_conversion_child_is_killed_when_the_client_disconnects(tmp_path, monkey
     source.write_bytes(b"x")
     procs = []
 
-    def popen(command, **_kwargs):
+    def popen(command, **kwargs):
+        assert kwargs["bufsize"] == 0  # first playable bytes must not wait for CHUNK
         procs.append(FakeProc([b"a" * 10, b"b" * 10, b"c" * 10]))
         assert command[0] == "/usr/bin/ffmpeg" and f"file:{source}" in command
         return procs[0]
