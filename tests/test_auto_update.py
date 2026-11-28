@@ -10,7 +10,7 @@ import auto_update as A  # noqa: E402
 
 TIP = "a" * 40
 GOOD = dict(installed=True, enabled=True, running_commit="b" * 40, staged_commit=TIP,
-            primaries=1, playback=False, handoff_ok=False, transfers=False)
+            primaries=1, playback=False, handoff_ok=False, transfers=False, qualified=True)
 
 
 def gate(**kw):
@@ -27,6 +27,12 @@ def test_flip_gate_allows_only_when_safe():
     for key, val in (("installed", False), ("enabled", False), ("staged_commit", None),
                      ("staged_commit", "b" * 40)):
         assert gate(**{key: val}) == "none"
+
+
+def test_flip_gate_requires_exact_sha_green_verdict():
+    assert gate(qualified=False) == "wait"
+    assert gate(qualified=False, primaries=0) == "wait"      # never install unqualified code
+    assert "regression verdict" in A.decide_flip(**{**GOOD, "qualified": False})[1]
 
 
 def test_cadence_is_ten_minutes_with_bounded_backoff():
@@ -73,6 +79,40 @@ def test_latest_tip_accepts_only_exact_develop_answer():
     assert A.latest_tip(run=_fake(lambda c: f"{TIP}\trefs/heads/other")) is None
     assert A.latest_tip(run=_fake(lambda c: "nonsense")) is None
     assert A.latest_tip(run=_fake(lambda c: subprocess.TimeoutExpired("git", 1))) is None
+
+
+def _runs(**changes):
+    run = {"head_sha": TIP, "status": "completed", "conclusion": "success"}
+    run.update(changes)
+    return {"workflow_runs": [run]}
+
+
+def test_regression_verdict_requires_exact_sha_completed_success():
+    seen = []
+
+    def fetch(url):
+        seen.append(url)
+        return _runs()
+
+    assert A.qualified_regression(TIP, fetch=fetch)
+    assert f"head_sha={TIP}" in seen[0] and A.REGRESSION_WORKFLOW in seen[0]
+    assert A.qualified_regression(TIP, fetch=lambda _: {"workflow_runs": [_runs()["workflow_runs"][0]] * 2})
+
+
+def test_regression_verdict_never_qualifies_unproven_builds():
+    for payload in (_runs(conclusion="failure"), _runs(conclusion="cancelled"),
+                    _runs(conclusion="timed_out"), _runs(status="queued", conclusion=None),
+                    _runs(head_sha="c" * 40), {"workflow_runs": []},
+                    {"workflow_runs": "nope"}, {}):
+        assert not A.qualified_regression(TIP, fetch=lambda _url, p=payload: p)
+    mixed = {"workflow_runs": [_runs()["workflow_runs"][0], _runs(conclusion="failure")["workflow_runs"][0]]}
+    assert not A.qualified_regression(TIP, fetch=lambda _url: mixed)
+
+    def offline(_url):
+        raise OSError("offline")
+
+    assert not A.qualified_regression(TIP, fetch=offline)
+    assert not A.qualified_regression("not-a-sha", fetch=lambda _url: _runs())
 
 
 def test_stage_candidate_refuses_foreign_origin_and_bad_sha(tmp_path):
@@ -138,7 +178,7 @@ def test_transfers_busy_uses_recent_partial_files(tmp_path):
 
 # ---- run_once ---------------------------------------------------------------------------
 
-def _cycle(tmp_path, *, tip=TIP, facts=None, stage_error=False, enabled=True):
+def _cycle(tmp_path, *, tip=TIP, facts=None, stage_error=False, enabled=True, verdict=True):
     log, events = [], []
     f = dict(running_commit="b" * 40, primaries=1, playback=False, handoff_ok=False, transfers=False)
     f.update(facts or {})
@@ -152,13 +192,22 @@ def _cycle(tmp_path, *, tip=TIP, facts=None, stage_error=False, enabled=True):
     action = A.run_once(tmp_path, stage_root=tmp_path / "stage", facts=lambda i: f,
                         flip=lambda s, t: events.append(("flip", t)) or True,
                         apply=lambda s, t: events.append(("apply", t)) or True,
-                        tip_fn=lambda: tip, stage_fn=stage, log=log.append, enabled=enabled)
+                        tip_fn=lambda: tip, stage_fn=stage, verdict_fn=lambda _sha: verdict,
+                        log=log.append, enabled=enabled)
     return action, events, log
 
 
 def test_cycle_flips_when_safe_and_stages_first(tmp_path):
     action, events, _ = _cycle(tmp_path)
     assert action == "flip" and [e[0] for e in events] == ["stage", "flip"]
+
+
+def test_cycle_never_activates_without_exact_sha_green(tmp_path):
+    action, events, log = _cycle(tmp_path, verdict=False)
+    assert action == "wait" and [e[0] for e in events] == ["stage"]
+    assert any("regression verdict" in line for line in log)
+    action, events, _ = _cycle(tmp_path, verdict=False, facts={"primaries": 0})
+    assert action == "wait" and [e[0] for e in events] == ["stage"]
 
 
 def test_cycle_stages_but_never_flips_when_busy(tmp_path):
@@ -502,7 +551,7 @@ def test_cycle_rechecks_live_safety_after_staging(tmp_path):
             tmp_path, stage_root=tmp_path / "stage", facts=lambda _: current.copy(),
             flip=lambda *_: pytest.fail("unsafe flip"),
             apply=lambda *_: pytest.fail("unsafe install"),
-            tip_fn=lambda: TIP, stage_fn=stage, log=lambda _: None)
+            tip_fn=lambda: TIP, stage_fn=stage, verdict_fn=lambda _: True, log=lambda _: None)
         assert action == "wait"
 
 

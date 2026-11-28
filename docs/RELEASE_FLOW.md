@@ -65,10 +65,12 @@ Intermediate commits require their own run before becoming deployment candidates
 Rolling deployment stages immutable trusted candidates while the current generation
 stays live. New trusted stages require the exact committer date/time; missing
 provenance is an error, not a reduced identity badge. Preserve current, previous,
-user data and active media on staging failure. Before enabling automatic activation,
-#579 must enforce the exact-SHA green verdict in the updater, then complete
-platform-specific health acknowledgement and rollback; unsupported active streams
-defer activation. Native package/receiver qualification remains separate.
+user data and active media on staging failure. Automatic activation requires the
+exact-SHA green regression verdict, enforced in
+`setup/auto_update.py:qualified_regression`; pending, failed, missing or
+unreadable verdicts defer activation. Platform-specific health acknowledgement
+and rollback, and active-stream deferral, remain open under #579. Native
+package/receiver qualification remains separate.
 
 ## Owner-controlled integration and publishing
 
