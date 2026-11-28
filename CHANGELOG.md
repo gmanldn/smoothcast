@@ -8,13 +8,19 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: 9e95578f3df637e6250223608cd22b8d38099beb -->
+<!-- sc-changelog-through: c4182d79fab4c69a49c678125c319c0658cd25c7 -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **18:18:06 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **18:19:46 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **18:19:45 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`c4182d79fab4`](https://github.com/gmanldn/smoothcast/commit/c4182d79fab4c69a49c678125c319c0658cd25c7)
+
+- 🟩 **18:19:45 · Feature** — feat(funding): SmoothCast Founders static page renderer with allowlisted links (Refs #758) · [`fc4c77af62eb`](https://github.com/gmanldn/smoothcast/commit/fc4c77af62eb244b1ddb06a1092c4fb41c42e45c)
 
 - ⬜ **18:18:06 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`9e95578f3df6`](https://github.com/gmanldn/smoothcast/commit/9e95578f3df637e6250223608cd22b8d38099beb)
+
+- ⬜ **18:18:06 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`93f855d63d37`](https://github.com/gmanldn/smoothcast/commit/93f855d63d37187d6687aafb44b1dcc5d61910b7)
 
 - 🟩 **18:17:52 · Feature** — feat: route receiver poller reports through room service (Refs #695) · [`dba903ab3dee`](https://github.com/gmanldn/smoothcast/commit/dba903ab3deee751c1e7aa709e155e15805ebb1f)
 
