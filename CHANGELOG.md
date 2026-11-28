@@ -8,11 +8,19 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: d662b7fb3fd20cd33d477e706d40f3eff9cdca2b -->
+<!-- sc-changelog-through: 6c170fa4d39a8344990b9280774ff25c405cdee9 -->
 
 ## 2026-11-28 · UTC
 
-- 🟪 **16:53:03 · Tests** — test: guard agent context imports at runtime (Refs #699) (Refs #699) <!-- sc-changelog-pending -->
+- ⬜ **16:56:26 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **16:56:26 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`6c170fa4d39a`](https://github.com/gmanldn/smoothcast/commit/6c170fa4d39a8344990b9280774ff25c405cdee9)
+
+- 🟩 **16:56:25 · Feature** — feat(diagnostics): Preferences saves redacted diagnostics bundle; fix room\_service to use PlaybackStore (Refs #698, #695) (Refs #588) · [`5ed306b13fc4`](https://github.com/gmanldn/smoothcast/commit/5ed306b13fc4810f865687aaa22d2733c4e8850c)
+
+- 🟩 **16:56:25 · Feature** — feat(diagnostics): Preferences button saves redacted diagnostics bundle (Refs #698) (Refs #588) · [`980191aa6de7`](https://github.com/gmanldn/smoothcast/commit/980191aa6de76ed8e90e1df2b51540ccec97d071)
+
+- 🟪 **16:53:13 · Tests** — test: guard agent context imports at runtime (Refs #699) (Refs #699) · [`d6cbc0616bfb`](https://github.com/gmanldn/smoothcast/commit/d6cbc0616bfbf2ab60e118dbcb9f0431aa170194)
 
 - ⬜ **16:49:53 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`f0186d46f935`](https://github.com/gmanldn/smoothcast/commit/f0186d46f9356961faea289e91ba06951225e239)
 
