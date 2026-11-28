@@ -130,6 +130,7 @@ class PyChromecastBackend:
         self._subscribers: dict[str, set[StatusListener]] = {}
         self._connection_state: dict[str, str] = {}
         self._manual_connects: dict[tuple[str, int], _ManualConnectAttempt] = {}
+        self._discovering = False
         self._closed = False
 
     def scan(self, timeout: float = 30) -> list[Device]:
@@ -140,29 +141,59 @@ class PyChromecastBackend:
         immediately while discovery continues in the background. PyChromecast
         maintains receiver connection threads.
         """
+        deadline = time.monotonic() + max(0.0, timeout)
+        start_discovery = False
         with self._changed:
             if self._closed:
                 raise CastError("Cast backend is closed")
-            warm_populated = self._browser is not None and bool(self._devices)
-            if self._browser is None:
-                try:
-                    self._browser = self._discover(
-                        blocking=False,
-                        callback=self._discovered,
-                        tries=None,
-                        retry_wait=5,
-                        timeout=max(1.0, min(timeout, 15.0)),
-                    )
-                except Exception as exc:  # noqa: BLE001 - third-party discovery failure is re-raised as a coded CastError
-                    raise errors.coded(CastError(f"Google Cast discovery failed: {exc}"), "discovery.failed") from exc
+            if self._browser is not None and self._devices:
+                return sorted(self._devices.values(), key=lambda item: item.name.casefold())
+            while self._browser is None and self._discovering and timeout > 0 and not self._closed:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                self._changed.wait(remaining)
+            if self._closed:
+                raise CastError("Cast backend is closed")
+            if self._browser is None and not self._discovering:
+                self._discovering = True
+                start_discovery = True
 
-            if timeout > 0 and not warm_populated:
-                deadline = time.monotonic() + timeout
-                while not self._closed:
-                    remaining = deadline - time.monotonic()
-                    if remaining <= 0:
-                        break
-                    self._changed.wait(remaining)
+        if start_discovery:
+            try:
+                browser = self._discover(
+                    blocking=False,
+                    callback=self._discovered,
+                    tries=None,
+                    retry_wait=5,
+                    timeout=max(1.0, min(timeout, 15.0)),
+                )
+            except Exception as exc:  # noqa: BLE001 - third-party discovery failure is re-raised as a coded CastError
+                with self._changed:
+                    self._discovering = False
+                    self._changed.notify_all()
+                raise errors.coded(
+                    CastError(f"Google Cast discovery failed: {exc}"), "discovery.failed"
+                ) from exc
+            with self._changed:
+                self._discovering = False
+                closed = self._closed
+                if not closed:
+                    self._browser = browser
+                self._changed.notify_all()
+            if closed:
+                try:
+                    browser.stop_discovery()
+                except Exception:  # noqa: BLE001 - late discovery teardown is best-effort
+                    pass
+                raise CastError("Cast backend is closed")
+
+        with self._changed:
+            while timeout > 0 and not self._closed:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                self._changed.wait(remaining)
             return sorted(self._devices.values(), key=lambda item: item.name.casefold())
 
     def _discovered(self, cast: Any) -> None:

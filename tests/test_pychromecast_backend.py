@@ -222,6 +222,45 @@ def test_slow_initial_status_request_does_not_lock_other_receivers():
     assert newcomer.media_controller.calls.count(("update_status",)) == 1
 
 
+def test_cold_discovery_callback_status_request_does_not_lock_other_receivers():
+    existing = FakeCast(name="Living Room", host="192.168.1.25")
+    newcomer = FakeCast(name="Kitchen", host="192.168.1.26")
+    entered = threading.Event()
+    release = threading.Event()
+    finished = threading.Event()
+    observed = []
+
+    def slow_request():
+        entered.set()
+        release.wait(5)
+
+    newcomer.media_controller.update_status = slow_request
+    browser = FakeBrowser()
+
+    def discover(*, callback, **_kwargs):
+        callback(newcomer)
+        return browser
+
+    backend = PyChromecastBackend(discover=discover, connect_from_host=mock.Mock())
+    backend._register(existing)
+    scanner = threading.Thread(target=lambda: backend.scan(timeout=0))
+    reader = threading.Thread(
+        target=lambda: (observed.append(backend.info("Living Room")), finished.set())
+    )
+    scanner.start()
+    try:
+        assert entered.wait(2)
+        reader.start()
+        assert finished.wait(1), "cold discovery held the registry during initial status I/O"
+        assert observed[0]["player_state"] == "PLAYING"
+    finally:
+        release.set()
+        scanner.join(2)
+        if reader.ident is not None:
+            reader.join(2)
+        backend.close()
+
+
 def test_scan_keeps_one_browser_and_returns_device_identity():
     cast = FakeCast()
     backend, browser = discovered_backend([cast])
