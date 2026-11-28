@@ -13,6 +13,7 @@ import portal
 from cast_widgets import Async
 
 DEBOUNCE_MS = 150
+RENDER_BATCH_SIZE = 50
 
 
 class FindWindow(Adw.Window):
@@ -21,6 +22,7 @@ class FindWindow(Adw.Window):
         self.owner = owner
         self._timer = 0
         self._ticket = 0
+        self._render_source = 0
         self.set_default_size(560, 600)
         self.entry = Gtk.SearchEntry(placeholder_text="Search films, shows and music in every computer")
         self.entry.update_property([Gtk.AccessibleProperty.LABEL], ["Search every computer"])
@@ -43,6 +45,10 @@ class FindWindow(Adw.Window):
         self.entry.grab_focus()
 
     def _queue_search(self, _entry) -> None:
+        self._ticket += 1
+        if self._render_source:
+            GLib.source_remove(self._render_source)
+            self._render_source = 0
         if self._timer:
             GLib.source_remove(self._timer)
         self._timer = GLib.timeout_add(DEBOUNCE_MS, self._run)
@@ -63,10 +69,22 @@ class FindWindow(Adw.Window):
         return False
 
     def _render(self, data: dict, text: str) -> None:
+        if self._render_source:
+            GLib.source_remove(self._render_source)
+            self._render_source = 0
         while (row := self.list.get_row_at_index(0)) is not None:
             self.list.remove(row)
         rows = find_results.flatten(data)
-        for item in rows:
+        pending = len(data.get("pending_origins") or [])
+        self._append_result_batch(rows, 0, self._ticket, text, pending)
+
+    def _append_result_batch(self, rows, start: int, ticket: int,
+                             text: str, pending: int) -> bool:
+        if ticket != self._ticket:
+            self._render_source = 0
+            return False
+        end = min(start + RENDER_BATCH_SIZE, len(rows))
+        for item in rows[start:end]:
             row = Adw.ActionRow(title=GLib.markup_escape_text(item.title),
                                 subtitle=GLib.markup_escape_text(item.subtitle))
             if item.key:
@@ -77,7 +95,11 @@ class FindWindow(Adw.Window):
                 button.connect("clicked", lambda b, key=item.key: self._add(b, key))
                 row.add_suffix(button)
             self.list.append(row)
-        pending = len(data.get("pending_origins") or [])
+        if end < len(rows):
+            self._render_source = GLib.idle_add(
+                self._append_result_batch, rows, end, ticket, text, pending)
+            return False
+        self._render_source = 0
         if rows:
             self.status.set_text(f"{len(rows)} result{'s' if len(rows) != 1 else ''}"
                                  + (f" - still checking {pending} computer{'s' if pending != 1 else ''}"
