@@ -8,11 +8,17 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: fce9f520fe0c6930bfc920eaeae4eeac52a6af92 -->
+<!-- sc-changelog-through: ba7e04d02d128c7608d0f1d3e664fd5707308f8e -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **19:35:43 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **19:36:14 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **19:36:14 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`ba7e04d02d12`](https://github.com/gmanldn/smoothcast/commit/ba7e04d02d128c7608d0f1d3e664fd5707308f8e)
+
+- 🟥 **19:35:59 · Fix** — fix: clarify funding policy and cancellation (Refs #758) · [`0bb60dd1b2a9`](https://github.com/gmanldn/smoothcast/commit/0bb60dd1b2a98d7f58ea09146c689b3792b67043)
+
+- ⬜ **19:35:44 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`284a8e6b15b1`](https://github.com/gmanldn/smoothcast/commit/284a8e6b15b1311e9eb9b51df4d37770acf4fad1)
 
 - ⬜ **19:35:43 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`fce9f520fe0c`](https://github.com/gmanldn/smoothcast/commit/fce9f520fe0c6930bfc920eaeae4eeac52a6af92)
 
