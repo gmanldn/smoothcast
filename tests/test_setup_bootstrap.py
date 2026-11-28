@@ -363,7 +363,7 @@ class SetupContractTests(unittest.TestCase):
             if isinstance(result, Exception):
                 raise result
             self.assertEqual(command[1], "-version")
-            self.assertEqual(kwargs["timeout"], 4)
+            self.assertEqual(kwargs["timeout"], bootstrap.PROBE_TIMEOUT_S)
             self.assertIs(kwargs["stdin"], subprocess.DEVNULL)
             return result
 

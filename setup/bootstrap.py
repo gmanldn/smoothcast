@@ -156,6 +156,10 @@ def venv_python(venv: Path = VENV) -> Path:
     return next((p for p in candidates if p.is_file()), candidates[0])
 
 
+# A busy node (load 40+) can take seconds to exec ffmpeg; a probe is not a performance test.
+PROBE_TIMEOUT_S = 20
+
+
 def check_tools(env: dict[str, str] | None = None) -> list[str]:
     """Verify the actual media executables, not only names on PATH.
 
@@ -173,7 +177,7 @@ def check_tools(env: dict[str, str] | None = None) -> list[str]:
             result = subprocess.run(
                 [executable, "-version"], stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE if tool == "ffmpeg" else subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL, env=env, timeout=4, check=False,
+                stderr=subprocess.DEVNULL, env=env, timeout=PROBE_TIMEOUT_S, check=False,
             )
         except subprocess.TimeoutExpired:
             failures.append(tool + " (version probe timed out)")
