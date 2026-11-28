@@ -8,11 +8,17 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: 836d2171249b12844489687d152a598163faa0da -->
+<!-- sc-changelog-through: 6915cd3fc209ff14bcabed7893675f2706ba3f63 -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **22:24:54 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **22:27:00 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **22:27:00 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`6915cd3fc209`](https://github.com/gmanldn/smoothcast/commit/6915cd3fc209ff14bcabed7893675f2706ba3f63)
+
+- 🟩 **22:27:00 · Feature** — feat: web front page activity log fed by the shared feed (Refs #769) · [`0f0769e742a5`](https://github.com/gmanldn/smoothcast/commit/0f0769e742a5fc9d99fb249e22f37fbd97907fa1)
+
+- ⬜ **22:24:55 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`da50af2ed169`](https://github.com/gmanldn/smoothcast/commit/da50af2ed1690b190b7e31726892dbc65f1ba626)
 
 - 🟨 **22:24:53 · Documentation** — docs: record HDR tone-map throughput limits (Refs #26) · [`836d2171249b`](https://github.com/gmanldn/smoothcast/commit/836d2171249b12844489687d152a598163faa0da)
 
