@@ -221,7 +221,7 @@ def qualified_handoff(installed: Path) -> bool:
     _paths(installed)
     try:
         import paths
-        state = json.loads((paths.cache_dir() / "session.json").read_text())
+        state = json.loads((paths.cache_dir() / "session.json").read_text(encoding="utf-8"))
         if state.get("mode") == "direct":
             return True
         if state.get("mode") != "transcode":
