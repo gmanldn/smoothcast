@@ -8,11 +8,17 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: e7e651bd118654a4e9154674ef060f9608bd6c38 -->
+<!-- sc-changelog-through: 14545382d1a652c325457e8266208b9e89fdd7cb -->
 
 ## 2026-11-28 · UTC
 
-- 🟪 **16:59:08 · Tests** — test: exercise error banner dialog privacy (Refs #699) (Refs #699) <!-- sc-changelog-pending -->
+- ⬜ **17:01:06 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **17:01:06 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`14545382d1a6`](https://github.com/gmanldn/smoothcast/commit/14545382d1a652c325457e8266208b9e89fdd7cb)
+
+- 🟪 **17:01:06 · Tests** — test(music): headless MusicImportController lifecycle tests (Refs #691) · [`86c27e35db00`](https://github.com/gmanldn/smoothcast/commit/86c27e35db005d2fa857a0092564729d10cbfc8b)
+
+- 🟪 **16:59:16 · Tests** — test: exercise error banner dialog privacy (Refs #699) (Refs #699) · [`c5a688dbaefd`](https://github.com/gmanldn/smoothcast/commit/c5a688dbaefd37115e573cba1c749f170096b9ec)
 
 - ⬜ **16:58:28 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`b1a8da70e6c2`](https://github.com/gmanldn/smoothcast/commit/b1a8da70e6c291dc4f675305dbb75181cacc9efc)
 
