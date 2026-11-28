@@ -77,9 +77,12 @@ def stage_candidate(stage_root: Path, tip: str, *, origin: str = ORIGIN, run=sub
     Path(stage_root).mkdir(parents=True, exist_ok=True)
     scratch = Path(tempfile.mkdtemp(prefix=".stage-", dir=stage_root))
     try:
+        cache = _sync_cache(Path(stage_root), origin, run)
+        if _git("rev-parse", "refs/heads/develop", cwd=cache, timeout=10.0, run=run) != tip:
+            raise StageError("develop advanced during download; will retry next cycle")
         work = scratch / "src"
-        _git("clone", "--quiet", "--single-branch", "--branch", "develop", origin, str(work),
-             timeout=300.0, run=run)
+        _git("clone", "--quiet", "--shared", "--branch", "develop", str(cache), str(work),
+             timeout=120.0, run=run)
         if _git("rev-parse", "HEAD", cwd=work, timeout=10.0, run=run) != tip:
             raise StageError("develop advanced during download; will retry next cycle")
         _verify_signature_if_present(work, tip, run)
@@ -93,6 +96,22 @@ def stage_candidate(stage_root: Path, tip: str, *, origin: str = ORIGIN, run=sub
         shutil.rmtree(scratch, ignore_errors=True)
     prune(stage_root)
     return final
+
+
+def _sync_cache(stage_root: Path, origin: str, run) -> Path:
+    """One persistent bare repo of develop: first run clones, later runs fetch only the new commits."""
+    cache = Path(stage_root) / ".cache.git"
+    if (cache / "HEAD").is_file():
+        try:
+            _git("fetch", "--quiet", "--no-tags", "origin", "+refs/heads/develop:refs/heads/develop",
+                 cwd=cache, timeout=120.0, run=run)
+            return cache
+        except (OSError, subprocess.SubprocessError):
+            pass                               # damaged cache: rebuild it once below
+    shutil.rmtree(cache, ignore_errors=True)
+    _git("clone", "--quiet", "--bare", "--no-tags", "--single-branch", "--branch", "develop", origin,
+         str(cache), timeout=600.0, run=run)
+    return cache
 
 
 def _verify_signature_if_present(work: Path, tip: str, run) -> None:
@@ -253,19 +272,57 @@ def gather_facts(installed: Path) -> dict:
     return out
 
 
-def install_build(installed: Path, stage: Path, tip: str) -> bool:
-    """Write the staged build into the install (primary is not running). True when verified."""
+def target_name() -> str | None:
+    import sys
+    return {"linux": "linux", "darwin": "macos", "win32": "windows"}.get(
+        "linux" if sys.platform.startswith("linux") else sys.platform)
+
+
+def _low_priority():
+    """Run staging/installs below the cast: nice 10 on POSIX, BELOW_NORMAL on Windows."""
+    if os.name == "nt":
+        return {"creationflags": 0x00004000}
+    return {"preexec_fn": lambda: os.nice(10)}
+
+
+def is_forward(stage: Path, installed_rev: str | None, tip: str, run=subprocess.run) -> bool:
+    """Never downgrade: the installed commit must be an ancestor of the candidate (unknown revision allowed)."""
+    if not installed_rev:
+        return True
+    try:
+        run(["git", "-C", str(stage), "merge-base", "--is-ancestor", installed_rev, tip],
+            capture_output=True, timeout=15, check=True)
+        return True
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def install_build(installed: Path, stage: Path, tip: str, *, run=subprocess.run, log=print) -> bool:
+    """Install the staged build with the platform's own bootstrap (primary not running). True when verified."""
     _paths(installed)
     import checkout_refresh
-    code = checkout_refresh.refresh(Path(stage), Path(installed), "linux", lambda: [], verified_tip=tip)
-    return code == 0 and checkout_refresh.installed_revision(Path(installed)) == tip
+    target = target_name()
+    if target is None:
+        return False
+    if not is_forward(Path(stage), checkout_refresh.installed_revision(Path(installed)), tip):
+        log("SmoothCast update: candidate is not a forward update of the installed build; refusing.")
+        return False
+    import sys
+    try:
+        done = run([sys.executable, str(Path(stage) / "setup" / "bootstrap.py"), "--target", target,
+                    "--yes", "--no-shortcuts", "--install-dir", str(installed)],
+                   timeout=1800, check=False, **_low_priority())
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return done.returncode == 0 and checkout_refresh.installed_revision(Path(installed)) == tip
 
 
 def relaunch(installed: Path) -> None:
     import sys
+    detach = ({"creationflags": 0x00000008 | 0x00000200} if os.name == "nt" else {"start_new_session": True})
     subprocess.Popen([sys.executable, str(Path(installed) / "sc.py")], cwd=str(installed),
-                     start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                     stderr=subprocess.DEVNULL, env={**os.environ, "SMOOTHCAST_UPDATE_APPLIED": "1"})
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     env={**os.environ, "SMOOTHCAST_UPDATE_APPLIED": "1"}, **detach)
 
 
 def handoff_and_install(installed: Path, stage: Path, tip: str, *, log=print, timeout: float = 20.0,
@@ -346,11 +403,62 @@ def install_timer(installed: Path, *, home: Path | None = None, python: str | No
     return written
 
 
+def pid_alive(pid: int) -> bool:
+    if os.name == "nt":
+        import ctypes
+        handle = ctypes.windll.kernel32.OpenProcess(0x00100000, False, pid)   # SYNCHRONIZE
+        if not handle:
+            return False
+        alive = ctypes.windll.kernel32.WaitForSingleObject(handle, 0) == 0x102   # WAIT_TIMEOUT
+        ctypes.windll.kernel32.CloseHandle(handle)
+        return alive
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True
+    return True
+
+
+def apply_staged(installed: Path, tip: str, *, wait_pid: int | None = None, stage_root: Path | None = None,
+                 wait_s: float = 45.0, alive=pid_alive, sleep=time.sleep, install=None,
+                 launch_app=None, log=print) -> bool:
+    """Detached helper: wait for the GUI that asked, install the staged build, relaunch. Never kills anything.
+
+    A failed install still relaunches the previous build (the installer rolls itself back).
+    """
+    if not _SHA.fullmatch(tip or ""):
+        return False
+    _paths(installed)
+    if stage_root is None:
+        import paths
+        stage_root = paths.cache_dir() / "staged-develop"
+    stage = Path(stage_root) / tip[:12]
+    if not stage.is_dir():
+        log("SmoothCast update: the staged build is missing; nothing changed.")
+        return False
+    if wait_pid:
+        deadline = time.monotonic() + wait_s
+        while alive(wait_pid):
+            if time.monotonic() >= deadline:
+                log("SmoothCast update: the running node did not exit; it is untouched.")
+                return False
+            sleep(0.1)
+    ok = (install or install_build)(installed, stage, tip)
+    if not ok:
+        log("SmoothCast update: could not verify the new build; restarting the previous one.")
+    (launch_app or relaunch)(installed)
+    return ok
+
+
 def main(argv: list[str] | None = None) -> int:
     import argparse
     import sys
     parser = argparse.ArgumentParser(description="SmoothCast installed-node self-update")
     parser.add_argument("--run", action="store_true", help="one check/stage/switch cycle")
+    parser.add_argument("--apply", metavar="SHA", help="install this staged build (detached helper)")
+    parser.add_argument("--wait-pid", type=int, help="wait for this GUI process to exit first")
     parser.add_argument("--install-timer", action="store_true", help="enable the 10-minute systemd user timer")
     parser.add_argument("--installed", default=str(Path(__file__).resolve().parents[1]))
     args = parser.parse_args(argv)
@@ -362,6 +470,8 @@ def main(argv: list[str] | None = None) -> int:
         for path in install_timer(installed):
             print(f"SmoothCast update: wrote {path}")
         return 0
+    if args.apply:
+        return 0 if apply_staged(installed, args.apply, wait_pid=args.wait_pid) else 1
     if args.run:
         _paths(installed)
         import paths

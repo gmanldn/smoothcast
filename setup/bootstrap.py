@@ -725,7 +725,7 @@ def main(argv: list[str] | None = None) -> int:
         say(f"Verified Python/GTK4/libadwaita/catt/FFmpeg: {isolated}")
         if not args.check:
             say(f"Installed. Launch with: {isolated} {ROOT / 'sc.py'}")
-        if args.target == "linux" and not args.check and not args.no_shortcuts:
+        if args.target == "linux" and not args.check and not args.no_shortcuts and not (ROOT / ".git").exists():
             try:       # best effort: self-update every ~10 min while the node runs (#626)
                 auto_update.install_timer(ROOT)
                 say("Automatic updates: checking develop every 10 minutes; switches only when playback and transfers are safe.")

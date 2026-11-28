@@ -83,7 +83,7 @@ def _clone_runner(head, sig="N"):
 def test_stage_candidate_accepts_unsigned_exact_sha(tmp_path):
     path = A.stage_candidate(tmp_path, TIP, run=_clone_runner(TIP))
     assert path == tmp_path / TIP[:12] and path.is_dir()
-    assert not [p for p in tmp_path.iterdir() if p.name.startswith(".")]   # scratch cleaned
+    assert not [p for p in tmp_path.iterdir() if p.name.startswith(".stage-")]   # scratch cleaned
 
 
 def test_stage_candidate_rejects_moved_head_and_bad_signature(tmp_path):
@@ -241,3 +241,66 @@ def test_failed_install_still_relaunches_previous_build(monkeypatch, tmp_path):
                                install=lambda *a: False, launch_app=lambda i: st["events"].append("launch"),
                                log=lambda m: None)
     assert not ok and st["events"] == ["launch"]
+
+
+# ---- installed-node apply helper ----------------------------------------------------------
+
+def _stage_dir(tmp_path):
+    (tmp_path / TIP[:12]).mkdir()
+    return tmp_path
+
+
+def test_apply_waits_for_gui_exit_then_installs_and_relaunches(tmp_path):
+    alive = iter([True, True, False])
+    ev = []
+    ok = A.apply_staged(tmp_path / "app", TIP, wait_pid=42, stage_root=_stage_dir(tmp_path),
+                        alive=lambda p: next(alive), sleep=lambda s: None,
+                        install=lambda i, s, t: ev.append("install") or True,
+                        launch_app=lambda i: ev.append("launch"), log=lambda m: None)
+    assert ok and ev == ["install", "launch"]
+
+
+def test_apply_leaves_everything_alone_if_gui_never_exits(tmp_path):
+    ev = []
+    ok = A.apply_staged(tmp_path / "app", TIP, wait_pid=42, stage_root=_stage_dir(tmp_path), wait_s=0.0,
+                        alive=lambda p: True, sleep=lambda s: None,
+                        install=lambda *a: ev.append("install"), launch_app=lambda i: ev.append("launch"),
+                        log=lambda m: None)
+    assert not ok and ev == []
+
+
+def test_apply_rejects_bad_sha_and_missing_stage_and_relaunches_after_failed_install(tmp_path):
+    assert not A.apply_staged(tmp_path, "nope", stage_root=tmp_path, log=lambda m: None)
+    assert not A.apply_staged(tmp_path, TIP, stage_root=tmp_path / "none", log=lambda m: None)
+    ev = []
+    ok = A.apply_staged(tmp_path / "app", TIP, stage_root=_stage_dir(tmp_path), install=lambda *a: False,
+                        launch_app=lambda i: ev.append("launch"), log=lambda m: None)
+    assert not ok and ev == ["launch"]
+
+
+def test_pid_alive_sees_this_process_and_a_dead_one():
+    assert A.pid_alive(os.getpid())
+    assert not A.pid_alive(2 ** 22 + 12345)
+
+
+def test_forward_only_guard_blocks_downgrade_and_allows_unknown(tmp_path):
+    ok = lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0)    # noqa: E731
+    bad = lambda cmd, **kw: (_ for _ in ()).throw(subprocess.CalledProcessError(1, cmd))   # noqa: E731
+    assert A.is_forward(tmp_path, None, TIP, run=bad)
+    assert A.is_forward(tmp_path, "b" * 40, TIP, run=ok)
+    assert not A.is_forward(tmp_path, "b" * 40, TIP, run=bad)
+
+
+def test_install_build_runs_bootstrap_with_install_dir_and_verifies(monkeypatch, tmp_path):
+    import types
+    seen = {}
+    monkeypatch.setitem(sys.modules, "checkout_refresh", types.SimpleNamespace(
+        installed_revision=lambda root: TIP if seen.get("ran") else "b" * 40))
+    monkeypatch.setattr(A, "is_forward", lambda *a, **k: True)
+
+    def run(cmd, **kw):
+        seen["cmd"], seen["ran"] = cmd, True
+        return subprocess.CompletedProcess(cmd, 0)
+    assert A.install_build(tmp_path / "app", tmp_path / "stage", TIP, run=run)
+    assert seen["cmd"][1].endswith("stage/setup/bootstrap.py")
+    assert ["--yes", "--no-shortcuts", "--install-dir", str(tmp_path / "app")] == seen["cmd"][4:8]
