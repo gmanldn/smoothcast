@@ -237,6 +237,7 @@ class DeviceDiscoveryController:
             w._poll_misses = getattr(w, "_poll_misses", 0) + 1
             return
         w._poll_misses = 0
+        self._observe_room_status(info)
         previous = w.device_state
         w.device_info = info
         w.device_state = castctl.player_state(info)
@@ -316,12 +317,19 @@ class DeviceDiscoveryController:
         w.poll_busy = False
         w.device_info = None
         w.device_state = "OFFLINE"
+        self._observe_room_status(None)
         clock = getattr(w, "_external_display_clock", None)
         if clock is not None:
             clock.set_state(False)
         w._set_device_badge("OFFLINE", "offline")
         w._refresh_controls()
         w._console(f"Device status unavailable: {message}")
+
+    def _observe_room_status(self, info) -> None:
+        w = self.w
+        room = getattr(w, "_room_service", None)
+        if room is not None:
+            room.observe_receiver_status(w._device(), info)
 
     def _add_cast_target(self) -> None:
         """Manually connect to a Google Cast receiver when mDNS is blocked."""

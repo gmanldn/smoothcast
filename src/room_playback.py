@@ -9,13 +9,14 @@ Same contract as ``room_events``: validated commands -> numbered events ->
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, replace
 
 
 @dataclass(frozen=True)
 class PlaybackEvent:
     seq: int
-    kind: str  # claimed | released | playing | paused | stopped | position | poller_attached | poller_detached
+    kind: str  # claimed | released | playing | paused | stopped | reported | poller_attached | poller_detached
     data: tuple
     cid: str = ""  # command id that produced it ("" for outside edits), kept so idempotency survives a rejoin
 
@@ -47,6 +48,16 @@ def apply(state: PlaybackState, event: PlaybackEvent) -> None:
         state.media, state.status, state.position = None, "idle", 0.0
     elif kind == "position":
         state.position = data[0]
+    elif kind == "reported":
+        status, media, position = data
+        state.status = status
+        if status == "idle":
+            state.media, state.position = None, 0.0
+        else:
+            if media is not None:
+                state.media = media
+            if position is not None:
+                state.position = position
     elif kind == "poller_attached":
         state.poller = data[0]
     elif kind == "poller_detached":
@@ -119,7 +130,31 @@ class PlaybackStore:
             if s.poller == actor:
                 yield PlaybackEvent(seq, "poller_detached", ())
         elif kind == "report":
-            if s.poller == actor and s.status == "playing" and float(args[0]) != s.position:
-                yield PlaybackEvent(seq, "position", (float(args[0]),))
+            if s.poller != actor:
+                return
+            if len(args) == 1:
+                position = float(args[0])
+                if s.status == "playing" and position != s.position:
+                    yield PlaybackEvent(seq, "position", (position,))
+                return
+            status, media, position = args
+            if position is None:
+                value = None
+            else:
+                if isinstance(position, bool) or not isinstance(position, (int, float)):
+                    return
+                try:
+                    value = float(position)
+                except OverflowError:
+                    return
+                if not math.isfinite(value) or value < 0:
+                    return
+            if (status not in {"playing", "paused", "idle", "unknown"}
+                    or (media is not None and not isinstance(media, str))):
+                return
+            if status == "idle":
+                media, value = None, 0.0
+            if (status, media, value) != (s.status, s.media, s.position):
+                yield PlaybackEvent(seq, "reported", (status, media, value))
         else:
             raise ValueError(f"unknown command {kind!r}")

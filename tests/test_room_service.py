@@ -1,6 +1,7 @@
 import math
 import threading
 
+import room_playback as rp
 import room_service as svc
 
 
@@ -90,7 +91,8 @@ def test_backend_status_subscription_reports_position_without_blocking_ui():
     assert r.snapshot()["playback"]["position"] == 12.5
     assert not r.bind_receiver(FakeBackend(), "other-tv")
     backend.listener({"player_state": "PAUSED", "current_time": 20})
-    assert r.snapshot()["playback"]["position"] == 12.5
+    assert r.snapshot()["playback"]["status"] == "paused"
+    assert r.snapshot()["playback"]["position"] == 20
     assert r.unbind_receiver("tv")
     before = r.snapshot()["playback"]
     backend.listener({"player_state": "PLAYING", "current_time": 25})
@@ -106,6 +108,23 @@ def test_backend_without_push_subscription_does_not_leave_poller_attached():
     r = svc.RoomService()
     assert not r.bind_receiver(NoPushBackend(), "tv")
     assert r.snapshot()["playback"]["poller"] is None
+
+
+def test_existing_status_observer_tracks_receiver_state_and_switches_poller():
+    r = svc.RoomService()
+    r.observe_receiver_status("tv-a", {"player_state": "BUFFERING", "content_id": "url-a", "current_time": 5})
+    assert r.snapshot()["playback"] == {
+        "revision": 2, "owner": None, "status": "playing", "item": "url-a",
+        "position": 5.0, "poller": "tv-a",
+    }
+    r.observe_receiver_status("tv-a", {"player_state": "PAUSED", "content_id": "url-a", "current_time": 7})
+    assert r.snapshot()["playback"]["status"] == "paused"
+    r.observe_receiver_status("tv-b", {"player_state": "IDLE"})
+    assert r.snapshot()["playback"] == {
+        "revision": 6, "owner": None, "status": "idle", "item": None,
+        "position": 0.0, "poller": "tv-b",
+    }
+    assert rp.replay(r.playback.log) == r.playback.state
 
 
 def test_concurrent_adds_keep_a_gapless_log():

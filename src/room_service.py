@@ -42,7 +42,10 @@ def _position(payload: dict) -> float | None:
     value = payload.get("position")
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    value = float(value)
+    try:
+        value = float(value)
+    except OverflowError:
+        return None
     return value if math.isfinite(value) and value >= 0 else None
 
 
@@ -55,6 +58,7 @@ class RoomService:
         self._poller_unsubscribe: Callable[[], None] | None = None
         self._poller_token: str | None = None
         self._poller_sequence = 0
+        self._observer_token = secrets.token_hex(12)
 
     def bind_receiver(self, backend: StatusBackend, receiver: str) -> bool:
         """Attach one backend status stream to this room's playback store.
@@ -64,6 +68,10 @@ class RoomService:
         """
         if not isinstance(receiver, str) or not receiver or len(receiver) > MAX_FIELD:
             return False
+        with self._lock:
+            previous = self._poller_receiver
+            if previous is not None:
+                return previous == receiver and self._poller_unsubscribe is not None
         token = secrets.token_hex(12)
         with self._lock:
             if self._poller_receiver is not None:
@@ -84,25 +92,10 @@ class RoomService:
             return False
 
         def on_status(status: dict) -> None:
-            if not isinstance(status, dict):
-                return
-            if str(status.get("player_state") or "").upper() not in {"PLAYING", "BUFFERING"}:
-                return
-            position = status.get("current_time")
-            normalized = _position({"position": position})
-            if normalized is None:
-                return
             with self._lock:
                 if self._poller_receiver != receiver or self._poller_token != token:
                     return
-                if self.playback.state.position == normalized:
-                    return
-                self._poller_sequence += 1
-                sequence = self._poller_sequence
-            self.command({
-                "kind": "report", "key": f"poller-report:{token}:{sequence}",
-                "receiver": receiver, "position": normalized,
-            })
+            self.observe_receiver_status(receiver, status)
 
         try:
             unsubscribe = backend.subscribe(receiver, on_status)
@@ -139,6 +132,75 @@ class RoomService:
                 "receiver": receiver,
             })
         return True
+
+    def observe_receiver_status(self, receiver: str, status: dict | None) -> None:
+        """Record an observation from the app's existing receiver status watcher."""
+        if not isinstance(receiver, str) or not receiver or len(receiver) > MAX_FIELD:
+            return
+        with self._lock:
+            bound_receiver = self._poller_receiver
+        if bound_receiver is not None and bound_receiver != receiver:
+            self.unbind_receiver(bound_receiver)
+        with self._lock:
+            current = self.playback.state.poller
+            if current != receiver:
+                if current is not None:
+                    self._poller_sequence += 1
+                    self.playback.submit(
+                        f"observer-detach:{self._observer_token}:{self._poller_sequence}",
+                        "detach_poller", current,
+                    )
+                self._poller_sequence += 1
+                attached = self.playback.submit(
+                    f"observer-attach:{self._observer_token}:{self._poller_sequence}",
+                    "attach_poller", receiver,
+                )
+                if not attached:
+                    return
+            player_state = (str(status.get("player_state") or "").upper()
+                            if isinstance(status, dict) else "")
+            normalized_status = {
+                "PLAYING": "playing", "BUFFERING": "playing",
+                "PAUSED": "paused", "IDLE": "idle",
+            }.get(player_state, "unknown")
+            media_value = None
+            position = None
+            if isinstance(status, dict):
+                media_value = status.get("content_id") or status.get("title")
+                if not isinstance(media_value, str):
+                    media_value = None
+                elif len(media_value) > MAX_FIELD:
+                    media_value = media_value[:MAX_FIELD]
+                position = _position({"position": status.get("current_time")})
+            state = self.playback.state
+            expected_media = None if normalized_status == "idle" else media_value or state.media
+            expected_position = (0.0 if normalized_status == "idle" else
+                                 state.position if position is None else position)
+            if (normalized_status, expected_media, expected_position) == (
+                    state.status, state.media, state.position):
+                return
+            self._poller_sequence += 1
+            self.playback.submit(
+                f"observer-report:{self._observer_token}:{self._poller_sequence}",
+                "report", receiver, normalized_status, media_value, position,
+            )
+
+    def detach_observer(self) -> None:
+        """Release the active receiver subscription or observation poller."""
+        with self._lock:
+            bound_receiver = self._poller_receiver
+            current = self.playback.state.poller
+        if bound_receiver is not None:
+            self.unbind_receiver(bound_receiver)
+        elif current is not None:
+            with self._lock:
+                if self.playback.state.poller != current:
+                    return
+                self._poller_sequence += 1
+                self.playback.submit(
+                    f"observer-detach:{self._observer_token}:{self._poller_sequence}",
+                    "detach_poller", current,
+                )
 
     def command(self, payload) -> dict:
         """Apply one command dict. Returns ``{ok, reason, duplicate, revision}``; never raises on bad input."""

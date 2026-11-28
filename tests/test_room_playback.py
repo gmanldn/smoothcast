@@ -41,6 +41,18 @@ def test_second_poller_is_impossible_and_only_the_poller_reports():
     assert store.submit("p4", "attach_poller", "poll-b")
 
 
+def test_receiver_observations_record_transitions_and_replay():
+    store = PlaybackStore()
+    assert store.submit("attach", "attach_poller", "tv")
+    assert store.submit("play-status", "report", "tv", "playing", "url", 12.0)
+    assert store.state.status == "playing" and store.state.media == "url"
+    assert store.submit("pause-status", "report", "tv", "paused", "url", 13.0)
+    assert store.state.status == "paused" and store.state.position == 13.0
+    assert store.submit("idle-status", "report", "tv", "idle", None, None)
+    assert (store.state.status, store.state.media, store.state.position) == ("idle", None, 0.0)
+    assert replay(store.log) == store.state
+
+
 def test_idempotent_ids_and_revision_fence():
     store = PlaybackStore()
     first = store.submit("c", "claim", "a")
@@ -67,12 +79,12 @@ def test_random_interleavings_keep_invariants_and_replay(seed):
         else:
             kind, actor = rng.choice(kinds), rng.choice(actors)
             args = {"play": ("m%d" % rng.randrange(3), rng.randrange(50)),
-                    "report": (rng.randrange(100),)}.get(kind, ())
+                    "report": (rng.choice(("playing", "paused", "idle", "unknown")),
+                               "m%d" % rng.randrange(3), rng.randrange(100))}.get(kind, ())
             cid = f"c{n}"
             issued.append((cid, kind, actor, args))
         store.submit(cid, kind, actor, *args)
         s = store.state
-        assert s.status == "idle" or s.owner is not None   # never playing unowned
-        assert s.status == "idle" or s.media is not None
+        assert s.status in {"idle", "unknown"} or s.media is not None
     assert [e.seq for e in store.log] == list(range(1, len(store.log) + 1))
     assert replay(store.log) == store.state

@@ -40,10 +40,12 @@ def make(device="TV", renderers=None, watch=False, devices=None, cfg=None):
         _console=lambda m: log.append(("console", m)),
         _poll_done=lambda info: log.append(("done", info)),
         _poll_failed=lambda m: log.append(("failed", m)),
+        _room_service=SimpleNamespace(
+            observe_receiver_status=lambda target, info: log.append(("room-status", target, info))),
     )
     ctl = ns["DeviceDiscoveryController"](w)
     for name in ("_device", "_dlna_renderer", "_poll_device", "_device_host",
-                 "_volume_control_available", "_poll_failed"):
+                 "_volume_control_available", "_poll_failed", "_observe_room_status"):
         setattr(w, name, getattr(ctl, name))
     return ctl, w, log, ran, queries
 
@@ -88,6 +90,13 @@ def test_status_for_current_receiver_is_applied():
     (_, done, _f), = ran
     done({"state": "IDLE"})
     assert ("done", {"state": "IDLE"}) in log
+
+
+def test_selected_receiver_observations_feed_the_room_store():
+    ctl, _w, log, *_ = make(device="TV")
+    info = {"player_state": "PLAYING", "current_time": 4.0}
+    ctl._observe_room_status(info)
+    assert ("room-status", "TV", info) in log
 
 
 def test_pushed_status_skips_polling():

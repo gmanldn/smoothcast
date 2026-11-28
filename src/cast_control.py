@@ -68,12 +68,14 @@ from find_ui import FindController
 from cast_subtitles import SubtitleController
 from cast_audio_sync import AudioSyncController
 from room_checkpoint_ui import RoomCheckpointController
+from room_service import RoomService
 
 
 class MainWindow(UiMixin, SessionMixin, Adw.ApplicationWindow):
     def __init__(self, app) -> None:
         super().__init__(application=app)
         self._queue_component = QueueComponent()
+        self._room_service = RoomService()
         self._retry = RetryController(self)
         self._portal_queue = PortalQueueController.install(self)
         self._lifecycle = LifecycleController.install(self)
