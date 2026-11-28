@@ -8,13 +8,25 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: 4e1c299c2b0414c41ae0386b89d8f54a7bfb972a -->
+<!-- sc-changelog-through: 4a7ea6a1d51e60c7f4cb24244ac838aa1fde5a8b -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **22:34:47 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **22:41:18 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **22:41:18 · Maintenance** — chore(version): PATCH for issue #531 \[sc-auto-patch\] · [`4a7ea6a1d51e`](https://github.com/gmanldn/smoothcast/commit/4a7ea6a1d51e60c7f4cb24244ac838aa1fde5a8b)
+
+- 🟥 **22:41:18 · Fix** — fix: verify Windows MSI payload paths and installed bytes (Refs #531) · [`d34c47f67c92`](https://github.com/gmanldn/smoothcast/commit/d34c47f67c92a742918812a0918a43ddee6b21f8)
+
+- ⬜ **22:40:44 · Maintenance** — Merge pull request #825 from gmanldn/codex/ticket-pr-merge-fallback · [`f877954c29b4`](https://github.com/gmanldn/smoothcast/commit/f877954c29b45bef2f48cf81ab946bce1185b365)
+
+- 🟥 **22:40:27 · Fix** — fix(agent): complete ticket PRs through PR-only fallback · [`4c5803df164e`](https://github.com/gmanldn/smoothcast/commit/4c5803df164e652801de084385613dc1281ff16f)
+
+- ⬜ **22:38:41 · Maintenance** — Merge pull request #824 from gmanldn/codex/ticket-pr-workflow · [`84ff1328fb01`](https://github.com/gmanldn/smoothcast/commit/84ff1328fb018bdd7305ebfa6eed4154f68df947)
 
 - ⬜ **22:34:47 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`4e1c299c2b04`](https://github.com/gmanldn/smoothcast/commit/4e1c299c2b0414c41ae0386b89d8f54a7bfb972a)
+
+- ⬜ **22:34:47 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`6a068491c372`](https://github.com/gmanldn/smoothcast/commit/6a068491c3727cb8b5a12fca886db4718e4f72fb)
 
 - 🟥 **22:34:46 · Fix** — fix: list every mesh attachment in diagram (Refs #710) · [`2976e1fe0a4d`](https://github.com/gmanldn/smoothcast/commit/2976e1fe0a4d83830539d3b01a1eb72d0c8d999a)
 
@@ -25,6 +37,8 @@ A provisional entry describes the current publication before its own SHA exists;
 - ⬜ **22:34:21 · Maintenance** — style: split imports · [`bd9c19c4287d`](https://github.com/gmanldn/smoothcast/commit/bd9c19c4287d90bed87e3a21ad40ec909a69c2c4)
 
 - 🟩 **22:34:21 · Feature** — feat(mesh): skip goodbye when this primary is being bounced so peers see a return, not a leave (Refs #626) · [`def9ce463f8b`](https://github.com/gmanldn/smoothcast/commit/def9ce463f8bdac574c3348a99cbe615f62a31fd)
+
+- 🟩 **22:33:18 · Feature** — feat(agent): route ticket work through automatic PRs · [`8b67fe6fb53d`](https://github.com/gmanldn/smoothcast/commit/8b67fe6fb53d9e6e3571ad55b4a811e853be0f36)
 
 - ⬜ **22:27:23 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`42b10a1ece35`](https://github.com/gmanldn/smoothcast/commit/42b10a1ece35ca953939a162bb3d5325248f70b2)
 
