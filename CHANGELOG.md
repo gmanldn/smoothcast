@@ -8,13 +8,19 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: badfc4eba06b96184a4ff9819b910e1cfe063897 -->
+<!-- sc-changelog-through: d2e1e335a444c2a8288b0aacecd333b2aef4cd7c -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **20:00:38 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **20:01:02 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **20:01:02 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`d2e1e335a444`](https://github.com/gmanldn/smoothcast/commit/d2e1e335a444c2a8288b0aacecd333b2aef4cd7c)
+
+- 🟥 **20:01:01 · Fix** — fix: suppress console-window flashes from child processes in the windowed Windows app (Refs #265) · [`969d07c6e6a2`](https://github.com/gmanldn/smoothcast/commit/969d07c6e6a2e77131ef60f36b67cd82b10f1ce9)
 
 - ⬜ **20:00:38 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`badfc4eba06b`](https://github.com/gmanldn/smoothcast/commit/badfc4eba06b96184a4ff9819b910e1cfe063897)
+
+- ⬜ **20:00:38 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`ae02075541f2`](https://github.com/gmanldn/smoothcast/commit/ae02075541f22759a3c16f32119432b78f411d2b)
 
 - 🟥 **20:00:18 · Fix** — fix: share adapter scoring in LAN source fallback (Refs #210) · [`e38f2b980690`](https://github.com/gmanldn/smoothcast/commit/e38f2b980690592b7cc5a167278e68579b767d80)
 
