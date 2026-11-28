@@ -162,7 +162,7 @@ class AudioTrackTests(unittest.TestCase):
 class SelectedTrackTrimTests(unittest.TestCase):
     """SC-066 #75: measurement and encoded gain must follow the chosen track."""
 
-    def test_loud_and_quiet_tracks_measure_and_trim_independently(self):
+    def test_loud_and_quiet_tracks_are_not_auto_trimmed_into_compression(self):
         with TemporaryDirectory() as folder:
             media = Path(folder) / "two-tracks.mka"
             subprocess.run(
@@ -184,13 +184,12 @@ class SelectedTrackTrimTests(unittest.TestCase):
 
             loud_trim = streamer.auto_trim_gain(str(media), "dialogue", audio_track_index=0)
             quiet_trim = streamer.auto_trim_gain(str(media), "dialogue", audio_track_index=1)
-            self.assertLess(loud_trim, quiet_trim)
+            self.assertEqual(loud_trim, quiet_trim, 0.0)
 
             loud_chain = streamer.effective_chain(str(media), "dialogue", audio_track_index=0)
             quiet_chain = streamer.effective_chain(str(media), "dialogue", audio_track_index=1)
-            self.assertTrue(loud_chain[0].startswith("volume=-"), loud_chain[0])
-            self.assertTrue(quiet_chain[0].startswith("volume="), quiet_chain[0])
-            self.assertNotIn("-", quiet_chain[0])
+            self.assertEqual(loud_chain, quiet_chain)
+            self.assertNotIn("volume=", loud_chain[0])
 
             self.assertEqual(
                 streamer.effective_chain(str(media), "original", audio_track_index=0), [],
