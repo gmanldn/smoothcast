@@ -263,6 +263,35 @@ def test_recent_claim_feed_invalid_response_fails_closed(monkeypatch):
         agent.recent_comments()
 
 
+def test_lost_claim_response_is_reconciled_and_arbitrated(monkeypatch):
+    ledger = []
+    calls = []
+
+    def fake_gh(*args):
+        calls.append(args)
+        if args[:2] == ("-X", "POST") and args[2].endswith("/comments"):
+            comment = marker_comment(55, 584, 0, "ours", ["src/a.py"])
+            comment["body"] = args[-1].removeprefix("body=")
+            ledger.append(comment)
+            raise agent.td.DigestError("write timed out")
+        if args[:2] == ("-X", "POST") and args[2].endswith("/labels"):
+            return {}
+        if args == ("user",):
+            return {}
+        raise AssertionError(args)
+
+    monkeypatch.setattr(agent, "gh", fake_gh)
+    monkeypatch.setattr(agent, "issue_comments", lambda number: list(ledger))
+    monkeypatch.setattr(agent, "recent_comments", lambda: [])
+    monkeypatch.setattr(agent, "load_issue", lambda number: {"body": "edit src/a.py"})
+    monkeypatch.setattr(agent, "agent_id", lambda: "ours")
+    monkeypatch.setattr(agent, "utcnow", lambda: NOW)
+    args = agent.build_parser().parse_args(["claim", "584"])
+    assert agent.cmd_claim(args) == 0
+    assert len(ledger) == 1
+    assert len([call for call in calls if call[2:3] == (f"repos/{agent.REPO}/issues/584/comments",)]) == 1
+
+
 def test_claim_withdraws_its_posted_comment_when_followup_read_fails(monkeypatch):
     """HTTP failure after POST must not strand a live ownership lease."""
     removed = []

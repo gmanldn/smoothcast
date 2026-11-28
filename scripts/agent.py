@@ -614,6 +614,24 @@ def cmd_start(a: argparse.Namespace) -> int:
     return 0
 
 
+def post_claim(number: int, body: str) -> int:
+    """Recover the ID of this specific claim if GitHub's response is lost."""
+    receipt = f"<!-- sc-claim-request {uuid.uuid4().hex} -->"
+    try:
+        posted = gh("-X", "POST", f"repos/{REPO}/issues/{number}/comments",
+                    "-f", f"body={body}\n{receipt}")
+        if isinstance(posted, dict) and type(posted.get("id")) is int:
+            return posted["id"]
+    except (td.DigestError, ValueError):
+        # GitHub may have accepted the write even if the CLI failed.
+        pass
+    for comment in issue_comments(number):
+        if receipt in (comment.get("body") or "") and type(comment.get("id")) is int:
+            return comment["id"]
+    raise td.DigestError(
+        f"Claim on #{number} could not be confirmed. Check issue comments before retrying.")
+
+
 def cmd_claim(a: argparse.Namespace) -> int:
     me = agent_id()
     issue = load_issue(a.number)
@@ -631,9 +649,7 @@ def cmd_claim(a: argparse.Namespace) -> int:
         return 3
     body = (f"Claim: {me} · ~{ttl} min lease, refresh with `agent.py heartbeat {a.number}` · "
             f"files: {', '.join(sorted(files)) or 'tbd'}\n{claim_marker(me, sorted(files), ttl)}")
-    posted = gh("-X", "POST", f"repos/{REPO}/issues/{a.number}/comments", "-f", f"body={body}")
-    if not isinstance(posted, dict) or not isinstance(posted.get("id"), int):
-        raise td.DigestError("GitHub did not return a claim comment ID")
+    claim_id = post_claim(a.number, body)
     # Never leave an orphan claim when a post succeeded but the follow-up
     # freshness request times out or returns an incomplete comment ledger.
     # A rejected claim must be deleted even if a second GitHub read fails.
@@ -645,12 +661,12 @@ def cmd_claim(a: argparse.Namespace) -> int:
         direct = issue_comments(a.number)
         seen = {c.get("id") for c in recent}
         recent.extend(c for c in direct if c.get("id") not in seen)
-        events = [e for e in parse_events(recent) if e["id"] <= posted["id"]]
-        mine = [e for e in events if e["id"] == posted["id"] and e["kind"] == "claim"]
+        events = [e for e in parse_events(recent) if e["id"] <= claim_id]
+        mine = [e for e in events if e["id"] == claim_id and e["kind"] == "claim"]
         rivals = [c for c in active_claims(events, utcnow())
                   if c["agent"] != me
                   and (c["issue"] == a.number or files & lease_paths(c["files"]))
-                  and c["id"] < posted["id"]]
+                  and c["id"] < claim_id]
         if not mine or rivals:
             if rivals:
                 print(f"LOST RACE to {rivals[0]['agent']} on #{rivals[0]['issue']}; "
@@ -662,9 +678,9 @@ def cmd_claim(a: argparse.Namespace) -> int:
     finally:
         if not confirmed:
             try:
-                gh("-X", "DELETE", f"repos/{REPO}/issues/comments/{posted['id']}")
+                gh("-X", "DELETE", f"repos/{REPO}/issues/comments/{claim_id}")
             except td.DigestError as exc:
-                print(f"WARNING: could not remove unconfirmed claim {posted['id']}: {exc}; "
+                print(f"WARNING: could not remove unconfirmed claim {claim_id}: {exc}; "
                       "lease will expire", file=sys.stderr)
     # The confirmed structured comment is the lock. GitHub labels/assignees
     # are advisory and must never turn a successful lease into a false failure.
