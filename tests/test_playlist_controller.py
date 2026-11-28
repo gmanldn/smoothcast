@@ -5,8 +5,6 @@ import ast
 import pathlib
 from types import SimpleNamespace
 
-import pytest
-
 import playlist_control
 
 SRC = pathlib.Path(__file__).parents[1] / "src" / "playlist_ui.py"
