@@ -8,15 +8,21 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: 5708e4547cabf7e9319387e24f67f317fdecba7e -->
+<!-- sc-changelog-through: a380607323be09ac96c3850ab9ddd07cf82e4add -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **19:39:39 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **19:40:16 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **19:40:16 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`a380607323be`](https://github.com/gmanldn/smoothcast/commit/a380607323be09ac96c3850ab9ddd07cf82e4add)
+
+- 🟩 **19:40:16 · Feature** — feat: pure interface scoring for LAN source selection, VPN/virtual-aware (Refs #210) · [`840f1c8eccc4`](https://github.com/gmanldn/smoothcast/commit/840f1c8eccc4d6aaa35de78303f5b79fded3fb0a)
 
 - ⬜ **19:39:39 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`5708e4547cab`](https://github.com/gmanldn/smoothcast/commit/5708e4547cabf7e9319387e24f67f317fdecba7e)
 
 - 🟩 **19:39:39 · Feature** — feat(update): self-update wiring: cooperative handoff+install, relaunch, 10-min systemd user timer (Refs #626 #579) (Refs #580) · [`b80450b35c66`](https://github.com/gmanldn/smoothcast/commit/b80450b35c669a5e787a7a248b6f8dd29c0d8d33)
+
+- ⬜ **19:39:39 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`2fa1f8298418`](https://github.com/gmanldn/smoothcast/commit/2fa1f82984185f654493cfa625946cf203a02af8)
 
 - ⬜ **19:38:59 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`5da20c60f678`](https://github.com/gmanldn/smoothcast/commit/5da20c60f6781f4aa0b44c0acfba8c94ece10f9d)
 
