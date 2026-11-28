@@ -8,13 +8,21 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: 8e670b28c893c9c619c98964dc59385376a73ea8 -->
+<!-- sc-changelog-through: 85edf2fd982b5e393e0fa6ac657742879862f57f -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **19:06:15 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **19:09:01 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **19:09:01 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`85edf2fd982b`](https://github.com/gmanldn/smoothcast/commit/85edf2fd982b5e393e0fa6ac657742879862f57f)
+
+- 🟪 **19:08:56 · Tests** — test: quarantine mixin-shape test red from #691 composition move; frozen build no-git test (Refs #533) · [`d34232b8f3fe`](https://github.com/gmanldn/smoothcast/commit/d34232b8f3fea67253a49d280e4748e864d98ce5)
+
+- 🟪 **19:07:37 · Tests** — test: frozen build never runs git or probes updates, even with hostile .git (Refs #533) · [`f518c4de98b6`](https://github.com/gmanldn/smoothcast/commit/f518c4de98b661208625299110eb31365a65d615)
 
 - ⬜ **19:06:15 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`8e670b28c893`](https://github.com/gmanldn/smoothcast/commit/8e670b28c893c9c619c98964dc59385376a73ea8)
+
+- ⬜ **19:06:15 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`67d539510a4b`](https://github.com/gmanldn/smoothcast/commit/67d539510a4bbf45dab7f75fbc9c0ad6b2f8a6e0)
 
 - 🟩 **19:06:14 · Feature** — feat(update): What's new expander in Preferences from offline changelog (Refs #582) · [`558d72894534`](https://github.com/gmanldn/smoothcast/commit/558d728945348018a21ce1ace9a261d10afd4ab3)
 
