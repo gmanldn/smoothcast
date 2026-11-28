@@ -8,15 +8,21 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: 686ccf47ab107e5d1e84d137ec301a66911282cd -->
+<!-- sc-changelog-through: 8d74a01dd2598078cb19c7ca1395b3c20070146a -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **21:20:28 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **21:22:26 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **21:22:26 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`8d74a01dd259`](https://github.com/gmanldn/smoothcast/commit/8d74a01dd2598078cb19c7ca1395b3c20070146a)
+
+- 🟩 **21:22:25 · Feature** — feat(network): classify topology problems with plain advice (Refs #210) · [`f4aee7b13295`](https://github.com/gmanldn/smoothcast/commit/f4aee7b1329594372c749dcb016ec4746efcb755)
 
 - ⬜ **21:20:28 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`686ccf47ab10`](https://github.com/gmanldn/smoothcast/commit/686ccf47ab107e5d1e84d137ec301a66911282cd)
 
 - 🟪 **21:20:28 · Tests** — test: verify receiver confirmation correlation end to end (Refs #698) · [`47d205e18e38`](https://github.com/gmanldn/smoothcast/commit/47d205e18e38a719f1c3488b6ba574121d3c0bf5)
+
+- ⬜ **21:20:28 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`3b711dcf96bc`](https://github.com/gmanldn/smoothcast/commit/3b711dcf96bcc0e9d460648dfb8ee0c6de2042a3)
 
 - ⬜ **21:19:47 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`5b0d453eea4b`](https://github.com/gmanldn/smoothcast/commit/5b0d453eea4b67ad71004b576f3ae7cc692bb8fd)
 
