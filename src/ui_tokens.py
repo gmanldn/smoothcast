@@ -27,19 +27,31 @@ ROOM_GLANCE_FIELDS = (
      "initial": "Just you", "gtk_slot": "summary", "gtk_initial": "Just you"},
 )
 # Room sections on both surfaces (#708). ``web`` is the browser panel id, ``gtk`` the
-# ``panel_ui.PANEL_TABS`` key; None means the surface lacks it, which must be a stated gap.
+# panel key; None means the surface lacks it, which must be a stated gap.
 ROOM_SECTIONS = (
-    {"key": "queue", "web": "queuePanel", "gtk": "queue"},
-    {"key": "devices", "web": "screensPanel", "gtk": "devices"},
-    {"key": "people", "web": "peoplePanel", "gtk": "room"},
-    {"key": "mesh", "web": "meshPanel", "gtk": "room"},
-    {"key": "settings", "web": "advancedPanel", "gtk": "settings"},
-    {"key": "home", "web": "homePanel", "gtk": None, "gap": "GTK opens on the queue tab, no separate home panel"},
-    {"key": "find", "web": "findPanel", "gtk": None, "gap": "GTK searches from the queue toolbar, no Find tab"},
-    {"key": "info", "web": None, "gtk": "info", "gap": "browser has no Info pane"},
+    {"key": "queue", "label": "Queue", "icon": "view-list-symbolic", "web": "queuePanel", "gtk": "queue"},
+    {"key": "devices", "label": "Devices", "icon": "video-display-symbolic", "web": "screensPanel", "gtk": "devices"},
+    {"key": "people", "label": "Room", "icon": "network-workgroup-symbolic", "web": "peoplePanel", "gtk": "room"},
+    {"key": "mesh", "label": "Mesh", "icon": "network-server-symbolic", "web": "meshPanel", "gtk": "room"},
+    {"key": "settings", "label": "Settings", "icon": "preferences-system-symbolic", "web": "advancedPanel", "gtk": "settings"},
+    {"key": "home", "label": "Home", "icon": "go-home-symbolic", "web": "homePanel", "gtk": None, "gap": "GTK opens on the queue tab, no separate home panel"},
+    {"key": "find", "label": "Find", "icon": "system-search-symbolic", "web": "findPanel", "gtk": None, "gap": "GTK searches from the queue toolbar, no Find tab"},
+    {"key": "info", "label": "Info", "icon": "dialog-information-symbolic", "web": None, "gtk": "info", "gap": "browser has no Info pane"},
 )
 ROOM_GLANCE_LABELS = {item["key"]: item["label"] for item in ROOM_GLANCE_FIELDS}
 _STEPS = sorted(v for k, v in RADIUS.items() if k != "pill")
+
+
+def gtk_panel_tabs() -> tuple[tuple[str, str, str], ...]:
+    """GTK panel navigation from the shared room-section model."""
+    tabs = []
+    seen = set()
+    for item in ROOM_SECTIONS:
+        key = item["gtk"]
+        if key and key not in seen:
+            tabs.append((key, item["label"], item["icon"]))
+            seen.add(key)
+    return tuple(tabs)
 
 
 def web_css() -> str:

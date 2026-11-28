@@ -28,16 +28,11 @@ import responsive_layout
 import smoothcast_assets
 import text_fit
 import version
+import ui_tokens
 from cast_widgets import APP_NAME
 
 # (key, title, icon). Alt+<position> jumps to a tab.
-PANEL_TABS: tuple[tuple[str, str, str], ...] = (
-    ("queue", "Queue", "view-list-symbolic"),
-    ("devices", "Devices", "video-display-symbolic"),
-    ("room", "Room", "network-workgroup-symbolic"),
-    ("settings", "Settings", "preferences-system-symbolic"),
-    ("info", "Info", "dialog-information-symbolic"),
-)
+PANEL_TABS = ui_tokens.gtk_panel_tabs()
 
 
 # Gap between transport buttons on one row; wrapped rows pack a little tighter.

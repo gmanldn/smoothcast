@@ -72,3 +72,6 @@ def test_room_sections_exist_on_both_surfaces_or_state_the_gap():
             assert item["gtk"] in tabs, item
     assert tabs <= {i["gtk"] for i in ui_tokens.ROOM_SECTIONS}, "GTK tab missing from the model"
     assert blades <= {i["web"] for i in ui_tokens.ROOM_SECTIONS}, "web panel missing from the model"
+    assert set(panel_ui.PANEL_TABS) == set(ui_tokens.gtk_panel_tabs())
+    assert all((item["gtk"] is None or item["web"] is None) == bool(item.get("gap"))
+               for item in ui_tokens.ROOM_SECTIONS)
