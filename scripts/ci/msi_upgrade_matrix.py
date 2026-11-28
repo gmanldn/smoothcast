@@ -32,14 +32,14 @@ DISPLAY_NAME = "SmoothCast"
 _SETTINGS_FIXTURE = b'{"msi_upgrade_fixture":"must-survive"}\n'
 _MAX_SETTINGS_BYTES = 4 * 1024 * 1024
 _UNINSTALL = ("$ErrorActionPreference = 'Stop'; "
-              "$root = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall'; "
-              "if (Test-Path -LiteralPath $root) { "
-              "$found = @(Get-ChildItem -LiteralPath $root | ForEach-Object { "
-              "Get-ItemProperty -LiteralPath $_.PSPath } | "
+              "$roots = @('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall', "
+              "'HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall'); "
+              "$found = @($roots | Where-Object { Test-Path -LiteralPath $_ } | "
+              "ForEach-Object { Get-ChildItem -LiteralPath $_ } | "
+              "ForEach-Object { Get-ItemProperty -LiteralPath $_.PSPath } | "
               f"Where-Object {{ $_.DisplayName -eq '{DISPLAY_NAME}' }} | "
               "ForEach-Object { $_.DisplayVersion }); "
-              "if ($found.Count -gt 1) { $found } elseif ($found.Count -eq 1) { $found[0] } "
-              "}")
+              "if ($found.Count -gt 1) { $found } elseif ($found.Count -eq 1) { $found[0] }")
 
 
 class UpgradeError(InstallerError):

@@ -38,6 +38,11 @@ class PlanTests(unittest.TestCase):
 
 
 class ParseTests(unittest.TestCase):
+    def test_registered_version_checks_per_user_and_machine_uninstall_roots(self):
+        self.assertIn("HKCU:", upgrade._UNINSTALL)
+        self.assertIn("HKLM:", upgrade._UNINSTALL)
+        self.assertIn("DisplayVersion", upgrade._UNINSTALL)
+
     def test_registered_version_reads_the_first_nonblank_line(self):
         self.assertEqual(upgrade.parse_registered_version("\n  2.0.41  \n"), "2.0.41")
         self.assertEqual(upgrade.parse_registered_version(""), "")

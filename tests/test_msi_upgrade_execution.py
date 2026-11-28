@@ -26,8 +26,10 @@ def test_registration_query_failure_is_not_empty_registration():
 
 
 def test_registry_query_treats_missing_uninstall_key_as_no_registration():
-    assert "Test-Path -LiteralPath $root" in matrix._UNINSTALL
-    assert "Get-ChildItem -LiteralPath $root" in matrix._UNINSTALL
+    assert "Test-Path -LiteralPath $_" in matrix._UNINSTALL
+    assert "Get-ChildItem -LiteralPath $_" in matrix._UNINSTALL
+    assert "HKCU:" in matrix._UNINSTALL
+    assert "HKLM:" in matrix._UNINSTALL
     run = Mock(return_value=subprocess.CompletedProcess([], 0, stdout=""))
     assert matrix.registered_version(run) == ""
 
