@@ -155,6 +155,23 @@ class StreamWatchdog:
 _LEVEL_CLASS = {"warn": "warning", "info": "accent", "error": "error"}
 
 
+def _log_activity(window, view: dict) -> None:
+    """Mirror recovery changes into the native Activity console (best effort)."""
+    note = getattr(window, "_console", None)
+    if note is None:
+        return
+    import activity_feed
+    feed = getattr(window, "_activity_feed", None)
+    if feed is None:
+        feed = window._activity_feed = activity_feed.ActivityFeed()
+    cursor = getattr(window, "_activity_seq", 0)
+    feed.observe({"recovery": {"stage": view.get("stage"), "title": view.get("title"),
+                               "detail": view.get("detail")}})
+    for line in feed.snapshot(cursor):
+        window._activity_seq = line["seq"]
+        note(line["text"])
+
+
 def show_recovery(window) -> None:
     """Mirror ``StreamWatchdog.status`` into the native banner (duck-typed, cheap, idempotent)."""
     label = getattr(window, "recovery_banner", None)
@@ -166,6 +183,7 @@ def show_recovery(window) -> None:
     if getattr(window, "_recovery_key", None) == key:
         return  # no redundant redraw
     window._recovery_key = key
+    _log_activity(window, v)
     for css in _LEVEL_CLASS.values():
         label.remove_css_class(css)
     if v["show"]:

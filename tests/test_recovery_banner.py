@@ -85,3 +85,28 @@ def test_recovery_change_pushes_an_event_immediately_not_after_the_resend_interv
         h.server.status_peek = lambda r=rec: (0, {"recovery": r, "queue": []})
         keys.append(portal._Handler._event_key(h))
     assert len(set(keys)) == 3
+
+
+def test_recovery_changes_reach_the_activity_console():
+    import stream_watchdog as sw
+
+    class W:
+        recovery_banner = type("L", (), {"remove_css_class": lambda *a: None, "add_css_class": lambda *a: None,
+                                         "set_text": lambda *a: None, "set_visible": lambda *a: None})()
+        lines: list = []
+
+        def _console(self, t):
+            self.lines.append(t)
+
+    class Dog:
+        def __init__(self): self.s = {"stage": "recovering", "restarts": 1, "max_restarts": 2, "side": "encoder"}
+        def status(self): return self.s
+
+    w = W()
+    w._stream_watchdog = Dog()
+    sw.show_recovery(w)
+    sw.show_recovery(w)
+    assert len(w.lines) == 1 and "ecover" in w.lines[0]
+    w._stream_watchdog.s = {"stage": "ok"}
+    sw.show_recovery(w)
+    assert w.lines[-1] == "Playback recovered"
