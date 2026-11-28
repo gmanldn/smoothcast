@@ -8,15 +8,21 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: beac2bf37c8a831d8bec44ff6b120554f4f5f73d -->
+<!-- sc-changelog-through: 13fe85a7285ec6a2912ae51bd4a66bfff3cda09c -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **20:24:32 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **20:28:09 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **20:28:09 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`13fe85a7285e`](https://github.com/gmanldn/smoothcast/commit/13fe85a7285ec6a2912ae51bd4a66bfff3cda09c)
+
+- 🟩 **20:28:09 · Feature** — feat(storage): validate a chosen buffering/upload folder (Refs #767) · [`597e99b2bc79`](https://github.com/gmanldn/smoothcast/commit/597e99b2bc79f43001af96b196dea1140c76ebf6)
 
 - ⬜ **20:24:32 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`beac2bf37c8a`](https://github.com/gmanldn/smoothcast/commit/beac2bf37c8a831d8bec44ff6b120554f4f5f73d)
 
 - 🟩 **20:24:32 · Feature** — feat: loopback Range server so ffmpeg waits on a growing upload instead of hitting EOF (Refs #768) · [`9d200c5d5176`](https://github.com/gmanldn/smoothcast/commit/9d200c5d51764c3eb1209c69f915704de6ed2dc6)
+
+- ⬜ **20:24:32 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`46b2861fc414`](https://github.com/gmanldn/smoothcast/commit/46b2861fc414345804737f68e6e405a7a4ff3dd2)
 
 - ⬜ **20:21:46 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`39d0722fc187`](https://github.com/gmanldn/smoothcast/commit/39d0722fc1879d9df15714d0996b19f442cb137b)
 
