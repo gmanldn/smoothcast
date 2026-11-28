@@ -408,7 +408,11 @@ class DlnaSOAPTests(unittest.TestCase):
             with self.assertRaisesRegex(
                 dlna.DlnaError, r"DLNA Seek failed \(HTTP 500; UPnP 710: No such object\)"
             ):
-                dlna._soap(self.renderer, "Seek", {"InstanceID": "0"})
+                dlna.seek(self.renderer, 123.0)
+        connection.request.assert_called_once()
+        body = connection.request.call_args.kwargs["body"].decode("utf-8")
+        self.assertIn("<u:Seek", body)
+        self.assertIn("<Target>00:02:03</Target>", body)
         connection.close.assert_called_once()
 
     def test_malformed_and_oversized_faults_are_not_leaked(self):
