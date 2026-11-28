@@ -256,7 +256,44 @@ def _normalise_guid(value: object) -> str:
     return str(value or "").strip().strip("{}").upper()
 
 
-def verify_msi(msi: Path, *, version: str, commit: str, expected_files: int) -> None:
+def _msi_payload_paths(root: ET.Element) -> list[str]:
+    """Collect target paths below INSTALLFOLDER from WiX's MSI decompile."""
+    found: list[str] = []
+
+    def walk(element: ET.Element, prefix: tuple[str, ...], inside: bool) -> None:
+        tag = element.tag.rsplit("}", 1)[-1]
+        current_prefix = prefix
+        current_inside = inside
+        if tag in {"Directory", "DirectoryRef"}:
+            directory_id = element.get("Id", "")
+            if directory_id == "INSTALLFOLDER":
+                current_prefix, current_inside = (), True
+            elif inside and tag == "Directory":
+                name = element.get("Name")
+                if not name:
+                    raise BuildError("MSI payload directory has no target Name")
+                current_prefix = (*prefix, name)
+        if tag == "File" and inside:
+            name = element.get("Name")
+            if not name:
+                raise BuildError("MSI payload file has no target Name")
+            path = "/".join((*current_prefix, name))
+            found.append(path)
+        for child in element:
+            walk(child, current_prefix, current_inside)
+
+    walk(root, (), False)
+    if not found:
+        raise BuildError("cannot find payload files below the MSI INSTALLFOLDER")
+    try:
+        wix_payload._validate_paths(found)
+    except wix_payload.WixError as exc:
+        raise BuildError(f"MSI has an unsafe or duplicate payload path: {exc}") from None
+    return sorted(found)
+
+
+def verify_msi(msi: Path, *, version: str, commit: str, expected_files: int,
+               expected_paths: list[str] | None = None) -> None:
     """Read the finished MSI back as authoring; no installation or signing."""
     output = BUILD_DIR / "decompiled.wxs"
     _run([wix_exe(), "msi", "decompile", "-o", str(output), str(msi)])
@@ -292,6 +329,13 @@ def verify_msi(msi: Path, *, version: str, commit: str, expected_files: int) -> 
     for required in (windows_payload.GUI_EXE, windows_payload.CLI_EXE):
         if required.casefold() not in names:
             raise BuildError(f"MSI file table is missing {required}")
+    if expected_paths is not None:
+        actual_paths = _msi_payload_paths(root)
+        if actual_paths != sorted(expected_paths):
+            missing = sorted(set(expected_paths) - set(actual_paths))
+            extra = sorted(set(actual_paths) - set(expected_paths))
+            raise BuildError(f"MSI target paths do not match the payload manifest; "
+                             f"missing={missing[:5]}, extra={extra[:5]}")
     properties = {element.get("Id"): element.get("Value")
                   for element in root.iter(f"{{{WIX_NS}}}Property")}
     if properties.get("SMOOTHCAST_SOURCE_REVISION") != commit:
@@ -326,7 +370,9 @@ def build(options: argparse.Namespace) -> dict[str, object]:
     with tempfile.TemporaryDirectory(prefix=".smoothcast-msi-", dir=output_dir) as staging:
         temporary = Path(staging) / final.name
         wix_build(temporary, manufacturer=options.manufacturer, version=version, commit=commit)
-        verify_msi(temporary, version=version, commit=commit, expected_files=expected_files)
+        expected_paths = wix_payload.load_files(manifest)
+        verify_msi(temporary, version=version, commit=commit, expected_files=expected_files,
+                   expected_paths=expected_paths)
         os.replace(temporary, final)
     digest, checksum = write_sha256(final)
     return {"status": "ok", "signed": False, "version": version, "commit": commit,
