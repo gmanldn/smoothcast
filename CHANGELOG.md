@@ -8,13 +8,19 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: 0e4c32a3cc18de9712d70f13528e94ba721bf10b -->
+<!-- sc-changelog-through: 91384daae0cbc470d111d3da032f9aa6a9e27753 -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **18:02:24 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **18:03:23 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **18:03:23 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`91384daae0cb`](https://github.com/gmanldn/smoothcast/commit/91384daae0cbc470d111d3da032f9aa6a9e27753)
+
+- 🟥 **18:03:14 · Fix** — fix: narrow optional volume analysis failures (Refs #694) · [`0563f609ba75`](https://github.com/gmanldn/smoothcast/commit/0563f609ba753bb92b111f4578612c1b21ce1aa8)
 
 - ⬜ **18:02:24 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`0e4c32a3cc18`](https://github.com/gmanldn/smoothcast/commit/0e4c32a3cc18de9712d70f13528e94ba721bf10b)
+
+- ⬜ **18:02:24 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`29fa0b3c0077`](https://github.com/gmanldn/smoothcast/commit/29fa0b3c007736f13b67581cb0ce8eb97ed5c5cd)
 
 - 🟥 **18:02:10 · Fix** — fix(msi): query upgrade registration safely on clean workers (Refs #535) · [`36a9d8feeb8f`](https://github.com/gmanldn/smoothcast/commit/36a9d8feeb8f30642b8340bbd4c3020d177a4b86)
 
