@@ -1,6 +1,7 @@
 import threading
 import time
 import urllib.request
+from io import BytesIO
 
 import growing_http
 from growing_http import PartialFile
@@ -43,4 +44,51 @@ def test_upload_manager_registers_arriving_source_on_early_start(tmp_path):
     text = open(src).read()
     assert "early_cast_policy.decide(" in text and "growing_http.register(" in text
     assert portal_uploads.EARLY_CAST_MIN_BYTES == 4 * 1024 * 1024
+
+
+def test_upload_watermark_wakes_growing_reader_without_polling(tmp_path):
+    import portal_uploads
+
+    class ObservedCondition(threading.Condition):
+        def __init__(self):
+            super().__init__()
+            self.wait_count = 0
+
+        def wait(self, timeout=None):
+            self.wait_count += 1
+            return super().wait(timeout)
+
+    data = b"abcdef"
+    uploads = portal_uploads.UploadManager(
+        tmp_path / "uploads", disk_usage=lambda _path: type("Disk", (), {"free": 10**9})(),
+        early_cast_min_bytes=1)
+    created = uploads.create("owner", "movie.mkv", len(data))
+    upload = uploads._uploads[created["id"]]
+    upload.progress_changed = ObservedCondition()
+    first = uploads.append("owner", created["id"], "bytes 0-2/6", 3, BytesIO(data[:3]))
+    assert first["ready_to_cast"]
+    source = growing_http._ARRIVING[str(upload.partial_path)]
+    received = bytearray()
+
+    def consume():
+        position = 0
+        while position < len(data):
+            block = source.read(position, len(data) - position, wait=2, stall=2)
+            received.extend(block)
+            position += len(block)
+
+    reader = threading.Thread(target=consume)
+    reader.start()
+    deadline = time.monotonic() + 1
+    while upload.progress_changed.wait_count == 0 and time.monotonic() < deadline:
+        time.sleep(0.001)
+    assert upload.progress_changed.wait_count > 0
+    uploads.append("owner", created["id"], "bytes 3-5/6", 3, BytesIO(data[3:]))
+    reader.join(2)
+    try:
+        assert not reader.is_alive()
+        assert bytes(received) == data
+    finally:
+        growing_http.unregister(upload.partial_path)
+        uploads.close()
 
