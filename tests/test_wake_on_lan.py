@@ -52,9 +52,8 @@ def test_unavailable_when_no_wol_or_no_sender_or_all_sends_fail():
     assert k.start("Bedroom PC", None, ["n"], None) == {"state": "unavailable", "message": msg}
     assert k.start("Bedroom PC", {"mac": "bad", "broadcast": "10.0.0.255"}, ["n"], None)["state"] == "unavailable"
     assert k.start("Bedroom PC", {"mac": MAC, "broadcast": "10.0.0.255"}, [], None)["state"] == "unavailable"
-    def bad(*a): raise RuntimeError
-    with pytest.raises(RuntimeError):
-        k.start("Bedroom PC", {"mac": MAC, "broadcast": "10.0.0.255"}, ["n"], bad)
+    def bad(*a): raise OSError
+    assert k.start("Bedroom PC", {"mac": MAC, "broadcast": "10.0.0.255"}, ["n"], bad)["state"] == "unavailable"
     assert k.started == {}
 
 
