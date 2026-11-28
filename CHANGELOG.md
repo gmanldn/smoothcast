@@ -8,11 +8,17 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: 99d3acdbd871f8d12ed2ac034327049d3d85c0e8 -->
+<!-- sc-changelog-through: 9a2404db163021620bcb7628b14b0bd0bea88448 -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **18:51:41 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **18:52:54 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **18:52:53 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`9a2404db1630`](https://github.com/gmanldn/smoothcast/commit/9a2404db163021620bcb7628b14b0bd0bea88448)
+
+- 🟥 **18:52:53 · Fix** — fix: doctor checks the shipped FFmpeg sidecar, never PATH, when frozen (Refs #530) · [`396ebe571922`](https://github.com/gmanldn/smoothcast/commit/396ebe571922a22e03bf17647afc3039964dd249)
+
+- ⬜ **18:51:42 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`969af2713d3d`](https://github.com/gmanldn/smoothcast/commit/969af2713d3d0947037adf4b627d8284d9172a0c)
 
 - ⬜ **18:51:41 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`99d3acdbd871`](https://github.com/gmanldn/smoothcast/commit/99d3acdbd871f8d12ed2ac034327049d3d85c0e8)
 
