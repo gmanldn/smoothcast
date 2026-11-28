@@ -142,6 +142,7 @@ class PyChromecastBackend:
         self._awaiting_media_status: set[str] = set()
         self._subscribers: dict[str, set[StatusListener]] = {}
         self._connection_state: dict[str, str] = {}
+        self._status_refreshing: set[str] = set()
         self._manual_connects: dict[tuple[str, int], _ManualConnectAttempt] = {}
         self._discovering = False
         self._closed = False
@@ -605,22 +606,26 @@ class PyChromecastBackend:
     def _refresh_status(self, identifier: str) -> None:
         """Request fresh receiver and media status after a reconnect."""
         with self._lock:
-            if self._closed or identifier not in self._casts:
+            if (self._closed or identifier not in self._casts
+                    or identifier in self._status_refreshing):
                 return
             cast = self._casts.get(identifier)
-        if cast is None:
-            return
+            self._status_refreshing.add(identifier)
         # Never republish controller objects cached before the disconnect:
         # they may describe media that is no longer playing. The fresh replies
         # arrive through the registered status listeners.
-        for request in (
-            lambda: cast.socket_client.receiver_controller.update_status(),
-            lambda: cast.media_controller.update_status(),
-        ):
-            try:
-                request()
-            except Exception:  # noqa: BLE001 - a refresh request is best-effort
-                continue
+        try:
+            for request in (
+                lambda: cast.socket_client.receiver_controller.update_status(),
+                lambda: cast.media_controller.update_status(),
+            ):
+                try:
+                    request()
+                except Exception:  # noqa: BLE001 - a refresh request is best-effort
+                    continue
+        finally:
+            with self._lock:
+                self._status_refreshing.discard(identifier)
 
     def close(self) -> None:
         with self._changed:
