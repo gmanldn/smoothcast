@@ -56,6 +56,7 @@ def lifecycle_type():
         "flush_config": lambda: True,
         "reliability_metrics": reliability_metrics, "Async": mock.Mock(),
         "peer_discovery_ui": mock.Mock(),
+        "restart_intent": mock.Mock(grant=lambda *_a: False), "paths": mock.Mock(), "os": os,
     }
     exec(compile(code, "<lifecycle-test>", "exec"), namespace)
     namespace["Lifecycle"].w = property(lambda self: self)   # controller methods read ``self.w``
