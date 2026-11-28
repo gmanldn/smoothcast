@@ -399,7 +399,7 @@ def measure_mean_volume(path: str, max_seconds: int = 60,
              "-f", "null", "-"],
             capture_output=True, text=True, timeout=30,
         )
-    except Exception:
+    except (OSError, subprocess.SubprocessError):
         return None
     for line in result.stderr.splitlines():
         if "mean_volume:" in line:
