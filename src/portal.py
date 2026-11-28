@@ -921,7 +921,8 @@ class _Handler(BaseHTTPRequestHandler):
         items = tuple((q.get("id"), q.get("title")) for q in queue if isinstance(q, dict))
         fields = tuple(state.get(k) for k in (
             "title", "state", "receiver", "duration", "volume", "can_seek", "active", "busy",
-            "session_id", "revision", "queue_revision", "music_autogain"))
+            "session_id", "revision", "queue_revision", "music_autogain",
+            "length_label", "media_size", "media_details"))
         jobs = self.server.link_jobs
         activity = getattr(self.server, "mesh_acquisition_activity", None)
         return (fields, items, self.server.room.seq, jobs.revision() if jobs is not None else 0,
@@ -3221,7 +3222,7 @@ function applyStatus(d){
     monitorText("state",playbackFeedback(s)||(!s.active&&s.preparing?"Preparing playback":s.state_label||"State unavailable"));
     monitorText("title",s.active?(s.title||"Media title unavailable"):s.preparing?"Preparing playback…":"Nothing playing");
     {const h=$("idleHint");if(h)h.hidden=!!(s.active||s.preparing)||["OFFLINE","ERROR","UNKNOWN","EXTERNAL"].includes(String(s.state||"").toUpperCase())}
-    {const d=$("nowDetails"),t=s.active&&typeof s.media_details==="string"?s.media_details:"";if(d){d.textContent=t;d.hidden=!t}}
+    {const d=$("nowDetails"),parts=[];if(s.active&&typeof s.media_details==="string"&&s.media_details)parts.push(s.media_details);if(s.active&&typeof s.media_size==="string"&&s.media_size)parts.push(s.media_size);const t=parts.join(" · ");if(d){d.textContent=t;d.hidden=!t}}
     monitorText("receiver","Playing on: "+(s.receiver||"—")+(s.active&&mediaKindLabel(s.media_kind)?" · "+mediaKindLabel(s.media_kind):""));
     // Optional lock-screen integration must not prevent core room controls.
     try{syncMediaSession(s)}catch(_){}monitorText("transferRoomState",(s.receiver||"No TV or speaker chosen")+" · "+(s.state_label||"State unavailable"));

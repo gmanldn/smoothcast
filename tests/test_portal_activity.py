@@ -235,12 +235,12 @@ def test_status_dispatch_reads_snapshot_without_idle_callback(tmp_path):
     assert idle == []
 
 
-@pytest.mark.parametrize(("info", "expected"), [
-    ({"duration": 3723.2, "stream_type": "BUFFERED"}, "1:02:03"),
-    ({"duration": 0, "stream_type": "LIVE"}, "Live"),
-    ({"duration": None, "stream_type": "BUFFERED"}, "Length unknown"),
+@pytest.mark.parametrize(("info", "expected", "size"), [
+    ({"duration": 3723.2, "stream_type": "BUFFERED", "size_bytes": 2048000}, "1:02:03", "2.05 MB"),
+    ({"duration": 0, "stream_type": "LIVE"}, "Live", "Size unavailable"),
+    ({"duration": None, "stream_type": "BUFFERED", "size_bytes": "unknown"}, "Length unknown", "Size unavailable"),
 ])
-def test_published_external_status_has_an_explicit_total_length_label(tmp_path, info, expected):
+def test_published_external_status_has_explicit_length_and_reported_size(tmp_path, info, expected, size):
     _require_usable_gi()
     window, uploads, _idle = _build_window(tmp_path)
     window.external = True
@@ -251,6 +251,7 @@ def test_published_external_status_has_an_explicit_total_length_label(tmp_path, 
         window._publish_portal_status()
         published = window._portal_status.read()
         assert published["length_label"] == expected
+        assert published["media_size"] == size
     finally:
         uploads.close()
 
