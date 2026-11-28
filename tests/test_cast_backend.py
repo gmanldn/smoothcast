@@ -18,6 +18,21 @@ def test_catt_adapter_satisfies_the_transitional_protocol():
     assert isinstance(castctl.CattBackend(), castctl.CastBackend)
 
 
+def test_pychromecast_adapter_satisfies_the_transitional_protocol():
+    from pychromecast_backend import PyChromecastBackend
+
+    backend = PyChromecastBackend(
+        discover=lambda **_kwargs: SimpleNamespace(stop_discovery=lambda: None),
+        connect_from_host=mock.Mock(),
+    )
+    try:
+        assert isinstance(backend, castctl.CastBackend)
+        assert backend.supports_push_status is True
+        assert backend.scan(timeout=0) == []
+    finally:
+        backend.close()
+
+
 def test_catt_adapter_preserves_scan_and_status_contract():
     scan_payload = (
         '{"Living Room": {"host": "192.168.1.20", "port": 8009, '

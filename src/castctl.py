@@ -278,9 +278,19 @@ def _catt_command(device: str, *args: str, timeout: float = 12) -> tuple[bool, s
 class CastBackend(Protocol):
     """GTK-free receiver boundary used by the existing Cast control helpers.
 
-    This boundary captures operations SmoothCast exposes through ``castctl``.
-    Push status is opt-in; connection ownership and media loading remain outside
-    this transitional contract.
+    ``scan`` returns receiver identities; ``info`` returns a normalized status
+    mapping or ``None`` when no usable status is available. ``command`` returns
+    ``(success, user_safe_message)`` and must not expose receiver exception
+    details. ``subscribe`` returns an unsubscribe callable (or ``None`` when
+    the receiver is not connected); callbacks may run on a backend worker
+    thread, so UI callers must marshal them to GTK's main context. Backends
+    without push status may return a no-op unsubscribe and advertise
+    ``supports_push_status = False``. ``close`` releases backend-owned
+    discovery and receiver connections and is safe to call during shutdown.
+
+    This is the transitional control/status surface. Media loading and
+    connection ownership are not yet part of the protocol; issue #202 tracks
+    completing that contract and backend parity.
     """
 
     supports_push_status: bool
