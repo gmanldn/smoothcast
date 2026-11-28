@@ -8,13 +8,21 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: ba7e04d02d128c7608d0f1d3e664fd5707308f8e -->
+<!-- sc-changelog-through: 208749f7fb0f5333f004503f4ad37e90f44fe7cc -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **19:36:14 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **19:38:59 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **19:38:58 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`208749f7fb0f`](https://github.com/gmanldn/smoothcast/commit/208749f7fb0f5333f004503f4ad37e90f44fe7cc)
+
+- 🟪 **19:38:58 · Tests** — test: give isolated \_portal\_handle its portal\_commands import · [`da80183dc74a`](https://github.com/gmanldn/smoothcast/commit/da80183dc74ae63b90df087620732816d9ca4d7a)
+
+- 🟩 **19:38:58 · Feature** — feat: installed copy updates via source bounce, preserving a qualified live stream (Refs #626) · [`73f80746031f`](https://github.com/gmanldn/smoothcast/commit/73f80746031f6e5df3b2d502b357f429b281e01b)
 
 - ⬜ **19:36:14 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`ba7e04d02d12`](https://github.com/gmanldn/smoothcast/commit/ba7e04d02d128c7608d0f1d3e664fd5707308f8e)
+
+- ⬜ **19:36:14 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`4e75fa2f60f5`](https://github.com/gmanldn/smoothcast/commit/4e75fa2f60f59ed5f3af9a389d7cea0df0da1599)
 
 - 🟥 **19:35:59 · Fix** — fix: clarify funding policy and cancellation (Refs #758) · [`0bb60dd1b2a9`](https://github.com/gmanldn/smoothcast/commit/0bb60dd1b2a98d7f58ea09146c689b3792b67043)
 
