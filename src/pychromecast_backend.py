@@ -48,6 +48,9 @@ class _MediaStatusListener:
     def new_media_status(self, status: Any) -> None:
         with self.backend._lock:
             cast = self.backend._casts.get(self.identifier)
+            if (not self.backend._closed and self.backend._connection_state.get(
+                    self.identifier, "CONNECTED") == "CONNECTED"):
+                self.backend._awaiting_media_status.discard(self.identifier)
         # Keep the running app id on media-status publishes too (#420).
         cast_status = getattr(cast, "status", None) if cast is not None else None
         self.backend._publish(self.identifier, self.backend._status_dict(status, cast_status))
@@ -76,7 +79,11 @@ class _CastStatusListener:
     def new_cast_status(self, status: Any) -> None:
         with self.backend._lock:
             cast = self.backend._casts.get(self.identifier)
-        media_status = cast.media_controller.status if cast is not None else None
+            awaiting_media = self.identifier in self.backend._awaiting_media_status
+        media_status = (
+            cast.media_controller.status
+            if cast is not None and not awaiting_media else None
+        )
         self.backend._publish(
             self.identifier, self.backend._status_dict(media_status, status)
         )
@@ -119,6 +126,7 @@ class PyChromecastBackend:
         self._cast_status_listeners: dict[str, _CastStatusListener] = {}
         self._connection_listeners: dict[str, _ConnectionListener] = {}
         self._status: dict[str, ReceiverInfo] = {}
+        self._awaiting_media_status: set[str] = set()
         self._subscribers: dict[str, set[StatusListener]] = {}
         self._connection_state: dict[str, str] = {}
         self._manual_connects: dict[tuple[str, int], _ManualConnectAttempt] = {}
@@ -519,6 +527,7 @@ class PyChromecastBackend:
                 # Empty status is explicit unavailability, not IDLE or proof
                 # of completion. Discard all previously cached media evidence.
                 self._status[identifier] = {}
+                self._awaiting_media_status.add(identifier)
         if value != "CONNECTED":
             self._publish(identifier, {})
         elif previously != "CONNECTED":

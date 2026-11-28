@@ -710,6 +710,35 @@ def test_disconnect_invalidates_status_and_reconnect_requires_fresh_observation(
     assert backend.info("Living Room") is None
 
 
+def test_receiver_status_during_reconnect_does_not_republish_stale_media_snapshot():
+    cast = FakeCast()
+    backend, _browser = discovered_backend([cast])
+    backend.scan(timeout=0)
+    updates = []
+    backend.subscribe("Living Room", updates.append)
+    reconnect(cast)
+
+    # A receiver callback can arrive before the requested fresh media reply.
+    # It must not pair new receiver data with the controller's stale PLAYING cache.
+    cast.status = SimpleNamespace(
+        volume_level=0.4, volume_muted=True, app_id="233637DE"
+    )
+    cast.status_listener.new_cast_status(cast.status)
+
+    current = backend.info("Living Room")
+    assert current["player_state"] == "UNKNOWN"
+    assert "content_id" not in current
+    assert current["volume_level"] == 0.4 and current["volume_muted"] is True
+    assert current["app_id"] == "233637DE"
+    assert not any(item.get("player_state") == "PLAYING" for item in updates[1:])
+
+    cast.media_controller.status.player_state = "IDLE"
+    cast.media_controller.status.idle_reason = "FINISHED"
+    cast.media_controller.listener.new_media_status(cast.media_controller.status)
+    assert backend.info("Living Room")["player_state"] == "IDLE"
+    backend.close()
+
+
 def reconnect(cast):
     cast.connection_listener.new_connection_status(SimpleNamespace(status="LOST"))
     cast.connection_listener.new_connection_status(SimpleNamespace(status="CONNECTED"))
