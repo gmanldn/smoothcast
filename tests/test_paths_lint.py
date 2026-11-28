@@ -13,7 +13,6 @@ BASELINE = {
     "src/cast_lifecycle.py": 1,
     "src/cast_widgets.py": 1,
     "src/castctl.py": 4,
-    "src/control_api.py": 1,
     "src/demo_session.py": 1,
     "src/diagnostics.py": 2,
     "src/library_folders.py": 1,
