@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from html.parser import HTMLParser
-import inspect
+from types import SimpleNamespace
 
 import portal
 
@@ -976,9 +976,18 @@ def test_web_current_media_details_include_receiver_reported_size():
     text = portal._HTML
     assert 'typeof s.media_size==="string"&&s.media_size' in text
     assert 'parts.join(" · ")' in text
-    assert '"length_label", "media_size", "media_details"' in inspect.getsource(
-        portal.PortalHandler._event_key
-    )
+    state = {"queue": []}
+    handler = SimpleNamespace(server=SimpleNamespace(
+        status_peek=lambda: (None, state), uploads=None, link_jobs=None,
+        mesh_acquisition_activity=None, room=SimpleNamespace(seq=1),
+    ))
+    baseline = portal._Handler._event_key(handler)
+    for field, value in (("length_label", "01:23"),
+                         ("media_size", "512 MB"),
+                         ("media_details", "1920 × 1080 · H.264")):
+        state[field] = value
+        assert portal._Handler._event_key(handler) != baseline, field
+        state.pop(field)
 
 
 def test_extra_transport_envelope_bounds_and_capabilities():
