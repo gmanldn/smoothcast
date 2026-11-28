@@ -8,13 +8,19 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: d8a2df75ac34279e2462df0e12eff8aa6b2dc6d4 -->
+<!-- sc-changelog-through: 8189f0e3f335f0672167299d7236ff2bd0f54f21 -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **17:19:43 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **17:21:47 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **17:21:47 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`8189f0e3f335`](https://github.com/gmanldn/smoothcast/commit/8189f0e3f335f0672167299d7236ff2bd0f54f21)
+
+- 🟨 **17:21:47 · Documentation** — docs: funding policy and Stripe owner checklist (Refs #760) · [`68abb990d5c6`](https://github.com/gmanldn/smoothcast/commit/68abb990d5c67c06ba55b55f0b478e2160822dc7)
 
 - ⬜ **17:19:43 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`d8a2df75ac34`](https://github.com/gmanldn/smoothcast/commit/d8a2df75ac34279e2462df0e12eff8aa6b2dc6d4)
+
+- ⬜ **17:19:43 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`177dc310c94c`](https://github.com/gmanldn/smoothcast/commit/177dc310c94c0858ff235f9f4b87f6a9ecbe7545)
 
 - 🟨 **17:15:10 · Documentation** — docs(cast): define transitional backend contract (Refs #202) · [`db9a34297eeb`](https://github.com/gmanldn/smoothcast/commit/db9a34297eeb63e829279339066c7542cd4ba495)
 
