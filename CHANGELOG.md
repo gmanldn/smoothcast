@@ -8,13 +8,19 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: 85edf2fd982b5e393e0fa6ac657742879862f57f -->
+<!-- sc-changelog-through: b6fe3b8f0eafe787ca9b261e10935df833cc2d0d -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **19:09:01 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **19:10:14 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **19:10:14 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`b6fe3b8f0eaf`](https://github.com/gmanldn/smoothcast/commit/b6fe3b8f0eafe787ca9b261e10935df833cc2d0d)
+
+- 🟪 **19:10:14 · Tests** — test: exercise GUI mixin behavior at runtime (Refs #699) · [`4dd9490428d8`](https://github.com/gmanldn/smoothcast/commit/4dd9490428d8a8502f7663d1de831143588902b7)
 
 - ⬜ **19:09:01 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`85edf2fd982b`](https://github.com/gmanldn/smoothcast/commit/85edf2fd982b5e393e0fa6ac657742879862f57f)
+
+- ⬜ **19:09:01 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`c394f1e1f28b`](https://github.com/gmanldn/smoothcast/commit/c394f1e1f28bfadba4a31f926069a1b4a64eb3e1)
 
 - 🟪 **19:08:56 · Tests** — test: quarantine mixin-shape test red from #691 composition move; frozen build no-git test (Refs #533) · [`d34232b8f3fe`](https://github.com/gmanldn/smoothcast/commit/d34232b8f3fea67253a49d280e4748e864d98ce5)
 
