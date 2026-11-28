@@ -2,7 +2,19 @@
 from __future__ import annotations
 
 import room_checkpoint
-from cast_widgets import ROOM_CHECKPOINT_FILE
+
+
+def _default_checkpoint():
+    # Preserve the GUI's existing platform-specific location. Only the real
+    # GUI path needs cast_widgets; injected paths must work without PyGObject.
+    from cast_widgets import ROOM_CHECKPOINT_FILE
+
+    return ROOM_CHECKPOINT_FILE
+
+
+def _checkpoint_path(window):
+    path = getattr(window, "_room_checkpoint_file", None)
+    return path if path is not None else _default_checkpoint()
 
 
 def _load_adw():
@@ -26,7 +38,7 @@ class RoomCheckpointController:
         w = self.w
         if getattr(getattr(w, "app", None), "selftest", False):
             return
-        checkpoint = getattr(w, "_room_checkpoint_file", ROOM_CHECKPOINT_FILE)
+        checkpoint = _checkpoint_path(w)
         if not checkpoint.exists():
             return
         saved = room_checkpoint.load_checkpoint(checkpoint)
@@ -82,7 +94,7 @@ class RoomCheckpointController:
 
     def recover(self) -> None:
         w = self.w
-        checkpoint = getattr(w, "_room_checkpoint_file", ROOM_CHECKPOINT_FILE)
+        checkpoint = _checkpoint_path(w)
         saved = room_checkpoint.load_checkpoint(checkpoint)
         if saved.error:
             w.toast("Shared room recovery could not be read", error=True)
@@ -103,7 +115,7 @@ class RoomCheckpointController:
 
     def discard(self) -> None:
         w = self.w
-        checkpoint = getattr(w, "_room_checkpoint_file", ROOM_CHECKPOINT_FILE)
+        checkpoint = _checkpoint_path(w)
         try:
             room_checkpoint.write_checkpoint(checkpoint, ())
         except (OSError, ValueError) as exc:

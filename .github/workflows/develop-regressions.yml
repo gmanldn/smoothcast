@@ -49,8 +49,10 @@ jobs:
             BASE="$(git rev-parse HEAD^)"
           fi
           python scripts/ci/check_version_history.py --before "$BASE" --after "$GITHUB_SHA"
-      - name: Install headless portable test dependencies
-        run: python -m pip install 'pytest>=8,<10' 'pytest-xdist>=3,<4' 'hypothesis>=6,<7' 'psutil>=5.9,<8' 'PyChromecast>=13.1.0,<15' 'catt>=0.12,<0.14'
+      - name: Install the application and declared test dependencies
+        # Use the same dependency contract as the portal security job.
+        # Explicit setuptools is needed by isolated setup.py metadata tests.
+        run: python -m pip install 'setuptools>=77' wheel 'pytest>=8,<10' 'pytest-xdist>=3,<4' 'hypothesis>=6,<7' -e '.[dev]'
       - name: Compile application and launchers
         run: |
           python -m compileall -q src scripts setup tests
