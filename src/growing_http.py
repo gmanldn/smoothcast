@@ -111,15 +111,18 @@ class GrowingServer(ThreadingHTTPServer):
 class PartialFile:
     """``Growing``-compatible reader over a file another thread is appending to.
 
-    ``progress()`` returns ``(bytes_durably_received, last_write_time)``;
-    ``cancelled()`` says the upload was discarded. Reads wait on that
-    watermark, so a paused upload blocks the reader rather than ending it.
+    ``progress()`` returns ``(bytes_received, last_write_time)``;
+    ``cancelled()`` says the upload was discarded. With ``changed``, the
+    writer publishes its watermark and notifies under that condition, so a
+    paused upload blocks without a polling loop.
     """
 
-    def __init__(self, path, total: int, progress, cancelled=lambda: False, *, clock=None) -> None:
+    def __init__(self, path, total: int, progress, cancelled=lambda: False, *,
+                 changed: threading.Condition | None = None, clock=None) -> None:
         import time
         self.path, self.total = str(path), int(total)
         self._progress, self._cancelled = progress, cancelled
+        self._changed = changed
         self._clock = clock or time.time
 
     def read(self, pos: int, n: int, *, wait: float = 10.0, stall: float = 30.0) -> bytes:
@@ -127,17 +130,36 @@ class PartialFile:
         n = max(1, min(int(n), 8 * 1024 * 1024))
         deadline = time.monotonic() + wait
         while True:
-            if self._cancelled():
-                raise Cancelled()
-            if pos >= self.total:
-                return b""
-            received, last = self._progress()
-            if pos < received:
-                n = min(n, received - pos)
-                break
-            if self._clock() - last >= stall or time.monotonic() >= deadline:
-                raise Stalled()
-            time.sleep(0.05)
+            if self._changed is None:
+                if self._cancelled():
+                    raise Cancelled()
+                if pos >= self.total:
+                    return b""
+                received, last = self._progress()
+                if pos < received:
+                    n = min(n, received - pos)
+                    break
+                remaining = min(deadline - time.monotonic(), stall - (self._clock() - last))
+                if remaining <= 0:
+                    raise Stalled()
+                time.sleep(min(remaining, 0.05))
+                continue
+
+            # The producer publishes the watermark and notifies while holding
+            # this same condition, so the check and wait cannot lose a wake-up.
+            with self._changed:
+                if self._cancelled():
+                    raise Cancelled()
+                if pos >= self.total:
+                    return b""
+                received, last = self._progress()
+                if pos < received:
+                    n = min(n, received - pos)
+                    break
+                remaining = min(deadline - time.monotonic(), stall - (self._clock() - last))
+                if remaining <= 0:
+                    raise Stalled()
+                self._changed.wait(remaining)
         with open(self.path, "rb") as f:
             f.seek(pos)
             return f.read(n)

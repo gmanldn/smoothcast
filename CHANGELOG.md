@@ -17,6 +17,15 @@ A provisional entry describes the current publication before its own SHA exists;
 - ⬜ **22:45:01 · Maintenance** — chore(version): PATCH for issue #573 \[sc-auto-patch\] · [`7dccc78dbe9a`](https://github.com/gmanldn/smoothcast/commit/7dccc78dbe9ad961e035474ea1b4491373fd77a6)
 
 - 🟥 **22:45:01 · Fix** — fix: report shaped mesh link utilization (Refs #573) · [`d2c5d8713432`](https://github.com/gmanldn/smoothcast/commit/d2c5d8713432e08d3d18232b236b5a518aa45127)
+<!-- sc-changelog-through: 6054efe88d87449175527325d8a99a43d4cf3cbd -->
+
+## 2026-11-28 · UTC
+
+- ⬜ **22:45:58 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **22:45:58 · Maintenance** — chore(version): PATCH for issue #572 \[sc-auto-patch\] · [`6054efe88d87`](https://github.com/gmanldn/smoothcast/commit/6054efe88d87449175527325d8a99a43d4cf3cbd)
+
+- 🟥 **22:45:57 · Fix** — fix(upload): wake early-cast readers on progress (Refs #572) · [`97f171842824`](https://github.com/gmanldn/smoothcast/commit/97f1718428243ed8530a27a24eb5dd3e71eee0ef)
 
 - ⬜ **22:44:04 · Maintenance** — Merge pull request #828 from gmanldn/sc/issue-692-agent-71d5169a · [`478e1f4bb9aa`](https://github.com/gmanldn/smoothcast/commit/478e1f4bb9aa7be0fa530c35dc6f604661798e91)
 

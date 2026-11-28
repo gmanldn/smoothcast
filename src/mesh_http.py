@@ -15,6 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 import http.client
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import threading
+import time
 
 import mesh_model
 from mesh_rpc import MAX_RPC_BYTES
@@ -24,12 +25,34 @@ PATH = "/mesh/v1/rpc"
 SERVE_TIMEOUT_S = 3.0
 MAX_CONCURRENT = 16
 CLIENT_WORKERS = 4
+MAX_CLIENT_PENDING = 2 * CLIENT_WORKERS
 
 
 class _Server(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
     request_queue_size = 32
+
+    def __init__(self, *args, **kwargs):
+        # Admit connections before spawning a worker, including slow headers.
+        self._connection_slots = threading.BoundedSemaphore(MAX_CONCURRENT)
+        super().__init__(*args, **kwargs)
+
+    def process_request(self, request, client_address):
+        if not self._connection_slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:  # noqa: BLE001 - return admission on thread-start failure
+            self._connection_slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._connection_slots.release()
 
 
 class HttpRpc:
@@ -38,7 +61,7 @@ class HttpRpc:
             raise ValueError("bind_ip must be a private LAN IPv4 address")
         self._loop = loop
         self._handler: Callable[[str, bytes], bytes | None] | None = None
-        self._slots = threading.BoundedSemaphore(MAX_CONCURRENT)
+        self._client_slots = threading.BoundedSemaphore(MAX_CLIENT_PENDING)
         self._closed = False
         outer = self
 
@@ -70,13 +93,10 @@ class HttpRpc:
                     return self._reply(400)
                 if not 0 <= length <= MAX_RPC_BYTES:
                     return self._reply(413)
-                if not outer._slots.acquire(blocking=False):
-                    return self._reply(503)
-                try:
-                    payload = self.rfile.read(length)
-                    reply = outer._call(source, payload)
-                finally:
-                    outer._slots.release()
+                payload = self.rfile.read(length)
+                if len(payload) != length:
+                    return self._reply(400)
+                reply = outer._call(source, payload)
                 if reply is None:
                     return self._reply(204)
                 self._reply(200, reply)
@@ -98,11 +118,18 @@ class HttpRpc:
         self._handler = handler
 
     def _call(self, source: str, payload: bytes) -> bytes | None:
+        if self._closed:
+            return None
         done = threading.Event()
         box: list[bytes | None] = []
+        deadline = time.monotonic() + SERVE_TIMEOUT_S
 
         def run() -> None:
             try:
+                # A queued RPC must not mutate a retired generation or run
+                # after the caller has already timed out.
+                if self._closed or time.monotonic() >= deadline:
+                    return
                 handler = self._handler
                 box.append(handler(source, payload) if handler is not None else None)
             except Exception:  # noqa: BLE001 - handler failure becomes an empty reply
@@ -111,21 +138,45 @@ class HttpRpc:
                 done.set()
 
         self._loop.call_soon_threadsafe(run)
-        if not done.wait(SERVE_TIMEOUT_S):
+        if not done.wait(max(0.0, deadline - time.monotonic())):
             return None
         return box[0] if box else None
 
     # -- client side ------------------------------------------------------------
+    def _post_result(self, callback: Callable[[bytes | None, str | None], None],
+                     reply: bytes | None, error: str | None) -> None:
+        if self._closed:
+            return
+
+        def deliver() -> None:
+            if not self._closed:
+                callback(reply, error)
+
+        self._loop.call_soon_threadsafe(deliver)
+
     def request(self, address: str, payload: bytes,
                 callback: Callable[[bytes | None, str | None], None],
                 timeout: float = 3.0) -> None:
         host, _, port = address.partition(":")
-        if self._closed or not port.isdigit() or not mesh_model.is_lan_address(host):
-            self._loop.call_soon_threadsafe(lambda: callback(None, "unreachable"))
+        if self._closed:
             return
+        if not port.isdigit() or not mesh_model.is_lan_address(host):
+            self._post_result(callback, None, "unreachable")
+            return
+        # ThreadPoolExecutor caps running tasks, not its pending queue.
+        # Reject overload rather than accumulate obsolete RPCs behind slow peers.
+        if not self._client_slots.acquire(blocking=False):
+            self._post_result(callback, None, "busy")
+            return
+        deadline = time.monotonic() + timeout
 
         def work() -> tuple[bytes | None, str | None]:
-            conn = http.client.HTTPConnection(host, int(port), timeout=timeout)
+            remaining = deadline - time.monotonic()
+            if self._closed:
+                return None, "closed"
+            if remaining <= 0:
+                return None, "timeout"
+            conn = http.client.HTTPConnection(host, int(port), timeout=remaining)
             try:
                 conn.request("POST", PATH, body=payload,
                              headers={"Content-Type": "application/octet-stream"})
@@ -142,16 +193,20 @@ class HttpRpc:
                 conn.close()
 
         def deliver(future: object) -> None:
+            self._client_slots.release()
             try:
                 reply, error = future.result()          # type: ignore[attr-defined]
             except Exception:  # noqa: BLE001 - future failure becomes a failed reply
                 reply, error = None, "failed"
-            self._loop.call_soon_threadsafe(lambda: callback(reply, error))
+            self._post_result(callback, reply, error)
 
         try:
-            self._pool.submit(work).add_done_callback(deliver)
+            future = self._pool.submit(work)
         except RuntimeError:
-            self._loop.call_soon_threadsafe(lambda: callback(None, "closed"))
+            self._client_slots.release()
+            self._post_result(callback, None, "closed")
+        else:
+            future.add_done_callback(deliver)
 
     def close(self) -> None:
         if self._closed:
