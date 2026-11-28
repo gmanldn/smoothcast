@@ -28,6 +28,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 import actions
 import api_spec
 import lan_guard
+import latency_stats
 import mesh_files
 import library_replication
 import portal_commands
@@ -696,6 +697,14 @@ class _Handler(BaseHTTPRequestHandler):
             self.send_error(403)
             return False
         return True
+
+    def handle_one_request(self) -> None:
+        t0 = time.monotonic()
+        try:
+            super().handle_one_request()
+        finally:
+            if getattr(self, "command", None):   # skip idle keep-alive timeouts; numbers only, no path/peer
+                latency_stats.shared().record("portal.request", (time.monotonic() - t0) * 1000.0)
 
     def log_message(self, _format: str, *_args: object) -> None:
         # Request paths, cookies, PINs, and remote addresses can contain secrets
