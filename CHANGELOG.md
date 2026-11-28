@@ -8,13 +8,19 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: 241d2f49bb1a92d1868766463e792108f3301afb -->
+<!-- sc-changelog-through: 1d8b1f850cbbaf7972e598b9afecb869cfa4f4d7 -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **19:27:22 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **19:30:15 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **19:30:15 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`1d8b1f850cbb`](https://github.com/gmanldn/smoothcast/commit/1d8b1f850cbbaf7972e598b9afecb869cfa4f4d7)
+
+- 🟪 **19:30:08 · Tests** — test: assert portal media updates through event behavior (Refs #699) · [`b02bd90465d0`](https://github.com/gmanldn/smoothcast/commit/b02bd90465d0e93397fe0d0decc0dd2acd5b5814)
 
 - ⬜ **19:27:22 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`241d2f49bb1a`](https://github.com/gmanldn/smoothcast/commit/241d2f49bb1a92d1868766463e792108f3301afb)
+
+- ⬜ **19:27:22 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`46d6f8d81b40`](https://github.com/gmanldn/smoothcast/commit/46d6f8d81b40a95c43147110751cd78652d55a80)
 
 - 🟩 **19:27:17 · Feature** — feat: fail-closed Windows MSI release evidence gate, dry-run only (Refs #538) · [`72989411fc7c`](https://github.com/gmanldn/smoothcast/commit/72989411fc7c3fa5dcc39cc4635ba200e904ca9a)
 
