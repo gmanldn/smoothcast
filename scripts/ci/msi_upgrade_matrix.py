@@ -31,10 +31,15 @@ SCHEMA = "smoothcast-windows-msi-upgrade/1"
 DISPLAY_NAME = "SmoothCast"
 _SETTINGS_FIXTURE = b'{"msi_upgrade_fixture":"must-survive"}\n'
 _MAX_SETTINGS_BYTES = 4 * 1024 * 1024
-_UNINSTALL = ("$ErrorActionPreference = 'Stop'; Get-ItemProperty "
-              "'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*' "
-              f"| Where-Object {{ $_.DisplayName -eq '{DISPLAY_NAME}' }} "
-              "| Select-Object -ExpandProperty DisplayVersion")
+_UNINSTALL = ("$ErrorActionPreference = 'Stop'; "
+              "$root = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall'; "
+              "if (Test-Path -LiteralPath $root) { "
+              "$found = @(Get-ChildItem -LiteralPath $root | ForEach-Object { "
+              "Get-ItemProperty -LiteralPath $_.PSPath } | "
+              f"Where-Object {{ $_.DisplayName -eq '{DISPLAY_NAME}' }} | "
+              "ForEach-Object { $_.DisplayVersion }); "
+              "if ($found.Count -gt 1) { $found } elseif ($found.Count -eq 1) { $found[0] } "
+              "}")
 
 
 class UpgradeError(InstallerError):
@@ -81,10 +86,12 @@ def parse_registered_version(text: str) -> str:
 
 
 def registered_version(run=subprocess.run) -> str:
-    result = run(["powershell", "-NoProfile", "-NonInteractive", "-Command", _UNINSTALL],
+    result = run(["pwsh", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", _UNINSTALL],
                  capture_output=True, text=True, timeout=60)
     if result.returncode:
-        raise UpgradeError("could not query registered MSI version")
+        raise UpgradeError(
+            f"could not query registered MSI version (PowerShell exit {result.returncode})"
+        )
     return parse_registered_version(result.stdout)
 
 

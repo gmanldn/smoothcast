@@ -21,6 +21,14 @@ def test_registration_query_failure_is_not_empty_registration():
     run = Mock(return_value=subprocess.CompletedProcess([], 1, stdout=""))
     with pytest.raises(matrix.UpgradeError, match="could not query"):
         matrix.registered_version(run)
+    assert run.call_args.args[0][0] == "pwsh"
+
+
+def test_registry_query_treats_missing_uninstall_key_as_no_registration():
+    assert "Test-Path -LiteralPath $root" in matrix._UNINSTALL
+    assert "Get-ChildItem -LiteralPath $root" in matrix._UNINSTALL
+    run = Mock(return_value=subprocess.CompletedProcess([], 0, stdout=""))
+    assert matrix.registered_version(run) == ""
 
 
 @pytest.mark.parametrize("message", ["MSI operation timed out; discard the target",
