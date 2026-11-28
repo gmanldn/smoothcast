@@ -72,3 +72,16 @@ def test_unwritable_parent_is_rejected_without_raising(tmp_path):
     file_in_way.write_text("x")
     out = sf.choose(file_in_way / "sub", app_root=tmp_path / "app", disk_usage=_plenty)
     assert not out.ok and out.reason
+
+
+def test_configured_uses_a_valid_choice_and_ignores_bad_ones(tmp_path):
+    cfg = tmp_path / "config.json"
+    app = tmp_path / "app"
+    assert sf.configured(app, config_file=cfg) is None                       # no file
+    cfg.write_text('{"storage_folder": "relative"}')
+    assert sf.configured(app, config_file=cfg) is None                       # invalid
+    cfg.write_text('{"storage_folder": "%s"}' % (tmp_path / "big"))
+    got = sf.configured(app, config_file=cfg)
+    assert got == (tmp_path / "big").resolve() / sf.MARKER
+    cfg.write_text("[1]")
+    assert sf.configured(app, config_file=cfg) is None                       # wrong shape

@@ -67,3 +67,26 @@ def choose(requested: str | os.PathLike, *, app_root: Path, disk_usage=shutil.di
         return Choice(True, target, "", warning)
     except OSError as exc:
         return _reject(f"That folder cannot be used ({exc.strerror or type(exc).__name__}).")
+
+
+CONFIG_KEY = "storage_folder"
+
+
+def configured(app_root: Path, *, config_file: Path | None = None) -> Path | None:
+    """The validated user-chosen folder from config.json, or None to use the default.
+
+    A missing, unreadable or now-invalid choice falls back to the default; it is never
+    followed blindly. Callers use ``<result>/portal-uploads`` etc. for their own data.
+    """
+    import json
+    try:
+        if config_file is None:
+            import paths
+            config_file = paths.config_dir() / "config.json"
+        raw = json.loads(Path(config_file).read_text(encoding="utf-8")).get(CONFIG_KEY)
+    except (OSError, ValueError, AttributeError):
+        return None
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    choice = choose(raw, app_root=app_root)
+    return choice.folder if choice.ok else None
