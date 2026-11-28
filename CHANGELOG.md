@@ -8,13 +8,19 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: 88c72fa0cf673993dde03baeee137ceab660902a -->
+<!-- sc-changelog-through: 23299cb24c64907d98f8c27eb2fcca3fc3802408 -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **20:28:26 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **20:28:47 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **20:28:47 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`23299cb24c64`](https://github.com/gmanldn/smoothcast/commit/23299cb24c64907d98f8c27eb2fcca3fc3802408)
+
+- 🟥 **20:28:46 · Fix** — fix: scan a larger busy lease comment window (Refs #766) · [`aee381dab528`](https://github.com/gmanldn/smoothcast/commit/aee381dab528a9b223702f7c053bd612ed269979)
 
 - ⬜ **20:28:26 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`88c72fa0cf67`](https://github.com/gmanldn/smoothcast/commit/88c72fa0cf673993dde03baeee137ceab660902a)
+
+- ⬜ **20:28:26 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`72efcea317ba`](https://github.com/gmanldn/smoothcast/commit/72efcea317bac192d4cf119c08467704d13c8feb)
 
 - 🟪 **20:28:25 · Tests** — test: Windows virtual adapters lose to physical LAN with no receiver (Refs #210) · [`b0dbb7b7b264`](https://github.com/gmanldn/smoothcast/commit/b0dbb7b7b2642ae2b4d36a96b7b1d9aa058bc288)
 
