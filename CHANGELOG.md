@@ -8,13 +8,19 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: 3ede7de7dc2142ddd1050252824631fdcefe28fa -->
+<!-- sc-changelog-through: 0684bf6ec3f76f790665998f1bce871b8221deb9 -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **19:53:56 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **19:54:53 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **19:54:53 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`0684bf6ec3f7`](https://github.com/gmanldn/smoothcast/commit/0684bf6ec3f76f790665998f1bce871b8221deb9)
+
+- 🟥 **19:54:19 · Fix** — fix: never truncate build date and two-word name in header; per-root install report; identity display tests (Refs #623) (Refs #626) · [`abee458b79f7`](https://github.com/gmanldn/smoothcast/commit/abee458b79f75eb715e1b45b7be764bbe851e46a)
 
 - ⬜ **19:53:56 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`3ede7de7dc21`](https://github.com/gmanldn/smoothcast/commit/3ede7de7dc2142ddd1050252824631fdcefe28fa)
+
+- ⬜ **19:53:56 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`657499dd0913`](https://github.com/gmanldn/smoothcast/commit/657499dd09137c814ac16655505011808e51c062)
 
 - 🟥 **19:52:44 · Fix** — fix: arbitrate lease renewals as new claim events (Refs #766) · [`cb71eb3988bf`](https://github.com/gmanldn/smoothcast/commit/cb71eb3988bff830bb0801e088bef9696889331f)
 
