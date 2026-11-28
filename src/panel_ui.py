@@ -149,6 +149,7 @@ class PanelMixin:
         devices = [self._build_device_card(), self._build_network_activity_card()]
         room = [self._build_portal_card()]
         settings = [self._build_settings_card()]
+        self.left_column.prepend(self.subtitles_button)
         console = self._build_console_card()
         details = self._build_details_card()
         heartbeat = self._build_mesh_heartbeat_card()

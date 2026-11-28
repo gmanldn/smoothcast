@@ -45,7 +45,7 @@ class SettingsCardController:
             label.add_css_class("setting-group")
             body.append(label)
 
-        def dropdown_row(label, options, current, tooltip=""):
+        def dropdown_row(label, options, current, tooltip="", *, container=body):
             row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
             row.add_css_class("setting-row")
             tag = Gtk.Label(label=label, xalign=0.0, hexpand=True)
@@ -56,7 +56,7 @@ class SettingsCardController:
                 dropdown.set_tooltip_text(tooltip)
             row.append(tag)
             row.append(dropdown)
-            body.append(row)
+            container.append(row)
             return dropdown
 
         group("VIDEO")
@@ -137,24 +137,30 @@ class SettingsCardController:
         gain_row.append(gain_unit)
         body.append(gain_row)
 
-        group("SUBTITLES")
+        captions = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        popover = Gtk.Popover()
+        popover.set_child(captions)
+        w.subtitles_button = Gtk.MenuButton(label="Subtitles", popover=popover)
+        w.subtitles_button.add_css_class("suggested-action")
+        w.subtitles_button.set_halign(Gtk.Align.START)
         w.subs_dropdown = dropdown_row(
             "Subtitles",
             ["Off", "Auto (sidecar or MKV)", "Pick .srt / subtitles…", "Embedded (MKV track)"],
             w.cfg["subs"],
-            "External subtitles served to the TV",
+            "Choose the subtitle source",
+            container=captions,
         )
         w.subs_dropdown.set_selected({"off": 0, "auto": 1, "pick": 2, "embedded": 3}.get(w.cfg["subs"], 1))
         w.subs_dropdown.connect("notify::selected", w._on_subs_mode)
         w.subs_detail = Gtk.Label(label="", xalign=0.0, wrap=True)
         w.subs_detail.add_css_class("dim-label")
         w.subs_detail.add_css_class("caption")
-        body.append(w.subs_detail)
+        captions.append(w.subs_detail)
         w.embedded_dropdown = Gtk.DropDown.new_from_strings(["Preferred embedded track"])
         w.embedded_dropdown.set_tooltip_text("Select a text subtitle track inside the current MKV")
         w.embedded_dropdown.set_visible(False)
         w.embedded_dropdown.connect("notify::selected", w._on_embedded_track)
-        body.append(w.embedded_dropdown)
+        captions.append(w.embedded_dropdown)
 
         burn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         burn_row.add_css_class("setting-row")
@@ -167,7 +173,16 @@ class SettingsCardController:
         w.burn_switch.connect("notify::active", w._on_burn)
         burn_row.append(burn_label)
         burn_row.append(w.burn_switch)
-        body.append(burn_row)
+        captions.append(burn_row)
+        timing = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        for label, action in (
+            ("Earlier", "app.subtitle-earlier"),
+            ("Later", "app.subtitle-later"),
+            ("Reset timing", "app.subtitle-reset"),
+        ):
+            button = Gtk.Button(label=label, action_name=action)
+            timing.append(button)
+        captions.append(timing)
 
         group("PLAYBACK")
         w.direct_switch = w._switch_row(

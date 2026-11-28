@@ -922,6 +922,7 @@ class _Handler(BaseHTTPRequestHandler):
         fields = tuple(state.get(k) for k in (
             "title", "state", "receiver", "duration", "volume", "can_seek", "active", "busy",
             "session_id", "revision", "queue_revision", "music_autogain",
+            "can_delay_subtitles", "can_toggle_subtitles",
             "length_label", "media_size", "media_details"))
         jobs = self.server.link_jobs
         activity = getattr(self.server, "mesh_acquisition_activity", None)
@@ -2318,6 +2319,15 @@ body:has(#dashboard:not([hidden])[data-room-blade]:not([data-room-blade="homePan
 <section id="homePanel" aria-labelledby="homeHeading">
 <div class="room-heading"><div class="home-room-title"><h2 id="homeHeading" tabindex="-1">Your room</h2><a id="roomRenameLink" href="#roomNameForm" hidden>Rename</a></div><span class="home-lead"><span id="joinedAs" aria-live="polite"></span> · <a href="#nameForm">Change my display name</a></span></div>
 __SC_ROOM_GLANCE__
+<div class="actions"><button id="subtitlesOpen" type="button" class="primary-action">Subtitles</button></div>
+<dialog id="subtitlesDialog" aria-labelledby="subtitlesHeading">
+<h2 id="subtitlesHeading">Subtitles</h2>
+<div class="actions"><button id="subtitlesToggle" type="button" disabled>Toggle captions</button></div>
+<p>Adjust subtitle timing in 100 ms steps.</p>
+<div class="actions"><button type="button" data-subtitle-delay="-1" disabled>Earlier</button><button type="button" data-subtitle-delay="1" disabled>Later</button><button type="button" data-subtitle-delay="0" disabled>Reset timing</button></div>
+<p id="subtitleFeedback" role="status"></p>
+<form method="dialog"><button type="submit" class="secondary">Done</button></form>
+</dialog>
 <section id="quickCastCard" aria-labelledby="quickCastHeading">
 <h2 id="quickCastHeading">Start playing</h2>
 <div class="actions"><button id="uploadCastNow" class="primary-action" type="button" aria-describedby="quickCastStatus">Choose a file to cast</button><a href="#screensPanel" id="homeChooseScreen">Choose a TV or speaker</a><a href="#uploadCard" id="quickQueueUpload">Add media to Up Next</a></div>
@@ -3214,6 +3224,8 @@ function applyStatus(d){
     if(busy)return true;
     applyAccentPreset(s.accent);shortcutState=s;renderExtraTransport(s);
     renderPlaybackToggle(s.state);
+    $("subtitlesToggle").disabled=!s.can_toggle_subtitles;
+    document.querySelectorAll("[data-subtitle-delay]").forEach(b=>b.disabled=!s.can_delay_subtitles);
     document.querySelectorAll("[data-action]").forEach(b=>{
       const action=b.dataset.action;
       const allowed=action==="stop"?s.can_stop:action==="play_pause"?s.can_play_pause:undefined;
@@ -3505,6 +3517,28 @@ window.addEventListener("keydown",event=>{
     }
   }
   act(command.action,command.value);
+});
+
+$("subtitlesOpen").addEventListener("click",()=>$("subtitlesDialog").showModal());
+let subtitlePending=false;
+async function changeSubtitles(action,payload){
+  const state=shortcutState;
+  const feedback=$("subtitleFeedback");
+  if(subtitlePending||!state||!csrf||stalePage)return;
+  subtitlePending=true;
+  try{
+    const response=await post("/api/action",{
+      action,payload,client_id:extraTransportClient,
+      command_id:"subtitle-"+(++extraTransportSequence),
+      expected_session_id:state.session_id,expected_revision:state.revision
+    });
+    feedback.textContent=response.message||"Subtitle command accepted.";
+  }catch(err){feedback.textContent=err.message;}
+  finally{subtitlePending=false;}
+}
+$("subtitlesToggle").addEventListener("click",()=>changeSubtitles("subtitle_toggle",{}));
+document.querySelectorAll("[data-subtitle-delay]").forEach(button=>{
+  button.addEventListener("click",()=>changeSubtitles("subtitle_delay",{value:Number(button.dataset.subtitleDelay)}));
 });
 
 async function act(action,value,extra={}){

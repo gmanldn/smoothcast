@@ -287,7 +287,10 @@ class PortalController:
             media = getattr(w, "media", None) if active and not w.external else None
             kind = ("video" if getattr(media, "has_video", False) else
                     "audio" if getattr(media, "is_audio_only", False) else "")
+            can_delay_subtitles, can_toggle_subtitles = portal_commands.subtitle_capabilities(w)
             state = {
+                "can_delay_subtitles": can_delay_subtitles,
+                "can_toggle_subtitles": can_toggle_subtitles,
                 "cast_feedback": feedback if feedback and feedback.get("receiver") == w._device() else None,
                 "title": title, "receiver": w._device(), "state": w.device_state,
                 "state_label": state_labels.present(w.device_state).label,
