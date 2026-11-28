@@ -27,6 +27,36 @@ Rules this package keeps (checked by `tests/test_windows_msi_authoring.py` and
   (`uuid5`), so an unchanged path keeps the same component across releases.
 - A new release must have a new `ProductVersion`; never ship two payloads under one.
 
+## Upgrade, repair and uninstall (design contract, #532)
+
+Authored behaviour is checked statically by the tests above. Running it on
+Windows Installer is still **UNVERIFIED** until the native lifecycle automation
+in #535 records results.
+
+- **Upgrade:** one major upgrade with the permanent `UpgradeCode`; the old
+  version is removed inside the install transaction. A downgrade is refused with
+  a readable message, and an equal `ProductVersion` is not treated as an upgrade.
+- **Your data stays put:** preferences, logs, cache, playlists, libraries and
+  media live in your user profile, outside the install folder. Upgrade, repair
+  and uninstall do not remove them, and uninstall never deletes folders you
+  chose.
+- **Repair:** `msiexec /fa <SmoothCast.msi>` restores deleted application files
+  and the shortcut and leaves your settings alone.
+- **Return codes:** `0` is success. `3010` means a restart is needed to finish
+  and must not be reported as plain success. Any other nonzero code is a failure
+  and Windows Installer rolls the install back to the previous working version.
+- **While SmoothCast is running:** close it before upgrading. Windows Installer
+  reports files in use instead of overwriting them halfway, and SmoothCast never
+  force-stops ffmpeg or another Cast session on your behalf.
+- **Uninstall** removes only application files, the Start Menu shortcut and the
+  product registration. Uninstalling twice reports that the product is not
+  installed instead of failing partway.
+- **Source installs are separate:** the developer install from
+  `setup/winsetup.bat` is never changed or migrated. Both can exist, which may
+  show two Start Menu entries; remove each with its own method.
+- **Scope:** per-user only. A per-machine MSI is a different Windows Installer
+  context and is not an upgrade of this one.
+
 The build script is the only supported builder; it never signs or publishes.
 Still separate: signing (#536), upgrade, repair and uninstall testing on Windows
 (#532, #535, #537), and the FFmpeg payload and notices (#529). The MSI is an
