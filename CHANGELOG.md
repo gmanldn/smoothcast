@@ -8,6 +8,15 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
+<!-- sc-changelog-through: 7dccc78dbe9ad961e035474ea1b4491373fd77a6 -->
+
+## 2026-11-28 · UTC
+
+- ⬜ **22:45:01 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **22:45:01 · Maintenance** — chore(version): PATCH for issue #573 \[sc-auto-patch\] · [`7dccc78dbe9a`](https://github.com/gmanldn/smoothcast/commit/7dccc78dbe9ad961e035474ea1b4491373fd77a6)
+
+- 🟥 **22:45:01 · Fix** — fix: report shaped mesh link utilization (Refs #573) · [`d2c5d8713432`](https://github.com/gmanldn/smoothcast/commit/d2c5d8713432e08d3d18232b236b5a518aa45127)
 <!-- sc-changelog-through: 6054efe88d87449175527325d8a99a43d4cf3cbd -->
 
 ## 2026-11-28 · UTC
