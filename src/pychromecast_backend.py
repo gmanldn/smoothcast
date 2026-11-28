@@ -569,6 +569,10 @@ class PyChromecastBackend:
             self._status[identifier] = cast(ReceiverInfo, dict(status))
             listeners = tuple(self._subscribers.get(identifier, ()))
         for listener in listeners:
+            with self._lock:
+                if (self._closed
+                        or listener not in self._subscribers.get(identifier, ())):
+                    continue
             try:
                 listener(cast(ReceiverInfo, dict(status)))
             except Exception:  # noqa: BLE001 - one bad listener must not stop the others
