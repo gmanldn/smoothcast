@@ -38,7 +38,16 @@ class PublishedStatus:
                 # advancing the version observed by room clients.
                 self._current = _Published(current.version, self._clock(), current.state)
                 return current.version
-            detached = deepcopy(state)
+
+        # Prepare potentially large snapshots without holding up readers.
+        detached = deepcopy(state)
+        with self._lock:
+            current = self._current
+            if current is not None and current.state == state:
+                # Another publisher may have installed this state while the
+                # detached copy was being prepared.
+                self._current = _Published(current.version, self._clock(), current.state)
+                return current.version
             self._version += 1
             current = _Published(self._version, self._clock(), detached)
             self._current = current
