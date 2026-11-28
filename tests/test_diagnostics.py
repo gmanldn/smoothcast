@@ -78,6 +78,14 @@ class CollectTests(unittest.TestCase):
         self.assertEqual(payload["smoothcast"]["label"], version.label())
         self.assertIn("ffmpeg", payload["tools"])
 
+    def test_includes_unclean_shutdown_ratio(self):
+        with mock.patch("shutdown_plan.ShutdownLedger.summary", return_value={
+                "clean_exits": 7, "unclean_exits": 1, "unclean_exit_ratio": 0.125,
+                "last_shutdown_ms": 80, "last_overruns": []}), \
+                mock.patch.object(diagnostics, "tool_version", return_value=""):
+            payload = diagnostics.collect()
+        self.assertEqual(payload["shutdown"]["unclean_exit_ratio"], 0.125)
+
     def test_includes_only_recent_allowlisted_reliability_summaries(self):
         import time
 
