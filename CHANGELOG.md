@@ -8,15 +8,21 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: 00ffaa2aaf75d241a8aecdb8d09ce8452874b59e -->
+<!-- sc-changelog-through: 2ab6df3ddf6753121709dc4c965ca845488bf1c3 -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **20:48:15 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **20:49:20 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **20:49:20 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`2ab6df3ddf67`](https://github.com/gmanldn/smoothcast/commit/2ab6df3ddf6753121709dc4c965ca845488bf1c3)
+
+- 🟥 **20:49:20 · Fix** — fix: decode media-tool output as UTF-8 so Windows ANSI code page cannot crash on non-ASCII file names (Refs #265) · [`d1d72fed895a`](https://github.com/gmanldn/smoothcast/commit/d1d72fed895a82fd7d3071a935b1e8d3d9dfe4f1)
 
 - ⬜ **20:48:15 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`00ffaa2aaf75`](https://github.com/gmanldn/smoothcast/commit/00ffaa2aaf75d241a8aecdb8d09ce8452874b59e)
 
 - 🟩 **20:48:15 · Feature** — feat(update): niced staging/install without preexec\_fn; document installed-copy update button (Refs #138) · [`b3158d6acec1`](https://github.com/gmanldn/smoothcast/commit/b3158d6acec140f5875d6597b59a82d364a86a6b)
+
+- ⬜ **20:48:15 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`a39232fcd158`](https://github.com/gmanldn/smoothcast/commit/a39232fcd158a5c9005035412c501c876467aabf)
 
 - ⬜ **20:45:56 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`8ff550a72fd3`](https://github.com/gmanldn/smoothcast/commit/8ff550a72fd34e81c173a3b3d6e53111d545e1f8)
 
