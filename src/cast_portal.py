@@ -41,6 +41,19 @@ class PortalController:
         if (address == w._portal_ip and w._portal is not None and service is not None
                 and service.healthy()):
             return True
+        retry = getattr(w, "_portal_restart_backoff", None)
+        if retry is None:
+            retry = w._portal_restart_backoff = portal_service.RestartBackoff()
+        if service is not None and not service.healthy():
+            w._stop_portal()
+            retry.failed()
+            if hasattr(w, "portal_status_label"):
+                w.portal_status_label.set_text(
+                    "The web room is recovering; an active cast is left running."
+                )
+            return True
+        if address and not retry.ready():
+            return True
         w._stop_portal()
         if not address:
             print("SmoothCast web GUI unavailable: no private LAN IPv4 address.",
@@ -69,6 +82,7 @@ class PortalController:
                                          link_sources=tuple(kind for kind in ("youtube", "magnet")
                                                             if w.cfg.get("portal_link_" + kind) is True))
         except (OSError, portal.PortalError):
+            retry.failed()
             print("SmoothCast web GUI unavailable: room server could not bind.",
                   flush=True)
             w._portal = None
@@ -81,6 +95,7 @@ class PortalController:
         service = portal_service.PortalService(lambda: w._portal)
         service.start()
         w._portal_service = service
+        retry.recovered()
         print(f"SmoothCast web GUI: {w._portal.url}", flush=True)
         entry = entry_name.EntryName(address, w._portal.port)
         entry.apply(True)
