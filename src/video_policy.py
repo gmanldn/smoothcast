@@ -233,7 +233,7 @@ def config_path() -> Path:
 def load_flags(path: Path | None = None) -> tuple[bool, bool]:
     """(auto_crop, auto_deinterlace) from config.json; only a literal true enables."""
     try:
-        raw = json.loads((path or config_path()).read_text())
+        raw = json.loads((path or config_path()).read_text(encoding="utf-8"))
     except (OSError, ValueError, RuntimeError):
         return (False, False)
     if not isinstance(raw, dict):

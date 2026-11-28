@@ -143,7 +143,7 @@ def config_path() -> Path:
 def load(media_path: object = None, path: Path | None = None) -> LanguagePrefs:
     """Preferences for *media_path* from config.json; never raises, no side effects."""
     try:
-        raw = json.loads((path or config_path()).read_text())
+        raw = json.loads((path or config_path()).read_text(encoding="utf-8"))
     except (OSError, ValueError, RuntimeError):
         return LanguagePrefs()
     return prefs_from_config(raw, series_key(media_path))
