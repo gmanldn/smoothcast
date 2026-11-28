@@ -21,3 +21,10 @@ def test_repository_contains_no_stripe_secrets():
     root = DOC.parents[1]
     for path in list((root / "src").rglob("*.py")) + list((root / "docs").glob("*.md")):
         assert not SECRET.search(path.read_text(encoding="utf-8")), path
+
+
+def test_readme_funding_section_matches_policy_and_links_the_doc():
+    readme = (DOC.parents[1] / "README.md").read_text(encoding="utf-8")
+    assert "docs/FUNDING.md" in readme and "no paywall" in readme
+    assert "not tax deductible" in readme and "GPL-3.0-or-later" in readme
+    assert not SECRET.search(readme)

@@ -661,6 +661,13 @@ SmoothCast; if not, see <https://www.gnu.org/licenses/>. The full text is in
 
 Copyright (C) 2026 gmanldn.
 
+### Supporting SmoothCast
+
+Every feature is free, with no paywall, under GPL-3.0-or-later. Support is optional and
+buys no features or priority. It is not a charitable gift and is not tax deductible.
+Payments go through Stripe-hosted links; SmoothCast never handles card details. See
+[docs/FUNDING.md](docs/FUNDING.md).
+
 ## Configuration robustness
 
 Saved preferences are validated separately for each key. If a configuration
