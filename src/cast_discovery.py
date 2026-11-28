@@ -46,13 +46,13 @@ class DeviceDiscoveryController:
                 dlna_future = pool.submit(dlna.discover)
                 try:
                     cast_devices = cast_future.result()
-                except Exception as exc:
+                except Exception as exc:  # noqa: BLE001 - boundary: recorded as discovery.failed, other protocol continues
                     cast_devices = None
                     failures.append(f"Cast discovery: {exc}")
                     errors.record("discovery.failed", {"protocol": "cast"})
                 try:
                     dlna_devices = dlna_future.result()
-                except Exception as exc:
+                except Exception as exc:  # noqa: BLE001 - boundary: recorded as discovery.failed, other protocol continues
                     dlna_devices = None
                     failures.append(f"DLNA discovery: {exc}")
                     errors.record("discovery.failed", {"protocol": "dlna"})

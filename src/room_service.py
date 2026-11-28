@@ -99,7 +99,7 @@ class RoomService:
 
         try:
             unsubscribe = backend.subscribe(receiver, on_status)
-        except BaseException:
+        except BaseException:  # noqa: BLE001 - cleanup then re-raise unchanged
             self.unbind_receiver(receiver)
             raise
         if unsubscribe is None:
