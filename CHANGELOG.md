@@ -8,13 +8,15 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: c042f2d39a4903e74718168e70fcce6a04a8aeee -->
+<!-- sc-changelog-through: 47c749a22cdce5ec30135197fd4a83a7c37588ca -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **16:40:32 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- 🟪 **16:44:47 · Tests** — test: exercise CLI control API routing behavior (Refs #699) (Refs #699) <!-- sc-changelog-pending -->
 
 - ⬜ **16:40:32 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`c042f2d39a49`](https://github.com/gmanldn/smoothcast/commit/c042f2d39a4903e74718168e70fcce6a04a8aeee)
+
+- ⬜ **16:40:32 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`47c749a22cdc`](https://github.com/gmanldn/smoothcast/commit/47c749a22cdce5ec30135197fd4a83a7c37588ca)
 
 - 🟪 **16:40:30 · Tests** — test(hw\_port): replace lambda assignment flagged by ruff (Refs #703) · [`e72210f2d7e1`](https://github.com/gmanldn/smoothcast/commit/e72210f2d7e12386f38e774a1fc9e3fef667bf08)
 

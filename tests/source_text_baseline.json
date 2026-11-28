@@ -20,7 +20,6 @@
   "test_clean_shutdown.py",
   "test_command_trace_integration.py",
   "test_config_control.py",
-  "test_control_api.py",
   "test_demo_mode.py",
   "test_density.py",
   "test_device_report.py",
