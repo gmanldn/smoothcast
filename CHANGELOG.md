@@ -8,13 +8,15 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: 6d91cae89758e9cb971f8606a2e2cacbd265371e -->
+<!-- sc-changelog-through: 4748cd7a526a6c8ecd2b5b92448aa28c4ee01263 -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **21:35:12 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- 🟥 **21:35:27 · Fix** — fix: fence stopped mesh generations and forward available Range bytes (Refs #571) (Refs #626) (Refs #696) <!-- sc-changelog-pending -->
 
 - ⬜ **21:35:12 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`6d91cae89758`](https://github.com/gmanldn/smoothcast/commit/6d91cae89758e9cb971f8606a2e2cacbd265371e)
+
+- ⬜ **21:35:12 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`4748cd7a526a`](https://github.com/gmanldn/smoothcast/commit/4748cd7a526a6c8ecd2b5b92448aa28c4ee01263)
 
 - 🟥 **21:35:11 · Fix** — fix: classify async callback and dispatch failures (Refs #694) · [`5086cbecb1cd`](https://github.com/gmanldn/smoothcast/commit/5086cbecb1cd4230a0378b6d132863924f7f0235)
 

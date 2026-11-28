@@ -170,3 +170,40 @@ def test_raw_garbage_from_a_socket_never_breaks_a_beacon(loop):
         loop.call_soon_threadsafe(ba.close)
         wait_for(lambda: ta.closed)
     assert ea == [] and loop.errors == 0
+
+
+def test_stopped_generation_rejects_late_callbacks_and_cannot_restart(loop):
+    timer = loop.call_later(60, lambda: None)
+    loop.stop()
+    late = loop.call_later(0, lambda: pytest.fail("stale callback ran"))
+    assert timer.cancelled and late.cancelled
+    assert not loop._heap
+    with pytest.raises(RuntimeError, match="new generation"):
+        loop.start()
+    loop.stop()
+
+
+def test_stop_fences_pending_callbacks_even_if_one_is_in_flight():
+    loop = mesh_udp.MeshLoop("smoothcast-mesh-stop-test")
+    entered, release = threading.Event(), threading.Event()
+    seen = []
+
+    def blocked():
+        entered.set()
+        release.wait(2)
+
+    loop.call_later(0, blocked)
+    loop.call_later(0, lambda: seen.append("stale"))
+    loop.start()
+    try:
+        assert entered.wait(1)
+        loop.stop(timeout=0.01)
+        late = loop.call_later(0, lambda: seen.append("late"))
+        release.set()
+        loop._thread.join(2)
+        assert not loop._thread.is_alive()
+        assert late.cancelled and seen == []
+    finally:
+        release.set()
+        loop.stop()
+
