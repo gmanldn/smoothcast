@@ -45,7 +45,6 @@
   "test_motion_video.py",
   "test_network_route_gui.py",
   "test_panel_ui.py",
-  "test_picture_adjustments.py",
   "test_player_action_safety.py",
   "test_playhead_projection.py",
   "test_playlist_chooser.py",

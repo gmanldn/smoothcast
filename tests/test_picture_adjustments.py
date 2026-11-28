@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from pathlib import Path
 import sys
+from types import SimpleNamespace
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import picture_adjustments
@@ -120,15 +122,104 @@ def test_transcode_filter_precedes_subtitle_overlay_and_handles_bitmap():
     assert bitmap[1].index("eq=") < bitmap[1].index("overlay=")
 
 
-def test_session_cast_and_restart_pass_picture_config():
-    import ast
-    text = (Path(__file__).resolve().parents[1] / "src" / "cast_session.py").read_text()
-    tree = ast.parse(text)
-    calls = [node for node in ast.walk(tree) if isinstance(node, ast.Call)
-             and isinstance(node.func, ast.Attribute)
-             and node.func.attr == "start_transcode"]
-    assert len(calls) >= 2
-    assert all("picture_config" in {kw.arg for kw in call.keywords} for call in calls)
-    assert "not picture_adjustments.active(picture_config)" in text
-    assert "picture_adjustments.for_path(cfg, path)" in text
-    assert "picture_adjustments.for_path(cfg, file_path)" in text
+def test_cast_uses_per_film_picture_settings_and_transcodes(tmp_path):
+    import cast_session
+    import cast_widgets
+
+    media_path = tmp_path / "film.mkv"
+    cfg = cast_widgets.DEFAULTS.copy()
+    cfg.update({
+        "audio": "original", "direct": True, "subs": "off",
+        "picture_by_file": {str(media_path): {"picture_brightness": 0.25}},
+    })
+    host = SimpleNamespace(
+        cfg=cfg, busy=False, session=None, _local_video_path=None,
+        _device=lambda: "Living Room", _device_host=lambda _device: "192.0.2.4",
+        toast=mock.Mock(), _unload_local_video=mock.Mock(),
+        local_playback=SimpleNamespace(stop=mock.Mock()), _preview_generation=0,
+        _preview_pending=None, _preview_position=0.0, _finished_handled=False,
+        _dlna_renderer=mock.Mock(return_value=None), _refresh_controls=mock.Mock(),
+        _resolve_subs=mock.Mock(return_value=None), _media_cache={},
+        _portal_queue_display_names={}, _force_transcode_once=False,
+        _retry_in_flight=False, _preflight_ok=set(), _closing=False,
+    )
+    jobs = []
+    session = mock.Mock()
+    media = SimpleNamespace(
+        path=media_path, duration=120.0, width=1920, height=1080, fps=24.0,
+        vcodec="h264", pix_fmt="yuv420p", acodec="aac", audio_streams=[],
+        video_stream_index=0,
+    )
+
+    with mock.patch.object(cast_session, "CONFIG_DIR", tmp_path), \
+         mock.patch.object(cast_session.reliability_metrics, "start_attempt"), \
+         mock.patch.object(cast_session.receiver_memory, "ReceiverMemory", return_value=mock.Mock()), \
+         mock.patch.object(cast_session.Async, "run",
+                           side_effect=lambda work, done=None, failed=None, **_kw:
+                           jobs.append((work, done, failed))):
+        cast_session.SessionMixin._cast_path(host, media_path)
+        assert host._attempt_mode == "transcode"
+        work = jobs.pop()[0]
+        with mock.patch.object(cast_session.queue_metadata, "media_for_cast",
+                               return_value=(media, None)), \
+             mock.patch.object(cast_session.streamer, "require_compatible_ffmpeg"), \
+             mock.patch.object(cast_session.hdr_tonemap, "require_available"), \
+             mock.patch.object(cast_session.streamer, "audio_cast_options",
+                               return_value=(None, False)), \
+             mock.patch.object(cast_session.streamer, "schedule_music_analysis",
+                               return_value=False), \
+             mock.patch.object(cast_session.preflight, "fingerprint", return_value="safe"), \
+             mock.patch.object(cast_session.preflight, "check_media"), \
+             mock.patch.object(cast_session.streamer, "Session", return_value=session), \
+             mock.patch.object(cast_session.queue_metadata, "media_title", return_value="Film"), \
+             mock.patch.object(cast_session.receiver_memory, "receiver_key", return_value=""), \
+             mock.patch.object(cast_session.receiver_memory, "media_signature", return_value=""), \
+             mock.patch.object(cast_session.capability_gate, "direct_allowed",
+                               return_value=(True, "")), \
+             mock.patch.object(cast_session.receiver_memory, "should_try_direct",
+                               return_value=False):
+            work()
+
+    expected = picture_adjustments.for_path(cfg, media_path)
+    assert session.start_transcode.call_args.kwargs["picture_config"] == expected
+
+
+def test_restart_passes_the_selected_film_picture_settings(tmp_path):
+    import cast_session
+    import cast_widgets
+
+    media_path = Path("/films/film.mkv")
+    cfg = cast_widgets.DEFAULTS.copy()
+    cfg["picture_by_file"] = {
+        str(media_path): {"picture_brightness": 0.3, "picture_hue": 15},
+    }
+    session = mock.Mock()
+    session.mode = "transcode"
+    session.state = SimpleNamespace(
+        file=str(media_path), title="Film", speed=1.0,
+        audio_track_index=-1, aspect_mode="original",
+    )
+    host = cast_session.SessionMixin()
+    host.cfg = cfg
+    host.media = SimpleNamespace(path=media_path, duration=120.0)
+    host.device_state = "PLAYING"
+    host.tracker = SimpleNamespace(known=False, playing=True)
+    host._device = mock.Mock(return_value="Living Room")
+    host._device_host = mock.Mock(return_value="192.0.2.4")
+    jobs = []
+    captions = SimpleNamespace(external=None, burn=False, embedded_index=None, delay_ms=0)
+
+    with mock.patch.object(cast_session.Async, "run",
+                           side_effect=lambda work, done=None, failed=None, **_kw:
+                           jobs.append((work, done, failed))), \
+         mock.patch.object(cast_session.subtitle_restart, "validate_restart",
+                           return_value=captions), \
+         mock.patch.object(cast_session.streamer, "require_compatible_ffmpeg"), \
+         mock.patch.object(cast_session.low_end_policy, "effective_quality",
+                           return_value="balanced"):
+        cast_session.SessionMixin._restart_at(host, session, 42.0)
+        work = jobs.pop()[0]
+        work()
+
+    expected = picture_adjustments.for_path(cfg, media_path)
+    assert session.start_transcode.call_args.kwargs["picture_config"] == expected
