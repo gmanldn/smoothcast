@@ -40,6 +40,7 @@ import error_log
 import failure_boundary
 import peer_discovery
 import portal_room
+import activity_feed
 import room_activity
 import room_event_replay
 import portal_screen_page
@@ -879,6 +880,12 @@ class _Handler(BaseHTTPRequestHandler):
         state["room_transfers"] = uploads.room_transfers() if uploads is not None else []
         state["room"] = self.server.room.snapshot(participant_id)
         state["room"]["can_rename"] = host
+        feed = getattr(self.server, "activity_feed", None)
+        if feed is None:
+            feed = self.server.activity_feed = activity_feed.ActivityFeed()
+        feed.observe({"title": state.get("title"), "state": state.get("state"),
+                      "recovery": state.get("recovery"), "transfers": state["room_transfers"]})
+        state["activity"] = feed.snapshot()[-25:]
         jobs = self.server.link_jobs
         state["link_capabilities"] = jobs.capabilities() if jobs is not None else {"youtube": False, "magnet": False}
         state["link_search_available"] = (jobs.search_available() if jobs is not None
@@ -1997,7 +2004,7 @@ main{max-width:1120px;padding:clamp(12px,3vw,28px)}
 .steps strong{display:block;margin-bottom:4px;color:var(--text)}
 .field-hint,.section-desc{font-size:.88rem;line-height:1.5;color:var(--muted);margin:0 0 12px}
 .field-hint{margin:6px 0}
-#recoveryBanner{margin:8px 0;padding:10px 12px;border-radius:10px;border:1px solid currentColor;font-weight:600}
+#activityLog{list-style:none;margin:6px 0;padding:6px 10px;max-height:7.5em;overflow-y:auto;font:12px/1.5 ui-monospace,monospace;border:1px solid rgba(128,128,128,.35);border-radius:8px}#activityLog:empty{display:none}#activityLog li[data-level="warn"]{color:#8a5a00}#activityLog li[data-level="error"]{color:#b3261e}#activityLog li[data-level="ok"]{color:#1b7a3a}#recoveryBanner{margin:8px 0;padding:10px 12px;border-radius:10px;border:1px solid currentColor;font-weight:600}
 #recoveryBanner[data-level="warn"]{color:#8a5a00}#recoveryBanner[data-level="info"]{color:#0b5cad}#recoveryBanner[data-level="error"]{color:#b00020}
 #dashboard{display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
 #dashboard>section,#dashboard>details,#dashboard>.welcome,#dashboard>p{margin:0;min-width:0}
@@ -2339,7 +2346,7 @@ __SC_ROOM_GLANCE__
 </section>
 <section id="playback" aria-labelledby="playbackHeading">
 <div class="room-heading"><h2 id="playbackHeading" tabindex="-1">Now Playing</h2><span id="state" class="muted">—</span></div>
-<p id="recoveryBanner" role="status" aria-live="polite" hidden></p><p id="title" class="big">Nothing playing</p><p id="idleHint" class="field-hint">Nothing is playing yet. Choose something under Find something to play.</p><p id="nowDetails" class="muted" hidden></p><p id="receiver">Playing on: —</p>
+<p id="recoveryBanner" role="status" aria-live="polite" hidden></p><ol id="activityLog" aria-label="Activity" aria-live="off"></ol><p id="title" class="big">Nothing playing</p><p id="idleHint" class="field-hint">Nothing is playing yet. Choose something under Find something to play.</p><p id="nowDetails" class="muted" hidden></p><p id="receiver">Playing on: —</p>
 <progress id="progress" max="1" value="0" aria-label="Playback progress"></progress>
 <div class="row"><span id="elapsed">0:00</span><span id="duration">—</span></div>
 <label for="seek">Playback position</label><p id="seekHelp" class="field-hint">Seeking needs a connected TV or speaker and a known length.</p>
@@ -3235,6 +3242,7 @@ function applyStatus(d){
       const allowed=action==="stop"?s.can_stop:action==="play_pause"?s.can_play_pause:undefined;
       b.disabled=typeof allowed==="boolean"?!allowed:!!s.busy||!s.active;
     });
+    {const al=$("activityLog"),a=Array.isArray(s.activity)?s.activity:[],sig=a.map(x=>x.seq+":"+x.text).join("|");if(al&&al.dataset.sig!==sig){al.dataset.sig=sig;const stick=al.scrollTop+al.clientHeight>=al.scrollHeight-4;al.replaceChildren(...a.map(x=>{const li=document.createElement("li");li.dataset.level=x.level;li.textContent=new Date(x.at*1000).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit",second:"2-digit"})+"  "+x.text;return li}));if(stick)al.scrollTop=al.scrollHeight}}
     {const rb=$("recoveryBanner"),r=s.recovery;if(rb){const on=!!(r&&r.show);rb.hidden=!on;rb.dataset.level=on?r.level:"";rb.textContent=on?r.title+" — "+r.detail:""}}
     monitorText("state",playbackFeedback(s)||(!s.active&&s.preparing?"Preparing playback":s.state_label||"State unavailable"));
     monitorText("title",s.active?(s.title||"Media title unavailable"):s.preparing?"Preparing playback…":"Nothing playing");

@@ -110,3 +110,10 @@ def test_recovery_changes_reach_the_activity_console():
     w._stream_watchdog.s = {"stage": "ok"}
     sw.show_recovery(w)
     assert w.lines[-1] == "Playback recovered"
+
+
+def test_web_page_has_activity_log_and_payload_feeds_it():
+    import portal
+    html = open(portal.__file__).read()
+    assert 'id="activityLog"' in html and "s.activity" in html
+    assert 'state["activity"] = feed.snapshot()' in html
