@@ -8,15 +8,21 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: 5b0b8a51faa01388f34003f611a287b4f35f60fb -->
+<!-- sc-changelog-through: 9c02e42239de36e800ce8a8eea0b5483944205e0 -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **19:14:06 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **19:14:47 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **19:14:47 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`9c02e42239de`](https://github.com/gmanldn/smoothcast/commit/9c02e42239de36e800ce8a8eea0b5483944205e0)
+
+- 🟩 **19:14:39 · Feature** — feat(setup): final success report with install location, version, latest commit date and two-word name; keep Windows window open (Refs #580) · [`f57cdbd1f71b`](https://github.com/gmanldn/smoothcast/commit/f57cdbd1f71b5c255c4379df65d5e67296a9f0fb)
 
 - ⬜ **19:14:06 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`5b0b8a51faa0`](https://github.com/gmanldn/smoothcast/commit/5b0b8a51faa01388f34003f611a287b4f35f60fb)
 
 - 🟨 **19:14:06 · Documentation** — docs: record what Windows MSI CI covers and leaves UNVERIFIED (Refs #535) · [`398bbbb53ba1`](https://github.com/gmanldn/smoothcast/commit/398bbbb53ba16d1858c91fab1a136cfc5a7a0ee8)
+
+- ⬜ **19:14:06 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`83ed56fd58f8`](https://github.com/gmanldn/smoothcast/commit/83ed56fd58f89fad4a428e8940009a3e0c950a98)
 
 - ⬜ **19:13:24 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`055ea61532b3`](https://github.com/gmanldn/smoothcast/commit/055ea61532b3253e236eb345b5e4d4c134fb6bb7)
 
