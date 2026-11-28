@@ -8,13 +8,21 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: 31c81d9341187b4cf973c13972e7a8431ef58586 -->
+<!-- sc-changelog-through: 270b61a08e9de3aa6ff197d28ffac0612dd37b95 -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **19:48:40 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **19:50:59 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **19:50:59 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`270b61a08e9d`](https://github.com/gmanldn/smoothcast/commit/270b61a08e9de3aa6ff197d28ffac0612dd37b95)
+
+- 🟥 **19:50:59 · Fix** — fix: read config JSON as UTF-8 so Windows ANSI code page cannot garble non-ASCII paths; add ratchet (Refs #265) · [`d1860a9d9879`](https://github.com/gmanldn/smoothcast/commit/d1860a9d9879b77cb9cab1b3f662ab6948095d92)
+
+- 🟥 **19:50:59 · Fix** — fix: read config JSON as UTF-8 so Windows ANSI code page cannot garble non-ASCII paths; add ratchet (Refs #265) · [`fd73a28fdfd4`](https://github.com/gmanldn/smoothcast/commit/fd73a28fdfd47168dce89f123170321676993673)
 
 - ⬜ **19:48:40 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`31c81d934118`](https://github.com/gmanldn/smoothcast/commit/31c81d9341187b4cf973c13972e7a8431ef58586)
+
+- ⬜ **19:48:40 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`ccec913b48e2`](https://github.com/gmanldn/smoothcast/commit/ccec913b48e23d6d50fcbd83d24919e9d9ef452e)
 
 - 🟥 **19:48:32 · Fix** — fix: recover ticket claims after a lost response (Refs #766) · [`e23282a30dd0`](https://github.com/gmanldn/smoothcast/commit/e23282a30dd0024535287b91bcc2aefacc45ae70)
 
