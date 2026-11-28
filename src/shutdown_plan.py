@@ -8,12 +8,12 @@ ended cleanly so the next start can count unclean exits. GTK-free, stdlib only.
 """
 from __future__ import annotations
 
-import json
-import os
 from pathlib import Path
 import threading
 import time
 from typing import Callable
+
+import paths
 
 BUDGET = 1.0           # seconds for the whole shutdown
 STEP_DEADLINE = 0.25   # default per step
@@ -85,22 +85,38 @@ class ShutdownPlan:
 
 
 def default_path() -> Path:
-    base = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
-    return Path(base) / "smoothcast" / "shutdown.json"
+    return paths.state_dir() / "shutdown.json"
+
+
+def _legacy_default_path() -> Path:
+    return paths.legacy_cache_dir() / "shutdown.json"
 
 
 class ShutdownLedger:
     """Counts clean and unclean previous exits; survives crashes by design."""
 
     def __init__(self, path: Path | None = None, *, clock: Callable[[], float] = time.time) -> None:
-        self.path, self._clock = Path(path) if path else default_path(), clock
+        use_default = path is None
+        self.path, self._clock = Path(path) if path is not None else default_path(), clock
+        self._legacy_path = _legacy_default_path() if use_default else None
 
     def _store(self):
         import store             # light stdlib module; kept off the startup import path
         return store.Store(self.path, 1)
 
     def _read(self) -> dict:
-        return self._store().read()
+        primary = self._store()
+        if primary.path.is_file():
+            return primary.read()
+        legacy_path = self._legacy_path
+        if legacy_path is None or not legacy_path.is_file():
+            return primary.read()
+        import store
+        data = store.Store(legacy_path, 1).read()
+        # Keep the original as a backup. If the destination write fails, this
+        # run can still use its last known shutdown state and retry migration.
+        primary.write(data)
+        return data
 
     def _write(self, data: dict) -> None:
         self._store().write(data)   # atomic; a ledger problem must never affect the app

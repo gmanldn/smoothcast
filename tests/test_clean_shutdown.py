@@ -77,6 +77,27 @@ def test_ledger_survives_corruption_and_unwritable_locations(tmp_path):
     assert blocked.begin() == "none"                                      # never raises
 
 
+def test_default_ledger_migrates_legacy_cache_state_without_removing_backup(
+        monkeypatch, tmp_path):
+    cache = tmp_path / "cache"
+    state = tmp_path / "state"
+    legacy = cache / "smoothcast" / "shutdown.json"
+    legacy.parent.mkdir(parents=True)
+    legacy.write_text('{"_schema": 1, "state": "clean", "clean": 4, "unclean": 2}',
+                      encoding="utf-8")
+    monkeypatch.setenv("XDG_CACHE_HOME", str(cache))
+    monkeypatch.setenv("XDG_STATE_HOME", str(state))
+
+    ledger = sp.ShutdownLedger()
+    assert ledger.summary() == {
+        "clean_exits": 4, "unclean_exits": 2,
+        "last_shutdown_ms": None, "last_overruns": [],
+    }
+    assert sp.default_path() == state / sp.paths.APP_DIR / "shutdown.json"
+    assert sp.default_path().is_file()
+    assert legacy.is_file()  # retained as the migration backup
+
+
 # --- a headless app core, quit, nothing left behind -----------------------
 class FakeZeroconf:
     registered: list = []

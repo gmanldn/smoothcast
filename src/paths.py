@@ -38,6 +38,12 @@ def cache_dir(home: Path | None = None) -> Path:
     return _env_dir("XDG_CACHE_HOME", home / ".cache") / APP_DIR
 
 
+def legacy_cache_dir(home: Path | None = None) -> Path:
+    """Old ``~/.cache/smoothcast`` location, for lossless one-time migrations."""
+    home = home or Path.home()
+    return _env_dir("XDG_CACHE_HOME", home / ".cache") / "smoothcast"
+
+
 def data_dir(home: Path | None = None) -> Path:
     home = home or Path.home()
     if sys.platform == "win32":
