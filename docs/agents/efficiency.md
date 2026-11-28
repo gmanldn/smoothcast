@@ -42,31 +42,32 @@ telemetry or token accounting. Do not install those from this repository.
 
 1. **Scope before reading.** Restate goal, affected files, constraints,
    acceptance checks. Find symbols and immediate callers, then read relevant
-   file ranges. Avoid large recursive scans or opening full directories.
+   file ranges. Batch independent reads and searches; skip unchanged files.
+   Avoid large recursive scans or opening full directories.
 2. **Progressive disclosure.** Load root `AGENTS.md` (always), **one** topic
    document (when relevant), then specific sources. Open
    [archived notes](../AGENT_REFERENCE.md) only for historical edge cases.
    Do not add more long global agent instructions.
 3. **Limit noisy command output.** Prefer focused tests for changed behavior
    while iterating. Patches take the fast lane; run `pytest -q -n auto` only
-   for MINOR/MAJOR bumps. CI applies the same lane policy. Also prefer bounded
-   `git log`, `git diff --stat`, targeted `rg -n`, and
-   `git show --format=short --stat` before full logs or diffs. Keep complete
-   errors and test logs accessible; never discard causal context, exact
-   stderr, source, security checks or data.
+   for MINOR/MAJOR bumps. CI applies the same lane policy. Prefer bounded
+   `git log`, `git diff --stat`, `rg -n` and `git show --stat` before full
+   logs; never repeat an already-shown log, cite its path or command. Keep
+   complete errors and logs accessible; never discard exact stderr, source or
+   security checks.
 4. **Avoid unnecessary agent work.** Start with existing helpers and a
    focused test; don't spawn a separate agent for a tiny single-file task.
-   Use specialised agents for substantial independent investigations with a
-   narrow task, file scope and short evidence-backed report.
+   Stop researching once acceptance is clear. Use specialised agents for
+   substantial investigations with a narrow task, file scope and short
+   evidence-backed report.
 5. **Constrain changed code, not correctness.** Apply
    [Ponytail](../../.kilo/skills/ponytail/SKILL.md) to make the smallest
    complete diff, and [Caveman](../../.kilo/skills/caveman/SKILL.md) to
    report outcomes succinctly. Retain validation, tests, compatibility,
    protocol ownership and safety.
-6. **Manage conversation context.** Start a fresh session for an unrelated
-   task, compact a genuinely long ongoing session, and avoid swapping model
-   settings repeatedly when prompt caching matters. These are optional
-   agent-client behaviours, not SmoothCast runtime operations.
+6. **Manage conversation context.** Start fresh for an unrelated task, compact
+   a genuinely long session, and avoid repeated model swaps when prompt caching
+   matters. These are client behaviours, not runtime operations.
 
 ## Measurement, not estimated promises
 

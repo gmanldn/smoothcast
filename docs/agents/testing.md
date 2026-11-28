@@ -7,20 +7,17 @@ GNOME dock pins, discover/control the user's TV, or touch real media. Never use
 Do not use the user's live X11/Wayland display or desktop DBus (D-Bus).
 
 **Owner policy (28 Nov 2026):** lazy scheduling, not lazy coverage or evidence.
-Each behavioural change requires a linked regression assertion, ideally proven
-red before the fix and green afterwards. Run affected headless checks before
-opening a PR when available; otherwise record UNVERIFIED. Ticket PRs may merge
-without waiting for remote CI or native hardware under current repository
-rules, but merge is not release qualification. The PATCH and changelog travel
-in the ticket branch when allocation succeeds; a PATCH allocation failure
-does not block source integration.
-The automatic `develop-regressions.yml` runs the complete portable suite on
-Linux, macOS and Windows for each pushed head, without coalescing other SHAs.
-Each platform publishes SHA-bound JUnit results; the aggregate verdict requires
-all three to pass. Version transitions across the push and exact running identity
-are sanity checked. Intermediate commits in a multi-commit push are not
-individually qualified by the head result. Manual Verify, native packaging,
-real-device qualification and owner-only main integration remain separate.
+Each behavioural change needs a linked regression assertion, ideally red before
+the fix and green after. Run available headless checks before a PR; otherwise
+record UNVERIFIED. Ticket PRs may merge without remote CI or native hardware,
+but merge is not release qualification. PATCH and changelog travel in the ticket
+branch when allocation succeeds; allocation failure does not block integration.
+`develop-regressions.yml` runs the complete portable suite on Linux, macOS and
+Windows for each pushed head without coalescing. Each platform publishes
+SHA-bound JUnit results and all three must pass. Version transitions and running
+identity are sanity checked; intermediate commits in a multi-commit push are not
+individually qualified. Manual Verify, native packaging, real-device
+qualification and owner-only main integration remain separate.
 
 Link the issue, changed paths, regression tests, actual commands and results to
 the exact SHA in the durable handover. Missing, skipped, pending, stale or failed
@@ -73,20 +70,19 @@ stopping previous streams; transcode paths recheck before launching an encoder.
 `tests/test_ffmpeg_version_guard.py` mocks all subprocess calls and verifies
 rejecting unknown/broken/older builds without sending Cast commands.
 
-**macOS/Windows (#258):** `portable-tests-native` runs this suite there
-when the manual workflow is invoked (no automatic release promotion). A test that cannot pass is listed by exact id, with a reason, in
-`tests/platform_gaps.py` and skipped on that OS only; fix the cause and delete
-the entry. "PRODUCT BUG" marks a SmoothCast defect, not a test quirk.
-**CI FFmpeg integration:** `.github/workflows/verify.yml` runs actual
-subtitle/preflight/DLNA media tests after ensuring both `ffmpeg` and
-`ffprobe` are available. `scripts/ci/ensure_ffmpeg.py` first tries signed
-packages from Ubuntu's official archive with strict wall-time bounds, then
-falls back to the runner's configured apt sources (also bounded). It never
-suppresses installation failures or skips codec/filter assertions. Offline
-tests in `tests/test_ffmpeg_ci_install.py` inject subprocess behaviour:
-**do not run apt/sudo from pytest**. If FFmpeg integration CI fails, inspect
-the installer step independently of playback regressions and record which
-signed mirror failed. This is a bounded CI reliability slice of P0 #19.
+**macOS/Windows (#258):** `portable-tests-native` runs this suite there when
+the manual workflow is invoked (no automatic release promotion). A test that
+cannot pass is listed by exact id and reason in `tests/platform_gaps.py` and
+skipped on that OS only; fix the cause and delete the entry. "PRODUCT BUG"
+marks a SmoothCast defect, not a test quirk.
+**CI FFmpeg integration:** `.github/workflows/verify.yml` runs real
+subtitle/preflight/DLNA media tests after `scripts/ci/ensure_ffmpeg.py` provides
+`ffmpeg` and `ffprobe` from signed Ubuntu packages with strict wall-time bounds,
+falling back to configured apt sources. It never suppresses install failures or
+skips codec assertions. Offline tests in `tests/test_ffmpeg_ci_install.py`
+inject subprocess behaviour: **do not run apt/sudo from pytest**. On failure,
+inspect the installer separately from playback and record the failed mirror.
+This is a bounded CI reliability slice of P0 #19.
 
 **Explicit network diagnosis (P0 SC-007):** `smoothcast --network-check
 <private receiver IPv4>` is a local, GTK-free troubleshooting command. The
@@ -98,17 +94,14 @@ inbound reachability, nor is VPN/firewall causation proven without a second
 host. Keep printed private IPs out of exported support bundles.
 
 **Installed-artifact integrity (P1 SC-097):** the `installed-artifact` CI
-matrix builds a source distribution, builds a wheel **from that sdist**, then
-installs the wheel without source-tree imports or editable mode into a fresh
-Python venv. `scripts/ci/verify_installed_artifact.py` verifies the
-`smoothcast`, `sc` and `smoothcast-gui` command entry points (version
-command only), canonical version metadata, byte-identical bundled icon, and
-importable HLS helper from a different working directory. The script clears
-`PYTHONPATH`, display variables and desktop session addresses before
-running any installed code. This is a Python/package compatibility check,
-**not** native GTK, FFmpeg or receiver playback validation. The checked icon
-lives in `src/smoothcast_assets/local.cast-control.png`, not relative to a
-Git checkout.
+matrix builds a sdist, builds a wheel **from that sdist**, then installs the
+wheel without source-tree imports or editable mode into a fresh venv.
+`scripts/ci/verify_installed_artifact.py` checks the `smoothcast`, `sc` and
+`smoothcast-gui` entry points (version command only), canonical metadata,
+byte-identical icon and importable HLS helper from another working directory.
+It clears `PYTHONPATH`, display and desktop session addresses first. This is a
+packaging compatibility check, **not** native GTK, FFmpeg or receiver playback.
+The icon lives in `src/smoothcast_assets/local.cast-control.png`.
 
 **P0 early Cast preparation safety (#13):** missing selected subtitles or an
 undiscovered DLNA renderer must reject the new cast without clearing the
