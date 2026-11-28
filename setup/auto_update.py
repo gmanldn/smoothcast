@@ -188,3 +188,190 @@ def run_once(installed: Path, *, stage_root: Path, facts, flip, apply, enabled: 
     if action == "start":
         return "start" if apply(stage, tip) else "wait"
     return action
+
+
+# ---- real wiring (Linux): facts, cooperative handoff, install, relaunch ----------------------
+
+SETTING = "auto_update_installed"      # config.json; on unless explicitly false
+UNIT = "smoothcast-update"
+
+
+def _paths(installed: Path) -> None:
+    import sys
+    for sub in ("setup", "src"):
+        entry = str(Path(installed) / sub)
+        if entry not in sys.path:
+            sys.path.insert(0, entry)
+
+
+def setting_enabled(installed: Path) -> bool:
+    import json
+    _paths(installed)
+    try:
+        import paths
+        cfg = json.loads((paths.config_dir() / "config.json").read_text(encoding="utf-8"))
+        return not (isinstance(cfg, dict) and cfg.get(SETTING) is False)
+    except (OSError, ValueError, ImportError):
+        return True
+
+
+def qualified_handoff(installed: Path) -> bool:
+    """A saved direct cast, or an HLS cast whose server/encoder run outside the primary's service cgroup."""
+    import json
+    _paths(installed)
+    try:
+        import paths
+        state = json.loads((paths.cache_dir() / "session.json").read_text())
+        if state.get("mode") == "direct":
+            return True
+        if state.get("mode") != "transcode":
+            return False
+        import launch
+        import startup_cleanup
+        kinds = {p.pid: p.kind for p in startup_cleanup.discover()}
+        return all(kinds.get(pid) == kind and launch.systemd_service_cgroup(pid) is None
+                   for pid, kind in ((state.get("server_pid"), "server"), (state.get("ffmpeg_pid"), "encoder")))
+    except Exception:  # noqa: BLE001 - unknown means no handoff
+        return False
+
+
+def gather_facts(installed: Path) -> dict:
+    _paths(installed)
+    out = {"running_commit": None, "primaries": 1, "playback": True, "handoff_ok": False, "transfers": None}
+    try:
+        import checkout_refresh
+        import launch
+        import paths
+        out["running_commit"] = checkout_refresh.installed_revision(installed)
+        out["primaries"] = len(launch.gui_instances(all_installations=True))
+        out["playback"] = (paths.cache_dir() / "session.json").exists()
+        out["handoff_ok"] = out["playback"] and qualified_handoff(installed)
+        import portal_uploads
+        out["transfers"] = transfers_busy([portal_uploads.default_upload_root()])
+    except Exception:  # noqa: BLE001 - unreadable facts stay conservative (busy)
+        pass
+    return out
+
+
+def install_build(installed: Path, stage: Path, tip: str) -> bool:
+    """Write the staged build into the install (primary is not running). True when verified."""
+    _paths(installed)
+    import checkout_refresh
+    code = checkout_refresh.refresh(Path(stage), Path(installed), "linux", lambda: [], verified_tip=tip)
+    return code == 0 and checkout_refresh.installed_revision(Path(installed)) == tip
+
+
+def relaunch(installed: Path) -> None:
+    import sys
+    subprocess.Popen([sys.executable, str(Path(installed) / "sc.py")], cwd=str(installed),
+                     start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, env={**os.environ, "SMOOTHCAST_UPDATE_APPLIED": "1"})
+
+
+def handoff_and_install(installed: Path, stage: Path, tip: str, *, log=print, timeout: float = 20.0,
+                        sleep=time.sleep, quit_app=None, install=None, launch_app=None) -> bool:
+    """Ask the one primary to quit cooperatively (its stream keeps running), install, relaunch.
+
+    If it does not hand off, nothing is changed. If the install fails, the previous build is relaunched.
+    """
+    import sys
+    _paths(installed)
+    import launch
+    import paths
+    import restart_intent
+    pids = launch.gui_instances(all_installations=True)
+    if len(pids) != 1:
+        return False
+    cache = paths.cache_dir()
+    restart_intent.write(cache, pids[0])
+    if quit_app is None:
+        quit_app = lambda: subprocess.run([sys.executable, str(Path(installed) / "sc.py"), "--action", "quit"],  # noqa: E731
+                                          cwd=str(installed), capture_output=True, timeout=30,
+                                          check=False).returncode == 0
+    deadline = time.monotonic() + timeout
+    gone = False
+    if quit_app():
+        while time.monotonic() < deadline:
+            if not launch.gui_instances(all_installations=True):
+                gone = True
+                break
+            sleep(0.2)
+    if not gone:
+        restart_intent.clear(cache)        # the old primary keeps running, untouched
+        log("SmoothCast update: the running node did not hand off; it is untouched.")
+        return False
+    ok = (install or install_build)(installed, stage, tip)
+    if not ok:
+        log("SmoothCast update: could not verify the new build; restarting the previous one.")
+    (launch_app or relaunch)(installed)
+    return ok
+
+
+# ---- systemd user timer ---------------------------------------------------------------------
+
+def unit_files(installed: Path, python: str) -> dict[str, str]:
+    runner = Path(installed) / "setup" / "auto_update.py"
+    service = (
+        "[Unit]\nDescription=SmoothCast self-update check (stage, then switch only when safe)\n\n"
+        f"[Service]\nType=oneshot\nExecStart={python} {runner} --run\n"
+        "KillMode=process\nNice=10\nIOSchedulingClass=idle\nTimeoutStartSec=900\n")
+    timer = (
+        "[Unit]\nDescription=Check for a newer SmoothCast develop build every 10 minutes\n\n"
+        "[Timer]\nOnBootSec=2min\nOnUnitActiveSec=10min\nRandomizedDelaySec=60\nPersistent=false\n\n"
+        "[Install]\nWantedBy=timers.target\n")
+    return {f"{UNIT}.service": service, f"{UNIT}.timer": timer}
+
+
+def install_timer(installed: Path, *, home: Path | None = None, python: str | None = None,
+                  enable=True, run=subprocess.run) -> list[Path]:
+    """Write the user units and enable the timer. Linux/systemd only; returns the files written."""
+    import sys
+    base = Path(home) if home else Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    unit_dir = base / "systemd" / "user"
+    unit_dir.mkdir(parents=True, exist_ok=True)
+    written = []
+    for name, text in unit_files(installed, python or sys.executable).items():
+        target = unit_dir / name
+        tmp = target.with_suffix(target.suffix + ".tmp")
+        tmp.write_text(text, encoding="utf-8")
+        os.replace(tmp, target)
+        written.append(target)
+    if enable:
+        for cmd in (["systemctl", "--user", "daemon-reload"],
+                    ["systemctl", "--user", "enable", "--now", f"{UNIT}.timer"]):
+            try:
+                run(cmd, capture_output=True, timeout=30, check=False)
+            except (OSError, subprocess.SubprocessError):
+                break
+    return written
+
+
+def main(argv: list[str] | None = None) -> int:
+    import argparse
+    import sys
+    parser = argparse.ArgumentParser(description="SmoothCast installed-node self-update")
+    parser.add_argument("--run", action="store_true", help="one check/stage/switch cycle")
+    parser.add_argument("--install-timer", action="store_true", help="enable the 10-minute systemd user timer")
+    parser.add_argument("--installed", default=str(Path(__file__).resolve().parents[1]))
+    args = parser.parse_args(argv)
+    installed = Path(args.installed).resolve()
+    if not sys.platform.startswith("linux"):
+        print("SmoothCast update: automatic updates are Linux-only for now (UNVERIFIED elsewhere).")
+        return 0
+    if args.install_timer:
+        for path in install_timer(installed):
+            print(f"SmoothCast update: wrote {path}")
+        return 0
+    if args.run:
+        _paths(installed)
+        import paths
+        run_once(installed, stage_root=paths.cache_dir() / "staged-develop", facts=gather_facts,
+                 flip=lambda s, t: handoff_and_install(installed, s, t),
+                 apply=lambda s, t: install_build(installed, s, t), enabled=setting_enabled(installed))
+        return 0
+    parser.print_help()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

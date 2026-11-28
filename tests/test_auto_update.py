@@ -165,3 +165,79 @@ def test_cycle_is_quiet_offline_current_failed_stage_or_disabled(tmp_path):
 def test_cycle_skips_source_checkouts(tmp_path):
     (tmp_path / ".git").mkdir()
     assert _cycle(tmp_path)[:2] == ("none", [])
+
+
+# ---- wiring ---------------------------------------------------------------------------------
+
+def test_unit_files_are_ten_minute_oneshot_that_does_not_kill_children(tmp_path):
+    units = A.unit_files(tmp_path, "/usr/bin/python3")
+    service, timer = units["smoothcast-update.service"], units["smoothcast-update.timer"]
+    assert "Type=oneshot" in service and "KillMode=process" in service
+    assert f"/usr/bin/python3 {tmp_path}/setup/auto_update.py --run" in service
+    assert "OnUnitActiveSec=10min" in timer and "WantedBy=timers.target" in timer
+
+
+def test_install_timer_writes_units_and_enables_via_systemctl(tmp_path):
+    calls = []
+    written = A.install_timer(tmp_path / "app", home=tmp_path / "cfg", python="py",
+                              run=lambda cmd, **kw: calls.append(cmd))
+    assert sorted(p.name for p in written) == ["smoothcast-update.service", "smoothcast-update.timer"]
+    assert all(p.is_file() for p in written)
+    assert ["systemctl", "--user", "enable", "--now", "smoothcast-update.timer"] in calls
+    assert not [p for p in (tmp_path / "cfg").rglob("*.tmp")]
+
+
+def test_main_off_linux_or_without_flags_is_harmless(capsys):
+    assert A.main([]) == 0
+
+
+def _fake_world(monkeypatch, tmp_path, pids):
+    import types
+    state = {"pids": list(pids), "intent": [], "events": []}
+    launch = types.SimpleNamespace(gui_instances=lambda **kw: list(state["pids"]))
+    paths = types.SimpleNamespace(cache_dir=lambda: tmp_path)
+    intent = types.SimpleNamespace(write=lambda cache, pid: state["intent"].append(("write", pid)),
+                                   clear=lambda cache: state["intent"].append(("clear",)))
+    for name, mod in (("launch", launch), ("paths", paths), ("restart_intent", intent)):
+        monkeypatch.setitem(sys.modules, name, mod)
+    return state
+
+
+def test_handoff_installs_then_relaunches_when_primary_quits(monkeypatch, tmp_path):
+    st = _fake_world(monkeypatch, tmp_path, [111])
+
+    def quit_app():
+        st["pids"].clear()
+        return True
+    ok = A.handoff_and_install(tmp_path, tmp_path / "s", TIP, quit_app=quit_app, sleep=lambda s: None,
+                               install=lambda i, s, t: st["events"].append("install") or True,
+                               launch_app=lambda i: st["events"].append("launch"), log=lambda m: None)
+    assert ok and st["events"] == ["install", "launch"] and st["intent"] == [("write", 111)]
+
+
+def test_handoff_leaves_everything_untouched_when_primary_stays(monkeypatch, tmp_path):
+    st = _fake_world(monkeypatch, tmp_path, [111])
+    ok = A.handoff_and_install(tmp_path, tmp_path / "s", TIP, quit_app=lambda: True, timeout=0.0,
+                               sleep=lambda s: None, install=lambda *a: st["events"].append("install"),
+                               launch_app=lambda i: st["events"].append("launch"), log=lambda m: None)
+    assert not ok and st["events"] == [] and st["intent"][-1] == ("clear",)
+
+
+def test_handoff_refuses_when_not_exactly_one_primary(monkeypatch, tmp_path):
+    for pids in ([], [1, 2]):
+        st = _fake_world(monkeypatch, tmp_path, pids)
+        assert not A.handoff_and_install(tmp_path, tmp_path / "s", TIP, quit_app=lambda: True,
+                                         install=lambda *a: True, launch_app=lambda i: None)
+        assert st["intent"] == []
+
+
+def test_failed_install_still_relaunches_previous_build(monkeypatch, tmp_path):
+    st = _fake_world(monkeypatch, tmp_path, [111])
+
+    def quit_app():
+        st["pids"].clear()
+        return True
+    ok = A.handoff_and_install(tmp_path, tmp_path / "s", TIP, quit_app=quit_app, sleep=lambda s: None,
+                               install=lambda *a: False, launch_app=lambda i: st["events"].append("launch"),
+                               log=lambda m: None)
+    assert not ok and st["events"] == ["launch"]
