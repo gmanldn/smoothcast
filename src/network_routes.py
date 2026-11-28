@@ -259,7 +259,12 @@ def report(
     second_host_url = (
         f"http://{source}:{port}{HEALTH_PATH}" if source and private else None
     )
+    tcp = None if port_state == "not_checked" else port_state == "reachable"
+    topo_code, topo_advice = classify_topology(
+        source=source, receiver=target, tcp_ok=tcp, discovered=None, route_iface=name)
     return {
+        "topology": topo_code,
+        "topology_advice": topo_advice,
         "receiver_ip": target,
         "receiver_cast_tcp_port": CAST_PORT,
         "receiver_cast_port": port_state,

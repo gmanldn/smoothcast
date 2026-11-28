@@ -204,3 +204,13 @@ def test_route_warning_only_for_tunnel_interfaces():
     import address_policy
     assert address_policy.route_warning("wg0") is not None
     assert address_policy.route_warning("eth0") is None
+
+
+def test_report_names_topology_when_route_missing():
+    import network_routes as nr
+
+    def no_route(*a, **k):
+        raise OSError("down")
+    result = nr.report("192.168.1.50", socket_factory=no_route, connect=no_route,
+                       open_url=no_route, run=no_route, os_name="Linux")
+    assert result["topology"] == "no_route" and result["topology_advice"]
