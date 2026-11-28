@@ -283,6 +283,7 @@ py-modules = [
     "pip_support",
     "play_from_search",
     "playback_state",
+    "playback_status_state",
     "playlist_control",
     "playlist_ui",
     "portal",

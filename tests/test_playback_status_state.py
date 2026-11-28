@@ -1,0 +1,18 @@
+"""Playback status remains an independent GTK-free state object."""
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from playback_status_state import PlaybackStatusState
+
+
+def test_playback_status_defaults_and_independent_instances():
+    first = PlaybackStatusState()
+    second = PlaybackStatusState()
+
+    assert (first.device_state, first.external, first.now_playing) == ("IDLE", False, None)
+    first.device_state = "PLAYING"
+    first.external = True
+    first.now_playing = "Film title"
+    assert (first.device_state, first.external, first.now_playing) == ("PLAYING", True, "Film title")
+    assert (second.device_state, second.external, second.now_playing) == ("IDLE", False, None)

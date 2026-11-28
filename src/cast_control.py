@@ -70,6 +70,7 @@ from cast_audio_sync import AudioSyncController
 from room_checkpoint_ui import RoomCheckpointController
 from room_service import RoomService
 from operation_state import OperationState
+from playback_status_state import PlaybackStatusState
 
 
 class MainWindow(UiMixin, SessionMixin, Adw.ApplicationWindow):
@@ -78,6 +79,7 @@ class MainWindow(UiMixin, SessionMixin, Adw.ApplicationWindow):
         self._queue_component = QueueComponent()
         self._room_service = RoomService()
         self._operation_state = OperationState()
+        self._playback_status = PlaybackStatusState()
         self._retry = RetryController(self)
         self._portal_queue = PortalQueueController.install(self)
         self._lifecycle = LifecycleController.install(self)
@@ -177,8 +179,6 @@ class MainWindow(UiMixin, SessionMixin, Adw.ApplicationWindow):
         self.devices: list[castctl.Device] = []
         self.dlna_devices: list[dlna.Renderer] = []
         self._dlna_by_key: dict[str, dlna.Renderer] = {}
-        self.device_state = "IDLE"
-        self.external = False
         # A remote URL cast has no local Session. Remember the exact URL we sent
         # so the sleep timer can stop our own stream but never a replacement.
         self._url_cast_url: str | None = None
@@ -186,7 +186,6 @@ class MainWindow(UiMixin, SessionMixin, Adw.ApplicationWindow):
         self._sleep_fader = sleep_fade.make_fader(Async.run)
         self._dlna_cancel: threading.Event | None = None
         self._scan_again = False
-        self.now_playing: str | None = None
         self.tracker = PositionTracker()
         self.ab_repeat = ab_repeat.ABRepeat()
         self._stream_watchdog = stream_watchdog.StreamWatchdog()
@@ -305,6 +304,30 @@ class MainWindow(UiMixin, SessionMixin, Adw.ApplicationWindow):
     @scan_busy.setter
     def scan_busy(self, value: bool) -> None:
         self._operation_state.scan_busy = bool(value)
+
+    @property
+    def device_state(self) -> str:
+        return self._playback_status.device_state
+
+    @device_state.setter
+    def device_state(self, value: str) -> None:
+        self._playback_status.device_state = value
+
+    @property
+    def external(self) -> bool:
+        return self._playback_status.external
+
+    @external.setter
+    def external(self, value: bool) -> None:
+        self._playback_status.external = bool(value)
+
+    @property
+    def now_playing(self) -> str | None:
+        return self._playback_status.now_playing
+
+    @now_playing.setter
+    def now_playing(self, value: str | None) -> None:
+        self._playback_status.now_playing = value
 
 
 class CastControlApp(AppLifecycleMixin, jank_ui.JankMonitorMixin,
