@@ -1,4 +1,6 @@
 import itertools
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 
 import pytest
 
@@ -132,6 +134,23 @@ def test_finalise_incomplete_digest_and_idempotent_retry(tr):
     st, e = tr.finalise("o", t2, "b" * 64)
     assert (st, e["error"]) == (422, "digest_mismatch") and tr.get("o", t2)[1]["state"] == "failed"
     assert tr.put_chunk("o", t2, 100, 1)[0] == 409
+
+
+def test_concurrent_finalise_retry_is_idempotent(tr):
+    tid = tr.create("o", body(), PEERS)[1]["id"]
+    tr.put_chunk("o", tid, 0, 100)
+    gate = Barrier(2)
+
+    def finalise_together():
+        gate.wait()
+        return tr.finalise("o", tid)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda _n: finalise_together(), range(2)))
+
+    assert [status for status, _ in results] == [200, 200]
+    assert all(view["state"] == "ready" for _, view in results)
+    assert tr.get("o", tid)[1]["durable_bytes"] == 100
 
 
 def test_cancel_then_chunk_and_double_cancel(tr):
