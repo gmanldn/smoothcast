@@ -8,15 +8,21 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: 77119e7d58f589c086421a85b9107e5f214bf7f6 -->
+<!-- sc-changelog-through: 3fa005c1accd32f5f3e80fc16a60878b42ee4585 -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **17:32:36 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **17:32:59 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **17:32:59 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`3fa005c1accd`](https://github.com/gmanldn/smoothcast/commit/3fa005c1accd32f5f3e80fc16a60878b42ee4585)
+
+- 🟨 **17:32:59 · Documentation** — docs: align upload rollback contract with implementation (Refs #568) · [`7f00bd0b8ea5`](https://github.com/gmanldn/smoothcast/commit/7f00bd0b8ea55308107ebdd216662be8a60d9848)
 
 - ⬜ **17:32:36 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`77119e7d58f5`](https://github.com/gmanldn/smoothcast/commit/77119e7d58f589c086421a85b9107e5f214bf7f6)
 
 - 🟪 **17:32:36 · Tests** — test(portal): mutating endpoints must declare a request body schema (Refs #689) · [`dc25cf0de6b8`](https://github.com/gmanldn/smoothcast/commit/dc25cf0de6b82fe503c464e04460b3e95082e9d0)
+
+- ⬜ **17:32:36 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`0c0863358a00`](https://github.com/gmanldn/smoothcast/commit/0c0863358a00f8db8a99c74c60b4215636e5211e)
 
 - ⬜ **17:29:25 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`5fe1591ff5b1`](https://github.com/gmanldn/smoothcast/commit/5fe1591ff5b15f4af00d5318bd2ae09f90b16fb4)
 
