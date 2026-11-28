@@ -8,11 +8,17 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: 0da6ed8920b260d4db47d881b35396b7827074fa -->
+<!-- sc-changelog-through: 35a1705424b7f54fff60c9c6dec73d3d935d3b1f -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **22:20:38 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **22:24:27 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **22:24:27 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`35a1705424b7`](https://github.com/gmanldn/smoothcast/commit/35a1705424b7f54fff60c9c6dec73d3d935d3b1f)
+
+- 🟥 **22:24:26 · Fix** — fix: server encoder-liveness check no longer relies on /proc so Windows does not treat a live encoder as dead (Refs #265) · [`51a8ea0bf3f6`](https://github.com/gmanldn/smoothcast/commit/51a8ea0bf3f6a84a7ed80c4dcf4a0b22a930364c)
+
+- ⬜ **22:20:38 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`5aedf9236628`](https://github.com/gmanldn/smoothcast/commit/5aedf923662859ce63a2849f7962188d3620e613)
 
 - ⬜ **22:20:37 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`0da6ed8920b2`](https://github.com/gmanldn/smoothcast/commit/0da6ed8920b260d4db47d881b35396b7827074fa)
 
