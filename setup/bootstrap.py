@@ -25,6 +25,7 @@ import urllib.request
 
 import native_runtime
 import install_location
+import install_summary
 
 ROOT = Path(__file__).resolve().parents[1]
 VENV = ROOT / ".venv"
@@ -723,6 +724,7 @@ def main(argv: list[str] | None = None) -> int:
         say(f"Verified Python/GTK4/libadwaita/catt/FFmpeg: {isolated}")
         if not args.check:
             say(f"Installed. Launch with: {isolated} {ROOT / 'sc.py'}")
+        install_summary.report(ROOT, checked=args.check)
         return 0
     except (SetupError, ValueError, OSError) as exc:
         print(f"[SmoothCast setup] FAILED: {exc}", file=sys.stderr, flush=True)
