@@ -30,8 +30,15 @@ class PublishedStatus:
         self._current: _Published | None = None
 
     def publish(self, state: dict) -> int:
-        detached = deepcopy(state)
         with self._lock:
+            current = self._current
+            if current is not None and current.state == state:
+                # Identical GTK snapshots are heartbeats, not new state
+                # revisions. Refresh their age without copying a tree or
+                # advancing the version observed by room clients.
+                self._current = _Published(current.version, self._clock(), current.state)
+                return current.version
+            detached = deepcopy(state)
             self._version += 1
             current = _Published(self._version, self._clock(), detached)
             self._current = current
