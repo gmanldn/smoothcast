@@ -8,11 +8,17 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: c822de8c48eed5a990fd2c270d61fcf721f337c9 -->
+<!-- sc-changelog-through: 1364a522f0fabceee964dc84a57b8a1e61b2057b -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **19:02:48 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **19:03:37 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **19:03:37 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`1364a522f0fa`](https://github.com/gmanldn/smoothcast/commit/1364a522f0fabceee964dc84a57b8a1e61b2057b)
+
+- 🟪 **19:03:36 · Tests** — test: keep bounded JSONL compaction valid (Refs #698) · [`28122cc7f3da`](https://github.com/gmanldn/smoothcast/commit/28122cc7f3da43c7a924a919d911516072db0bc1)
+
+- ⬜ **19:02:49 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`525f4a4eaef5`](https://github.com/gmanldn/smoothcast/commit/525f4a4eaef5ea3ec2a1eb12f3b69a489d4a8432)
 
 - ⬜ **19:02:48 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`c822de8c48ee`](https://github.com/gmanldn/smoothcast/commit/c822de8c48eed5a990fd2c270d61fcf721f337c9)
 
