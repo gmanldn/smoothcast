@@ -8,11 +8,17 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: 6915cd3fc209ff14bcabed7893675f2706ba3f63 -->
+<!-- sc-changelog-through: ab83a557361dedf7462950dd0aee7ddb1c488a04 -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **22:27:00 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **22:27:23 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **22:27:22 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`ab83a557361d`](https://github.com/gmanldn/smoothcast/commit/ab83a557361dedf7462950dd0aee7ddb1c488a04)
+
+- 🟨 **22:27:22 · Documentation** — docs: update portal capability enforcement model (Refs #702) · [`2c8e310a6dfe`](https://github.com/gmanldn/smoothcast/commit/2c8e310a6dfe9d906099e9bc5e8b2b9d1c682819)
+
+- ⬜ **22:27:01 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`aa6f7b480fe7`](https://github.com/gmanldn/smoothcast/commit/aa6f7b480fe722f172f97832c53b5bd2c4f37cdf)
 
 - ⬜ **22:27:00 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`6915cd3fc209`](https://github.com/gmanldn/smoothcast/commit/6915cd3fc209ff14bcabed7893675f2706ba3f63)
 
