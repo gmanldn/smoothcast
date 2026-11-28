@@ -75,12 +75,13 @@ class _MediaStatusListener:
 
 
 class _ConnectionListener:
-    def __init__(self, backend: PyChromecastBackend, identifier: str):
+    def __init__(self, backend: PyChromecastBackend, identifier: str, cast: Any):
         self.backend = backend
         self.identifier = identifier
+        self.cast = cast
 
     def new_connection_status(self, status: Any) -> None:
-        self.backend._connection_changed(self.identifier, status)
+        self.backend._connection_changed(self.identifier, status, self.cast)
 
 
 class _CastStatusListener:
@@ -264,7 +265,7 @@ class PyChromecastBackend:
         )
         media_listener = _MediaStatusListener(self, identifier)
         cast_status_listener = _CastStatusListener(self, identifier)
-        connection_listener = _ConnectionListener(self, identifier)
+        connection_listener = _ConnectionListener(self, identifier, cast)
         self._media_listeners[identifier] = media_listener
         self._cast_status_listeners[identifier] = cast_status_listener
         self._connection_listeners[identifier] = connection_listener
@@ -577,10 +578,12 @@ class PyChromecastBackend:
             status = self._status.get(identifier)
             return cast(ReceiverInfo, dict(status)) if status is not None else None
 
-    def _connection_changed(self, identifier: str, status: Any) -> None:
+    def _connection_changed(self, identifier: str, status: Any,
+                            connection: Any | None = None) -> None:
         value = str(getattr(status, "status", status)).upper()
         with self._lock:
-            if self._closed:
+            if (self._closed or (connection is not None
+                                 and self._casts.get(identifier) is not connection)):
                 return
             previously = self._connection_state.get(identifier)
             self._connection_state[identifier] = value
