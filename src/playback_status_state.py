@@ -12,3 +12,5 @@ class PlaybackStatusState:
     device_state: str = "IDLE"
     external: bool = False
     now_playing: str | None = None
+    url_cast_url: str | None = None
+    url_cast_seen: bool = False

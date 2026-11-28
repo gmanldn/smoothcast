@@ -177,8 +177,6 @@ class MainWindow(UiMixin, SessionMixin, Adw.ApplicationWindow):
         self.media: streamer.MediaInfo | None = None
         # A remote URL cast has no local Session. Remember the exact URL we sent
         # so the sleep timer can stop our own stream but never a replacement.
-        self._url_cast_url: str | None = None
-        self._url_cast_seen = False
         self._sleep_fader = sleep_fade.make_fader(Async.run)
         self._dlna_cancel: threading.Event | None = None
         self._scan_again = False
@@ -332,6 +330,22 @@ class MainWindow(UiMixin, SessionMixin, Adw.ApplicationWindow):
     @now_playing.setter
     def now_playing(self, value: str | None) -> None:
         self._playback_status.now_playing = value
+
+    @property
+    def _url_cast_url(self) -> str | None:
+        return self._playback_status.url_cast_url
+
+    @_url_cast_url.setter
+    def _url_cast_url(self, value: str | None) -> None:
+        self._playback_status.url_cast_url = value
+
+    @property
+    def _url_cast_seen(self) -> bool:
+        return self._playback_status.url_cast_seen
+
+    @_url_cast_seen.setter
+    def _url_cast_seen(self, value: bool) -> None:
+        self._playback_status.url_cast_seen = bool(value)
 
     @property
     def devices(self) -> list:

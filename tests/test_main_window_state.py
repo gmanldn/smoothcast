@@ -59,7 +59,7 @@ UI_AND_WIRING = frozenset({
     "_subtitle_files", "_subtitles", "_sync_host_setting_widgets",
     "_sync_portal_activity_timer", "_sync_portal_guest_roster", "_sync_ui_timers", "_syncing",
     "_timed_subtitle_preview", "_timer_ids", "_timer_periods", "_timers_enabled", "_ui_playing",
-    "_ui_timers", "_upload_recovery", "_url_cast_seen", "_url_cast_url", "_volume_job",
+    "_ui_timers", "_upload_recovery", "_volume_job",
     "_volume_target", "_volume_user_ts",
 })
 
@@ -145,3 +145,29 @@ def test_discovery_properties_forward_lists_and_lookup_to_catalog():
     assert proxy.dlna_devices is renderers
     assert proxy._dlna_by_key is by_key
     assert proxy.device_info is info
+
+
+def test_url_cast_ownership_properties_forward_to_playback_status():
+    source = SRC.read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    window = next(node for node in tree.body
+                  if isinstance(node, ast.ClassDef) and node.name == "MainWindow")
+    names = {"_url_cast_url", "_url_cast_seen"}
+    methods = [node for node in window.body
+               if isinstance(node, ast.FunctionDef) and node.name in names]
+    lines = source.splitlines()
+    definitions = "\n\n".join(
+        textwrap.indent("\n".join(lines[min(d.lineno for d in method.decorator_list) - 1:
+                                              method.end_lineno]), "    ")
+        for method in methods
+    )
+    namespace = {}
+    exec(compile("class PlaybackProxy:\n" + definitions, "<playback-proxy>", "exec"), namespace)
+    proxy = namespace["PlaybackProxy"]()
+    proxy._playback_status = SimpleNamespace(url_cast_url=None, url_cast_seen=False)
+
+    proxy._url_cast_url = "https://media.example/movie.m3u8"
+    proxy._url_cast_seen = 1
+    assert proxy._url_cast_url == "https://media.example/movie.m3u8"
+    assert proxy._url_cast_seen is True
+    assert proxy._playback_status.url_cast_seen is True
