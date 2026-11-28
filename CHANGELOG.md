@@ -8,13 +8,19 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: f35274d4056933b2e324c32b986ee03326874de2 -->
+<!-- sc-changelog-through: 412bf603f2dab46425e75cf99a5147b15063558b -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **17:36:09 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **17:37:39 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **17:37:39 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`412bf603f2da`](https://github.com/gmanldn/smoothcast/commit/412bf603f2dab46425e75cf99a5147b15063558b)
+
+- 🟩 **17:37:27 · Feature** — feat(portal): show receiver reported media size (Refs #635) · [`4bb534bc0030`](https://github.com/gmanldn/smoothcast/commit/4bb534bc0030b7c2ec79cd7f3dc9937139bf4ada)
 
 - ⬜ **17:36:09 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`f35274d40569`](https://github.com/gmanldn/smoothcast/commit/f35274d4056933b2e324c32b986ee03326874de2)
+
+- ⬜ **17:36:09 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`97f572c7e0a1`](https://github.com/gmanldn/smoothcast/commit/97f572c7e0a1972c7e75450047d8b6a108112b21)
 
 - 🟦 **17:35:57 · Refactor** — refactor(queue): move window queue state into component (Refs #691) · [`6f0650498072`](https://github.com/gmanldn/smoothcast/commit/6f0650498072a3545f16fa62f3b96fd0d953f270)
 
