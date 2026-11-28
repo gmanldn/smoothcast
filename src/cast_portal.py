@@ -146,7 +146,13 @@ class PortalController:
         w._portal_activity_period = None
         try:
             if current is not None:
-                current.stop()
+                from supervisor import bounded
+
+                finished, error = bounded(current.stop, 3.0, name="stop-portal")
+                if error is not None:
+                    print(f"SmoothCast portal shutdown failed: {type(error).__name__}", flush=True)
+                elif not finished:
+                    print("SmoothCast portal shutdown timed out after 3 seconds", flush=True)
         finally:
             if goodbye is not None:
                 goodbye.join(max(0.0, deadline - time.monotonic()))

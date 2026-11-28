@@ -244,6 +244,20 @@ class GuardTests(unittest.TestCase):
             obj._stop_portal()
         self.assertEqual(order, ["entry", "portal"])
 
+    def test_portal_shutdown_does_not_wait_for_hung_server(self):
+        obj = window()
+        obj._portal = mock.Mock()
+        release = threading.Event()
+        obj._portal.stop.side_effect = lambda: release.wait(3)
+        started = time.monotonic()
+        try:
+            with mock.patch("cast_mesh.stop"), mock.patch("builtins.print") as log:
+                obj._stop_portal()
+            self.assertLess(time.monotonic() - started, 3.5)
+            log.assert_any_call("SmoothCast portal shutdown timed out after 3 seconds", flush=True)
+        finally:
+            release.set()
+
     def test_portal_quit_does_not_wait_indefinitely_for_entry(self):
         obj = window()
         obj._closing = True
