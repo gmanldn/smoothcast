@@ -106,6 +106,11 @@ def interface_name(
         command = ["ip", "-j", "route", "get", receiver]
     elif os_name == "Darwin":
         command = ["route", "-n", "get", receiver]
+    elif os_name == "Windows":
+        if _valid_source(source) != source:
+            return None  # never embed anything but a validated IPv4 literal
+        command = ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+                   f"(Get-NetIPAddress -AddressFamily IPv4 -IPAddress '{source}').InterfaceAlias"]
     else:
         return None
     try:
@@ -122,6 +127,9 @@ def interface_name(
             if not isinstance(route, dict) or route.get("prefsrc", route.get("src")) != source:
                 return None
             name = str(route.get("dev") or "")
+        elif os_name == "Windows":
+            name = result.stdout.strip()
+            return name if re.fullmatch(r"[\w .()-]{1,64}", name) else None
         else:
             match = re.search(r"^\s*interface:\s*([\w.-]+)\s*$", result.stdout, re.M)
             name = match.group(1) if match else ""
