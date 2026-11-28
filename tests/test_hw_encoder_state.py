@@ -177,3 +177,13 @@ class StartupBehaviourTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_corrupt_record_is_quarantined_and_not_known_bad(tmp_path):
+    import hw_encoder_state as hs
+    path = tmp_path / hs.STATE_NAME
+    path.write_text("{not json", encoding="utf-8")
+    assert hs.is_known_bad(path, {"device": "x"}) is False
+    assert not path.exists() and any(p.name != hs.STATE_NAME for p in tmp_path.iterdir())
+    assert hs.record_failure(path, {"device": "x"}) is True
+    assert hs.is_known_bad(path, {"device": "x"}) is True
