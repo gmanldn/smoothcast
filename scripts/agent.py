@@ -1321,7 +1321,11 @@ def cmd_ship(a: argparse.Namespace) -> int:
                 print(f"PATCH deferred: {exc}; shipping unchanged valid version if guard passes")
         if task is not None:
             try:
-                if changelog.refresh(ROOT, remote_before):
+                # The shared remote-tracking ref may advance during rebase
+                # through another private worktree. Generate from the exact
+                # base now used by the mandatory version-history guard.
+                current_base = git("rev-parse", "origin/develop").strip()
+                if changelog.refresh(ROOT, current_base):
                     changed = sorted(set(changed) | {"CHANGELOG.md"})
             except changelog.ChangelogError as exc:
                 print(f"CHANGELOG REFUSED: {exc}; preserve worktree")
