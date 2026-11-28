@@ -80,24 +80,38 @@ class PortalHostController:
 
         root = Path(__file__).resolve().parents[1]
 
+        import os
+        import paths
+        import restart_intent
+        intent = (lambda: restart_intent.write(paths.cache_dir(), os.getpid()),
+                  lambda: restart_intent.clear(paths.cache_dir()))
+        repo, bounce = root, None
+        if not (root / ".git").exists():     # installed copy: update through its recorded source checkout
+            import sys
+            sys.path[:0] = [str(root / "setup")]
+            try:
+                import checkout_refresh
+                source = checkout_refresh.installed_source(root)
+            except ImportError:
+                source = None
+            if source is not None:
+                repo = source
+                bounce = lambda handoff, delay: update_action.spawn_bounce(  # noqa: E731
+                    source, handoff=handoff, delay=delay)
+
         def preserve() -> bool:
             import importlib.util
-            spec = importlib.util.spec_from_file_location("sc_bounce", root / "bounce.py")
+            spec = importlib.util.spec_from_file_location("sc_bounce", repo / "bounce.py")
             if spec is None or spec.loader is None:
                 return False
             mod = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(mod)
             return bool(mod.qualified_handoff())
 
-        import os
-        import paths
-        import restart_intent
-        intent = (lambda: restart_intent.write(paths.cache_dir(), os.getpid()),
-                  lambda: restart_intent.clear(paths.cache_dir()))
         server.update_runner = w.update_runner = update_action.UpdateRunner(
-            root, channel=settings.UpdateSettings.from_config(cfg).channel,
+            repo, channel=settings.UpdateSettings.from_config(cfg).channel,
             verify=cfg.get("verify_updates") is True, busy=busy, quit_app=quit_app,
-            preserve=preserve, intent=intent)
+            preserve=preserve, intent=intent, bounce=bounce)
 
     def _portal_timing(self) -> tuple[float | None, float]:
         """Position and total runtime for guests; external media uses the receiver's own length."""

@@ -162,3 +162,33 @@ def test_failed_relaunch_clears_intent(tmp_path):
                         intent=(lambda: log.append("intent"), lambda: log.append("clear")), relaunch=lambda: False)
     r.check()
     assert not r.apply()["ok"] and log == ["intent", "clear"]
+
+
+def test_installed_copy_hands_a_preservable_stream_to_bounce(tmp_path):
+    log = []
+    r = ua.UpdateRunner(tmp_path, git=git_table(), busy=lambda: True, preserve=lambda: True,
+                        bounce=lambda handoff, delay: log.append(("bounce", handoff, delay)) or True,
+                        quit_app=lambda: log.append("quit"))
+    r.check()
+    assert r.apply()["ok"] and log == [("bounce", True, 0.0)]       # bounce.py quits the primary itself
+
+
+def test_installed_copy_idle_quits_then_bounces_after_delay(tmp_path):
+    log = []
+    r = ua.UpdateRunner(tmp_path, git=git_table(), bounce=lambda h, d: log.append(("bounce", h, d)) or True,
+                        quit_app=lambda: log.append("quit"))
+    r.check()
+    assert r.apply()["ok"] and log == [("bounce", False, 5.0), "quit"]
+
+
+def test_installed_copy_refuses_unpreservable_playback(tmp_path):
+    log = []
+    r = ua.UpdateRunner(tmp_path, git=git_table(), busy=lambda: True, preserve=lambda: False,
+                        bounce=lambda h, d: log.append(1) or True)
+    r.check()
+    result = r.apply(confirmed=True)
+    assert not result["ok"] and "Stop it" in result["message"] and log == [] and r.state == "available"
+
+
+def test_spawn_bounce_needs_the_script(tmp_path):
+    assert ua.spawn_bounce(tmp_path, handoff=True) is False

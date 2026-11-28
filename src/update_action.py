@@ -39,10 +39,28 @@ def spawn_relaunch(root: Path, delay: float = 3.0) -> bool:
     return True
 
 
+def spawn_bounce(source: Path, *, handoff: bool, delay: float = 0.0) -> bool:
+    """Run the source checkout's ``bounce.py`` detached. It refreshes the installed copy and
+    restarts it; with ``handoff`` it also quits the running primary cooperatively, so a
+    qualified live stream is re-adopted instead of stopped (#626)."""
+    script = Path(source) / "bounce.py"
+    if not script.is_file():
+        return False
+    args = ["--local", "--restart"] if handoff else ["--local"]
+    try:
+        subprocess.Popen(
+            ["sh", "-c", f'sleep {float(delay):g}; exec "$0" "$@"', sys.executable, str(script), *args],
+            cwd=source, start_new_session=True, stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        return False
+    return True
+
+
 class UpdateRunner:
     def __init__(self, repo, *, channel: str = "develop", verify: bool = False,
                  busy=lambda: False, quit_app=lambda: None, relaunch=None, git=_git,
-                 preserve=lambda: False, intent=None) -> None:
+                 preserve=lambda: False, intent=None, bounce=None) -> None:
         self.repo = Path(repo)
         self.channel = channel if channel in CHANNELS else "develop"
         self.verify = verify
@@ -50,6 +68,9 @@ class UpdateRunner:
         # preserve(): the live stream can survive a restart (qualified direct/HLS handoff).
         # intent: (write, clear) callables for the one-use restart intent (#626).
         self._preserve, self._intent = preserve, intent
+        # bounce(handoff, delay): installed copy; ``repo`` is its recorded source checkout and
+        # bounce.py there does the install refresh, cooperative quit and relaunch.
+        self._bounce = bounce
         self._relaunch = relaunch or (lambda: spawn_relaunch(self.repo))
         self._lock = threading.Lock()
         self.state, self.message, self.behind = "idle", "Not checked yet.", 0
@@ -113,8 +134,13 @@ class UpdateRunner:
                 return {"ok": False, "message": "No update is ready. Check for updates first."}
             keep = False
             if self._busy():
-                keep = bool(self._intent) and bool(self._preserve())
-                if not keep and not confirmed:
+                keep = bool(self._intent or self._bounce) and bool(self._preserve())
+                if keep:
+                    pass
+                elif self._bounce:
+                    return {"ok": False, "message": "Playback can't be kept through an update. "
+                            "Stop it, then update."}
+                elif not confirmed:
                     return {"ok": False, "needs_confirmation": True,
                             "message": "Something is playing. Updating restarts SmoothCast and interrupts it."}
             self.state, self.message = "updating", "Installing the update…"
@@ -127,17 +153,19 @@ class UpdateRunner:
         if self._git(self.repo, ["merge", "--ff-only", f"origin/{self.channel}"], 60) is None:
             self._set("failed", "The update could not be applied cleanly. Nothing was changed.")
             return {"ok": False, "message": self.message}
-        if keep:
+        if keep and not self._bounce:
             try:
                 self._intent[0]()
             except Exception:  # noqa: BLE001 - no intent means the stream would stop; fall back to asking
                 keep = False
         self._set("restarting", "Updated. Restarting controls; playback continues…" if keep
                   else "Updated. Restarting SmoothCast…", 0)
-        if not self._relaunch():
-            if keep:
+        started = (self._bounce(keep, 0.0 if keep else 5.0) if self._bounce else self._relaunch())
+        if not started:
+            if keep and not self._bounce:
                 self._intent[1]()
             self._set("failed", "Updated, but SmoothCast could not restart itself. Please reopen it.")
             return {"ok": False, "message": self.message}
-        self._quit()
+        if not (keep and self._bounce):   # bounce.py quits the primary itself on a handoff
+            self._quit()
         return {"ok": True, "message": self.message}
