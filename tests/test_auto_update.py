@@ -1,0 +1,118 @@
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "setup"))
+import auto_update as A  # noqa: E402
+
+TIP = "a" * 40
+GOOD = dict(installed=True, enabled=True, running_commit="b" * 40, staged_commit=TIP,
+            primaries=1, playback=False, handoff_ok=False, transfers=False)
+
+
+def gate(**kw):
+    return A.decide_flip(**{**GOOD, **kw})[0]
+
+
+def test_flip_gate_allows_only_when_safe():
+    assert gate() == "flip"
+    assert gate(playback=True, handoff_ok=True) == "flip"
+    assert gate(playback=True, handoff_ok=False) == "wait"
+    assert gate(transfers=True) == "wait" and gate(transfers=None) == "wait"
+    assert gate(primaries=2) == "wait"
+    assert gate(primaries=0) == "start" and gate(primaries=0, playback=True) == "wait"
+    for key, val in (("installed", False), ("enabled", False), ("staged_commit", None),
+                     ("staged_commit", "b" * 40)):
+        assert gate(**{key: val}) == "none"
+
+
+def test_cadence_is_ten_minutes_with_bounded_backoff():
+    assert A.next_delay(0, rng=lambda: 0) == 600
+    assert A.next_delay(0, rng=lambda: 1) == 660
+    assert A.next_delay(1, rng=lambda: 0) == 1200
+    assert A.next_delay(99, rng=lambda: 0) == 3600
+
+
+def _fake(outputs):
+    calls = []
+
+    def run(cmd, **kw):
+        calls.append(cmd)
+        out = outputs(cmd)
+        if isinstance(out, Exception):
+            raise out
+        return subprocess.CompletedProcess(cmd, 0, stdout=out, stderr="")
+    run.calls = calls
+    return run
+
+
+def test_latest_tip_accepts_only_exact_develop_answer():
+    ok = _fake(lambda c: f"{TIP}\trefs/heads/develop\n")
+    assert A.latest_tip(run=ok) == TIP
+    assert A.latest_tip(run=_fake(lambda c: f"{TIP}\trefs/heads/other")) is None
+    assert A.latest_tip(run=_fake(lambda c: "nonsense")) is None
+    assert A.latest_tip(run=_fake(lambda c: subprocess.TimeoutExpired("git", 1))) is None
+
+
+def test_stage_candidate_refuses_foreign_origin_and_bad_sha(tmp_path):
+    for origin, tip in (("https://evil.example/x.git", TIP), (A.ORIGIN, "xyz")):
+        try:
+            A.stage_candidate(tmp_path, tip, origin=origin, run=_fake(lambda c: ""))
+        except A.StageError:
+            continue
+        raise AssertionError("expected StageError")
+    assert list(tmp_path.iterdir()) == []
+
+
+def _clone_runner(head, sig="N"):
+    def out(cmd):
+        if "clone" in cmd:
+            Path(cmd[-1]).mkdir(parents=True)
+            return ""
+        if "rev-parse" in cmd:
+            return head
+        if "log" in cmd:
+            return sig
+        return ""
+    return _fake(out)
+
+
+def test_stage_candidate_accepts_unsigned_exact_sha(tmp_path):
+    path = A.stage_candidate(tmp_path, TIP, run=_clone_runner(TIP))
+    assert path == tmp_path / TIP[:12] and path.is_dir()
+    assert not [p for p in tmp_path.iterdir() if p.name.startswith(".")]   # scratch cleaned
+
+
+def test_stage_candidate_rejects_moved_head_and_bad_signature(tmp_path):
+    for runner in (_clone_runner("c" * 40), _clone_runner(TIP, sig="B"), _clone_runner(TIP, sig="R")):
+        try:
+            A.stage_candidate(tmp_path, TIP, run=runner)
+        except A.StageError:
+            assert not (tmp_path / TIP[:12]).exists()
+            continue
+        raise AssertionError("expected StageError")
+
+
+def test_prune_keeps_newest_two(tmp_path):
+    for i, name in enumerate("abc"):
+        d = tmp_path / name
+        d.mkdir()
+        os.utime(d, (1000 + i, 1000 + i))
+    A.prune(tmp_path)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["b", "c"]
+
+
+def test_transfers_busy_uses_recent_partial_files(tmp_path):
+    assert A.transfers_busy([tmp_path]) is False
+    assert A.transfers_busy([tmp_path / "missing"]) is False
+    part = tmp_path / "x.partial"
+    part.write_bytes(b"1")
+    assert A.transfers_busy([tmp_path]) is True
+    old = time.time() - 3600
+    os.utime(part, (old, old))
+    assert A.transfers_busy([tmp_path]) is False
+    (tmp_path / ".y.upload.tmp").write_bytes(b"1")
+    assert A.transfers_busy([tmp_path]) is True
