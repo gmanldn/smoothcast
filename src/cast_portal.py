@@ -16,6 +16,7 @@ import lan_interfaces
 import portal
 import portal_status
 import portal_commands
+import portal_service
 import settings
 import settings_catalog
 import command_trace
@@ -36,7 +37,9 @@ class PortalController:
         if w._closing:
             return False
         address = lan_interfaces.select_private_lan_ip()
-        if address == w._portal_ip and w._portal is not None:
+        service = getattr(w, "_portal_service", None)
+        if (address == w._portal_ip and w._portal is not None and service is not None
+                and service.healthy()):
             return True
         w._stop_portal()
         if not address:
@@ -75,6 +78,9 @@ class PortalController:
             )
             w._set_room_join_link(None, "Room unavailable — check network settings")
             return True
+        service = portal_service.PortalService(lambda: w._portal)
+        service.start()
+        w._portal_service = service
         print(f"SmoothCast web GUI: {w._portal.url}", flush=True)
         entry = entry_name.EntryName(address, w._portal.port)
         entry.apply(True)
@@ -145,10 +151,12 @@ class PortalController:
             w._portal_activity_timer = None
         w._portal_activity_period = None
         try:
-            if current is not None:
+            service, w._portal_service = getattr(w, "_portal_service", None), None
+            if service is not None or current is not None:
                 from supervisor import bounded
 
-                finished, error = bounded(current.stop, 3.0, name="stop-portal")
+                stop = service.stop if service is not None else current.stop
+                finished, error = bounded(stop, 3.0, name="stop-portal")
                 if error is not None:
                     print(f"SmoothCast portal shutdown failed: {type(error).__name__}", flush=True)
                 elif not finished:

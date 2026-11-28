@@ -248,7 +248,7 @@ class GuardTests(unittest.TestCase):
         obj = window()
         obj._portal = mock.Mock()
         release = threading.Event()
-        obj._portal.stop.side_effect = lambda: release.wait(3)
+        obj._portal.stop.side_effect = lambda: release.wait(30)
         started = time.monotonic()
         try:
             with mock.patch("cast_mesh.stop"), mock.patch("builtins.print") as log:
