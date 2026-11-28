@@ -481,22 +481,28 @@ def test_release_confirmation_prevents_false_advisory_cleanup(monkeypatch):
         agent.release(584, "finish.")
 
 
-def test_heartbeat_requires_server_confirmation(monkeypatch):
+def test_heartbeat_propagates_arbitrated_renewal_failure(monkeypatch):
     claim = marker_comment(10, 584, 1, "ours", ["src/a.py"])
-
-    def fake_gh(*args):
-        if args[0].endswith("/comments?per_page=100"):
-            return [claim]
-        if args[:2] == ("-X", "PATCH"):
-            return {}  # Unknown server outcome must not be accepted as refreshed.
-        raise AssertionError(args)
-
-    monkeypatch.setattr(agent, "gh", fake_gh)
+    monkeypatch.setattr(agent, "issue_comments", lambda _number: [claim])
     monkeypatch.setattr(agent, "agent_id", lambda: "ours")
     monkeypatch.setattr(agent, "utcnow", lambda: NOW)
-    import pytest
-    with pytest.raises(agent.td.DigestError, match="did not confirm heartbeat"):
-        agent.cmd_heartbeat(agent.build_parser().parse_args(["heartbeat", "584"]))
+    monkeypatch.setattr(agent, "cmd_claim", lambda _args: 3)
+    assert agent.cmd_heartbeat(agent.build_parser().parse_args(["heartbeat", "584"])) == 3
+
+
+def test_heartbeat_renews_with_new_arbitrated_claim_event(monkeypatch):
+    current = marker_comment(12, 584, 3, "me", ["src/a.py", "src/b.py"], ttl=45)
+    monkeypatch.setattr(agent, "issue_comments", lambda _number: [current])
+    monkeypatch.setattr(agent, "agent_id", lambda: "me")
+    monkeypatch.setattr(agent, "utcnow", lambda: NOW)
+    requested = []
+    monkeypatch.setattr(agent, "cmd_claim", lambda args: requested.append(args) or 0)
+    args = agent.build_parser().parse_args(["heartbeat", "584"])
+    assert agent.cmd_heartbeat(args) == 0
+    assert len(requested) == 1
+    assert requested[0].number == 584
+    assert requested[0].files == "src/a.py,src/b.py"
+    assert requested[0].ttl == 45
 
 
 def test_scope_expansion_fences_new_source_files_and_persists_metadata(monkeypatch, tmp_path):

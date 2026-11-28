@@ -832,19 +832,18 @@ def cmd_heartbeat(a: argparse.Namespace) -> int:
     if not isinstance(comments, list):
         raise td.DigestError(f"cannot inspect claims on #{a.number}")
     live = active_claims(parse_events(comments), utcnow())
-    owned = {c["id"] for c in live if c["agent"] == me and c["issue"] == a.number}
-    for c in reversed(comments):
-        if c.get("id") not in owned:
-            continue
-        m = _MARK.search(c.get("body") or "")
-        if m and m.group(1) == "claim":
-            new = re.sub(r"beat=\d+", f"beat={int(time.time())}", c["body"])
-            updated = gh("-X", "PATCH", f"repos/{REPO}/issues/comments/{c['id']}",
-                         "-f", f"body={new}")
-            if not isinstance(updated, dict) or updated.get("id") != c["id"]:
-                raise td.DigestError(f"GitHub did not confirm heartbeat on #{a.number}")
+    mine = [c for c in live if c["agent"] == me and c["issue"] == a.number]
+    if mine:
+        # Renew with a new immutable ledger event instead of editing the old
+        # claim in place. A release or competing claim published during a slow
+        # PATCH could otherwise be overtaken by updated_at and appear revived.
+        current = max(mine, key=lambda c: c["id"])
+        renewed = cmd_claim(argparse.Namespace(
+            number=a.number, files=",".join(sorted(current["files"])),
+            ttl=safe_claim_ttl(current["ttl"])))
+        if renewed == 0:
             print(f"lease on #{a.number} refreshed")
-            return 0
+        return renewed
     print(f"no live claim by {me} on #{a.number}; claim again instead of reviving an expired lease")
     return 1
 
