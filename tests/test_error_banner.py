@@ -2,10 +2,13 @@
 from __future__ import annotations
 
 from pathlib import Path
+import sys
+from types import SimpleNamespace
 
 import pytest
 
 import error_banner
+import error_banner_ui
 import errors
 import failure_boundary
 
@@ -61,10 +64,41 @@ def test_recent_history_is_bounded_to_the_last_few_codes():
     assert text.count("- media.unavailable") == 3
 
 
-def test_ui_glue_never_touches_tracebacks_or_exception_arguments():
-    source = (ROOT / "src" / "error_banner_ui.py").read_text(encoding="utf-8")
-    import re
-    assert "traceback" not in source and not re.search(r"failure\.detail\b", source)
+def test_ui_details_dialog_never_exposes_tracebacks_or_exception_arguments(monkeypatch):
+    presented = []
+
+    class Dialog:
+        @classmethod
+        def new(cls, title, body):
+            return cls(title, body)
+
+        def __init__(self, title, body):
+            self.title, self.body = title, body
+
+        def add_response(self, *_args):
+            pass
+
+        def set_default_response(self, *_args):
+            pass
+
+        def connect(self, *_args):
+            pass
+
+        def present(self, _window):
+            presented.append((self.title, self.body))
+
+    adw = SimpleNamespace(AlertDialog=Dialog,
+                          ResponseAppearance=SimpleNamespace(SUGGESTED="suggested"))
+    monkeypatch.setitem(sys.modules, "gi", SimpleNamespace(repository=SimpleNamespace(Adw=adw)))
+    monkeypatch.setitem(sys.modules, "gi.repository", SimpleNamespace(Adw=adw))
+    canary = "Traceback /home/sam/private-film.mkv token=secret-value"
+    error_banner_ui.show_details(SimpleNamespace(), _failure("media.unavailable", canary))
+
+    assert len(presented) == 1
+    title, body = presented[0]
+    assert title and "How to fix it:" in body and "Code: media.unavailable" in body
+    assert all(value not in title + body for value in (
+        "Traceback", "/home/sam", "private-film.mkv", "secret-value"))
 
 
 @pytest.mark.parametrize("limit", [0, -1, -20])
