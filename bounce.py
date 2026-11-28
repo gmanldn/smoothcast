@@ -87,7 +87,8 @@ def _prepare_install(target: str, *, handoff: bool = False) -> bool:
     installed = sc._installed_root(platform)
     if installed is None or installed == ROOT.resolve():
         return True  # Canonical launcher owns first-time setup.
-    running = lambda: launch.gui_instances(all_installations=True)
+    def running():
+        return launch.gui_instances(all_installations=True)
     if running() or (_saved_playback() and not handoff):
         print("SmoothCast became active; update deferred.")
         return False

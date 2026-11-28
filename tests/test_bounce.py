@@ -102,7 +102,9 @@ def test_qualified_handoff_table(tmp_path, monkeypatch):
 def test_failed_handoff_clears_intent_and_leaves_primary(tmp_path, monkeypatch):
     monkeypatch.syspath_prepend(str(Path(bounce.__file__).parent / "setup"))
     monkeypatch.syspath_prepend(str(Path(bounce.__file__).parent / "src"))
-    import launch, paths, restart_intent
+    import launch
+    import paths
+    import restart_intent
     monkeypatch.setattr(launch, "gui_instances", lambda **kw: [4242])      # never exits
     monkeypatch.setattr(paths, "cache_dir", lambda home=None: tmp_path)
     monkeypatch.setattr(bounce.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 0))
