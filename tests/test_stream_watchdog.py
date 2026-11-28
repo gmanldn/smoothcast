@@ -1,6 +1,7 @@
 """P0 #17: deterministic, GTK-free playback stall and retry tests."""
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
@@ -159,7 +160,9 @@ def test_existing_ui_tick_calls_watchdog_without_new_timer_or_cast():
     source = main_window_methods()["_tick"]
     assert "stream_watchdog.recover_window(self, snapshot, position)" in source
     init_source = main_window_methods()["__init__"]
-    assert "self._stream_watchdog = stream_watchdog.StreamWatchdog()" in init_source
+    assert "self._playback_status = PlaybackStatusState()" in init_source
+    playback_state = (Path(__file__).parents[1] / "src" / "playback_status_state.py").read_text()
+    assert "default_factory=stream_watchdog.StreamWatchdog" in playback_state
     timer_source = main_window_methods()["_sync_ui_timers"]
     assert 'w._set_ui_timer("seek", schedule.seek_ms, w._tick)' in timer_source
     assert 'w._set_ui_timer("watchdog", schedule.watchdog_ms, w._hidden_watchdog_tick)' in timer_source

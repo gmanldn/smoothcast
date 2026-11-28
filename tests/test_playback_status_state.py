@@ -25,3 +25,4 @@ def test_playback_status_defaults_and_independent_instances():
         "https://media.example/movie.m3u8", True)
     assert (second.device_info, second.device_state, second.external, second.now_playing,
             second.url_cast_url, second.url_cast_seen) == (None, "IDLE", False, None, None, False)
+    assert first.stream_watchdog is not second.stream_watchdog

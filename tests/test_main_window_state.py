@@ -55,7 +55,7 @@ UI_AND_WIRING = frozenset({
     "_set_ui_timer", "_settings_card", "_show_portal_qr", "_shutdown_plan", "_sleep_fade_tick",
     "_sleep_fader", "_sleep_stop_url_cast", "_sleep_tick", "_sleep_timer",
     "_start_window_timers", "_startup_height", "_startup_width", "_stop_house_services",
-    "_stop_portal", "_stop_ui_timers", "_stream_watchdog", "_subs_cache", "_subs_file_chosen",
+    "_stop_portal", "_stop_ui_timers", "_subs_cache", "_subs_file_chosen",
     "_subtitle_files", "_subtitles", "_sync_host_setting_widgets",
     "_sync_portal_activity_timer", "_sync_portal_guest_roster", "_sync_ui_timers", "_syncing",
     "_timed_subtitle_preview", "_timer_ids", "_timer_periods", "_timers_enabled", "_ui_playing",
@@ -171,3 +171,24 @@ def test_url_cast_ownership_properties_forward_to_playback_status():
     assert proxy._url_cast_url == "https://media.example/movie.m3u8"
     assert proxy._url_cast_seen is True
     assert proxy._playback_status.url_cast_seen is True
+
+
+def test_stream_watchdog_property_forwards_to_playback_status():
+    source = SRC.read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    window = next(node for node in tree.body
+                  if isinstance(node, ast.ClassDef) and node.name == "MainWindow")
+    methods = [node for node in window.body
+               if isinstance(node, ast.FunctionDef) and node.name == "_stream_watchdog"]
+    lines = source.splitlines()
+    method = methods[0]
+    definition = textwrap.indent(
+        "\n".join(lines[min(d.lineno for d in method.decorator_list) - 1:method.end_lineno]),
+        "    ",
+    )
+    namespace = {}
+    exec(compile("class PlaybackProxy:\n" + definition, "<watchdog-proxy>", "exec"), namespace)
+    proxy = namespace["PlaybackProxy"]()
+    watchdog = SimpleNamespace()
+    proxy._playback_status = SimpleNamespace(stream_watchdog=watchdog)
+    assert proxy._stream_watchdog is watchdog

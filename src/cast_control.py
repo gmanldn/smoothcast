@@ -182,7 +182,6 @@ class MainWindow(UiMixin, SessionMixin, Adw.ApplicationWindow):
         self._scan_again = False
         self.tracker = PositionTracker()
         self.ab_repeat = ab_repeat.ABRepeat()
-        self._stream_watchdog = stream_watchdog.StreamWatchdog()
         self._volume_job: int | None = None
         self._volume_target: str | None = None
         self._volume_user_ts = 0.0
@@ -346,6 +345,10 @@ class MainWindow(UiMixin, SessionMixin, Adw.ApplicationWindow):
     @_url_cast_seen.setter
     def _url_cast_seen(self, value: bool) -> None:
         self._playback_status.url_cast_seen = bool(value)
+
+    @property
+    def _stream_watchdog(self) -> stream_watchdog.StreamWatchdog:
+        return self._playback_status.stream_watchdog
 
     @property
     def devices(self) -> list:
