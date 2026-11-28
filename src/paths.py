@@ -45,6 +45,25 @@ def data_dir(home: Path | None = None) -> Path:
     return _env_dir("XDG_DATA_HOME", home / ".local" / "share") / APP_DIR
 
 
+def state_dir(home: Path | None = None) -> Path:
+    """Per-user durable state that can be regenerated separately from config."""
+    home = home or Path.home()
+    if sys.platform == "win32":
+        return _env_dir("APPDATA", home / "AppData" / "Roaming") / APP_DIR
+    return _env_dir("XDG_STATE_HOME", home / ".local" / "state") / APP_DIR
+
+
+def runtime_dir(home: Path | None = None) -> Path:
+    """Per-user runtime files; fall back to private cache when unavailable."""
+    home = home or Path.home()
+    if sys.platform == "win32":
+        return _env_dir("LOCALAPPDATA", home / "AppData" / "Local") / APP_DIR / "runtime"
+    runtime = os.environ.get("XDG_RUNTIME_DIR", "")
+    if runtime and os.path.isabs(runtime):
+        return Path(runtime) / APP_DIR
+    return cache_dir(home) / "runtime"
+
+
 def ensure_private(path: Path) -> Path:
     """Create ``path`` (and parents) with owner-only permissions where supported."""
     path.mkdir(parents=True, exist_ok=True, mode=0o700)
