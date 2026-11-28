@@ -67,8 +67,12 @@ class QueuePrewarmController:
             )
 
         def done(results):
-            w._queue_prewarm_cancel = None
-            if w._closing or w._next_queue_item() != target:
+            current = (generation == w._queue_prewarm_generation
+                       and w._queue_prewarm_cancel is cancel)
+            if current:
+                w._queue_prewarm_cancel = None
+            if (not current or cancel.is_set() or w._closing
+                    or w._next_queue_item() != target):
                 return
             queue_metadata.publish_media(
                 w._media_cache, w.queue, results,
@@ -79,8 +83,12 @@ class QueuePrewarmController:
                 w._rebuild_queue()
 
         def failed(message):
-            w._queue_prewarm_cancel = None
-            if not w._closing and "prewarm cancelled" not in str(message).lower():
+            current = (generation == w._queue_prewarm_generation
+                       and w._queue_prewarm_cancel is cancel)
+            if current:
+                w._queue_prewarm_cancel = None
+            if (current and not cancel.is_set() and not w._closing
+                    and "prewarm cancelled" not in str(message).lower()):
                 w._console(f"Next-item prewarm unavailable: {message}")
 
         Async.run(
