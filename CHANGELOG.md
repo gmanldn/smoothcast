@@ -8,15 +8,21 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: a380607323be09ac96c3850ab9ddd07cf82e4add -->
+<!-- sc-changelog-through: 6cfd4bd1e2d04ac6e26e589010050f9ba75a692f -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **19:40:16 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **19:41:22 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **19:41:22 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`6cfd4bd1e2d0`](https://github.com/gmanldn/smoothcast/commit/6cfd4bd1e2d04ac6e26e589010050f9ba75a692f)
+
+- 🟩 **19:41:05 · Feature** — feat: supervise portal lifecycle and health (Refs #692) · [`c3633ab67931`](https://github.com/gmanldn/smoothcast/commit/c3633ab679312f4a721536dc47f4e0c9023362d8)
 
 - ⬜ **19:40:16 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`a380607323be`](https://github.com/gmanldn/smoothcast/commit/a380607323be09ac96c3850ab9ddd07cf82e4add)
 
 - 🟩 **19:40:16 · Feature** — feat: pure interface scoring for LAN source selection, VPN/virtual-aware (Refs #210) · [`840f1c8eccc4`](https://github.com/gmanldn/smoothcast/commit/840f1c8eccc4d6aaa35de78303f5b79fded3fb0a)
+
+- ⬜ **19:40:16 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`5d3c5c8637a5`](https://github.com/gmanldn/smoothcast/commit/5d3c5c8637a5533c565103028d6512fcc91aec26)
 
 - ⬜ **19:39:39 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`5708e4547cab`](https://github.com/gmanldn/smoothcast/commit/5708e4547cabf7e9319387e24f67f317fdecba7e)
 
