@@ -8,13 +8,19 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: 67490726b4123f6e5dad2e03e9216a3fba765928 -->
+<!-- sc-changelog-through: 064d336d4368752db3df9a37307de4e2b9a33459 -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **21:05:07 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **21:05:39 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **21:05:38 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`064d336d4368`](https://github.com/gmanldn/smoothcast/commit/064d336d4368752db3df9a37307de4e2b9a33459)
+
+- 🟥 **21:05:14 · Fix** — fix: push recovery banner to web guests at once via the event key (Refs #769) · [`b31076941d41`](https://github.com/gmanldn/smoothcast/commit/b31076941d41e96709c1784cab785b11f6ee1ca4)
 
 - ⬜ **21:05:07 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`67490726b412`](https://github.com/gmanldn/smoothcast/commit/67490726b4123f6e5dad2e03e9216a3fba765928)
+
+- ⬜ **21:05:07 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`4d2292f70912`](https://github.com/gmanldn/smoothcast/commit/4d2292f709125bc6f112cd84f700dc58c8cb04f6)
 
 - 🟥 **21:04:44 · Fix** — fix: justify broad DLNA cleanup boundaries (Refs #694) · [`bef598203ba8`](https://github.com/gmanldn/smoothcast/commit/bef598203ba8c2c651df15cc0e73d5621e8b7cb5)
 
