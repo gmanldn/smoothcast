@@ -8,13 +8,21 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: 7f8617a3066a41e1361e615cfd439bced85fdd4a -->
+<!-- sc-changelog-through: bcc2d4b0be8bf325209698afaf429077d3a39c45 -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **18:57:58 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **19:01:43 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **19:01:43 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`bcc2d4b0be8b`](https://github.com/gmanldn/smoothcast/commit/bcc2d4b0be8bf325209698afaf429077d3a39c45)
+
+- 🟨 **19:01:43 · Documentation** — docs: MSI upgrade, repair, uninstall contract (Refs #532) · [`ba25c4f2a41e`](https://github.com/gmanldn/smoothcast/commit/ba25c4f2a41ec9ee5da7a9eb74b3157b856cdfc9)
+
+- 🟨 **19:01:43 · Documentation** — docs: MSI upgrade, repair, uninstall contract (Refs #532) · [`656c05207fb5`](https://github.com/gmanldn/smoothcast/commit/656c05207fb5ff31aeb932259c12a9ee56a6764f)
 
 - ⬜ **18:57:58 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`7f8617a3066a`](https://github.com/gmanldn/smoothcast/commit/7f8617a3066a41e1361e615cfd439bced85fdd4a)
+
+- ⬜ **18:57:58 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`528baa678524`](https://github.com/gmanldn/smoothcast/commit/528baa67852433ba9c89eecddbd0aae44ddca207)
 
 - 🟩 **18:57:43 · Feature** — feat(update): offline release-notes reader for the Updates group (Refs #582) · [`aa7c900ab079`](https://github.com/gmanldn/smoothcast/commit/aa7c900ab0797ca198f3e4356600ce2275c9cce0)
 
