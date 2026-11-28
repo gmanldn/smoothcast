@@ -8,15 +8,21 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: 13fe85a7285ec6a2912ae51bd4a66bfff3cda09c -->
+<!-- sc-changelog-through: 88c72fa0cf673993dde03baeee137ceab660902a -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **20:28:09 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **20:28:26 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **20:28:26 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`88c72fa0cf67`](https://github.com/gmanldn/smoothcast/commit/88c72fa0cf673993dde03baeee137ceab660902a)
+
+- 🟪 **20:28:25 · Tests** — test: Windows virtual adapters lose to physical LAN with no receiver (Refs #210) · [`b0dbb7b7b264`](https://github.com/gmanldn/smoothcast/commit/b0dbb7b7b2642ae2b4d36a96b7b1d9aa058bc288)
 
 - ⬜ **20:28:09 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`13fe85a7285e`](https://github.com/gmanldn/smoothcast/commit/13fe85a7285ec6a2912ae51bd4a66bfff3cda09c)
 
 - 🟩 **20:28:09 · Feature** — feat(storage): validate a chosen buffering/upload folder (Refs #767) · [`597e99b2bc79`](https://github.com/gmanldn/smoothcast/commit/597e99b2bc79f43001af96b196dea1140c76ebf6)
+
+- ⬜ **20:28:09 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`73358a715e1c`](https://github.com/gmanldn/smoothcast/commit/73358a715e1ce0c003723718671e7101356e4538)
 
 - ⬜ **20:24:32 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`beac2bf37c8a`](https://github.com/gmanldn/smoothcast/commit/beac2bf37c8a831d8bec44ff6b120554f4f5f73d)
 
