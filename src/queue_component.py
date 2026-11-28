@@ -11,8 +11,10 @@ import playlist_control
 
 
 class QueueComponent:
-    def __init__(self, paths: list[str]):
-        self.paths = paths
+    def __init__(self, paths: list[str] | None = None):
+        self.paths = paths if paths is not None else []
+        self.durations: dict[str, float] = {}
+        self.selected_index: int | None = None
 
     def add(self, new_paths: list[str]) -> list[str]:
         """Append paths not already queued (also de-duplicating within the call); return those added."""

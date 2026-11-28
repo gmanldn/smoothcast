@@ -53,6 +53,7 @@ from cast_ui import UiMixin
 from cast_settings import SettingsCardController
 from cast_discovery import DeviceDiscoveryController
 from cast_queue import QueueController
+from queue_component import QueueComponent
 from music_import_ui import MusicImportController
 from playlist_ui import PlaylistController
 from queue_prewarm_ui import QueuePrewarmController
@@ -72,6 +73,7 @@ from room_checkpoint_ui import RoomCheckpointController
 class MainWindow(UiMixin, SessionMixin, Adw.ApplicationWindow):
     def __init__(self, app) -> None:
         super().__init__(application=app)
+        self._queue_component = QueueComponent()
         self._retry = RetryController(self)
         self._portal_queue = PortalQueueController.install(self)
         self._lifecycle = LifecycleController.install(self)
@@ -183,10 +185,7 @@ class MainWindow(UiMixin, SessionMixin, Adw.ApplicationWindow):
         self.poll_busy = False
         self.scan_busy = False
         self._scan_again = False
-        self.queue: list[str] = []
-        self.queue_durations: dict[str, float] = {}
         self.now_playing: str | None = None
-        self.selected_index: int | None = None
         self.tracker = PositionTracker()
         self.ab_repeat = ab_repeat.ABRepeat()
         self._stream_watchdog = stream_watchdog.StreamWatchdog()
@@ -257,6 +256,30 @@ class MainWindow(UiMixin, SessionMixin, Adw.ApplicationWindow):
         self._install_shortcuts()
         self._apply_color_scheme()
         self._refresh_controls()
+
+    @property
+    def queue(self) -> list[str]:
+        return self._queue_component.paths
+
+    @queue.setter
+    def queue(self, value: list[str]) -> None:
+        self._queue_component.paths = value
+
+    @property
+    def queue_durations(self) -> dict[str, float]:
+        return self._queue_component.durations
+
+    @queue_durations.setter
+    def queue_durations(self, value: dict[str, float]) -> None:
+        self._queue_component.durations = value
+
+    @property
+    def selected_index(self) -> int | None:
+        return self._queue_component.selected_index
+
+    @selected_index.setter
+    def selected_index(self, value: int | None) -> None:
+        self._queue_component.selected_index = value
 
 
 class CastControlApp(AppLifecycleMixin, jank_ui.JankMonitorMixin,

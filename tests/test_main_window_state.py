@@ -13,19 +13,22 @@ from __future__ import annotations
 
 import ast
 import pathlib
+import textwrap
+from types import SimpleNamespace
 
 SRC = pathlib.Path(__file__).parents[1] / "src" / "cast_control.py"
 
 BUSINESS_STATE = frozenset({
     "ab_repeat", "busy", "cfg", "device_info",
     "device_state", "devices", "dlna_devices", "external", "local_playback", "media", "meter",
-    "monitor", "now_playing", "poll_busy", "preview", "queue",
-    "queue_durations", "scan_busy", "selected_index", "session",
+    "monitor", "now_playing", "poll_busy", "preview",
+    "scan_busy", "session",
     "tracker", "update_notice",
 })
 
 UI_AND_WIRING = frozenset({
     "action_find_house", "app", "console_lines", "on_library_folders_changed", "reload_house_services",
+    "_queue_component",
     "_adjust_audio_delay", "_adjust_subtitle_delay", "_attach_update_runner", "_av",
     "_bind_surface_resize", "_build_network_activity_card", "_build_settings_card",
     "_cancel_seek_resume", "_cast_starting", "_closing", "_closing_hold", "_copy_portal_link",
@@ -81,4 +84,31 @@ def test_allowlist_has_no_stale_entries():
 
 
 def test_business_state_does_not_grow_past_audit():
-    assert len(BUSINESS_STATE) <= 22, "business state on the window must shrink, not grow"
+    assert len(BUSINESS_STATE) <= 19, "business state on the window must shrink, not grow"
+
+
+def test_queue_properties_forward_legacy_callers_to_the_component():
+    source = SRC.read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    window = next(node for node in tree.body
+                  if isinstance(node, ast.ClassDef) and node.name == "MainWindow")
+    names = {"queue", "queue_durations", "selected_index"}
+    methods = [node for node in window.body
+               if isinstance(node, ast.FunctionDef) and node.name in names]
+    lines = source.splitlines()
+    definitions = "\n\n".join(
+        textwrap.indent("\n".join(lines[min(d.lineno for d in method.decorator_list) - 1:
+                                              method.end_lineno]), "    ")
+        for method in methods
+    )
+    namespace = {}
+    exec(compile("class QueueProxy:\n" + definitions, "<queue-proxy>", "exec"), namespace)
+    proxy = namespace["QueueProxy"]()
+    proxy._queue_component = SimpleNamespace(paths=[], durations={}, selected_index=None)
+
+    proxy.queue = ["film.mkv"]
+    proxy.queue_durations = {"film.mkv": 90.0}
+    proxy.selected_index = 0
+    assert proxy.queue is proxy._queue_component.paths
+    assert proxy.queue_durations == {"film.mkv": 90.0}
+    assert proxy.selected_index == 0

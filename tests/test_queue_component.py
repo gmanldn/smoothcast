@@ -1,6 +1,17 @@
 from queue_component import QueueComponent
 
 
+def test_component_owns_live_queue_metadata():
+    paths = ["a", "b"]
+    component = QueueComponent(paths)
+    assert component.paths is paths
+    assert component.durations == {} and component.selected_index is None
+    component.durations["a"] = 42.0
+    component.selected_index = 1
+    assert (component.paths, component.durations, component.selected_index) == (
+        ["a", "b"], {"a": 42.0}, 1)
+
+
 def test_add_skips_duplicates_and_keeps_list_identity():
     q: list[str] = ["a"]
     c = QueueComponent(q)
