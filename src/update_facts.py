@@ -56,9 +56,14 @@ def check_now(cfg: dict, root) -> str:
     return f"{status.headline}. {status.detail} Version {release}. No files were changed."
 
 
-def start_check(cfg: dict, root, on_done) -> None:
-    """Run ``check_now`` on the bounded network pool; ``on_done(text)`` is called from a worker."""
+def start_check(cfg: dict, root, on_done) -> bool:
+    """Run ``check_now`` on the bounded network pool; report whether it was accepted."""
     import task_runtime
     rt = task_runtime.shared()
-    rt.submit("network", rt.scope(deadline=60.0), lambda _s: check_now(cfg, root),
-              lambda result, error: on_done(result if error is None else f"Update check failed: {error}"))
+    future = rt.submit(
+        "network", rt.scope(deadline=60.0), lambda _s: check_now(cfg, root),
+        lambda result, error: on_done(
+            result if error is None else f"Update check failed: {error}"
+        ),
+    )
+    return future is not None

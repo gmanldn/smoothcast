@@ -39,9 +39,11 @@ class UpdatePreferencesMixin:
             return False
 
         try:
-            update_facts.start_check(
+            started = update_facts.start_check(
                 dict(self.owner.cfg), _ROOT, lambda text: GLib.idle_add(done, text)
             )
+            if not started:
+                GLib.idle_add(done, "The update check could not start. Please try again.")
         except Exception:  # noqa: BLE001 - a rejected background task must leave retry available
             GLib.idle_add(done, "The update check could not start. Please try again.")
 

@@ -264,3 +264,23 @@ def test_check_now_reports_notice_or_honest_not_found(tmp_path, monkeypatch):
         raise RuntimeError("x")
     monkeypatch.setattr(uc, "find_candidate", boom)
     assert "failed" in uf.check_now({}, tmp_path)
+
+
+def test_start_check_reports_when_runtime_rejects_or_accepts_task(tmp_path, monkeypatch):
+    import task_runtime
+
+    class FakeRuntime:
+        accepted = None
+
+        def scope(self, *, deadline):
+            assert deadline == 60.0
+            return object()
+
+        def submit(self, *_args):
+            return self.accepted
+
+    runtime = FakeRuntime()
+    monkeypatch.setattr(task_runtime, "shared", lambda: runtime)
+    assert uf.start_check({}, tmp_path, lambda _text: None) is False
+    runtime.accepted = object()
+    assert uf.start_check({}, tmp_path, lambda _text: None) is True
