@@ -85,14 +85,16 @@ class MainTests(unittest.TestCase):
         self.assertEqual(body["schema"], upgrade.SCHEMA)
         self.assertFalse(body["ok"])
 
-    def test_invalid_base_version_fails_without_writing(self):
+    def test_invalid_base_version_writes_a_red_preflight_report(self):
         with tempfile.TemporaryDirectory() as folder:
             report = Path(folder) / "upgrade.json"
             argv = ["--fixture-a", "a", "--fixture-b", "b", "--report", str(report),
                     "--base-version", "nope", "--dry-run"]
             with mock.patch("sys.stderr", new=io.StringIO()):
                 self.assertEqual(upgrade.main(argv), 1)
-            self.assertFalse(report.exists())
+            body = json.loads(report.read_text(encoding="utf-8"))
+            self.assertFalse(body["ok"])
+            self.assertEqual(body["steps"][0]["name"], "preflight")
 
 
 if __name__ == "__main__":

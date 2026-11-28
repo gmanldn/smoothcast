@@ -1,5 +1,6 @@
 """Exercise MSI matrix control flow without starting Windows Installer."""
 import hashlib
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -29,6 +30,21 @@ def test_registry_query_treats_missing_uninstall_key_as_no_registration():
     assert "Get-ChildItem -LiteralPath $root" in matrix._UNINSTALL
     run = Mock(return_value=subprocess.CompletedProcess([], 0, stdout=""))
     assert matrix.registered_version(run) == ""
+
+
+def test_preflight_failure_writes_red_machine_readable_report(tmp_path, monkeypatch):
+    report = tmp_path / "dist" / "upgrade.json"
+    monkeypatch.setattr(matrix, "run_matrix",
+                        Mock(side_effect=matrix.UpgradeError("registration query failed")))
+    assert matrix.main([
+        "--fixture-a", "a.msi", "--fixture-b", "b.msi", "--report", str(report),
+        "--base-version", "2.0.40", "--commit", "abc", "--runner", "test",
+    ]) == 1
+    body = json.loads(report.read_text(encoding="utf-8"))
+    assert body["ok"] is False
+    assert body["commit"] == "abc"
+    assert body["steps"][0]["status"] == "fail"
+    assert all(step["status"] == "untested" for step in body["steps"][1:])
 
 
 @pytest.mark.parametrize("message", ["MSI operation timed out; discard the target",

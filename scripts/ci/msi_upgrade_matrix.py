@@ -312,6 +312,23 @@ def dry_run(version_a: str, version_b: str, fixtures: dict) -> dict:
                   fixtures=named, steps=steps)
 
 
+def _preflight_failure(options: argparse.Namespace, exc: Exception) -> dict:
+    """Retain a red, path-safe report when validation fails before the matrix starts."""
+    detail = (str(exc)[:240] if isinstance(exc, InstallerError)
+              else f"{type(exc).__name__} before lifecycle steps")
+    steps = [{"name": "preflight", "action": "validate", "fixture": "none",
+              "status": "fail", "detail": detail}]
+    steps.extend(step_record(spec, ok=False, detail="untested: preflight failed")
+                 for spec in plan())
+    for step in steps[1:]:
+        step["status"] = "untested"
+    return {"schema": SCHEMA, "commit": options.commit,
+            "version": options.base_version, "os_build": options.os_build,
+            "runner": options.runner, "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "duration_seconds": 0.0, "fixtures": {"a": "unverified", "b": "unverified"},
+            "steps": steps, "ok": False}
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--fixture-a", type=Path, required=True)
@@ -334,6 +351,11 @@ def main(argv: list[str] | None = None) -> int:
                                 report=options.report, os_build=options.os_build,
                                 runner=options.runner, commit=options.commit)
     except (InstallerError, OSError, subprocess.SubprocessError) as exc:
+        options.report.parent.mkdir(parents=True, exist_ok=True)
+        options.report.write_text(
+            json.dumps(_preflight_failure(options, exc), indent=2, sort_keys=True) + "\n",
+            encoding="utf-8", newline="\n",
+        )
         print(f"MSI upgrade matrix failed: {exc}", file=sys.stderr)
         return 1
     options.report.parent.mkdir(parents=True, exist_ok=True)
