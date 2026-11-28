@@ -8,11 +8,17 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: cab539bc8da69e3697afaef9d51b694068d6ba84 -->
+<!-- sc-changelog-through: 1f50a21ab4d927a259da07de6dc3ad7d1796f2bd -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **18:55:59 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **18:56:23 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **18:56:23 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`1f50a21ab4d9`](https://github.com/gmanldn/smoothcast/commit/1f50a21ab4d927a259da07de6dc3ad7d1796f2bd)
+
+- 🟥 **18:56:23 · Fix** — fix: cast volume slider controls stream volume, not receiver master (Refs #588) · [`9489600bfd8e`](https://github.com/gmanldn/smoothcast/commit/9489600bfd8ec4de91dd4336f515cd574f24cce0)
+
+- ⬜ **18:56:00 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`6a7e8e57b1ca`](https://github.com/gmanldn/smoothcast/commit/6a7e8e57b1caed45afdbc078d4248f9473f53ffd)
 
 - ⬜ **18:55:59 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`cab539bc8da6`](https://github.com/gmanldn/smoothcast/commit/cab539bc8da69e3697afaef9d51b694068d6ba84)
 
