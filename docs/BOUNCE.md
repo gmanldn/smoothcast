@@ -71,3 +71,11 @@ the portal and mesh listener are in the GUI process, so mesh peers drop until it
 
 **UNVERIFIED:** no real click-through; install duration not measured (venv is reused when healthy, so
 expected to be file copy plus health probes); macOS/Windows paths are unit-tested with fakes only.
+
+### Activation identity and diagnostics
+
+The updater checks a PID-, boot- and installation-bound first-paint receipt for the
+actual loaded commit, never the mutable disk marker. It sends quit to the verified
+unique session D-Bus owner and waits for exit before installing. A matching live
+receipt is required after relaunch; otherwise activation is reported unverified.
+When the disk SHA already matches the candidate, the installer is not repeated.
