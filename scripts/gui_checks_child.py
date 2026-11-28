@@ -898,31 +898,101 @@ def _key(window, widget, key: str) -> None:
     import shutil
     import subprocess
     xdotool = shutil.which("xdotool")
-    ids = subprocess.run([xdotool, "search", "--onlyvisible", "--name", "."], capture_output=True,
-                         text=True, timeout=10, check=False).stdout.split() if xdotool else []
-    if ids:  # no window manager in the private display: focus the toplevel by hand
-        subprocess.run([xdotool, "windowfocus", ids[-1]], timeout=10, check=False)
+    ids = _window_ids()
+    title = window.get_title() or ""
+    main = next((item for item in ids if title and _window_title(item) == title), None)
+    if main:  # no window manager in the private display: focus the app toplevel explicitly
+        window.present()
+        pump(0.1)
+        subprocess.run([xdotool, "windowfocus", "--sync", main], timeout=10, check=False)
     widget.grab_focus()
     pump(0.3)
     subprocess.run([xdotool, "key", key], timeout=5, check=False)
     pump(0.3)
 
 
+def _window_ids() -> list[str]:
+    """Visible X11 windows in the private Xvfb display."""
+    import shutil
+    xdotool = shutil.which("xdotool")
+    if not xdotool:
+        return []
+    result = subprocess.run([xdotool, "search", "--onlyvisible", "--name", "."],
+                            capture_output=True, text=True, timeout=5, check=False)
+    return result.stdout.split() if result.returncode == 0 else []
+
+
+def _window_title(window_id: str) -> str:
+    import shutil
+    xdotool = shutil.which("xdotool")
+    if not xdotool:
+        return ""
+    result = subprocess.run([xdotool, "getwindowname", window_id], capture_output=True,
+                            text=True, timeout=5, check=False)
+    return result.stdout.strip() if result.returncode == 0 else ""
+
+
+def _open_demo_clip_by_keyboard(window, clip: Path) -> bool:
+    """Activate Open with a key, then choose the generated clip in GTK's file dialog."""
+    import shutil
+    if not shutil.which("xdotool"):
+        return False
+    prior = set(_window_ids())
+    _key(window, window.open_button, "ctrl+o")
+    dialog = None
+    for _ in range(60):
+        dialog = next((item for item in _window_ids() if item not in prior
+                       and "Choose media" in _window_title(item)), None)
+        if dialog:
+            break
+        pump(0.1)
+    if dialog is None:
+        return False
+
+    xdotool = shutil.which("xdotool")
+    if not xdotool:
+        return False
+    subprocess.run([xdotool, "windowfocus", "--sync", dialog], check=False, timeout=5)
+    subprocess.run([xdotool, "key", "ctrl+l"], check=False, timeout=5)
+    subprocess.run([xdotool, "type", "--clearmodifiers", str(clip)], check=False, timeout=10)
+    subprocess.run([xdotool, "key", "Return"], check=False, timeout=5)
+    _settle(window, lambda: window.queue[:1] == [str(clip)] and window.selected_index is not None, 10)
+    return window.queue[:1] == [str(clip)] and window.selected_index is not None
+
+
 def demo_journey_keys(app, window) -> None:
-    """The #449 journey with Cast, pause, seek and Stop driven by key presses (open is scripted:
-    the native file dialog is not reachable in the private display)."""
+    """Open a file and drive receiver selection and playback controls by keyboard (#449)."""
     clip = Path(os.environ["SMOOTHCAST_DEMO_MEDIA"]) / "demo-video.mp4"
-    window.open_paths([str(clip)])
-    pump(0.3)
+    opened = _open_demo_clip_by_keyboard(window, clip)
+    check("Ctrl+O opens the file chooser and keyboard selection opens the demo clip", opened,
+          f"queue={window.queue[:1]!r}")
+    if not opened:
+        return
+
     import castctl
-    castctl.scan(timeout=8)
+    cast_devices = castctl.scan(timeout=8)  # demo backend is constrained to the loopback receiver
+    check("loopback demo receiver is available", any(d.name == "SmoothCast Demo TV" for d in cast_devices),
+          ", ".join(d.name for d in cast_devices))
+    # The isolated demo has exactly one receiver. Opening and confirming its
+    # dropdown with the keyboard still exercises the real GTK selection path.
+    _key(window, window.device_dropdown, "space")
+    _key(window, window.device_dropdown, "Return")
+    _key(window, window.device_dropdown, "Escape")
+    check("keyboard receiver selection keeps the demo receiver selected",
+          window._device() == "SmoothCast Demo TV", window._device())
+    if window._device() != "SmoothCast Demo TV":
+        return
+
     app.selftest = False
     try:
-        _key(window, window.cast_button, "Return")
+        _key(window, window.cast_button, "space")
         _settle(window, lambda: window.session is not None and not window.busy, 60)
     finally:
         app.selftest = True
-    check("Return on Cast starts a session", window.session is not None and not window.busy)
+    check("Space on Cast starts a session", window.session is not None and not window.busy,
+          f"busy={window.busy} feedback={getattr(window, '_cast_feedback', None)!r} "
+          f"device={window._device()!r} selected={window.selected_index!r} "
+          f"button_has_focus={window.cast_button.has_focus()}")
     if window.session is None:
         return
     _settle(window, lambda: window.device_state == "PLAYING", 15)
