@@ -118,7 +118,8 @@ class QueueRowController:
     def _show_queue_moves(row, hovering: bool) -> None:
         visible = hovering or row.is_selected()
         for button in getattr(row, "move_buttons", ()):
-            button.set_visible(visible)
+            if button.get_visible() != visible:
+                button.set_visible(visible)
 
 
     def _sync_queue_moves(self, _listbox=None, _selected=None) -> None:
