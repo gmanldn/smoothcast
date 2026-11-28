@@ -8,13 +8,23 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: 2560019a9ab97256501776204b95875ded873a90 -->
+<!-- sc-changelog-through: 5b0d453eea4b67ad71004b576f3ae7cc692bb8fd -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **21:19:26 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **21:19:47 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **21:19:47 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`5b0d453eea4b`](https://github.com/gmanldn/smoothcast/commit/5b0d453eea4b67ad71004b576f3ae7cc692bb8fd)
+
+- 🟨 **21:19:47 · Documentation** — docs: formalize worddone and lazy verification workflow (Refs #708) · [`fd0a64da27c0`](https://github.com/gmanldn/smoothcast/commit/fd0a64da27c08767173e611267bf031e853a9d09)
+
+- 🟩 **21:19:47 · Feature** — feat: derive GTK panel tabs from shared section model (Refs #708) · [`9c96ca5fecd4`](https://github.com/gmanldn/smoothcast/commit/9c96ca5fecd4c50ae058fb82c498b2dc5e8337ee)
+
+- 🟩 **21:19:46 · Feature** — feat: derive GTK panel tabs from shared section model (Refs #708) · [`b53ec4428547`](https://github.com/gmanldn/smoothcast/commit/b53ec4428547bacc556f88416bc6a8ffb7ddc98a)
 
 - ⬜ **21:19:26 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`2560019a9ab9`](https://github.com/gmanldn/smoothcast/commit/2560019a9ab97256501776204b95875ded873a90)
+
+- ⬜ **21:19:26 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`e262b8187fa7`](https://github.com/gmanldn/smoothcast/commit/e262b8187fa7d3d2810429dd1e3e45a176b077e1)
 
 - 🟦 **21:19:02 · Refactor** — refactor: put recovery watchdog in playback state (Refs #691) · [`cc09373611de`](https://github.com/gmanldn/smoothcast/commit/cc09373611de1ffc2005f9962f79d3615ba7d2f3)
 
