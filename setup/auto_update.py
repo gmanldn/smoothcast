@@ -152,3 +152,39 @@ def decide_flip(*, installed: bool, enabled: bool, running_commit: str | None, s
     if playback and not handoff_ok:
         return "wait", "Update staged; waiting for the playback session to finish."
     return "flip", f"Switching to {staged_commit[:12]}; playback is preserved."
+
+
+# ---- one automatic cycle -------------------------------------------------------------------
+
+def run_once(installed: Path, *, stage_root: Path, facts, flip, apply, enabled: bool = True,
+             tip_fn=latest_tip, stage_fn=stage_candidate, log=print) -> str:
+    """Check, stage and (only when the gate allows) switch. Returns the action taken.
+
+    ``facts(installed)`` -> dict(running_commit, primaries, playback, handoff_ok, transfers);
+    ``flip(stage, tip)`` hands the running primary off and installs; ``apply(stage, tip)`` installs
+    when nothing is running. Every failure is a quiet "none": the running node is never touched.
+    """
+    if (Path(installed) / ".git").exists():
+        log("SmoothCast update: this is a source checkout, not an installed node; skipped.")
+        return "none"
+    f = facts(Path(installed))
+    tip = tip_fn()
+    if tip is None:
+        return "none"                      # offline: nothing to do, try again next cycle
+    if tip == f.get("running_commit"):
+        return "none"
+    try:
+        stage = stage_fn(Path(stage_root), tip)
+    except StageError as exc:
+        log(f"SmoothCast update: {exc}")
+        return "none"
+    action, message = decide_flip(
+        installed=True, enabled=enabled, staged_commit=tip, running_commit=f.get("running_commit"),
+        primaries=f.get("primaries", 1), playback=bool(f.get("playback", True)),
+        handoff_ok=bool(f.get("handoff_ok", False)), transfers=f.get("transfers"))
+    log(f"SmoothCast update: {message}")
+    if action == "flip":
+        return "flip" if flip(stage, tip) else "wait"
+    if action == "start":
+        return "start" if apply(stage, tip) else "wait"
+    return action

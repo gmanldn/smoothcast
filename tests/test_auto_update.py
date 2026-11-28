@@ -116,3 +116,52 @@ def test_transfers_busy_uses_recent_partial_files(tmp_path):
     assert A.transfers_busy([tmp_path]) is False
     (tmp_path / ".y.upload.tmp").write_bytes(b"1")
     assert A.transfers_busy([tmp_path]) is True
+
+
+# ---- run_once ---------------------------------------------------------------------------
+
+def _cycle(tmp_path, *, tip=TIP, facts=None, stage_error=False, enabled=True):
+    log, events = [], []
+    f = dict(running_commit="b" * 40, primaries=1, playback=False, handoff_ok=False, transfers=False)
+    f.update(facts or {})
+
+    def stage(root, t):
+        if stage_error:
+            raise A.StageError("boom")
+        events.append(("stage", t))
+        return root / t[:12]
+
+    action = A.run_once(tmp_path, stage_root=tmp_path / "stage", facts=lambda i: f,
+                        flip=lambda s, t: events.append(("flip", t)) or True,
+                        apply=lambda s, t: events.append(("apply", t)) or True,
+                        tip_fn=lambda: tip, stage_fn=stage, log=log.append, enabled=enabled)
+    return action, events, log
+
+
+def test_cycle_flips_when_safe_and_stages_first(tmp_path):
+    action, events, _ = _cycle(tmp_path)
+    assert action == "flip" and [e[0] for e in events] == ["stage", "flip"]
+
+
+def test_cycle_stages_but_never_flips_when_busy(tmp_path):
+    for facts in ({"transfers": True}, {"transfers": None}, {"playback": True}, {"primaries": 2}):
+        action, events, _ = _cycle(tmp_path, facts=facts)
+        assert action == "wait" and [e[0] for e in events] == ["stage"]
+
+
+def test_cycle_starts_install_when_nothing_runs(tmp_path):
+    action, events, _ = _cycle(tmp_path, facts={"primaries": 0})
+    assert action == "start" and events[-1][0] == "apply"
+
+
+def test_cycle_is_quiet_offline_current_failed_stage_or_disabled(tmp_path):
+    assert _cycle(tmp_path, tip=None)[:2] == ("none", [])
+    assert _cycle(tmp_path, tip="b" * 40)[:2] == ("none", [])
+    assert _cycle(tmp_path, stage_error=True)[0] == "none"
+    action, events, _ = _cycle(tmp_path, enabled=False)
+    assert action == "none" and [e[0] for e in events] == ["stage"]
+
+
+def test_cycle_skips_source_checkouts(tmp_path):
+    (tmp_path / ".git").mkdir()
+    assert _cycle(tmp_path)[:2] == ("none", [])
