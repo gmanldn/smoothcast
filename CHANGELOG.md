@@ -8,11 +8,17 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: 2b4e21574b24c4c876cf06900fe5f795bd8caf62 -->
+<!-- sc-changelog-through: 09d77ee9bf5204570d7caa6ee8e171b1df86ea26 -->
 
 ## 2026-11-28 · UTC
 
-- 🟦 **17:27:30 · Performance** — perf: release Cast registry lock before initial status request (Refs #202) <!-- sc-changelog-pending -->
+- ⬜ **17:29:24 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **17:29:24 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`09d77ee9bf52`](https://github.com/gmanldn/smoothcast/commit/09d77ee9bf5204570d7caa6ee8e171b1df86ea26)
+
+- 🟥 **17:29:13 · Fix** — fix(preferences): restore update check retry on task rejection (Refs #582) · [`954513766ead`](https://github.com/gmanldn/smoothcast/commit/954513766eaddd916837ca1e8f25ee54a50120ce)
+
+- 🟦 **17:27:42 · Performance** — perf: release Cast registry lock before initial status request (Refs #202) · [`52f44a4952fe`](https://github.com/gmanldn/smoothcast/commit/52f44a4952feeda7af6eaa8395ca69007d0b1125)
 
 - ⬜ **17:26:03 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`7006270fe1c9`](https://github.com/gmanldn/smoothcast/commit/7006270fe1c97febf24d0330ee0babd929cacc8b)
 
