@@ -17,6 +17,8 @@ from pathlib import Path
 import cache_privacy
 
 TTL = 60.0
+# After the old primary hands off, the install may run for minutes on a busy node.
+GRANTED_TTL = 300.0
 NAME = "restart_intent.json"
 
 
@@ -56,7 +58,7 @@ def grant(root: Path, pid: int, *, now: float | None = None) -> bool:
     data = _load(root, now)
     if data is None or data["pid"] != pid or data["state"] != "requested":
         return False
-    data.update(state="granted", expires=now + TTL)
+    data.update(state="granted", expires=now + GRANTED_TTL)
     try:
         cache_privacy.write_private_json_atomic(_path(root), data)
     except OSError:
