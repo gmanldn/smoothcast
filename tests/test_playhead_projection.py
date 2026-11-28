@@ -118,6 +118,7 @@ def test_server_snapshot_uses_tracked_source_playback_rate():
         "network_activity": SimpleNamespace(portal_entries=lambda *_: []),
         "action_state": __import__("action_state"),
         "accent": __import__("accent"),
+        "portal_commands": __import__("portal_commands"),
     }
     exec(compile("class Window:\n" + textwrap.indent(method, "    "),
                  "<isolated-room-status>", "exec"), namespace)
