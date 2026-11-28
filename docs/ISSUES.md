@@ -23,9 +23,10 @@ python3 scripts/agent.py finish --done "what landed" --next none \
 
 `ship` fetches/rebases only unpublished code, checks current issue/lease
 state, runs mandatory lightweight version-integrity checks and fast-forward
-pushes to `develop`. `--skip-checks` bypasses costly focused tests, **not**
-integrity checks. It posts a durable SHA handover. Do not close untested,
-incomplete or hardware-pending issues.
+pushes to `develop`. `--skip-checks` bypasses optional local tests, **not** integrity checks. Use
+it to keep a coherent source-ready change moving. Record skipped checks as
+UNVERIFIED and let CI catch up asynchronously. `worddone` marks a pushed source
+change with pending checks and a clear handover. Never claim unrun tests passed.
 
 Each nonempty agent shipment should allocate the next PATCH in `develop`;
 allocation failure alone does not block a valid unchanged-version shipment. MINOR and

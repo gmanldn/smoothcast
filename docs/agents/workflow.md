@@ -39,15 +39,19 @@ to `main`. The owner manually decides when (and whether) to merge it.
 4. Push each finished coherent slice **directly to `origin/develop`**.
    Preferred command in a private worktree: `python3 scripts/agent.py ship
    --message "concise change"` (auto-stages tracked changes, then targeted
-   checks); add `--files` to stage new files. Explicit `--skip-checks`
-   marks the slice unverified; the version-history check cannot be skipped.
+   checks); add `--files` to stage new files. Use `--skip-checks` by default
+   when optional local tests delay a coherent change. Integrity and version
+   history checks remain mandatory.
    A successful ship records a SHA-based handover, including the next step.
    On push rejection, fetch and rebase only YOUR unpublished commits.
    Never force-push, reset away user changes, rewrite published history, or
    delete other agents' worktrees/stashes.
 5. **Record permanent progress before relinquishing temporary ownership:**
    `python3 scripts/agent.py finish --done "landed…" --next "remaining…"
-   --verification "actual tests"` saves a handover and releases the claim.
+   --verification "actual tests or not run (UNVERIFIED)"` saves a handover
+   and releases the claim. Mark a pushed implementation `worddone` when it is
+   source-ready, record pending checks, then move to the next ticket. CI catches
+   up asynchronously. Never report unrun tests as passed.
    Closure additionally needs `--next none --checklist "acceptance…" --close`.
    Legacy `progress N --done … --next … --commit SHA --verification … --release`
    still works: it posts the same durable evidence and ends the lease;

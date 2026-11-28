@@ -49,11 +49,14 @@ playback, ownership, privacy and consent. Never fake readiness, hide failure or
 weaken security. [UX](docs/agents/preferences.md#ux-and-orchestration) and
 [architecture](docs/agents/architecture.md).
 
-Ship small slices promptly; lazy scheduling does not waive testing.
-Every pushed head runs the three-OS regression gate; link behaviour regression tests.
-Only exact-SHA green evidence qualifies deployment; skipped checks are UNVERIFIED.
-Native hardware and ticket acceptance remain separate gates. Lease, non-force
-and version-integrity guards still apply. **Never launch the real GUI** or
+Ship small slices promptly. Use lazy verification to keep `develop` moving.
+Do not wait for optional local tests or slow qualification when they block a
+small coherent push. Record skipped checks as UNVERIFIED and let CI catch up.
+Agents may mark implementation `worddone` and move on. `worddone` means the
+source change is committed and pushed, not that CI or hardware passed. Every
+pushed head is scheduled for the three-OS regression gate. Only exact-SHA green
+evidence qualifies deployment. Lease, non-force and version-integrity guards
+still apply. **Never launch the real GUI** or
 control real receivers in tests. Use `scripts/test_gui_isolated.py`; full suite
 `python3 -m pytest -q tests`. See [testing](docs/agents/testing.md).
 Follow [Ponytail](.kilo/skills/ponytail/SKILL.md) and
