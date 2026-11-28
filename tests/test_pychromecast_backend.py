@@ -982,3 +982,28 @@ def test_explicitly_disconnected_receiver_rejects_commands_until_reconnect():
         assert receiver.media_controller.calls[-1] == ("pause", 12)
     finally:
         backend.close()
+
+
+def test_volume_sets_the_stream_not_the_receiver_master_when_supported():
+    cast = FakeCast()
+    cast.status = SimpleNamespace(volume_level=0.9, volume_muted=False, app_id="CC1AD845")
+    cast.media_controller.status.supports_stream_volume = True
+    sent = []
+    cast.media_controller.send_message = lambda data, **kw: sent.append((data, kw))
+    backend, _browser = discovered_backend([cast])
+    backend.scan(timeout=0)
+    assert backend.command("Living Room", "volume", "25") == (True, "")
+    assert backend.command("Living Room", "volumemute", "true") == (True, "")
+    assert sent == [({"type": "SET_VOLUME", "volume": {"level": 0.25}}, {"inc_session_id": True}),
+                    ({"type": "SET_VOLUME", "volume": {"muted": True}}, {"inc_session_id": True})]
+    assert cast.volume_calls == []                      # receiver master untouched
+    info = backend.info("Living Room")
+    assert info["volume_level"] == 0.6 and info["master_volume_level"] == 0.9
+
+
+def test_volume_falls_back_to_receiver_without_stream_volume():
+    cast = FakeCast()
+    backend, _browser = discovered_backend([cast])
+    backend.scan(timeout=0)
+    backend.command("Living Room", "volume", "40")
+    assert cast.volume_calls and cast.volume_calls[0][0] == 0.4

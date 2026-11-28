@@ -40,6 +40,18 @@ def _media_call(method: Callable[..., Any], *args: Any, timeout: float,
     return method(*args, **kwargs)
 
 
+def _stream_volume(media: Any, volume: dict) -> bool:
+    """Set this stream's own volume (media namespace SET_VOLUME), leaving the receiver's
+    master volume alone. False when there is no live media session that supports it."""
+    status = getattr(media, "status", None)
+    if status is None or getattr(status, "media_session_id", None) is None:
+        return False
+    if not getattr(status, "supports_stream_volume", False):
+        return False
+    media.send_message({"type": "SET_VOLUME", "volume": volume}, inc_session_id=True)
+    return True
+
+
 class _MediaStatusListener:
     def __init__(self, backend: PyChromecastBackend, identifier: str):
         self.backend = backend
@@ -409,10 +421,13 @@ class PyChromecastBackend:
             elif action == "seek" and len(args) > 1:
                 _media_call(media.seek, float(args[1]), timeout=timeout)
             elif action == "volume" and len(args) > 1:
-                media_level = max(0.0, min(1.0, float(args[1]) / 100.0))
-                cast.set_volume(media_level, timeout=timeout)
+                level = max(0.0, min(1.0, float(args[1]) / 100.0))
+                if not _stream_volume(media, {"level": level}):
+                    cast.set_volume(level, timeout=timeout)    # receiver master: only without stream volume
             elif action == "volumemute" and len(args) > 1:
-                cast.set_volume_muted(args[1].lower() == "true", timeout=timeout)
+                muted = args[1].lower() == "true"
+                if not _stream_volume(media, {"muted": muted}):
+                    cast.set_volume_muted(muted, timeout=timeout)
             elif action == "subs":
                 if len(args) > 1 and args[1] == "-n":
                     _media_call(media.disable_subtitle, timeout=timeout)
@@ -499,6 +514,8 @@ class PyChromecastBackend:
                 status["title"] = str(title)
             status["volume_level"] = getattr(media_status, "volume_level", 1.0)
             status["volume_muted"] = bool(getattr(media_status, "volume_muted", False))
+            if getattr(media_status, "supports_stream_volume", False) is True:
+                status["stream_volume"] = True
         elif cast_status is not None:
             # Receiver app status alone cannot distinguish an idle receiver
             # from an active media app whose media snapshot has not arrived.
@@ -516,10 +533,18 @@ class PyChromecastBackend:
                 status["is_active_input"] = active_input
             level = getattr(cast_status, "volume_level", None)
             muted = getattr(cast_status, "volume_muted", None)
-            if level is not None:
-                status["volume_level"] = level
-            if muted is not None:
-                status["volume_muted"] = bool(muted)
+            # The slider shows what it sets: the stream's volume when it has one
+            # (receiver master kept aside), otherwise the receiver's master volume.
+            if status.get("stream_volume"):
+                if level is not None:
+                    status["master_volume_level"] = level
+                if muted is not None:
+                    status["master_volume_muted"] = bool(muted)
+            else:
+                if level is not None:
+                    status["volume_level"] = level
+                if muted is not None:
+                    status["volume_muted"] = bool(muted)
             # Real CastStatus always has app_id (None = no app). A status without
             # the attribute stays "unknown" so idle-slate checks fail closed (#420).
             if hasattr(cast_status, "app_id"):

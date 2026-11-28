@@ -22,6 +22,9 @@ class ReceiverInfo(TypedDict, total=False):
     duration: float
     volume_level: float
     volume_muted: bool
+    stream_volume: bool  # volume_* is the stream's own volume, not receiver master
+    master_volume_level: float
+    master_volume_muted: bool
     content_id: str
     idle_reason: str
     media_session_id: int
