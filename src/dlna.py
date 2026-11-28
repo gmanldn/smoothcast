@@ -539,7 +539,7 @@ def _traced_mutation(renderer: Renderer, action: str, params: dict[str, str],
     command_trace.stage("receiver_call")
     try:
         _soap(renderer, action, params, rendering=rendering)
-    except Exception:
+    except Exception:  # noqa: BLE001 - record command outcome before propagation
         command_trace.stage("receiver_failed", code=502)
         raise
     command_trace.stage("receiver_ack")
@@ -898,7 +898,7 @@ def prepare_mp4(media, output: Path, *, subtitle_file: Path | None = None,
                     if time.monotonic() > deadline:
                         raise DlnaError("FFmpeg exceeded the DLNA preparation time limit")
                     time.sleep(0.2)
-            except BaseException:
+            except BaseException:  # noqa: BLE001 - clean up the helper before re-raising cancellation
                 try:
                     proc.terminate()
                     proc.wait(timeout=3)
@@ -1014,7 +1014,7 @@ class Session:
                 audio_delay_ms=audio_delay.normalize(audio_delay_ms),
                 started_at=time.time(),
             )
-        except Exception:
+        except Exception:  # noqa: BLE001 - preserve the original failure while cleaning the session
             self.stop(renderer.key, send_stop=self._owns_renderer)
             raise
 
