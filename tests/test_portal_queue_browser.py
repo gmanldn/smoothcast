@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import math
 import threading
 import time
 
@@ -209,6 +210,100 @@ def test_three_browsers_announce_and_converge_on_move_while_playing():
             assert "Position 3 of 5" in ann.locator("#queue .queue-item").nth(2).inner_text()
         finally:
             release.set()
+            browser.close()
+
+
+@pytest.mark.skipif(not OPT_IN, reason="explicit opt-in: installed Playwright Chromium")
+def test_three_browser_queue_ack_and_revision_visibility_p95():
+    """Measure local move acknowledgement separately from the other clients' SSE update."""
+    from playwright.sync_api import sync_playwright
+
+    rig = _RealQueueRig([f"/private/song{i}.mp3" for i in range(5)])
+    origin = f"http://{rig.host}"
+
+    def titles(page):
+        return page.evaluate("[...document.querySelectorAll('#queue .queue-item')].map(e=>e.querySelector('.queue-title,strong,span').textContent.trim())")
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+        pages = []
+        try:
+            for name in ("Ann", "Ben", "Cal"):
+                page = browser.new_page(viewport={"width": 390, "height": 800}, service_workers="block")
+                page.goto(origin + "/", wait_until="domcontentloaded")
+                page.locator("#name").fill(name)
+                page.locator("#loginForm button").click()
+                page.locator("#queue .queue-item").nth(4).wait_for()
+                pages.append(page)
+            ann, ben, cal = pages
+            ann.evaluate("""() => {
+                window.__queueAckTitle = null;
+                window.__queueAckAt = null;
+                new MutationObserver(() => {
+                    const title = window.__queueAckTitle;
+                    if (title && window.__queueAckAt === null) {
+                        const text = document.getElementById('queueFeedback').textContent;
+                        if (text.includes('Move accepted; waiting for the updated Up Next order.') ||
+                            text.includes(title + ' moved to position 2'))
+                            window.__queueAckAt = Date.now();
+                    }
+                }).observe(document.getElementById('queueFeedback'),
+                           {childList: true, characterData: true, subtree: true});
+            }""")
+            for page in pages:
+                page.evaluate("""() => {
+                    window.__queueRevisionAt = null;
+                    new MutationObserver(() => {
+                        if (window.__queueRevisionAt === null) {
+                            const rows = [...document.querySelectorAll('#queue .queue-item')]
+                                .map(e => e.querySelector('.queue-title,strong,span').textContent.trim());
+                            if (JSON.stringify(rows) !== window.__queueBefore)
+                                window.__queueRevisionAt = Date.now();
+                        }
+                    }).observe(document.getElementById('queue'),
+                               {childList: true, characterData: true, subtree: true});
+                }""")
+            local_ack_ms = []
+            all_client_ms = []
+            for _ in range(20):
+                previous = titles(ann)
+                assert previous == titles(ben) == titles(cal)
+                moved = previous[0]
+                for page in pages:
+                    page.evaluate("""rows => {
+                        window.__queueBefore = JSON.stringify(rows);
+                        window.__queueRevisionAt = null;
+                    }""", previous)
+                ann.evaluate("""title => {
+                    window.__queueAckTitle = title;
+                    window.__queueAckAt = null;
+                    window.__queueActionStarted = Date.now();
+                    const button = document.querySelector(
+                        '#queue .queue-item [data-queue-action="move-later"]');
+                    if (!button) throw Error('the first queue item has no move-later button');
+                    button.click();
+                }""", moved)
+                ann.wait_for_function(
+                    "title => document.getElementById('queueFeedback').textContent.includes(title + ' moved to position 2')",
+                    arg=moved, timeout=5000)
+                expected = [previous[1], previous[0], *previous[2:]]
+                for page in (ben, cal):
+                    page.wait_for_function(
+                        "before => JSON.stringify([...document.querySelectorAll('#queue .queue-item')].map(e=>e.querySelector('.queue-title,strong,span').textContent.trim())) !== JSON.stringify(before)",
+                        arg=previous, timeout=5000)
+                assert titles(ann) == titles(ben) == titles(cal) == expected
+                samples = [page.evaluate("window.__queueRevisionAt") for page in pages]
+                ack_at, start_at = ann.evaluate("[window.__queueAckAt, window.__queueActionStarted]")
+                assert ack_at is not None and all(value is not None for value in samples)
+                local_ack_ms.append(ack_at - start_at)
+                all_client_ms.append(max(samples) - start_at)
+            assert len(local_ack_ms) == len(all_client_ms) == 20
+            local_p95 = sorted(local_ack_ms)[math.ceil(.95 * len(local_ack_ms)) - 1]
+            all_client_p95 = sorted(all_client_ms)[math.ceil(.95 * len(all_client_ms)) - 1]
+            print(f"#324 queue p95: local ack={local_p95:.1f} ms; all-client revision={all_client_p95:.1f} ms")
+            assert local_p95 <= 150, f"local move acknowledgement p95 {local_p95:.1f} ms exceeds 150 ms"
+            assert all_client_p95 <= 500, f"three-client revision visibility p95 {all_client_p95:.1f} ms exceeds 500 ms"
+        finally:
             browser.close()
 
 
