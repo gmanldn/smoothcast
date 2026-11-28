@@ -8,15 +8,21 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: c85ce5fafdfc31bf1a2e235fbe04ec761ee286b1 -->
+<!-- sc-changelog-through: 2355d844629a7ef57b571d21469ad749940939b3 -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **18:25:52 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **18:26:07 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **18:26:07 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`2355d844629a`](https://github.com/gmanldn/smoothcast/commit/2355d844629a7ef57b571d21469ad749940939b3)
+
+- 🟩 **18:26:07 · Feature** — feat(updates): cancellable manual update check in Preferences (Refs #582) · [`466c7495813d`](https://github.com/gmanldn/smoothcast/commit/466c7495813dd4f2fe11f85481dafa0df24de898)
 
 - ⬜ **18:25:52 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`c85ce5fafdfc`](https://github.com/gmanldn/smoothcast/commit/c85ce5fafdfc31bf1a2e235fbe04ec761ee286b1)
 
 - 🟪 **18:25:52 · Tests** — test: verify browser transfer reconnect and responsiveness (Refs #570) · [`a413c11c63f2`](https://github.com/gmanldn/smoothcast/commit/a413c11c63f2b4240bf6ce414d40bec07d947a13)
+
+- ⬜ **18:25:52 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`a496c1f2ee49`](https://github.com/gmanldn/smoothcast/commit/a496c1f2ee49e67aa9ae5373e0c68891d297769f)
 
 - ⬜ **18:25:07 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`771930552c34`](https://github.com/gmanldn/smoothcast/commit/771930552c34005e68f2378b6a562fee7725e9bf)
 
