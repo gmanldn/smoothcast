@@ -49,3 +49,30 @@ def test_mutating_routes_always_require_csrf_unless_public():
     for route in pr.ROUTES:
         if route.method in {"POST", "PUT", "DELETE", "PATCH"} and route.auth:
             assert route.csrf, f"{route.method} {route.path} is authenticated but not CSRF-protected"
+
+
+# Mutating operations that document no request body. Bodiless by design are marked
+# "none"; "debt" ones accept JSON or bytes today but the spec does not describe it yet.
+NO_BODY_DECLARED = {
+    "POST /api/update": "none",
+    "PUT /api/uploads/{id}": "none",            # raw chunk bytes, Content-Range header
+    "DELETE /api/uploads/{id}": "none",
+    "POST /api/uploads/{id}/complete": "none",
+    "DELETE /api/screens/{id}": "none",
+    "POST /api/screens": "debt",
+    "POST /api/screens/{id}/report": "debt",
+    "POST /api/screens/{id}/command": "debt",
+}
+
+
+def test_mutating_operations_declare_a_body_or_are_listed_here():
+    """A new POST/PUT/DELETE endpoint must declare a request body schema (#689)."""
+    undeclared = {
+        f"{method.upper()} {path}"
+        for path, ops in api_spec.PATHS.items()
+        for method, op in ops.items()
+        if method.upper() in {"POST", "PUT", "PATCH", "DELETE"} and "requestBody" not in op
+    }
+    assert undeclared == set(NO_BODY_DECLARED), {
+        "declare a requestBody for": sorted(undeclared - set(NO_BODY_DECLARED)),
+        "now documented, drop from NO_BODY_DECLARED": sorted(set(NO_BODY_DECLARED) - undeclared)}
