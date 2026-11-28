@@ -8,15 +8,21 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: 14545382d1a652c325457e8266208b9e89fdd7cb -->
+<!-- sc-changelog-through: 3cfd648d337f7fd75de8ef64138d85daf8b20963 -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **17:01:06 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **17:02:24 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **17:02:24 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`3cfd648d337f`](https://github.com/gmanldn/smoothcast/commit/3cfd648d337f7fd75de8ef64138d85daf8b20963)
+
+- 🟪 **17:02:19 · Tests** — test(window): ratchet on MainWindow-owned state, 22 business attrs listed (Refs #691) · [`483234449c86`](https://github.com/gmanldn/smoothcast/commit/483234449c865d964e4db458e4894d9451c58bdf)
 
 - ⬜ **17:01:06 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`14545382d1a6`](https://github.com/gmanldn/smoothcast/commit/14545382d1a652c325457e8266208b9e89fdd7cb)
 
 - 🟪 **17:01:06 · Tests** — test(music): headless MusicImportController lifecycle tests (Refs #691) · [`86c27e35db00`](https://github.com/gmanldn/smoothcast/commit/86c27e35db005d2fa857a0092564729d10cbfc8b)
+
+- ⬜ **17:01:06 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`9082bf2e1902`](https://github.com/gmanldn/smoothcast/commit/9082bf2e19026126182d8d486d165bfffec05b18)
 
 - 🟪 **16:59:16 · Tests** — test: exercise error banner dialog privacy (Refs #699) (Refs #699) · [`c5a688dbaefd`](https://github.com/gmanldn/smoothcast/commit/c5a688dbaefd37115e573cba1c749f170096b9ec)
 
