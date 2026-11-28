@@ -8,15 +8,17 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: f0186d46f9356961faea289e91ba06951225e239 -->
+<!-- sc-changelog-through: d662b7fb3fd20cd33d477e706d40f3eff9cdca2b -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **16:49:53 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- 🟪 **16:53:03 · Tests** — test: guard agent context imports at runtime (Refs #699) (Refs #699) <!-- sc-changelog-pending -->
 
 - ⬜ **16:49:53 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`f0186d46f935`](https://github.com/gmanldn/smoothcast/commit/f0186d46f9356961faea289e91ba06951225e239)
 
 - 🟪 **16:49:53 · Tests** — test(queue): headless QueueRowController reorder tests (Refs #691) · [`d1908d27545d`](https://github.com/gmanldn/smoothcast/commit/d1908d27545d3b8d6605313fa5181a3fcebd99da)
+
+- ⬜ **16:49:53 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`d662b7fb3fd2`](https://github.com/gmanldn/smoothcast/commit/d662b7fb3fd20cd33d477e706d40f3eff9cdca2b)
 
 - 🟪 **16:48:25 · Tests** — test: remove idle slate source-text assertion (Refs #699) (Refs #699) · [`f9ce938fb292`](https://github.com/gmanldn/smoothcast/commit/f9ce938fb29229ec176f4bc3e90da057ee624702)
 
