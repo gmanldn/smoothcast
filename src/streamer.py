@@ -193,19 +193,18 @@ AUDIO_FILTERS = {
     # old dynaudnorm chain this adds no multi-second buffering, so audio stays in
     # sync with the video.
     "dialogue": [
-        "acompressor=threshold=0.06:ratio=8:attack=20:release=250:makeup=1.8",
+        "acompressor=threshold=0.125:ratio=2:attack=25:release=450:knee=4:makeup=1.25",
         "alimiter=limit=0.95:attack=5:release=80",
     ],
     # Night: stronger compression for low-volume late-night viewing.
     "night": [
-        "acompressor=threshold=0.04:ratio=12:attack=25:release=300:makeup=2",
+        "acompressor=threshold=0.08:ratio=3:attack=25:release=550:knee=4:makeup=1.5",
         "alimiter=limit=0.95:attack=5:release=80",
     ],
 }
 
-# Target mean loudness (dBFS) for auto input trim.  Sits well above the
-# compressor thresholds (≈ -24 dB for dialogue, -28 dB for night) so the
-# compressor is always engaging on average programme material.
+# Target mean loudness (dBFS) for auto input trim. The soft knees ease
+# into compression around -18 dB for dialogue and -22 dB for night.
 _AUTO_TRIM_TARGET_DB = -16.0
 _AUTO_TRIM_CLAMP_DB = (-12.0, 24.0)
 AUDIO_LABELS = {

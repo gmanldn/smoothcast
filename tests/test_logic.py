@@ -154,7 +154,7 @@ def test_audio_filters_original():
 
 def test_audio_filters_dialogue_no_gain():
     assert streamer.audio_filters("dialogue") == [
-        "acompressor=threshold=0.06:ratio=8:attack=20:release=250:makeup=1.8",
+        "acompressor=threshold=0.125:ratio=2:attack=25:release=450:knee=4:makeup=1.25",
         "alimiter=limit=0.95:attack=5:release=80",
     ]
 

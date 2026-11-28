@@ -100,8 +100,8 @@ class StreamerTests(unittest.TestCase):
         self.assertIn("acompressor=", dialogue[0])
         self.assertIn("alimiter=", dialogue[1])
         night = streamer.audio_filters("night")
-        self.assertIn("threshold=0.04", night[0])
-        self.assertIn("ratio=12", night[0])
+        self.assertIn("threshold=0.08", night[0])
+        self.assertIn("ratio=3", night[0])
         self.assertEqual(streamer.audio_filters("unknown"), [])
 
     def test_audio_filters_prepends_gain(self):
