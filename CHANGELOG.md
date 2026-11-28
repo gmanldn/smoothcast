@@ -8,15 +8,21 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: 6a201865e76c3dc39eb374606eab2483577bfa2f -->
+<!-- sc-changelog-through: a28abfc845d142de949322fed996b117f13bb31e -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **18:06:33 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **18:07:51 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **18:07:51 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`a28abfc845d1`](https://github.com/gmanldn/smoothcast/commit/a28abfc845d142de949322fed996b117f13bb31e)
+
+- 🟥 **18:07:42 · Fix** — fix: surface progress reader failures during stream startup (Refs #694) · [`6777cd76f805`](https://github.com/gmanldn/smoothcast/commit/6777cd76f805cd182a8b1c07737a140aad0ee574)
 
 - ⬜ **18:06:33 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`6a201865e76c`](https://github.com/gmanldn/smoothcast/commit/6a201865e76c3dc39eb374606eab2483577bfa2f)
 
 - 🟥 **18:06:33 · Fix** — fix(msi): retain failure artifacts for upgrade preflight (Refs #535) · [`382eedde3eb0`](https://github.com/gmanldn/smoothcast/commit/382eedde3eb0003eb42b5fb2760d970f9a35f063)
+
+- ⬜ **18:06:33 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`e7df4c86fe42`](https://github.com/gmanldn/smoothcast/commit/e7df4c86fe42be0f340ab5ef34b40c50a63051e7)
 
 - ⬜ **18:05:48 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`eb2c0c8a43ac`](https://github.com/gmanldn/smoothcast/commit/eb2c0c8a43aced89a6895c4ead171bd2b127462a)
 
