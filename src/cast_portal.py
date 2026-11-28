@@ -15,6 +15,7 @@ import state_labels
 import lan_interfaces
 import portal
 import portal_status
+import recovery_view
 import portal_commands
 import portal_service
 import settings
@@ -336,6 +337,8 @@ class PortalController:
                 "queue_revision": w._portal_observe_queue(),
                 "library_copies": w._portal_copy_status(),
                 "active": active, "busy": bool(w.busy),
+                "recovery": recovery_view.view(
+                    getattr(getattr(w, "_stream_watchdog", None), "status", lambda: None)()),
                 "preparing": bool(w.busy and getattr(w, "_dlna_cancel", None) is not None),
                 "can_stop": action_state.can_stop(
                     w.device_state, w.session, w.external, None,
