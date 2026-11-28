@@ -8,17 +8,23 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: 270b61a08e9de3aa6ff197d28ffac0612dd37b95 -->
+<!-- sc-changelog-through: 3ede7de7dc2142ddd1050252824631fdcefe28fa -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **19:50:59 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **19:53:56 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **19:53:56 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`3ede7de7dc21`](https://github.com/gmanldn/smoothcast/commit/3ede7de7dc2142ddd1050252824631fdcefe28fa)
+
+- 🟥 **19:52:44 · Fix** — fix: arbitrate lease renewals as new claim events (Refs #766) · [`cb71eb3988bf`](https://github.com/gmanldn/smoothcast/commit/cb71eb3988bff830bb0801e088bef9696889331f)
 
 - ⬜ **19:50:59 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`270b61a08e9d`](https://github.com/gmanldn/smoothcast/commit/270b61a08e9de3aa6ff197d28ffac0612dd37b95)
 
 - 🟥 **19:50:59 · Fix** — fix: read config JSON as UTF-8 so Windows ANSI code page cannot garble non-ASCII paths; add ratchet (Refs #265) · [`d1860a9d9879`](https://github.com/gmanldn/smoothcast/commit/d1860a9d9879b77cb9cab1b3f662ab6948095d92)
 
 - 🟥 **19:50:59 · Fix** — fix: read config JSON as UTF-8 so Windows ANSI code page cannot garble non-ASCII paths; add ratchet (Refs #265) · [`fd73a28fdfd4`](https://github.com/gmanldn/smoothcast/commit/fd73a28fdfd47168dce89f123170321676993673)
+
+- ⬜ **19:50:59 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`a987884e0398`](https://github.com/gmanldn/smoothcast/commit/a987884e039851d3aee1615178b2f011dac02139)
 
 - ⬜ **19:48:40 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`31c81d934118`](https://github.com/gmanldn/smoothcast/commit/31c81d9341187b4cf973c13972e7a8431ef58586)
 
