@@ -95,6 +95,25 @@ def route_source(
         return None, f"Receiver route lookup failed: {type(exc).__name__}"
 
 
+def route_source6(
+    receiver: str, *, socket_factory=socket.socket,
+) -> tuple[str | None, str | None]:
+    """Local global/ULA IPv6 the OS routes to *receiver* (no packets sent), else (None, reason).
+
+    Link-local and zone-scoped sources are rejected: they mean nothing to a TV (#210).
+    """
+    try:
+        with socket_factory(socket.AF_INET6, socket.SOCK_DGRAM) as probe:
+            probe.connect((receiver, CAST_PORT))
+            address = str(probe.getsockname()[0])
+    except (OSError, ValueError, TypeError) as exc:
+        return None, f"Receiver IPv6 route lookup failed: {type(exc).__name__}"
+    host = receiver_url_host(address)
+    if host is None:
+        return None, "No global or ULA IPv6 address routes to the receiver"
+    return host.strip("[]"), None
+
+
 def interface_name(
     receiver: str, source: str | None, *,
     os_name: str, run=subprocess.run,

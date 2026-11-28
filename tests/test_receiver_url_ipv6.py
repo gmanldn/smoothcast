@@ -26,3 +26,36 @@ def test_host_only_or_invalid_addresses_are_never_published(host):
 def test_rejects_invalid_port():
     assert nr.receiver_url("192.168.1.20", 0) is None
     assert nr.receiver_url("192.168.1.20", 70000) is None
+
+
+class _Sock:
+    def __init__(self, addr=None, fail=False):
+        self.addr, self.fail = addr, fail
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def connect(self, _t):
+        if self.fail:
+            raise OSError("unreachable")
+
+    def getsockname(self):
+        return (self.addr, 0, 0, 0)
+
+
+def test_route_source6_accepts_global_and_ula_only():
+    import network_routes as nr
+    for good in ("2001:db8::5", "fd12:3456::9"):
+        assert nr.route_source6("2001:db8::1", socket_factory=lambda *a: _Sock(good)) == (good, None)
+    for bad in ("fe80::1", "fe80::1%eth0", "::1", "::"):
+        src, why = nr.route_source6("2001:db8::1", socket_factory=lambda *a: _Sock(bad))
+        assert src is None and why
+
+
+def test_route_source6_reports_unroutable():
+    import network_routes as nr
+    src, why = nr.route_source6("2001:db8::1", socket_factory=lambda *a: _Sock(fail=True))
+    assert src is None and "OSError" in why
