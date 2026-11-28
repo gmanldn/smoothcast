@@ -8,15 +8,23 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: 2bc2c50e76a188d6abebb4d65afb849458fc2999 -->
+<!-- sc-changelog-through: 7006270fe1c97febf24d0330ee0babd929cacc8b -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **17:23:17 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **17:26:03 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **17:26:03 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`7006270fe1c9`](https://github.com/gmanldn/smoothcast/commit/7006270fe1c97febf24d0330ee0babd929cacc8b)
+
+- 🟩 **17:26:03 · Feature** — feat(bounce): stream-preserving restart handoff via one-use restart intent (Refs #626) · [`570168704b67`](https://github.com/gmanldn/smoothcast/commit/570168704b678da08321f9f69084125dc83faf48)
+
+- 🟩 **17:26:03 · Feature** — feat(bounce): stream-preserving restart handoff via one-use restart intent (Refs #626) · [`b0530350a48e`](https://github.com/gmanldn/smoothcast/commit/b0530350a48e0eb44539a3000b9526bfc15331b5)
 
 - ⬜ **17:23:17 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`2bc2c50e76a1`](https://github.com/gmanldn/smoothcast/commit/2bc2c50e76a188d6abebb4d65afb849458fc2999)
 
 - 🟪 **17:23:17 · Tests** — test: verify embedded subtitle startup budget behavior (Refs #699) · [`3cee0eef1c80`](https://github.com/gmanldn/smoothcast/commit/3cee0eef1c80e112fdfb71e8339319dccb6dabeb)
+
+- ⬜ **17:23:17 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`75b96809abe2`](https://github.com/gmanldn/smoothcast/commit/75b96809abe2b0a48aafcfee46d2b12dccb6989c)
 
 - ⬜ **17:23:06 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`3ffb854026a8`](https://github.com/gmanldn/smoothcast/commit/3ffb854026a804798dd01ccf8c8bb6436c670822)
 
