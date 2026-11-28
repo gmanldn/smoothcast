@@ -28,7 +28,7 @@ def test_slow_is_visible_long_before_restart():
 
 
 def test_restart_then_recovering_then_exhausted():
-    w = StreamWatchdog()
+    w = StreamWatchdog(max_restarts=1)
     _tick(w, 0, 0, 0)
     _tick(w, 1, 1, 1)
     assert _tick(w, 30, 1, 1) == "encoder_stalled"

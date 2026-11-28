@@ -59,3 +59,18 @@ def test_native_banner_follows_watchdog_without_redundant_redraws():
 
 def test_native_window_builds_the_banner():
     assert "self.recovery_banner = Gtk.Label" in (SRC / "cast_ui.py").read_text()
+
+
+def test_defaults_detect_stalls_fast_and_allow_two_restarts():
+    w = StreamWatchdog()
+    assert (w.encoder_timeout, w.receiver_timeout, w.max_restarts) == (12.0, 20.0, 2)
+    s = object()
+
+    def obs(t, e):
+        return w.observe(session=s, epoch=1, now=t, receiver_state="PLAYING", owned=True,
+                         busy=False, encoder_seconds=e, receiver_seconds=e)
+    obs(0, 0)
+    obs(1, 1)
+    assert obs(14, 1) == "encoder_stalled"   # was 24 s
+    assert obs(40, 1) == "encoder_stalled"   # second chance
+    assert obs(70, 1) == "recovery_exhausted"

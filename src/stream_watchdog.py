@@ -14,7 +14,7 @@ import progress_model
 
 
 class StreamWatchdog:
-    """Differentiate encoder and receiver stalls with at most one recovery.
+    """Differentiate encoder and receiver stalls with at most ``max_restarts`` recoveries (default 2, detected after 12 s / 20 s).
 
     `observe` returns "encoder_stalled", "receiver_stalled" or
     "recovery_exhausted" for a confirmed owned, playing HLS stream. Any
@@ -23,8 +23,8 @@ class StreamWatchdog:
     """
 
     def __init__(
-        self, *, encoder_timeout: float = 24.0,
-        receiver_timeout: float = 36.0, max_restarts: int = 1,
+        self, *, encoder_timeout: float = 12.0,
+        receiver_timeout: float = 20.0, max_restarts: int = 2,
     ) -> None:
         self.encoder_timeout = encoder_timeout
         self.receiver_timeout = receiver_timeout
