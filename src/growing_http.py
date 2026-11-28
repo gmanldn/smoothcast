@@ -106,3 +106,77 @@ class GrowingServer(ThreadingHTTPServer):
     def close(self) -> None:
         self.shutdown()
         self.server_close()
+
+
+class PartialFile:
+    """``Growing``-compatible reader over a file another thread is appending to.
+
+    ``progress()`` returns ``(bytes_durably_received, last_write_time)``;
+    ``cancelled()`` says the upload was discarded. Reads wait on that
+    watermark, so a paused upload blocks the reader rather than ending it.
+    """
+
+    def __init__(self, path, total: int, progress, cancelled=lambda: False, *, clock=None) -> None:
+        import time
+        self.path, self.total = str(path), int(total)
+        self._progress, self._cancelled = progress, cancelled
+        self._clock = clock or time.time
+
+    def read(self, pos: int, n: int, *, wait: float = 10.0, stall: float = 30.0) -> bytes:
+        import time
+        n = max(1, min(int(n), 8 * 1024 * 1024))
+        deadline = time.monotonic() + wait
+        while True:
+            if self._cancelled():
+                raise Cancelled()
+            if pos >= self.total:
+                return b""
+            received, last = self._progress()
+            if pos < received:
+                n = min(n, received - pos)
+                break
+            if self._clock() - last >= stall or time.monotonic() >= deadline:
+                raise Stalled()
+            time.sleep(0.05)
+        with open(self.path, "rb") as f:
+            f.seek(pos)
+            return f.read(n)
+
+
+_ARRIVING: dict[str, object] = {}
+_MAX_ARRIVING = 8
+_shared: GrowingServer | None = None
+_lock = threading.Lock()
+
+
+def register(path, source) -> None:
+    """Remember that *path* is still arriving and readable through *source*."""
+    with _lock:
+        _ARRIVING.pop(str(path), None)
+        _ARRIVING[str(path)] = source
+        while len(_ARRIVING) > _MAX_ARRIVING:
+            _ARRIVING.pop(next(iter(_ARRIVING)))
+
+
+def unregister(path) -> None:
+    with _lock:
+        _ARRIVING.pop(str(path), None)
+
+
+def is_arriving(path) -> bool:
+    with _lock:
+        return str(path) in _ARRIVING
+
+
+def input_for(path) -> str:
+    """URL ffmpeg should read for *path* while it arrives, else the path itself."""
+    global _shared
+    with _lock:
+        source = _ARRIVING.get(str(path))
+        if source is None:
+            return str(path)
+        if _shared is None:
+            _shared = GrowingServer()
+            _shared.start()
+        server = _shared
+    return server.add(source)

@@ -20,6 +20,8 @@ import unicodedata
 from typing import BinaryIO
 
 import cache_privacy
+import early_cast_policy
+import growing_http
 
 # Larger HTTP chunks amortise request and sync costs while 64 KiB reads keep RAM bounded.
 # Coalesced durable checkpoint: fsync every N bytes or T seconds instead of per chunk.
@@ -51,7 +53,7 @@ AUDIO_SUFFIXES = frozenset({
 # Start casting while a large upload is still arriving, once this much is
 # buffered. FFmpeg transcodes with ``-readrate``, so on a LAN the transfer
 # stays well ahead of playback and never catches the end of the file.
-EARLY_CAST_MIN_BYTES = 16 * 1024 * 1024
+EARLY_CAST_MIN_BYTES = early_cast_policy.FLOOR_BYTES
 # A busy or slow host (409/503) retries early casting on later chunks this
 # many times before it falls back to casting the finished file.
 EARLY_CAST_MAX_RETRIES = 6
@@ -847,9 +849,17 @@ class UploadManager:
         has enough buffered bytes and a complete progressive container index.
         """
         if (upload.audio_only or upload.queue_only or upload.early_cast != "idle"
-                or upload.received < self._early_cast_min_bytes
                 or upload.received >= upload.size):
             return False
+        if self._early_cast_min_bytes < early_cast_policy.FLOOR_BYTES:
+            # An explicit small floor (tiny media, tests) keeps the plain byte rule.
+            if upload.received < self._early_cast_min_bytes:
+                return False
+        else:
+            elapsed = max(0.001, self._clock() - upload.created_at)
+            if not early_cast_policy.decide(upload.received, upload.size, upload.received / elapsed,
+                                            floor=self._early_cast_min_bytes).start:
+                return False
         ready = (_mp4_index_state(upload.partial_path, upload.mp4_index_cursor)
                  if upload.suffix in _INDEXED_SUFFIXES
                  else is_progressively_castable(upload.name, upload.partial_path))
@@ -862,6 +872,9 @@ class UploadManager:
             return False
         upload.early_cast = "requested"
         upload.keep_partial = True
+        growing_http.register(upload.partial_path, growing_http.PartialFile(
+            upload.partial_path, upload.size, lambda: (upload.received, upload.last_at),
+            lambda: upload.cancelled, clock=self._clock))
         return True
 
     def finalize(self, owner: str, upload_id: str, *,
@@ -989,6 +1002,7 @@ class UploadManager:
                 pass
             self._remove_metadata(upload_id)
             upload.cancelled = True
+            growing_http.unregister(upload.partial_path)
             with self._lock:
                 self._uploads.pop(upload_id, None)
 
