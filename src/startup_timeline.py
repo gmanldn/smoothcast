@@ -25,6 +25,10 @@ def mark(name: str) -> None:
 def mark_idle() -> bool:
     """GLib idle callback: the main loop is idle after the first paint."""
     mark("interactive")
+    ms = snapshot()["marks_ms"].get("interactive")
+    if ms is not None:
+        import latency_stats
+        latency_stats.shared().record("app.startup", ms)   # saved at shutdown (#698)
     return False
 
 
