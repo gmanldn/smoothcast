@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import threading
 from types import SimpleNamespace
 import wave
 
@@ -185,6 +186,18 @@ def test_guest_upload_real_browser_smoke(guest_room, monkeypatch, tmp_path):
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.route("**/*", lambda route: route.continue_()
                    if route.request.url.startswith(origin + "/") else route.abort())
+        dropped_chunks = []
+
+        def disconnect_first_chunk(route):
+            if route.request.method == "PUT" and not dropped_chunks:
+                dropped_chunks.append(route.request.url)
+                route.abort("internetdisconnected")
+            else:
+                route.continue_()
+
+        # Simulate a browser network drop before the host acknowledges a
+        # chunk. The normal offset check and retry must still deliver once.
+        page.route("**/api/uploads/*", disconnect_first_chunk)
         try:
             page.goto(origin + "/", wait_until="domcontentloaded")
             expect(page.locator("#pinRow")).to_be_hidden()
@@ -201,6 +214,7 @@ def test_guest_upload_real_browser_smoke(guest_room, monkeypatch, tmp_path):
             expect(page.locator("#videoFile")).to_be_enabled()
             expect(page.locator("#uploadButton")).to_be_disabled()
             assert failed_once
+            assert len(dropped_chunks) == 1
             assert deliveries == [("queue_add", audio.name,
                                    hashlib.sha256(audio.read_bytes()).hexdigest())]
 
@@ -258,7 +272,6 @@ def test_guest_upload_card_never_overflows_viewport(guest_room, width):
                     reason="explicit opt-in: installed Playwright Chromium")
 def test_guest_upload_cancel_mid_transfer_delivers_nothing(guest_room, monkeypatch, tmp_path):
     """#570: Cancel during a slow transfer stops it and nothing reaches the room."""
-    import threading
     import time
     from playwright.sync_api import expect, sync_playwright
 
@@ -311,7 +324,6 @@ def test_guest_upload_cancel_mid_transfer_delivers_nothing(guest_room, monkeypat
                     reason="explicit opt-in: installed Playwright Chromium")
 def test_guest_upload_pause_then_resume_delivers_once(guest_room, monkeypatch, tmp_path):
     """#570: Pause keeps the saved offset, Resume finishes, one delivery, matching bytes."""
-    import threading
     import time
     from playwright.sync_api import expect, sync_playwright
 
@@ -695,16 +707,19 @@ def test_busy_receiver_at_completion_shows_guidance_without_false_success(guest_
 
 @pytest.mark.skipif(os.environ.get("SMOOTHCAST_BROWSER_SMOKE") != "1",
                     reason="explicit opt-in: installed Playwright Chromium")
-@pytest.mark.parametrize("width", [768, 1440])
+@pytest.mark.parametrize("width", [320, 768, 1440])
 def test_throttled_upload_progress_cadence_is_steady_and_coalesced(guest_room, monkeypatch, tmp_path, width):
-    """#570: on a slow link progress updates keep a bounded gap (p95) and are not per-chunk spam."""
+    """#570: slow-link progress stays responsive at phone, tablet and desktop widths."""
     import time
     from playwright.sync_api import expect, sync_playwright
 
     rig, uploads, deliveries = guest_room
     data = _audio_bytes() + b"\x00" * (200 * 1024)  # ~50 chunks at 4 KiB
-    audio = tmp_path / "cadence.wav"
-    audio.write_bytes(data)
+    audios = []
+    for index in range(5):
+        audio = tmp_path / f"cadence-{index}.wav"
+        audio.write_bytes(data)
+        audios.append(audio)
     original_append = uploads.append
 
     def throttled(*args, **kwargs):
@@ -721,27 +736,78 @@ def test_throttled_upload_progress_cadence_is_steady_and_coalesced(guest_room, m
         page.set_default_timeout(20000)
         page.route("**/*", lambda route: route.continue_()
                    if route.request.url.startswith(origin + "/") else route.abort())
+        chunk_disconnects = []
+
+        def disconnect_first_chunk(route):
+            if route.request.method == "PUT" and not chunk_disconnects:
+                chunk_disconnects.append(route.request.url)
+                route.abort("internetdisconnected")
+            else:
+                route.continue_()
+
+        page.route("**/api/uploads/*", disconnect_first_chunk)
         try:
             page.goto(origin + "/", wait_until="domcontentloaded")
             page.locator("#name").fill("Cadence guest")
             page.locator("#loginForm button").click()
             expect(page.locator("#uploadCard")).to_be_visible()
             page.evaluate("""() => {
-                window.__ticks = [];
-                new MutationObserver(() => window.__ticks.push(performance.now()))
+                window.__progressTicks = [];
+                window.__firstResponses = [];
+                window.__lastHeartbeat = performance.now();
+                window.__heartbeatDelays = [];
+                window.__heartbeat = setInterval(() => {
+                    const now = performance.now();
+                    window.__heartbeatDelays.push(now - window.__lastHeartbeat - 50);
+                    window.__lastHeartbeat = now;
+                }, 50);
+                new MutationObserver(() => {
+                    const now = performance.now();
+                    window.__progressTicks.push(now);
+                    const stage = document.getElementById('transferStage').textContent;
+                    if (stage.includes('Sending to the SmoothCast computer') && window.__clickAt !== null) {
+                        window.__firstResponses.push(now - window.__clickAt);
+                        window.__clickAt = null;
+                    }
+                })
                     .observe(document.getElementById('transferPercent'),
                              {childList: true, characterData: true, subtree: true});
+                new MutationObserver(() => {
+                    const stage = document.getElementById('transferStage').textContent;
+                    if (stage.includes('Sending to the SmoothCast computer') && window.__clickAt !== null) {
+                        window.__firstResponses.push(performance.now() - window.__clickAt);
+                        window.__clickAt = null;
+                    }
+                }).observe(document.getElementById('transferStage'),
+                           {childList: true, characterData: true, subtree: true});
+                window.__clickAt = null;
             }""")
-            page.locator("#videoFile").set_input_files(str(audio))
-            page.locator("#uploadButton").click()
-            expect(page.locator("#transferDelivery")).to_have_text("Added to Up Next", timeout=30000)
-            ticks = page.evaluate("window.__ticks")
+            for audio in audios:
+                page.locator("#videoFile").set_input_files(str(audio))
+                expect(page.locator("#uploadButton")).to_be_enabled()
+                page.evaluate("window.__clickAt = performance.now()")
+                page.locator("#uploadButton").click()
+                expect(page.locator("#transferDelivery")).to_have_text("Added to Up Next", timeout=30000)
+            page.evaluate("clearInterval(window.__heartbeat)")
+            metrics = page.evaluate("""() => ({
+                ticks: window.__progressTicks,
+                firstResponses: window.__firstResponses,
+                heartbeatDelays: window.__heartbeatDelays
+            })""")
         finally:
             context.close()
             browser.close()
-    assert deliveries and len(ticks) >= 3
-    chunks = len(data) // 4096 + 1
-    assert len(ticks) <= chunks + 5, "progress must not exceed one repaint per chunk"
-    gaps = sorted(b - a for a, b in zip(ticks, ticks[1:]))
+    assert len(deliveries) == len(audios) and len(metrics["ticks"]) >= 3
+    assert len(chunk_disconnects) == 1, "the first chunk's browser disconnect must recover exactly once"
+    assert len(metrics["firstResponses"]) == len(audios), "every upload must expose its first sending response"
+    first_responses = sorted(metrics["firstResponses"])
+    first_response_p95 = first_responses[min(len(first_responses) - 1, int(0.95 * len(first_responses)))]
+    max_heartbeat_delay = max(metrics["heartbeatDelays"], default=0)
+    assert max_heartbeat_delay < 250, "upload must not stall the browser's main thread"
+    chunks = (len(data) + 4095) // 4096
+    assert len(metrics["ticks"]) <= (chunks + 5) * len(audios), "progress must not exceed one repaint per chunk plus bounded stage updates"
+    gaps = sorted(b - a for a, b in zip(metrics["ticks"], metrics["ticks"][1:]))
     p95 = gaps[int(0.95 * (len(gaps) - 1))]
     assert p95 < 1000, f"p95 progress gap {p95:.0f} ms at {width}px"
+    print(f"#570 width={width}: first-response p95={first_response_p95:.0f} ms; "
+          f"progress-gap p95={p95:.0f} ms; heartbeat-max={max_heartbeat_delay:.0f} ms")
