@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CAST_AV = ROOT / "src" / "cast_av.py"
 CAST_UI = ROOT / "src" / "cast_ui.py"
 CAST_SESSION = ROOT / "src" / "cast_session.py"
+CAST_WIDGETS = ROOT / "src" / "cast_widgets.py"
 
 
 def method_source(source: str, name: str) -> str:
@@ -40,6 +41,13 @@ def extracted(*names, streamer_module=streamer):
 
 
 class LocalPreviewMeterTests(unittest.TestCase):
+    def test_native_meter_names_the_gain_strip_compressor(self):
+        source = CAST_WIDGETS.read_text(encoding="utf-8")
+        meter = source[source.index("class LevelMeter("):]
+        self.assertIn('cr.show_text("COMPRESSOR")', meter)
+        self.assertNotIn('cr.show_text("PUMP")', meter)
+        self.assertIn("_LABEL_W = 88.0", meter)
+
     def test_meter_follows_the_local_preview_position(self):
         methods = extracted("_meter_position")
 

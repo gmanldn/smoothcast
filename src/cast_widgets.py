@@ -424,8 +424,8 @@ class LevelMeter(Gtk.DrawingArea):
     """DJM-style segmented LED meters for the dialogue compressor.
 
     Draws four horizontal segmented bars (input L/R, output L/R) plus a
-    diverging PUMP / GAIN strip showing how far the dialogue chain is lifting
-    or pulling the signal.  A MASTER bouncing-line meter sits at the bottom:
+    diverging COMPRESSOR / GAIN strip showing how much the dialogue chain is
+    lifting or pulling the signal. A MASTER bouncing-line meter sits at the bottom:
     a single bright line whose horizontal reach is the post-compressor output
     level, so you can see at a glance how close the *played-back* signal is to
     0 dBFS.  Samples are pushed in from the audio monitor thread via
@@ -440,8 +440,8 @@ class LevelMeter(Gtk.DrawingArea):
 
     SEGMENTS = 26
     FLOOR_DB = -60.0
-    PUMP_RANGE = 24.0
-    _LABEL_W = 48.0
+    COMP_RANGE = 24.0
+    _LABEL_W = 88.0
     _ROW_H = 15.0
     _ROW_GAP = 4.0
     _MASTER_H = 18.0
@@ -565,7 +565,7 @@ class LevelMeter(Gtk.DrawingArea):
                 else:
                     moving = False
 
-            # Ease the pump needle.
+            # Ease the compressor gain-change indicator.
             gain_diff = abs(self._gain_target - self._gain)
             if gain_diff > self._SETTLE_GAIN:
                 factor = self._ATTACK if self._gain_target > self._gain else self._RELEASE
@@ -692,16 +692,16 @@ class LevelMeter(Gtk.DrawingArea):
             cr.arc(x + width / 2, line_y - 1.0, 4.0, 0, 6.2832)
             cr.fill()
 
-    def _draw_pump(self, cr, x, y, width, height) -> None:
+    def _draw_compressor(self, cr, x, y, width, height) -> None:
         center = x + width / 2
         half = width / 2
-        gain = max(-self.PUMP_RANGE, min(self.PUMP_RANGE, self._gain))
+        gain = max(-self.COMP_RANGE, min(self.COMP_RANGE, self._gain))
         # faint full-range track with a centre notch
         self._rounded(cr, x, y, width, height, height / 2)
         cr.set_source_rgba(1.0, 1.0, 1.0, 0.06)
         cr.fill()
         if abs(gain) >= 0.4:
-            reach = abs(gain) / self.PUMP_RANGE * half
+            reach = abs(gain) / self.COMP_RANGE * half
             if gain >= 0:
                 bx, color = center, (self._ORANGE if gain < 18 else self._RED)
             else:
@@ -737,17 +737,17 @@ class LevelMeter(Gtk.DrawingArea):
             cr.move_to(0, row_y + self._ROW_H - 3.5)
             cr.show_text(label)
             self._draw_levels(cr, bar_x, row_y, bar_w, self._ROW_H, value)
-        # pump / gain strip
-        pump_y = top + len(rows) * (self._ROW_H + self._ROW_GAP) + 2.0
+        # Compressor gain-change strip.
+        compressor_y = top + len(rows) * (self._ROW_H + self._ROW_GAP) + 2.0
         cr.set_source_rgba(fg.red, fg.green, fg.blue, 0.78)
-        cr.move_to(0, pump_y + 10.0)
-        cr.show_text("PUMP")
-        self._draw_pump(cr, bar_x, pump_y, bar_w, 12.0)
+        cr.move_to(0, compressor_y + 10.0)
+        cr.show_text("COMPRESSOR")
+        self._draw_compressor(cr, bar_x, compressor_y, bar_w, 12.0)
         gain_text = "—" if sample is None else f"{self._gain:+.1f} dB"
         cr.set_font_size(8.5)
         ext = cr.text_extents(gain_text)
         gx = max(bar_x, bar_x + bar_w - ext.width)
-        cr.rectangle(gx - 3, pump_y - 1.5, ext.width + 6, 15.0)
+        cr.rectangle(gx - 3, compressor_y - 1.5, ext.width + 6, 15.0)
         cr.set_source_rgba(0.0, 0.0, 0.0, 0.55)
         cr.fill()
         if sample is None:
@@ -756,10 +756,10 @@ class LevelMeter(Gtk.DrawingArea):
             cr.set_source_rgb(*self._ORANGE)
         else:
             cr.set_source_rgb(*self._BLUE)
-        cr.move_to(gx, pump_y + 10.0)
+        cr.move_to(gx, compressor_y + 10.0)
         cr.show_text(gain_text)
         # Master bouncing line: a single post-processing output indicator.
-        master_y = pump_y + 16.0
+        master_y = compressor_y + 16.0
         cr.set_source_rgba(fg.red, fg.green, fg.blue, 0.78)
         cr.move_to(0, master_y + self._MASTER_H - 3.0)
         cr.show_text("MASTER")
