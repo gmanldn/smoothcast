@@ -8,15 +8,21 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: 39d0722fc1879d9df15714d0996b19f442cb137b -->
+<!-- sc-changelog-through: beac2bf37c8a831d8bec44ff6b120554f4f5f73d -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **20:21:46 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **20:24:32 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **20:24:32 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`beac2bf37c8a`](https://github.com/gmanldn/smoothcast/commit/beac2bf37c8a831d8bec44ff6b120554f4f5f73d)
+
+- 🟩 **20:24:32 · Feature** — feat: loopback Range server so ffmpeg waits on a growing upload instead of hitting EOF (Refs #768) · [`9d200c5d5176`](https://github.com/gmanldn/smoothcast/commit/9d200c5d51764c3eb1209c69f915704de6ed2dc6)
 
 - ⬜ **20:21:46 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`39d0722fc187`](https://github.com/gmanldn/smoothcast/commit/39d0722fc1879d9df15714d0996b19f442cb137b)
 
 - 🟥 **20:21:46 · Fix** — fix(audio): multiband compressor, slower attacks + slow-release limiter vs clipping/clicks (Refs #697) · [`a0e938032361`](https://github.com/gmanldn/smoothcast/commit/a0e938032361b5b65362ebaf11ff000d3d406571)
+
+- ⬜ **20:21:46 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`1668fd9bd683`](https://github.com/gmanldn/smoothcast/commit/1668fd9bd6831f2cbda13aadb03e0e4fa3682565)
 
 - ⬜ **20:20:03 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`5f32d7c2a2d9`](https://github.com/gmanldn/smoothcast/commit/5f32d7c2a2d95f3652b3df9a8acb4778f24141d0)
 
