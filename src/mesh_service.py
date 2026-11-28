@@ -130,7 +130,11 @@ class MeshService:
     def __init__(self, config: MeshConfig) -> None:
         self.config = config
         self._lock = threading.RLock()
-        self.state = "stopped"          # stopped | running | disabled | unavailable
+        self._input_lock = threading.Lock()
+        self._pending_clients: tuple | None = None
+        self._retired_thread: threading.Thread | None = None
+        self._regen_loop: mesh_udp.MeshLoop | None = None
+        self.state = "stopped"          # stopped | running | stopping | disabled | unavailable
         self.error = ""
         self.errors = 0
         self.primary_listeners: list = []   # called with each PrimaryChanged (#419)
@@ -147,6 +151,10 @@ class MeshService:
         with self._lock:
             if self.state == "running":
                 return True
+            if self._retired_thread is not None and self._retired_thread.is_alive():
+                self.state, self.error = "unavailable", "Previous mesh generation is still stopping"
+                return False
+            self._retired_thread = None
             if not self.config.enabled:
                 self.state = "disabled"
                 return False
@@ -234,6 +242,7 @@ class MeshService:
         self.heartbeat = mesh_heartbeat.HeartbeatCoordinator(
             sample=self._heartbeat_sample, on_error=self._on_error)
         self.started_at = time.monotonic()
+        self.first_peer_after = None
         loop.start()
         loop.call_soon_threadsafe(self._start_components)
 
@@ -282,24 +291,30 @@ class MeshService:
             if self.state in {"stopped", "disabled", "unavailable"}:
                 self.state = "stopped" if self.state == "running" else self.state
                 return
+            self.state = "stopping"
             loop = self._loop
             if loop is not None:
                 done = threading.Event()
+                # Snapshot this generation's close methods before enqueueing.
+                # A delayed shutdown must never look up replacement components.
+                close_steps = [self.heartbeat.stop, self.acquisition_activity.close]
+                if self.acquisition_bridge is not None:
+                    close_steps.append(self.acquisition_bridge.close)
+                close_steps.extend((self.observer.close, self.roles.close,
+                                    self.replicator.close, self.membership.close))
+                if self.feed is not None:
+                    close_steps.append(self.feed.close)
+                close_steps.append(self.publisher.close)
+                beacon = self.beacon
 
                 def shutdown() -> None:
                     try:
-                        self.heartbeat.stop()
-                        self.acquisition_activity.close()
-                        if self.acquisition_bridge is not None:
-                            self.acquisition_bridge.close()
-                        self.observer.close()
-                        self.roles.close()
-                        self.replicator.close()
-                        self.membership.close()
-                        if self.feed is not None:
-                            self.feed.close()
-                        self.publisher.close()
-                        self.beacon.close(graceful=graceful)
+                        for close in close_steps:
+                            try:
+                                close()
+                            except Exception as exc:  # noqa: BLE001 - continue independent cleanup
+                                self._on_error(exc)
+                        beacon.close(graceful=graceful)
                     finally:
                         done.set()
 
@@ -334,15 +349,22 @@ class MeshService:
             except Exception:  # noqa: BLE001 - teardown closes everything best-effort
                 pass
         if self._loop is not None:
-            self._loop.stop()
+            loop = self._loop
+            loop.stop()
+            thread = loop._thread
+            if thread is not None and thread.is_alive():
+                self._retired_thread = thread
+                self._on_error(RuntimeError("Mesh generation exceeded its shutdown budget"))
             self._loop = None
+        with self._input_lock:
+            self._pending_clients = None
 
     def restart(self, bind_ip: str) -> bool:
-        """Interface/IP changed: say goodbye on the old one, come back on the new."""
-        self.stop(graceful=True)
-        self.config.bind_ip = bind_ip
-        self.state = "stopped"
-        return self.start()
+        """Serialize stop/start so a competing restart cannot overlap generations."""
+        with self._lock:
+            self.stop(graceful=True)
+            self.config.bind_ip = bind_ip
+            return self.start()
 
     # -- internal events (loop thread) ----------------------------------------------------
     def _on_error(self, exc: BaseException) -> None:
@@ -378,18 +400,31 @@ class MeshService:
 
     def _regenerate_identity(self) -> None:
         """A clone with an earlier start owns our id: take a fresh one and restart."""
-        threading.Thread(target=self._regenerate_worker, daemon=True,
+        loop = self._loop
+        if loop is None or self._regen_loop is loop:
+            return
+        self._regen_loop = loop
+        threading.Thread(target=lambda: self._regenerate_worker(loop), daemon=True,
                          name="smoothcast-mesh-regen").start()
 
-    def _regenerate_worker(self) -> None:
-        ip = self.config.bind_ip
-        self.stop(graceful=False)
-        try:
-            new_identity(self.config.state_dir / "mesh_identity.json")
-        except OSError:
-            pass
-        self.config.bind_ip = ip
-        self.start()
+    def _regenerate_worker(self, loop: mesh_udp.MeshLoop) -> None:
+        with self._lock:
+            try:
+                # A worker queued by an earlier generation may wake after an
+                # explicit stop or restart. It has no authority over the new one.
+                if self._loop is not loop or self.state != "running":
+                    return
+                self.stop(graceful=False)
+                try:
+                    new_identity(self.config.state_dir / "mesh_identity.json")
+                except OSError as exc:
+                    self._on_error(exc)
+                    self.state = "unavailable"
+                    return
+                self.start()
+            finally:
+                if self._regen_loop is loop:
+                    self._regen_loop = None
 
     def _save_cache(self) -> None:
         if self.cache is None or self._loop is None or self.state != "running":
@@ -421,10 +456,26 @@ class MeshService:
             return
         people = list(participants)
         shown = list(screens)
-        self._screens = shown
+        with self._input_lock:
+            if self._loop is not loop or self.state != "running":
+                return
+            pending = self._pending_clients
+            self._pending_clients = (loop, people, shown)
+            if pending is not None and pending[0] is loop:
+                return
 
         def apply() -> None:
-            self.replicator.update(clients=mesh_clients.client_summaries(people, shown))
+            with self._input_lock:
+                latest = self._pending_clients
+                if latest is None or latest[0] is not loop:
+                    return
+                self._pending_clients = None
+            if self._loop is not loop or self.state != "running":
+                return
+            _, current_people, current_screens = latest
+            self._screens = current_screens
+            self.replicator.update(clients=mesh_clients.client_summaries(
+                current_people, current_screens))
             self.observer.changed()
 
         loop.call_soon_threadsafe(apply)

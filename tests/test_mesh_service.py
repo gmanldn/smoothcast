@@ -434,3 +434,62 @@ def test_app_hook_wires_remote_acquisition_only_when_opted_in_and_restores_on_st
             cast_mesh.stop(window)
             assert wait_for(lambda: not mesh_threads())
         assert jobs.provider is original  # restored on stop
+
+
+def test_restart_refuses_to_overlap_retired_mesh_thread(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    service = make(tmp_path, "retired")
+    alive = [True]
+    service._retired_thread = SimpleNamespace(is_alive=lambda: alive[0])
+    builds = []
+    monkeypatch.setattr(service, "_build", lambda: builds.append(True))
+    assert not service.start()
+    assert service.status()["state"] == "unavailable"
+    assert "still stopping" in service.status()["error"]
+    assert builds == []
+    alive[0] = False
+    assert service.start()
+    assert builds == [True]
+
+
+@pytest.mark.parametrize("state", ["stopped", "running"])
+def test_delayed_identity_worker_cannot_restart_retired_generation(
+        tmp_path, monkeypatch, state):
+    service = make(tmp_path, "late-regen")
+    old = object()
+    service._loop = object() if state == "running" else None
+    service._regen_loop = old
+    service.state = state
+    monkeypatch.setattr(service, "stop", lambda **_kw: pytest.fail("stale stop"))
+    monkeypatch.setattr(service, "start", lambda: pytest.fail("stale start"))
+    monkeypatch.setattr(svc, "new_identity", lambda _path: pytest.fail("stale identity write"))
+    service._regenerate_worker(old)
+    assert service._regen_loop is None
+    assert service.state == state
+
+
+def test_roster_burst_coalesces_and_never_updates_new_generation(tmp_path):
+    from types import SimpleNamespace
+    service = make(tmp_path, "roster")
+    callbacks, updates, refreshes = [], [], []
+    old = SimpleNamespace(call_soon_threadsafe=callbacks.append)
+    service._loop = old
+    service.state = "running"
+    service.replicator = SimpleNamespace(update=lambda **kw: updates.append(kw))
+    service.observer = SimpleNamespace(changed=lambda: refreshes.append(True))
+    for n in range(100):
+        service.set_clients([], [{"id": "a", "name": str(n), "ready": True}])
+    assert len(callbacks) == 1
+    callbacks.pop()()
+    assert service._screens[0]["name"] == "99"
+    assert len(updates) == len(refreshes) == 1
+    service.set_clients([], [{"id": "a", "name": "retired"}])
+    service._loop = SimpleNamespace(call_soon_threadsafe=callbacks.append)
+    service.set_clients([], [{"id": "b", "name": "current"}])
+    assert len(callbacks) == 2
+    callbacks.pop(0)()
+    assert len(updates) == 1
+    callbacks.pop(0)()
+    assert len(updates) == 2
+    assert service._screens[0]["name"] == "current"
+
