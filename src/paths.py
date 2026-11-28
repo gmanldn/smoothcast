@@ -19,6 +19,11 @@ def _env_dir(name: str, fallback: Path) -> Path:
     return Path(value) if value and os.path.isabs(value) else fallback
 
 
+def home() -> Path:
+    """The user's home folder; the only sanctioned ``Path.home()`` call site (#701)."""
+    return Path.home()
+
+
 def config_dir(home: Path | None = None) -> Path:
     home = home or Path.home()
     if sys.platform == "win32":

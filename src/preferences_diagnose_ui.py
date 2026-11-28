@@ -5,15 +5,14 @@ runs off the GTK thread.
 """
 from __future__ import annotations
 
-import threading
-from pathlib import Path
-
 import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 
-from gi.repository import Adw, GLib, Gtk
+from gi.repository import Adw, Gtk
+
+from cast_widgets import Async
 
 
 class DiagnosePreferencesMixin:
@@ -33,16 +32,14 @@ class DiagnosePreferencesMixin:
         import paths
         self.diagnose_button.set_sensitive(False)
 
-        def work() -> None:
+        def work() -> str:
             try:
-                text = f"Saved {diagnose_bundle.write_default(paths.cache_dir(), Path.home())}"
+                return f"Saved {diagnose_bundle.write_default(paths.cache_dir(), paths.home())}"
             except OSError as exc:
-                text = f"Could not save: {exc.strerror or exc}"
-            GLib.idle_add(done, text)
+                return f"Could not save: {exc.strerror or exc}"
 
-        def done(text: str) -> bool:
+        def done(text: str) -> None:
             self.diagnose_row.set_subtitle(text)
             self.diagnose_button.set_sensitive(True)
-            return False
 
-        threading.Thread(target=work, name="diagnose-bundle", daemon=True).start()
+        Async.run(work, done=done, failed=done)
