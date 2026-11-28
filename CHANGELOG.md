@@ -8,13 +8,19 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: 9c02e42239de36e800ce8a8eea0b5483944205e0 -->
+<!-- sc-changelog-through: 7a0b8d5bf33f0be28a320b0a0e0c22704b6caba5 -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **19:14:47 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **19:17:31 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **19:17:31 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`7a0b8d5bf33f`](https://github.com/gmanldn/smoothcast/commit/7a0b8d5bf33f0be28a320b0a0e0c22704b6caba5)
+
+- 🟪 **19:16:12 · Tests** — test: exercise bookmark mixin behavior directly (Refs #699) · [`e7c40ea0e2a0`](https://github.com/gmanldn/smoothcast/commit/e7c40ea0e2a017182f820744389f7a39e66e165b)
 
 - ⬜ **19:14:47 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`9c02e42239de`](https://github.com/gmanldn/smoothcast/commit/9c02e42239de36e800ce8a8eea0b5483944205e0)
+
+- ⬜ **19:14:47 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`d20bc355df36`](https://github.com/gmanldn/smoothcast/commit/d20bc355df364fa62e30c1afede418d29bf64dea)
 
 - 🟩 **19:14:39 · Feature** — feat(setup): final success report with install location, version, latest commit date and two-word name; keep Windows window open (Refs #580) · [`f57cdbd1f71b`](https://github.com/gmanldn/smoothcast/commit/f57cdbd1f71b5c255c4379df65d5e67296a9f0fb)
 
