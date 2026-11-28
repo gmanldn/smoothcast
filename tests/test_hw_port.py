@@ -42,3 +42,13 @@ def test_qsv_and_videotoolbox_are_platform_gated_and_probe_ffmpeg():
     assert "macOS-only" in hp.VideoToolbox(has_encoder=has, platform="linux").available()[1]
     sel = hp.select([hp.VideoToolbox(has_encoder=has, platform="linux"), hp.Qsv(has_encoder=has, platform="linux")])
     assert sel.chosen.name == "qsv" and sel.skipped[0][0] == "videotoolbox"
+
+
+def test_streamer_hwaccel_args_follow_probed_node(monkeypatch):
+    import streamer
+    monkeypatch.setattr(__import__("render_nodes"), "render_nodes", lambda *a: ["/dev/dri/renderD129"])
+    session = streamer.Session(port=8768)
+    args = session._hwaccel_args(False)
+    assert "/dev/dri/renderD129" in args and "/dev/dri/renderD128" not in args
+    assert session._hwaccel_args(True) == []
+    assert not hasattr(streamer, "VAAPI_PATH")

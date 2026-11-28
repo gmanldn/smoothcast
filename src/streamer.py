@@ -35,6 +35,8 @@ import castctl
 import errors
 import frozen_runtime
 import hw_encoder_state
+import hw_port
+import render_nodes
 import hdr_tonemap
 import lan_interfaces
 import language_prefs
@@ -143,7 +145,6 @@ def _hls_output(generation: str) -> tuple[str, str, str, list[str]]:
     return playlist, pattern, init, output_args
 
 
-VAAPI_PATH = "/dev/dri/renderD128"
 # 10-bit 4:2:0 is decoded on the GPU, converted to nv12 on the CPU, then
 # encoded on the GPU: software x264 on a weak CPU cannot hold 1080p HEVC10 at
 # real time. A GPU that cannot decode it stalls and takes the software retry.
@@ -1705,19 +1706,23 @@ class Session:
     def _hw_state_path(self) -> pathlib.Path:
         return ROOT / hw_encoder_state.STATE_NAME
 
+    @staticmethod
+    def _vaapi_port() -> hw_port.Vaapi:
+        """VAAPI backend bound to the first real render node (#703)."""
+        port = hw_port.Vaapi(nodes=lambda: render_nodes.render_nodes())
+        port.available()
+        return port
+
     def _vaapi_known_bad(self) -> bool:
         """A fresh, matching record says VAAPI stalled here before (#236)."""
         return hw_encoder_state.is_known_bad(
-            self._hw_state_path(), hw_encoder_state.current_key(VAAPI_PATH))
+            self._hw_state_path(), hw_encoder_state.current_key(self._vaapi_port().node or render_nodes.FALLBACK))
 
     def _hwaccel_args(self, software: bool) -> list[str]:
         """Hardware decoder args — must come BEFORE -i (input options)."""
         if software:
             return []
-        return [
-            "-hwaccel", "vaapi", "-hwaccel_device", VAAPI_PATH,
-            "-hwaccel_output_format", "vaapi",
-        ]
+        return self._vaapi_port().input_args()
 
     def _codec_args(self, quality: str, software: bool) -> list[str]:
         """Output video codec args — must come AFTER -i (output options)."""
@@ -2124,7 +2129,7 @@ class Session:
         if self._vaapi_stalled:
             self._vaapi_stalled = False
             hw_encoder_state.record_failure(
-                self._hw_state_path(), hw_encoder_state.current_key(VAAPI_PATH))
+                self._hw_state_path(), hw_encoder_state.current_key(self._vaapi_port().node or render_nodes.FALLBACK))
         url = f"http://{local_ip}:{self.port}/{self._playlist_name}"
         cast_args = ["-d", device, "cast", "--stream-type", "live", "-l", title, url]
         if not burn_subs and receiver_subs is not None and receiver_subs.suffix.lower() in CAST_SUBTITLE_EXTS:
