@@ -84,6 +84,22 @@ def test_first_activation_then_upgrade_keeps_previous_and_every_release(root):
             assert (root / name).stat().st_mode & 0o777 == 0o600
 
 
+def test_idle_switch_waits_for_exact_new_primary_ack_even_after_lease_expiry(root):
+    clock = Clock()
+    settle_into_a(root, clock)
+    txn = ma.activate(root, B, probe=ok, clock=clock)
+    assert ma.defer_for_launch(root, txn, B) == "awaiting_launch"
+    assert not (root / ma.LEASE).exists()
+    clock.now += 10_000
+    assert ma.recover(root, clock=clock) == "awaiting_launch"
+    assert ma.read_active(root)["current"] == B
+    with pytest.raises(ma.ActivationError, match="awaiting its primary"):
+        ma.adopt_for_launch(root, txn, A, clock=clock)
+    ma.adopt_for_launch(root, txn, B, clock=clock)
+    assert ma.acknowledge(root, txn, B, clock=clock) == "acked"
+    assert ma.read_active(root)["previous"] == A
+
+
 def test_crash_at_every_activation_step_recovers_to_the_old_generation(root, tmp_path):
     clock = Clock()
     settle_into_a(root, clock)

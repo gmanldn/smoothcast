@@ -428,7 +428,15 @@ def managed_target() -> tuple[Path, Path] | None:
         if not managed_startup.activated(ROOT):
             return None
         managed_startup.settle(ROOT)
-        return managed_startup.active_launch(ROOT)
+        pending = managed_startup.pending(ROOT)
+        target = managed_startup.active_launch(ROOT)
+        if pending is not None:
+            txn, commit = pending
+            if target is None:
+                managed_startup.rollback_pending(ROOT, txn, commit)
+                return None
+            managed_startup.adopt_pending(ROOT, txn, commit)
+        return target
     except Exception:  # noqa: BLE001 - launch must never depend on the updater
         return None
 
@@ -461,13 +469,14 @@ def run_managed(root: Path, command: list[str], env: dict[str, str]) -> int:
     """Start the activated generation and confirm its exact commit.
 
     The launcher stays resident so it can acknowledge the switch the moment the
-    primary publishes the commit it loaded; a generation that never confirms is
-    rolled back by ``managed_startup.settle`` on the next launch.
+    primary publishes the commit it loaded; an idle install that has not yet
+    launched adopts a fresh bounded lease before this process starts.
     """
+    pending = None
     try:
         pending = managed_startup.pending(root)
-    except Exception:  # noqa: BLE001 - a corrupt journal is settled, not fatal
-        pending = None
+    except Exception:  # noqa: BLE001 - a corrupt journal is rolled back on recovery
+        pass
     ready_dir = None
     if pending is not None:
         ready_dir = tempfile.mkdtemp(prefix="smoothcast-activation-")
@@ -476,12 +485,23 @@ def run_managed(root: Path, command: list[str], env: dict[str, str]) -> int:
     try:
         if os.name != "nt":
             os.chdir(root)
-        process = subprocess.Popen(command, cwd=str(root), env=env)
+        try:
+            process = subprocess.Popen(command, cwd=str(root), env=env)
+        except OSError:
+            if pending is not None:
+                txn, commit = pending
+                managed_startup.rollback_pending(root, txn, commit)
+            raise
+        acknowledged = False
         if pending is not None:
             txn, commit = pending
-            managed_startup.await_acknowledgement(
+            acknowledged = managed_startup.await_acknowledgement(
                 root, txn, commit, Path(env[managed_startup.READY_ENV]))
-        return process.wait()
+        result = process.wait()
+        if pending is not None and not acknowledged:
+            txn, commit = pending
+            managed_startup.rollback_pending(root, txn, commit)
+        return result
     finally:
         if ready_dir is not None:
             shutil.rmtree(ready_dir, ignore_errors=True)

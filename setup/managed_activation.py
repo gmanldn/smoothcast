@@ -156,7 +156,7 @@ def runtime_matches(root: Path, reference: object) -> bool:
         return False
 
 
-STATES = TERMINAL | {"planned", "probed", "switched"}
+STATES = TERMINAL | {"planned", "probed", "switched", "awaiting_launch"}
 
 
 def _load_journal(root: Path) -> dict | None:
@@ -389,7 +389,8 @@ def acknowledge(root: Path, txn: str, commit: str, *,
     """The NEW primary reports its exact commit; anything else rolls back."""
     root = Path(root)
     journal = _load_journal(root)
-    if journal is None or journal.get("txn") != txn or journal.get("state") != "switched":
+    if (journal is None or journal.get("txn") != txn
+            or journal.get("state") not in ("switched", "awaiting_launch")):
         raise ActivationError("No matching activation awaits acknowledgement")
     lease = _validated_lease(root)
     if lease is not None and lease["txn"] != txn:
@@ -404,6 +405,42 @@ def acknowledge(root: Path, txn: str, commit: str, *,
         _rollback(root, journal, hook)
         raise ActivationError("Primary acknowledged the wrong generation; rolled back")
     return _finish(root, journal, "acked", hook)
+
+
+def defer_for_launch(root: Path, txn: str, commit: str, *,
+                     hook: Callable[[str], None] = _noop) -> str:
+    """Keep an idle-install switch pending until the next primary proves itself."""
+    root = Path(root)
+    journal = _load_journal(root)
+    if (journal is None or journal.get("txn") != txn
+            or journal.get("state") != "switched" or journal.get("to") != commit
+            or read_active(root)["current"] != commit):
+        raise ActivationError("No matching switched generation can be deferred")
+    lease = _validated_lease(root)
+    if lease is None or lease.get("txn") != txn:
+        raise ActivationError("Idle installer no longer owns the activation lease")
+    _save(root, journal, "awaiting_launch", hook)
+    (root / LEASE).unlink(missing_ok=True)
+    mg._sync_dir(root)
+    return "awaiting_launch"
+
+
+def adopt_for_launch(root: Path, txn: str, commit: str, *,
+                     clock: Callable[[], float] = time.time,
+                     ack_seconds: float = DEFAULT_ACK_SECONDS,
+                     hook: Callable[[str], None] = _noop) -> None:
+    """Acquire a fresh bounded acknowledgement lease for the next primary."""
+    root = Path(root)
+    journal = _load_journal(root)
+    if (journal is None or journal.get("txn") != txn
+            or journal.get("state") != "awaiting_launch"
+            or journal.get("to") != commit or read_active(root)["current"] != commit):
+        raise ActivationError("No matching generation is awaiting its primary")
+    now = clock()
+    if (not _finite_time(now) or not _finite_time(ack_seconds)
+            or ack_seconds <= 0 or not _finite_time(now + ack_seconds)):
+        raise ActivationError("Invalid activation lease duration or clock")
+    _take_lease(root, txn, now, ack_seconds, hook)
 
 
 def pending_transaction(root: Path) -> dict | None:
@@ -441,6 +478,10 @@ def recover(root: Path, *, clock: Callable[[], float] = time.time,
             (root / LEASE).unlink(missing_ok=True)  # crashed between journal and unlink
     if _lease_live(root, clock()):
         return "busy"  # its owner may still be working or awaiting acknowledgement
+    if journal is not None and journal.get("state") == "awaiting_launch":
+        if read_active(root)["current"] == journal["to"]:
+            return "awaiting_launch"
+        return _finish(root, journal, "aborted", hook)
     for stale in root.glob(".*.tmp"):  # leftovers of a crashed atomic write
         stale.unlink(missing_ok=True)
     if journal is None:

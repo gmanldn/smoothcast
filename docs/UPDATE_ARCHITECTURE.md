@@ -96,6 +96,14 @@ must `acknowledge()` its exact commit before the lease expires; a wrong commit,
 late acknowledgement or explicit `rollback()` restores the previous reference
 (including its recorded runtime). `staged_notice()` gives the "staged, not yet
 running" text. It signals no process and starts nothing.
+
+An idle installer cannot claim that a new primary is healthy. It records
+`awaiting_launch` after the hash and GUI-free probe pass, then releases its
+lease. On the next launch, the launcher re-hashes and probes the generation,
+acquires a fresh bounded lease, starts that exact commit and acknowledges only
+the primary's readiness receipt. A failed probe or process start rolls back;
+crashes before the next launch preserve the pending generation without
+pretending it was acknowledged.
 `setup/managed_startup.py` is the **launch-time half** (#581): the launcher
 `settle()`s an interrupted transaction, runs the hash-verified, probe-healthy
 `releases/<sha>` instead of the flat tree, and `acknowledge()`s the switch once
