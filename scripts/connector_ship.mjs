@@ -48,6 +48,7 @@ function validate(p){
   for(const c of p.changes){
     check(typeof c.path==="string"&&/^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*$/.test(c.path)&&!c.path.split("/").some(x=>[".","..",".git"].includes(x)),"invalid path");
     check(p.kind==="release"||c.path!=="src/version.py","version edit or duplicate path");
+    check(c.path!=="CHANGELOG.md","release journal is generated from Git history outside ticket PRs");
     check(c.old===null||isSha(c.old),"invalid old blob");
     check(typeof c.content==="string"&&c.content.length<=500000,"bounded text only");
     check(!paths.has(c.path),"version edit or duplicate path");
@@ -171,13 +172,8 @@ function verifyTreeDelta(before,after,changes){
 }
 
 function shipmentChanges(p,source){
-  if(p.kind==="release"||p.kind==="finalise")return p.changes;
-  const v=parseVersion(source);
-  check(v!==null,"invalid canonical version");
-  if(v.PATCH>=2147483647)return p.changes; // valid unchanged version; owner chooses next MINOR
-  const content=source.replace(VERSION_PART,(whole,key,eq,num,end)=>key==="PATCH"?key+eq+String(v.PATCH+1)+end:whole);
-  validateVersionBump(source,content);
-  return [...p.changes,{path:"src/version.py",old:p.versionBlob,content}];
+  check(parseVersion(source)!==null,"invalid canonical version");
+  return p.changes;
 }
 
 
@@ -264,7 +260,7 @@ async function checkBase(api,p){
     const x=entries.get(c.path)??null;
     check(c.old===null?x===null:x?.sha===c.old&&x.type==="blob"&&x.mode==="100644","stale base blob or mode: "+c.path);
   }
-  return {sha:b.tree.sha,entries,changes:await changelogChanges(api,p,entries,shipmentChanges(p,served.content))};
+  return {sha:b.tree.sha,entries,changes:shipmentChanges(p,served.content)};
 }
 
 async function versionHistory(api,base){
@@ -429,7 +425,7 @@ async function recordHandover(api,p,candidate){
     const fields=parseVersion(candidateVersion.content);
     check(fields!==null,"invalid shipped version");
     const versionChanged=candidateVersion.sha!==p.versionBlob;
-    const id=await api.comment(p.issue,"Progress: connector progress slice\nHandover: "+p.next+"\nCommit: "+candidate+"\nVerification: "+p.verification+"\nVersion: "+[fields.MAJOR,fields.MINOR,fields.PATCH].join(".")+(versionChanged?" (incremented)":" (unchanged; allocation deferred)")+"\nFiles: "+[...p.changes.map(x=>x.path),...(p.kind!=="release"&&versionChanged?["src/version.py"]:[])].join(", ")+"\n"+shipped);
+    const id=await api.comment(p.issue,"Progress: connector progress slice\nHandover: "+p.next+"\nCommit: "+candidate+"\nVerification: "+p.verification+"\nVersion: "+[fields.MAJOR,fields.MINOR,fields.PATCH].join(".")+(versionChanged?" (incremented)":" (unchanged; release lane only)")+"\nFiles: "+[...p.changes.map(x=>x.path),...(p.kind!=="release"&&versionChanged?["src/version.py"]:[])].join(", ")+"\n"+shipped);
     check(Number.isSafeInteger(id),"handover not acknowledged; retry exact candidate");
     const confirmed=await pages(api,"/issues/"+p.issue+"/comments",10);
     check(confirmed.some(c=>c.id===id&&(c.body||"").includes(shipped)),"handover not visible");
