@@ -26,11 +26,7 @@ BUSY_TIMEOUT_MS = 1_500
 
 def database_path() -> Path:
     """Stable path outside versioned install directories."""
-    if sys.platform == "darwin" and not os.environ.get("XDG_STATE_HOME"):
-        state = Path.home() / "Library" / "Application Support" / paths.APP_DIR
-    else:
-        state = paths.state_dir()
-    return paths.ensure_private(state) / DB_NAME
+    return paths.ensure_private(paths.install_state_dir()) / DB_NAME
 
 
 def _connect(path: Path) -> sqlite3.Connection:
