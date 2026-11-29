@@ -135,9 +135,8 @@ def active_claims(events: list[dict], now: datetime) -> list[dict]:
     return [e for e in live.values() if e["at"] + timedelta(minutes=e["ttl"]) > now]
 
 
-# The release lane (#700): ship itself advances src/version.py (automatic +1 PATCH per
-# shipment), guarded by the version-history check and non-force push. A feature lease on it
-# must never block, or be blocked by, an unrelated shipment.
+# Version number allocation is isolated from ordinary ticket shipments (#873).
+# Source identity remains independently guarded by the version-history check.
 RELEASE_LANE = {"src/version.py"}
 
 
@@ -1280,7 +1279,7 @@ def complete_ticket_pr(task: dict, sha: str, verification: str) -> tuple[bool, s
         body = (f"Refs #{issue}\n\nTicket branch: `{branch}`\n"
                 f"Source SHA: `{sha}`\nVerification: {verification}\n\n"
                 "This PR is automatically merged into `develop` when GitHub accepts it. "
-                "PATCH and changelog are included when allocation succeeds; a PATCH allocation failure never blocks source integration.")
+                "Release metadata is maintained separately; ticket integration does not allocate PATCH or regenerate the journal.")
         created = subprocess.run(["gh", "pr", "create", "--repo", REPO, "--base", "develop",
                                   "--head", branch, "--title", subject[:240], "--body", body],
                                  cwd=ROOT, capture_output=True, text=True)
@@ -1538,24 +1537,22 @@ def cmd_ship(a: argparse.Namespace) -> int:
             return 0
         if task is not None and not ensure_task_scope(task, changed):
             return 3
-        # Version and changelog commits belong to this isolated ticket branch.
-        # Failure to allocate PATCH never prevents valid source integration.
-        if task is not None:
+        # Ticket integration never writes shared release metadata (#873).
+        # Legacy generated tail commits were recovered above; refuse anything
+        # else rather than silently resolving or discarding an owner's edit.
+        if "CHANGELOG.md" in changed:
+            print("RELEASE METADATA REFUSED: regenerate the journal outside ticket PRs.")
+            return 6
+        if "src/version.py" in changed:
             try:
-                if ship_patch.assign_private_patch(ROOT, remote_before, task["issue"]):
-                    changed = sorted(set(changed) | {ship_patch.VERSION_PATH})
+                old = ship_patch.parsed(git("show", remote_before + ":src/version.py"))
+                new = ship_patch.parsed(git("show", "HEAD:src/version.py"))
             except ship_patch.PatchAllocationError as exc:
-                if git("status", "--porcelain", "--untracked-files=no").strip():
-                    print(f"PATCH allocation left tracked changes; preserve work: {exc}")
-                    return 6
-                print(f"PATCH deferred: {exc}; publishing source with unchanged valid version")
-        if task is not None:
-            try:
-                current_base = git("rev-parse", "origin/develop").strip()
-                if changelog.refresh(ROOT, current_base):
-                    changed = sorted(set(changed) | {"CHANGELOG.md"})
-            except changelog.ChangelogError as exc:
-                print(f"CHANGELOG DEFERRED: {exc}; publishing source without the generated log")
+                print(f"VERSION INTEGRITY FAILED: {exc}")
+                return 6
+            if old != new:
+                print("RELEASE METADATA REFUSED: allocate SemVer in the explicit release lane.")
+                return 6
         rebased = git("rev-parse", "HEAD").strip() != before
         # Mandatory even with --skip-checks: a concurrent agent must never
         # regress, skip or silently overwrite a canonical version increment.
@@ -1977,7 +1974,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--files", default="", help="explicit named paths to stage, including newly created files")
     s.add_argument("--next", default="", help="durable next action after PR integration")
     s.add_argument("--assign-patch", action="store_true",
-                   help="compatibility flag; PATCH is allocated automatically on the ticket branch")
+                   help="deprecated compatibility flag; ticket shipping never allocates PATCH")
     s.add_argument("--skip-checks", action="store_true",
                    help="publish the ticket branch without optional checks (UNVERIFIED)")
     s.set_defaults(fn=cmd_ship)
