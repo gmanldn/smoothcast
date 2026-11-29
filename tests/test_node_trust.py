@@ -41,7 +41,8 @@ def test_spoofed_endpoint_unknown_and_revoked_peers_denied():
 def test_trust_survives_restart_but_pending_and_nonces_do_not(tmp_path):
     f = tmp_path / "trust.json"
     t = paired(f)
-    t.authorise("peer", "media_read", EP, "n1"); t.begin("other", "x", EP)
+    t.authorise("peer", "media_read", EP, "n1")
+    t.begin("other", "x", EP)
     r = nt.Trust("me", f)
     assert "peer" in r.peers and r.authorise("peer", "media_read", EP, "n1")[0]
     assert not r.approve("other", "x", ["media_read"])[0]
