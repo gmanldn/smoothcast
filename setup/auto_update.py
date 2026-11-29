@@ -626,7 +626,7 @@ def snapshot_install(installed: Path, cache_root: Path, *, log=print) -> Path | 
         return destination
     except (OSError, shutil.Error) as exc:
         shutil.rmtree(temporary, ignore_errors=True)
-        log(f"SmoothCast update: rollback copy failed ({type(exc).__name__}); continuing without one.")
+        log(f"SmoothCast update: rollback copy failed ({type(exc).__name__}).")
         return None
 
 
@@ -737,6 +737,9 @@ def handoff_and_install(installed: Path, stage: Path, tip: str, *, log=print, ti
     cache = paths.cache_dir()
     previous = checkout_refresh.installed_revision(Path(installed))
     snapshot = snapshot_install(Path(installed), cache, log=log) if previous else None
+    if previous and snapshot is None:
+        log("SmoothCast update: rollback copy unavailable; leaving the running node untouched.")
+        return False
     restart_intent.write(cache, pids[0])
     if quit_app is None:
         def quit_app():
@@ -777,7 +780,7 @@ def unit_files(installed: Path, python: str) -> dict[str, str]:
     service = (
         "[Unit]\nDescription=SmoothCast self-update check (stage, then switch only when safe)\n\n"
         f"[Service]\nType=oneshot\nExecStart={python} {runner} --run\n"
-        "KillMode=process\nNice=10\nIOSchedulingClass=idle\nTimeoutStartSec=900\n")
+        "KillMode=process\nNice=10\nIOSchedulingClass=idle\nTimeoutStartSec=3600\n")
     timer = (
         "[Unit]\nDescription=Check for a newer SmoothCast develop build every 10 minutes\n\n"
         "[Timer]\nOnBootSec=2min\nOnUnitActiveSec=10min\nRandomizedDelaySec=60\nPersistent=false\n\n"
