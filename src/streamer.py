@@ -1602,7 +1602,10 @@ class Session:
 
     def _begin_attempt(self, args: list[str], software: bool) -> str:
         """Open an attempt folder (argv, plan reason); returns the plan reason. Never raises."""
-        plan = "software encode" if software else "hardware encode (VAAPI), software fallback on stall"
+        fallback_reason = getattr(self, "_hardware_fallback_reason", "")
+        plan = (fallback_reason if software and fallback_reason else
+                "software encode" if software else
+                "hardware encode (VAAPI), software fallback on stall")
         self._attempt = None
         try:
             import attempt_log
@@ -1800,18 +1803,24 @@ class Session:
         port.available()
         return port
 
-    def _vaapi_known_bad(self) -> bool:
+    def _vaapi_known_bad(self, port: hw_port.Vaapi | None = None) -> bool:
         """A fresh, matching record says VAAPI stalled here before (#236)."""
+        port = port or self._vaapi_port()
         return hw_encoder_state.is_known_bad(
-            self._hw_state_path(), hw_encoder_state.current_key(self._vaapi_port().node or render_nodes.FALLBACK))
+            self._hw_state_path(), hw_encoder_state.current_key(port.node or render_nodes.FALLBACK))
 
-    def _hwaccel_args(self, software: bool) -> list[str]:
+    def _select_hardware(self) -> hw_port.Selection:
+        """Select the currently supported VAAPI backend through the encoder port."""
+        return hw_port.select([self._vaapi_port()])
+
+    def _hwaccel_args(self, software: bool, backend: hw_port.HardwareEncoder | None = None) -> list[str]:
         """Hardware decoder args — must come BEFORE -i (input options)."""
         if software:
             return []
-        return self._vaapi_port().input_args()
+        return (backend or self._vaapi_port()).input_args()
 
-    def _codec_args(self, quality: str, software: bool) -> list[str]:
+    def _codec_args(self, quality: str, software: bool,
+                    encoder: str = "h264_vaapi") -> list[str]:
         """Output video codec args — must come AFTER -i (output options)."""
         qp = QUALITY_QP.get(quality, 24)
         if software:
@@ -1821,7 +1830,7 @@ class Session:
             return ["-c:v", "libx264", "-preset", "veryfast", "-crf", str(qp + 1),
                     "-pix_fmt", "yuv420p", "-profile:v", "high", "-level:v", "4.1"]
         return [
-            "-c:v", "h264_vaapi", "-profile:v", "high", "-level:v", "4.1",
+            "-c:v", encoder, "-profile:v", "high", "-level:v", "4.1",
             "-qp", str(qp), "-g", "96",
         ]
 
@@ -2049,9 +2058,19 @@ class Session:
                 self.used_software_fallback = True
         if bitmap_track is not None or picture_adjustments.active(picture_config):
             self.used_software_fallback = True
-        if not audio_only and not self.used_software_fallback and self._vaapi_known_bad():
-            # Skip a hardware start that already stalled on this exact setup.
-            self.used_software_fallback = True
+        hardware = None
+        fallback_reason = ""
+        if not audio_only and not self.used_software_fallback:
+            selection = self._select_hardware()
+            hardware = selection.chosen
+            if hardware is None:
+                self.used_software_fallback = True
+                fallback_reason = selection.reason
+            elif isinstance(hardware, hw_port.Vaapi) and self._vaapi_known_bad(hardware):
+                # Skip a hardware start that already stalled on this exact setup.
+                self.used_software_fallback = True
+                hardware = None
+                fallback_reason = "software encode (vaapi: previously stalled on this setup)"
         software = True if audio_only else self.used_software_fallback
         args = [
             media_tools.resolve_media_tool("ffmpeg"), "-hide_banner", "-loglevel", "warning",
@@ -2064,7 +2083,7 @@ class Session:
             # The first two segments no longer take 8 s of wall clock.
             args += ffmpeg_compat.initial_burst_args()
         if not audio_only:
-            args += self._hwaccel_args(software)
+            args += self._hwaccel_args(software, hardware)
         input_path = growing_http.input_for(media.path)
         if input_path != str(media.path):
             self._growing_input_path = media.path
@@ -2075,7 +2094,8 @@ class Session:
             args += ["-map", f"0:{media.video_stream_index}"]
         args += ["-map", audio_map]
         if not audio_only:
-            args += self._codec_args(quality, software)
+            args += self._codec_args(quality, software,
+                                     hardware.encoder() if hardware is not None else "h264_vaapi")
         # Extract Matroska font attachments so embedded ASS/SSA styles keep
         # their intended typeface. Bitmap tracks are burned from their own
         # images and plain-text tracks carry no font references, so neither
@@ -2159,6 +2179,7 @@ class Session:
             "-hls_flags", "delete_segments+independent_segments",
         ]
         args += hls_output_args
+        self._hardware_fallback_reason = fallback_reason
         plan_reason = self._begin_attempt(args, software)
         with open(FFMPEG_LOG, "w") as log:
             # This encoder feeds the TV in real time; below 1x the receiver

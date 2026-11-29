@@ -47,7 +47,7 @@ from unittest import mock  # noqa: E402
 import pytest  # noqa: E402
 
 # Only this module exercises the real FFmpeg version probe (#242).
-_REAL_FFMPEG_PROBE_MODULES = {"test_ffmpeg_version_guard"}
+_REAL_FFMPEG_PROBE_MODULES = {"test_ffmpeg_version_guard", "test_streamer_startup_window"}
 
 
 @pytest.fixture(autouse=True)

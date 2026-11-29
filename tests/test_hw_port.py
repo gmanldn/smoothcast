@@ -53,3 +53,36 @@ def test_streamer_hwaccel_args_follow_probed_node(monkeypatch):
     assert "/dev/dri/renderD129" in args and "/dev/dri/renderD128" not in args
     assert session._hwaccel_args(True) == []
     assert not hasattr(streamer, "VAAPI_PATH")
+
+
+def test_streamer_routes_selected_backend_through_port(monkeypatch):
+    import streamer
+
+    backend = hp.Fake(name="injected", ok=True)
+    selected = []
+    monkeypatch.setattr(streamer.Session, "_vaapi_port", staticmethod(lambda: backend))
+    monkeypatch.setattr(streamer.hw_port, "select",
+                        lambda ranked: selected.extend(ranked) or hp.Selection(ranked[0]))
+    session = streamer.Session(port=8769)
+
+    result = session._select_hardware()
+    assert selected == [backend]
+    assert result.chosen is backend
+    assert session._hwaccel_args(False, result.chosen) == ["-fake"]
+    assert "fake_enc" in session._codec_args("balanced", False, result.chosen.encoder())
+
+
+def test_streamer_records_port_fallback_reason(monkeypatch):
+    import streamer
+
+    unavailable = hp.Fake(name="gpu", ok=False, why="driver unavailable")
+    monkeypatch.setattr(streamer.Session, "_vaapi_port", staticmethod(lambda: unavailable))
+    session = streamer.Session(port=8770)
+    selection = session._select_hardware()
+
+    assert selection.chosen is None
+    assert "gpu: driver unavailable" in selection.reason
+    assert session._hwaccel_args(True, selection.chosen) == []
+    assert "libx264" in session._codec_args("balanced", True)
+    session._hardware_fallback_reason = selection.reason
+    assert "gpu: driver unavailable" in session._begin_attempt([], True)
