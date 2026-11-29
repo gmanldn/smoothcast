@@ -1159,3 +1159,31 @@ def test_finish_deferred_requires_named_tests_and_complete_checklist(monkeypatch
                         lambda: {"issue": 584, "branch": "sc/issue-584-test"})
     monkeypatch.setattr(agent, "git", lambda *a, **kw: "sc/issue-584-test")
     assert agent.cmd_finish(args) == 2
+
+
+def test_reconcile_closes_only_after_review_and_recheck(monkeypatch):
+    sha = "a" * 40
+    ready = (sha, "Required tests: tests/test_core.py")
+    run = "https://github.com/gmanldn/smoothcast/actions/runs/10"
+    calls = []
+    monkeypatch.setattr(agent, "git", lambda *a, **kw: sha)
+    monkeypatch.setattr(agent, "_ancestor", lambda *a: True)
+    monkeypatch.setattr(agent, "regression_run", lambda s: run)
+    monkeypatch.setattr(agent, "_closure_ready", lambda *a, **kw: ready)
+    monkeypatch.setattr(agent, "cmd_claim", lambda a: calls.append("claim") or 0)
+    monkeypatch.setattr(agent, "gh", lambda *a: calls.append("record") or {"id": 10})
+    monkeypatch.setattr(agent, "close_issue", lambda n: calls.append("close"))
+    monkeypatch.setattr(agent, "release", lambda *a: calls.append("release"))
+    args = agent.build_parser().parse_args([
+        "reconcile", "584", "--tested-sha", sha])
+    assert agent.cmd_reconcile(args) == 0 and calls == []
+    args = agent.build_parser().parse_args([
+        "reconcile", "584", "--tested-sha", sha, "--close",
+        "--verification", "Required tests: 10 passed; JUnit reviewed"])
+    assert agent.cmd_reconcile(args) == 0
+    assert calls == ["claim", "record", "close", "release"]
+    calls.clear()
+    monkeypatch.setattr(agent, "_closure_ready",
+                        lambda *a, **kw: None if kw.get("own_claim") else ready)
+    assert agent.cmd_reconcile(args) == 3
+    assert calls == ["claim", "release"]
