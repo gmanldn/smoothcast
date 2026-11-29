@@ -48,3 +48,12 @@ def can_seek(session: object, external: bool, known: bool, busy: bool, duration:
     """Seeking needs a live, non-external stream with a known positive duration."""
     return (session is not None and not external and bool(known) and not busy
             and bool(duration))
+
+
+def can_select_audio_track(session: object, external: bool, busy: bool, media: object) -> bool:
+    """Track selection needs cached tracks for the exact active, restartable session."""
+    state = getattr(session, "state", None)
+    tracks = getattr(media, "audio_streams", ()) if media is not None else ()
+    return bool(session is not None and state is not None and not external and not busy
+                and getattr(session, "mode", None) != "dlna" and tracks
+                and str(getattr(media, "path", "")) == getattr(state, "file", None))
