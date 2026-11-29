@@ -331,6 +331,8 @@ def test_stop_during_new_session_start_stops_owned_receiver(monkeypatch):
     previous.stop = mock.Mock(side_effect=lambda *_a, **_k: stopped.update(value=True))
     previous.mode = "transcode"
     previous.active = lambda: not stopped["value"]
+    previous.state.stream_url = "http://192.168.1.41:8000/movie.m3u8"
+    previous.stop_owned_hls = mock.Mock()
     monkeypatch.setattr(streamer, "ffprobe", lambda _path, **_kwargs: SimpleNamespace(direct_ok=False))
     monkeypatch.setattr(streamer, "require_compatible_ffmpeg", lambda: None)
     stop_calls = []

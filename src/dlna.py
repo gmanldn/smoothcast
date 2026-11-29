@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from http.client import HTTPConnection, HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import ipaddress
+import logging
 from pathlib import Path
 import re
 import secrets
@@ -304,13 +305,21 @@ def _collect_responsive_renderers(completed: Iterable[Future[Renderer | None]]) 
     """
     devices: list[Renderer] = []
     seen: set[tuple[str, str]] = set()
+    failed = 0
     for future in completed:
-        # Network and protocol failures are converted to DlnaError by inspect().
-        # An unexpected worker bug must reach the caller's failure boundary.
-        item = future.result()
+        try:
+            item = future.result()
+        except Exception:  # noqa: BLE001 - one broken LAN responder must not abort the sweep
+            # Never surface the exception: its message may carry untrusted
+            # responder URLs, titles or tokens. Only the count is logged.
+            failed += 1
+            continue
         if item is not None and (item.host, item.transport_url) not in seen:
             devices.append(item)
             seen.add((item.host, item.transport_url))
+    if failed:
+        logging.getLogger(__name__).warning(
+            "DLNA discovery ignored %d failed renderer inspections", failed)
     return sorted(devices, key=lambda x: (x.name.casefold(), x.host))
 
 
