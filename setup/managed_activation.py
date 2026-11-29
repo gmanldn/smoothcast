@@ -406,6 +406,17 @@ def acknowledge(root: Path, txn: str, commit: str, *,
     return _finish(root, journal, "acked", hook)
 
 
+def pending_transaction(root: Path) -> dict | None:
+    """The open (non-terminal) activation journal, or None.
+
+    For the activator that still holds the lease: it can roll back its own
+    unacknowledged switch explicitly instead of waiting for the next launch to
+    settle it. A malformed journal raises rather than being interpreted.
+    """
+    journal = _load_journal(Path(root))
+    return None if journal is None or journal.get("state") in TERMINAL else journal
+
+
 def rollback(root: Path, txn: str, *, hook: Callable[[str], None] = _noop) -> str:
     """Explicit rollback of an unacknowledged activation (e.g. failed launch)."""
     root = Path(root)

@@ -128,10 +128,11 @@ on a runtime upgrade. `managed_running_commit()` / `launched_app()` map the
 installation's identity to the generation the launcher will actually run, and
 `version.installation_root()` binds a generation primary's first-paint receipt
 to its installation, so the updater and the UI can verify the live build.
-A rollout is still **not** claimed: a failed new primary currently returns to
-the previous build through the journal on the next launch, not yet through an
-explicit update-time rollback, and native launcher/MSI evidence remains
-tracked in #580–#582/#533.
+A rollout is still **not** claimed: when a managed switch is not confirmed,
+`rollback_managed_switch()` (the updater still holds the activation lease)
+rolls it back explicitly and relaunches the fallback build; a crashed updater
+is still covered by the next launch's settle via the journal. Native
+launcher/MSI evidence remains tracked in #580–#582/#533.
 
 ### P0 channel policy (#579, slice A)
 

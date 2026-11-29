@@ -640,6 +640,26 @@ def install_generation(installed: Path, stage: Path, tip: str, *, log=print) -> 
     return True
 
 
+def rollback_managed_switch(installed: Path, tip: str, *, log=print) -> bool:
+    """Explicitly roll back a switched managed generation whose primary never confirmed.
+
+    The updater that activated ``tip`` still holds the activation lease, so the
+    rollback happens now instead of waiting for the next launch to settle it.
+    Returns True only when this call rolled the switch back.
+    """
+    _paths(installed)
+    try:
+        import managed_activation
+        journal = managed_activation.pending_transaction(installed)
+        if journal is None or journal.get("to") != tip:
+            return False
+        managed_activation.rollback(installed, journal["txn"])
+        return True
+    except managed_activation.ActivationError as exc:
+        log(f"SmoothCast update: managed rollback deferred ({exc}).")
+        return False
+
+
 def install_update(installed: Path, stage: Path, tip: str, *, log=print) -> bool:
     """Install a qualified candidate: managed generation when compatible, else bootstrap copy.
 
@@ -781,6 +801,19 @@ def _verify_or_rollback(installed: Path, tip: str, previous: str | None, snapsho
     if launch.gui_instances(all_installations=True):
         # Never replace sources underneath a live process; it may still confirm late.
         log("SmoothCast update: a running node has not confirmed; leaving sources untouched.")
+        return False
+    if rollback_managed_switch(installed, tip, log=log):
+        # The switch (and its lease) belong to this updater: undo it now instead
+        # of leaving the journal for the next launch to settle.
+        log(f"SmoothCast update: {tip[:12]} did not confirm; managed switch rolled back.")
+        fallback = managed_running_commit(installed) or previous
+        try:
+            relaunch(installed)
+        except OSError as exc:
+            log(f"SmoothCast update: previous build selected, but relaunch failed ({type(exc).__name__}).")
+            return False
+        if fallback:
+            await_live_build(installed, fallback, log=log)
         return False
     if previous and snapshot is not None:
         log(f"SmoothCast update: {tip[:12]} did not confirm; rolling back to {previous[:12]}.")
