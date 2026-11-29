@@ -56,7 +56,7 @@ class OwnerCIPolicyTests(unittest.TestCase):
         self.assertIn("github.repository == 'gmanldn/smoothcast'", lane)
         self.assertIn("github.event_name != 'pull_request'", lane)
         self.assertIn("github.event_name != 'pull_request_target'", lane)
-        self.assertIn("runs-on: [self-hosted, linux, x64, smoothcast-ci]", lane)
+        self.assertIn("runs-on: [self-hosted, linux, x64, smoothcast-public-isolated]", lane)
         # GTK coverage is proven, not assumed, and a real failure can never be excused.
         self.assertIn("from gi.repository import Gtk, Adw", lane)
         self.assertIn("--system-site-packages", lane)
@@ -70,6 +70,9 @@ class OwnerCIPolicyTests(unittest.TestCase):
         text = workflow("develop-regressions.yml")
         hosted, private = text.split("\n  selfhosted:\n", 1)
         lane = private.split("\n  verdict:\n", 1)[0]
+        self.assertIn("persist-credentials: false", hosted)
+        self.assertIn("persist-credentials: false", lane)
+        self.assertNotIn("smoothcast-ci]", lane)
         self.assertIn("cache: pip", hosted)
         self.assertIn("cache-dependency-path: pyproject.toml", hosted)
         self.assertIn("if: runner.os != 'Linux'", hosted)
@@ -78,6 +81,16 @@ class OwnerCIPolicyTests(unittest.TestCase):
         self.assertIn("nice -n 15 python -m pytest", lane)
         self.assertIn("--durations=25 -n 2", lane)
         self.assertNotIn("-n auto", lane)
+
+    def test_fast_public_checks_cache_dependencies_and_ignore_prose_only(self):
+        portal = workflow("portal-security.yml")
+        agent = workflow("agent-control-plane.yml")
+        for text in (portal, agent):
+            self.assertIn("cache: pip", text)
+            self.assertIn("persist-credentials: false", text)
+        self.assertIn("paths-ignore:", triggers(portal))
+        self.assertIn("'**/*.md'", triggers(portal))
+        self.assertIn("'pyproject.toml'", triggers(portal))
 
     def test_manual_patch_verify_covers_canonical_launcher_and_windows_setup(self):
         text = workflow("verify.yml")
