@@ -130,18 +130,17 @@ importable rather than the CI flag: where PyGObject loads, the skip is disabled,
 install still fails loudly. A job that must prove GTK coverage (the gate's GTK lane) asserts the
 import in its own step, so a machine without GTK can never silently report GTK tests as passed.
 
-## Private GTK lane on the owner's runner
+## Optional isolated public GTK lane
 
-`develop-regressions.yml` also carries a `gmini` lane that runs the complete suite on the real
-GTK stack. It stays off until the runner is registered for `gmanldn/smoothcast` and the repository
-variable `SELFHOSTED_GTK` is set to `1`:
+Hosted Linux provisions native GTK. The optional extra full GTK lane is disabled
+by default. Enable it only with a dedicated, disposable, isolated public CI
+worker carrying the `smoothcast-public-isolated` label. Never register a
+private development runner with this public repository, or share its host
+account, credentials, home directory or caches. Event filters alone are not
+a security boundary.
 
-```sh
-~/Repos/smoothcast-runner/scripts/install-runner.sh \
-  --repo gmanldn/smoothcast --name gmini-smoothcast --dir /opt/smoothcast-runner-smoothcast
-gh variable set SELFHOSTED_GTK --body 1 --repo gmanldn/smoothcast
-```
-
-A failing lane always fails the exact-SHA verdict; only a missing variable (lane skipped) is
-tolerated, and the verdict summary says so. Because `gmanldn/smoothcast` is public, the lane is
-guarded to trusted events (push to `develop`, manual dispatch) and never runs on a pull request.
+The repository variable `SELFHOSTED_GTK=1` enables the additional lane. Once
+enabled its failure fails the exact-SHA verdict. Public customers do not need
+private infrastructure to build, test or use SmoothCast. Private reviewed
+native verification may provide early feedback but cannot qualify a public
+deployment; the hosted Linux, macOS and Windows verdict remains authoritative.

@@ -16,8 +16,10 @@ branch when allocation succeeds; allocation failure does not block integration.
 Windows for each pushed head without coalescing. Each platform publishes
 SHA-bound JUnit results and all three must pass. GTK tests run where PyGObject
 loads (the Linux job provisions it) and skip with a reason where it cannot, so a
-missing GTK is never a product failure. The owner's `gmini` runner adds a GTK
-lane under `SELFHOSTED_GTK=1` that must also pass. Version transitions and
+missing GTK is never a product failure. An optional isolated public-CI worker adds a GTK
+lane under `SELFHOSTED_GTK=1` that must also pass. Never register a private
+development runner in this public repository; reviewed private verification
+is diagnostic only and cannot qualify deployment. Version transitions and
 running identity are sanity checked; intermediate commits in a multi-commit push
 are not individually qualified. Manual Verify, native packaging, real-device
 qualification and owner-only main integration remain separate.
