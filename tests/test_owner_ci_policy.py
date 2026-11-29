@@ -66,6 +66,19 @@ class OwnerCIPolicyTests(unittest.TestCase):
         self.assertIn("skipped)", verdict)
         self.assertNotIn("continue-on-error", text)
 
+    def test_regression_workflow_profiles_tests_and_limits_private_runner_load(self):
+        text = workflow("develop-regressions.yml")
+        hosted, private = text.split("\n  selfhosted:\n", 1)
+        lane = private.split("\n  verdict:\n", 1)[0]
+        self.assertIn("cache: pip", hosted)
+        self.assertIn("cache-dependency-path: pyproject.toml", hosted)
+        self.assertIn("if: runner.os != 'Linux'", hosted)
+        self.assertIn("--durations=25 -n auto", hosted)
+        self.assertIn("github.ref == 'refs/heads/develop'", lane)
+        self.assertIn("nice -n 15 python -m pytest", lane)
+        self.assertIn("--durations=25 -n 2", lane)
+        self.assertNotIn("-n auto", lane)
+
     def test_manual_patch_verify_covers_canonical_launcher_and_windows_setup(self):
         text = workflow("verify.yml")
         self.assertIn("python -m py_compile sc.py smoothcast", text)
