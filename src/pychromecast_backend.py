@@ -53,24 +53,28 @@ def _stream_volume(media: Any, volume: dict) -> bool:
 
 
 class _MediaStatusListener:
-    def __init__(self, backend: PyChromecastBackend, identifier: str):
+    def __init__(self, backend: PyChromecastBackend, identifier: str, cast: Any):
         self.backend = backend
         self.identifier = identifier
+        self.cast = cast
 
     def new_media_status(self, status: Any) -> None:
         with self.backend._lock:
-            cast = self.backend._casts.get(self.identifier)
-            if (not self.backend._closed and self.backend._connection_state.get(
-                    self.identifier, "CONNECTED") == "CONNECTED"):
-                self.backend._awaiting_media_status.discard(self.identifier)
+            if (self.backend._closed
+                    or self.backend._casts.get(self.identifier) is not self.cast
+                    or self.backend._connection_state.get(self.identifier, "CONNECTED") != "CONNECTED"):
+                return
+            self.backend._awaiting_media_status.discard(self.identifier)
         # Keep the running app id on media-status publishes too (#420).
-        cast_status = getattr(cast, "status", None) if cast is not None else None
-        self.backend._publish(self.identifier, self.backend._status_dict(status, cast_status))
+        cast_status = getattr(self.cast, "status", None)
+        self.backend._publish(self.identifier, self.backend._status_dict(status, cast_status),
+                              connection=self.cast)
 
     def load_media_failed(self, _queue_item_id: int, error_code: int) -> None:
         self.backend._publish(
             self.identifier,
             {"player_state": "IDLE", "idle_reason": "ERROR", "error_code": error_code},
+            connection=self.cast,
         )
 
 
@@ -85,20 +89,21 @@ class _ConnectionListener:
 
 
 class _CastStatusListener:
-    def __init__(self, backend: PyChromecastBackend, identifier: str):
+    def __init__(self, backend: PyChromecastBackend, identifier: str, cast: Any):
         self.backend = backend
         self.identifier = identifier
+        self.cast = cast
 
     def new_cast_status(self, status: Any) -> None:
         with self.backend._lock:
-            cast = self.backend._casts.get(self.identifier)
+            if (self.backend._closed
+                    or self.backend._casts.get(self.identifier) is not self.cast):
+                return
             awaiting_media = self.identifier in self.backend._awaiting_media_status
-        media_status = (
-            cast.media_controller.status
-            if cast is not None and not awaiting_media else None
-        )
+        media_status = self.cast.media_controller.status if not awaiting_media else None
         self.backend._publish(
-            self.identifier, self.backend._status_dict(media_status, status)
+            self.identifier, self.backend._status_dict(media_status, status),
+            connection=self.cast,
         )
 
 
@@ -264,8 +269,8 @@ class PyChromecastBackend:
             manufacturer=cast_info.manufacturer or "",
             uuid=identifier,
         )
-        media_listener = _MediaStatusListener(self, identifier)
-        cast_status_listener = _CastStatusListener(self, identifier)
+        media_listener = _MediaStatusListener(self, identifier, cast)
+        cast_status_listener = _CastStatusListener(self, identifier, cast)
         connection_listener = _ConnectionListener(self, identifier, cast)
         self._media_listeners[identifier] = media_listener
         self._cast_status_listeners[identifier] = cast_status_listener
@@ -383,7 +388,7 @@ class PyChromecastBackend:
             snapshot = self._status_dict(media_status, cast_status)
         except Exception:  # noqa: BLE001 - status read falls back to the cached status
             return self._cached_status(identifier) or None
-        self._publish(identifier, snapshot)
+        self._publish(identifier, snapshot, connection=cast)
         # Publication may reject an observation raced by a disconnect or close.
         # Return only the accepted cache, never the discarded local snapshot.
         return self._cached_status(identifier) or None
@@ -561,16 +566,19 @@ class PyChromecastBackend:
                 status["is_active_input"] = active_input
         return status
 
-    def _publish(self, identifier: str, status: ReceiverInfo) -> None:
+    def _publish(self, identifier: str, status: ReceiverInfo, *,
+                 connection: Any | None = None) -> None:
         with self._lock:
-            if self._closed or (status and self._connection_state.get(
-                    identifier, "CONNECTED") != "CONNECTED"):
+            if (self._closed
+                    or (connection is not None and self._casts.get(identifier) is not connection)
+                    or (status and self._connection_state.get(identifier, "CONNECTED") != "CONNECTED")):
                 return
             self._status[identifier] = cast(ReceiverInfo, dict(status))
             listeners = tuple(self._subscribers.get(identifier, ()))
         for listener in listeners:
             with self._lock:
                 if (self._closed
+                        or (connection is not None and self._casts.get(identifier) is not connection)
                         or listener not in self._subscribers.get(identifier, ())):
                     continue
             try:
@@ -598,19 +606,20 @@ class PyChromecastBackend:
                 self._status[identifier] = {}
                 self._awaiting_media_status.add(identifier)
         if value != "CONNECTED":
-            self._publish(identifier, {})
+            self._publish(identifier, {}, connection=connection)
         elif previously != "CONNECTED":
             # The receiver came back online. PyChromecast only emits media-status
             # events on change, so a receiver that reconnects while still playing
             # the same content fires no new event and would otherwise appear to
             # stop reporting playback. Re-observe the current status so the device
             # keeps reporting playback instead of going silent.
-            self._refresh_status(identifier)
+            self._refresh_status(identifier, connection=connection)
 
-    def _refresh_status(self, identifier: str) -> None:
+    def _refresh_status(self, identifier: str, *, connection: Any | None = None) -> None:
         """Request fresh receiver and media status after a reconnect."""
         with self._lock:
             if (self._closed or identifier not in self._casts
+                    or (connection is not None and self._casts.get(identifier) is not connection)
                     or identifier in self._status_refreshing):
                 return
             cast = self._casts.get(identifier)

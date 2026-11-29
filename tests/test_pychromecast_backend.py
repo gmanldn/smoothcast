@@ -1058,3 +1058,47 @@ def test_cold_status_refresh_coalesces_per_receiver_and_retries_after_failure():
         assert a.media_controller.calls == [("update_status",), ("update_status",)]
     finally:
         backend.close()
+
+
+def test_retired_connection_callbacks_cannot_overwrite_replacement():
+    """#786: every status channel must be fenced by connection identity."""
+    old = FakeCast()
+    backend, _ = discovered_backend([old])
+    backend.scan(timeout=0)
+    identifier = str(old.uuid)
+    replacement = FakeCast(identifier=old.uuid)
+    replacement.media_controller.status.player_state = "PAUSED"
+    replacement.media_controller.status.current_time = 42
+    seen = []
+    backend.subscribe("Living Room", seen.append)
+    try:
+        # Explicitly simulate registry replacement, not duplicate discovery.
+        with backend._changed:
+            backend._admit_locked(replacement, replacement.cast_info, identifier)
+        replacement.connection_listener.new_connection_status(SimpleNamespace(status="CONNECTED"))
+        replacement.media_controller.listener.new_media_status(replacement.media_controller.status)
+        current = backend.info("Living Room")
+        assert current["player_state"] == "PAUSED" and current["current_time"] == 42
+        seen.clear()
+
+        old.connection_listener.new_connection_status(SimpleNamespace(status="LOST"))
+        old.media_controller.listener.new_media_status(old.media_controller.status)
+        old.media_controller.listener.load_media_failed(0, 123)
+        old.status_listener.new_cast_status(old.status)
+        # Also exercise a callback which started before replacement and reached
+        # the publication boundary afterwards.
+        backend._publish(identifier, {}, connection=old)
+        assert backend.info("Living Room") == current
+        assert seen == []
+        assert old.receiver_calls == []
+
+        replacement.connection_listener.new_connection_status(SimpleNamespace(status="LOST"))
+        assert backend.info("Living Room") is None and seen == [{}]
+        replacement.receiver_calls.clear()
+        replacement.connection_listener.new_connection_status(SimpleNamespace(status="CONNECTED"))
+        replacement.connection_listener.new_connection_status(SimpleNamespace(status="CONNECTED"))
+        assert replacement.receiver_calls == ["update_status"]
+        replacement.media_controller.listener.new_media_status(replacement.media_controller.status)
+        assert backend.info("Living Room")["player_state"] == "PAUSED"
+    finally:
+        backend.close()
