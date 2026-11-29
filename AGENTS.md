@@ -36,8 +36,9 @@ rerun ship in the same worktree. See [workflow](docs/agents/workflow.md) and
 Canonical SemVer lives in `src/version.py` and changes only in a dedicated,
 serialised release PR based on current `develop`. Ticket PRs never allocate
 PATCH or regenerate `CHANGELOG.md`; `--assign-patch` is a retired compatibility
-flag. Each integrated build is identified by its immutable Git SHA, timestamp
-and codename. Generate the current journal with
+flag. `python3 sc.py --version` prints the running version. Each integrated
+build is identified by its immutable Git commit SHA, timestamp and codename.
+Generate the current journal with
 `python3 scripts/ci/changelog.py --revision origin/develop`. MINOR/MAJOR are
 owner-directed; `main` remains manual. See [journal rules](docs/CHANGELOG.md).
 

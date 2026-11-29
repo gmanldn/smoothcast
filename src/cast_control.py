@@ -638,8 +638,11 @@ class CastControlApp(AppLifecycleMixin, jank_ui.JankMonitorMixin,
         clock.disconnect(self._paint_handler)
         startup_timeline.mark("first_frame")
         if sys.platform.startswith("linux") and not self.selftest and not demo_mode.active():
+            # A managed generation runs from releases/<sha>; its identity is
+            # bound to the installation, matching how the updater looks it up.
             if not version.publish_live_revision(
-                    paths.cache_dir(), root=pathlib.Path(__file__).resolve().parents[1],
+                    paths.cache_dir(),
+                    root=version.installation_root(pathlib.Path(__file__).resolve().parents[1]),
                     revision=self._run_revision):
                 error_log.log("Could not publish running build identity")
         GLib.idle_add(self._guard_glib(self._after_paint_idle), window)

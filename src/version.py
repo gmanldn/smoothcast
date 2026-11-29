@@ -167,6 +167,16 @@ def read_checkout_revision(repo: Path) -> str | None:
     return None
 
 
+def installation_root(app_root: Path) -> Path:
+    """The installation a loaded app tree belongs to.
+
+    A managed generation runs from ``<install>/releases/<sha>``; its build
+    identity belongs to the installation, not the generation directory.
+    """
+    app_root = Path(app_root)
+    return app_root.parent.parent if app_root.parent.name == "releases" else app_root
+
+
 def registered_checkout(repo: Path) -> Path | None:
     """Locate an installer-recorded checkout for read-only update notices."""
     marker = repo / "src" / ".smoothcast-source"

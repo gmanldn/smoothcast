@@ -100,7 +100,9 @@ class _CastStatusListener:
                     or self.backend._casts.get(self.identifier) is not self.cast):
                 return
             awaiting_media = self.identifier in self.backend._awaiting_media_status
-        media_status = self.cast.media_controller.status if not awaiting_media else None
+        cast = self.cast
+        assert cast is not None  # a listener only exists for an admitted connection
+        media_status = cast.media_controller.status if not awaiting_media else None
         self.backend._publish(
             self.identifier, self.backend._status_dict(media_status, status),
             connection=self.cast,
@@ -623,6 +625,8 @@ class PyChromecastBackend:
                     or identifier in self._status_refreshing):
                 return
             cast = self._casts.get(identifier)
+            if cast is None:  # a vanished connection has nothing to refresh
+                return
             self._status_refreshing.add(identifier)
         # Never republish controller objects cached before the disconnect:
         # they may describe media that is no longer playing. The fresh replies

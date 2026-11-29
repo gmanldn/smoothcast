@@ -65,6 +65,15 @@ class InstalledBuildIdentityTests(unittest.TestCase):
             (self.source / "pyproject.toml").write_text('name = "other"')
             self.assertIsNone(version.registered_checkout(self.target))
 
+    def test_generation_app_maps_to_its_installation_root(self):
+        install = Path(self.tmp.name) / "managed"
+        generation = install / "releases" / ("a" * 40)
+        (generation / "src").mkdir(parents=True)
+        (generation / "src" / ".smoothcast-build").write_text("a" * 40 + "\n", encoding="ascii")
+        self.assertEqual(version.installation_root(generation), install)
+        self.assertEqual(version.read_checkout_revision(generation), "a" * 40)
+        self.assertEqual(version.installation_root(self.source), self.source)
+
     def test_dirty_and_untracked_source_do_not_claim_clean_commit(self):
         for path in ("src/player.py", "src/new.py"):
             (self.source / path).write_text("dirty\n")

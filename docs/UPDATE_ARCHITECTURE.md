@@ -118,11 +118,20 @@ current commit is refused unless a newly verified runtime is being recorded.
 This is the deliberate shared-runtime decision the #581 handover asked for; a
 per-generation native environment remains out of scope.
 
-**This does NOT yet fetch or authenticate manifests, wire the managed
-stage/activate/rollback path into the production update flow, or roll back a
-failed new primary.** Never call it automatically on an untrusted
-Git checkout or present the staged directory as ready to launch. Those
-remaining security and operational gates are tracked in #580–#582.
+**The installed updater now installs managed generations (managed-first,
+#581).** `setup/auto_update.py:install_update()` exports the qualified staged
+commit through the archive gate, stages `releases/<sha>` (free-space gated),
+and activates it on the recorded shared runtime; the bootstrap installer stays
+the compatibility path for candidates the install-owned runtime cannot run yet
+(for example a build that adds a dependency), so update liveness never depends
+on a runtime upgrade. `managed_running_commit()` / `launched_app()` map the
+installation's identity to the generation the launcher will actually run, and
+`version.installation_root()` binds a generation primary's first-paint receipt
+to its installation, so the updater and the UI can verify the live build.
+A rollout is still **not** claimed: a failed new primary currently returns to
+the previous build through the journal on the next launch, not yet through an
+explicit update-time rollback, and native launcher/MSI evidence remains
+tracked in #580–#582/#533.
 
 ### P0 channel policy (#579, slice A)
 
