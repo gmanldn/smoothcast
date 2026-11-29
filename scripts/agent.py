@@ -2090,7 +2090,10 @@ def cmd_finish(a: argparse.Namespace) -> int:
     comments = issue_comments(number)
     if not isinstance(comments, list):
         raise td.DigestError("cannot verify prior handovers; refusing duplicate")
-    if not any(receipt in str(c.get("body") or "") for c in comments):
+    already_recorded = (deferred_candidate(number, comments) if defer else None)
+    exists = (bool(already_recorded and receipt in already_recorded[2]) if defer else
+              any(receipt in str(c.get("body") or "") for c in comments))
+    if not exists:
         body = (f"Progress: {a.done.strip()}\n"
                 f"Handover: {a.next.strip()}\n"
                 f"Commit: {latest}\n"
@@ -2103,7 +2106,6 @@ def cmd_finish(a: argparse.Namespace) -> int:
         if not isinstance(posted, dict) or not isinstance(posted.get("id"), int):
             raise td.DigestError("GitHub did not confirm finish handover")
     if defer:
-        # GitHub creates a missing label through the issue-label endpoint.
         # The receipt remains authoritative even if advisory metadata fails.
         try:
             gh("-X", "POST", f"repos/{REPO}/issues/{number}/labels",
@@ -2209,7 +2211,24 @@ def cmd_reconcile(a: argparse.Namespace) -> int:
                   for m in _AWAIT_TESTS.finditer(str(c.get("body") or ""))
                   if c.get("author_association") == "OWNER"}
         numbers = list(dict.fromkeys(numbers + sorted(recent)))
+    if not numbers:
+        print("No deferred closure requests found; specify issue numbers for older unlabelled receipts.")
+        return 0
     run = regression_run(tested)
+    if not run and not a.tested_sha:
+        # A busy trunk advances faster than CI. A green ancestor is valid
+        # for closure only if it includes the latest implementation of that
+        # ticket. Never use this as a deployment verdict for a newer head.
+        payload = gh(f"repos/{REPO}/actions/workflows/develop-regressions.yml/runs"
+                     "?branch=develop&event=push&status=success&per_page=10")
+        recent = payload.get("workflow_runs") if isinstance(payload, dict) else None
+        for row in recent or []:
+            sha = row.get("head_sha") if isinstance(row, dict) else None
+            if not isinstance(sha, str) or not _SHA40.fullmatch(sha):
+                continue
+            if _ancestor(sha, "origin/develop") and (url := regression_run(sha)):
+                tested, run = sha, url
+                break
     for number in numbers[:max(1, min(a.limit, 30))]:
         ready = _closure_ready(number, tested) if run else None
         if not ready:
@@ -2240,8 +2259,6 @@ def cmd_reconcile(a: argparse.Namespace) -> int:
         finally:
             release(number, "deferred closure review complete.")
         return 0
-    if not numbers:
-        print("No deferred closure requests found; specify issue numbers for older unlabelled receipts.")
     return 3 if a.close else 0
 
 
