@@ -10,8 +10,8 @@ guest/client names, addresses, shared-source summaries. Peers keep only a name,
 version and capability names; targets keep identity, name, model, formats and
 reliability counters.
 
-Calls are synchronous and lock-protected: run them on a worker (``async_jobs``),
-never on the GTK thread. GTK-free. Design: docs/MESH_DESIGN.md.
+Calls are synchronous and lock-protected: run them on ``task_runtime``, never on
+the GTK thread. GTK-free. Design: docs/MESH_DESIGN.md.
 """
 from __future__ import annotations
 
@@ -326,9 +326,16 @@ class CacheWriter:
         self._view: MeshView | None = None
         self._primary: str | None = None
         self._closed = False
-        self.thread = threading.Thread(target=self._run, name="smoothcast-mesh-cache",
-                                       daemon=True)
-        self.thread.start()
+        import task_runtime
+        runtime = task_runtime.shared()
+        self._scope = runtime.scope()
+        thread = runtime.spawn_daemon(
+            "mesh-cache-writer", self._scope, self._run,
+            thread_name="smoothcast-mesh-cache")
+        if thread is None:
+            self._scope.cancel()
+            raise RuntimeError("mesh cache writer runtime is unavailable")
+        self.thread: threading.Thread = thread
 
     def submit(self, *, view: MeshView | None = None, primary: str | None = None) -> None:
         with self._condition:
@@ -341,6 +348,7 @@ class CacheWriter:
             self._condition.notify()
 
     def stop(self, timeout: float = 0.2) -> bool:
+        self._scope.cancel()
         with self._condition:
             self._closed = True
             self._view = None
@@ -349,13 +357,14 @@ class CacheWriter:
         self.thread.join(timeout)
         return not self.thread.is_alive()
 
-    def _run(self) -> None:
+    def _run(self, scope) -> None:
         try:
-            while True:
+            while not scope.cancelled:
                 with self._condition:
                     self._condition.wait_for(
-                        lambda: self._closed or self._view is not None or self._primary is not None)
-                    if self._closed:
+                        lambda: (self._closed or scope.cancelled or self._view is not None
+                                 or self._primary is not None), timeout=0.1)
+                    if self._closed or scope.cancelled:
                         return
                     view, primary = self._view, self._primary
                     self._view = self._primary = None

@@ -304,3 +304,24 @@ def test_cache_writer_stop_fences_pending_work():
         release.set()
         assert writer.stop(timeout=2)
     assert seen == [0] and closed == [True] and not errors
+
+
+def test_cache_writer_is_cancelled_and_closed_by_task_runtime(monkeypatch):
+    import task_runtime
+
+    runtime = task_runtime.Runtime()
+    monkeypatch.setattr(task_runtime, "shared", lambda: runtime)
+    closed = threading.Event()
+    errors = []
+
+    class SlowCache:
+        def close(self):
+            closed.set()
+
+    writer = mc.CacheWriter(SlowCache(), errors.append)
+    assert runtime.daemon_count == 1
+    assert runtime.shutdown(budget=1.0)
+    assert closed.is_set()
+    assert not writer.thread.is_alive()
+    assert writer.stop(timeout=0)
+    assert not errors
