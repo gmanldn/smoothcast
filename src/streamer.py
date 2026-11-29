@@ -84,6 +84,8 @@ _FFMPEG_LOG_TAIL_BYTES = 64 * 1024  # per retry and saved encode attempt
 _ATTEMPT_LOG = logging.getLogger("smoothcast.attempts")
 PORT = hls_server.PORT  # default; Session picks a free fallback if it is taken
 FALLBACK_PORTS = 32  # PORT .. PORT+31 are scanned for a free port or our own server
+SERVER_PROBE_SECONDS = 0.4
+SERVER_SCAN_SECONDS = 2.0
 HLS_NAME = "movie.m3u8"
 SEGMENT_GLOB = "segment-*.ts"
 HLS_SEGMENT_SECONDS = 2
@@ -1225,19 +1227,36 @@ def _port_open(port: int) -> bool:
         return sock.connect_ex(("127.0.0.1", port)) == 0
 
 
-def _server_probe(port: int = PORT) -> tuple[bool, str | None, int | None]:
+def _server_probe(port: int = PORT, *, deadline: float | None = None
+                  ) -> tuple[bool, str | None, int | None]:
     """Return (healthy, listen address, pid) for the server on our port.
 
     The address and pid come from the health response. A recognised obsolete
     server deliberately reports no compatible bind address, so the next cast
     replaces it only after the usual process ownership checks.
     """
-    connection = HTTPConnection("127.0.0.1", port, timeout=0.4)
+    end = (time.monotonic() + SERVER_PROBE_SECONDS
+           if deadline is None else min(deadline, time.monotonic() + SERVER_PROBE_SECONDS))
+
+    def remaining() -> float:
+        seconds = end - time.monotonic()
+        if seconds <= 0:
+            raise socket.timeout("HLS health probe deadline expired")
+        return seconds
+
+    connection = HTTPConnection("127.0.0.1", port, timeout=remaining())
     try:
+        connection.connect()
+        if connection.sock is not None:
+            connection.sock.settimeout(remaining())
         connection.request("GET", "/_smoothcast/health")
+        if connection.sock is not None:
+            connection.sock.settimeout(remaining())
         response = connection.getresponse()
         if response.status != 200:
             return False, None, None
+        if connection.sock is not None:
+            connection.sock.settimeout(remaining())
         body = response.read(64)
         if body not in (hls_server.HEALTH_BODY, b"SmoothCast HLS server v1\n"):
             return False, None, None
@@ -1668,14 +1687,19 @@ class Session:
             policy = hls_server.make_policy(receiver_ip, extra=(bind_ip,), token=token)
         hls_server.write_policy(ROOT, policy)
         ports = candidate_ports(self.port)
+        scan_deadline = time.monotonic() + SERVER_SCAN_SECONDS
         # Pass 1: reuse (or verifiably replace) a SmoothCast server that is
         # already listening on any candidate port, so a kept-alive server on a
         # fallback port is never orphaned when the preferred port frees up.
         busy = []
         for port in ports:
+            if time.monotonic() >= scan_deadline:
+                raise errors.coded(StreamError(
+                    "HLS server port scan exceeded its startup time budget"),
+                    "network.port_in_use")
             if not _port_open(port):
                 continue
-            healthy, bound, pid = _server_probe(port)
+            healthy, bound, pid = _server_probe(port, deadline=scan_deadline)
             if not healthy:
                 busy.append(port)         # another program owns it: leave it alone
                 continue
