@@ -14,6 +14,7 @@ from gui_source import handler_globals, main_window_methods
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 import audio_delay
+import castctl
 import direct_probe
 import idle_slate
 import playback_state
@@ -126,6 +127,7 @@ def cast_worker(status="rejected", *, path="/film.mp4", cfg_extra=None, offset=0
     )
     probe = mock.Mock(return_value=status)
     namespace = {
+        "castctl": castctl,
         "playback_state": playback_state,
         "idle_slate": idle_slate,
         "watch_history": watch_history,
