@@ -167,3 +167,29 @@ def test_installed_queue_projection_returns_immediately_without_file_stat(tmp_pa
                         lambda _path: (_ for _ in ()).throw(AssertionError("GTK file stat")))
     row = controller._portal_queue_status()[0]
     assert row["title"] == "Verified title" and row["duration"] == 12
+
+
+def test_queue_identity_cache_is_bounded_and_preserves_hash(monkeypatch):
+    import hashlib
+    import cast_portal_queue as q
+
+    q.portal_queue_id.cache_clear()
+    original = hashlib.sha256
+    calls = []
+    expected = original(b"/private/film.mkv").hexdigest()[:12]
+
+    def count(data):
+        calls.append(data)
+        return original(data)
+
+    monkeypatch.setattr(q.hashlib, "sha256", count)
+    try:
+        for _ in range(100):
+            assert q.portal_queue_id("/private/film.mkv") == expected
+        assert len(calls) == 1
+        for i in range(2200):
+            q.portal_queue_id(f"/private/{i}.mkv")
+        assert q.portal_queue_id.cache_info().currsize <= 2048
+        assert q.portal_queue_id("/private/film.mkv") == expected
+    finally:
+        q.portal_queue_id.cache_clear()

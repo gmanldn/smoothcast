@@ -101,3 +101,37 @@ def test_window_shortcuts_reach_a_focused_seekbar():
     for accel in ('"Left", self._skip_back10', '"Right", self._skip_forward10',
                   '"Home", self._back_to_start', '"<Shift>Left"', '"<Shift>Right"'):
         assert f"add({accel}" in ui
+
+
+def test_seekbar_unchanged_state_skips_redraw_but_changes_remain_immediate():
+    import ast
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    tree = ast.parse((ROOT / "src/cast_widgets.py").read_text())
+    cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "SeekBar")
+    method = next(n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == "set_state")
+    sync = Mock()
+    namespace = {"Gtk": _Gtk, "slider_accessibility": SimpleNamespace(sync_position=sync)}
+    exec(compile(ast.Module(body=[method], type_ignores=[]), "<seekbar>", "exec"), namespace)
+    set_state = namespace["set_state"]
+    bar = SimpleNamespace(position=0.0, duration=0.0, buffered=0.0,
+                          unknown_length=False, queue_draw=Mock())
+    for _ in range(100):
+        set_state(bar, None, None, None)
+    assert not bar.queue_draw.called and not sync.called
+    set_state(bar, 10.25, 60, 20)
+    assert bar.position == 10.25 and bar.duration == 60 and bar.buffered == 20
+    assert bar.queue_draw.call_count == 1
+    for _ in range(100):
+        set_state(bar, 10.25, 60, 20)
+    assert bar.queue_draw.call_count == 1 and sync.call_count == 1
+    set_state(bar, 10.5, 60, 20)
+    set_state(bar, 10.5, 60, 25)
+    set_state(bar, 10.5, 0, 0, unknown_length=True)
+    set_state(bar, 11, 0, 0, unknown_length=True)
+    assert bar.unknown_length and bar.position == 11
+    assert bar.queue_draw.call_count == 5
+    set_state(bar, 0, 0, 0)
+    assert not bar.unknown_length and bar.position == 0
+    assert bar.queue_draw.call_count == 6
