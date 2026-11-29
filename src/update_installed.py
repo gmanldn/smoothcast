@@ -156,7 +156,20 @@ class InstalledRunner:
                         "message": "Playback could not be kept through the update. Update anyway?"}
         self._set("restarting", "Installing. Restarting controls; playback continues…" if keep
                   else "Installing. Restarting SmoothCast…", 0)
-        self._quit()
+        try:
+            self._quit()
+        except Exception:  # noqa: BLE001 - failed shutdown must not leave an armed installer
+            cancelled = _cancel_apply(spawned)
+            cleared = True
+            if keep:
+                try:
+                    self._intent[1]()
+                except Exception:  # noqa: BLE001 - report failed cleanup rather than claim success
+                    cleared = False
+            message = ("Could not restart SmoothCast. Check again to retry." if cancelled and cleared else
+                       "Could not restart SmoothCast or finish update cleanup. Check again before restarting.")
+            self._set("failed", message, 0)
+            return {"ok": False, "message": message}
         return {"ok": True, "message": self.message}
 
 
