@@ -49,7 +49,13 @@ class OwnerCIPolicyTests(unittest.TestCase):
         self.assertIn('test "$WINDOWS_ARTIFACT" = success', text)
         self.assertIn("if: always()", text)
         self.assertIn('test "$PORTABLE" = success', text)
-        self.assertIn("needs: [portable, selfhosted, windows-artifact]", text)
+        self.assertIn("needs: [classify, portable, selfhosted, windows-artifact]", text)
+        # Owner policy (29 Nov 2026): only MINOR/MAJOR bumps run the full gate;
+        # PATCH-class pushes qualify instantly, and a failed classifier fails closed.
+        self.assertIn("scripts/ci/release_class.py", text)
+        self.assertIn("needs.classify.outputs.class == 'minor_major'", text)
+        self.assertIn("PATCH-class push", text)
+        self.assertIn('test "$CLASSIFY" = success', text)
         self.assertIn("contents: read", text)
         self.assertNotIn("continue-on-error", text)
         self.assertNotIn("promote_release.py", text)

@@ -1,6 +1,8 @@
 name: Develop regression gate
 
 # Lazy scheduling: do not block a coherent push; qualify only tested SHAs.
+# Owner policy (29 Nov 2026): only MINOR/MAJOR bumps run the full cross-platform
+# gate; PATCH-class pushes qualify instantly through the same verdict check.
 on:
   push:
     branches: [develop]
@@ -20,8 +22,72 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Cheap every-push job: keeps the version-history guard always on and decides
+  # whether this push is a MINOR/MAJOR release that needs the full gate.
+  classify:
+    name: Classify release bump
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      class: ${{ steps.classify.outputs.class }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: ${{ github.sha }}
+      - name: Classify MINOR/MAJOR versus PATCH-class push
+        id: classify
+        shell: bash
+        env:
+          BASE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
+            BASE="$(git rev-parse HEAD^)"
+          fi
+          python3 scripts/ci/release_class.py --before "$BASE" --after "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+      - name: Check version history across coalesced shipments
+        shell: bash
+        env:
+          BASE: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
+            BASE="$(git rev-parse HEAD^)"
+          fi
+          git merge-base --is-ancestor "$BASE" "$GITHUB_SHA"
+          # Pending pushes may be superseded before testing. Check cumulatively
+          # from the pre-coalescing anchor unless a newer green ancestor proves
+          # the earlier range. API failure falls back to the anchor, never BASE.
+          if [ "$GITHUB_REF" = refs/heads/develop ]; then
+            anchor=67bb787939004f1151d7da46d6e7e13e4f68cb0b
+            git merge-base --is-ancestor "$anchor" "$GITHUB_SHA"
+            checked="$anchor"
+            candidates="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/develop-regressions.yml/runs?branch=develop&event=push&status=success&per_page=20" --jq '.workflow_runs[] | select(.status == "completed" and .conclusion == "success" and .event == "push" and .head_branch == "develop") | .head_sha' || true)"
+            while IFS= read -r candidate; do
+              if [[ "$candidate" =~ ^[0-9a-f]{40}$ ]] && [ "$candidate" != "$GITHUB_SHA" ] &&
+                 git merge-base --is-ancestor "$anchor" "$candidate" &&
+                 git merge-base --is-ancestor "$candidate" "$GITHUB_SHA"; then
+                checked="$candidate"
+                break
+              fi
+            done <<< "$candidates"
+            # Also preserve coverage of the immediate push if it starts earlier.
+            if git merge-base --is-ancestor "$checked" "$BASE"; then
+              BASE="$checked"
+            elif ! git merge-base --is-ancestor "$BASE" "$checked"; then
+              BASE="$(git merge-base "$BASE" "$checked")"
+            fi
+          fi
+          echo "Version history checked from $BASE" >> "$GITHUB_STEP_SUMMARY"
+          python scripts/ci/check_version_history.py --before "$BASE" --after "$GITHUB_SHA"
+
   portable:
     name: Regression suite (${{ matrix.os }})
+    needs: classify
+    if: needs.classify.outputs.class == 'minor_major'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 35
     strategy:
@@ -60,43 +126,6 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           python -c 'import os,sys,subprocess; sys.path.insert(0,"src"); import version,commit_identity; sha=os.environ["GITHUB_SHA"]; stamp=subprocess.check_output(["git","show","-s","--format=%cI",sha],text=True).strip(); date=stamp[:10]+" "+stamp[11:13]+stamp[14:16]; assert version.RUNNING_REVISION==sha; assert version.RUNNING_COMMIT_DATE==date; assert version.identity_label()==f"{version.label()} - {date} - {commit_identity.codename(sha)}"; assert commit_identity.codename(sha)'
           echo "Tested commit: $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
-      - name: Check version history across coalesced shipments
-        if: runner.os == 'Linux'
-        shell: bash
-        env:
-          BASE: ${{ github.event.before }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
-            BASE="$(git rev-parse HEAD^)"
-          fi
-          git merge-base --is-ancestor "$BASE" "$GITHUB_SHA"
-          # Pending pushes may be superseded before testing. Check cumulatively
-          # from the pre-coalescing anchor unless a newer green ancestor proves
-          # the earlier range. API failure falls back to the anchor, never BASE.
-          if [ "$GITHUB_REF" = refs/heads/develop ]; then
-            anchor=67bb787939004f1151d7da46d6e7e13e4f68cb0b
-            git merge-base --is-ancestor "$anchor" "$GITHUB_SHA"
-            checked="$anchor"
-            candidates="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/develop-regressions.yml/runs?branch=develop&event=push&status=success&per_page=20" --jq '.workflow_runs[] | select(.status == "completed" and .conclusion == "success" and .event == "push" and .head_branch == "develop") | .head_sha' || true)"
-            while IFS= read -r candidate; do
-              if [[ "$candidate" =~ ^[0-9a-f]{40}$ ]] && [ "$candidate" != "$GITHUB_SHA" ] &&
-                 git merge-base --is-ancestor "$anchor" "$candidate" &&
-                 git merge-base --is-ancestor "$candidate" "$GITHUB_SHA"; then
-                checked="$candidate"
-                break
-              fi
-            done <<< "$candidates"
-            # Also preserve coverage of the immediate push if it starts earlier.
-            if git merge-base --is-ancestor "$checked" "$BASE"; then
-              BASE="$checked"
-            elif ! git merge-base --is-ancestor "$BASE" "$checked"; then
-              BASE="$(git merge-base "$BASE" "$checked")"
-            fi
-          fi
-          echo "Version history checked from $BASE" >> "$GITHUB_STEP_SUMMARY"
-          python scripts/ci/check_version_history.py --before "$BASE" --after "$GITHUB_SHA"
       - name: Install the application and declared test dependencies
         # Use the same dependency contract as the portal security job.
         # Explicit setuptools is needed by isolated setup.py metadata tests.
@@ -122,7 +151,9 @@ jobs:
   # Hosted Linux already provisions GTK; this lane is off unless explicitly enabled.
   selfhosted:
     name: Regression suite (isolated GTK)
+    needs: classify
     if: >-
+      needs.classify.outputs.class == 'minor_major' &&
       vars.SELFHOSTED_GTK == '1' && github.repository == 'gmanldn/smoothcast' &&
       github.ref == 'refs/heads/develop' &&
       github.event_name != 'pull_request' && github.event_name != 'pull_request_target'
@@ -177,24 +208,35 @@ jobs:
 
   windows-artifact:
     name: Windows artifact qualification (native and Wine)
+    needs: classify
+    if: needs.classify.outputs.class == 'minor_major'
     uses: ./.github/workflows/package.yml
     with:
       windows_only: true
 
   verdict:
     name: Exact-SHA regression verdict
-    needs: [portable, selfhosted, windows-artifact]
+    needs: [classify, portable, selfhosted, windows-artifact]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Require every platform to pass
+      - name: Require every platform only for MINOR/MAJOR releases
         env:
+          CLASSIFY: ${{ needs.classify.result }}
+          CLASS: ${{ needs.classify.outputs.class }}
           PORTABLE: ${{ needs.portable.result }}
           SELFHOSTED: ${{ needs.selfhosted.result }}
           WINDOWS_ARTIFACT: ${{ needs.windows-artifact.result }}
         run: |
           echo "Commit: $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          # A failed classifier fails closed: never treat an unreadable range as a free pass.
+          test "$CLASSIFY" = success
+          echo "Release class: $CLASS" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$CLASS" != "minor_major" ]; then
+            echo "PATCH-class push: full regression gate not required (owner policy 29 Nov 2026)." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           echo "Hosted Linux/macOS/Windows: $PORTABLE" >> "$GITHUB_STEP_SUMMARY"
           echo "Optional isolated GTK lane: $SELFHOSTED" >> "$GITHUB_STEP_SUMMARY"
           echo "Windows artifact (native + Wine): $WINDOWS_ARTIFACT" >> "$GITHUB_STEP_SUMMARY"

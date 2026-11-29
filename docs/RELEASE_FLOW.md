@@ -16,8 +16,9 @@ automatic release PR or dependency on main's version or CI verdict.
   directly to `develop`.
 - `ship` adds one PATCH and regenerates the changelog on the ticket branch
   when allocation succeeds. A PATCH allocation failure alone falls back to an
-  unchanged valid version, so it cannot block the source PR. MINOR and MAJOR
-  are owner-directed.
+  unchanged valid version, so it cannot block the source PR. PATCH bumps are
+  instant and do not run the full regression gate; MINOR and MAJOR are
+  owner-directed and do carry it.
 - Source checkout, downloaded, installed and running processes can differ;
   changing a file on disk does not activate a running build.
 
@@ -53,12 +54,17 @@ vX.Y.Z - YYYY-MM-DD HHMM - Codename
 
 ## Regression evidence and rolling deployment (P0)
 
-Every pushed develop head runs [Develop regression gate](../.github/workflows/develop-regressions.yml)
-on Linux, macOS and Windows. Link the exact SHA, issue, tests, commands and
-actual results in the handover. New failures are defects, not reasons to weaken
-assertions or expand skip lists. The gate checks each version transition in the
-push and sanity-checks running identity against Git's committer date. The three
-JUnit artefacts and `Exact-SHA regression verdict` belong only to the tested head.
+Every pushed develop head runs [Develop regression gate](../.github/workflows/develop-regressions.yml).
+A cheap classify step always checks version history; the full Linux/macOS/Windows
+suite and the Windows artifact qualification run only when the push changes MAJOR
+or MINOR. **PATCH-class pushes qualify instantly** (owner policy, 29 Nov 2026):
+testing is reserved for MAJOR and MINOR releases. Any classification failure fails
+closed, so an unreadable range still runs the full gate. Link the exact SHA, issue,
+tests, commands and actual results in the handover. New failures are defects, not
+reasons to weaken assertions or expand skip lists. The gate checks each version
+transition in the push and sanity-checks running identity against Git's committer
+date. The three JUnit artefacts and `Exact-SHA regression verdict` belong only to
+the tested head.
 Pending, failed, cancelled, missing or stale results never qualify another SHA.
 Intermediate commits require their own run before becoming deployment candidates.
 
