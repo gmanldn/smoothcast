@@ -124,7 +124,7 @@ class PortSelectionTests(unittest.TestCase):
              mock.patch.object(streamer, "ROOT", Path(work)), \
              mock.patch.object(streamer, "_port_open", side_effect=lambda p: p in open_ports), \
              mock.patch.object(streamer, "_server_probe",
-                               side_effect=lambda p: (p in healthy, *(healthy.get(p) or (None, None)))), \
+                               side_effect=lambda p, *, deadline=None: (p in healthy, *(healthy.get(p) or (None, None)))), \
              mock.patch.object(streamer, "_server_healthy", return_value=True), \
              mock.patch.object(streamer.subprocess, "Popen", return_value=proc) as popen:
             error = None
