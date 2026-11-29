@@ -129,6 +129,53 @@ def test_failed_handoff_clears_intent_and_leaves_primary(tmp_path, monkeypatch):
     assert not (tmp_path / restart_intent.NAME).exists()
 
 
+def test_quit_request_timeout_keeps_intent_and_refuses_replacement(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(bounce.__file__).parent / "setup"))
+    monkeypatch.syspath_prepend(str(Path(bounce.__file__).parent / "src"))
+    import launch
+    import paths
+    import restart_intent
+
+    monkeypatch.setattr(launch, "gui_instances", lambda **kw: [4242])
+    monkeypatch.setattr(paths, "cache_dir", lambda home=None: tmp_path)
+    monkeypatch.setattr(bounce.subprocess, "run",
+                        lambda *a, **k: (_ for _ in ()).throw(subprocess.TimeoutExpired("quit", 30)))
+
+    assert bounce._handoff_quit() is False
+    assert restart_intent.pending(tmp_path, 4242)
+
+
+def test_failed_handoff_does_not_launch_replacement(monkeypatch, capsys):
+    monkeypatch.setattr(bounce, "_out", lambda *args: A)
+    monkeypatch.setattr(bounce, "_git", lambda *args, **kw: subprocess.CompletedProcess(args, 0, "", ""))
+    monkeypatch.setattr(bounce, "_saved_playback", lambda: True)
+    monkeypatch.setattr(bounce, "qualified_handoff", lambda: True)
+    monkeypatch.setattr(bounce, "_running", lambda: True)
+    monkeypatch.setattr(bounce, "_handoff_quit", lambda: False)
+    launched = []
+    monkeypatch.setattr(bounce, "_launch", lambda: launched.append(True))
+
+    assert bounce.main(["--local", "--restart"]) == 1
+    assert not launched
+    assert "did not hand off" in capsys.readouterr().out
+
+
+def test_quit_request_spawn_failure_clears_intent(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(bounce.__file__).parent / "setup"))
+    monkeypatch.syspath_prepend(str(Path(bounce.__file__).parent / "src"))
+    import launch
+    import paths
+    import restart_intent
+
+    monkeypatch.setattr(launch, "gui_instances", lambda **kw: [4242])
+    monkeypatch.setattr(paths, "cache_dir", lambda home=None: tmp_path)
+    monkeypatch.setattr(bounce.subprocess, "run",
+                        lambda *a, **k: (_ for _ in ()).throw(OSError("spawn failed")))
+
+    assert bounce._handoff_quit() is False
+    assert not (tmp_path / restart_intent.NAME).exists()
+
+
 def test_two_primaries_refuse_handoff(monkeypatch):
     monkeypatch.syspath_prepend(str(Path(bounce.__file__).parent / "setup"))
     monkeypatch.syspath_prepend(str(Path(bounce.__file__).parent / "src"))

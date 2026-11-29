@@ -179,8 +179,17 @@ def _handoff_quit(timeout: float = 20.0) -> bool:
         return False
     cache = paths.cache_dir()
     restart_intent.write(cache, pids[0])
-    done = subprocess.run([sys.executable, str(ROOT / "sc.py"), "--action", "quit"], cwd=str(ROOT),
-                          capture_output=True, timeout=30, check=False)
+    try:
+        done = subprocess.run([sys.executable, str(ROOT / "sc.py"), "--action", "quit"], cwd=str(ROOT),
+                              capture_output=True, timeout=30, check=False)
+    except subprocess.TimeoutExpired:
+        # The request may have reached the primary before the caller timed out.
+        # Keep its one-use intent and never start a replacement on ambiguity.
+        return False
+    except OSError:
+        # Spawn failed before the authenticated quit request could be delivered.
+        restart_intent.clear(cache)
+        return False
     deadline = time.monotonic() + timeout
     while done.returncode == 0 and time.monotonic() < deadline:
         if not launch.gui_instances(all_installations=True):
