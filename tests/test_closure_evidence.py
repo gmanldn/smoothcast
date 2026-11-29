@@ -1,8 +1,13 @@
+import importlib.util
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from ci import closure_evidence as E
+SPEC = importlib.util.spec_from_file_location(
+    "closure_evidence", Path(__file__).resolve().parents[1] / "scripts" / "ci" / "closure_evidence.py")
+assert SPEC is not None and SPEC.loader is not None
+E = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(E)
 
 
 def reports(*cases):
@@ -46,7 +51,7 @@ def test_bounded_report_rejects_malformed_or_unsafe_xml(tmp_path):
             E.load_report(file)
 
 
-def test_exact_run_downloads_each_platform_once(tmp_path):
+def test_exact_run_downloads_each_platform_once():
     calls = []
 
     def download(args, **kwargs):
