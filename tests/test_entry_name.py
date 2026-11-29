@@ -100,8 +100,9 @@ def test_close_releases_the_name():
 
 def test_mesh_primary_change_notifies_listeners_and_isolates_failures():
     seen = []
-    stub = SimpleNamespace(cache=None, errors=0, node_id="me", primary_listeners=[
-        lambda c: seen.append(c.new), lambda c: 1 / 0])
+    stub = SimpleNamespace(cache=None, errors=0, node_id="me", _cache_writer=None,
+                           primary_listeners=[
+                               lambda c: seen.append(c.new), lambda c: 1 / 0])
     change = mesh_roles.PrimaryChanged(None, "me", "first")
     mesh_service.MeshService._on_primary(stub, change)
     assert seen == ["me"] and stub.errors == 1
