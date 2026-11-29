@@ -782,7 +782,8 @@ def test_invalid_version_jump_is_blocked_even_with_skip_checks(monkeypatch, tmp_
 def test_finish_never_modifies_foreign_issue_from_private_worktree(monkeypatch):
     args = agent.build_parser().parse_args([
         "finish", "585", "--done", "work", "--next", "remaining tests"])
-    monkeypatch.setattr(agent, "private_task", lambda: {"issue": 584})
+    monkeypatch.setattr(agent, "private_task", lambda: {"issue": 584, "branch": "sc/issue-584-test"})
+    monkeypatch.setattr(agent, "git", lambda *args, **kwargs: "sc/issue-584-test")
     monkeypatch.setattr(agent, "gh", lambda *args: (_ for _ in ()).throw(
         AssertionError("foreign issue must not be read or modified")))
     assert agent.cmd_finish(args) == 2
@@ -798,11 +799,11 @@ def test_finish_requires_private_worktree_even_with_explicit_issue(monkeypatch):
 
 
 def test_finish_refuses_unknown_push_without_releasing_or_closing(monkeypatch):
-    task = {"issue": 584, "pending_push": {"sha": "a" * 40}}
+    task = {"issue": 584, "branch": "sc/issue-584-test", "pending_push": {"sha": "a" * 40}}
     args = agent.build_parser().parse_args([
         "finish", "--done", "implemented", "--next", "more tests"])
     monkeypatch.setattr(agent, "private_task", lambda: task)
-    monkeypatch.setattr(agent, "git", lambda *args, **kwargs: "")
+    monkeypatch.setattr(agent, "git", lambda *args, **kwargs: "sc/issue-584-test" if args[0] == "branch" else "")
     monkeypatch.setattr(agent, "recover_uncertain_push", lambda task: False)
     monkeypatch.setattr(agent, "recover_pending_handover", lambda task: (_ for _ in ()).throw(
         AssertionError("must resolve uncertain push before handover")))
@@ -817,8 +818,8 @@ def test_finish_does_not_release_when_previous_ship_handover_is_pending(monkeypa
     args = agent.build_parser().parse_args([
         "finish", "--done", "work", "--next", "remaining"])
     monkeypatch.setattr(agent, "private_task",
-                        lambda: {"issue": 584, "pending_handover": {"sha": "a" * 40}})
-    monkeypatch.setattr(agent, "git", lambda *args, **kwargs: "")
+                        lambda: {"issue": 584, "branch": "sc/issue-584-test", "pending_handover": {"sha": "a" * 40}})
+    monkeypatch.setattr(agent, "git", lambda *args, **kwargs: "sc/issue-584-test" if args[0] == "branch" else "")
     monkeypatch.setattr(agent, "recover_pending_handover", lambda task: False)
     monkeypatch.setattr(agent, "ensure_live_task_claim", lambda task: (_ for _ in ()).throw(
         AssertionError("should not refresh lease before recovering receipt")))
@@ -832,8 +833,8 @@ def test_finish_does_not_release_when_previous_ship_handover_is_pending(monkeypa
 def test_finish_fences_stale_claim_even_when_not_closing(monkeypatch):
     args = agent.build_parser().parse_args([
         "finish", "--done", "work", "--next", "remaining"])
-    monkeypatch.setattr(agent, "private_task", lambda: {"issue": 584})
-    monkeypatch.setattr(agent, "git", lambda *args, **kwargs: "")
+    monkeypatch.setattr(agent, "private_task", lambda: {"issue": 584, "branch": "sc/issue-584-test"})
+    monkeypatch.setattr(agent, "git", lambda *args, **kwargs: "sc/issue-584-test" if args[0] == "branch" else "")
     monkeypatch.setattr(agent, "ensure_live_task_claim", lambda task: False)
     monkeypatch.setattr(agent, "gh", lambda *args: (_ for _ in ()).throw(
         AssertionError("stale agent must not create an authoritative handover")))
@@ -841,13 +842,13 @@ def test_finish_fences_stale_claim_even_when_not_closing(monkeypatch):
 
 
 def test_finish_refuses_stale_issue_specific_develop_revision(monkeypatch):
-    task = {"issue": 584}
+    task = {"issue": 584, "branch": "sc/issue-584-test"}
     args = agent.build_parser().parse_args(
         ["finish", "--done", "all complete", "--next", "none",
          "--verification", "pytest: passing", "--checklist", "all acceptance", "--close"])
     monkeypatch.setattr(agent, "private_task", lambda: task)
     monkeypatch.setattr(agent, "git", lambda *args, **kwargs:
-                        "" if args[0] == "status" else "a" * 40)
+                        "sc/issue-584-test" if args[0] == "branch" else "" if args[0] == "status" else "a" * 40)
     monkeypatch.setattr(agent, "recover_pending_handover", lambda task: True)
     monkeypatch.setattr(agent, "ensure_live_task_claim", lambda task: True)
     monkeypatch.setattr(agent, "ticket_commits", lambda number: ["b" * 40])
@@ -867,9 +868,9 @@ def test_finish_refuses_stale_issue_specific_develop_revision(monkeypatch):
 
 def test_finish_requires_closed_criteria_and_idempotently_posts(monkeypatch, tmp_path):
     monkeypatch.setattr(agent, "ROOT", tmp_path)
-    monkeypatch.setattr(agent, "private_task", lambda: {"issue": 584})
+    monkeypatch.setattr(agent, "private_task", lambda: {"issue": 584, "branch": "sc/issue-584-test"})
     monkeypatch.setattr(agent, "ensure_live_task_claim", lambda task: True)
-    monkeypatch.setattr(agent, "git", lambda *args, **kwargs: "" if args[0] == "status" else "a" * 40)
+    monkeypatch.setattr(agent, "git", lambda *args, **kwargs: "sc/issue-584-test" if args[0] == "branch" else "" if args[0] == "status" else "a" * 40)
     monkeypatch.setattr(agent, "ticket_commits", lambda n: ["a" * 40])
     def fake_subprocess(args, **kwargs):
         if args[:3] == ["git", "merge-base", "--is-ancestor"]:
@@ -907,6 +908,25 @@ def test_finish_requires_closed_criteria_and_idempotently_posts(monkeypatch, tmp
     assert "Checklist: all criteria" in state[1]
     assert closed == [584, 584]  # REST closure itself is idempotent
     assert released == [584, 584, 584]
+
+
+def test_finish_refuses_wrong_ticket_branch_before_fetch(monkeypatch):
+    args = agent.build_parser().parse_args([
+        "finish", "--done", "work", "--next", "remaining"])
+    monkeypatch.setattr(agent, "private_task",
+                        lambda: {"issue": 584, "branch": "sc/issue-584-test"})
+    calls = []
+
+    def git(*args, **kwargs):
+        calls.append(args)
+        assert args == ("branch", "--show-current")
+        return "develop"
+
+    monkeypatch.setattr(agent, "git", git)
+    monkeypatch.setattr(agent, "gh", lambda *args: (_ for _ in ()).throw(
+        AssertionError("wrong branch must not contact GitHub")))
+    assert agent.cmd_finish(args) == 2
+    assert calls == [("branch", "--show-current")]
 
 
 def test_ship_refuses_primary_checkout_without_a_private_task(monkeypatch, tmp_path, capsys):
