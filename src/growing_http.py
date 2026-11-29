@@ -49,14 +49,21 @@ class _Handler(BaseHTTPRequestHandler):
         header = self.headers.get("Range")
         if header:
             m = _RANGE.match(header.strip())
-            if not m or int(m.group(1)) >= total:
+            if not m:
                 self.send_response(416)
                 self.send_header("Content-Range", f"bytes */{total}")
                 self.send_header("Content-Length", "0")
                 self.end_headers()
                 return
             start = int(m.group(1))
-            end = min(total - 1, int(m.group(2))) if m.group(2) else total - 1
+            requested_end = int(m.group(2)) if m.group(2) else total - 1
+            if start >= total or requested_end < start:
+                self.send_response(416)
+                self.send_header("Content-Range", f"bytes */{total}")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            end = min(total - 1, requested_end)
             status = 206
         self.send_response(status)
         self.send_header("Content-Type", "application/octet-stream")
