@@ -26,6 +26,12 @@ class InstallInterlockTests(unittest.TestCase):
                 install_location.check_install_idle(self.destination)
         install_location.check_install_idle(self.destination)
 
+    def test_launch_preflight_obeys_update_lock_but_allows_marked_updater_child(self):
+        with install_location.update_lock(self.destination):
+            with self.assertRaises(install_location.InstallBusy):
+                install_location.check_install_idle(self.destination)
+            install_location.check_install_idle(self.destination, allow_update=True)
+
     def test_different_destinations_are_independent(self):
         with install_location._transaction_lock(self.destination):
             with install_location._transaction_lock(self.root / "other"):

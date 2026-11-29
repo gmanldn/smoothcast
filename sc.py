@@ -72,9 +72,11 @@ def _installed_root(target: str) -> Path | None:
         saved = Path(pointer.read_text(encoding="utf-8").strip()).expanduser()
     except (OSError, ValueError):
         pass  # Missing, unreadable or non-UTF-8 pointer: treat as "no saved location".
+    updater_child = os.environ.get("SMOOTHCAST_UPDATE_APPLIED") == "1"
     if saved is not None and saved.is_absolute():
-        install_location.check_install_idle(saved)  # a busy installer must propagate
-    install_location.check_install_idle(install_location.default_directory(target))
+        install_location.check_install_idle(saved, allow_update=updater_child)
+    install_location.check_install_idle(
+        install_location.default_directory(target), allow_update=updater_child)
     remembered = install_location.previous_directory(target)
     if remembered is not None:
         return remembered.resolve()

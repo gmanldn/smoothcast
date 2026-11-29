@@ -245,12 +245,17 @@ def update_lock(destination: Path):
     return _transaction_lock(destination, update=True)
 
 
-def check_install_idle(destination: Path) -> None:
+def check_install_idle(destination: Path, *, allow_update: bool = False) -> None:
     """Best-effort launch preflight; no claim of lifetime mutual exclusion."""
-    path = _lock_path(destination)
-    if path.exists() or path.is_symlink():
-        with _transaction_lock(destination):
-            pass
+    source_path = _lock_path(destination)
+    locks = [(False, source_path)]
+    if not allow_update:
+        update_path = source_path.with_name(source_path.name + ".update")
+        locks.append((True, update_path))
+    for update, path in locks:
+        if path.exists() or path.is_symlink():
+            with _transaction_lock(destination, update=update):
+                pass
 
 
 @contextmanager
