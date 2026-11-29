@@ -229,7 +229,8 @@ def health_probe(stage: Path, *, installed: Path | None = None, env_ok=None, run
             root = Path(installed) if installed is not None else Path(__file__).resolve().parents[1]
             runtime = next((root / part for part in managed_probe.VENV_PYTHONS
                             if (root / part).is_file()), None)
-            env_ok = lambda candidate: managed_probe.default_probe(candidate, fallback_python=runtime)
+            def env_ok(candidate):
+                return managed_probe.default_probe(candidate, fallback_python=runtime)
         return bool(env_ok(stage))
     except Exception:  # noqa: BLE001 - an unverifiable stage must never be activated
         return False
@@ -495,11 +496,11 @@ def gather_facts(installed: Path) -> dict:
         import paths
         import version
         pids = launch.gui_instances(all_installations=True)
-        selected = launch.gui_instances(target=installed / "src" / "cast_control.py")
+        selected = launch.gui_instances(target=launched_app(installed))
         out["primaries"] = len(pids)
         # On-disk provenance is not the identity of imported Python code.
         if not pids:
-            out["running_commit"] = checkout_refresh.installed_revision(installed)
+            out["running_commit"] = managed_running_commit(installed) or checkout_refresh.installed_revision(installed)
         elif len(pids) == 1 and pids == selected:
             out["running_commit"] = version.live_revision(paths.cache_dir(), pids[0], installed)
         else:
@@ -549,6 +550,114 @@ def validate_staged(stage: Path, tip: str, installed_rev: str | None, *, run=sub
         return is_forward(Path(stage), installed_rev, tip, run=run)
     except (StageError, OSError, subprocess.SubprocessError):
         return False
+
+
+def managed_running_commit(installed: Path) -> str | None:
+    """The commit the launcher will run from an activated generation, else None.
+
+    Cheap, probe-free view of ``active.json``: the release must still verify and
+    the recorded runtime must still match, mirroring the launcher's own gates
+    without running the GUI-free probe on every fact gathering.
+    """
+    _paths(installed)
+    try:
+        import managed_activation
+        import managed_startup
+        installed = Path(installed)
+        if not managed_startup.activated(installed):
+            return None
+        active = managed_activation.read_active(installed)
+        commit, runtime = active["current"], active["runtime"]
+        if commit is None:
+            return None
+        managed_activation.verify_release(installed, commit)
+        if runtime is not None and not managed_activation.runtime_matches(installed, runtime):
+            return None
+        return commit
+    except Exception:  # noqa: BLE001 - unreadable managed state means the flat tree
+        return None
+
+
+def launched_app(installed: Path) -> Path:
+    """The ``cast_control.py`` the launcher will run: the activated generation or the flat tree."""
+    commit = managed_running_commit(installed)
+    if commit is not None:
+        return Path(installed) / "releases" / commit / "src" / "cast_control.py"
+    return Path(installed) / "src" / "cast_control.py"
+
+
+def install_generation(installed: Path, stage: Path, tip: str, *, log=print) -> bool:
+    """Stage the candidate as a managed generation and activate it on the shared runtime.
+
+    Only ``active.json`` changes: the flat tree, user data and the running
+    primary are untouched, and the journal rolls the switch back if the
+    relaunched primary never acknowledges. Returns True once the switch is in
+    place (new or already-current); False means the caller should keep the
+    current build (``install_update`` then uses the bootstrap installer).
+    """
+    _paths(installed)
+    import managed_activation
+    import managed_generations
+    import managed_probe
+    import managed_source
+    import tempfile
+    installed = Path(installed)
+    runtime = managed_probe.install_runtime(installed)
+    if runtime is None:
+        log("SmoothCast update: no install-owned runtime; managed activation unavailable.")
+        return False
+    release = installed / "releases" / tip
+    if release.is_dir():
+        try:  # re-activation after a runtime repair, or a pending acknowledgement
+            active = managed_activation.read_active(installed)
+            if (active["current"] == tip and active["runtime"] is not None
+                    and managed_activation.runtime_matches(installed, active["runtime"])):
+                return True
+        except managed_activation.ActivationError:
+            return False
+    else:
+        try:
+            stamp = managed_source.commit_display_date(Path(stage), tip)
+            if stamp is None:
+                raise managed_source.SourceError("candidate commit date could not be verified")
+            with tempfile.TemporaryDirectory(prefix="smoothcast-generation-") as scratch:
+                entries = managed_source.export_manifest(Path(stage), tip, Path(scratch))
+                managed_source.require_free_space(installed, entries)
+                managed_generations.stage_local_snapshot(
+                    installed, Path(scratch) / "tree", tip, entries, commit_date=stamp)
+        except (managed_source.SourceError, managed_generations.StageError, OSError) as exc:
+            log(f"SmoothCast update: could not stage the managed generation ({exc}).")
+            return False
+    try:
+        managed_activation.activate(
+            installed, tip,
+            probe=lambda release: managed_probe.default_probe(release, fallback_python=runtime),
+            runtime=runtime)
+    except managed_activation.ActivationError as exc:
+        log(f"SmoothCast update: managed activation refused ({exc}).")
+        return False
+    log(f"SmoothCast update: {tip[:12]} staged and activated as a managed generation.")
+    return True
+
+
+def install_update(installed: Path, stage: Path, tip: str, *, log=print) -> bool:
+    """Install a qualified candidate: managed generation when compatible, else bootstrap copy.
+
+    The managed path (#579/#581) never mutates the flat tree; the bootstrap
+    installer remains the compatibility path for candidates the install-owned
+    runtime cannot run yet, such as a build that adds a dependency.
+    """
+    _paths(installed)
+    import checkout_refresh
+    if checkout_refresh.installed_revision(Path(installed)) == tip:
+        return install_build(installed, stage, tip, log=log)
+    try:
+        if install_generation(installed, stage, tip, log=log):
+            return True
+    except Exception as exc:  # noqa: BLE001 - managed refusal must never break flat installs
+        log("SmoothCast update: managed activation failed safely "
+            f"({type(exc).__name__}); using the bootstrap installer.")
+    return install_build(installed, stage, tip, log=log)
 
 
 def install_build(installed: Path, stage: Path, tip: str, *, run=subprocess.run, log=print) -> bool:
@@ -700,7 +809,7 @@ def install_idle(installed: Path, stage: Path, tip: str, *, log=print) -> bool:
         return False
     if launch.gui_instances(all_installations=True):
         return False
-    if install_build(installed, stage, tip, log=log):
+    if install_update(installed, stage, tip, log=log):
         return True
     if previous and snapshot is not None and not launch.gui_instances(all_installations=True):
         if not restore_install(installed, snapshot, previous, log=log):
@@ -773,9 +882,10 @@ def await_live_build(installed: Path, tip: str, *, timeout: float = 60.0,
     import paths
     import version
     deadline = time.monotonic() + timeout
+    target = launched_app(installed)  # resolved once: the launcher already chose this build
     while True:
         pids = launch.gui_instances(all_installations=True)
-        selected = launch.gui_instances(target=installed / "src" / "cast_control.py")
+        selected = launch.gui_instances(target=target)
         if len(pids) == 1 and pids == selected:
             if version.live_revision(paths.cache_dir(), pids[0], installed) == tip:
                 log(f"SmoothCast update: running build {tip[:12]} acknowledged first paint.")
@@ -830,7 +940,7 @@ def handoff_and_install(installed: Path, stage: Path, tip: str, *, log=print, ti
         restart_intent.clear(cache)        # the old primary keeps running, untouched
         log("SmoothCast update: the running node did not hand off; it is untouched.")
         return False
-    ok = (install or install_build)(installed, stage, tip)
+    ok = (install or install_update)(installed, stage, tip)
     if not ok:
         log("SmoothCast update: could not verify the new build; restarting the previous one.")
     return _launch_after_install(Path(installed), tip, previous, snapshot, ok, launch_app, log=log)
@@ -957,7 +1067,7 @@ def apply_staged(installed: Path, tip: str, *, wait_pid: int | None = None, stag
         if not clear:
             log("SmoothCast update: another primary is running or process state is unknown; installation deferred.")
             return False
-    ok = (install or install_build)(installed, stage, tip)
+    ok = (install or install_update)(installed, stage, tip)
     if not ok:
         log("SmoothCast update: could not verify the new build; restarting the previous one.")
     return _launch_after_install(Path(installed), tip, previous, snapshot, ok, launch_app, log=log)
