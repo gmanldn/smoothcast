@@ -1732,16 +1732,6 @@ def cmd_ship(a: argparse.Namespace) -> int:
             if not ensure_live_task_claim(task):
                 print("worktree preserved; review current claims before shipping")
                 return 3
-        # A contested push may have left our own unpublished version commit.
-        # Remove ONLY that verified generated commit before rebasing the code.
-        if task is not None:
-            try:
-                changelog.recover(ROOT, remote_before)
-                ship_patch.recover_private_patch(ROOT, remote_before)
-            except (ship_patch.PatchAllocationError, changelog.ChangelogError) as exc:
-                print(f"GENERATED METADATA RECOVERY REFUSED: {exc}")
-                return 6
-        before = git("rev-parse", "HEAD").strip()
         branch = task.get("branch") if task else None
         if not task or not isinstance(branch, str) or not branch.startswith(f"sc/issue-{task['issue']}-"):
             print("ticket branch missing; refusing direct develop publication")
@@ -1763,6 +1753,19 @@ def cmd_ship(a: argparse.Namespace) -> int:
                               cwd=ROOT, capture_output=True).returncode:
                 print("remote ticket branch has commits absent from this worktree; refusing overwrite")
                 return 5
+        # Check the existing remote branch against the original local history
+        # BEFORE dropping obsolete generated commits. The exact remote SHA
+        # remains the force-with-lease fence for publishing our rewritten branch.
+        # A contested push may have left our own unpublished version commit.
+        # Remove ONLY that verified generated commit before rebasing the code.
+        if task is not None:
+            try:
+                changelog.recover(ROOT, remote_before)
+                ship_patch.recover_private_patch(ROOT, remote_before)
+            except (ship_patch.PatchAllocationError, changelog.ChangelogError) as exc:
+                print(f"GENERATED METADATA RECOVERY REFUSED: {exc}")
+                return 6
+        before = git("rev-parse", "HEAD").strip()
         r = subprocess.run(["git", "-c", "rebase.autoStash=false", "rebase", "origin/develop"],
                            cwd=ROOT, capture_output=True, text=True)
         if r.returncode:
