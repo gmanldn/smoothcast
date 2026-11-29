@@ -132,8 +132,10 @@ def _main(argv: list[str] | None = None) -> int:
               file=sys.stderr)
         return 1
 
-    fresh = "--fresh" in args  # consumed before every other mode sees the args
-    args = [arg for arg in args if arg != "--fresh"]
+    sys.path.insert(0, str(SETUP))
+    import fresh_start
+
+    fresh, args = fresh_start.take_flag(args)  # consumed before every other mode
 
     # Demo runs the app against loopback-only fake receivers in a throwaway
     # profile. Handle it before any installed-copy redirect, single-instance
@@ -158,14 +160,11 @@ def _main(argv: list[str] | None = None) -> int:
     portable = args[:1] == ["--portable"]
     if portable:
         args = args[1:]
-    sys.path.insert(0, str(SETUP))
     import launch
 
     # Tests must remain isolated even when a real installation exists.
     if "--self-test" in args or os.environ.get("SMOOTHCAST_TEST_CONTEXT") == "1":
         return launch.main(args)
-
-    import fresh_start
 
     target = _target()
     installed = None
