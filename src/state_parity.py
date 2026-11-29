@@ -99,6 +99,8 @@ FIELDS: tuple[StateField, ...] = (
                "absent for external playback or media without chapters"),
     StateField("stream_health", "stream_health.read_snapshot(cache_dir)", "measured health dict | absent", "source/wall",
                "absent when no measurement exists"),
+    StateField("recovery", "recovery_view.view(self._stream_watchdog.status())", "recovery banner dict | null", "none",
+               "null when no recovery banner is shown"),
 )
 
 BY_KEY = {field.snapshot: field for field in FIELDS}

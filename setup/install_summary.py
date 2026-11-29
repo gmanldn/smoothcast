@@ -6,24 +6,31 @@ app's dependencies) and never raises, so reporting cannot turn a good install in
 """
 from __future__ import annotations
 
+import importlib.util
 import sys
 from pathlib import Path
 
 UNKNOWN = "unknown"
 
 
+def _load(name: str, path: Path):
+    """Load a module from an explicit file path without mutating ``sys.path``."""
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
 def facts(root: Path) -> dict[str, str]:
     """Version, latest commit date, codename and short commit for the install at ``root``."""
     out = {"location": str(root), "version": UNKNOWN, "commit_date": UNKNOWN,
            "name": UNKNOWN, "commit": UNKNOWN}
-    src = str(Path(root) / "src")
-    added = src not in sys.path
-    if added:
-        sys.path.insert(0, src)
+    src = Path(root) / "src"
     stale = {name: sys.modules.pop(name) for name in ("version", "commit_identity") if name in sys.modules}
-    try:  # fresh import per root: a cached module from another checkout would mislabel this one
-        import commit_identity
-        import version
+    try:  # fresh load per root: a cached module from another checkout would mislabel this one
+        commit_identity = _load("commit_identity", src / "commit_identity.py")
+        version = _load("version", src / "version.py")
         out["version"] = version.label()
         revision = version.read_checkout_revision(Path(root))
         if revision:
@@ -36,8 +43,6 @@ def facts(root: Path) -> dict[str, str]:
         for name in ("version", "commit_identity"):
             sys.modules.pop(name, None)
         sys.modules.update(stale)
-        if added and src in sys.path:
-            sys.path.remove(src)
     return out
 
 

@@ -176,7 +176,7 @@ def test_auto_staging_consent_is_shown_only_for_enabled_linux_timer(tmp_path, mo
     timer.parent.mkdir(parents=True)
     timer.write_text("[Timer]\n", encoding="utf-8")
     assert helper() is False  # disabled timer cannot stage anything
-    wants = unit_dir / "default.target.wants"
+    wants = unit_dir / "timers.target.wants"
     wants.mkdir()
     (wants / timer.name).symlink_to(timer)
     assert helper() is True

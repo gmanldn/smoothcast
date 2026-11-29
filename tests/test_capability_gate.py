@@ -63,5 +63,5 @@ def test_cast_path_only_adds_the_gate_as_an_extra_and_term():
     assert "capability_gate.direct_allowed(" in body
     start = body.index("direct_eligible = (")
     block = body[start:body.index("if receiver_memory.should_try_direct(", start)]
-    assert "use_direct and media.direct_ok and not burn and gate_ok" in block
+    assert "use_direct and offset == 0 and media.direct_ok and not burn and gate_ok" in block
     assert block.count("gate_ok") == 1  # it can only remove direct play, never add it
