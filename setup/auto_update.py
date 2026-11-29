@@ -376,7 +376,7 @@ def decide_flip(*, installed: bool, enabled: bool, running_commit: str | None, s
 
 def run_once(installed: Path, *, stage_root: Path, facts, flip, apply, enabled: bool = True,
              tip_fn=latest_tip, stage_fn=stage_candidate, verdict_fn=None,
-             probe_fn=health_probe, log=print) -> str:
+             probe_fn=health_probe, validate_fn=None, log=print) -> str:
     """Check, stage and (only when the gate allows) switch. Returns the action taken.
 
     ``facts(installed)`` -> dict(running_commit, primaries, playback, handoff_ok, transfers);
@@ -429,6 +429,10 @@ def run_once(installed: Path, *, stage_root: Path, facts, flip, apply, enabled: 
         handoff_ok=bool(f.get("handoff_ok", False)), transfers=f.get("transfers"),
         qualified=qualified)
     log(f"SmoothCast update: {message}")
+    if action in ("flip", "start") and validate_fn is not None:
+        if not validate_fn(stage, tip):
+            log("SmoothCast update: staged revision or forward ancestry could not be verified; current build kept.")
+            return "wait"
     if action == "flip":
         return "flip" if flip(stage, tip) else "wait"
     if action == "start":
@@ -533,6 +537,17 @@ def is_forward(stage: Path, installed_rev: str | None, tip: str, run=subprocess.
             capture_output=True, timeout=15, check=True)
         return True
     except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def validate_staged(stage: Path, tip: str, installed_rev: str | None, *, run=subprocess.run) -> bool:
+    """Re-prove the exact clean staged revision and forward ancestry before any quit."""
+    if not _SHA.fullmatch(tip or "") or not _SHA.fullmatch(installed_rev or ""):
+        return False
+    try:
+        _verify_stage(Path(stage), tip, run)
+        return is_forward(Path(stage), installed_rev, tip, run=run)
+    except (StageError, OSError, subprocess.SubprocessError):
         return False
 
 
@@ -832,7 +847,7 @@ def pid_alive(pid: int) -> bool:
 
 def apply_staged(installed: Path, tip: str, *, wait_pid: int | None = None, stage_root: Path | None = None,
                  wait_s: float = 45.0, alive=pid_alive, sleep=time.sleep, install=None,
-                 launch_app=None, verdict_fn=None, probe_fn=health_probe, log=print) -> bool:
+                 launch_app=None, verdict_fn=None, probe_fn=health_probe, validate_fn=None, log=print) -> bool:
     """Detached helper: wait for the GUI that asked, install the staged build, relaunch. Never kills anything.
 
     A failed install still relaunches the previous build (the installer rolls itself back).
@@ -862,6 +877,9 @@ def apply_staged(installed: Path, tip: str, *, wait_pid: int | None = None, stag
         healthy = False
     if not healthy:
         log("SmoothCast update: staged build failed the GUI-free health probe; nothing changed.")
+        return False
+    if validate_fn is not None and not validate_fn(stage, tip):
+        log("SmoothCast update: staged revision or forward ancestry could not be verified; nothing changed.")
         return False
     if wait_pid:
         deadline = time.monotonic() + wait_s
@@ -902,9 +920,13 @@ def main(argv: list[str] | None = None) -> int:
             print(f"SmoothCast update: wrote {path}")
         return 0
     if args.apply:
+        _paths(installed)
+        import checkout_refresh
         return 0 if apply_staged(installed, args.apply, wait_pid=args.wait_pid,
                                  verdict_fn=qualified_regression,
-                                 probe_fn=lambda stage: health_probe(stage, installed=installed)) else 1
+                                 probe_fn=lambda stage: health_probe(stage, installed=installed),
+                                 validate_fn=lambda stage, tip: validate_staged(
+                                     stage, tip, checkout_refresh.installed_revision(installed))) else 1
     if args.run:
         _paths(installed)
         import paths
@@ -915,7 +937,9 @@ def main(argv: list[str] | None = None) -> int:
                  flip=lambda s, t: handoff_and_install(installed, s, t),
                  apply=lambda s, t: install_build(installed, s, t), enabled=setting_enabled(installed),
                  verdict_fn=qualified_regression,
-                 probe_fn=lambda stage: health_probe(stage, installed=installed))
+                 probe_fn=lambda stage: health_probe(stage, installed=installed),
+                 validate_fn=lambda stage, tip: validate_staged(
+                     stage, tip, checkout_refresh.installed_revision(installed)))
         return 0
     parser.print_help()
     return 0

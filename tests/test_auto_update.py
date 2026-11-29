@@ -803,3 +803,27 @@ def test_handoff_does_not_quit_when_rollback_snapshot_fails(monkeypatch, tmp_pat
         install=lambda *a: st["events"].append("install"),
         launch_app=lambda _i: st["events"].append("launch"), log=lambda _m: None)
     assert st["events"] == [] and st["intent"] == [] and st["pids"] == [111]
+
+
+def test_validate_staged_requires_known_revision_and_forward_ancestry(tmp_path, monkeypatch):
+    installed = "b" * 40
+    checks = []
+    monkeypatch.setattr(A, "_verify_stage", lambda stage, tip, run: checks.append((stage, tip)))
+    monkeypatch.setattr(A, "is_forward", lambda *a, **kw: False)
+    assert not A.validate_staged(tmp_path, TIP, None)
+    assert not checks
+    assert not A.validate_staged(tmp_path, TIP, installed)
+    assert checks == [(tmp_path, TIP)]
+    monkeypatch.setattr(A, "is_forward", lambda *a, **kw: True)
+    assert A.validate_staged(tmp_path, TIP, installed)
+
+
+def test_apply_refuses_changed_stage_before_waiting(tmp_path):
+    ev = []
+    assert not A.apply_staged(tmp_path / "app", TIP, wait_pid=42,
+                              stage_root=_stage_dir(tmp_path), probe_fn=lambda _: True,
+                              validate_fn=lambda *_: False,
+                              alive=lambda _: ev.append("wait") or False,
+                              install=lambda *_: ev.append("install"),
+                              launch_app=lambda _: ev.append("launch"))
+    assert not ev

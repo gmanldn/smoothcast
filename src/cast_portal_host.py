@@ -103,6 +103,9 @@ class PortalHostController:
                     stage=auto_update.stage_candidate, busy=busy, intent=intent, quit_app=quit_app,
                     preserve=lambda: auto_update.qualified_handoff(root),
                     qualified=auto_update.qualified_regression,
+                    preflight=lambda tip: (
+                        auto_update.validate_staged(stage_root / tip[:12], tip, version.RUNNING_REVISION)
+                        and auto_update.health_probe(stage_root / tip[:12], installed=root)),
                     spawn_apply=lambda tip, pid: update_installed.spawn_apply(root, tip, pid))
                 return
         repo, bounce = root, None
