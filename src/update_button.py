@@ -19,17 +19,22 @@ def should_check(state: str, last_check: float, now: float) -> bool:
 
 
 def label_for(state: str) -> str | None:
-    return {"available": "Update available", "blocked": "Retry update check", "updating": "Updating…",
+    return {"available": "Upgrade available", "blocked": "Retry update check", "updating": "Updating…",
             "restarting": "Restarting…", "failed": "Retry update check", "checking": "Checking…",
-            "waiting": "Check update status"}.get(state, "Check for updates")
+            "waiting": "Check Status"}.get(state, "Check for updates")
 
 
 def available_label(target_version: str | None) -> str:
     if not target_version:
-        return "Update available"
-    version, marker, revision = target_version.partition("+g")
-    suffix = f" · g{revision[:7]}" if marker and revision else ""
-    return f"Update {version}{suffix}"
+        return "Upgrade available"
+    # The full commit remains pinned and verified by the runner. The button is
+    # for people, so identify the upgrade by its release version only.
+    return f"Upgrade to {_display_version(target_version)}"
+
+
+def _display_version(target_version: str) -> str:
+    """Strip internal build identity from a version shown in GTK copy."""
+    return target_version.partition("+g")[0]
 
 
 class UpdateButton:
@@ -62,7 +67,7 @@ class UpdateButton:
         if state == "available":
             text = available_label(target_version)
         elif state == "waiting" and target_version:
-            text = f"Check status · {available_label(target_version).removeprefix('Update ')}"
+            text = f"Check Status · {_display_version(target_version)}"
         else:
             text = label_for(state)
         self.button.set_visible(text is not None)
@@ -71,7 +76,7 @@ class UpdateButton:
             self.button.set_sensitive(not self._pending and snap["state"] not in ("checking", "updating", "restarting"))
             tooltip = snap["message"]
             if target_version:
-                tooltip = f"{tooltip} Target: {target_version}"
+                tooltip = f"{tooltip} Target version: {_display_version(target_version)}"
             self.button.set_tooltip_text(tooltip)
 
     def _clicked(self, *_args) -> None:
@@ -89,15 +94,16 @@ class UpdateButton:
 
     def _confirm_update(self, runner) -> None:
         snap = runner.snapshot()
-        target = snap.get("target_version") or "the latest verified build"
+        raw_target = snap.get("target_version")
+        target = _display_version(raw_target) if raw_target else "the latest verified version"
         self._pending = True
         self._last = time.monotonic()
         self.button.set_label("Reviewing update…")
         self.button.set_sensitive(False)
         dialog = Gtk.AlertDialog(
-            message=f"Update SmoothCast to {target}?",
-            detail=f"SmoothCast will apply {target} and restart. The new version appears after it launches.",
-            buttons=["Cancel", "Update & Restart"], cancel_button=0, default_button=0,
+            message=f"Upgrade SmoothCast to {target}?",
+            detail=f"SmoothCast will install version {target} and restart. The new version appears after it launches.",
+            buttons=["Cancel", "Upgrade & Restart"], cancel_button=0, default_button=0,
         )
 
         def answered(dlg, result) -> None:

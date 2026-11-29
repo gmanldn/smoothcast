@@ -7,10 +7,10 @@ import update_button as ub
 def test_check_cadence_and_labels():
     assert ub.should_check("idle", 0, 1000) and not ub.should_check("idle", 900, 1000)
     assert not ub.should_check("updating", 0, 10_000) and not ub.should_check("restarting", 0, 10_000)
-    assert ub.label_for("available") == "Update available" and ub.label_for("current") == "Check for updates"
+    assert ub.label_for("available") == "Upgrade available" and ub.label_for("current") == "Check for updates"
     assert ub.label_for("restarting") == "Restarting…"
     assert ub.label_for("blocked") == "Retry update check" and ub.should_check("blocked", 0, 1000)
-    assert ub.label_for("waiting") == "Check update status" and ub.should_check("waiting", 0, 1000)
+    assert ub.label_for("waiting") == "Check Status" and ub.should_check("waiting", 0, 1000)
 
 
 def test_failed_update_is_visible():
@@ -19,8 +19,9 @@ def test_failed_update_is_visible():
 
 
 def test_available_button_names_target_version():
-    assert ub.available_label("v3.4.5+gabcdef012345") == "Update v3.4.5 · gabcdef0"
-    assert ub.available_label(None) == "Update available"
+    assert ub.available_label("v3.4.5+gabcdef012345") == "Upgrade to v3.4.5"
+    assert ub.available_label(None) == "Upgrade available"
+    assert ub._display_version("v3.4.5+gabcdef012345") == "v3.4.5"
 
 
 def test_manual_check_is_accessible_in_all_settled_states():
@@ -28,6 +29,27 @@ def test_manual_check_is_accessible_in_all_settled_states():
         assert ub.label_for(state)
     assert ub.should_check("idle", float("-inf"), 0)
     assert ub.label_for("checking") == "Checking…"
+
+
+def test_waiting_status_button_shows_version_without_commit_identity(monkeypatch):
+    from types import SimpleNamespace
+
+    button = SimpleNamespace(set_sensitive=lambda value: None,
+                             set_label=lambda value: setattr(button, "label", value),
+                             set_visible=lambda value: None,
+                             set_tooltip_text=lambda value: setattr(button, "tooltip", value))
+    runner = SimpleNamespace(snapshot=lambda: {
+        "state": "waiting", "message": "Waiting for qualification.",
+        "target_version": "v3.4.5+gabcdef012345"})
+    ui = ub.UpdateButton.__new__(ub.UpdateButton)
+    ui._window = SimpleNamespace(update_runner=runner)
+    ui.button, ui._pending, ui._last = button, False, 0.0
+    monkeypatch.setattr(ub.time, "monotonic", lambda: 1.0)
+
+    ui.refresh()
+
+    assert button.label == "Check Status · v3.4.5"
+    assert "abcdef" not in button.tooltip
 
 
 def test_pending_apply_disables_refresh_and_duplicate_clicks(monkeypatch):
@@ -71,7 +93,7 @@ def test_pending_apply_disables_refresh_and_duplicate_clicks(monkeypatch):
     work, complete = queued[0][2:]
     complete(work(None), None)
     assert not ui._pending and button.sensitive
-    assert button.label == "Update v3.4.5 · gabcdef0"
+    assert button.label == "Upgrade to v3.4.5"
 
 
 def test_available_click_shows_version_before_update_and_restart(monkeypatch):
@@ -113,8 +135,9 @@ def test_available_click_shows_version_before_update_and_restart(monkeypatch):
     ui._clicked()
 
     assert not applies and not queued and ui._pending
-    assert dialogs[0].kwargs["message"] == "Update SmoothCast to v3.4.5+gabcdef012345?"
-    assert dialogs[0].kwargs["buttons"] == ["Cancel", "Update & Restart"]
+    assert dialogs[0].kwargs["message"] == "Upgrade SmoothCast to v3.4.5?"
+    assert "abcdef" not in dialogs[0].kwargs["detail"]
+    assert dialogs[0].kwargs["buttons"] == ["Cancel", "Upgrade & Restart"]
     dialogs[0].callback(dialogs[0], 1)
     assert len(queued) == 1
     work, complete = queued[0][2:]
