@@ -217,7 +217,9 @@ def test_updated_build_does_not_offer_rollback_during_playback():
 
 
 
-def test_preferences_facts_are_offline_and_never_claim_a_phase(tmp_path):
+def test_preferences_facts_are_offline_and_never_claim_a_phase(tmp_path, monkeypatch):
+    import version
+    monkeypatch.setattr(version, "RUNNING_REVISION", None)
     facts = uf.facts_for_preferences({"update_channel": "main", "check_release_updates": True},
                                      root=tmp_path, stage_root=tmp_path / "none")
     assert facts.channel == "main" and facts.checks_enabled and facts.phase == "idle"
@@ -228,7 +230,9 @@ def test_preferences_facts_are_offline_and_never_claim_a_phase(tmp_path):
     assert facts.playing is False
 
 
-def test_preferences_show_a_staged_flat_build_and_its_verdict(tmp_path):
+def test_preferences_show_a_staged_flat_build_and_its_verdict(tmp_path, monkeypatch):
+    import version
+    monkeypatch.setattr(version, "RUNNING_REVISION", A)
     app, stage = tmp_path / "app", tmp_path / "staged"
     (app / "src").mkdir(parents=True)
     (app / "src" / ".smoothcast-build").write_text(A + "\n")
@@ -318,3 +322,50 @@ def test_start_check_reports_when_runtime_rejects_or_accepts_task(tmp_path, monk
     assert uf.start_check({}, tmp_path, lambda _text: None) is False
     runtime.accepted = object()
     assert uf.start_check({}, tmp_path, lambda _text: None) is True
+
+
+def test_preferences_never_relabels_running_process_after_disk_changes(tmp_path, monkeypatch):
+    import version
+    monkeypatch.setattr(version, "RUNNING_REVISION", A)
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / ".smoothcast-build").write_text(B + "\n")
+    facts = uf.facts_for_preferences({}, root=tmp_path, stage_root=tmp_path / "none")
+    assert facts.running_commit == A
+    monkeypatch.setattr(version, "RUNNING_REVISION", None)
+    assert uf.facts_for_preferences({}, root=tmp_path, stage_root=tmp_path / "none").running_commit is None
+
+
+def test_managed_generation_reports_next_staged_build_with_scheduler_consent(tmp_path, monkeypatch):
+    import version
+    monkeypatch.setattr(version, "RUNNING_REVISION", A)
+    install = tmp_path / "inst"
+    app = install / "releases" / A
+    app.mkdir(parents=True)
+    (install / "active.json").write_text('{"current": "%s", "previous": "%s", "seq": 2}' % (A, C))
+    stage = tmp_path / "stage"
+    (stage / B[:12]).mkdir(parents=True)
+    (stage / "staged.json").write_text('{"commit": "%s", "qualified": false}' % B)
+    cfg = {"auto_update_installed": True, "update_channel": "develop"}
+    facts = uf.facts_for_preferences(cfg, root=app, stage_root=stage)
+    assert facts.active_commit == A and facts.candidate == B and facts.checks_enabled
+    assert us.describe(facts).state == "waiting_checks"
+    (stage / "staged.json").write_text('{"commit": "%s", "qualified": true}' % B)
+    assert us.describe(uf.facts_for_preferences(cfg, root=app, stage_root=stage, playing=True)).state == "awaiting_idle"
+    (stage / A[:12]).mkdir()
+    (stage / "staged.json").write_text('{"commit": "%s", "qualified": true}' % A)
+    assert uf.facts_for_preferences(cfg, root=app, stage_root=stage).phase == "idle"
+    (stage / "staged.json").write_text('{"commit": "%s", "qualified": true}' % B)
+    main = uf.facts_for_preferences(dict(cfg, update_channel="main"), root=app, stage_root=stage)
+    assert main.candidate is None and not main.checks_enabled
+
+
+def test_flat_running_install_observes_first_managed_activation(tmp_path, monkeypatch):
+    import version
+    monkeypatch.setattr(version, "RUNNING_REVISION", A)
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / ".smoothcast-build").write_text(A + "\n")
+    (tmp_path / "active.json").write_text('{"current": "%s", "previous": "%s", "seq": 2}' % (B, A))
+    facts = uf.facts_for_preferences({}, root=tmp_path, stage_root=tmp_path / "none")
+    assert facts.running_commit == A and facts.active_commit == B
+    (tmp_path / ".git").mkdir()
+    assert uf.facts_for_preferences({}, root=tmp_path, stage_root=tmp_path / "none").active_commit is None
