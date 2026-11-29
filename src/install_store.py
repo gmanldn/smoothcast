@@ -13,6 +13,7 @@ import sqlite3
 import sys
 import time
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +24,7 @@ DB_NAME = "install-state.sqlite3"
 ACTIVITY_LIMIT = 2_000
 DETAIL_LIMIT = 2_048
 BUSY_TIMEOUT_MS = 1_500
+SCHEMA_VERSION = 2
 
 
 def _running_install_root() -> Path:
@@ -74,6 +76,10 @@ def _system_facts() -> dict[str, str]:
     }
 
 
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
 def initialize(path: Path | None = None) -> dict[str, str]:
     """Create/migrate atomically and refresh safe install facts.
 
@@ -91,7 +97,7 @@ def initialize(path: Path | None = None) -> dict[str, str]:
     try:
         connection.execute("BEGIN IMMEDIATE")
         schema = connection.execute("PRAGMA user_version").fetchone()[0]
-        if schema > 1:
+        if schema > SCHEMA_VERSION:
             raise RuntimeError(f"install database schema {schema} is newer than this app")
         if schema == 0:
             connection.execute("""CREATE TABLE metadata (
@@ -103,6 +109,7 @@ def initialize(path: Path | None = None) -> dict[str, str]:
                 details_json TEXT NOT NULL CHECK(length(details_json) <= 2048))""")
             connection.execute("CREATE INDEX activity_time_idx ON activity(occurred_at, id)")
             connection.execute("PRAGMA user_version=1")
+            schema = 1
         now = str(time.time())
         old = dict(connection.execute("SELECT key, value FROM metadata"))
         facts = _system_facts()
@@ -112,13 +119,40 @@ def initialize(path: Path | None = None) -> dict[str, str]:
             "last_seen": now,
             "app_version": version.__version__,
             "build_commit": version.RUNNING_REVISION or "unknown",
-            "schema_version": "1",
+            "schema_version": str(SCHEMA_VERSION),
         })
         connection.executemany(
             "INSERT INTO metadata(key, value) VALUES (?, ?) "
             "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
             facts.items(),
         )
+        if schema == 1:
+            connection.execute("""CREATE TABLE installed_state (
+                singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
+                install_id TEXT NOT NULL,
+                first_installed_at TEXT NOT NULL,
+                installed_version TEXT NOT NULL,
+                installed_revision TEXT NOT NULL,
+                package_family TEXT NOT NULL,
+                update_channel TEXT NOT NULL,
+                last_successful_activation_at TEXT
+            )""")
+            try:
+                first_installed_at = datetime.fromtimestamp(
+                    float(facts["first_seen"]), timezone.utc).isoformat(timespec="seconds")
+            except (OverflowError, OSError, ValueError):
+                first_installed_at = _utc_now()
+            # A v1 launch record proves which build ran, not that an update
+            # activation was acknowledged. Keep installed identity unknown
+            # until the activation owner explicitly records that success.
+            connection.execute("""INSERT INTO installed_state (
+                singleton, install_id, first_installed_at, installed_version,
+                installed_revision, package_family, update_channel,
+                last_successful_activation_at
+            ) VALUES (1, ?, ?, 'unknown', 'unknown', ?, 'unknown', NULL)""",
+                               (facts["install_id"], first_installed_at,
+                                facts["install_kind"]))
+            connection.execute("PRAGMA user_version=2")
         connection.execute(
             "INSERT INTO activity(occurred_at, event_type, details_json) VALUES (?, ?, ?)",
             (time.time(), "application_start", json.dumps({
@@ -145,6 +179,76 @@ def metadata(path: Path | None = None) -> dict[str, str]:
     target = Path(path) if path is not None else database_path()
     with _connect(target) as connection:
         return dict(connection.execute("SELECT key, value FROM metadata"))
+
+
+def installed_state(path: Path | None = None) -> dict[str, str | None]:
+    """Return the last acknowledged installed identity without guessing from the running build."""
+    target = Path(path) if path is not None else database_path()
+    with _connect(target) as connection:
+        row = connection.execute("""SELECT install_id, first_installed_at,
+            installed_version, installed_revision, package_family, update_channel,
+            last_successful_activation_at FROM installed_state WHERE singleton=1""").fetchone()
+    if row is None:
+        raise RuntimeError("installed state is not initialized")
+    keys = ("install_id", "first_installed_at", "installed_version", "installed_revision",
+            "package_family", "update_channel", "last_successful_activation_at")
+    return dict(zip(keys, row))
+
+
+def record_successful_activation(*, app_version: str | None = None,
+                                 build_revision: str | None = None,
+                                 package_family: str | None = None,
+                                 channel: str = "unknown",
+                                 path: Path | None = None) -> None:
+    """Persist installed identity only after the activation owner confirms success.
+
+    Callers must catch store failures so diagnostic state cannot invalidate a
+    verified update. This function deliberately does not acknowledge activation.
+    """
+    values = {
+        "app_version": (app_version[:64] if isinstance(app_version, str) and app_version else
+                        version.__version__),
+        "build_revision": (build_revision[:64] if isinstance(build_revision, str) and build_revision else
+                           version.RUNNING_REVISION or "unknown"),
+        "package_family": (package_family[:64] if isinstance(package_family, str) and package_family else
+                           _system_facts()["install_kind"]),
+        "channel": channel if channel in ("develop", "main") else "unknown",
+        "activated_at": _utc_now(),
+    }
+    target = Path(path) if path is not None else database_path()
+    connection = _connect(target)
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+        schema = connection.execute("PRAGMA user_version").fetchone()[0]
+        if schema != SCHEMA_VERSION:
+            raise RuntimeError("installed state is not initialized for this schema")
+        cursor = connection.execute("""UPDATE installed_state SET
+            installed_version=?, installed_revision=?, package_family=?, update_channel=?,
+            last_successful_activation_at=? WHERE singleton=1""",
+                                   (values["app_version"], values["build_revision"],
+                                    values["package_family"], values["channel"],
+                                    values["activated_at"]))
+        if cursor.rowcount != 1:
+            raise RuntimeError("installed state row is missing")
+        connection.execute(
+            "INSERT INTO activity(occurred_at, event_type, details_json) VALUES (?, ?, ?)",
+            (time.time(), "activation_success", json.dumps({
+                "app_version": values["app_version"],
+                "build_commit": values["build_revision"],
+                "channel": values["channel"],
+            }, separators=(",", ":"))),
+        )
+        connection.execute(
+            "DELETE FROM activity WHERE id NOT IN "
+            "(SELECT id FROM activity ORDER BY occurred_at DESC, id DESC LIMIT ?)",
+            (ACTIVITY_LIMIT,),
+        )
+        connection.commit()
+    except BaseException:  # noqa: BLE001 - preserve prior state on any failed write
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
 
 
 def append_activity(event_type: str, details: dict[str, Any] | None = None,
