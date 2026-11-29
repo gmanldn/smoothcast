@@ -87,6 +87,7 @@ def make_window(stop_result):
     }
     exec(compile("class Window:\n" + source, "<stop-stream>", "exec"), namespace)
     window = namespace["Window"]()
+    window._closing = False
     window.tracker = SimpleNamespace(value=lambda: None, clear=mock.Mock())
     window.media = None
     window.cfg = {}
