@@ -81,7 +81,9 @@ class VisualDesignTests(unittest.TestCase):
     def test_primary_action_changes_with_selection(self):
         self.assertIn("self.open_button = open_button", self.source)
         self.assertIn("ready_to_cast = self.now_playing is not None", self.source)
-        self.assertIn("self.cast_button.set_sensitive(ready_to_cast and bool(self._device().strip()) and not busy)", self.source)
+        # Cast stays a usable entry point whenever the app is not busy; with no
+        # ready media it opens the picker rather than being a dead button.
+        self.assertIn("self.cast_button.set_sensitive(not busy)", self.source)
         self.assertIn('self.cast_button.add_css_class("primary-action")', self.source)
         self.assertIn('self.open_button.add_css_class("primary-action")', self.source)
 

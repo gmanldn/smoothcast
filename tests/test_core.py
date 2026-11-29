@@ -152,9 +152,10 @@ class StreamerTests(unittest.TestCase):
         self.assertEqual(streamer.effective_chain("/anything.mp4", "original"), [])
         self.assertEqual(streamer.effective_chain("/anything.mp4", "original", 99), [])
 
-    def test_effective_chain_uses_mocked_mean_volume(self):
-        with mock.patch.object(streamer, "measure_mean_volume", return_value=-30.0):
-            chain = streamer.effective_chain("/x.mp4", "dialogue")
+    def test_effective_chain_applies_explicit_gain_before_compression(self):
+        # Dialogue compression leaves ordinary levels alone; an explicit gain is
+        # prepended so it feeds the compressor instead of lifting peaks afterwards.
+        chain = streamer.effective_chain("/x.mp4", "dialogue", manual_gain_db=14.0)
         self.assertTrue(chain[0].startswith("volume=14dB"))
         self.assertIn("mcompand=", chain[1])
         self.assertIn("alimiter=", chain[-1])

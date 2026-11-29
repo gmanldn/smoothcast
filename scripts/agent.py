@@ -285,6 +285,11 @@ def gh(*args: str) -> object:
     return json.loads(out) if out.strip() else None
 
 
+def gh_cli(*args: str) -> subprocess.CompletedProcess:
+    """One stubbable seam for `gh` CLI calls (ticket PRs); tests replace it offline."""
+    return subprocess.run(["gh", *args], cwd=ROOT, capture_output=True, text=True)
+
+
 def agent_id() -> str:
     if os.environ.get("SC_AGENT"):
         return os.environ["SC_AGENT"]
@@ -1504,9 +1509,8 @@ def complete_ticket_pr(task: dict, sha: str, verification: str) -> tuple[bool, s
     issue, branch = task["issue"], task.get("branch")
     if not isinstance(branch, str) or not branch.startswith(f"sc/issue-{issue}-"):
         return False, "private worktree has no valid ticket branch; refusing develop publication"
-    listed = subprocess.run(["gh", "pr", "list", "--repo", REPO, "--head", branch,
-                             "--state", "open", "--json", "number,url"],
-                            cwd=ROOT, capture_output=True, text=True)
+    listed = gh_cli("pr", "list", "--repo", REPO, "--head", branch,
+                    "--state", "open", "--json", "number,url")
     if listed.returncode:
         return False, "cannot inspect existing ticket PR: " + (listed.stderr or listed.stdout).strip()[:300]
     try:
@@ -1519,13 +1523,11 @@ def complete_ticket_pr(task: dict, sha: str, verification: str) -> tuple[bool, s
                 f"Source SHA: `{sha}`\nVerification: {verification}\n\n"
                 "This PR is automatically merged into `develop` when GitHub accepts it. "
                 "Release metadata is maintained separately; ticket integration does not allocate PATCH or regenerate the journal.")
-        created = subprocess.run(["gh", "pr", "create", "--repo", REPO, "--base", "develop",
-                                  "--head", branch, "--title", subject[:240], "--body", body],
-                                 cwd=ROOT, capture_output=True, text=True)
+        created = gh_cli("pr", "create", "--repo", REPO, "--base", "develop",
+                         "--head", branch, "--title", subject[:240], "--body", body)
         if created.returncode:
-            listed = subprocess.run(["gh", "pr", "list", "--repo", REPO, "--head", branch,
-                                     "--state", "open", "--json", "number,url"],
-                                    cwd=ROOT, capture_output=True, text=True)
+            listed = gh_cli("pr", "list", "--repo", REPO, "--head", branch,
+                            "--state", "open", "--json", "number,url")
             try:
                 prs = json.loads(listed.stdout) if listed.returncode == 0 else []
             except ValueError:
@@ -1538,9 +1540,8 @@ def complete_ticket_pr(task: dict, sha: str, verification: str) -> tuple[bool, s
             if suffix.isdigit():
                 prs = [{"number": int(suffix), "url": url}]
             else:
-                listed = subprocess.run(["gh", "pr", "list", "--repo", REPO, "--head", branch,
-                                         "--state", "open", "--json", "number,url"],
-                                        cwd=ROOT, capture_output=True, text=True)
+                listed = gh_cli("pr", "list", "--repo", REPO, "--head", branch,
+                                "--state", "open", "--json", "number,url")
                 try:
                     prs = json.loads(listed.stdout) if listed.returncode == 0 else []
                 except ValueError:
@@ -1548,12 +1549,10 @@ def complete_ticket_pr(task: dict, sha: str, verification: str) -> tuple[bool, s
     if not prs or type(prs[0].get("number")) is not int:
         return False, "ticket PR was not confirmed; branch and worktree preserved"
     pr = prs[0]["number"]
-    merged = subprocess.run(["gh", "pr", "merge", str(pr), "--repo", REPO,
-                             "--merge", "--auto", "--delete-branch"],
-                            cwd=ROOT, capture_output=True, text=True)
-    view = subprocess.run(["gh", "pr", "view", str(pr), "--repo", REPO,
-                           "--json", "state,mergedAt,url"],
-                          cwd=ROOT, capture_output=True, text=True)
+    merged = gh_cli("pr", "merge", str(pr), "--repo", REPO,
+                    "--merge", "--auto", "--delete-branch")
+    view = gh_cli("pr", "view", str(pr), "--repo", REPO,
+                  "--json", "state,mergedAt,url")
     if view.returncode:
         return False, f"PR #{pr} exists; merge state unavailable; retry from this worktree"
     try:
@@ -1564,12 +1563,10 @@ def complete_ticket_pr(task: dict, sha: str, verification: str) -> tuple[bool, s
         # Development qualification is asynchronous. The repository ruleset
         # allows the repo owner to complete this PR immediately; it still
         # rejects direct ref updates to develop.
-        merged = subprocess.run(["gh", "pr", "merge", str(pr), "--repo", REPO,
-                                 "--merge", "--admin", "--delete-branch"],
-                                cwd=ROOT, capture_output=True, text=True)
-        view = subprocess.run(["gh", "pr", "view", str(pr), "--repo", REPO,
-                               "--json", "state,mergedAt,url"],
-                              cwd=ROOT, capture_output=True, text=True)
+        merged = gh_cli("pr", "merge", str(pr), "--repo", REPO,
+                        "--merge", "--admin", "--delete-branch")
+        view = gh_cli("pr", "view", str(pr), "--repo", REPO,
+                      "--json", "state,mergedAt,url")
         if view.returncode == 0:
             try:
                 state = json.loads(view.stdout)
