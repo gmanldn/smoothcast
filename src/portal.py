@@ -3197,7 +3197,7 @@ function renderLibraryCopies(state){
   }));
 }
 let roomTransferSignature=null,serverTransfers=[],localUploads=[],localUploadIndex=0,nowRow=null,incomingPaint=0;
-const INCOMING_CHIPS={waiting:"Waiting",receiving:"Uploading",buffering:"Starting playback",verifying:"Checking",submitting:"Queuing",awaiting_acceptance:"Queuing"};
+const INCOMING_CHIPS={waiting:"Waiting",receiving:"Uploading",buffering:"Starting playback",verifying:"Checking",submitting:"Requesting delivery",awaiting_acceptance:"Awaiting host"};
 const NOW_CHIPS={PLAYING:"Playing",PAUSED:"Paused",BUFFERING:"Buffering",IDLE:"Preparing"};
 function renderRoomTransfers(state){
   const rows=Array.isArray(state.room_transfers)?state.room_transfers.slice(0,24):[];
