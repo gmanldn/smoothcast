@@ -167,3 +167,24 @@ def test_concurrent_adds_keep_a_gapless_log():
     [t.start() for t in threads]
     [t.join() for t in threads]
     assert r.snapshot()["queue"]["revision"] == 40 and len(r.snapshot()["queue"]["items"]) == 40
+
+
+def test_queue_revision_avoids_hashing_entire_library(monkeypatch):
+    paths = [f"/private/movie-{i}.mkv" for i in range(1000)]
+    room = svc.RoomService(queue_store=room_events.QueueStore(paths))
+
+    def unexpected_hash(*args, **kwargs):
+        raise AssertionError("revision read must not hash paths")
+
+    monkeypatch.setattr(svc.hashlib, "sha256", unexpected_hash)
+    assert room.queue_revision() == 1
+    paths.reverse()
+    assert room.queue_revision() == 2
+    assert room.queue_revision() == 2
+
+
+def test_standalone_queue_revision_matches_snapshot():
+    room = svc.RoomService()
+    assert room.queue_revision() == 0
+    assert room.command({"kind": "add", "key": "k", "item": "one"})["ok"]
+    assert room.queue_revision() == room.snapshot()["queue"]["revision"] == 1

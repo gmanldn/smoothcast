@@ -32,3 +32,60 @@ def test_unknown_decoder_state_is_not_trusted_and_series_are_bounded():
     for i in range(500):
         h.throughput(i); h.segment(False)
     assert h.snapshot()["throughput_kbps"]["samples"] == 60 and len(h.snapshot()["recent_events"]) == 10
+
+
+def test_snapshot_reader_never_reads_on_caller_and_coalesces(tmp_path):
+    import stream_health as health
+
+    now = [100.0]
+    reader = health.SnapshotReader(clock=lambda: now[0])
+    jobs = []
+    paths = []
+
+    def directory():
+        paths.append(True)
+        return tmp_path
+
+    def submit(work, **kwargs):
+        jobs.append((work, kwargs))
+        return True
+
+    health.write_snapshot(tmp_path, {"segments_ok": 4})
+    for _ in range(100):
+        assert reader.get(directory, submit) is None
+    assert len(jobs) == 1 and not paths
+    work, callbacks = jobs.pop()
+    callbacks["done"](work())
+    assert paths == [True]
+    assert reader.get(directory, submit) == {"segments_ok": 4}
+    assert not jobs
+    now[0] += 1.0
+    assert reader.get(directory, submit) == {"segments_ok": 4}
+    assert len(jobs) == 1
+    # A slow/blocked next read cannot make an expired sample look fresh.
+    now[0] += health.SNAPSHOT_MAX_AGE
+    assert reader.get(directory, submit) is None
+    assert len(jobs) == 1
+    jobs[0][1]["failed"]("disk unavailable")
+    assert reader.get(directory, submit) is None
+
+
+def test_snapshot_reader_rejects_late_sample_and_oversized_file(tmp_path):
+    import stream_health as health
+
+    now = [100.0]
+    reader = health.SnapshotReader(clock=lambda: now[0])
+    jobs = []
+    def submit(work, **kwargs):
+        jobs.append((work, kwargs))
+        return True
+
+    health.write_snapshot(tmp_path, {"segments_ok": 4})
+    assert reader.get(lambda: tmp_path, submit) is None
+    work, callbacks = jobs.pop()
+    sample = work()
+    now[0] += health.SNAPSHOT_MAX_AGE + 1
+    callbacks["done"](sample)
+    assert reader.get(lambda: tmp_path, submit) is None
+    (tmp_path / health.SNAPSHOT_NAME).write_text(" " * 65_537)
+    assert health.read_snapshot(tmp_path) is None
