@@ -13,6 +13,7 @@ class RoomHTML(HTMLParser):
         self.elements = []
         self.ids = []
         self.anchors = []
+        self.text = []
 
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
@@ -21,6 +22,10 @@ class RoomHTML(HTMLParser):
             self.ids.append(a["id"])
         if tag == "a" and a.get("href", "").startswith("#"):
             self.anchors.append(a["href"][1:])
+
+    def handle_data(self, data):
+        if data.strip():
+            self.text.append(data.strip())
 
 
 def room_html():
@@ -39,11 +44,11 @@ def test_guest_navigation_has_unique_ids_and_real_targets():
 
 def test_join_explains_shared_controls_and_optional_house_pin():
     page = room_html()
-    text = portal._HTML
-    assert 'id="joinTitle">Join the house' in text
-    assert "You only need a House PIN if one has been set" in text
-    assert "Everyone who joins can control playback" in text
-    assert "No app, account or cloud" in text
+    visible_text = " ".join(page.text)
+    assert "Join the house" in visible_text
+    assert "You only need a House PIN if one has been set" in visible_text
+    assert "Everyone who joins can control playback" in visible_text
+    assert "No app, account or cloud" in visible_text
     fields = {a["id"]: a for tag, a in page.elements if tag == "input" and "id" in a}
     assert fields["name"]["aria-describedby"] == "nameHint"
     assert fields["pin"]["aria-describedby"] == "pinHint"
