@@ -35,6 +35,8 @@ API_ROOT = "https://api.github.com/repos/gmanldn/smoothcast"
 VERDICT_TIMEOUT = 8.0
 MAX_VERDICT_BYTES = 65536
 MAX_VERDICT_RUNS = 20
+MAX_CANDIDATE_HISTORY = 100
+MAX_RECENT_GREEN_RUNS = 8
 
 
 class StageError(RuntimeError):
@@ -141,6 +143,61 @@ def qualified_regression(sha: str, *, fetch=_verdict_payload) -> bool:
         for run in exact)
 
 
+def _first_parent_history(repo: Path, ref: str, run=subprocess.run) -> list[str]:
+    """Bound the release lineage; never select a side-branch commit."""
+    raw = _git("rev-list", "--first-parent", f"--max-count={MAX_CANDIDATE_HISTORY}",
+               ref, cwd=repo, timeout=15.0, run=run)
+    commits = raw.splitlines()
+    if not commits or len(commits) > MAX_CANDIDATE_HISTORY or any(
+            not _SHA.fullmatch(commit) for commit in commits):
+        raise StageError("could not prove develop release history")
+    return commits
+
+
+def latest_qualified_tip(stage_root: Path, installed_rev: str | None, *,
+                         tip_fn=latest_tip, verdict_fn=qualified_regression,
+                         fetch=_verdict_payload, run=subprocess.run) -> str | None:
+    """Prefer a newer green release even while the moving branch tip is pending.
+
+    The recent-success API is only a hint. Git first-parent history determines
+    ordering and membership; the exact-SHA verdict is independently rechecked.
+    If no older candidate is proven, retain the existing tip/wait behavior.
+    """
+    tip = tip_fn()
+    if not tip or tip == installed_rev or not _SHA.fullmatch(installed_rev or ""):
+        return tip
+    if verdict_fn(tip):
+        return tip
+    try:
+        url = (f"{API_ROOT}/actions/workflows/{REGRESSION_WORKFLOW}/runs"
+               f"?branch=develop&status=success&per_page={MAX_RECENT_GREEN_RUNS}")
+        payload = fetch(url)
+        runs = payload.get("workflow_runs") if isinstance(payload, dict) else None
+        if not isinstance(runs, list) or len(runs) > MAX_RECENT_GREEN_RUNS:
+            return tip
+        green = {item["head_sha"] for item in runs if isinstance(item, dict)
+                 and isinstance(item.get("head_sha"), str) and _SHA.fullmatch(item["head_sha"])
+                 and item.get("status") == "completed" and item.get("conclusion") == "success"}
+        if not green:
+            return tip
+        Path(stage_root).mkdir(parents=True, exist_ok=True)
+        cache = _sync_cache(Path(stage_root), ORIGIN, run)
+        history = _first_parent_history(cache, BRANCH, run)
+        # Require the selected tip to still be on the fetched branch and
+        # inspect only revisions at or before that snapshot.
+        if tip not in history:
+            return tip
+        for candidate in history[history.index(tip):]:
+            if candidate == installed_rev:
+                break
+            if candidate in green and is_forward(cache, installed_rev, candidate, run=run):
+                if verdict_fn(candidate):
+                    return candidate
+    except (OSError, ValueError, StageError, subprocess.SubprocessError):
+        pass
+    return tip
+
+
 _SYNTAX_CHECK = (
     "import ast,pathlib;"
     "paths=[*pathlib.Path('src').rglob('*.py'),*pathlib.Path('setup').rglob('*.py')];"
@@ -195,15 +252,15 @@ def stage_candidate(stage_root: Path, tip: str, *, origin: str = ORIGIN, run=sub
     scratch = Path(tempfile.mkdtemp(prefix=".stage-", dir=stage_root))
     try:
         cache = _sync_cache(Path(stage_root), origin, run)
-        if _git("rev-parse", "refs/heads/develop", cwd=cache, timeout=10.0, run=run) != tip:
-            raise StageError("develop advanced during download; will retry next cycle")
+        if tip not in _first_parent_history(cache, BRANCH, run):
+            raise StageError("candidate is not on recent develop release history")
         work = scratch / "src"
         # A normal local clone owns its object references. Unlike --shared,
         # deleting/rebuilding the download cache cannot invalidate this stage.
         _git("clone", "--quiet", "--branch", "develop", str(cache), str(work),
              timeout=120.0, run=run)
-        if _git("rev-parse", "HEAD", cwd=work, timeout=10.0, run=run) != tip:
-            raise StageError("develop advanced during download; will retry next cycle")
+        if tip not in _first_parent_history(work, BRANCH, run):
+            raise StageError("candidate is not on cloned develop release history")
         _verify_signature_if_present(work, tip, run)
         _git("-c", "core.hooksPath=/dev/null", "reset", "--hard", tip, cwd=work, timeout=60.0, run=run)
         _verify_stage(work, tip, run)
@@ -848,7 +905,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.run:
         _paths(installed)
         import paths
-        run_once(installed, stage_root=paths.cache_dir() / "staged-develop", facts=gather_facts,
+        import checkout_refresh
+        stage_root = paths.cache_dir() / "staged-develop"
+        run_once(installed, stage_root=stage_root, facts=gather_facts,
+                 tip_fn=lambda: latest_qualified_tip(stage_root, checkout_refresh.installed_revision(installed)),
                  flip=lambda s, t: handoff_and_install(installed, s, t),
                  apply=lambda s, t: install_build(installed, s, t), enabled=setting_enabled(installed),
                  verdict_fn=qualified_regression,
