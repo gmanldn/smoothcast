@@ -1200,3 +1200,52 @@ assert.equal(nodes.activity.children[0],line);
 """
     subprocess.run(["node", "-"], input=harness + source[start:end] + scenario,
                    check=True, text=True, timeout=10)
+
+
+def test_focused_chapter_picker_rejects_stale_session_choices():
+    import shutil
+    import subprocess
+    import pytest
+
+    if not shutil.which("node"):
+        pytest.skip("Node.js required for chapter regression")
+    source = portal._HTML
+    start = source.index("function renderChapters(state){")
+    end = source.index("for(const [id,action] of extraTransportControls)", start)
+    harness = r"""
+const assert=require("node:assert/strict");
+let writes=0,created=0,handler,shortcutState,busy=false,stalePage=false,csrf="token";
+const extraTransportClient="client";let extraTransportSequence=0;
+const calls=[],act=(...args)=>calls.push(args);
+const document={activeElement:null,createElement:()=>{created++;return {}}};
+const row={hidden:true};
+const pick={dataset:{},options:[],disabled:true,selectedIndex:-1,
+  set textContent(v){this.options=[];writes++},
+  append(o){this.options.push(o)},
+  get value(){return this.options[this.selectedIndex]?.value??""},
+  addEventListener(type,fn){handler=fn}};
+const $=id=>id==="chapterRow"?row:pick;
+const clock=String,shortcutCommand=(action,state)=>state.active&&state.can_seek&&!state.busy;
+"""
+    scenario = r"""
+const a={active:true,can_seek:true,session_id:"a".repeat(32),revision:1,position:10,
+ chapters:[{start:0,title:"Intro"},{start:20,title:"Part two"}]};
+shortcutState=a;renderChapters(a);
+assert.equal(created,2);assert.equal(pick.selectedIndex,0);assert.equal(pick.disabled,false);
+document.activeElement=pick;pick.selectedIndex=1;
+created=writes=0;renderChapters({...a,position:2});
+assert.equal(pick.selectedIndex,1);assert.equal(created,0);assert.equal(writes,0);
+handler();assert.equal(calls.length,1);assert.equal(calls[0][2].payload.value,20);
+const b={...a,session_id:"b".repeat(32),revision:2,chapters:[{start:0,title:"New intro"},{start:90,title:"New part"}]};
+shortcutState=b;handler();assert.equal(calls.length,1,"stale selection must not seek the new session");
+renderChapters(b);
+assert.equal(pick.options[1].value,"90");assert.equal(pick.selectedIndex,0);
+pick.selectedIndex=1;handler();assert.equal(calls.length,2);assert.equal(calls[1][2].payload.value,90);
+assert.equal(calls[1][2].expected_session_id,b.session_id);
+shortcutState={...b,busy:true};renderChapters(shortcutState);assert.equal(pick.disabled,true);
+handler();assert.equal(calls.length,2);
+shortcutState={...b,active:false};renderChapters(shortcutState);
+assert.equal(row.hidden,true);assert.equal(pick.options.length,0);handler();assert.equal(calls.length,2);
+"""
+    subprocess.run(["node", "-"], input=harness + source[start:end] + scenario,
+                   check=True, text=True, timeout=10)
