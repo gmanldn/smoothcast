@@ -82,7 +82,8 @@ class FindWindow(Adw.Window):
     def _append_result_batch(self, rows, start: int, ticket: int,
                              text: str, pending: int) -> bool:
         if ticket != self._ticket:
-            self._render_source = 0
+            # A stale idle may already be dispatched when a new query replaces
+            # it. Do not clear the new query's source handle here.
             return False
         end = min(start + RENDER_BATCH_SIZE, len(rows))
         for item in rows[start:end]:

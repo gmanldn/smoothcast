@@ -19,9 +19,15 @@ class _Timers:
         self.removed = []
 
     def timeout_add(self, _delay, callback):
+        return self._add(callback, ())
+
+    def idle_add(self, callback, *args):
+        return self._add(callback, args)
+
+    def _add(self, callback, args):
         source = self.next_id
         self.next_id += 1
-        self.callbacks[source] = callback
+        self.callbacks[source] = (callback, args)
         return source
 
     def source_remove(self, source):
@@ -29,8 +35,31 @@ class _Timers:
         self.callbacks.pop(source, None)
 
     def fire(self, source):
-        callback = self.callbacks.pop(source)
-        callback()
+        callback, args = self.callbacks.pop(source)
+        return callback(*args)
+
+
+class _Rows:
+    def __init__(self):
+        self.items = []
+
+    def get_row_at_index(self, index):
+        return self.items[index] if index < len(self.items) else None
+
+    def remove(self, row):
+        self.items.remove(row)
+
+    def append(self, row):
+        self.items.append(row)
+
+
+class _ActionRow:
+    created = 0
+
+    def __init__(self, *, title, subtitle):
+        type(self).created += 1
+        self.title = title
+        self.subtitle = subtitle
 
 
 class _Async:
@@ -53,10 +82,12 @@ class _Entry:
 def find_window(monkeypatch):
     timers = _Timers()
     async_jobs = _Async()
-    adw = SimpleNamespace(Window=object)
+    adw = SimpleNamespace(Window=object, ActionRow=_ActionRow)
     gtk = SimpleNamespace()
     glib = SimpleNamespace(timeout_add=timers.timeout_add,
-                           source_remove=timers.source_remove)
+                           idle_add=timers.idle_add,
+                           source_remove=timers.source_remove,
+                           markup_escape_text=lambda value: value)
     gi = ModuleType("gi")
     gi.require_version = lambda *_args: None
     gi_repository = ModuleType("gi.repository")
@@ -77,6 +108,7 @@ def find_window(monkeypatch):
     owner = SimpleNamespace(searches=[], _house_search=lambda query: owner.searches.append(query))
     window = object.__new__(module.FindWindow)
     window.owner = owner
+    window._module = module
     window.entry = _Entry()
     window.status_updates = []
     window.status = SimpleNamespace(set_text=window.status_updates.append)
@@ -87,6 +119,16 @@ def find_window(monkeypatch):
     window.rendered = []
     window._render = lambda data, query: window.rendered.append((data, query))
     return window, owner, timers, async_jobs
+
+
+def _install_result_rows(window, count, prefix="row"):
+    rows = [SimpleNamespace(title=f"{prefix} {i}", subtitle="", key="", can_add=False)
+            for i in range(count)]
+    window._module.find_results.flatten = lambda _data: rows
+    window.list = _Rows()
+    window.status = SimpleNamespace(set_text=lambda _text: None)
+    window._render = window._module.FindWindow._render.__get__(window)
+    return rows
 
 
 def test_rapid_prefixes_then_clear_cancel_every_pending_debounce(find_window):
@@ -132,3 +174,47 @@ def test_clear_fences_old_response_and_fresh_query_renders_its_own_results(find_
     fresh_done(fresh_result)
     assert owner.searches == ["old query", "fresh query"]
     assert window.rendered[-1] == (fresh_result, "fresh query")
+
+
+def test_thousand_result_rows_are_built_in_visible_batches_of_at_most_fifty(find_window):
+    window, _owner, timers, _async_jobs = find_window
+    rows = _install_result_rows(window, 1000)
+    _ActionRow.created = 0
+
+    window._render({"groups": ["large"]}, "large")
+
+    assert _ActionRow.created == 50
+    assert [row.title for row in window.list.items] == [row.title for row in rows[:50]]
+    assert window._render_source in timers.callbacks
+    while window._render_source:
+        source = window._render_source
+        before = _ActionRow.created
+        timers.fire(source)
+        assert 0 < _ActionRow.created - before <= 50
+    assert len(window.list.items) == 1000
+
+
+def test_replaced_query_drops_old_batch_without_clobbering_fresh_batch(find_window):
+    window, _owner, timers, _async_jobs = find_window
+    old_rows = _install_result_rows(window, 120, "old")
+    _ActionRow.created = 0
+    window._render({"groups": ["old"]}, "old")
+    stale_source = window._render_source
+    stale_callback, stale_args = timers.callbacks[stale_source]
+
+    window.entry.text = "new"
+    window._queue_search(window.entry)
+    assert stale_source in timers.removed
+    fresh_rows = _install_result_rows(window, 80, "fresh")
+    window._render({"groups": ["new"]}, "new")
+    fresh_source = window._render_source
+    assert [row.title for row in window.list.items] == [row.title for row in fresh_rows[:50]]
+
+    # An idle already dispatched by GLib can still run after source_remove.
+    assert stale_callback(*stale_args) is False
+    assert [row.title for row in window.list.items] == [row.title for row in fresh_rows[:50]]
+    assert window._render_source == fresh_source
+    assert old_rows[0].title not in [row.title for row in window.list.items]
+
+    timers.fire(fresh_source)
+    assert [row.title for row in window.list.items] == [row.title for row in fresh_rows]
