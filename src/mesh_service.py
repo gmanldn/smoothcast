@@ -14,6 +14,7 @@ the GTK thread are never affected. GTK-free.
 """
 from __future__ import annotations
 
+from concurrent.futures import Future
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 import json
@@ -135,8 +136,13 @@ class MeshService:
         self._lock = threading.RLock()
         self._input_lock = threading.Lock()
         self._retired = threading.Event()
+        # Lifecycle work survives generation teardown: recovery and identity
+        # regeneration both stop the old generation before building a new one.
+        self._lifecycle_runtime = task_runtime.Runtime()
+        self._lifecycle_scope = self._lifecycle_runtime.scope()
+        self._recovery_future: Future | None = None
+        self._regen_future: Future | None = None
         self._recovery_lock = threading.Lock()
-        self._recovery_thread: threading.Thread | None = None
         self._recovery_attempts = 0
         self._recovery_after = 0.0
         self._pending_clients: tuple | None = None
@@ -318,6 +324,8 @@ class MeshService:
         with self._lock:
             if self.state in {"stopped", "disabled", "unavailable"}:
                 self.state = "stopped" if self.state == "running" else self.state
+                if self._retired.is_set():
+                    self._lifecycle_runtime.shutdown(budget=0.0)
                 return
             self.state = "stopping"
             loop = self._loop
@@ -356,6 +364,10 @@ class MeshService:
                         done.wait(3.0)
             self._teardown()
             self.state = "stopped"
+            if self._retired.is_set():
+                # Retirement may race a recovery task that is calling stop()
+                # itself; zero wait closes the runtime without self-joining.
+                self._lifecycle_runtime.shutdown(budget=0.0)
 
     def healthy(self) -> bool:
         """Report actual event-loop progress, not merely a live thread."""
@@ -365,13 +377,14 @@ class MeshService:
     def retire(self) -> None:
         """Fence the owner synchronously before its asynchronous shutdown."""
         self._retired.set()
+        self._lifecycle_scope.cancel()
 
     def request_recovery(self, on_ready: Callable[[], None]) -> bool:
         """Schedule at most one recovery; never wait on the coordinator thread."""
         with self._recovery_lock:
             if self._retired.is_set() or self.state in {"starting", "stopping", "disabled"}:
                 return False
-            if self._recovery_thread is not None and self._recovery_thread.is_alive():
+            if self._recovery_future is not None and not self._recovery_future.done():
                 return False
             now = time.monotonic()
             if self.healthy():
@@ -383,10 +396,14 @@ class MeshService:
                 return False
             self._recovery_attempts = min(6, self._recovery_attempts + 1)
             self._recovery_after = now + min(RECOVERY_MAX_DELAY_S, 2 ** (self._recovery_attempts - 1))
-            self._recovery_thread = threading.Thread(
-                target=self._recover_worker, args=(on_ready,),
-                name="smoothcast-mesh-recovery", daemon=True)
-            self._recovery_thread.start()
+            future = self._lifecycle_runtime.submit(
+                "network", self._lifecycle_scope,
+                lambda _scope: self._recover_worker(on_ready),
+                on_done=lambda _result, error: self._on_error(error) if error else None,
+            )
+            if future is None:
+                return False
+            self._recovery_future = future
             return True
 
     def _recover_worker(self, on_ready: Callable[[], None]) -> None:
@@ -498,8 +515,15 @@ class MeshService:
         if loop is None or self._regen_loop is loop:
             return
         self._regen_loop = loop
-        threading.Thread(target=lambda: self._regenerate_worker(loop), daemon=True,
-                         name="smoothcast-mesh-regen").start()
+        future = self._lifecycle_runtime.submit(
+            "network", self._lifecycle_scope,
+            lambda _scope: self._regenerate_worker(loop),
+            on_done=lambda _result, error: self._on_error(error) if error else None,
+        )
+        if future is None:
+            self._regen_loop = None
+        else:
+            self._regen_future = future
 
     def _regenerate_worker(self, loop: mesh_udp.MeshLoop) -> None:
         with self._lock:

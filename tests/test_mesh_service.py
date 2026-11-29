@@ -601,8 +601,8 @@ def test_exited_loop_recovers_same_owner_and_rebinds_portal(tmp_path):
         assert not cast_mesh.recover(window, service)
     finally:
         service.retire()
-        if service._recovery_thread is not None:
-            service._recovery_thread.join(8)
+        if service._recovery_future is not None:
+            service._recovery_future.result(timeout=8)
         service.stop()
         window._portal.server.mesh_feed = None
 
@@ -625,8 +625,8 @@ def test_recovery_is_single_flight_and_retirement_fences_late_start(tmp_path, mo
         service.retire()
     finally:
         release.set()
-        service._recovery_thread.join(5)
-    assert not service._recovery_thread.is_alive()
+        service._recovery_future.result(timeout=5)
+    assert service._recovery_future.done()
     assert not ready
     assert not service.start()
     assert not service.request_recovery(lambda: ready.append(False))
@@ -639,10 +639,10 @@ def test_failed_recovery_observes_backoff(tmp_path, monkeypatch):
     monkeypatch.setattr(svc.time, "monotonic", lambda: now[0])
     monkeypatch.setattr(service, "start", lambda: False)
     assert service.request_recovery(lambda: pytest.fail("not recovered"))
-    service._recovery_thread.join(2)
+    service._recovery_future.result(timeout=2)
     assert service._recovery_after == 101
     assert not service.request_recovery(lambda: pytest.fail("too soon"))
     now[0] = 101
     assert service.request_recovery(lambda: pytest.fail("not recovered"))
-    service._recovery_thread.join(2)
+    service._recovery_future.result(timeout=2)
     assert service._recovery_after == 103
