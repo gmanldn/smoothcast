@@ -181,6 +181,29 @@ def test_early_cast_starts_once_for_a_streamable_container_and_keeps_the_path(tm
     assert recovered.items == (str(final),)
     assert recovered.display_names == ((str(final), name),)
     assert recovered.unavailable == 0
+    # The completed file survives even after the obsolete partial is removed.
+    path.unlink()
+    assert room_checkpoint.load_checkpoint(checkpoint).items == (str(final),)
+    assert final.read_bytes() == b"abcdef"
+
+
+def test_interrupted_progressive_upload_is_not_restored_as_complete(tmp_path):
+    import room_checkpoint
+    uploads = manager(tmp_path, early_cast_min_bytes=1)
+    created = uploads.create("owner", "film.mkv", 6)
+    first = uploads.append("owner", created["id"], "bytes 0-2/6", 3, BytesIO(b"abc"))
+    path = Path(first["cast_path"])
+    checkpoint = tmp_path / "room.json"
+    room_checkpoint.write_checkpoint(checkpoint, [str(path)],
+                                     display_names={str(path): "film.mkv"})
+    uploads.close()
+    assert path.exists()
+    assert not path.with_suffix(".mkv").exists()
+    assert room_checkpoint.load_checkpoint(checkpoint).unavailable == 1
+    # A conflicting unrelated final file is not a completion alias.
+    path.with_suffix(".mkv").write_bytes(b"unrelated")
+    recovered = room_checkpoint.load_checkpoint(checkpoint)
+    assert recovered.items == () and recovered.unavailable == 1
 
 
 def test_queue_only_upload_never_starts_an_early_cast(tmp_path):
