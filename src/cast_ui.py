@@ -32,11 +32,12 @@ import progress_model
 
 import ui_theme
 import ui_tokens
+from settings import AppearanceSettings, AudioSettings
 
 import version
 
 from cast_widgets import (
-    APP_NAME, DEFAULTS, fmt_time, refresh_config, save_config, SeekBar, LevelMeter, PreviewScreen, Async,
+    APP_NAME, fmt_time, refresh_config, save_config, SeekBar, LevelMeter, PreviewScreen, Async,
     BufferHealthGraph,
 )
 import network_route_ui
@@ -56,8 +57,9 @@ class UiMixin(PanelMixin, BookmarkUiMixin):
         self.app._show_stale_runtime_notice(self)
         if not refresh_config(self.cfg):
             return
-        self.app.apply_accent(self.cfg.get("accent", "default"))
-        self.app.apply_density(self.cfg.get("density", "comfortable"))
+        appearance = AppearanceSettings.from_config(self.cfg)
+        self.app.apply_accent(appearance.accent)
+        self.app.apply_density(appearance.density)
         self._apply_color_scheme()
         scheme_action = getattr(self.app, "scheme_action", None)
         if scheme_action is not None:
@@ -96,7 +98,7 @@ class UiMixin(PanelMixin, BookmarkUiMixin):
                     widget.set_active(bool(self.cfg.get(key, False)))
             gain = getattr(self, "gain_spin", None)
             if gain is not None:
-                gain.set_value(float(self.cfg.get("audio_gain", DEFAULTS["audio_gain"])))
+                gain.set_value(AudioSettings.from_config(self.cfg).gain)
         finally:
             self._syncing = False
 
@@ -1093,7 +1095,7 @@ class UiMixin(PanelMixin, BookmarkUiMixin):
         )
 
     def _apply_color_scheme(self) -> None:
-        if self.cfg.get("auto_theme"):
+        if AppearanceSettings.from_config(self.cfg).auto_theme:
             import datetime
             dark = ui_theme.is_dark_hour(datetime.datetime.now().hour)
             scheme = Adw.ColorScheme.PREFER_DARK if dark else Adw.ColorScheme.FORCE_LIGHT
