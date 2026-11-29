@@ -1224,7 +1224,9 @@ const pick={dataset:{},options:[],disabled:true,selectedIndex:-1,
   append(o){this.options.push(o)},
   get value(){return this.options[this.selectedIndex]?.value??""},
   addEventListener(type,fn){handler=fn}};
-const $=id=>id==="chapterRow"?row:pick;
+// Only chapter controls exist in this fixture. Audio-track registration must
+// not replace the chapter change listener on the simulated select element.
+const $=id=>id==="chapterRow"?row:id==="chapterJump"?pick:null;
 const clock=String,shortcutCommand=(action,state)=>state.active&&state.can_seek&&!state.busy;
 """
     scenario = r"""
