@@ -200,6 +200,64 @@ def score(issue: dict, files: set[str], hot: set[str], me_claim: bool, slices: i
     return total, why
 
 
+# Ticket routing lane (#858): an advisory, deterministic classification of how
+# much reasoning a ticket needs. It selects no model, makes no purchase and
+# switches nothing automatically; model price never overrides safety. Cheap
+# lanes apply only to clear, bounded, low-risk work.
+_HIGH_RISK = re.compile(
+    r"(?i)\b(rollback|trust|credential|security|concurren\w*|migration|updater|"
+    r"update|activation|ownership|atomic|lock|transaction|recovery|installer|"
+    r"release|qualification|signing|handoff|fence|race)\b")
+_PROD_PREFIXES = ("src/", "setup/", "scripts/")
+
+
+def model_lane(issue: dict, files: set[str], *, failures: int = 0,
+               live_lease: bool = False, blocked: tuple[int, ...] = ()
+               ) -> tuple[str, list[str]]:
+    """Recommend low/standard/high/blocked for a ticket, with reasons.
+
+    Deterministic from ticket metadata alone. Unknown or ambiguous scope
+    escalates rather than guessing a cheap model; repeated failures at the same
+    acceptance escalate with a durable handover instead of a retry loop. A live
+    lease or an open dependency is ``blocked`` (advisory: wait or coordinate).
+    """
+    labels = set(issue.get("labels") or [])
+    prod = {f for f in files if f.startswith(_PROD_PREFIXES)}
+    if live_lease:
+        return "blocked", ["a live lease is held: do not duplicate; wait or coordinate"]
+    if blocked:
+        return "blocked", ["depends on open " + ", ".join(f"#{b}" for b in blocked)]
+    text = f"{issue.get('title', '')}\n{issue.get('body', '')}"
+    risk = []
+    if _HIGH_RISK.search(text):
+        risk.append("risk vocabulary (updater/trust/concurrency/security/release)")
+    if prod & PLAN_FIRST:
+        risk.append("plan-first module")
+    if len(prod) >= 3:
+        risk.append(f"{len(prod)} production modules (multi-module)")
+    if failures >= 2:
+        risk.append(f"{failures} failed attempts at the same acceptance: hand over, do not retry")
+    if not files and not prod:
+        risk.append("scope/acceptance unclear: read the issue before choosing a model")
+    if risk:
+        return "high", risk
+    if files and all(f.startswith("docs/") for f in files):
+        return "low", ["documentation-only change"]
+    if len(prod) <= 1 and issue.get("priority") in {"P2", "P3"}:
+        return "low", ["single production file, low priority, bounded"]
+    if len(prod) <= 1 and "agent-ready" in labels and issue.get("priority") != "P0":
+        return "low", ["single production file with an agent-ready brief"]
+    if issue.get("priority") == "P0":
+        return "standard", ["P0: not routed to the cheapest lane without a plan"]
+    return "standard", ["ordinary bounded change; verify before claiming low cost"]
+
+
+def lane_line(issue: dict, files: set[str], **kwargs) -> str:
+    lane, reasons = model_lane(issue, files, **kwargs)
+    return f"lane: {lane} — {', '.join(reasons)}"
+
+
+
 def tests_for(changed: list[str], tests: dict[str, str]) -> list[str]:
     """Tests worth running for a change: own test files, name matches, importers."""
     chosen = {f for f in changed if f.startswith("tests/") and f in tests}
@@ -523,6 +581,7 @@ def cmd_next(a: argparse.Namespace) -> int:
         slices, progress, handover = summarize_history(comments)
         total, why = score(issue, files, hot, any(c["issue"] == n and c["agent"] == me for c in claims), slices, wait)
         print(f"#{n:<4} {total:>4}  {td.display_title(issue['title'])[:70]}\n       {', '.join(why)}"
+              f"\n       {lane_line(issue, files, blocked=wait)}"
               f"\n       files: {', '.join(sorted(files)[:4]) or '(none named; read the brief)'}")
         if progress:
             print(f"       last progress: {progress}")
@@ -751,7 +810,9 @@ def cmd_start(a: argparse.Namespace) -> int:
             os.environ.pop("SC_AGENT", None)
         else:
             os.environ["SC_AGENT"] = previous
+    lane_files = predicted_files(issue.get("body") or "") | {f for f in chosen_files.split(",") if f}
     print(f"READY issue #{number}: {issue.get('title', '')}")
+    print(f"  {lane_line(issue, lane_files)}")
     print(f"  worktree: {target}")
     print(f"  context: {brief} (read the issue and latest handover)")
     print(f"  cd {__import__('shlex').quote(str(target))}")

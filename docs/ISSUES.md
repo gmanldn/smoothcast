@@ -100,6 +100,22 @@ read-only metadata fallback: it excludes stale `in-flight`/assignee items,
 so it must **not** be used as the final ownership check. See
 [coordination](COORDINATION.md) and the **Agent brief** (#511).
 
+### Model lane (advisory)
+
+`agent.py next` and `agent.py start` print a `lane:` recommendation — `low`,
+`standard`, `high` or `blocked` — classified deterministically from the issue's
+priority, named files, risk vocabulary, dependency/lease state and recorded
+failures. It selects no model, buys nothing and switches nothing automatically;
+the operator still chooses the model. Safe lanes (`low`) are documentation-only
+edits and single-file, low-priority or agent-ready changes. Escalate to `high`
+for updater/trust/concurrency/security/release work, plan-first or multi-module
+changes, repeated failed attempts at one acceptance (two is the default trigger)
+or unclear scope; unknown risk always escalates. `blocked` means a live lease or
+an open dependency — wait or coordinate rather than duplicate. Low cost is never
+a reason to skip claims, tests, security or release qualification, and no
+token/cost saving may be claimed until matched verified-ticket metrics exist
+(AGENT-EFF-01).
+
 ## Priorities, classification and status
 
 - **P0:** correctness, broken playback, data/process safety, serious
