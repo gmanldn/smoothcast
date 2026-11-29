@@ -29,6 +29,29 @@ def test_version_changing_tip_needs_no_second_bump(before, after, wanted):
     assert auto_patch.needs_patch("tip", git) is wanted
 
 
+@pytest.mark.parametrize("after", [(2, 3, 570), (2, 3, 573), (2, 4, 1)])
+def test_invalid_integrated_transition_is_not_a_successful_noop(after):
+    def git(*args):
+        return {("rev-parse", "tip^"): "parent",
+                ("show", "parent:src/version.py"): source((2, 3, 571)),
+                ("show", "tip:src/version.py"): source(after)}[args]
+    with pytest.raises(RuntimeError, match="invalid integrated version transition"):
+        auto_patch.needs_patch("tip", git)
+
+
+def test_dirty_checkout_refuses_before_any_write(monkeypatch):
+    calls = []
+    def git(*args):
+        calls.append(args)
+        return {("rev-parse", "HEAD"): "tip",
+                ("rev-parse", "origin/develop"): "tip",
+                ("status", "--porcelain"): "M  unrelated.py"}[args]
+    monkeypatch.setattr(auto_patch, "git", git)
+    with pytest.raises(RuntimeError, match="checkout is dirty"):
+        auto_patch.prepare()
+    assert len(calls) == 3
+
+
 def test_workflow_is_serialised_and_never_pushes_develop():
     text = (Path(__file__).resolve().parents[1] / ".github/workflows/auto-patch.yml").read_text()
     assert "group: smoothcast-develop-patch-writer" in text
