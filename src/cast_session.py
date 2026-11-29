@@ -365,24 +365,30 @@ class SessionMixin(SessionControlsMixin, AbRepeatUiMixin, RemoteUrlCastMixin):
                     if outcome == "accepted" and receiver_key:
                         learned.record(receiver_key, codec_key, "direct", True)
                     return session, media
-                session.start_transcode(
-                    media, offset, device=device,
-                    quality=low_end_policy.effective_quality(cfg, media),
-                    audio_profile=cfg["audio"], subs_file=effective_subs_path,
-                    burn_subs=effective_burn, title=title,
-                    audio_gain_db=typed.audio.gain,
-                    audio_loudness=typed.audio.loudness,
-                    device_ip=device_ip,
-                    speed=speed,
-                    rotation=rotation,
-                    **({"aspect_mode": aspect_mode} if aspect_mode != "original" else {}),
-                    embedded_subtitle_index=embedded.index if embedded is not None else None,
-                    audio_track_index=audio_track,
-                    subtitle_delay_ms=delay, subtitle_preset=preset,
-                    audio_delay_ms=adelay,
-                    music_autogain=music_enabled,
-                    picture_config=picture_config,
-                )
+                try:
+                    session.start_transcode(
+                        media, offset, device=device,
+                        quality=low_end_policy.effective_quality(cfg, media),
+                        audio_profile=cfg["audio"], subs_file=effective_subs_path,
+                        burn_subs=effective_burn, title=title,
+                        audio_gain_db=typed.audio.gain,
+                        audio_loudness=typed.audio.loudness,
+                        device_ip=device_ip,
+                        speed=speed,
+                        rotation=rotation,
+                        **({"aspect_mode": aspect_mode} if aspect_mode != "original" else {}),
+                        embedded_subtitle_index=embedded.index if embedded is not None else None,
+                        audio_track_index=audio_track,
+                        subtitle_delay_ms=delay, subtitle_preset=preset,
+                        audio_delay_ms=adelay,
+                        music_autogain=music_enabled,
+                        picture_config=picture_config,
+                    )
+                except streamer.StreamError as exc:
+                    failure = cast_failure_code.user_facing(exc)
+                    if failure is exc:
+                        raise
+                    raise failure from exc
                 # start_transcode returned only after verifying our HLS URL on
                 # the receiver; a successful FFmpeg/catt launch alone is not proof.
                 stop_if_cancelled_after_start()

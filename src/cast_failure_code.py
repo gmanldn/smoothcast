@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import cast_recovery
 import errors
+from async_jobs import UserFacingError
 
 FALLBACK = "cast.command_failed"
 
@@ -20,3 +21,12 @@ def note(message: object) -> str:
         return code
     except Exception:  # noqa: BLE001 - observation must never break failure handling
         return FALLBACK
+
+
+def user_facing(exc: Exception) -> Exception:
+    """Expose catalogued cast errors through the worker's typed UI boundary."""
+    code = getattr(exc, "code", None)
+    if not isinstance(code, str) or code not in errors.CATALOGUE:
+        return exc
+    spec = errors.CATALOGUE[code]
+    return UserFacingError(spec.message, detail=str(exc), code=code)
