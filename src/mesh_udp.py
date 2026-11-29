@@ -29,6 +29,8 @@ from mesh_ports import Datagram
 
 GROUP = "239.255.83.67"
 READ_SIZE = 1024                   # larger than MAX_DATAGRAM so oversize is detectable
+MAX_TIMERS_PER_TURN = 64
+HEALTH_STALL_S = 5.0
 
 
 class _Timer:
@@ -60,6 +62,7 @@ class MeshLoop:
         self._scope: task_runtime.Scope | None = None
         self._running = False
         self._closed = False
+        self._last_progress = time.monotonic()
         self.errors = 0
 
     # -- Clock port ----------------------------------------------------------
@@ -72,7 +75,7 @@ class MeshLoop:
     def call_later(self, delay: float, callback: Callable[[], None]) -> _Timer:
         timer = _Timer()
         with self._lock:
-            if self._closed:
+            if self._closed or (self._thread is not None and not self._running):
                 timer.cancel()
                 return timer
             heapq.heappush(self._heap, (time.monotonic() + max(0.0, delay),
@@ -103,12 +106,19 @@ class MeshLoop:
             if self._thread is not None:
                 return
             self._running = True
+            self._last_progress = time.monotonic()
             runtime = task_runtime.shared()
             self._scope = runtime.scope()
             self._thread = runtime.spawn_daemon(self._name, self._scope, lambda _scope: self._run(), thread_name=self._name)
             if self._thread is None:
                 self._running = False
                 raise RuntimeError("Mesh task runtime is unavailable")
+
+    def healthy(self, max_stall_s: float = HEALTH_STALL_S) -> bool:
+        """Cheap, non-blocking progress probe; a live but wedged thread is unhealthy."""
+        thread = self._thread
+        return (self._running and thread is not None and thread.is_alive()
+                and time.monotonic() - self._last_progress <= max_stall_s)
 
     def stop(self, timeout: float = 3.0) -> None:
         """Fence this generation, discard queued work and release the wake pipe."""
@@ -145,47 +155,63 @@ class MeshLoop:
             pass
 
     def _run(self) -> None:
-        while self._running:
-            with self._lock:
-                while self._heap and self._heap[0][2].cancelled:
-                    heapq.heappop(self._heap)
-                timeout = (max(0.0, self._heap[0][0] - time.monotonic())
-                           if self._heap else 1.0)
-            try:
-                events = self._selector.select(min(timeout, 1.0))
-            except (OSError, ValueError):
-                if not self._running:
-                    return
-                continue
-            for key, _mask in events:
-                if not self._running:
-                    return
-                if key.data is None:
-                    try:
-                        self._wake_r.recv(4096)
-                    except (BlockingIOError, OSError):
-                        pass
-                    continue
-                self._guard(key.data)
-            now = time.monotonic()
+        try:
             while self._running:
                 with self._lock:
-                    if not self._heap or self._heap[0][0] > now:
-                        break
-                    _when, _n, timer, callback = heapq.heappop(self._heap)
-                if self._running and not timer.cancelled:
-                    self._guard(callback)
+                    while self._heap and self._heap[0][2].cancelled:
+                        heapq.heappop(self._heap)
+                    timeout = (max(0.0, self._heap[0][0] - time.monotonic())
+                               if self._heap else 1.0)
+                try:
+                    events = self._selector.select(min(timeout, 1.0))
+                except (OSError, ValueError) as exc:
+                    # An invalid selector is not a transient callback failure.
+                    # Exit instead of spinning a CPU at 100% on a dead socket.
+                    if self._running:
+                        self._record_error(exc)
+                    return
+                self._last_progress = time.monotonic()
+                for key, _mask in events:
+                    if not self._running:
+                        return
+                    if key.data is None:
+                        try:
+                            self._wake_r.recv(4096)
+                        except (BlockingIOError, OSError):
+                            pass
+                        continue
+                    self._guard(key.data)
+                now = time.monotonic()
+                # Yield to socket readers between batches of due timers.
+                # Leave remaining timers in the heap; their due time forces
+                # the next select to be non-blocking, preserving ordering.
+                for _ in range(MAX_TIMERS_PER_TURN):
+                    if not self._running:
+                        return
+                    with self._lock:
+                        if not self._heap or self._heap[0][0] > now:
+                            break
+                        _when, _n, timer, callback = heapq.heappop(self._heap)
+                    if self._running and not timer.cancelled:
+                        self._guard(callback)
+        finally:
+            self._running = False
+
+    def _record_error(self, exc: BaseException) -> None:
+        self.errors += 1
+        if self._on_error is not None:
+            try:
+                self._on_error(exc)
+            except Exception:  # noqa: BLE001 - an error callback must not raise
+                pass
 
     def _guard(self, callback: Callable[[], None]) -> None:
         try:
             callback()
-        except Exception as exc:                 # one bad callback never stops the loop  # noqa: BLE001 - one bad callback never stops the loop; counted
-            self.errors += 1
-            if self._on_error is not None:
-                try:
-                    self._on_error(exc)
-                except Exception:  # noqa: BLE001 - an error callback must not raise
-                    pass
+        except Exception as exc:  # noqa: BLE001 - one bad callback never stops the loop; counted
+            self._record_error(exc)
+        finally:
+            self._last_progress = time.monotonic()
 
 
 def _split(address: str, default_port: int) -> tuple[str, int]:
