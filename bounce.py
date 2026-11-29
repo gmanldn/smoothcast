@@ -241,7 +241,9 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         try:
             if not _prepare_install(target or "", handoff=True):
-                print("Could not verify the new build; restarting the previous one to resume control.")
+                print("Could not verify the new build; no replacement was started. "
+                      "Run sc.py to re-adopt the playing stream.")
+                return 1
             print("Restarting controls…")
             _launch()
         except (OSError, ValueError) as exc:
