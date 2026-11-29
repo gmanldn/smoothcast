@@ -85,8 +85,8 @@ PORT = hls_server.PORT  # default; Session picks a free fallback if it is taken
 FALLBACK_PORTS = 32  # PORT .. PORT+31 are scanned for a free port or our own server
 HLS_NAME = "movie.m3u8"
 SEGMENT_GLOB = "segment-*.ts"
-HLS_SEGMENT_SECONDS = 4
-HLS_PLAYLIST_SEGMENTS = 12
+HLS_SEGMENT_SECONDS = 2
+HLS_PLAYLIST_SEGMENTS = 24
 # Experimental #246 opt-in. Keep MPEG-TS default until receiver qualification.
 HLS_SEGMENT_TYPE = os.environ.get("SMOOTHCAST_HLS_SEGMENT_TYPE", "mpegts").lower()
 if HLS_SEGMENT_TYPE not in {"mpegts", "fmp4"}:
@@ -1569,6 +1569,15 @@ class Session:
             return ""
         return " ".join(line.strip() for line in content[-lines:] if line.strip())
 
+    def stop_owned_hls(self, device: str, url: str) -> None:
+        """Release this exact SmoothCast load with one bounded stop."""
+        try:
+            info = castctl.info(device, timeout=2.0)
+            if playback_state.url_cast_matches(info, url):
+                castctl.command(device, "stop", timeout=2.0)
+        except Exception as exc:  # noqa: BLE001 - best-effort receiver cleanup
+            castctl.log_backend_failure(f"Owned Cast release failed: {exc}")
+
     def stop(self, device: str, *, send_stop: bool = True) -> bool:
         remote_stopped = False
         self._stop_sampler()
@@ -2086,6 +2095,10 @@ class Session:
             args += ["-af", ",".join(filters)]
         if not audio_only and media.fps > 30.01:
             args += ["-r", "30"]
+        if not audio_only:
+            # The HLS muxer cuts on keyframes. Without this, a long encoder
+            # GOP can delay the first playable segments well past hls_time.
+            args += ["-force_key_frames", f"expr:gte(t,n_forced*{HLS_SEGMENT_SECONDS})"]
         args += [
             "-c:a", "aac", "-b:a", "192k", "-ac", "2",
             "-f", "hls", "-hls_time", str(HLS_SEGMENT_SECONDS),
@@ -2165,6 +2178,7 @@ class Session:
         else:
             cast_args += ["--no-subs"]
         try:
+            castctl.reset_status_route(device)
             self.caster = subprocess.Popen(
                 castctl.catt_command(cast_args),
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -2176,6 +2190,10 @@ class Session:
             )
         except Exception as exc:  # noqa: BLE001 - record the attempt outcome, then re-raise
             self._end_attempt("failed", f"receiver did not accept the stream: {exc}")
+            if self.caster is not None:
+                _terminate(self.caster)
+                self.caster = None
+                self.stop_owned_hls(device, url)
             raise
         self.state = SessionState(
             file=str(media.path), mode="transcode", offset=max(0.0, offset),
@@ -2266,8 +2284,6 @@ class Session:
         observed = False
         known_state = False
         last_status = {}
-        silent_since: float | None = None
-        resets = 0
         while True:
             if self.caster is not None and self.caster.poll() not in (None, 0):
                 raise StreamPreparationError(
@@ -2292,21 +2308,6 @@ class Session:
                 known_state |= castctl.player_state(info) not in {"UNKNOWN", "OFFLINE"}
             if matches(info):
                 return
-            # A reply that never carries a playback state means the kept status
-            # connection is stale (TV standby, app switch). Drop it so the next
-            # read reconnects, instead of polling the same dead cache for 40 s.
-            if known_state or not observed:
-                silent_since = None
-            else:
-                now = time.monotonic()
-                silent_since = now if silent_since is None else silent_since
-                if now - silent_since >= 4.0 and resets < 3:
-                    resets += 1
-                    silent_since = now
-                    try:
-                        castctl.reset_status_route(device)
-                    except Exception as exc:  # noqa: BLE001 - best-effort recovery only
-                        castctl.log_backend_failure(f"status route reset failed: {exc}")
             remaining = min(interval, deadline - time.monotonic())
             if remaining > 0:
                 if updates is None:
@@ -2428,6 +2429,7 @@ class Session:
             )
             args += ["-s", str(receiver_subs)]
         args.append(str(media.path))
+        castctl.reset_status_route(device)
         self.caster = subprocess.Popen(
             castctl.catt_command(args),
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
