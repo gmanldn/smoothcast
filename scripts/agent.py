@@ -604,7 +604,7 @@ def cmd_next(a: argparse.Namespace) -> int:
 
 
 
-BRIEF_POLICY_VERSION = 2
+BRIEF_POLICY_VERSION = 3
 BRIEF_VOLATILE_MARKER = (
     "\n<!-- volatile: issue-specific context follows; keep the byte-stable "
     "policy prefix above unchanged for client prompt caching -->\n\n"
@@ -628,9 +628,11 @@ def brief_policy(version: int | None = None) -> str:
         "python3 scripts/agent.py ship; record skipped checks plainly.\n"
         "Safety: never launch the real GUI or control real receivers; use isolated\n"
         "headless runners; never weaken security, privacy or ownership.\n"
-        "Token discipline: .kilo/skills/ponytail/SKILL.md (smallest complete diff);\n"
-        ".kilo/skills/caveman/SKILL.md (terse evidence). Never trade correctness,\n"
-        "tests or evidence for brevity.\n"
+        "Default skills (automatic; no invocation needed):\n"
+        "Ponytail: .kilo/skills/ponytail/SKILL.md; plan, implement and review the\n"
+        "smallest complete diff. Caveman: .kilo/skills/caveman/SKILL.md; concise\n"
+        "progress, review and handover. Use normal prose for risky actions.\n"
+        "Never trade correctness, safety, tests or evidence for brevity.\n"
         "Prompt caching is client-controlled: this brief only keeps the prefix above\n"
         "byte-stable; never claim cache savings without imported usage metrics.\n"
     )
