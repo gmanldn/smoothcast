@@ -231,11 +231,10 @@ def test_legacy_assign_patch_flag_does_not_allocate(monkeypatch, tmp_path):
     assert agent.cmd_ship(args) == 0
     shipped = run(successor, "rev-parse", "origin/develop")
     assert shipped != tip
-    # A nonempty shipment gets exactly one automatic +1 PATCH commit on top (AGENTS.md
-    # "Version and journal"); the legacy --assign-patch flag never mints a second one.
-    assert run(successor, "show", "HEAD:src/version.py").endswith("PATCH = 52")
+    # Ticket shipping never allocates shared release metadata, even with the legacy flag.
+    assert run(successor, "show", "HEAD:src/version.py").endswith("PATCH = 51")
     recent = run(successor, "log", "--format=%s", f"{tip}..HEAD").splitlines()
-    assert sum("[sc-auto-patch]" in subject for subject in recent) == 1
+    assert not any("[sc-auto-patch]" in subject or "[sc-auto-changelog]" in subject for subject in recent)
     assert "native_result.txt" in run(successor, "log", "--format=", "--name-only", f"{tip}..HEAD")
     assert len(deliveries) == 1
     assert agent.cmd_ship(args) == 0
