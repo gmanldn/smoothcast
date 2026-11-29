@@ -8,6 +8,11 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+import ast
+import sys
+import textwrap
+from types import SimpleNamespace
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 DOC = ROOT / "docs" / "WEB_DESKTOP_PARITY.md"
@@ -15,6 +20,7 @@ PORTAL = ROOT / "src" / "portal.py"
 REQUIRED_AREAS = {
     "Tracks and subtitles",
     "Timing and seek",
+    "Chapters",
     "Picture and video adjustments",
     "Audio tracks, delay and volume",
     "Queue / Up Next",
@@ -68,3 +74,38 @@ def test_browser_controls_still_exist_and_gaps_are_referenced():
                 assert f'id="{control}"' in portal, (area, control)
         if state.startswith(("gap", "partial")):
             assert re.search(r"#\d+", state), (area, state)
+
+
+def test_chapter_metadata_is_bounded_and_absent_for_external_playback(tmp_path):
+    source = (ROOT / "src" / "cast_portal_room.py").read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    method = next(node for node in ast.walk(tree)
+                  if isinstance(node, ast.FunctionDef) and node.name == "_publish_portal_status")
+    code = textwrap.dedent(ast.get_source_segment(source, method))
+    scope = {
+        "paths": SimpleNamespace(cache_dir=lambda: tmp_path),
+        "portal_room": SimpleNamespace(clean_room_name=lambda value: str(value or "Room")),
+    }
+    exec(compile("class Controller:\n" + textwrap.indent(code, "    "),
+                 "<chapter-status-test>", "exec"), scope)
+    controller = scope["Controller"]()
+    published = []
+    chapters = tuple(SimpleNamespace(start=float(index), title="t" * 100)
+                     for index in range(140))
+    window = SimpleNamespace(
+        w=None, _closing=False, _portal=None, portal_room_name_label=None,
+        cfg={"room_name": "Room"}, media=SimpleNamespace(chapters=chapters),
+        external=False, device_info=None,
+        _portal_handle=lambda *_args: {"active": True, "can_seek": True},
+        _portal_status=SimpleNamespace(publish=lambda state: published.append(state)),
+    )
+    window.w = window
+    controller.w = window
+    with patch.dict(sys.modules, {"stream_health": SimpleNamespace(read_snapshot=lambda _path: None)}):
+        controller._publish_portal_status()
+        assert len(published[-1]["chapters"]) == 128
+        assert published[-1]["chapters"][-1] == {"start": 127.0, "title": "t" * 80}
+
+        window.external = True
+        controller._publish_portal_status()
+        assert "chapters" not in published[-1]
