@@ -146,6 +146,7 @@ def test_two_services_find_each_other_sync_targets_and_see_departures(pair):
 def test_diagnostics_are_redacted_and_report_health(pair):
     a, b, _ = pair
     assert wait_for(lambda: len(a.view.nodes) == 2)
+    assert a.healthy() and b.healthy()
     diag = a.diagnostics()
     text = json.dumps(diag)
     assert a.node_id not in text and b.node_id not in text and "alpha" not in text
@@ -155,6 +156,19 @@ def test_diagnostics_are_redacted_and_report_health(pair):
     assert diag["beacon"]["received"] > 0 and diag["replication"]["syncs"] >= 1
     assert "smoothcast-mesh" in diag["threads"]
     assert any(t.startswith("smoothcast-mesh") for t in diag["threads"])
+
+
+def test_health_probe_detects_an_exited_mesh_loop_without_changing_state(pair):
+    from types import SimpleNamespace
+
+    a, _b, _ = pair
+    loop, thread = a._loop, a._loop._thread
+    try:
+        loop._thread = SimpleNamespace(is_alive=lambda: False)
+        assert not a.healthy()
+        assert a.status()["state"] == "running"
+    finally:
+        loop._thread = thread
 
 
 def test_a_lonely_node_hints_that_multicast_may_be_blocked(tmp_path, monkeypatch):
