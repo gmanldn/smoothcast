@@ -1152,3 +1152,51 @@ assert.equal(summary.textContent,"1 active stream on reachable receivers");
 """
     subprocess.run(["node", "-"], input=harness + source[start:end] + scenario,
                    check=True, text=True, timeout=10)
+
+
+def test_room_activity_does_not_rewrite_unchanged_timestamps():
+    import shutil
+    import subprocess
+    import pytest
+
+    if not shutil.which("node"):
+        pytest.skip("Node.js required for room activity regression")
+    source = portal._HTML
+    start = source.index("function renderRoom(room){")
+    end = source.index('$("activityFilter").addEventListener', start)
+    harness = r"""
+const assert=require("node:assert/strict");
+let writes=0,relative="just now",lastRoom=null,participantRenderKey=null;
+const activityLines=new Map(),window={};
+class Node {
+  constructor(){this.children=[];this.dataset={};this._text="";this._title=""}
+  get textContent(){return this._text}
+  set textContent(v){writes++;this._text=v}
+  get title(){return this._title}
+  set title(v){writes++;this._title=v}
+  get firstChild(){return this.children[0]}
+  append(...nodes){this.children.push(...nodes)}
+  replaceChildren(){this.children=[]}
+  insertBefore(node,before){this.children.splice(before?this.children.indexOf(before):this.children.length,0,node)}
+}
+const nodes={people:new Node(),activity:new Node(),activityFilter:{value:"all"},activityEmpty:{}};
+const $=id=>nodes[id];
+const document={createElement:()=>new Node()};
+const renderRoomIdentity=()=>{},renderGlance=()=>{},renderHomePeople=()=>{};
+const activityMatches=()=>true,describe=()=>"Guest joined",ago=()=>relative;
+"""
+    scenario = r"""
+const room={participants:[],activity:[{seq:1,at:1000}]};
+renderRoom(room);
+const line=nodes.activity.children[0],time=line.firstChild;
+assert.equal(time.textContent,"just now");
+writes=0;
+renderRoom(room);
+assert.equal(writes,0);
+relative="1 min ago";
+renderRoom(room);
+assert.equal(writes,1);assert.equal(time.textContent,"1 min ago");
+assert.equal(nodes.activity.children[0],line);
+"""
+    subprocess.run(["node", "-"], input=harness + source[start:end] + scenario,
+                   check=True, text=True, timeout=10)
