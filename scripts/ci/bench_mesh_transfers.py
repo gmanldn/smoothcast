@@ -377,13 +377,15 @@ def _active_hls_upload(data_path: Path, clients: int, seed: int, *,
                         raise OSError("production HLS handler returned an incomplete playlist")
                     player_buffer = player_buffer_s
                     for index, path in enumerate(media_paths):
+                        segment_started = time.perf_counter()
                         if inject_player_stall_ms:
                             time.sleep(inject_player_stall_ms / 1000)
                         operation = time.perf_counter()
                         with urllib.request.urlopen(base_url + "/" + path.lstrip("/"),
                                                    timeout=15) as response:
                             payload = response.read()
-                        latency = time.perf_counter() - operation
+                        segment_finished = time.perf_counter()
+                        latency = segment_finished - operation
                         segment_latencies.append(latency * 1000)
                         segment_bytes += len(payload)
                         corrupt += _corrupt_bytes(payload, segment_payload)
@@ -392,7 +394,7 @@ def _active_hls_upload(data_path: Path, clients: int, seed: int, *,
                         if index == 1:
                             prebuffer_ready_s = time.perf_counter() - player_started
                         elif index >= 2:
-                            remaining = player_buffer - latency
+                            remaining = player_buffer - (segment_finished - segment_started)
                             if remaining < 0:
                                 stalls += 1
                                 stall_seconds += -remaining
