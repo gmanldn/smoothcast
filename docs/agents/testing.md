@@ -11,7 +11,10 @@ Each behavioural change needs a linked regression assertion, ideally red before
 the fix and green after. Run available headless checks before a PR; otherwise
 record UNVERIFIED. Ticket PRs may merge without remote CI or native hardware,
 but merge is not release qualification; PATCH and changelog come only from the
-serial release lane.
+serial release lane. Proven pre-existing pytest failures do not block unrelated
+source integration, but remain explicit unresolved evidence for triage; new or
+unclassified failures and mandatory integrity failures still block checked
+shipments.
 
 `develop-regressions.yml` runs the complete portable suite on Linux, macOS and
 Windows for selected pushed heads: one run finishes while GitHub keeps the newest
