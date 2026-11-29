@@ -368,6 +368,88 @@ def test_stale_callbacks_never_modify_a_replaced_session_or_device():
             assert window.busy
 
 
+def test_delayed_pause_ack_from_replaced_receiver_cannot_change_or_retry_on_new_receiver():
+    window, jobs, cast, _ = fixture()
+    cast.pause.return_value = (True, "")
+    window.toggle_play()  # Pause A.
+    work, done, _failed = jobs.pop()
+    result = work()
+    assert cast.pause.call_args.args == ("TV A",)
+
+    replacement = SimpleNamespace(
+        mode="direct",
+        state=SimpleNamespace(file="/next.mkv", device="TV B", title="Next"),
+    )
+    window.session = replacement
+    window._current_device = "TV B"
+    window._playback_attempt = object()
+    window.device_state = "PLAYING"
+    window.busy = True  # A's completion must not unlock B's operation.
+    window.tracker.set_state.reset_mock()
+    window._poll_device.reset_mock()
+
+    done(result)
+
+    assert [call.args for call in cast.pause.call_args_list] == [("TV A",)]
+    cast.play.assert_not_called()
+    window.tracker.set_state.assert_not_called()
+    window._poll_device.assert_not_called()
+    assert window.busy
+
+    window.busy = False
+    cast.pause.return_value = (True, "")
+    window.toggle_play()  # A genuine pause of B still applies.
+    run_job(jobs)
+
+    assert [call.args for call in cast.pause.call_args_list] == [("TV A",), ("TV B",)]
+    window.tracker.set_state.assert_called_once_with(False)
+    window._poll_device.assert_called_once()
+
+
+def test_rejected_pause_ack_from_replaced_session_does_not_report_failure_on_new_session():
+    window, jobs, cast, _ = fixture()
+    cast.pause.return_value = (False, "A rejected pause")
+    window.toggle_play()
+    work, done, _failed = jobs.pop()
+    result = work()
+
+    window.session = SimpleNamespace(mode="direct", state=SimpleNamespace(title="Next"))
+    window._current_device = "TV B"
+    window._playback_attempt = object()
+    window.external = False
+    window.busy = True
+    window.toast.reset_mock()
+    window._poll_device.reset_mock()
+    done(result)
+
+    cast.pause.assert_called_once_with("TV A")
+    window.toast.assert_not_called()
+    window._poll_device.assert_not_called()
+    assert window.busy
+
+
+def test_pause_worker_exception_for_replaced_session_does_not_fail_new_session():
+    window, jobs, cast, _ = fixture()
+    window.toggle_play()
+    _work, _done, failed = jobs.pop()
+
+    replacement = SimpleNamespace(mode="direct", state=SimpleNamespace(title="Next"))
+    window.session = replacement
+    window._current_device = "TV B"
+    window._playback_attempt = object()
+    window.external = False
+    window.busy = True
+    window.toast.reset_mock()
+    window._poll_device.reset_mock()
+
+    failed("TV A disconnected")
+
+    cast.pause.assert_not_called()
+    window.toast.assert_not_called()
+    window._poll_device.assert_not_called()
+    assert window.busy
+
+
 def test_transcode_seek_still_routes_through_hls_restart_once():
     window, jobs, _, _ = fixture(mode="transcode")
     window.seek_to(38)
