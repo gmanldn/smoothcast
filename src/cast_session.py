@@ -787,6 +787,24 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
         # Verify stream identity before exposing controls.
         if self.session is not None or getattr(self, "_adopting_session", None) is not None:
             return False
+        preview_generation = getattr(self, "_preview_generation", None)
+        def selection_changed():
+            # Recovery is only a fallback for the startup selection. Once the
+            # user chooses another queue item, that newer intent owns the UI.
+            if (preview_generation is not None
+                    and getattr(self, "_preview_generation", None) != preview_generation):
+                return True
+            preview = getattr(self, "_preview_path", None)
+            if preview is not None and str(preview) != str(state.file):
+                return True
+            selected = getattr(self, "selected_index", None)
+            queue = getattr(self, "queue", ())
+            if selected is not None and 0 <= selected < len(queue):
+                return str(queue[selected]) != str(state.file)
+            return False
+
+        if selection_changed():
+            return False
         self._adopting_session = session
         device = self._device()
         rate = state.speed if session.mode == "transcode" else 1.0
@@ -816,7 +834,8 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
                 return  # A newer recovery attempt superseded this one.
             self._adopting_session = None
             if (self.session is not None or self.busy or self._cast_starting
-                    or self._closing or state.device != self._device()):
+                    or self._closing or state.device != self._device()
+                    or selection_changed()):
                 return  # User changed the target or started a different cast.
             media, current, info = result
             if media is None or (
@@ -879,8 +898,13 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
             self._poll_device()
 
         def failed(message):
-            if getattr(self, "_adopting_session", None) is session:
-                self._adopting_session = None
+            if getattr(self, "_adopting_session", None) is not session:
+                return
+            self._adopting_session = None
+            if (self.session is not None or self.busy or self._cast_starting
+                    or self._closing or state.device != self._device()
+                    or selection_changed()):
+                return
             self._console(f"Saved cast inspection failed: {message}")
 
         Async.run(probe, done=probed, failed=failed, domain="status")
