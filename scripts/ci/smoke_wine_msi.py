@@ -44,7 +44,10 @@ def run(args: list[str], env: dict[str, str], cwd: Path, timeout: int = 120) -> 
                             capture_output=True, text=True, errors="replace",
                             timeout=timeout, check=False)
     if result.returncode:
-        output = "\n".join(part for part in (result.stderr, result.stdout) if part.strip())
+        output = "\n".join(
+            part for part in (result.stderr, result.stdout)
+            if isinstance(part, str) and part.strip()
+        )
         if not output:
             output = "<no stdout or stderr>"
         raise InstallerError(
