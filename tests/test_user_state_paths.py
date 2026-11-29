@@ -48,8 +48,18 @@ def test_install_state_directory_uses_platform_convention(monkeypatch, tmp_path)
 def test_install_database_path_comes_from_shared_paths_layer(monkeypatch, tmp_path):
     target = tmp_path / "install-state"
     monkeypatch.setattr(paths, "install_state_dir", lambda: target)
+    first_install = tmp_path / "apps" / "smoothcast-a"
+    second_install = tmp_path / "apps" / "smoothcast-b"
 
-    assert install_store.database_path() == target / install_store.DB_NAME
+    first = install_store.database_path(first_install)
+    same_install_after_generation_switch = install_store.database_path(
+        first_install / "releases" / ("a" * 40))
+    second = install_store.database_path(second_install)
+
+    assert first == same_install_after_generation_switch
+    assert first != second
+    assert first.name == install_store.DB_NAME
+    assert first.parent.parent == target / "installs"
     assert target.is_dir()
 
 
