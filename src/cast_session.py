@@ -86,6 +86,9 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
                 self._dlna_cancel.set()
                 self.toast("Cancelling cast setup before receiver handoff…")
             return
+        if self.external and self.session is None:
+            self._refresh_controls()
+            return
         if self.session is None and not self.external and self._preview_path is not None:
             self._unload_local_video()
             self._preview_position = 0.0
@@ -102,10 +105,19 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
         device = self._device()
         session = self.session
         self.session = None
+        attempt = self._playback_attempt
 
         renderer = self._dlna_renderer(device)
 
+        def current():
+            return (getattr(self, "_playback_attempt", attempt) is attempt
+                    and not self.external and not self._closing)
+
         def work():
+            if not current():
+                if session is not None:
+                    session.stop(device, send_stop=False)
+                return False
             if session is not None:
                 send_stop = True
                 state = session.state
@@ -134,14 +146,24 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
                         owned_content_id and content_id == owned_content_id
                         and playback_state.direct_session_matches(observed, state.title)
                     )
+                send_stop = send_stop and current()
                 return bool(session.stop(device, send_stop=send_stop))
             if renderer is not None:
+                if not current():
+                    return False
                 dlna.stop(renderer)
                 return True
+            if not current():
+                return False
             ok, _message = castctl.stop(device)
             return bool(ok)
 
         def done(sent_remote_stop):
+            if not current():
+                if self.external:
+                    self.busy = False
+                    self._refresh_controls()
+                return
             reliability_metrics.finish_active(
                 self, "stopped" if sent_remote_stop else "interrupted", Async.run,
             )
@@ -159,12 +181,23 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
             self._refresh_controls()
             self._poll_device()
 
-        Async.run(work, done=done, failed=lambda msg: self._cast_failed(msg), domain="transport")
+        def failed(message):
+            if not current():
+                if self.external:
+                    self.busy = False
+                    self._refresh_controls()
+                return
+            self._cast_failed(message)
+
+        Async.run(work, done=done, failed=failed, domain="transport")
 
 
     @command_trace.traced("desktop", "play_pause")
     def toggle_play(self) -> None:
         if self.busy:
+            return
+        if self.external:
+            self.toast("External playback is not controlled by SmoothCast", error=True)
             return
         if self.session is None and not self.external:
             self._toggle_local_preview()
@@ -174,6 +207,7 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
             return
         device = self._device()
         session = self.session
+        attempt = getattr(self, "_playback_attempt", None)
         renderer = self._dlna_renderer(device)
         want_play = self.device_state not in {"PLAYING", "BUFFERING"}
         if hls_pause_recovery.resume_from_long_pause(self, session, device, renderer, want_play):
@@ -184,9 +218,12 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
 
         def current():
             return (not self._closing and self._device() == device
-                    and self.session is session)
+                    and self.session is session and not self.external
+                    and getattr(self, "_playback_attempt", attempt) is attempt)
 
         def work():
+            if not current():
+                return None
             if renderer is not None:
                 if want_play:
                     dlna.play(renderer)
@@ -199,7 +236,12 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
 
         def done(result):
             if not current():
+                if self.external and self.session is session:
+                    self.busy = False
+                    self._refresh_controls()
                 return  # Closed or replaced cast: never mutate the new UI.
+            if result is None:
+                return
             self.busy = False
             ok, message = result
             if ok:
@@ -215,6 +257,9 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
 
         def failed(message):
             if not current():
+                if self.external and self.session is session:
+                    self.busy = False
+                    self._refresh_controls()
                 return
             self.busy = False
             self.toast(f"Transport command failed: {message}", error=True)
@@ -286,15 +331,19 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
         if session.mode == "dlna" or (
             session.mode == "direct" and castctl.is_seekable(self.device_info)
         ):
+            attempt = getattr(self, "_playback_attempt", None)
             self.busy = True
             self._refresh_controls()
             self.tracker.device_update(target, duration)
 
             def current():
                 return (not self._closing and self._device() == device
-                        and self.session is session)
+                        and self.session is session and not self.external
+                        and getattr(self, "_playback_attempt", attempt) is attempt)
 
             def work():
+                if not current():
+                    return None
                 if renderer is not None:
                     dlna.seek(renderer, target)
                     return True, ""
@@ -302,6 +351,11 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
 
             def done(result):
                 if not current():
+                    if self.external and self.session is session:
+                        self.busy = False
+                        self._refresh_controls()
+                    return
+                if result is None:
                     return
                 self.busy = False
                 ok, message = result
@@ -315,6 +369,9 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
 
             def failed(message):
                 if not current():
+                    if self.external and self.session is session:
+                        self.busy = False
+                        self._refresh_controls()
                     return
                 self.busy = False
                 self.toast(f"Seek failed: {message}", error=True)
