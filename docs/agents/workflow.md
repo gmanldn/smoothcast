@@ -34,8 +34,9 @@ owner-controlled.
 
 ## Versions and changelog
 
-Canonical SemVer changes only in a dedicated release PR, not in ticket PRs.
-The canonical version is recorded in [`src/version.py`](../../src/version.py).
+Canonical SemVer lives in [`src/version.py`](../../src/version.py) and changes
+only in a dedicated release PR, not in ticket PRs.
+Keep `pyproject.toml` aligned with `python3 scripts/ci/sync_pyproject.py`.
 Ordinary `ship` never allocates PATCH or regenerates `CHANGELOG.md`.
 The legacy flag `--assign-patch` has no effect. A release writer must base
 the next PATCH on the latest integrated version and merge one release PR at
@@ -43,7 +44,6 @@ a time; stale release candidates must be recalculated rather than conflict
 resolved. The version-history guard still runs for every shipment. The SHA,
 datetime and codename distinguish builds sharing a version. Generate the
 journal on demand with `python3 scripts/ci/changelog.py --revision origin/develop`.
-
 
 MINOR and MAJOR remain owner-directed. Exact-SHA CI results qualify deployment;
 they do not retroactively gate integration. Agents never push to `develop` or

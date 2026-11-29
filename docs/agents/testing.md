@@ -14,9 +14,12 @@ but merge is not release qualification. PATCH and changelog travel in the ticket
 branch when allocation succeeds; allocation failure does not block integration.
 `develop-regressions.yml` runs the complete portable suite on Linux, macOS and
 Windows for each pushed head without coalescing. Each platform publishes
-SHA-bound JUnit results and all three must pass. Version transitions and running
-identity are sanity checked; intermediate commits in a multi-commit push are not
-individually qualified. Manual Verify, native packaging, real-device
+SHA-bound JUnit results and all three must pass. GTK tests run where PyGObject
+loads (the Linux job provisions it) and skip with a reason where it cannot, so a
+missing GTK is never a product failure. The owner's `gmini` runner adds a GTK
+lane under `SELFHOSTED_GTK=1` that must also pass. Version transitions and
+running identity are sanity checked; intermediate commits in a multi-commit push
+are not individually qualified. Manual Verify, native packaging, real-device
 qualification and owner-only main integration remain separate.
 
 Link the issue, changed paths, regression tests, actual commands and results to
@@ -47,13 +50,11 @@ CodeQL, Dependabot and `.pre-commit-config.yaml` back this; `catt` is bounded
 equal). **Fuzzing:** `tests/test_fuzz_parsers.py` (Hypothesis, seeded) holds
 parsers to their documented error; add each find as a regression.
 
-**Action integrity (#256):** all remote `uses:` entries in
-`.github/workflows/*.yml` must pin the immutable 40-character upstream commit
-SHA and retain the upstream major version as a comment (`# v4`). This avoids
-trusting a movable tag while remaining compatible with weekly Dependabot
-GitHub Actions updates. `tests/test_actions_sha_pinning.py` scans all present
-and newly added workflows; update pinned refs only after reviewing their
-upstream release and the exact SHA. Keep CodeQL init/analyze on the same commit.
+**Action integrity (#256):** every remote `uses:` in `.github/workflows/*.yml`
+pins the immutable 40-character commit SHA with the upstream major as a comment
+(`# v4`), so weekly Dependabot updates stay reviewable.
+`tests/test_actions_sha_pinning.py` scans all workflows; update a pin only after
+reviewing its upstream release. Keep CodeQL init/analyze on the same commit.
 
 **Fake receivers (#278):** `tests/fake_receivers.py` provides `FakeDlnaRenderer`
 (loopback HTTP/SOAP; `allow_loopback()`) and `FakeCast` (POSIX `catt` stand-in).
@@ -77,12 +78,11 @@ skipped on that OS only; fix the cause and delete the entry. "PRODUCT BUG"
 marks a SmoothCast defect, not a test quirk.
 **CI FFmpeg integration:** `.github/workflows/verify.yml` runs real
 subtitle/preflight/DLNA media tests after `scripts/ci/ensure_ffmpeg.py` provides
-`ffmpeg` and `ffprobe` from signed Ubuntu packages with strict wall-time bounds,
-falling back to configured apt sources. It never suppresses install failures or
-skips codec assertions. Offline tests in `tests/test_ffmpeg_ci_install.py`
-inject subprocess behaviour: **do not run apt/sudo from pytest**. On failure,
-inspect the installer separately from playback and record the failed mirror.
-This is a bounded CI reliability slice of P0 #19.
+`ffmpeg`/`ffprobe` from signed Ubuntu packages within strict wall-time bounds.
+It never suppresses install failures or skips codec assertions. Offline tests in
+`tests/test_ffmpeg_ci_install.py` inject subprocess behaviour: **do not run
+apt/sudo from pytest**. On failure, inspect the installer separately from
+playback and record the failed mirror. Bounded slice of P0 #19.
 
 **Explicit network diagnosis (P0 SC-007):** `smoothcast --network-check
 <private receiver IPv4>` is a local, GTK-free troubleshooting command. The
@@ -101,7 +101,6 @@ wheel without source-tree imports or editable mode into a fresh venv.
 byte-identical icon and importable HLS helper from another working directory.
 It clears `PYTHONPATH`, display and desktop session addresses first. This is a
 packaging compatibility check, **not** native GTK, FFmpeg or receiver playback.
-The icon lives in `src/smoothcast_assets/local.cast-control.png`.
 
 **P0 early Cast preparation safety (#13):** missing selected subtitles or an
 undiscovered DLNA renderer must reject the new cast without clearing the

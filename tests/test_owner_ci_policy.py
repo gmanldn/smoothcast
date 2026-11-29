@@ -43,10 +43,28 @@ class OwnerCIPolicyTests(unittest.TestCase):
         self.assertIn("version.RUNNING_REVISION==sha", text)
         self.assertIn("check_version_history.py", text)
         self.assertIn("if: always()", text)
-        self.assertIn('test "$RESULT" = success', text)
+        self.assertIn('test "$PORTABLE" = success', text)
+        self.assertIn("needs: [portable, selfhosted]", text)
         self.assertIn("contents: read", text)
         self.assertNotIn("continue-on-error", text)
         self.assertNotIn("promote_release.py", text)
+
+    def test_selfhosted_gtk_lane_is_private_and_fails_closed(self):
+        text = workflow("develop-regressions.yml")
+        lane = text.split("\n  selfhosted:\n", 1)[1].split("\n  verdict:\n", 1)[0]
+        # The owner's private runner serves a public repository: never on a pull request.
+        self.assertIn("github.repository == 'gmanldn/smoothcast'", lane)
+        self.assertIn("github.event_name != 'pull_request'", lane)
+        self.assertIn("github.event_name != 'pull_request_target'", lane)
+        self.assertIn("runs-on: [self-hosted, linux, x64, smoothcast-ci]", lane)
+        # GTK coverage is proven, not assumed, and a real failure can never be excused.
+        self.assertIn("from gi.repository import Gtk, Adw", lane)
+        self.assertIn("--system-site-packages", lane)
+        verdict = text.split("\n  verdict:\n", 1)[1]
+        self.assertIn('case "$SELFHOSTED" in', verdict)
+        self.assertIn("success)", verdict)
+        self.assertIn("skipped)", verdict)
+        self.assertNotIn("continue-on-error", text)
 
     def test_manual_patch_verify_covers_canonical_launcher_and_windows_setup(self):
         text = workflow("verify.yml")

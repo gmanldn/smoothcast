@@ -1,11 +1,30 @@
 """Public-only egress: policy table, rebinding, mixed answers, quotas (#588)."""
 from __future__ import annotations
 
+import shutil
 import socket
+import tempfile
 import threading
+from pathlib import Path
 
 import link_egress as eg
 import pytest
+
+
+@pytest.fixture
+def sock():
+    """A short AF_UNIX path for the socket tests.
+
+    Windows has no AF_UNIX and macOS caps sun_path at 104 bytes, which pytest's tmp_path
+    exceeds, so the socket tests take their path from here and skip where it cannot work.
+    """
+    if not hasattr(socket, "AF_UNIX"):
+        pytest.skip("AF_UNIX is not available on this platform")
+    directory = Path(tempfile.mkdtemp(prefix="sc-egress-"))
+    try:
+        yield directory / "e.sock"
+    finally:
+        shutil.rmtree(directory, ignore_errors=True)
 
 
 @pytest.mark.parametrize("address", [
@@ -99,7 +118,7 @@ def connect_via(path, target):
 
 
 @pytest.fixture
-def proxy(tmp_path):
+def proxy(sock):
     origin = Origin()
     seen = []
 
@@ -107,7 +126,7 @@ def proxy(tmp_path):
         seen.append((address, port))
         return socket.create_connection(("127.0.0.1", origin.port), timeout=3)  # the "public" site
 
-    p = eg.EgressProxy(tmp_path / "egress.sock", resolver=answers("93.184.216.34"), connector=connector)
+    p = eg.EgressProxy(sock, resolver=answers("93.184.216.34"), connector=connector)
     p.seen = seen
     yield p
     p.close()
@@ -126,9 +145,9 @@ def test_connect_to_a_public_name_tunnels_to_the_pinned_ip_only(proxy):
 @pytest.mark.parametrize("target", ["127.0.0.1:443", "10.0.0.5:443", "169.254.169.254:80",
                                     "[::1]:443", "[fd00::1]:443", "[::ffff:127.0.0.1]:443",
                                     "metadata.google.internal:80"])
-def test_non_public_literals_are_forbidden_without_connecting(tmp_path, target):
+def test_non_public_literals_are_forbidden_without_connecting(sock, target):
     calls = []
-    p = eg.EgressProxy(tmp_path / "e.sock", resolver=lambda h, port, type=None: [
+    p = eg.EgressProxy(sock, resolver=lambda h, port, type=None: [
         (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("169.254.169.254", port))],
         connector=lambda *a: calls.append(a))
     try:
@@ -138,7 +157,7 @@ def test_non_public_literals_are_forbidden_without_connecting(tmp_path, target):
         p.close()
 
 
-def test_dns_rebinding_cannot_swap_the_address_after_the_check(tmp_path):
+def test_dns_rebinding_cannot_swap_the_address_after_the_check(sock):
     lookups = []
 
     def rebinding(host, port, type=None):
@@ -152,7 +171,7 @@ def test_dns_rebinding_cannot_swap_the_address_after_the_check(tmp_path):
         connected.append(address)
         raise OSError("no route")
 
-    p = eg.EgressProxy(tmp_path / "e.sock", resolver=rebinding, connector=connector)
+    p = eg.EgressProxy(sock, resolver=rebinding, connector=connector)
     try:
         _, status = connect_via(p.path, "rebind.example:443")
         assert "502" in status and connected == ["93.184.216.34"] and len(lookups) == 1
@@ -160,7 +179,7 @@ def test_dns_rebinding_cannot_swap_the_address_after_the_check(tmp_path):
         p.close()
 
 
-def test_a_redirect_style_second_connection_is_checked_again(tmp_path):
+def test_a_redirect_style_second_connection_is_checked_again(sock):
     state = {"n": 0}
 
     def resolver(host, port, type=None):
@@ -168,7 +187,7 @@ def test_a_redirect_style_second_connection_is_checked_again(tmp_path):
         address = "93.184.216.34" if host == "first.example" else "10.0.0.9"
         return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, port))]
 
-    p = eg.EgressProxy(tmp_path / "e.sock", resolver=resolver, connector=lambda *a: socket.create_connection(
+    p = eg.EgressProxy(sock, resolver=resolver, connector=lambda *a: socket.create_connection(
         ("127.0.0.1", Origin().port)))
     try:
         c1, ok = connect_via(p.path, "first.example:443")
@@ -192,9 +211,9 @@ def test_only_well_formed_connect_to_allowed_ports_is_served(proxy, request_line
     assert not status.endswith(b"200 Connection Established") and proxy.seen == []
 
 
-def test_per_tunnel_byte_quota_cuts_the_connection(tmp_path):
+def test_per_tunnel_byte_quota_cuts_the_connection(sock):
     origin = Origin()
-    p = eg.EgressProxy(tmp_path / "e.sock", resolver=answers("93.184.216.34"), max_bytes=1000,
+    p = eg.EgressProxy(sock, resolver=answers("93.184.216.34"), max_bytes=1000,
                        connector=lambda *a: socket.create_connection(("127.0.0.1", origin.port)))
     try:
         client, status = connect_via(p.path, "video.example:443")
@@ -215,8 +234,8 @@ def test_per_tunnel_byte_quota_cuts_the_connection(tmp_path):
         origin.sock.close()
 
 
-def test_socket_is_private_and_removed_on_close(tmp_path):
-    p = eg.EgressProxy(tmp_path / "e.sock", resolver=answers("8.8.8.8"))
+def test_socket_is_private_and_removed_on_close(sock):
+    p = eg.EgressProxy(sock, resolver=answers("8.8.8.8"))
     import os
     import stat
     assert stat.S_IMODE(os.stat(p.path).st_mode) == 0o600
