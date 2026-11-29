@@ -169,7 +169,18 @@ def test_early_cast_starts_once_for_a_streamable_container_and_keeps_the_path(tm
     # A cast may still be reading the growing file, so the path stays stable.
     assert path == uploads.root / f"{created['id']}.partial"
     assert path.read_bytes() == b"abcdef"
+    # The active path stays stable; restart restores the completed alias.
+    import room_checkpoint
+    checkpoint = tmp_path / "room.json"
+    room_checkpoint.write_checkpoint(checkpoint, [str(path)],
+                                     display_names={str(path): name})
     uploads.close()
+    recovered = room_checkpoint.load_checkpoint(checkpoint)
+    final = path.with_suffix(".mkv")
+    assert final.samefile(path)
+    assert recovered.items == (str(final),)
+    assert recovered.display_names == ((str(final), name),)
+    assert recovered.unavailable == 0
 
 
 def test_queue_only_upload_never_starts_an_early_cast(tmp_path):
