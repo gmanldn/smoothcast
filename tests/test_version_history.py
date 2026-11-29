@@ -124,6 +124,20 @@ class TicketPatchHistoryTests(unittest.TestCase):
         self.git("commit", "--allow-empty", "-qm", subject)
         return self.git("rev-parse", "HEAD")
 
+    def test_linear_history_batches_metadata_and_reads_each_revision_once(self):
+        self.commit(1, "unchanged")
+        self.commit(2, "increment")
+        tip = self.commit(2, "unchanged again")
+        with mock.patch.object(guard, "git", wraps=self.git) as calls:
+            self.assertEqual(guard.check_range(self.base, tip), 3)
+        commands = [call.args[0] for call in calls.call_args_list]
+        self.assertEqual(commands.count("log"), 1)
+        self.assertEqual(commands.count("show"), 4)
+        self.assertEqual(len(commands), 6)
+
+    def test_initial_tip_checks_empty_parent_and_subject(self):
+        self.assertEqual(guard.check_range(guard.ZERO, self.base), 1)
+
     def test_mixed_historical_formats_reserve_exact_issue_ids(self):
         first = self.commit(2, "chore(version): PATCH for issue #58")
         second = self.commit(3, "chore(version): PATCH 1.2.3 for issue #583 [sc-auto-patch]")
