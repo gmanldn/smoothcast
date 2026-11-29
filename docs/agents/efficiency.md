@@ -45,72 +45,73 @@ telemetry or token accounting. Do not install those from this repository.
    file ranges. Batch independent reads and searches; skip unchanged files.
    Avoid large recursive scans or opening full directories.
 2. **Progressive disclosure.** Load root `AGENTS.md` (always), **one** topic
-   document (when relevant), then specific sources. Open
+   document (when relevant), then specific sources; open
    [archived notes](../AGENT_REFERENCE.md) only for historical edge cases.
    Do not add more long global agent instructions.
-3. **Limit noisy command output.** Prefer focused tests for changed behavior
-   while iterating. Patches take the fast lane; run `pytest -q -n auto` only
-   for MINOR/MAJOR bumps. CI applies the same lane policy. Prefer bounded
-   `git log`, `git diff --stat`, `rg -n` and `git show --stat` before full
-   logs; never repeat an already-shown log, cite its path or command. Keep
-   complete errors and logs accessible; never discard exact stderr, source or
-   security checks.
+3. **Limit noisy command output.** Prefer focused tests for changed behavior;
+   patches take the fast lane and `pytest -q -n auto` runs only for MINOR/MAJOR
+   bumps. Prefer bounded `git log`, `git diff --stat`, `rg -n` and
+   `git show --stat`; never repeat a shown log, cite its path or command.
+   Keep complete errors and logs accessible; never discard exact stderr,
+   source or security checks.
 4. **Avoid unnecessary agent work.** Start with existing helpers and a
-   focused test; don't spawn a separate agent for a tiny single-file task.
-   Stop researching once acceptance is clear. Use specialised agents for
-   substantial investigations with a narrow task, file scope and short
-   evidence-backed report.
+   focused test; don't spawn an agent for a tiny single-file task. Stop
+   researching once acceptance is clear; use specialised agents only for
+   substantial investigations, with narrow scope and an evidence-backed
+   report.
 5. **Constrain changed code, not correctness.** Apply
-   [Ponytail](../../.kilo/skills/ponytail/SKILL.md) to make the smallest
-   complete diff, and [Caveman](../../.kilo/skills/caveman/SKILL.md) to
-   report outcomes succinctly. Retain validation, tests, compatibility,
-   protocol ownership and safety.
+   [Ponytail](../../.kilo/skills/ponytail/SKILL.md) for the smallest complete
+   diff and [Caveman](../../.kilo/skills/caveman/SKILL.md) for succinct
+   reports. Retain validation, tests, compatibility, protocol ownership and
+   safety.
 6. **Manage conversation context.** Start fresh for an unrelated task, compact
-   a genuinely long session, and avoid repeated model swaps when prompt caching
-   matters. These are client behaviours, not runtime operations.
+   long sessions and avoid repeated model swaps when prompt caching matters.
+   These are client behaviours, not runtime operations.
 
 ## Measurement, not estimated promises
 
-Collect **per completed issue**: provider-billed input, output and cached
-tokens; model/effort; number of tool calls; retries; CI status and
-acceptance-result quality. Compare similar issues across two workflows.
-A smaller file or a quieter log does not establish an equal percentage
-reduction in total billed tokens. Avoid arbitrary context truncation and
-do not claim savings without observed billing/quality data.
+`python3 scripts/ci/usage_report.py --input usage.jsonl [--cohort A] [--json]`
+aggregates explicitly supplied redacted JSONL usage records offline (full
+schema in the script docstring). `input_tokens` is the provider-billed input
+total including any cache categories; cache and reasoning fields are
+informational subsets, never added again, so nothing is double counted.
+Missing values report as unavailable (`null` with a count), never zero;
+malformed, negative, non-finite, duplicate or unknown-field records exit 2
+with the line number. KPI: total billed tokens across **all** attempts /
+unique `completed` tickets; failed and abandoned attempts stay in spend.
+A/B protocol: pair issues of similar acceptance size, same model and
+verification gates; report sample size, median, distribution and costs per
+currency. Initial targets (not claims): -50% billed tokens/ticket, -65%
+initial context, -80% repeated reads, -75% redundant output.
 
-**Do not** add logging proxies, persistent token collectors, new app
-dependencies, user credential routing or background telemetry by default.
-Keep desktop tests headless per [testing](testing.md).
+A smaller file or quieter log does not establish an equal percentage reduction
+in total billed tokens. **Do not** add logging proxies, persistent token
+collectors, new app dependencies, user credential routing or background
+telemetry. Keep desktop tests headless per [testing](testing.md).
 
 ## Why the root file stays small
 
-Gloaguen et al., ["Evaluating AGENTS.md"](https://arxiv.org/abs/2602.11988)
-(arXiv 2602.11988), found repository context files generally did not raise task
-success and added over 20% inference cost; repository overviews did not help,
-while non-standard practices did. Anthropic recommends under 200 lines per
-`CLAUDE.md`, concrete verifiable instructions, imports for sharing
-`AGENTS.md`, and hooks (not instructions) for anything that must be enforced.
+Gloaguen et al., ["Evaluating AGENTS.md"](https://arxiv.org/abs/2602.11988),
+found repository context files added over 20% inference cost without raising
+task success; repository overviews did not help, non-standard practices did.
 So the root files hold commands, hard rules and pointers only, and code
 structure stays in the handbook, read on demand.
 
 ## Sources (retrieved 18 and 19 November 2026)
 
-- [Anthropic: how Claude remembers your project](https://code.claude.com/docs/en/memory):
-  load order, `@AGENTS.md` import, size and writing guidance (19 November).
-- [agents.md](https://agents.md): the tool-neutral format and nearest-file
-  precedence (19 November).
-- [HumanLayer: writing a good CLAUDE.md](https://www.humanlayer.dev/blog/writing-a-good-claude-md):
-  universal instructions, progressive disclosure, no linter rules (19 November).
-- [OpenAI: AGENTS.md guidance](https://learn.chatgpt.com/docs/agent-configuration/agents-md):
-  concise root instructions, per-directory overrides and linked details.
-- [OpenAI: Codex best practices](https://learn.chatgpt.com/docs/learn/best-practices):
-  goal/context/constraints/done-when prompts, focused tasks, worktrees.
-- [Anthropic: efficient Claude Code sessions](https://claude.com/resources/articles/maximizing-the-value-of-your-claude-code-sessions):
-  quiet output, task boundaries, context checks and prompt-cache stability.
-- [GitHub: optimise AI usage](https://docs.github.com/en/copilot/tutorials/optimize-ai-usage):
-  limit irrelevant editor, chat and tool context; compact long tasks.
+- [Anthropic: project memory](https://code.claude.com/docs/en/memory),
+  [efficient sessions](https://claude.com/resources/articles/maximizing-the-value-of-your-claude-code-sessions):
+  load order, quiet output, context checks, prompt-cache stability.
 - [Anthropic: agent configuration](https://claude.com/resources/articles/steering-claude-code-skills-hooks-rules-subagents-and-more):
-  separate always-on guidance from on-demand skills and subprocesses.
+  always-on guidance vs on-demand skills and subprocesses.
+- [agents.md](https://agents.md): tool-neutral format, nearest-file precedence.
+- [HumanLayer: a good CLAUDE.md](https://www.humanlayer.dev/blog/writing-a-good-claude-md):
+  progressive disclosure, no linter rules.
+- [OpenAI: AGENTS.md guidance](https://learn.chatgpt.com/docs/agent-configuration/agents-md),
+  [Codex best practices](https://learn.chatgpt.com/docs/learn/best-practices):
+  concise root instructions, goal/constraints prompts, worktrees.
+- [GitHub: optimise AI usage](https://docs.github.com/en/copilot/tutorials/optimize-ai-usage):
+  limit irrelevant context, compact long tasks.
 
 ## GitHub CLI in Claude Code web sessions
 

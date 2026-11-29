@@ -1,0 +1,239 @@
+#!/usr/bin/env python3
+"""Aggregate explicitly supplied redacted JSONL agent-usage records offline.
+
+One attempt per line: ``issue``, ``attempt_id``, ``model``, ``provider``,
+``input_tokens``, ``output_tokens``, ``sha``, ``acceptance_state``, plus the
+optional ``cached_input_tokens``, ``cache_write_tokens``, ``reasoning_tokens``,
+``billed_cost`` with ``currency``, ``tool_calls`` and ``retries``.
+
+``input_tokens`` is the provider-billed input total and must already include
+whichever cache categories the provider bills; the cache and reasoning fields
+are informational subsets and are never added again. Missing optional values
+report as unavailable (``null`` with a nonzero count), never as zero. No
+network, credentials, prompt contents or background collection.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+from pathlib import Path
+import sys
+
+ACCEPTANCE_STATES = ("completed", "failed", "abandoned", "in_progress")
+REQUIRED_TEXT_FIELDS = ("attempt_id", "model", "provider", "sha")
+REQUIRED_INT_FIELDS = ("input_tokens", "output_tokens")
+OPTIONAL_INT_FIELDS = ("cached_input_tokens", "cache_write_tokens",
+                       "reasoning_tokens", "tool_calls", "retries")
+ALLOWED_FIELDS = frozenset(
+    {"issue", "acceptance_state", "billed_cost", "currency",
+     *REQUIRED_TEXT_FIELDS, *REQUIRED_INT_FIELDS, *OPTIONAL_INT_FIELDS}
+)
+
+
+class UsageError(ValueError):
+    """Invalid usage records or unreadable input."""
+
+
+def _reject_constant(name: str) -> float:
+    raise UsageError(f"non-finite number {name}")
+
+
+def _text(record: dict, field: str) -> str:
+    value = record[field]
+    if not isinstance(value, str) or not value.strip():
+        raise UsageError(f"{field} must be non-empty text")
+    return value
+
+
+def _count(record: dict, field: str) -> int:
+    value = record[field]
+    if type(value) is not int or value < 0:
+        raise UsageError(f"{field} must be a non-negative integer")
+    return value
+
+
+def parse_record(raw: object) -> dict:
+    if not isinstance(raw, dict):
+        raise UsageError("record must be a JSON object")
+    unknown = sorted(set(raw) - ALLOWED_FIELDS)
+    if unknown:
+        raise UsageError("unknown field(s): " + ", ".join(unknown))
+    parsed: dict = {}
+    issue = raw.get("issue")
+    if type(issue) is not int or issue < 1:
+        raise UsageError("issue must be a positive integer")
+    parsed["issue"] = issue
+    for field in REQUIRED_TEXT_FIELDS:
+        if field not in raw:
+            raise UsageError(f"missing required field: {field}")
+        parsed[field] = _text(raw, field)
+    state = raw.get("acceptance_state")
+    if state not in ACCEPTANCE_STATES:
+        raise UsageError("acceptance_state must be one of: "
+                         + ", ".join(ACCEPTANCE_STATES))
+    parsed["acceptance_state"] = state
+    for field in REQUIRED_INT_FIELDS:
+        if field not in raw:
+            raise UsageError(f"missing required field: {field}")
+        parsed[field] = _count(raw, field)
+    for field in OPTIONAL_INT_FIELDS:
+        if field in raw:
+            parsed[field] = _count(raw, field)
+    if parsed.get("reasoning_tokens", 0) > parsed["output_tokens"]:
+        raise UsageError("reasoning_tokens must be a subset of output_tokens")
+    for field in ("cached_input_tokens", "cache_write_tokens"):
+        if parsed.get(field, 0) > parsed["input_tokens"]:
+            raise UsageError(f"{field} must be a subset of input_tokens")
+    has_cost, has_currency = "billed_cost" in raw, "currency" in raw
+    if has_cost != has_currency:
+        raise UsageError("billed_cost and currency must appear together")
+    if has_cost:
+        cost = raw["billed_cost"]
+        if type(cost) not in (int, float) or not math.isfinite(cost) or cost < 0:
+            raise UsageError("billed_cost must be a finite non-negative number")
+        currency = _text(raw, "currency").upper()
+        if len(currency) != 3 or not currency.isalpha():
+            raise UsageError("currency must be a three-letter code")
+        parsed["billed_cost"] = cost
+        parsed["currency"] = currency
+    return parsed
+
+
+def load_records(path: Path) -> list[dict]:
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise UsageError(f"cannot read {path}: {exc.strerror or exc}") from None
+    records: list[dict] = []
+    seen: dict[str, int] = {}
+    for number, line in enumerate(text.splitlines(), start=1):
+        if not line.strip():
+            continue
+        try:
+            parsed = parse_record(json.loads(line, parse_constant=_reject_constant))
+        except (UsageError, ValueError) as exc:
+            raise UsageError(f"line {number}: {exc}") from None
+        if parsed["attempt_id"] in seen:
+            raise UsageError(
+                f"line {number}: duplicate attempt_id {parsed['attempt_id']!r} "
+                f"(first seen on line {seen[parsed['attempt_id']]})")
+        seen[parsed["attempt_id"]] = number
+        records.append(parsed)
+    return records
+
+
+def _metric(records: list[dict], field: str) -> tuple[int | None, int]:
+    present = [record[field] for record in records if field in record]
+    if not present:
+        return None, len(records)
+    return sum(present), len(records) - len(present)
+
+
+def _costs(records: list[dict]) -> tuple[dict[str, float], int]:
+    totals: dict[str, float] = {}
+    for record in records:
+        if "billed_cost" in record:
+            totals[record["currency"]] = totals.get(record["currency"], 0) + record["billed_cost"]
+    return totals, sum(1 for record in records if "billed_cost" not in record)
+
+
+def _summary(records: list[dict]) -> dict:
+    billed = sum(record["input_tokens"] + record["output_tokens"] for record in records)
+    completed = sorted({record["issue"] for record in records
+                        if record["acceptance_state"] == "completed"})
+    unavailable: dict[str, int] = {}
+    summary: dict = {
+        "attempts": len(records),
+        "issues": len({record["issue"] for record in records}),
+        "completed_tickets": len(completed),
+        "billed_tokens": billed,
+        "input_tokens": sum(record["input_tokens"] for record in records),
+        "output_tokens": sum(record["output_tokens"] for record in records),
+        "tokens_per_completed_ticket": {
+            "numerator": billed,
+            "denominator": len(completed),
+            "value": billed / len(completed) if completed else None,
+        },
+    }
+    for field in ("cached_input_tokens", "cache_write_tokens", "reasoning_tokens",
+                  "tool_calls", "retries"):
+        value, missing = _metric(records, field)
+        summary[field] = value
+        unavailable[field] = missing
+    costs, missing_cost = _costs(records)
+    summary["billed_cost"] = costs or None
+    unavailable["billed_cost"] = missing_cost
+    summary["unavailable"] = unavailable
+    return summary
+
+
+def aggregate(records: list[dict], cohort: str) -> dict:
+    summary = _summary(records)
+    by_issue: list[dict] = []
+    for issue in sorted({record["issue"] for record in records}):
+        group = [record for record in records if record["issue"] == issue]
+        costs, _ = _costs(group)
+        by_issue.append({
+            "issue": issue,
+            "attempts": len(group),
+            "states": sorted({record["acceptance_state"] for record in group}),
+            "completed": any(record["acceptance_state"] == "completed" for record in group),
+            "billed_tokens": sum(r["input_tokens"] + r["output_tokens"] for r in group),
+            "billed_cost": costs or None,
+        })
+    by_model: list[dict] = []
+    for model, provider in sorted({(r["model"], r["provider"]) for r in records}):
+        group = [r for r in records if r["model"] == model and r["provider"] == provider]
+        costs, _ = _costs(group)
+        by_model.append({
+            "model": model,
+            "provider": provider,
+            "attempts": len(group),
+            "billed_tokens": sum(r["input_tokens"] + r["output_tokens"] for r in group),
+            "input_tokens": sum(r["input_tokens"] for r in group),
+            "output_tokens": sum(r["output_tokens"] for r in group),
+            "billed_cost": costs or None,
+        })
+    return {"cohort": cohort, **summary, "by_issue": by_issue, "by_model": by_model}
+
+
+def _human(report: dict) -> str:
+    ratio = report["tokens_per_completed_ticket"]
+    per_ticket = "unavailable (0 completed tickets)" if ratio["value"] is None else f"{ratio['value']}"
+    costs = ("unavailable" if report["billed_cost"] is None else
+             ", ".join(f"{currency} {report['billed_cost'][currency]}"
+                       for currency in sorted(report["billed_cost"])))
+    missing = ", ".join(f"{field}={count}" for field, count in report["unavailable"].items())
+    return "\n".join([
+        f"cohort {report['cohort']}: {report['attempts']} attempts, {report['issues']} issues, "
+        f"{report['completed_tickets']} completed tickets (failed/abandoned attempts included)",
+        f"billed tokens {report['billed_tokens']} "
+        f"(input {report['input_tokens']}, output {report['output_tokens']}); "
+        f"per completed ticket {per_ticket}",
+        f"cost {costs}; unavailable {missing}",
+    ])
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--input", type=Path, required=True,
+                        help="redacted JSONL usage records (one attempt per line)")
+    parser.add_argument("--cohort", default="default",
+                        help="workflow cohort label for A/B comparison")
+    parser.add_argument("--json", action="store_true", help="deterministic JSON output")
+    args = parser.parse_args(argv)
+    try:
+        report = aggregate(load_records(args.input), args.cohort)
+    except UsageError as exc:
+        print(f"usage-report: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(report, indent=2, sort_keys=True))
+    else:
+        print(_human(report))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
