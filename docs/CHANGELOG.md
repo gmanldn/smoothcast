@@ -1,15 +1,31 @@
 # Changelog — publication contract
 
-The root [CHANGELOG.md](../CHANGELOG.md) is the readable commit journal, not a substitute for Git history, issue handovers or release qualification.
+Git history is the authoritative append-only commit journal. The tracked
+root [CHANGELOG.md](../CHANGELOG.md) is a historical snapshot, not a file
+to update in a ticket PR. No provisional or fabricated entries are needed
+for new builds.
 
-- One entry per actual commit, newest UTC date first, with blank lines and daily separators.
-- Use clear conventional commit subjects (feature, fix, performance, refactor, tests, CI, documentation or maintenance). Include issue references; avoid secrets and raw logs.
-- Historical entries use exact Git committer UTC time and immutable SHA links. The current commit's SHA cannot appear inside its own hashed tree; a single provisional row uses the planned UTC time and subject. The next shipment resolves it to actual Git history.
-- The initial backfill is 300 commits. Later entries accumulate, including merge and release commits. Older history is accessible in Git.
-- Never manually edit or lease the generated changelog during implementation. Native `ship` generates it on the private ticket branch after PATCH allocation. On a rebase or publication race, it regenerates from the latest develop base.
-- The anchor is the latest actual history SHA recorded, not a release number. Both transports check its ancestry and read all missing commits. A missing/incomplete history or malformed log is an explicit error, never permission to discard entries.
-- A generated changelog failure is recorded and does not block publishing valid source code. Version-history integrity remains mandatory.
-- Ticket PRs include generated changelog data when generation succeeds; hosted connector agents use the ticket branch and PR route.
-- Changelog refresh commits are themselves recorded provisionally and resolved in the next refresh. No self-referential commit hash or fabricated verification.
+From the repository root:
 
-Manual develop commits should be followed by the normal agent shipment so the generated log can catch up the actual history. Do not rewrite shared history to fix old commit messages.
+```sh
+git fetch origin develop
+python3 scripts/ci/changelog.py --revision origin/develop
+# Optional: save a local export outside the worktree
+python3 scripts/ci/changelog.py --revision origin/develop > /tmp/SmoothCast-changelog.md
+```
+
+The generator pins a commit SHA, reads complete reachable history including
+merge and release commits, and renders actual committer UTC timestamps and
+immutable links. It never edits the checkout. Use `--limit 300` for a bounded
+recent view. Shallow repositories are rejected. The historical snapshot stays
+intact; malformed old anchors do not affect new generation.
+
+## Release lane
+
+One explicit release writer at a time allocates the next PATCH from current
+develop, opens a dedicated release PR and verifies the resulting version on
+develop. Never resolve competing release bumps by choosing one side of a
+conflict: recreate the stale candidate against the integrated version.
+Ordinary ticket branches do not touch the version number or journal.
+Version-history integrity remains mandatory; exact build SHA determines
+deployment qualification. Main and MINOR/MAJOR promotion remain owner-directed.
