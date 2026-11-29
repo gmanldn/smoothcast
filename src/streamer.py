@@ -2358,6 +2358,8 @@ class Session:
         observed = False
         known_state = False
         last_status = {}
+        unknown_since: float | None = None
+        route_reset = False
         while True:
             if self.caster is not None and self.caster.poll() not in (None, 0):
                 raise StreamPreparationError(
@@ -2382,6 +2384,20 @@ class Session:
                 known_state |= castctl.player_state(info) not in {"UNKNOWN", "OFFLINE"}
             if matches(info):
                 return
+            # An explicit UNKNOWN playback state can indicate a stale route.
+            # App metadata alone is normal while the receiver loads media.
+            if not known_state and not route_reset:
+                if isinstance(info, dict) and info.get("player_state") == "UNKNOWN":
+                    now = time.monotonic()
+                    unknown_since = now if unknown_since is None else unknown_since
+                    if now - unknown_since >= 4.0 and now < deadline:
+                        route_reset = True
+                        try:
+                            castctl.reset_status_route(device)
+                        except Exception as exc:  # noqa: BLE001 - best-effort recovery only
+                            castctl.log_backend_failure(f"status route reset failed: {exc}")
+                else:
+                    unknown_since = None
             remaining = min(interval, deadline - time.monotonic())
             if remaining > 0:
                 if updates is None:
