@@ -1,25 +1,21 @@
-# Optional historical exact-head CI diagnostic
+# Exact-head regression diagnostic
 
-**Current policy (develop-only):** Verify SmoothCast is a **manual**
-`workflow_dispatch` workflow. It does not run on each push and never
-promotes to `main`. Agents may push code without tests, but MUST report
-the result as **unverified** until independent evidence exists. The only
-active development branch is `develop`, and only the owner may merge to
-`main`.
+`python3 scripts/ci/head_verdict.py` reads the current `develop` SHA and its
+GitHub Actions runs. A green result requires the push-triggered **Develop
+regression gate** at that exact SHA, a successful `Exact-SHA regression
+verdict` job, and every other observed push workflow for that SHA to complete
+successfully. Pending, failed, missing, cancelled, stale, and manually
+dispatched runs do not qualify the head. The command re-reads `develop` before
+returning so a concurrent push invalidates the result.
 
-`scripts/ci/head_verdict.py` was originally designed for a push-triggered
-Verify run and automatic main promotion. **Do not use its exit status as a
-routine shipping or ticket-closing prerequisite** under the current policy;
-it can return unknown when no exact-head Verify run was requested. Its
-historical release fields are not a statement that promotion is enabled.
+The regression workflow owns its platform matrix and Windows artifact gate;
+its final verdict job enforces those requirements. This script checks that
+authoritative job and the overall workflow result instead of duplicating the
+matrix policy. The report is read-only and does not close tickets, publish
+releases, or qualify physical devices. Release promotion remains owner-directed;
+native GUI and receiver checks remain separate evidence.
 
-For manual verification, visit
-[Verify SmoothCast](https://github.com/gmanldn/smoothcast/actions/workflows/verify.yml),
-run the workflow explicitly on the desired `develop` commit, inspect the
-job results, and record the actual tested SHA in the GitHub issue. Earlier
-successful checks do not certify a newer concurrent agent commit. Security,
-runtime, packaging and receiver qualification remain separate evidence
-requirements where relevant.
-
-A missing CI run is **not a passing check**. A manually run check is not
-permission to publish or merge `main`.
+The automatic updater independently applies exact-SHA regression evidence
+before activation. A green diagnostic is evidence for that commit only and
+must not be carried forward to a newer head. For ticket handover, record the
+tested SHA, run URL, relevant checks, and skipped or unavailable evidence.

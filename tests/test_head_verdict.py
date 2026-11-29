@@ -23,9 +23,9 @@ def _job(name: str, conclusion: str = "success", status: str = "completed"):
     return {"name": name, "status": status, "conclusion": conclusion}
 
 
-def _verify(*, status="completed", conclusion="success", sha=HEAD):
+def _gate(*, status="completed", conclusion="success", sha=HEAD):
     return {
-        "name": verdict.VERIFY, "id": 123, "run_attempt": 1,
+        "name": verdict.GATE, "id": 123, "run_attempt": 1,
         "head_sha": sha, "head_branch": "develop", "event": "push",
         "status": status, "conclusion": conclusion,
         "html_url": "https://github.com/gmanldn/smoothcast/actions/runs/123",
@@ -40,11 +40,8 @@ def _external(name: str, *, status="completed", conclusion="success"):
     }
 
 
-def _jobs(promote="skipped"):
-    return [_job(name) for name in sorted(verdict.REQUIRED)] + [
-        _job("Portable regressions (Python)", "skipped"),
-        _job(verdict.PROMOTION, promote),
-    ]
+def _jobs():
+    return [_job(verdict.VERDICT_JOB)]
 
 
 def _api(*, runs=None, jobs=None, changed=False, missing=False):
@@ -58,7 +55,7 @@ def _api(*, runs=None, jobs=None, changed=False, missing=False):
                                 else HEAD}}
         if "/actions/runs?" in path:
             return {"workflow_runs": runs if runs is not None else [
-                _verify(), _external("CodeQL"),
+                _gate(), _external("CodeQL"),
                 _external("Portal Security Regressions"),
             ]}
         if "/jobs?" in path:
@@ -74,7 +71,7 @@ class VerdictTests(unittest.TestCase):
         result = verdict.inspect(api=api)
         self.assertEqual(result["verdict"], "green")
         self.assertEqual(result["software"], "passed")
-        self.assertEqual(result["release"], "not_required")
+        self.assertEqual(result["release"], "not_applicable")
         self.assertEqual(result["run"], 123)
         self.assertEqual(result["checks"], {
             "CodeQL": "passed", "Portal Security Regressions": "passed",
@@ -82,22 +79,7 @@ class VerdictTests(unittest.TestCase):
         self.assertEqual(api.calls[0], api.calls[-1])
         self.assertEqual(len(api.calls), 4)
 
-    def test_release_success_is_distinct_from_skipped(self):
-        result = verdict.inspect(api=_api(jobs=_jobs("success")))
-        self.assertEqual(result["release"], "passed")
-        self.assertEqual(result["verdict"], "green")
-
-    def test_release_only_failure_never_returns_green(self):
-        result = verdict.inspect(api=_api(
-            runs=[_verify(conclusion="failure"), _external("CodeQL")],
-            jobs=_jobs("failure"),
-        ))
-        self.assertEqual(result["software"], "passed")
-        self.assertEqual(result["release"], "blocked")
-        self.assertEqual(result["verdict"], "failed")
-        self.assertIn("Promote", " ".join(result["blockers"]))
-
-    def test_required_gate_failure_blocks_verification(self):
+    def test_verdict_job_failure_blocks_verification(self):
         jobs = _jobs()
         jobs[0]["conclusion"] = "failure"
         result = verdict.inspect(api=_api(jobs=jobs))
@@ -106,7 +88,7 @@ class VerdictTests(unittest.TestCase):
 
     def test_pending_workflow_or_external_security_scan_blocks(self):
         result = verdict.inspect(api=_api(runs=[
-            _verify(status="in_progress", conclusion=None),
+            _gate(status="in_progress", conclusion=None),
             _external("CodeQL", status="queued", conclusion=None),
         ]))
         self.assertEqual(result["software"], "pending")
@@ -114,11 +96,23 @@ class VerdictTests(unittest.TestCase):
 
     def test_cancelled_old_sha_is_never_accepted_as_current(self):
         result = verdict.inspect(api=_api(runs=[
-            _verify(sha=NEW_HEAD), _external("CodeQL")
+            _gate(sha=NEW_HEAD), _external("CodeQL")
         ]))
         self.assertEqual(result["verdict"], "unknown")
         self.assertEqual(result["run"], None)
-        self.assertIn("no push Verify", result["blockers"][0])
+        self.assertIn("no push Develop regression gate", result["blockers"][0])
+
+    def test_manual_workflow_dispatch_is_not_push_qualification(self):
+        manual = _gate()
+        manual["event"] = "workflow_dispatch"
+        result = verdict.inspect(api=_api(runs=[manual]))
+        self.assertIsNone(result["run"])
+        self.assertEqual(result["verdict"], "unknown")
+
+    def test_failed_gate_run_blocks_even_when_verdict_job_looks_green(self):
+        result = verdict.inspect(api=_api(runs=[_gate(conclusion="failure")]))
+        self.assertEqual(result["software"], "failed")
+        self.assertFalse(result["software_qualified"])
 
     def test_develop_head_moves_during_poll(self):
         result = verdict.inspect(api=_api(changed=True))
@@ -147,35 +141,20 @@ class VerdictTests(unittest.TestCase):
             verdict.inspect(repository="../../elsewhere", api=_api())
 
     def test_newest_workflow_id_beats_older_high_attempt_retry(self):
-        older = _verify()
+        older = _gate()
         older["id"] = 122
         older["run_attempt"] = 12
-        newer = _verify()
+        newer = _gate()
         newer["id"] = 123
         newer["run_attempt"] = 1
         result = verdict.inspect(api=_api(runs=[older, newer]))
         self.assertEqual(result["run"], 123)
         self.assertTrue(result["software_qualified"])
 
-    def test_software_only_qualifies_release_policy_failure_not_publication(self):
-        result = verdict.inspect(api=_api(
-            runs=[_verify(conclusion="failure"), _external("CodeQL")],
-            jobs=_jobs("failure"),
-        ))
-        self.assertEqual(result["verdict"], "failed")
-        self.assertEqual(result["release"], "blocked")
-        self.assertTrue(result["software_qualified"])
-        with patch.object(verdict, "inspect", return_value=result):
-            with redirect_stdout(StringIO()):
-                self.assertEqual(verdict.main(["--software-only"]), 0)
-                self.assertEqual(verdict.main([]), 1)
-
     def test_software_only_rejects_failed_or_missing_required_gates(self):
-        for jobs in (_jobs()[:-2], _jobs("failure")):
-            if jobs[-1]["name"] == verdict.PROMOTION:
-                jobs[0]["conclusion"] = "failure"
+        for jobs in ([], [_job(verdict.VERDICT_JOB, "failure")] ):
             result = verdict.inspect(api=_api(
-                runs=[_verify(conclusion="failure")], jobs=jobs,
+                runs=[_gate(conclusion="failure")], jobs=jobs,
             ))
             self.assertFalse(result["software_qualified"])
             with patch.object(verdict, "inspect", return_value=result):
@@ -184,12 +163,12 @@ class VerdictTests(unittest.TestCase):
 
     def test_software_only_rejects_pending_and_security_scan_failure(self):
         queued = verdict.inspect(api=_api(runs=[
-            _verify(status="in_progress", conclusion=None),
+            _gate(status="in_progress", conclusion=None),
             _external("CodeQL", status="in_progress", conclusion=None),
         ]))
         failed_scan = verdict.inspect(api=_api(runs=[
-            _verify(conclusion="failure"), _external("CodeQL", conclusion="failure")
-        ], jobs=_jobs("failure")))
+            _gate(conclusion="failure"), _external("CodeQL", conclusion="failure")
+        ], jobs=[_job(verdict.VERDICT_JOB, "failure")]))
         for result in (queued, failed_scan):
             self.assertFalse(result["software_qualified"])
             with patch.object(verdict, "inspect", return_value=result):
@@ -199,8 +178,8 @@ class VerdictTests(unittest.TestCase):
     def test_software_only_rejects_stale_and_unexplained_failed_run(self):
         stale = verdict.inspect(api=_api(changed=True))
         unexplained = verdict.inspect(api=_api(
-            runs=[_verify(conclusion="failure")],
-            jobs=_jobs("skipped"),
+            runs=[_gate(conclusion="failure")],
+            jobs=_jobs(),
         ))
         for result in (stale, unexplained):
             self.assertFalse(result["software_qualified"])
@@ -208,10 +187,10 @@ class VerdictTests(unittest.TestCase):
                 with redirect_stdout(StringIO()):
                     self.assertNotEqual(verdict.main(["--software-only"]), 0)
 
-    def test_software_only_requires_completed_verify_run_even_if_jobs_done(self):
+    def test_software_only_requires_completed_exact_sha_gate(self):
         queued = verdict.inspect(api=_api(
-            runs=[_verify(status="in_progress", conclusion=None)],
-            jobs=_jobs("skipped"),
+            runs=[_gate(status="in_progress", conclusion=None)],
+            jobs=_jobs(),
         ))
         self.assertFalse(queued["software_qualified"])
         self.assertEqual(queued["verdict"], "pending")
