@@ -609,7 +609,7 @@ class CastControlApp(AppLifecycleMixin, jank_ui.JankMonitorMixin,
             return
         self._startup_cleanup_started = True
 
-        def recover() -> None:
+        def recover(scope: task_runtime.Scope) -> None:
             try:
                 keep_streaming = (bool(load_config().get("keep_streaming", True))
                                   or restart_intent.consume(paths.cache_dir()))
@@ -618,9 +618,12 @@ class CastControlApp(AppLifecycleMixin, jank_ui.JankMonitorMixin,
                 )
             except Exception as exc:  # noqa: BLE001 - recovery must not prevent app use
                 self._startup_cleanup_error = str(exc)[:200]
-            GLib.idle_add(self._report_startup_cleanup, window)
+            if not scope.cancelled:
+                GLib.idle_add(self._report_startup_cleanup, window)
 
-        threading.Thread(target=recover, name="smoothcast-startup-recovery", daemon=True).start()
+        runtime = task_runtime.shared()
+        runtime.spawn_daemon("startup-recovery", runtime.scope(), recover,
+                             thread_name="smoothcast-startup-recovery")
 
     def _report_startup_cleanup(self, window: MainWindow) -> bool:
         """Project the completed background recovery onto the current window."""
