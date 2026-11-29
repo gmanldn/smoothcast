@@ -33,12 +33,14 @@ rerun ship in the same worktree. See [workflow](docs/agents/workflow.md) and
 
 ## Version and journal (P0)
 
-`src/version.py` is canonical (`--version`); the Git commit SHA identifies every
-build. `ship` allocates +1 PATCH and refreshes [CHANGELOG.md](CHANGELOG.md) on
-the ticket branch when possible; if that alone fails, keep the valid version and
-open the source PR. MINOR/MAJOR remain owner-directed. Never hand-edit or lease
-the log. See [journal rules](docs/CHANGELOG.md). Packaging:
-`packaging/SmoothCast.spec`.
+Canonical SemVer lives in `src/version.py` and changes only in a dedicated,
+serialised release PR based on current `develop`. Ticket PRs never allocate
+PATCH or regenerate `CHANGELOG.md`; `--assign-patch` is a retired compatibility
+flag. Each integrated build is identified by its immutable Git SHA, timestamp
+and codename. Generate the current journal with
+`python3 scripts/ci/changelog.py --revision origin/develop`. MINOR/MAJOR are
+owner-directed; `main` remains manual. See [journal rules](docs/CHANGELOG.md).
+
 
 ## Product and quality (P0)
 
