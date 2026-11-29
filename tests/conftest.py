@@ -69,7 +69,7 @@ def _no_real_cast_status_connection():
 
 
 @pytest.fixture(autouse=True)
-def _stub_ffmpeg_version_probe(request):
+def _stub_ffmpeg_version_probe(request, monkeypatch):
     """Tests that mock subprocesses must not hit the real ``ffmpeg -version`` probe.
 
     ``Session.start_transcode`` now verifies the FFmpeg version first (a
@@ -78,16 +78,14 @@ def _stub_ffmpeg_version_probe(request):
     mocked, so the probe is stubbed everywhere except its own tests.
     """
     if request.path.stem in _REAL_FFMPEG_PROBE_MODULES:
-        yield
         return
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
     try:
         import streamer
     except ImportError:
-        yield
         return
-    with mock.patch.object(streamer, "require_compatible_ffmpeg", return_value=(7, 0)):
-        yield
+    # Share the test's undo stack so nested overrides unwind in reverse order.
+    monkeypatch.setattr(streamer, "require_compatible_ffmpeg", lambda: (7, 0))
 
 
 def pytest_collection_modifyitems(config, items):
