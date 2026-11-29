@@ -140,3 +140,39 @@ def recover(root: Path, remote: str) -> bool:
     git(root, "reset", "--soft", parent)
     git(root, "restore", "--source=HEAD", "--staged", "--worktree", "--", PATH)
     return True
+
+
+def journal(root: Path, revision: str = "HEAD", limit: int = 0) -> str:
+    """Render actual committed history, independent of any generated file or anchor."""
+    if limit < 0:
+        raise ChangelogError("limit must be non-negative")
+    tip = git(root, "rev-parse", "--verify", revision + "^{commit}").strip()
+    if not re.fullmatch(r"[0-9a-f]{40}", tip):
+        raise ChangelogError("invalid pinned commit")
+    if git(root, "rev-parse", "--is-shallow-repository").strip() != "false":
+        raise ChangelogError("complete history required; fetch --unshallow")
+    args = ["log", "--format=%H%x09%ct%x09%s"]
+    if limit:
+        args.append(f"--max-count={limit}")
+    raw = git(root, *args, tip, "--")
+    rows = []
+    for line in raw.splitlines():
+        sha, epoch, subject = line.split("\t", 2)
+        stamp = datetime.fromtimestamp(int(epoch), timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        rows.append((sha, stamp, subject))
+    header = "# SmoothCast changelog\n\nGenerated from Git history; no working-tree writes.\n\n"
+    return render(header + f"<!-- sc-changelog-through: {tip} -->\n", tip, rows)
+
+
+def main() -> int:
+    import argparse
+    parser = argparse.ArgumentParser(description="Render the immutable Git commit journal to stdout.")
+    parser.add_argument("--revision", default="HEAD")
+    parser.add_argument("--limit", type=int, default=0, help="0 = complete reachable history")
+    args = parser.parse_args()
+    print(journal(Path.cwd(), args.revision, args.limit), end="")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
