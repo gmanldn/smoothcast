@@ -18,6 +18,7 @@ import dlna
 import hdr_tonemap
 import idle_slate
 import playback_state
+import castctl
 import queue_metadata
 import reliability_metrics
 import streamer
@@ -319,6 +320,10 @@ def test_stop_during_new_session_start_stops_owned_receiver(monkeypatch):
             "Async": SimpleNamespace(run=run), "dlna": dlna,
             "streamer": streamer, "audio_delay": audio_delay,
             "subtitle_delay": subtitle_delay, "subtitle_style": subtitle_style,
+            "playback_state": SimpleNamespace(
+                hls_session_matches=lambda *_args: True,
+                start_offset=lambda requested, _saved=None: requested,
+            ),
             "pretty_title": lambda _path: "New Film", "DEFAULTS": {"audio_gain": 0.0},
         },
     )
@@ -342,6 +347,13 @@ def test_stop_during_new_session_start_stops_owned_receiver(monkeypatch):
         state = None
 
         def start_transcode(self, *_args, **_kwargs):
+            self.state = SimpleNamespace(
+                stream_url="http://192.168.1.41:8000/new.m3u8", title="New Film",
+            )
+            monkeypatch.setattr(castctl, "info", lambda *_a, **_k: {
+                "content_id": "http://192.168.1.41:8000/new.m3u8",
+                "player_state": "PLAYING", "title": "New Film",
+            })
             w.stop_stream()
 
         def stop(self, _device, *, send_stop=True):
