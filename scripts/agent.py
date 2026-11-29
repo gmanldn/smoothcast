@@ -179,6 +179,9 @@ def score(issue: dict, files: set[str], hot: set[str], me_claim: bool, slices: i
     if "agent-ready" in labels:
         total += 60
         why.append("agent-ready")
+    if "awaiting-verification" in labels:
+        total -= 80
+        why.append("queued for test-evidence review")
     if slices:
         total += 25
         why.append(f"{slices} slice(s) done: finish it")
@@ -2021,6 +2024,11 @@ def cmd_finish(a: argparse.Namespace) -> int:
     if not a.done.strip() or not a.next.strip():
         print("--done and --next must record actual outcome and remaining work")
         return 2
+    defer = getattr(a, "defer_close", False)
+    if defer and (not a.checklist.strip() or not a.tests.strip()
+                  or a.next.strip().lower() not in {"none", "complete", "no remaining work"}):
+        print("deferred closure requires --checklist, --tests, and --next none")
+        return 2
     if a.close and (not a.verification.strip()
                     or "unverified" in a.verification.lower()
                     or "not run" in a.verification.lower()
@@ -2073,27 +2081,185 @@ def cmd_finish(a: argparse.Namespace) -> int:
     marker = f"<!-- sc-finish v1 issue={number} sha={latest} -->"
     # A partial handover at the same SHA is not final acceptance evidence.
     close_marker = f"<!-- sc-close v1 issue={number} sha={latest} -->"
-    receipt = close_marker if a.close else marker
+    deferred = ""
+    if defer:
+        issue = load_issue(number)
+        deferred = (f"<!-- sc-await-tests v1 issue={number} sha={latest} "
+                    f"acceptance={acceptance_digest(issue)} -->")
+    receipt = close_marker if a.close else deferred or marker
     comments = issue_comments(number)
     if not isinstance(comments, list):
         raise td.DigestError("cannot verify prior handovers; refusing duplicate")
-    if not any(receipt in str(c.get("body") or "") for c in comments):
+    already_recorded = (deferred_candidate(number, comments) if defer else None)
+    exists = (bool(already_recorded and receipt in already_recorded[2]) if defer else
+              any(receipt in str(c.get("body") or "") for c in comments))
+    if not exists:
         body = (f"Progress: {a.done.strip()}\n"
                 f"Handover: {a.next.strip()}\n"
                 f"Commit: {latest}\n"
                 f"Verification: {a.verification.strip() or 'not run (unverified)'}\n"
                 f"Checklist: {a.checklist.strip() or 'not supplied'}\n"
-                f"{marker}" + (f"\n{close_marker}" if a.close else ""))
+                f"{marker}" + (f"\n{close_marker}" if a.close else "") +
+                (f"\nRequired tests: {a.tests.strip()}\n{deferred}" if defer else ""))
         posted = gh("-X", "POST", f"repos/{REPO}/issues/{number}/comments",
                     "-f", f"body={body}")
         if not isinstance(posted, dict) or not isinstance(posted.get("id"), int):
             raise td.DigestError("GitHub did not confirm finish handover")
+    if defer:
+        # The receipt remains authoritative even if advisory metadata fails.
+        try:
+            gh("-X", "POST", f"repos/{REPO}/issues/{number}/labels",
+               "-f", "labels[]=awaiting-verification")
+        except td.DigestError as exc:
+            print(f"deferred receipt recorded; queue label unavailable: {exc}")
     if a.close:
         close_issue(number)
         print(f"closed #{number} with recorded acceptance evidence at {latest[:12]}")
     release(number, "durable finish handover recorded.")
     print(f"finished #{number} at {latest[:12]}; claim released")
     return 0
+
+
+_AWAIT_TESTS = re.compile(
+    r"(?m)^<!-- sc-await-tests v1 issue=(\d+) sha=([0-9a-f]{40}) "
+    r"acceptance=([0-9a-f]{64}) -->$")
+
+
+def acceptance_digest(issue: dict) -> str:
+    """Invalidate queued closure when the issue's acceptance text changes."""
+    text = str(issue.get("title") or "") + "\n" + str(issue.get("body") or "")
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def deferred_candidate(number: int, comments: list[dict]):
+    """Only owner-authored, unsuperseded requests qualify for review."""
+    for comment in sorted(comments, key=lambda c: c.get("id", 0), reverse=True):
+        body = str(comment.get("body") or "")
+        if _MARK.search(body) and body.startswith(("Claim:", "Released:")):
+            continue
+        match = _AWAIT_TESTS.search(body)
+        if (match and int(match[1]) == number
+                and comment.get("author_association") == "OWNER"
+                and re.search(r"(?m)^Required tests: \S", body)):
+            return match[2], match[3], body
+        # Any later substantive comment may change acceptance or report a bug.
+        return None
+    return None
+
+
+def regression_run(sha: str) -> str | None:
+    """Read the public full regression gate; focused private runs do not qualify."""
+    payload = gh(f"repos/{REPO}/actions/workflows/develop-regressions.yml/runs"
+                 f"?head_sha={sha}&branch=develop&event=push&per_page=50")
+    runs = payload.get("workflow_runs") if isinstance(payload, dict) else None
+    if (not isinstance(runs, list) or not runs or len(runs) > 50
+            or payload.get("total_count") != len(runs)):
+        return None
+    if not all(isinstance(run, dict) and run.get("head_sha") == sha
+               and run.get("head_branch") == "develop" and run.get("event") == "push"
+               and run.get("status") == "completed" and run.get("conclusion") == "success"
+               and type(run.get("id")) is int for run in runs):
+        return None
+    return f"https://github.com/{REPO}/actions/runs/{max(run['id'] for run in runs)}"
+
+
+def _closure_ready(number: int, tested: str, *, own_claim: bool = False):
+    issue = load_issue(number)
+    if issue.get("state", "open").lower() != "open":
+        return None
+    comments = issue_comments(number)
+    candidate = deferred_candidate(number, comments)
+    if candidate is None:
+        return None
+    source, digest, body = candidate
+    live = active_claims(parse_events(comments), utcnow())
+    if any(c["issue"] == number and (not own_claim or c["agent"] != agent_id()) for c in live):
+        return None
+    if acceptance_digest(issue) != digest or ticket_commits(number)[:1] != [source]:
+        return None
+    if not _ancestor(source, tested) or not _ancestor(tested, "origin/develop"):
+        return None
+    return source, body
+
+
+def _ancestor(older: str, newer: str) -> bool:
+    return subprocess.run(["git", "merge-base", "--is-ancestor", older, newer],
+                          cwd=ROOT, capture_output=True).returncode == 0
+
+
+def cmd_reconcile(a: argparse.Namespace) -> int:
+    """Bounded lazy review; closing requires a separate explicit test attestation."""
+    if a.close and (len(a.numbers) != 1 or not a.verification.strip()
+                    or any(word in a.verification.lower() for word in ("unverified", "not run", "pending"))):
+        print("reconcile --close requires exactly one issue and actual --verification results")
+        return 2
+    git("fetch", "-q", "origin", "develop")
+    tested = a.tested_sha or git("rev-parse", "origin/develop").strip()
+    if not _SHA40.fullmatch(tested) or not _ancestor(tested, "origin/develop"):
+        print("tested SHA must be a full integrated develop commit")
+        return 2
+    numbers = list(dict.fromkeys(a.numbers))
+    if not numbers:
+        rows = gh(f"repos/{REPO}/issues?state=open&labels=awaiting-verification"
+                  "&per_page=100&sort=updated&direction=asc")
+        if not isinstance(rows, list):
+            raise td.DigestError("cannot read deferred closure queue")
+        numbers = [row["number"] for row in rows if isinstance(row, dict)
+                   and "pull_request" not in row and type(row.get("number")) is int]
+        # Also recover recent receipts whose advisory label write failed.
+        recent = {int(m[1]) for c in recent_comments()
+                  for m in _AWAIT_TESTS.finditer(str(c.get("body") or ""))
+                  if c.get("author_association") == "OWNER"}
+        numbers = list(dict.fromkeys(numbers + sorted(recent)))
+    if not numbers:
+        print("No deferred closure requests found; specify issue numbers for older unlabelled receipts.")
+        return 0
+    run = regression_run(tested)
+    if not run and not a.tested_sha:
+        # A busy trunk advances faster than CI. A green ancestor is valid
+        # for closure only if it includes the latest implementation of that
+        # ticket. Never use this as a deployment verdict for a newer head.
+        payload = gh(f"repos/{REPO}/actions/workflows/develop-regressions.yml/runs"
+                     "?branch=develop&event=push&status=success&per_page=10")
+        recent = payload.get("workflow_runs") if isinstance(payload, dict) else None
+        for row in recent or []:
+            sha = row.get("head_sha") if isinstance(row, dict) else None
+            if not isinstance(sha, str) or not _SHA40.fullmatch(sha):
+                continue
+            if _ancestor(sha, "origin/develop") and (url := regression_run(sha)):
+                tested, run = sha, url
+                break
+    for number in numbers[:max(1, min(a.limit, 30))]:
+        ready = _closure_ready(number, tested) if run else None
+        if not ready:
+            print(f"#{number}: WAIT — missing green CI, stale receipt, or active claim")
+            continue
+        source, body = ready
+        print(f"#{number}: REVIEW required tests at {tested[:12]} ({run})")
+        print(next(line for line in body.splitlines() if line.startswith("Required tests: ")))
+        if not a.close:
+            continue
+        # Reuse the normal claim protocol before changing an issue. No source
+        # files are owned or modified during reconciliation.
+        if cmd_claim(argparse.Namespace(number=number, files=",", ttl=30)):
+            return 3
+        try:
+            git("fetch", "-q", "origin", "develop")
+            if _closure_ready(number, tested, own_claim=True) != ready or regression_run(tested) != run:
+                print("closure evidence changed; retry review")
+                return 3
+            marker = f"<!-- sc-close v1 issue={number} sha={source} -->"
+            posted = gh("-X", "POST", f"repos/{REPO}/issues/{number}/comments", "-f",
+                        f"body=Deferred acceptance reviewed at {tested}.\n"
+                        f"Verification: {a.verification.strip()}\nCI: {run}\n{marker}")
+            if not isinstance(posted, dict) or type(posted.get("id")) is not int:
+                raise td.DigestError("GitHub did not confirm closure evidence")
+            close_issue(number)
+            print(f"closed #{number} with reviewed exact-SHA test evidence")
+        finally:
+            release(number, "deferred closure review complete.")
+        return 0
+    return 3 if a.close else 0
 
 
 def _worktree_issue(path: Path) -> int | None:
@@ -2236,8 +2402,19 @@ def build_parser() -> argparse.ArgumentParser:
     finish.add_argument("--next", required=True, help="precise remaining work; 'none' if complete")
     finish.add_argument("--verification", default="", help="actual checks and outcomes")
     finish.add_argument("--checklist", default="", help="acceptance criteria satisfied")
-    finish.add_argument("--close", action="store_true", help="close only with full explicit evidence")
+    closure = finish.add_mutually_exclusive_group()
+    closure.add_argument("--close", action="store_true", help="close only with full explicit evidence")
+    closure.add_argument("--defer-close", action="store_true",
+                         help="all implementation done; queue review after automated tests")
+    finish.add_argument("--tests", default="", help="required regression paths/node IDs for deferred closure")
     finish.set_defaults(fn=cmd_finish)
+    reconcile = sub.add_parser("reconcile", help="review deferred closure candidates against exact-SHA CI")
+    reconcile.add_argument("numbers", nargs="*", type=int, help="explicit issues; default recent queue")
+    reconcile.add_argument("--limit", type=int, default=10, help="maximum candidates per sweep (1-30)")
+    reconcile.add_argument("--tested-sha", default="", help="exact tested develop SHA; default current")
+    reconcile.add_argument("--close", action="store_true", help="close one reviewed candidate after evidence")
+    reconcile.add_argument("--verification", default="", help="actual required test results, including skips")
+    reconcile.set_defaults(fn=cmd_reconcile)
     sub.add_parser("prune", help="remove merged, clean agent worktrees; keep unmerged, dirty or leased ones"
                    ).set_defaults(fn=cmd_prune)
     return p

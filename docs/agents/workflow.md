@@ -32,6 +32,46 @@ owner-controlled.
    issue only with demonstrated acceptance evidence; a merged PR alone is not
    acceptance. Keep real-device checks in #208.
 
+## Lazy test-to-close reconciliation
+
+Keep coding while tests run; do not keep leases merely to poll CI.
+
+- Partial implementation: normal `finish --next "specific remaining work"`.
+- Fully implemented and acceptance already tested: `finish --close` with
+  actual passing commands/results, checklist and `--next none`.
+- Fully implemented, **only automated tests remain**: use
+  `finish --defer-close --next none --checklist "criteria and implementation" --tests "tests/test_feature.py::test_case"`
+  with `--done` and honest `--verification`. The issue stays open, gains an
+  owner-authored SHA-bound receipt and advisory awaiting-verification label;
+  the lease is released. Do not queue missing features, hardware acceptance,
+  native installer checks or owner decisions as if they only need CI.
+
+At the start/end of an engineering cycle, spend one bounded pass reviewing the
+queue instead of repeatedly checking every job:
+
+```sh
+python3 scripts/agent.py reconcile --limit 10
+python3 scripts/agent.py reconcile 123 --tested-sha FULL_TESTED_SHA
+# Review the linked run's JUnit results for every required test and checklist.
+python3 scripts/agent.py reconcile 123 --tested-sha FULL_TESTED_SHA --close \
+  --verification "tests/test_feature.py::test_case passed; relevant JUnit reviewed"
+```
+
+The default sweep checks current develop or a recent verified ancestor.
+Reconciliation never counts a skipped, missing or failed required test as
+acceptance: the reviewer must inspect the named cases, platform coverage and
+checklist before explicitly closing. The command requires a successful public
+exact-SHA regression run containing the latest ticket commit; it does not parse
+JUnit or automatically infer acceptance from CI. It rechecks under a short
+lease before writing closure evidence. An edited issue, subsequent substantive
+comment, newer ticket commit or another active claim invalidates the receipt.
+If the label is missing, recent receipts or explicit issue numbers still work.
+If a receipt is stale, review and issue a fresh one. If posting closure evidence
+succeeds but closing fails, review the posted evidence and retry closure
+manually rather than treating the issue as completed. Do not auto-close from
+commit messages or use a private runner result as a public deployment verdict.
+
+
 ## Versions and changelog
 
 Canonical SemVer lives in [`src/version.py`](../../src/version.py) and changes
