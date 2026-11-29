@@ -69,6 +69,7 @@ LOCKOUT_SECONDS = 60
 REQUEST_TIMEOUT = 5
 UPLOAD_CHUNK_TIMEOUT = 30  # Larger chunks from slower Wi-Fi clients.
 EVENT_STREAMS_TOTAL = 64
+MAX_HTTP_CONNECTIONS = 64
 EVENT_STREAMS_PER_PARTICIPANT = 4
 EVENT_POLL_SECONDS = 0.25
 EVENT_PING_SECONDS = 15.0
@@ -197,7 +198,7 @@ class _PortalHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
     block_on_close = False
     allow_reuse_address = True
-    request_queue_size = 64
+    request_queue_size = MAX_HTTP_CONNECTIONS
 
     def __init__(self, address, pin: str, dispatch: Callable, *, clock=time.monotonic,
                  pin_required: bool = True,
@@ -208,6 +209,9 @@ class _PortalHTTPServer(ThreadingHTTPServer):
                  fence: portal_commands.CommandFence | None = None,
                  peer_directory: peer_discovery.PeerDirectory | None = None,
                  room: portal_room.PortalRoom | None = None) -> None:
+        # Bound accepted sockets before ThreadingHTTPServer allocates a worker,
+        # including clients that stall while sending request headers.
+        self._connection_slots = threading.BoundedSemaphore(MAX_HTTP_CONNECTIONS)
         super().__init__(address, _Handler)
         self.pin = pin
         self.dispatch = dispatch
@@ -256,6 +260,22 @@ class _PortalHTTPServer(ThreadingHTTPServer):
         if hostname:
             self._allowed_hosts.update({f"{hostname}.local:{port}", f"{hostname}.local"})
         self._allowed_hosts.update({f"{lan_guard.ENTRY_NAME}:{port}", lan_guard.ENTRY_NAME})
+
+    def process_request(self, request, client_address):
+        if not self._connection_slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:  # noqa: BLE001 - release admission if worker creation fails
+            self._connection_slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._connection_slots.release()
 
     def _apply_default_command(self, envelope: portal_commands.MutationEnvelope):
         """Apply a command when the caller did not supply a GTK dispatcher."""
