@@ -150,6 +150,8 @@ def github_pr(monkeypatch, repo: Path, remote: Path) -> dict:
         if argv[:2] == ["pr", "view"]:
             pr = state["prs"][int(argv[2])]
             payload = {"state": pr["state"], "url": pr["url"],
+                       "baseRefName": "develop", "headRefName": pr["branch"],
+                       "headRefOid": run(remote, "rev-parse", "refs/heads/" + pr["branch"]),
                        "mergedAt": "2026-11-29T00:00:00Z" if pr["state"] == "MERGED" else None}
             return subprocess.CompletedProcess(argv, 0, json.dumps(payload), "")
         raise AssertionError(f"unexpected gh PR operation: {argv!r}")
@@ -1216,3 +1218,26 @@ def test_proven_unowned_baseline_red_does_not_block_integration(monkeypatch, tmp
     assert agent.cmd_ship(agent.build_parser().parse_args(["ship", "--next", "review"])) == 0
     assert run(worker, "show", "origin/develop:feature.txt") == "independent improvement"
     assert "baseline red" in handovers[-1][3] and node in handovers[-1][3]
+
+
+@pytest.mark.parametrize("base,head", [("main", "a"*40), ("develop", "b"*40)])
+def test_complete_ticket_pr_refuses_wrong_target_or_head(monkeypatch, base, head):
+    branch = "sc/issue-584-test"
+    calls = []
+
+    def fake(*args):
+        calls.append(args)
+        if args[:2] == ("pr", "list"):
+            assert args[args.index("--base")+1] == "develop"
+            payload = [{"number": 42}]
+        elif args[:2] == ("pr", "view"):
+            payload = {"baseRefName": base, "headRefName": branch,
+                       "headRefOid": head, "state": "OPEN"}
+        else:
+            pytest.fail("unexpected mutation of unverified PR")
+        return subprocess.CompletedProcess(args, 0, json.dumps(payload), "")
+
+    monkeypatch.setattr(agent, "gh_cli", fake)
+    ok, reason = agent.complete_ticket_pr({"issue": 584, "branch": branch}, "a"*40, "unverified")
+    assert not ok and "target/head changed" in reason
+    assert len(calls) == 2
