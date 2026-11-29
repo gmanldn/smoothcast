@@ -447,17 +447,8 @@ SETTING = "auto_update_installed"      # config.json; requires explicit user con
 UNIT = "smoothcast-update"
 
 
-def _paths(installed: Path) -> None:
-    import sys
-    for sub in ("setup", "src"):
-        entry = str(Path(installed) / sub)
-        if entry not in sys.path:
-            sys.path.insert(0, entry)
-
-
 def setting_enabled(installed: Path) -> bool:
     import json
-    _paths(installed)
     try:
         import paths
         cfg = json.loads((paths.config_dir() / "config.json").read_text(encoding="utf-8"))
@@ -470,7 +461,6 @@ def setting_enabled(installed: Path) -> bool:
 def qualified_handoff(installed: Path) -> bool:
     """A saved direct cast, or an HLS cast whose server/encoder run outside the primary's service cgroup."""
     import json
-    _paths(installed)
     try:
         import paths
         state = json.loads((paths.cache_dir() / "session.json").read_text(encoding="utf-8"))
@@ -488,7 +478,6 @@ def qualified_handoff(installed: Path) -> bool:
 
 
 def gather_facts(installed: Path) -> dict:
-    _paths(installed)
     out = {"running_commit": None, "primaries": 1, "playback": True, "handoff_ok": False, "transfers": None}
     try:
         import checkout_refresh
@@ -559,7 +548,6 @@ def managed_running_commit(installed: Path) -> str | None:
     the recorded runtime must still match, mirroring the launcher's own gates
     without running the GUI-free probe on every fact gathering.
     """
-    _paths(installed)
     try:
         import managed_activation
         import managed_startup
@@ -595,7 +583,6 @@ def install_generation(installed: Path, stage: Path, tip: str, *, log=print) -> 
     place (new or already-current); False means the caller should keep the
     current build (``install_update`` then uses the bootstrap installer).
     """
-    _paths(installed)
     import managed_activation
     import managed_generations
     import managed_probe
@@ -647,7 +634,6 @@ def rollback_managed_switch(installed: Path, tip: str, *, log=print) -> bool:
     rollback happens now instead of waiting for the next launch to settle it.
     Returns True only when this call rolled the switch back.
     """
-    _paths(installed)
     try:
         import managed_activation
         journal = managed_activation.pending_transaction(installed)
@@ -662,7 +648,6 @@ def rollback_managed_switch(installed: Path, tip: str, *, log=print) -> bool:
 
 def defer_managed_switch(installed: Path, tip: str, *, log=print) -> bool | None:
     """Defer an idle managed switch until its exact new primary acknowledges."""
-    _paths(installed)
     try:
         import managed_activation
         journal = managed_activation.pending_transaction(installed)
@@ -684,7 +669,6 @@ def install_update(installed: Path, stage: Path, tip: str, *, log=print) -> bool
     installer remains the compatibility path for candidates the install-owned
     runtime cannot run yet, such as a build that adds a dependency.
     """
-    _paths(installed)
     import checkout_refresh
     if checkout_refresh.installed_revision(Path(installed)) == tip:
         return install_build(installed, stage, tip, log=log)
@@ -699,7 +683,6 @@ def install_update(installed: Path, stage: Path, tip: str, *, log=print) -> bool
 
 def install_build(installed: Path, stage: Path, tip: str, *, run=subprocess.run, log=print) -> bool:
     """Install the staged build with the platform's own bootstrap (primary not running). True when verified."""
-    _paths(installed)
     import checkout_refresh
     target = target_name()
     if target is None:
@@ -751,7 +734,6 @@ def _prune_snapshots(root: Path, *, keep: int = 2) -> None:
 
 def snapshot_install(installed: Path, cache_root: Path, *, log=print) -> Path | None:
     """Copy the current app-managed sources for rollback. Never touches .venv or user data."""
-    _paths(installed)
     import checkout_refresh
     import install_location
     import shutil
@@ -793,7 +775,6 @@ def snapshot_install(installed: Path, cache_root: Path, *, log=print) -> Path | 
 
 def restore_install(installed: Path, snapshot: Path, previous: str, *, log=print) -> bool:
     """Restore the pre-update sources from the snapshot and re-prove the exact revision."""
-    _paths(installed)
     import checkout_refresh
     import install_location
     installed, snapshot = Path(installed), Path(snapshot)
@@ -846,7 +827,6 @@ def _verify_or_rollback(installed: Path, tip: str, previous: str | None, snapsho
 
 def install_idle(installed: Path, stage: Path, tip: str, *, log=print) -> bool:
     """Update a closed application without launching it; restore on failure."""
-    _paths(installed)
     import checkout_refresh
     import launch
     import paths
@@ -955,7 +935,6 @@ def handoff_and_install(installed: Path, stage: Path, tip: str, *, log=print, ti
 
     If it does not hand off, nothing is changed. If the install fails, the previous build is relaunched.
     """
-    _paths(installed)
     import checkout_refresh
     import launch
     import paths
@@ -1002,16 +981,38 @@ def handoff_and_install(installed: Path, stage: Path, tip: str, *, log=print, ti
 # ---- systemd user timer ---------------------------------------------------------------------
 
 def unit_files(installed: Path, python: str) -> dict[str, str]:
-    runner = Path(installed) / "setup" / "auto_update.py"
+    installed = Path(installed).resolve()
+    runner = installed / "setup" / "auto_update.py"
+    # Anchor runtime imports to this checkout through the service environment.
+    # Do not restore the removed sys.path mutation inside setup code.
     service = (
         "[Unit]\nDescription=SmoothCast self-update check (stage, then switch only when safe)\n\n"
-        f"[Service]\nType=oneshot\nExecStart={python} {runner} --run\n"
+        f"[Service]\nType=oneshot\nWorkingDirectory={_unit_path(installed)}\n"
+        "Environment=PYTHONPATH=setup:src\n"
+        f"ExecStart={_unit_quote(python)} {_unit_quote(runner)} --run\n"
         "KillMode=process\nNice=10\nIOSchedulingClass=idle\nTimeoutStartSec=3600\n")
     timer = (
         "[Unit]\nDescription=Check for a newer SmoothCast develop build every 10 minutes\n\n"
         "[Timer]\nOnBootSec=2min\nOnUnitActiveSec=10min\nRandomizedDelaySec=60\nPersistent=false\n\n"
         "[Install]\nWantedBy=timers.target\n")
     return {f"{UNIT}.service": service, f"{UNIT}.timer": timer}
+
+
+def _unit_quote(value: str | Path) -> str:
+    """Quote a systemd argument and prevent specifier expansion in paths."""
+    value = str(value)
+    if any(char in value for char in "\0\r\n"):
+        raise ValueError("systemd unit arguments cannot contain control line breaks")
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%") + '"'
+
+
+def _unit_path(value: str | Path) -> str:
+    """Encode a systemd path value; quotes are not delimiters for this setting."""
+    value = str(value)
+    if any(char in value for char in "\0\r\n"):
+        raise ValueError("systemd unit paths cannot contain control line breaks")
+    return (value.replace("\\", r"\x5c").replace('"', r"\x22")
+            .replace(" ", r"\x20").replace("\t", r"\x09").replace("%", "%%"))
 
 
 def install_timer(installed: Path, *, home: Path | None = None, python: str | None = None,
@@ -1071,7 +1072,6 @@ def apply_staged(installed: Path, tip: str, *, wait_pid: int | None = None, stag
     """
     if not _SHA.fullmatch(tip or ""):
         return False
-    _paths(installed)
     if stage_root is None:
         import paths
         stage_root = paths.cache_dir() / "staged-develop"
@@ -1170,7 +1170,6 @@ def main(argv: list[str] | None = None) -> int:
         try:
             with install_location.update_lock(installed):
                 if args.apply:
-                    _paths(installed)
                     import checkout_refresh
                     import launch
                     return 0 if apply_staged(installed, args.apply, wait_pid=args.wait_pid,
@@ -1181,7 +1180,6 @@ def main(argv: list[str] | None = None) -> int:
                                              validate_fn=lambda stage, tip: validate_staged(
                                                  stage, tip, checkout_refresh.installed_revision(installed))) else 1
                 if args.run:
-                    _paths(installed)
                     import paths
                     import checkout_refresh
                     stage_root = paths.cache_dir() / "staged-develop"
