@@ -33,9 +33,12 @@ it again before touching the install. Before any switch the updater also runs
 runtime must pass the GUI-free GTK/cast/media-tools probe; otherwise the current
 build keeps running. The last verdict is mirrored into an owner-only
 `staged.json` beside the stage so Preferences can say "staged, waiting for its
-safety check" offline; that marker never authorises activation. Wiring the
-managed generation activation/rollback path and native launcher evidence remain
-open under #580–#582. Portable tests alone do not prove zero-downtime playback.
+safety check" offline; that marker never authorises activation. A successful
+install that does not acknowledge first paint is restored from an owner-only
+pre-update source snapshot and relaunched, unless a live GUI is still running.
+Wiring the managed generation activation/rollback path and native launcher
+evidence remain open under #580–#582. Portable tests alone do not prove
+zero-downtime playback.
 
 ## Non-negotiable contracts
 

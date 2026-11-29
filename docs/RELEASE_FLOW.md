@@ -71,9 +71,10 @@ exact-SHA green regression verdict, enforced in
 unreadable verdicts defer activation. The staged tree must also parse and pass
 the GUI-free runtime health probe before the switch. The installed update button
 uses the same verdict before calling a staged build ready or installing it.
-Platform-specific health acknowledgement and rollback, and active-stream
-deferral, remain open under #579. Native package/receiver qualification remains
-separate.
+Unconfirmed Linux activation restores the pre-update source snapshot and
+relaunches unless a live GUI is still running. Managed-generation rollback and
+active-stream deferral remain open under #579. Native package/receiver
+qualification remains separate.
 
 ## Owner-controlled integration and publishing
 

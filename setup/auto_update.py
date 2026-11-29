@@ -497,6 +497,112 @@ def install_build(installed: Path, stage: Path, tip: str, *, run=subprocess.run,
     return done.returncode == 0 and checkout_refresh.installed_revision(Path(installed)) == tip
 
 
+_ROLLBACK_SKIP = {".git", ".venv", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache",
+                  ".tox", "build", "dist", ".coverage", ".DS_Store"}
+
+
+def _rollback_ignore(_directory, names):
+    return {name for name in names if name in _ROLLBACK_SKIP or name.endswith(".pyc")}
+
+
+def _snapshot_revision(path: Path) -> str | None:
+    try:
+        lines = (Path(path) / "src" / ".smoothcast-build").read_text(encoding="ascii").splitlines()
+    except (OSError, UnicodeError):
+        return None
+    value = lines[0].strip().lower() if lines else ""
+    return value if _SHA.fullmatch(value) else None
+
+
+def _prune_snapshots(root: Path, *, keep: int = 2) -> None:
+    try:
+        entries = sorted((p for p in root.iterdir() if p.is_dir() and not p.is_symlink()),
+                         key=lambda p: p.stat().st_mtime, reverse=True)
+    except OSError:
+        return
+    for stale in entries[keep:]:
+        import shutil
+        shutil.rmtree(stale, ignore_errors=True)
+
+
+def snapshot_install(installed: Path, cache_root: Path, *, log=print) -> Path | None:
+    """Copy the current app-managed sources for rollback. Never touches .venv or user data."""
+    _paths(installed)
+    import checkout_refresh
+    import install_location
+    import shutil
+    import tempfile
+    installed = Path(installed)
+    previous = checkout_refresh.installed_revision(installed)
+    if previous is None:
+        return None
+    root = Path(cache_root) / "rollback"
+    destination = root / previous
+    if _snapshot_revision(destination) == previous:
+        return destination
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+        temporary = Path(tempfile.mkdtemp(prefix=".snapshot-", dir=root))
+    except OSError as exc:
+        log(f"SmoothCast update: could not prepare a rollback copy ({type(exc).__name__}).")
+        return None
+    try:
+        for name in install_location.APP_DIRS + install_location.APP_FILES:
+            source = installed / name
+            if source.is_dir() and not source.is_symlink():
+                shutil.copytree(source, temporary / name, symlinks=False, ignore=_rollback_ignore)
+            elif source.is_file() and not source.is_symlink():
+                shutil.copy2(source, temporary / name)
+        if _snapshot_revision(temporary) != previous:
+            raise OSError("rollback copy does not prove the running revision")
+        if destination.exists() or destination.is_symlink():
+            shutil.rmtree(temporary, ignore_errors=True)
+            return destination if _snapshot_revision(destination) == previous else None
+        temporary.rename(destination)
+        _prune_snapshots(root)
+        return destination
+    except (OSError, shutil.Error) as exc:
+        shutil.rmtree(temporary, ignore_errors=True)
+        log(f"SmoothCast update: rollback copy failed ({type(exc).__name__}); continuing without one.")
+        return None
+
+
+def restore_install(installed: Path, snapshot: Path, previous: str, *, log=print) -> bool:
+    """Restore the pre-update sources from the snapshot and re-prove the exact revision."""
+    _paths(installed)
+    import checkout_refresh
+    import install_location
+    installed, snapshot = Path(installed), Path(snapshot)
+    if _snapshot_revision(snapshot) != previous:
+        log("SmoothCast update: rollback copy does not match the previous build; not restored.")
+        return False
+    try:
+        marker = (snapshot / "src" / ".smoothcast-build").read_text(encoding="ascii")
+        with install_location.installed_sources(snapshot, installed):
+            (installed / "src" / ".smoothcast-build").write_text(marker, encoding="ascii")
+    except (OSError, ValueError) as exc:
+        log(f"SmoothCast update: could not restore the previous sources ({type(exc).__name__}).")
+        return False
+    return checkout_refresh.installed_revision(installed) == previous
+
+
+def _verify_or_rollback(installed: Path, tip: str, previous: str | None, snapshot: Path | None, *,
+                        log=print) -> bool:
+    if await_live_build(installed, tip, log=log):
+        return True
+    import launch
+    if launch.gui_instances(all_installations=True):
+        # Never replace sources underneath a live process; it may still confirm late.
+        log("SmoothCast update: a running node has not confirmed; leaving sources untouched.")
+        return False
+    if previous and snapshot is not None:
+        log(f"SmoothCast update: {tip[:12]} did not confirm; rolling back to {previous[:12]}.")
+        if restore_install(installed, snapshot, previous, log=log):
+            relaunch(installed)
+            await_live_build(installed, previous, log=log)
+    return False
+
+
 def relaunch(installed: Path) -> None:
     import sys
     detach = ({"creationflags": 0x00000008 | 0x00000200} if os.name == "nt" else {"start_new_session": True})
@@ -558,6 +664,7 @@ def handoff_and_install(installed: Path, stage: Path, tip: str, *, log=print, ti
     If it does not hand off, nothing is changed. If the install fails, the previous build is relaunched.
     """
     _paths(installed)
+    import checkout_refresh
     import launch
     import paths
     import restart_intent
@@ -565,6 +672,8 @@ def handoff_and_install(installed: Path, stage: Path, tip: str, *, log=print, ti
     if len(pids) != 1 or pids != launch.gui_instances(target=installed / "src" / "cast_control.py"):
         return False
     cache = paths.cache_dir()
+    previous = checkout_refresh.installed_revision(Path(installed))
+    snapshot = snapshot_install(Path(installed), cache, log=log) if previous else None
     restart_intent.write(cache, pids[0])
     if quit_app is None:
         def quit_app():
@@ -594,7 +703,7 @@ def handoff_and_install(installed: Path, stage: Path, tip: str, *, log=print, ti
         log("SmoothCast update: could not verify the new build; restarting the previous one.")
     (launch_app or relaunch)(installed)
     if ok and launch_app is None and target_name() == "linux":
-        return await_live_build(installed, tip, log=log)
+        return _verify_or_rollback(Path(installed), tip, previous, snapshot, log=log)
     return ok
 
 
@@ -695,12 +804,16 @@ def apply_staged(installed: Path, tip: str, *, wait_pid: int | None = None, stag
                 log("SmoothCast update: the running node did not exit; it is untouched.")
                 return False
             sleep(0.1)
+    import checkout_refresh
+    import paths
+    previous = checkout_refresh.installed_revision(Path(installed))
+    snapshot = snapshot_install(Path(installed), paths.cache_dir(), log=log) if previous else None
     ok = (install or install_build)(installed, stage, tip)
     if not ok:
         log("SmoothCast update: could not verify the new build; restarting the previous one.")
     (launch_app or relaunch)(installed)
     if ok and launch_app is None and target_name() == "linux":
-        return await_live_build(installed, tip, log=log)
+        return _verify_or_rollback(Path(installed), tip, previous, snapshot, log=log)
     return ok
 
 
