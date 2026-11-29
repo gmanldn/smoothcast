@@ -26,7 +26,7 @@ _HEADER = re.compile(
 
 
 # A loaded host can take seconds to start ffmpeg; the answer for one binary
-# never changes, so a good result is remembered per (path, mtime, size).
+# never changes, so a good result is remembered per executable identity.
 VERSION_TIMEOUT = 15
 _verified: dict[tuple, tuple[int, int]] = {}
 
@@ -69,7 +69,8 @@ def require_supported_ffmpeg(*, run=None) -> tuple[int, int]:
         try:
             real = shutil.which(command[0]) or command[0]
             st = os.stat(real)
-            key = (real, st.st_mtime_ns, st.st_size)
+            key = (os.path.realpath(real), st.st_dev, st.st_ino,
+                   st.st_ctime_ns, st.st_mtime_ns, st.st_size)
         except OSError:
             key = None  # unreadable binary: skip the cache
         if key in _verified:
