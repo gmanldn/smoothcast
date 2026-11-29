@@ -104,6 +104,7 @@ DESKTOP_STATE = {
     "stream_health": {},
     "session_id": "sess-1",
     "revision": 12,
+    "recovery": {"show": False, "level": "ok", "title": "", "detail": "", "stage": "ok"},
 }
 
 
