@@ -109,7 +109,7 @@ def initialize(path: Path | None = None) -> dict[str, str]:
         )
         connection.commit()
         return facts
-    except BaseException:
+    except BaseException:  # noqa: BLE001 - roll back the transaction on any failure, then re-raise
         connection.rollback()
         raise
     finally:
@@ -149,7 +149,7 @@ def append_activity(event_type: str, details: dict[str, Any] | None = None,
         )
         connection.commit()
         return int(cursor.lastrowid)
-    except BaseException:
+    except BaseException:  # noqa: BLE001 - roll back the transaction on any failure, then re-raise
         connection.rollback()
         raise
     finally:

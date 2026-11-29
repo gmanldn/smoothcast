@@ -138,7 +138,7 @@ class PyChromecastBackend:
         try:
             from pychromecast.error import RequestTimeout
         except ImportError:
-            self._request_timeout_errors = ()
+            self._request_timeout_errors: tuple[type[BaseException], ...] = ()
         else:
             self._request_timeout_errors = (RequestTimeout,)
 
