@@ -131,3 +131,27 @@ def test_ffmpeg_compatibility_cache_tracks_replaced_binary_and_retries_failure(
     assert streamer.require_compatible_ffmpeg() == (6, 1)
     assert streamer.require_compatible_ffmpeg() == (6, 1)
     assert probe.call_count == 3
+
+
+def test_long_playlist_startup_checks_only_required_files(tmp_path, monkeypatch):
+    session = streamer.Session()
+    session._playlist_name = streamer.HLS_NAME
+    playlist = tmp_path / streamer.HLS_NAME
+    names = [f"segment-{index}.ts" for index in range(5_000)]
+    playlist.write_text("#EXTM3U\n" + "\n".join(names) + "\n#EXT-X-ENDLIST\n",
+                        encoding="utf-8")
+    monkeypatch.setattr(streamer, "ROOT", tmp_path)
+    check = mock.Mock(wraps=session._nonempty_hls_file)
+    monkeypatch.setattr(session, "_nonempty_hls_file", check)
+    (tmp_path / names[0]).write_bytes(b"segment")
+
+    assert not session._first_segments_ready(playlist)
+    (tmp_path / names[1]).touch()
+    assert not session._first_segments_ready(playlist)
+    (tmp_path / names[1]).write_bytes(b"segment")
+    check.reset_mock()
+
+    assert session._first_segments_ready(playlist)
+    assert check.call_args_list == [mock.call(name) for name in names[:2]]
+    assert not session._playlist_is_complete(playlist)
+    assert check.call_args_list[-1] == mock.call(names[2])
