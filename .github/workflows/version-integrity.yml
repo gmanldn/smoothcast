@@ -6,6 +6,7 @@ on:
   push:
     branches: [develop]
     paths:
+      - .github/workflows/version-integrity.yml
       - src/version.py
       - scripts/ci/check_version_history.py
       - tests/test_version_history.py
