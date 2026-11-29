@@ -65,3 +65,40 @@ def test_design_doc_describes_mesh_member_tier_and_new_principle():
     doc = (Path(__file__).resolve().parents[1] / "docs" / "MESH_DESIGN.md").read_text()
     assert "Mesh member" in doc and "Public (beacon)" in doc and "Web client" in doc
     assert "Discovery is a hint, pairing is trust" not in doc and "Join other SmoothCast computers automatically" in doc
+
+
+def test_persisted_pins_are_validated_and_normalized(tmp_path):
+    p = tmp_path / "known_nodes.json"
+    p.write_text(json.dumps({"version": 1, "nodes": {
+        "node-valid": {"fp": FP1.upper(), "first_seen": 10, "name": "Valid"},
+        "node-invalid": {"fp": 123, "first_seen": 10, "name": "Invalid"},
+        "node-invalid-time": {"fp": FP2, "first_seen": float("inf"), "name": "Invalid"},
+        "../escape": {"fp": FP2, "first_seen": 10, "name": "Invalid"},
+    }}))
+    k = kn.Known(p)
+    assert list(k.nodes) == ["node-valid"]
+    assert k.observe("node-valid", FP1)["action"] == "join"
+
+
+def test_conflict_flood_is_bounded_and_never_replaces_pin():
+    k = kn.Known()
+    k.observe("node-valid", FP1)
+    for i in range(kn.MAX_CONFLICTS_PER_NODE + 20):
+        assert k.observe("node-valid", f"{i:032x}")["action"] == "identity_changed"
+    assert len(k.conflicts["node-valid"]["fps"]) == kn.MAX_CONFLICTS_PER_NODE
+    assert k.nodes["node-valid"]["fp"] == FP1
+    assert not k.accept("node-valid", None)
+
+
+def test_concurrent_observations_pin_exactly_one_identity():
+    from concurrent.futures import ThreadPoolExecutor
+    import threading
+
+    k = kn.Known()
+    barrier = threading.Barrier(2)
+    def observe(fp):
+        barrier.wait(timeout=5)
+        return k.observe("node-shared", fp)["action"]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert sorted(pool.map(observe, [FP1, FP2])) == ["identity_changed", "join"]
+    assert len(k.nodes) == 1
