@@ -41,10 +41,12 @@ class UpdateButton:
             return
         snap = runner.snapshot()
         now = time.monotonic()
-        if not self._pending and should_check(snap["state"], self._last, now):
-            self._last = now
-            rt = task_runtime.shared()
-            rt.submit("network", rt.scope(deadline=60.0), lambda _s: runner.check())
+        if self._pending:
+            self.button.set_sensitive(False)
+            return
+        if should_check(snap["state"], self._last, now):
+            self._start_check(runner)
+            return
         text = label_for(snap["state"])
         self.button.set_visible(text is not None)
         if text:
@@ -63,13 +65,21 @@ class UpdateButton:
         if state == "available":
             self._apply(runner, False)
             return
+        self._start_check(runner)
+
+    def _start_check(self, runner) -> None:
         self._pending = True
         self._last = time.monotonic()
         self.button.set_label("Checking…")
+        self.button.set_sensitive(False)
         rt = task_runtime.shared()
+
         def complete(_result, error):
             GLib.idle_add(self._check_done, error)
-        if rt.submit("network", rt.scope(deadline=60.0), lambda _s: runner.check(), complete) is None:
+
+        # The runner owns bounded I/O; an expiring task scope could suppress
+        # completion after staging took longer than the UI's former deadline.
+        if rt.submit("network", rt.scope(), lambda _s: runner.check(), complete) is None:
             self._check_done(True)
 
     def _check_done(self, error) -> bool:
@@ -80,15 +90,21 @@ class UpdateButton:
         return False
 
     def _apply(self, runner, confirmed: bool) -> None:
+        self._pending = True
+        self._last = time.monotonic()
+        self.button.set_label("Updating…")
+        self.button.set_sensitive(False)
         rt = task_runtime.shared()
         failed = {"ok": False, "message": "The update failed."}
-        if rt.submit("network", rt.scope(deadline=600.0), lambda _s: runner.apply(confirmed=confirmed),
-                     lambda result, error: GLib.idle_add(self._done, failed if error else result)) is None:
-            self.button.set_sensitive(True)
+        if rt.submit("network", rt.scope(), lambda _s: runner.apply(confirmed=confirmed),
+                     lambda result, error: GLib.idle_add(
+                         self._done, failed if error or result is None else result)) is None:
+            self._done(failed)
 
     def _done(self, result: dict) -> bool:
         runner = self._window.update_runner
         if result.get("needs_confirmation"):
+            self.button.set_label("Confirm restart…")
             dialog = Gtk.AlertDialog(message="Update and restart now?", detail=result["message"],
                                      buttons=["Cancel", "Update anyway"], cancel_button=0, default_button=0)
 
@@ -100,10 +116,13 @@ class UpdateButton:
                 if choice == 1:
                     self._apply(runner, True)
                 else:
-                    self.button.set_sensitive(True)
+                    self._pending = False
+                    self.refresh()
 
             dialog.choose(self._window, None, answered)
-        elif not result.get("ok"):
-            self.button.set_sensitive(True)
-            self.button.set_tooltip_text(result.get("message", "The update failed."))
+        else:
+            self._pending = False
+            self.refresh()
+            if not result.get("ok"):
+                self.button.set_tooltip_text(result.get("message", "The update failed."))
         return False
