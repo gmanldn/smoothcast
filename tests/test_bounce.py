@@ -160,6 +160,24 @@ def test_failed_handoff_does_not_launch_replacement(monkeypatch, capsys):
     assert "did not hand off" in capsys.readouterr().out
 
 
+def test_failed_install_verification_after_handoff_does_not_launch(monkeypatch, capsys):
+    monkeypatch.setattr(bounce, "_out", lambda *args: A)
+    monkeypatch.setattr(bounce, "_git", lambda *args, **kw: subprocess.CompletedProcess(args, 0, "", ""))
+    monkeypatch.setattr(bounce, "_saved_playback", lambda: True)
+    monkeypatch.setattr(bounce, "qualified_handoff", lambda: True)
+    monkeypatch.setattr(bounce, "_running", lambda: True)
+    monkeypatch.setattr(bounce, "_handoff_quit", lambda: True)
+    monkeypatch.setattr(bounce, "_prepare_install", lambda *args, **kwargs: False)
+    launched = []
+    monkeypatch.setattr(bounce, "_launch", lambda: launched.append(True))
+
+    assert bounce.main(["--local", "--restart"]) == 1
+    assert not launched
+    output = capsys.readouterr().out
+    assert "Could not verify the new build" in output
+    assert "Run sc.py to re-adopt" in output
+
+
 def test_quit_request_spawn_failure_clears_intent(tmp_path, monkeypatch):
     monkeypatch.syspath_prepend(str(Path(bounce.__file__).parent / "setup"))
     monkeypatch.syspath_prepend(str(Path(bounce.__file__).parent / "src"))
