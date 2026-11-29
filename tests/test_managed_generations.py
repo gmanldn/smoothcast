@@ -194,6 +194,25 @@ def test_staging_refuses_windows_reparse_directory(tmp_path):
         source_dir.rmdir()
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows file reparse regression")
+def test_staging_refuses_windows_reparse_file(tmp_path):
+    source, root, files = sample(tmp_path)
+    candidate = source / "src" / "entry.py"
+    candidate.unlink()
+    victim = tmp_path / "private-entry.py"
+    victim.write_text("private content")
+    try:
+        os.symlink(victim, candidate)
+    except (OSError, NotImplementedError):
+        pytest.skip("Windows symbolic-link creation is unavailable")
+
+    with pytest.raises(mg.StageError, match="reparse point"):
+        mg.stage_local_snapshot(root, source, COMMIT, files)
+    assert victim.read_text() == "private content"
+    assert not (root / "releases" / COMMIT).exists()
+    assert not list((root / "releases").glob(".staging-*"))
+
+
 def test_oversize_and_invalid_commit_are_rejected(tmp_path):
     source, root, files = sample(tmp_path)
     with pytest.raises(mg.StageError, match="immutable"):
