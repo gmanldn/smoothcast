@@ -408,6 +408,7 @@ const assert=require("node:assert/strict");
 let labels=[];
 const button={
   textContent:"Play / pause",title:"",
+  getAttribute(key){assert.equal(key,"aria-label");return this.ariaLabel},
   setAttribute(key,value){assert.equal(key,"aria-label");this.ariaLabel=value;labels.push(value)}
 };
 const document={querySelector(selector){
@@ -427,7 +428,7 @@ assert.match(button.title,/Resume playback.*for everyone/);
 renderPlaybackToggle("IDLE");
 assert.equal(button.textContent,"Play / pause");
 assert.match(button.ariaLabel,/Toggle playback/);
-assert.equal(labels.length,4);
+assert.equal(labels.length,3,"buffering and playing share the same label; do not rewrite it");
 """
     subprocess.run(["node", "-"], input=harness + controls + checks,
                    check=True, text=True, timeout=10)
@@ -1042,3 +1043,53 @@ def test_empty_states_tell_new_guests_what_to_do_next():
         assert f'"{state}"' in hide_rule
     assert "No other SmoothCast computers found on this network yet." in source
     assert "Nearby-computer discovery is unavailable on this network. This room still works." in source
+
+
+
+def test_home_workspace_preserves_all_media_actions_and_queue():
+    """One responsive workspace, no duplicated media controllers."""
+    page = room_html()
+    classes = {attrs.get("class") for _, attrs in page.elements}
+    assert {"home-workspace", "home-player-column"} <= classes
+    assert {"uploadCastNow", "homeChooseScreen", "quickQueueUpload", "subtitlesOpen",
+            "homeUpload", "homeYoutube", "homeMagnet", "homeFind", "queuePanel",
+            "linkAcquisition", "uploadCard", "queueIncomingPanel", "playback"} <= set(page.ids)
+    assert len(page.ids) == len(set(page.ids))
+    assert set(page.anchors) <= set(page.ids)
+
+
+def test_glance_queue_uses_authoritative_total_and_skips_unchanged_writes():
+    import shutil
+    import subprocess
+    import pytest
+
+    if not shutil.which("node"):
+        pytest.skip("Node.js required for glance regression")
+    script = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
+    start = script.index("function renderGlanceQueue(")
+    end = script.index("let hostSettingsLoaded", start)
+    harness = r"""
+const assert=require("node:assert/strict");
+let text="",label="",writes=0;
+const link={
+  get textContent(){return text},
+  set textContent(v){text=v;writes++},
+  getAttribute(k){assert.equal(k,"aria-label");return label},
+  setAttribute(k,v){assert.equal(k,"aria-label");label=v;writes++}
+};
+const $=id=>id==="glanceQueue"?link:null;
+"""
+    checks = r"""
+renderGlanceQueue([{title:"Film A"},{title:"Film B"}],101);
+assert.equal(text,"Film A · +100 more");
+assert.match(label,/100 more waiting/);
+assert.equal(writes,2);
+renderGlanceQueue([{title:"Film A"},{title:"Film B"}],101);
+assert.equal(writes,2,"unchanged snapshot must not cause DOM writes");
+renderGlanceQueue([{title:"Film B"}],1);
+assert.equal(text,"Film B");assert.equal(writes,4);
+renderGlanceQueue([],0);
+assert.equal(text,"Nothing waiting");assert.equal(writes,6);
+"""
+    subprocess.run(["node", "-"], input=harness + script[start:end] + checks,
+                   check=True, text=True, timeout=10)
