@@ -31,7 +31,7 @@ import uuid
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import agent_network  # noqa: E402
 import ticket_digest as td  # noqa: E402
-from ci import ship_patch, changelog  # noqa: E402
+from ci import ship_patch, changelog, closure_evidence  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO = "gmanldn/smoothcast"
@@ -2029,6 +2029,12 @@ def cmd_finish(a: argparse.Namespace) -> int:
                   or a.next.strip().lower() not in {"none", "complete", "no remaining work"}):
         print("deferred closure requires --checklist, --tests, and --next none")
         return 2
+    if defer:
+        try:
+            closure_evidence.selectors(a.tests)
+        except closure_evidence.EvidenceError as exc:
+            print(f"invalid required tests: {exc}")
+            return 2
     if a.close and (not a.verification.strip()
                     or "unverified" in a.verification.lower()
                     or "not run" in a.verification.lower()
@@ -2229,6 +2235,8 @@ def cmd_reconcile(a: argparse.Namespace) -> int:
             if _ancestor(sha, "origin/develop") and (url := regression_run(sha)):
                 tested, run = sha, url
                 break
+    reports = None
+    report_error = None
     for number in numbers[:max(1, min(a.limit, 30))]:
         ready = _closure_ready(number, tested) if run else None
         if not ready:
@@ -2236,7 +2244,25 @@ def cmd_reconcile(a: argparse.Namespace) -> int:
             continue
         source, body = ready
         print(f"#{number}: REVIEW required tests at {tested[:12]} ({run})")
-        print(next(line for line in body.splitlines() if line.startswith("Required tests: ")))
+        required = next(line.removeprefix("Required tests: ") for line in body.splitlines()
+                        if line.startswith("Required tests: "))
+        print(f"Required tests: {required}")
+        evidence = ""
+        if a.close or getattr(a, "check_tests", False):
+            try:
+                if report_error:
+                    raise closure_evidence.EvidenceError(report_error)
+                if reports is None:
+                    try:
+                        reports = closure_evidence.fetch_reports(REPO, tested, int(run.rsplit("/", 1)[-1]))
+                    except closure_evidence.EvidenceError as exc:
+                        report_error = str(exc)
+                        raise
+                evidence = closure_evidence.check(reports, required)
+            except closure_evidence.EvidenceError as exc:
+                print(f"#{number}: WAIT — {exc}")
+                continue
+            print(f"#{number}: JUnit verified — {evidence}")
         if not a.close:
             continue
         # Reuse the normal claim protocol before changing an issue. No source
@@ -2251,7 +2277,8 @@ def cmd_reconcile(a: argparse.Namespace) -> int:
             marker = f"<!-- sc-close v1 issue={number} sha={source} -->"
             posted = gh("-X", "POST", f"repos/{REPO}/issues/{number}/comments", "-f",
                         f"body=Deferred acceptance reviewed at {tested}.\n"
-                        f"Verification: {a.verification.strip()}\nCI: {run}\n{marker}")
+                        f"Verification: {a.verification.strip()}\n"
+                        f"JUnit: {evidence}\nCI: {run}\n{marker}")
             if not isinstance(posted, dict) or type(posted.get("id")) is not int:
                 raise td.DigestError("GitHub did not confirm closure evidence")
             close_issue(number)
@@ -2412,6 +2439,8 @@ def build_parser() -> argparse.ArgumentParser:
     reconcile.add_argument("numbers", nargs="*", type=int, help="explicit issues; default recent queue")
     reconcile.add_argument("--limit", type=int, default=10, help="maximum candidates per sweep (1-30)")
     reconcile.add_argument("--tested-sha", default="", help="exact tested develop SHA; default current")
+    reconcile.add_argument("--check-tests", action="store_true",
+                           help="download exact-run JUnit once and check named cases for the sweep")
     reconcile.add_argument("--close", action="store_true", help="close one reviewed candidate after evidence")
     reconcile.add_argument("--verification", default="", help="actual required test results, including skips")
     reconcile.set_defaults(fn=cmd_reconcile)

@@ -1169,6 +1169,9 @@ def test_reconcile_closes_only_after_review_and_recheck(monkeypatch):
     monkeypatch.setattr(agent, "git", lambda *a, **kw: sha)
     monkeypatch.setattr(agent, "_ancestor", lambda *a: True)
     monkeypatch.setattr(agent, "regression_run", lambda s: run)
+    monkeypatch.setattr(agent.closure_evidence, "fetch_reports", lambda *a: {
+        platform: [("tests.test_core", "test_example", "passed")]
+        for platform in agent.closure_evidence.PLATFORMS})
     monkeypatch.setattr(agent, "_closure_ready", lambda *a, **kw: ready)
     monkeypatch.setattr(agent, "cmd_claim", lambda a: calls.append("claim") or 0)
     monkeypatch.setattr(agent, "gh", lambda *a: calls.append("record") or {"id": 10})
