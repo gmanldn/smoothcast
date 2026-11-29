@@ -411,28 +411,28 @@ def run_once(installed: Path, *, stage_root: Path, facts, flip, apply, enabled: 
     if not healthy:
         log("SmoothCast update: staged build failed the GUI-free health probe; current build kept.")
         return "wait"
-    # Staging can take minutes. Never use the pre-download playback, transfer
-    # or singleton snapshot to authorise stopping the current primary.
-    try:
-        f = facts(Path(installed))
-    except Exception as exc:  # noqa: BLE001 - unknown live state must defer activation
-        log(f"SmoothCast update: staged; live safety check failed ({type(exc).__name__}).")
-        return "wait"
     try:
         qualified = bool(verdict_fn(tip)) if verdict_fn is not None else False
     except Exception:  # noqa: BLE001 - an unavailable verdict must defer activation
         qualified = False
     record_verdict(Path(stage_root), tip, qualified)
+    if qualified and validate_fn is not None:
+        if not validate_fn(stage, tip):
+            log("SmoothCast update: staged revision or forward ancestry could not be verified; current build kept.")
+            return "wait"
+    # Network verdict and Git validation can also take time. Sample live state
+    # only after all potentially slow checks, immediately before the gate.
+    try:
+        f = facts(Path(installed))
+    except Exception as exc:  # noqa: BLE001 - unknown live state must defer activation
+        log(f"SmoothCast update: staged; live safety check failed ({type(exc).__name__}).")
+        return "wait"
     action, message = decide_flip(
         installed=True, enabled=enabled, staged_commit=tip, running_commit=f.get("running_commit"),
         primaries=f.get("primaries", 1), playback=bool(f.get("playback", True)),
         handoff_ok=bool(f.get("handoff_ok", False)), transfers=f.get("transfers"),
         qualified=qualified)
     log(f"SmoothCast update: {message}")
-    if action in ("flip", "start") and validate_fn is not None:
-        if not validate_fn(stage, tip):
-            log("SmoothCast update: staged revision or forward ancestry could not be verified; current build kept.")
-            return "wait"
     if action == "flip":
         return "flip" if flip(stage, tip) else "wait"
     if action == "start":
