@@ -862,3 +862,24 @@ def test_helper_acknowledges_before_waiting(tmp_path):
                           install=lambda *_: ev.append("install") or True,
                           launch_app=lambda _: ev.append("launch"))
     assert ev == ["ready", "wait", "install", "launch"]
+
+
+def test_cycle_rechecks_activity_after_verdict_and_final_validation(tmp_path):
+    import pytest
+    for slow_check in ("verdict", "validation"):
+        for activity in ({"playback": True}, {"transfers": True}, {"primaries": 2}):
+            state = dict(running_commit="b" * 40, primaries=1, playback=False,
+                         handoff_ok=False, transfers=False)
+
+            def check(which):
+                if slow_check == which:
+                    state.update(activity)
+                return True
+
+            assert A.run_once(
+                tmp_path, stage_root=tmp_path / "stage", facts=lambda _: state.copy(),
+                flip=lambda *_: pytest.fail("unsafe flip"),
+                apply=lambda *_: pytest.fail("unsafe install"),
+                tip_fn=lambda: TIP, stage_fn=lambda root, tip: root / tip[:12],
+                verdict_fn=lambda _: check("verdict"), probe_fn=lambda _: True,
+                validate_fn=lambda *_: check("validation"), log=lambda _: None) == "wait"
