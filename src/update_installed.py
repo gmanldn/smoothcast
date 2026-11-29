@@ -129,6 +129,14 @@ class InstalledRunner:
         if not self._spawn(tip, os.getpid()):
             self._set("failed", "The update could not be started. Nothing was changed.", 0)
             return {"ok": False, "message": self.message}
+        # A stream may start while the helper is acquiring its lock/probing.
+        if self._busy():
+            keep = bool(self._intent) and bool(self._preserve())
+            if not keep and not confirmed:
+                self._set("available", "Playback started; retry when idle.", 1, tip)
+                return {"ok": False, "message": self.message}
+        else:
+            keep = False
         if keep:
             try:
                 self._intent[0]()

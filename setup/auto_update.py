@@ -882,6 +882,13 @@ def apply_staged(installed: Path, tip: str, *, wait_pid: int | None = None, stag
     if validate_fn is not None and not validate_fn(stage, tip):
         log("SmoothCast update: staged revision or forward ancestry could not be verified; nothing changed.")
         return False
+    import checkout_refresh
+    import paths
+    previous = checkout_refresh.installed_revision(Path(installed))
+    snapshot = snapshot_install(Path(installed), paths.cache_dir(), log=log) if previous else None
+    if previous and snapshot is None:
+        log("SmoothCast update: rollback copy unavailable; current build kept.")
+        return False
     if ready is not None:
         try:
             ready()
@@ -894,10 +901,6 @@ def apply_staged(installed: Path, tip: str, *, wait_pid: int | None = None, stag
                 log("SmoothCast update: the running node did not exit; it is untouched.")
                 return False
             sleep(0.1)
-    import checkout_refresh
-    import paths
-    previous = checkout_refresh.installed_revision(Path(installed))
-    snapshot = snapshot_install(Path(installed), paths.cache_dir(), log=log) if previous else None
     ok = (install or install_build)(installed, stage, tip)
     if not ok:
         log("SmoothCast update: could not verify the new build; restarting the previous one.")

@@ -209,3 +209,19 @@ def test_spawn_failure_never_writes_restart_intent():
     r.check()
     assert not r.apply()["ok"]
     assert ev == [("stage", TIP), ("spawn", TIP)]
+
+
+def test_playback_start_during_helper_readiness_does_not_quit():
+    r, ev = make()
+    playing = {"active": False}
+    r._busy = lambda: playing["active"]
+
+    def spawn(*_):
+        playing["active"] = True
+        return True
+
+    r._spawn = spawn
+    r.check()
+    assert not r.apply()["ok"]
+    assert ev == [("stage", TIP)]
+    assert r.snapshot()["state"] == "available"
