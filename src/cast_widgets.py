@@ -199,10 +199,11 @@ class SeekBar(Gtk.DrawingArea):
         self.add_controller(motion)
 
     def set_state(self, position, duration, buffered, unknown_length=False) -> None:
-        self.unknown_length = bool(unknown_length) and not duration
-        self.position = position or 0.0
-        self.duration = duration or 0.0
-        self.buffered = buffered or 0.0
+        next_state = (position or 0.0, duration or 0.0, buffered or 0.0,
+                      bool(unknown_length) and not duration)
+        if next_state == (self.position, self.duration, self.buffered, self.unknown_length):
+            return  # Identical receiver observations need neither redraw nor AT work.
+        self.position, self.duration, self.buffered, self.unknown_length = next_state
         slider_accessibility.sync_position(self, Gtk, self.position, self.duration)
         self.queue_draw()
 
