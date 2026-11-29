@@ -1,8 +1,9 @@
-"""Shared visual scales consumed by the GTK app and browser room (#708).
+"""Shared visual tokens consumed by the GTK app and browser room (#708).
 
-Semantic colours remain platform-owned: libadwaita on GTK and the accessible,
-user-accent-aware palette in ``design_tokens`` on the web. Geometry and type
-scales are emitted as browser custom properties and concrete GTK CSS values.
+Colour roles are shared while their values remain platform-owned: libadwaita
+on GTK and the accessible, user-accent-aware palette in ``design_tokens`` on
+the web. Geometry and type scales are emitted as browser custom properties
+and concrete GTK CSS values.
 """
 from __future__ import annotations
 
@@ -13,6 +14,14 @@ RADIUS = {"sm": 10, "md": 14, "lg": 22, "pill": 999}
 SPACING = {"xs": 4, "sm": 8, "md": 12, "lg": 16, "xl": 22}
 TYPE = {"body": "16px", "caption": ".9em", "eyebrow": ".8em", "hero": "1.65rem"}
 FONT_FAMILY = 'ui-rounded,"SF Pro Rounded","Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,sans-serif'
+# A semantic palette bridge keeps component intent common while preserving
+# each platform's contrast and user appearance controls.
+COLOR = {
+    "surface": {"gtk": "@card_bg_color", "web": "--card"},
+    "text": {"gtk": "@card_fg_color", "web": "--text"},
+    "accent": {"gtk": "@accent_color", "web": "--accent"},
+    "danger": {"gtk": "@error_color", "web": "--danger"},
+}
 ROOM_GLANCE_FIELDS = (
     {"key": "now_playing", "label": "Now playing", "web_id": "glanceTitle",
      "initial": "Nothing playing", "gtk_slot": "hero"},
@@ -55,10 +64,12 @@ def gtk_panel_tabs() -> tuple[tuple[str, str, str], ...]:
 
 
 def web_css() -> str:
-    """Return root custom properties for shared geometry and type scales."""
+    """Return root custom properties for shared geometry, type and colour roles."""
     values = [*( (f"--sc-radius-{name}", f"{value}px") for name, value in RADIUS.items()),
               *( (f"--sc-space-{name}", f"{value}px") for name, value in SPACING.items()),
               *( (f"--sc-type-{name}", value) for name, value in TYPE.items()),
+              *( (f"--sc-color-{name}", f"var({value['web']})")
+                 for name, value in COLOR.items()),
               ("--sc-font-family", FONT_FAMILY)]
     return ":root{" + "".join(f"{name}:{value};" for name, value in values) + "}"
 
@@ -81,7 +92,9 @@ def web_glance_html() -> str:
 
 
 def apply_gtk(css: bytes) -> bytes:
-    """Apply shared scales to matching GTK component rules."""
+    """Apply shared colour roles and scales to matching GTK component rules."""
+    for name, value in COLOR.items():
+        css = css.replace(f"SC_COLOR({name})".encode(), value["gtk"].encode())
     # Keep the shared hero/card vocabulary identical on GTK and in browser CSS.
     css = css.replace(b".card {\n    padding: 18px;\n    border-radius: 16px;",
                       f".card {{\n    padding: {SPACING['xl']}px;\n    border-radius: {RADIUS['md']}px;".encode())
