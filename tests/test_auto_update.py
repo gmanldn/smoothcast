@@ -827,3 +827,38 @@ def test_apply_refuses_changed_stage_before_waiting(tmp_path):
                               install=lambda *_: ev.append("install"),
                               launch_app=lambda _: ev.append("launch"))
     assert not ev
+
+
+def test_update_lock_is_distinct_from_copy_lock_and_released(tmp_path):
+    import install_location
+    import pytest
+    root = tmp_path / "app"
+    with install_location.update_lock(root):
+        with pytest.raises(install_location.InstallBusy):
+            with install_location.update_lock(root):
+                pass
+        with install_location._transaction_lock(root):
+            pass
+    with install_location.update_lock(root):
+        pass
+
+
+def test_helper_acknowledges_only_after_preflight(tmp_path):
+    ev = []
+    assert not A.apply_staged(tmp_path / "app", TIP, wait_pid=42,
+                              stage_root=_stage_dir(tmp_path),
+                              probe_fn=lambda _: True, validate_fn=lambda *_: False,
+                              ready=lambda: ev.append("ready"),
+                              alive=lambda _: ev.append("wait") or False)
+    assert not ev
+
+
+def test_helper_acknowledges_before_waiting(tmp_path):
+    ev = []
+    assert A.apply_staged(tmp_path / "app", TIP, wait_pid=42,
+                          stage_root=_stage_dir(tmp_path), probe_fn=lambda _: True,
+                          ready=lambda: ev.append("ready"),
+                          alive=lambda _: ev.append("wait") or False,
+                          install=lambda *_: ev.append("install") or True,
+                          launch_app=lambda _: ev.append("launch"))
+    assert ev == ["ready", "wait", "install", "launch"]

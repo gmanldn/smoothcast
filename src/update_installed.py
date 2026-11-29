@@ -11,6 +11,7 @@ separate processes and keep running.
 from __future__ import annotations
 
 import os
+from contextlib import nullcontext
 import subprocess
 import sys
 import threading
@@ -20,12 +21,13 @@ from pathlib import Path
 class InstalledRunner:
     def __init__(self, root, *, stage_root, installed_rev, latest, stage, spawn_apply, busy=lambda: False,
                  preserve=lambda: False, intent=None, quit_app=lambda: None, channel: str = "develop",
-                 qualified=lambda _sha: True, preflight=lambda _sha: True) -> None:
+                 qualified=lambda _sha: True, preflight=lambda _sha: True, transaction=nullcontext) -> None:
         self.root, self.stage_root, self.channel = Path(root), Path(stage_root), channel
         self._rev, self._latest, self._stage = installed_rev, latest, stage
         self._spawn, self._busy, self._preserve = spawn_apply, busy, preserve
         self._intent, self._quit, self._qualified = intent, quit_app, qualified
         self._preflight = preflight
+        self._transaction = transaction
         self._lock = threading.Lock()
         self.state, self.message, self.behind, self.tip = "idle", "Not checked yet.", 0, None
 
@@ -50,6 +52,14 @@ class InstalledRunner:
             if self.state in ("checking", "updating", "restarting"):
                 return self._snap()
             self.state, self.message, self.behind, self.tip = "checking", "Checking for updates…", 0, None
+        try:
+            with self._transaction():
+                return self._check_owned()
+        except OSError:
+            self._set("failed", "Another update is in progress. Check again shortly.", 0)
+            return self.snapshot()
+
+    def _check_owned(self) -> dict:
         try:
             running = self._rev(self.root)
             tip = self._latest()
@@ -114,18 +124,18 @@ class InstalledRunner:
                         "message": "Something is playing. Updating restarts SmoothCast and interrupts it."}
         else:
             keep = False
+        # The helper must own the cross-process lock and pass its own checks
+        # before we write a restart intent or request GUI shutdown.
+        if not self._spawn(tip, os.getpid()):
+            self._set("failed", "The update could not be started. Nothing was changed.", 0)
+            return {"ok": False, "message": self.message}
         if keep:
             try:
                 self._intent[0]()
-            except Exception:  # noqa: BLE001 - no intent means the stream would stop; ask instead
-                self._set("available", "Could not preserve playback; confirm to update anyway.", tip=tip)
+            except Exception:  # noqa: BLE001 - leave GUI running; helper times out
+                self._set("available", "Could not preserve playback; retry when idle.", tip=tip)
                 return {"ok": False, "needs_confirmation": True,
                         "message": "Playback could not be kept through the update. Update anyway?"}
-        if not self._spawn(tip, os.getpid()):
-            if keep:
-                self._intent[1]()
-            self._set("failed", "The update could not be started. Nothing was changed.", 0)
-            return {"ok": False, "message": self.message}
         self._set("restarting", "Installing. Restarting controls; playback continues…" if keep
                   else "Installing. Restarting SmoothCast…", 0)
         self._quit()
@@ -137,11 +147,22 @@ def spawn_apply(root: Path, tip: str, pid: int) -> bool:
     script = Path(root) / "setup" / "auto_update.py"
     if not script.is_file():
         return False
-    detach = ({"creationflags": 0x00000008 | 0x00000200} if os.name == "nt" else {"start_new_session": True})
+    if not sys.platform.startswith("linux"):
+        return False  # installed updater CLI is Linux-only
+    import select
+    reader, writer = os.pipe()
     try:
-        subprocess.Popen([sys.executable, str(script), "--installed", str(root), "--apply", tip,
-                          "--wait-pid", str(pid)], cwd=str(root), stdin=subprocess.DEVNULL,
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **detach)
+        try:
+            child = subprocess.Popen(
+                [sys.executable, str(script), "--installed", str(root), "--apply", tip,
+                 "--wait-pid", str(pid), "--ready-fd", str(writer)],
+                cwd=str(root), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL, start_new_session=True, pass_fds=(writer,))
+        finally:
+            os.close(writer)
+        readable, _, _ = select.select([reader], [], [], 180.0)
+        return bool(readable and os.read(reader, 1) == b"R" and child.poll() is None)
     except OSError:
         return False
-    return True
+    finally:
+        os.close(reader)

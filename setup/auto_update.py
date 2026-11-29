@@ -847,7 +847,8 @@ def pid_alive(pid: int) -> bool:
 
 def apply_staged(installed: Path, tip: str, *, wait_pid: int | None = None, stage_root: Path | None = None,
                  wait_s: float = 45.0, alive=pid_alive, sleep=time.sleep, install=None,
-                 launch_app=None, verdict_fn=None, probe_fn=health_probe, validate_fn=None, log=print) -> bool:
+                 launch_app=None, verdict_fn=None, probe_fn=health_probe, validate_fn=None,
+                 ready=None, log=print) -> bool:
     """Detached helper: wait for the GUI that asked, install the staged build, relaunch. Never kills anything.
 
     A failed install still relaunches the previous build (the installer rolls itself back).
@@ -881,6 +882,11 @@ def apply_staged(installed: Path, tip: str, *, wait_pid: int | None = None, stag
     if validate_fn is not None and not validate_fn(stage, tip):
         log("SmoothCast update: staged revision or forward ancestry could not be verified; nothing changed.")
         return False
+    if ready is not None:
+        try:
+            ready()
+        except OSError:
+            return False
     if wait_pid:
         deadline = time.monotonic() + wait_s
         while alive(wait_pid):
@@ -908,6 +914,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--run", action="store_true", help="one check/stage/switch cycle")
     parser.add_argument("--apply", metavar="SHA", help="install this staged build (detached helper)")
     parser.add_argument("--wait-pid", type=int, help="wait for this GUI process to exit first")
+    parser.add_argument("--ready-fd", type=int, help=argparse.SUPPRESS)
     parser.add_argument("--install-timer", action="store_true", help="enable the 10-minute systemd user timer")
     parser.add_argument("--installed", default=str(Path(__file__).resolve().parents[1]))
     args = parser.parse_args(argv)
@@ -919,28 +926,45 @@ def main(argv: list[str] | None = None) -> int:
         for path in install_timer(installed):
             print(f"SmoothCast update: wrote {path}")
         return 0
-    if args.apply:
-        _paths(installed)
-        import checkout_refresh
-        return 0 if apply_staged(installed, args.apply, wait_pid=args.wait_pid,
-                                 verdict_fn=qualified_regression,
-                                 probe_fn=lambda stage: health_probe(stage, installed=installed),
-                                 validate_fn=lambda stage, tip: validate_staged(
-                                     stage, tip, checkout_refresh.installed_revision(installed))) else 1
-    if args.run:
-        _paths(installed)
-        import paths
-        import checkout_refresh
-        stage_root = paths.cache_dir() / "staged-develop"
-        run_once(installed, stage_root=stage_root, facts=gather_facts,
-                 tip_fn=lambda: latest_qualified_tip(stage_root, checkout_refresh.installed_revision(installed)),
-                 flip=lambda s, t: handoff_and_install(installed, s, t),
-                 apply=lambda s, t: install_build(installed, s, t), enabled=setting_enabled(installed),
-                 verdict_fn=qualified_regression,
-                 probe_fn=lambda stage: health_probe(stage, installed=installed),
-                 validate_fn=lambda stage, tip: validate_staged(
-                     stage, tip, checkout_refresh.installed_revision(installed)))
-        return 0
+    if args.run or args.apply:
+        import install_location
+
+        def signal_ready():
+            # A private inherited pipe acknowledges lock ownership and preflight.
+            # No marker file or PID-only readiness guess.
+            try:
+                os.write(args.ready_fd, b"R")
+            finally:
+                os.close(args.ready_fd)
+
+        try:
+            with install_location.update_lock(installed):
+                if args.apply:
+                    _paths(installed)
+                    import checkout_refresh
+                    return 0 if apply_staged(installed, args.apply, wait_pid=args.wait_pid,
+                                             ready=signal_ready if args.ready_fd is not None else None,
+                                             verdict_fn=qualified_regression,
+                                             probe_fn=lambda stage: health_probe(stage, installed=installed),
+                                             validate_fn=lambda stage, tip: validate_staged(
+                                                 stage, tip, checkout_refresh.installed_revision(installed))) else 1
+                if args.run:
+                    _paths(installed)
+                    import paths
+                    import checkout_refresh
+                    stage_root = paths.cache_dir() / "staged-develop"
+                    run_once(installed, stage_root=stage_root, facts=gather_facts,
+                             tip_fn=lambda: latest_qualified_tip(stage_root, checkout_refresh.installed_revision(installed)),
+                             flip=lambda s, t: handoff_and_install(installed, s, t),
+                             apply=lambda s, t: install_build(installed, s, t), enabled=setting_enabled(installed),
+                             verdict_fn=qualified_regression,
+                             probe_fn=lambda stage: health_probe(stage, installed=installed),
+                             validate_fn=lambda stage, tip: validate_staged(
+                                 stage, tip, checkout_refresh.installed_revision(installed)))
+                    return 0
+        except OSError as exc:
+            print(f"SmoothCast update: transaction unavailable ({exc}); current build kept.")
+            return 1 if args.apply else 0
     parser.print_help()
     return 0
 
