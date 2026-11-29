@@ -46,6 +46,12 @@ profile mismatch is reported without comparing unrelated machines. This fake
 measures protocol/status latency only; it does not claim physical-device
 time-to-first-frame or playback success.
 
+The same artifact reports a repeated microbenchmark of the in-memory
+`reliability_metrics.observe` status hook against a no-op callback. It records
+median nanoseconds per event and the measured delta; this is descriptive, not a
+gate, because hosted-runner scheduling noise makes small callback timings
+unstable. Persistence, diagnostics and disk I/O are outside the measured loop.
+
 The first matching-run artifact is the baseline source. Check in its profile
 and median as `docs/reliability-baseline-ubuntu-24.04.json`; do not substitute
 a developer workstation measurement. Targets for physical playback, recovery,

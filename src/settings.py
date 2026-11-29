@@ -11,11 +11,13 @@ migrate; never read these keys by literal outside this module.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 
 import accent as accent_presets
 import density as density_presets
 
 UPDATE_CHANNELS = ("develop", "main")
+COLOR_SCHEMES = ("default", "force-light", "prefer-dark")
 
 
 def _flag(cfg: dict, key: str, default: bool) -> bool:
@@ -35,12 +37,16 @@ class AppearanceSettings:
     accent: str = accent_presets.DEFAULT_ID
     density: str = density_presets.DEFAULT_ID
     auto_theme: bool = False
+    color_scheme: str = "prefer-dark"
 
     @classmethod
     def from_config(cls, cfg: dict) -> "AppearanceSettings":
         return cls(accent=accent_presets.normalize(cfg.get("accent")),
                    density=density_presets.normalize(cfg.get("density")),
-                   auto_theme=_flag(cfg, "auto_theme", False))
+                   auto_theme=_flag(cfg, "auto_theme", False),
+                   color_scheme=(cfg.get("color_scheme")
+                                 if cfg.get("color_scheme") in COLOR_SCHEMES
+                                 else "prefer-dark"))
 
 
 @dataclass(frozen=True)
@@ -116,6 +122,56 @@ class PlaybackSettings:
                    loop=_flag(cfg, "loop", False), loop_all=_flag(cfg, "loop_all", False))
 
 
+def _strings(cfg: dict, key: str, *, limit: int) -> tuple[str, ...]:
+    value = cfg.get(key)
+    if not isinstance(value, (list, tuple)):
+        return ()
+    return tuple(item for item in value if isinstance(item, str) and item)[:limit]
+
+
+@dataclass(frozen=True)
+class RoomSettings:
+    """Validated labels and user pins used by the desktop room surface."""
+
+    name: str = "Your room"
+    media_favourites: tuple[str, ...] = ()
+
+    @classmethod
+    def from_config(cls, cfg: dict) -> "RoomSettings":
+        name = cfg.get("room_name", "Your room")
+        return cls(name=name if isinstance(name, str) else "Your room",
+                   media_favourites=_strings(cfg, "favourites", limit=16))
+
+
+@dataclass(frozen=True)
+class TargetSettings:
+    """Validated selected receiver and bounded picker preferences."""
+
+    device: str = ""
+    last_used: tuple[tuple[str, float], ...] = ()
+    favourites: tuple[str, ...] = ()
+
+    @classmethod
+    def from_config(cls, cfg: dict) -> "TargetSettings":
+        device = cfg.get("device", "")
+        recent = cfg.get("device_last_used", {})
+        if not isinstance(recent, dict):
+            recent = {}
+        valid_recent = []
+        for name, value in recent.items():
+            if not isinstance(name, str) or isinstance(value, bool) or not isinstance(value, (int, float)):
+                continue
+            try:
+                timestamp = float(value)
+            except OverflowError:
+                continue
+            if math.isfinite(timestamp):
+                valid_recent.append((name, timestamp))
+        return cls(device=device if isinstance(device, str) else "",
+                   last_used=tuple(sorted(valid_recent, key=lambda pair: pair[1], reverse=True)[:32]),
+                   favourites=_strings(cfg, "device_favourites", limit=16))
+
+
 @dataclass(frozen=True)
 class Settings:
     update: UpdateSettings
@@ -123,10 +179,13 @@ class Settings:
     audio: AudioSettings = AudioSettings()
     playback: PlaybackSettings = PlaybackSettings()
     appearance: AppearanceSettings = AppearanceSettings()
+    room: RoomSettings = RoomSettings()
+    targets: TargetSettings = TargetSettings()
 
     @classmethod
     def from_config(cls, cfg: object) -> "Settings":
         data = cfg if isinstance(cfg, dict) else {}
         return cls(update=UpdateSettings.from_config(data), portal=PortalSettings.from_config(data),
                    audio=AudioSettings.from_config(data), playback=PlaybackSettings.from_config(data),
-                   appearance=AppearanceSettings.from_config(data))
+                   appearance=AppearanceSettings.from_config(data),
+                   room=RoomSettings.from_config(data), targets=TargetSettings.from_config(data))

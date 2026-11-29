@@ -15,6 +15,7 @@ import pathlib
 from async_jobs import UserFacingError
 from cast_ab_repeat_ui import AbRepeatUiMixin
 from cast_remote_url import RemoteUrlCastMixin
+from cast_session_controls import SessionControlsMixin
 from utils import pretty_title
 import threading
 
@@ -63,7 +64,7 @@ import cast_failure_code
 from cast_widgets import CONFIG_DIR, save_config, fmt_time, Async
 
 
-class SessionMixin(AbRepeatUiMixin, RemoteUrlCastMixin):
+class SessionMixin(SessionControlsMixin, AbRepeatUiMixin, RemoteUrlCastMixin):
     def cast_selected(self) -> None:
         path = None
         if self.selected_index is not None and self.selected_index < len(self.queue):
@@ -831,30 +832,6 @@ class SessionMixin(AbRepeatUiMixin, RemoteUrlCastMixin):
         Async.run(work, done=done, failed=failed, domain="media")
 
 
-    def _skip_back1(self) -> None:
-        self._frame_step(-1)
-
-
-    def _skip_back10(self) -> None:
-        self._skip(-10)
-
-
-    def _skip_back30(self) -> None:
-        self._skip(-30)
-
-
-    def _skip_forward1(self) -> None:
-        self._frame_step(1)
-
-
-    def _skip_forward10(self) -> None:
-        self._skip(10)
-
-
-    def _skip_forward30(self) -> None:
-        self._skip(30)
-
-
     def on_next(self) -> None:
         if self.now_playing in self.queue:
             index = self.queue.index(self.now_playing)
@@ -1188,37 +1165,6 @@ class SessionMixin(AbRepeatUiMixin, RemoteUrlCastMixin):
 
 
 
-
-
-    def _toggle_fullscreen(self) -> None:
-        self._remember_normal_geometry()
-        # Gtk4 exposes fullscreen()/unfullscreen(), not set_fullscreen().
-        if self.is_fullscreen():
-            self.unfullscreen()
-        else:
-            self.fullscreen()
-
-
-    def _toggle_theater(self) -> None:
-        self._remember_normal_geometry()
-        if self.is_maximized():
-            self.unmaximize()
-        else:
-            self.maximize()
-        self.toast("Theater mode " + ("on" if self.is_maximized() else "off"))
-
-
-    def _toggle_auto_shutdown(self) -> None:
-        self.cfg["auto_shutdown"] = not self.cfg.get("auto_shutdown", False)
-        save_config(self.cfg)
-        self.toast("Auto-shutdown " + ("on" if self.cfg["auto_shutdown"] else "off"))
-
-
-    def _toggle_auto_theme(self) -> None:
-        self.cfg["auto_theme"] = not self.cfg.get("auto_theme", False)
-        save_config(self.cfg)
-        self._apply_color_scheme()
-        self.toast("Auto theme " + ("on" if self.cfg["auto_theme"] else "off"))
 
 
     def _cast_failed(self, message: str) -> None:

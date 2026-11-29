@@ -104,11 +104,15 @@ def test_portal_stays_local_and_unprivileged():
 
 
 def test_upload_picker_has_actionable_disabled_state():
-    """No file selected must not offer a button that silently does nothing."""
-    text = portal._HTML
-    assert 'id="uploadSelectionHint"' in text
-    assert 'aria-describedby="uploadSelectionHint" disabled' in text
-    assert '$("uploadButton").disabled=uploading||!file||!!invalid;' in text
+    """The initially disabled upload action has an accessible, useful explanation."""
+    page = room_html()
+    by_id = {attrs["id"]: (tag, attrs) for tag, attrs in page.elements if "id" in attrs}
+    button_tag, button = by_id["uploadButton"]
+    hint_tag, hint = by_id["uploadSelectionHint"]
+    assert button_tag == "button" and "disabled" in button
+    assert hint_tag == "p" and hint.get("class") == "field-hint"
+    assert button.get("aria-describedby") == hint["id"]
+    assert "Choose files" in " ".join(page.text)
 
 
 def test_upload_button_state_transitions_in_headless_browser_js():

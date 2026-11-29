@@ -28,9 +28,27 @@ def test_appearance_settings_normalize_choices_and_validate_switch():
     assert defaults == st.AppearanceSettings()
     configured = st.Settings.from_config({
         "accent": "teal", "density": "spacious", "auto_theme": True,
+        "color_scheme": "force-light",
     })
-    assert configured.appearance == st.AppearanceSettings("teal", "spacious", True)
+    assert configured.appearance == st.AppearanceSettings("teal", "spacious", True, "force-light")
     invalid = st.AppearanceSettings.from_config({
         "accent": "ultraviolet", "density": "tiny", "auto_theme": "yes",
+        "color_scheme": "force-dark",
     })
     assert invalid == st.AppearanceSettings()
+
+
+def test_room_and_target_settings_validate_and_bound_picker_state():
+    settings = st.Settings.from_config({
+        "room_name": 42,
+        "favourites": ["/media/a", 4, "", "/media/b"],
+        "device": 12,
+        "device_last_used": {"TV": 5, "bad": float("inf"), "bool": True,
+                             "huge": 10 ** 10000},
+        "device_favourites": ["TV", None, "Speaker"],
+    })
+    assert settings.room.name == "Your room"
+    assert settings.room.media_favourites == ("/media/a", "/media/b")
+    assert settings.targets.device == ""
+    assert settings.targets.last_used == (("TV", 5.0),)
+    assert settings.targets.favourites == ("TV", "Speaker")
