@@ -883,3 +883,46 @@ def test_cycle_rechecks_activity_after_verdict_and_final_validation(tmp_path):
                 tip_fn=lambda: TIP, stage_fn=lambda root, tip: root / tip[:12],
                 verdict_fn=lambda _: check("verdict"), probe_fn=lambda _: True,
                 validate_fn=lambda *_: check("validation"), log=lambda _: None) == "wait"
+
+
+def test_failed_candidate_spawn_recovers_previous_sources(tmp_path, monkeypatch):
+    import types
+    previous = "b" * 40
+    installed = _install_tree(tmp_path / "app", previous)
+    snapshot = A.snapshot_install(installed, tmp_path / "cache")
+    (installed / "src" / ".smoothcast-build").write_text(TIP + "\n", encoding="ascii")
+    (installed / "src" / "app.py").write_text("new\n", encoding="utf-8")
+    monkeypatch.setitem(sys.modules, "launch", types.SimpleNamespace(gui_instances=lambda **_: []))
+    monkeypatch.setattr(A, "target_name", lambda: "linux")
+    calls = []
+
+    def spawn(root):
+        calls.append(root)
+        if len(calls) == 1:
+            raise OSError("spawn failed")
+
+    monkeypatch.setattr(A, "relaunch", spawn)
+    monkeypatch.setattr(A, "await_live_build", lambda _root, sha, **_: sha == previous)
+    assert not A._launch_after_install(installed, TIP, previous, snapshot, True, None)
+    assert calls == [installed, installed]
+    assert (installed / "src" / "app.py").read_text(encoding="utf-8") == "old\n"
+    assert A._snapshot_revision(installed) == previous
+
+
+def test_failed_rollback_spawn_reports_failure_without_raising(tmp_path, monkeypatch):
+    import types
+    previous = "b" * 40
+    installed = _install_tree(tmp_path / "app", previous)
+    snapshot = A.snapshot_install(installed, tmp_path / "cache")
+    (installed / "src" / ".smoothcast-build").write_text(TIP + "\n", encoding="ascii")
+    monkeypatch.setitem(sys.modules, "launch", types.SimpleNamespace(gui_instances=lambda **_: []))
+    monkeypatch.setattr(A, "await_live_build", lambda *a, **kw: False)
+
+    def fail(_root):
+        raise OSError("spawn failed")
+
+    monkeypatch.setattr(A, "relaunch", fail)
+    messages = []
+    assert not A._verify_or_rollback(installed, TIP, previous, snapshot, log=messages.append)
+    assert A._snapshot_revision(installed) == previous
+    assert any("relaunch failed" in message for message in messages)
