@@ -29,6 +29,9 @@ release promptly with durable SHA, checks and next action. Use
 live leases. Stage named files and ship only the ticket branch; on exit 5/7
 rerun ship in the same worktree. See [workflow](docs/agents/workflow.md) and
 [coordination](docs/COORDINATION.md). Close only with demonstrated acceptance.
+Fully implemented but awaiting automated tests: `finish --defer-close` with
+named tests and checklist; review `agent.py reconcile --limit 10` once per
+engineering cycle and close only with actual test evidence.
 `scripts/ticket_digest.py --next` is not claim-aware.
 
 ## Version and journal (P0)
