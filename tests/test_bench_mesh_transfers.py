@@ -32,7 +32,9 @@ def test_disk_backed_scenario_measures_flush_and_cleans_upload(tmp_path):
 def test_integrity_count_includes_every_concurrent_client():
     expected = b"same payload"
     results = [expected, expected, b"wrong payload"]
-    assert sum(bench._corrupt_bytes(result, expected) for result in results) == 1
+    # `_corrupt_bytes` reports changed bytes per client, so each corrupted
+    # client must be counted once rather than summing its byte magnitude.
+    assert sum(bench._corrupt_bytes(result, expected) > 0 for result in results) == 1
 
 
 def test_baseline_key_requires_same_size_and_full_configuration():

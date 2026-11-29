@@ -101,7 +101,9 @@ def test_chapter_metadata_is_bounded_and_absent_for_external_playback(tmp_path):
     )
     window.w = window
     controller.w = window
-    with patch.dict(sys.modules, {"stream_health": SimpleNamespace(read_snapshot=lambda _path: None)}):
+    health = SimpleNamespace(
+        SnapshotReader=lambda: SimpleNamespace(get=lambda *_args: None))
+    with patch.dict(sys.modules, {"stream_health": health}):
         controller._publish_portal_status()
         assert len(published[-1]["chapters"]) == 128
         assert published[-1]["chapters"][-1] == {"start": 127.0, "title": "t" * 80}

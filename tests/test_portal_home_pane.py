@@ -21,6 +21,7 @@ class _Home(HTMLParser):
         self.stack: list[tuple[str, dict]] = []
         self.ids: list[str] = []
         self.parent: dict[str, str] = {}
+        self.ancestors: dict[str, list[str]] = {}
         self.tags: dict[str, str] = {}
         self.anchors: list[dict] = []
 
@@ -30,6 +31,7 @@ class _Home(HTMLParser):
             self.ids.append(a["id"])
             self.tags[a["id"]] = tag
             self.parent[a["id"]] = self.stack[-1][1].get("id", "") if self.stack else ""
+            self.ancestors[a["id"]] = [t[1]["id"] for t in self.stack if "id" in t[1]]
         if tag == "a":
             self.anchors.append(a)
         void = {"meta", "link", "input", "img", "br", "hr", "source", "path"}
@@ -54,8 +56,9 @@ def test_home_is_the_default_dashboard_pane_with_unique_ids():
     assert len(page.ids) == len(set(page.ids)), "duplicate ids break DOM binding"
     assert page.tags["homePanel"] == "section"
     assert page.parent["homePanel"] == "dashboard"
-    assert page.parent["playback"] == "homePanel"
-    assert page.parent["queuePanel"] == "homePanel"
+    # #1002 nests playback and the queue in the responsive home workspace.
+    assert "homePanel" in page.ancestors["playback"]
+    assert "homePanel" in page.ancestors["queuePanel"]
     assert page.parent["screensPanel"] == "dashboard"
     assert '<a href="#queuePanel">Queue</a>' not in portal._HTML
     assert page.tags["homeHeading"] == "h2"
@@ -82,8 +85,8 @@ def test_home_pane_surfaces_device_queue_and_people():
     assert page.tags["glance"] == "div"
     assert page.tags["glanceQueue"] == "a"
     assert 'id="glanceQueue" href="#queuePanel" aria-label="Open Up Next queue"' in portal._HTML
-    assert "renderGlanceQueue(s.queue);" in portal._HTML
-    assert 'function renderGlanceQueue(items){' in portal._HTML
+    assert "renderGlanceQueue(s.queue,qTotal||undefined);" in portal._HTML
+    assert 'function renderGlanceQueue(items,total){' in portal._HTML
     # The dedicated panes keep their own ids.
     for element in ("queue", "people", "playback"):
         assert element in page.ids
@@ -93,11 +96,11 @@ def test_home_glance_names_the_next_queue_item_and_waiting_count():
     if not shutil.which("node"):
         pytest.skip("Node.js needed for live Home queue summary check")
     html = portal._HTML
-    start = html.index("function renderGlanceQueue(items){")
+    start = html.index("function renderGlanceQueue(items,total){")
     end = html.index("\nlet hostSettingsLoaded", start)
     function = html[start:end]
     harness = r"""
-const link={textContent:"",attrs:{},setAttribute(k,v){this.attrs[k]=v}};
+const link={textContent:"",attrs:{},setAttribute(k,v){this.attrs[k]=v},getAttribute(k){return this.attrs[k]??null}};
 const $=id=>id==="glanceQueue"?link:null;
 const check=(ok,message)=>{if(!ok)throw Error(message)};
 """
@@ -120,9 +123,20 @@ def test_home_glance_names_online_people_and_omits_offline_guests():
     start = html.index("function renderGlance(room){")
     end = html.index("\nfunction renderGlanceQueue", start)
     function = html[start:end]
+    # #1002 keeps the playback title/target in the authoritative status
+    # snapshot, so exercise that live wiring alongside renderGlance.
+    monitor = html[html.index("function monitorText(id,value){"):
+                   html.index("\n", html.index("function monitorText(id,value){"))]
+    snapshot = "\n".join(
+        line for line in html.splitlines()
+        if ("const titleCopy=" in line
+            or 'monitorText("glanceTitle"' in line
+            or "const receiverCopy=" in line
+            or 'monitorText("glanceWhere"' in line))
     harness = r"""
 const elements={glanceTitle:{textContent:""},glanceWhere:{textContent:""},glanceWho:{textContent:""},title:{textContent:"Movie"},receiver:{textContent:"Playing on: Lounge TV"}};
 const $=id=>elements[id]||null;
+const mediaKindLabel=()=>"";
 const check=(ok,message)=>{if(!ok)throw Error(message)};
 """
     checks = r"""
@@ -131,13 +145,18 @@ renderGlance({me:{id:"me"},participants:[
   {id:"jo",name:"Jo",online:true},{id:"alex",name:"Alex",online:false},
   {id:"lee",name:"Lee",online:true}
 ]});
-check(elements.glanceTitle.textContent==="Movie","current title is shown");
-check(elements.glanceWhere.textContent==="Lounge TV","selected target is shown");
 check(elements.glanceWho.textContent==="You, Sam, Jo +1 more","online people are named and offline people omitted");
 renderGlance({me:{id:"me"},participants:[{id:"me",name:"Ari",online:true}]});
 check(elements.glanceWho.textContent==="Just you","empty room is clear");
+const s={active:true,title:"Movie",receiver:"Lounge TV"};
 """
-    subprocess.run(["node", "-"], input=harness + function + checks,
+    title_checks = r"""
+check(elements.glanceTitle.textContent==="Movie","current title is shown");
+check(elements.glanceWhere.textContent==="Lounge TV","selected target is shown");
+"""
+    subprocess.run(["node", "-"],
+                   input="\n".join((harness, function, monitor, checks, snapshot,
+                                    title_checks)),
                    text=True, check=True, timeout=10)
 
 
