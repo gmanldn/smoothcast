@@ -54,7 +54,8 @@ weaken security. See [UX](docs/agents/preferences.md#ux-and-orchestration) and
 Ship small slices through ticket PRs with lazy verification, so `develop` keeps
 moving. Do not wait for optional local tests or slow qualification before
 opening a PR; record skipped checks as UNVERIFIED and let CI catch up. `worddone`
-means source integrated, not CI or hardware passed; only exact-SHA green
+means source integrated, not CI or hardware passed; proven baseline red is
+nonblocking but recorded, new regressions block checked shipments; only exact-SHA green
 evidence qualifies deployment. Lease, branch and version-history guards still
 apply. **Never launch the real GUI** or control real receivers in tests. Use
 `scripts/test_gui_isolated.py`; full suite `python3 -m pytest -q tests`. See
