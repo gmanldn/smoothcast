@@ -176,3 +176,38 @@ def test_trusted_stage_refuses_missing_identity_before_export(tmp_path, checkout
     assert list((root / "releases").iterdir()) == [first]
     assert not (root / "current").exists()
 
+
+def test_managed_source_git_ignores_inherited_repository_overrides(
+        tmp_path, checkout, monkeypatch):
+    expected = run(checkout, "rev-parse", "HEAD").stdout.strip()
+    foreign = tmp_path / "foreign"
+    foreign.mkdir()
+    run(foreign, "init", "-q", "-b", "develop")
+    (foreign / "foreign.txt").write_text("wrong repository")
+    run(foreign, "add", "-A")
+    run(foreign, "commit", "-qm", "foreign")
+    foreign_sha = run(foreign, "rev-parse", "HEAD").stdout.strip()
+    assert foreign_sha != expected
+    monkeypatch.setenv("GIT_DIR", str(foreign / ".git"))
+    monkeypatch.setenv("GIT_WORK_TREE", str(foreign))
+    monkeypatch.setenv("GIT_INDEX_FILE", str(foreign / ".git" / "index"))
+    monkeypatch.setenv("GIT_OBJECT_DIRECTORY", str(foreign / ".git" / "objects"))
+    assert managed_source.pin_channel_commit(checkout, "develop") == expected
+    assert managed_source.commit_display_date(checkout, expected) is not None
+    manifest = managed_source.candidate_manifest(
+        checkout, expected, verify=lambda *args: True)
+    assert set(manifest) == {"src/a.py", "src/version.py"}
+
+
+def test_git_environment_disables_interactive_prompts(monkeypatch):
+    monkeypatch.setenv("GIT_TERMINAL_PROMPT", "1")
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", "core.worktree")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", "/foreign")
+    env = managed_source._git_env()
+    assert env["GIT_TERMINAL_PROMPT"] == "0"
+    assert env["GIT_ASKPASS"] == "true"
+    assert "GIT_CONFIG_COUNT" not in env
+    assert "GIT_CONFIG_KEY_0" not in env
+    assert "GIT_CONFIG_VALUE_0" not in env
+
