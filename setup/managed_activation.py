@@ -66,7 +66,8 @@ def _atomic_write(path: Path, payload: dict, hook: Callable[[str], None]) -> Non
         tmp.unlink(missing_ok=True)
 
 
-def _read(path: Path, *, single_link: bool = False) -> dict | None:
+def _read(path: Path, *, single_link: bool = False, max_bytes: int | None = None) -> dict | None:
+    limit = MAX_JSON if max_bytes is None else max_bytes
     try:
         # A malicious/corrupt FIFO must not hang startup before fstat.
         flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
@@ -74,13 +75,13 @@ def _read(path: Path, *, single_link: bool = False) -> dict | None:
             info = os.fstat(handle.fileno())
             if not stat.S_ISREG(info.st_mode) or (single_link and info.st_nlink != 1):
                 raise ActivationError(f"{path.name} is not an ordinary private file")
-            raw = handle.read(MAX_JSON + 1)
+            raw = handle.read(limit + 1)
     except FileNotFoundError:
         return None
     except OSError as exc:
         raise ActivationError(f"Cannot read {path.name}: {exc.strerror or exc}") from exc
     try:
-        value = json.loads(raw) if len(raw) <= MAX_JSON else None
+        value = json.loads(raw) if len(raw) <= limit else None
     except (ValueError, RecursionError):
         value = None
     if not isinstance(value, dict):
@@ -199,7 +200,7 @@ def verify_release(root: Path, commit: str) -> None:
         raise ActivationError("Secure release verification requires no-follow file handles")
     if any(path.is_symlink() for path in (root, release.parent, release)) or not release.is_dir():
         raise ActivationError("Generation is not staged in an ordinary release directory")
-    meta = _read(release / "stage-manifest.json", single_link=True)
+    meta = _read(release / "stage-manifest.json", single_link=True, max_bytes=mg.MAX_MANIFEST_BYTES)
     if meta is None or meta.get("commit") != commit:
         raise ActivationError("Generation manifest is missing or for another commit")
     try:

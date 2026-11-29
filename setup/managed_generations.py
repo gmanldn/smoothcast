@@ -18,6 +18,7 @@ import tempfile
 import unicodedata
 
 MAX_FILES = 100_000
+MAX_MANIFEST_BYTES = 16 << 20
 MAX_FILE_BYTES = 1 << 30
 MAX_TOTAL_BYTES = 4 << 30
 BUFFER = 1 << 20
@@ -247,6 +248,20 @@ def stage_local_snapshot(root: Path, source: Path, commit: str, entries: object,
                 or BUILD_MARKER.startswith(folded + "/")
                 or (folded.startswith("src/") and not name.startswith("src/"))):
             raise StageError("Candidate conflicts with the reserved build marker")
+    stamp = commit_date if isinstance(commit_date, str) and _DISPLAY_DATE.fullmatch(commit_date) else None
+    marker = (commit + "\n" + (stamp + "\n" if stamp else "")).encode("ascii")
+    byte_count = sum(size for _name, size, _digest in planned)
+    if len(planned) + 1 > MAX_FILES:
+        raise StageError("Build marker makes an oversized generation manifest")
+    if byte_count + len(marker) > MAX_TOTAL_BYTES:
+        raise StageError("Generation exceeds staging byte budget including build marker")
+    payload = {name: {"size": size, "sha256": digest}
+               for name, size, digest in planned}
+    payload[BUILD_MARKER] = {"size": len(marker),
+                             "sha256": hashlib.sha256(marker).hexdigest()}
+    manifest = json.dumps({"commit": commit, "files": payload}, sort_keys=True).encode("ascii")
+    if len(manifest) > MAX_MANIFEST_BYTES:
+        raise StageError("Generation manifest exceeds activation size limit")
     root, source = Path(root), Path(source)
     if root.is_symlink() or source.is_symlink():
         raise StageError("Refusing a linked root/source")
@@ -260,7 +275,7 @@ def stage_local_snapshot(root: Path, source: Path, commit: str, entries: object,
     target = releases / commit
     if target.exists() or target.is_symlink():
         raise StageError("Generation already exists; never overwrite a verified release")
-    if shutil.disk_usage(releases).free < sum(size for _name, size, _sha in planned) * 2:
+    if shutil.disk_usage(releases).free < (byte_count + len(marker) + len(manifest)) * 2:
         raise StageError("Insufficient free space to stage and preserve rollback")
     temporary = Path(tempfile.mkdtemp(prefix=".staging-", dir=releases))
     published = False
@@ -268,14 +283,7 @@ def stage_local_snapshot(root: Path, source: Path, commit: str, entries: object,
         for name, size, digest in planned:
             _copy_one(source.joinpath(*name.split("/")),
                       temporary.joinpath(*name.split("/")), size, digest)
-        payload = {name: {"size": size, "sha256": digest}
-                   for name, size, digest in planned}
-        # Record the generation's own identity so a launched copy can prove the
-        # exact commit it loaded (src/version.py reads this same marker).
-        if BUILD_MARKER in payload:
-            raise StageError("Candidate supplies the reserved build marker")
-        stamp = commit_date if isinstance(commit_date, str) and _DISPLAY_DATE.fullmatch(commit_date) else None
-        marker = (commit + "\n" + (stamp + "\n" if stamp else "")).encode("ascii")
+        # Record the generation identity that src/version.py reads on launch.
         marker_path = temporary / BUILD_MARKER
         marker_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         # The build marker is part of the verified generation, not just
@@ -284,13 +292,9 @@ def stage_local_snapshot(root: Path, source: Path, commit: str, entries: object,
             output.write(marker)
             output.flush()
             os.fsync(output.fileno())
-        payload[BUILD_MARKER] = {"size": len(marker),
-                                 "sha256": hashlib.sha256(marker).hexdigest()}
         manifest_file = temporary / "stage-manifest.json"
-        if manifest_file.exists():
-            raise StageError("Reserved manifest path supplied by candidate")
-        with manifest_file.open("x", encoding="utf-8") as output:
-            json.dump({"commit": commit, "files": payload}, output, sort_keys=True)
+        with manifest_file.open("xb") as output:
+            output.write(manifest)
             output.flush()
             os.fsync(output.fileno())
         if os.name != "nt":

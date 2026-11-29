@@ -54,6 +54,21 @@ def test_stages_immutable_generation_without_touching_active_install(tmp_path):
     assert (root / "current").read_text() == "old-verified-generation"
 
 
+@pytest.mark.parametrize(("limit", "message"), [
+    ("MAX_MANIFEST_BYTES", "manifest exceeds"),
+    ("MAX_FILES", "oversized generation manifest"),
+    ("MAX_TOTAL_BYTES", "staging byte budget"),
+])
+def test_checks_complete_manifest_before_publication(tmp_path, monkeypatch, limit, message):
+    source, root, files = sample(tmp_path)
+    source_bytes = files["src/entry.py"]["size"]
+    monkeypatch.setattr(mg, limit, source_bytes if limit == "MAX_TOTAL_BYTES" else 1)
+    with pytest.raises(mg.StageError, match=message):
+        mg.stage_local_snapshot(root, source, COMMIT, files)
+    assert not (root / "releases").exists()
+    assert (root / "current").read_text() == "old-verified-generation"
+
+
 def test_concurrent_staging_of_same_commit_publishes_only_one_generation(
         tmp_path, monkeypatch):
     source, root, files = sample(tmp_path)
