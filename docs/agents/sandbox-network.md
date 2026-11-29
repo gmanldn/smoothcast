@@ -41,3 +41,16 @@ After an uncertain ticket branch push, rerun `agent.py ship` in the same
 worktree. It checks the issue branch and PR state; it never assumes a push to
 `develop`. Preserve the exact SHA, worktree, branch, PR URL and actual error in
 the handover. Label skipped network-dependent checks UNVERIFIED.
+
+## Private native verification (owner-authorised only)
+
+If native checks are unavailable locally and existing public evidence is
+insufficient, use the owner's separate private runner repository. Read its
+current README and request manifest; submit a PR changing only the manifest
+to an exact reviewed, merged develop SHA and the narrowest appropriate test
+mode. Do not edit workflow code merely to submit a request, duplicate an
+existing request or displace unrelated active work. Inspect the run's jobs
+and SHA-bound JUnit artifact; missing or pending results are UNVERIFIED.
+Use full mode only when focused coverage is insufficient. No public trigger,
+private credentials, real GUI or receiver access; private Linux feedback
+never substitutes for public cross-platform deployment qualification.
