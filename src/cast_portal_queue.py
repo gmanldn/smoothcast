@@ -44,7 +44,7 @@ class PortalQueueController:
         w = self.w
         service = getattr(w, "_room_service", None)
         if service is not None:
-            revision = service.snapshot()["queue"]["revision"]
+            revision = service.queue_revision()
             w._portal_queue_revision = revision  # legacy diagnostics readers share the store revision
             return revision
         # Headless compatibility hosts may not install MainWindow's facade.
