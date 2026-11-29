@@ -27,17 +27,20 @@ in [Device compatibility](DEVICE_COMPATIBILITY.md).
 
 ## Windows MSI evidence (#535)
 
-What the packaging workflow is wired to check, and what stays unverified. The
-authored jobs have **not** yet been recorded green for a pinned workflow run;
-add a dated row with the run link when they are.
+What the packaging workflow checked, and what stays unverified. Packaging run
+[46215614937](https://github.com/gmanldn/smoothcast/actions/runs/46215614937)
+passed on 29 November 2026 for source commit
+`bc27f1944f352349f1d0eb7aec817a43841bbfd2` (version `2.3.567`, Windows
+10.0.26100 hosted runner). The exact MSI SHA-256 was
+`6c31783abd8c2442deb75042219e5b98d248599dec3d4f44d199b70603378d88`.
 
 | Check | Where | Status |
 |---|---|---|
-| Payload manifest, WiX compile, MSI SHA-256 | `windows-2025` builder (`build_windows_msi.py`) | wired; run link pending |
-| Install, repair, uninstall of the exact MSI, headless `SmoothCastCLI` probes | `windows-msi-install` (`smoke_windows_msi.py`) | wired; run link pending |
-| A to B upgrade, downgrade rejection, settings bytes unchanged | `windows-msi-upgrade` (`msi_upgrade_matrix.py`) | wired; run link pending |
+| Payload manifest, WiX compile, MSI SHA-256 | `windows-2025` builder (`build_windows_msi.py`) | PASS; run 46215614937 |
+| Install, repair, uninstall of the exact MSI, headless `SmoothCastCLI` probes | `windows-msi-install` (`smoke_windows_msi.py`) | PASS; run 46215614937 |
+| A to B upgrade, downgrade rejection, settings bytes unchanged | `windows-msi-upgrade` (`msi_upgrade_matrix.py`) | PASS; run 46215614937 |
 | Exit `3010`/`1641` | `msi_install_contract.py` | treated as not qualified, never plain success |
-| Pristine machine with no Python, MSYS2 or FFmpeg | hosted runner, sanitised PATH | **not claimed**; needs a VM |
+| Pristine offline VM with no Python, MSYS2 or FFmpeg | isolated VM | **not verified**; hosted sanitised-PATH run is not equivalent |
 | Forced rollback, interrupted install | none | UNVERIFIED |
 | GUI launch, Cast discovery, HLS reachability, local preview, firewall prompt | none | UNVERIFIED (#209) |
 
