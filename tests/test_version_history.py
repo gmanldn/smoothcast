@@ -204,5 +204,20 @@ class TicketPatchHistoryTests(unittest.TestCase):
             guard.check_range(long, duplicate)
 
 
+class VersionHistoryWorkflowTests(unittest.TestCase):
+    def test_guard_inputs_and_workflow_changes_trigger_workflow(self):
+        workflow = (SCRIPT.parents[2] / ".github/workflows/version-integrity.yml").read_text(
+            encoding="utf-8")
+        paths = workflow.split("    paths:\n", 1)[1].split("  workflow_dispatch:", 1)[0]
+        for path in (
+            ".github/workflows/version-integrity.yml",
+            "src/version.py",
+            "scripts/ci/check_version_history.py",
+            "tests/test_version_history.py",
+        ):
+            with self.subTest(path=path):
+                self.assertIn(f"      - {path}\n", paths)
+
+
 if __name__ == "__main__":
     unittest.main()
