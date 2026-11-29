@@ -9,7 +9,7 @@ not policy. [GitHub Issues](docs/ISSUES.md) are authoritative.
 
 Only `develop` receives agent changes; never push it. Offline/hosted agents use
 the GitHub connector; see [sandbox networking](docs/agents/sandbox-network.md).
-Prefer native Git when connected. `main` is owner-controlled: never force-push,
+`main` is owner-controlled: never force-push,
 auto-promote, tag or publish main, or update another agent's branch. A ticket
 agent may refresh only its own PR branch with `--force-with-lease` after
 rebasing on `develop`.
@@ -23,8 +23,7 @@ python3 scripts/agent.py finish --done "landed" --next "remaining checks" --veri
 
 Work only in private per-ticket worktrees (never `develop` or the owner
 checkout); claim only files you edit, prefer 30-minute slices and release
-promptly with SHA, checks and next action. Relinquish unused scope with
-`agent.py scope`; never bypass live leases. Stage named files, ship only the
+promptly with SHA, checks and next action. Release unused scope via `agent.py scope`; honour live leases. Stage named files, ship only the
 ticket branch, and on exit 5/7 rerun ship in the same worktree. See
 [workflow](docs/agents/workflow.md) and [coordination](docs/COORDINATION.md);
 close only with demonstrated acceptance (use `finish --defer-close` when only
@@ -62,4 +61,4 @@ apply. **Never launch the real GUI** or control real receivers in tests. Use
 [testing](docs/agents/testing.md). Follow
 [Ponytail](.kilo/skills/ponytail/SKILL.md) and
 [Caveman](.kilo/skills/caveman/SKILL.md); [efficiency](docs/agents/efficiency.md).
-Smallest correct diff, terse evidence; correctness wins.
+Small diffs; terse evidence.
