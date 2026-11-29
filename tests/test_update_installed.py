@@ -225,3 +225,21 @@ def test_playback_start_during_helper_readiness_does_not_quit():
     assert not r.apply()["ok"]
     assert ev == [("stage", TIP)]
     assert r.snapshot()["state"] == "available"
+
+
+def test_helper_start_exception_keeps_gui_running_and_allows_retry():
+    r, ev = make(busy=True, preserve=True)
+    original = r._spawn
+
+    def fail(*_):
+        raise OSError("helper pipe unavailable")
+
+    r._spawn = fail
+    assert r.check()["state"] == "available"
+    assert not r.apply()["ok"]
+    assert r.snapshot()["state"] == "failed"
+    assert ev == [("stage", TIP)]
+    r._spawn = original
+    assert r.check()["state"] == "available"
+    assert r.apply()["ok"]
+    assert [e[0] for e in ev] == ["stage", "stage", "spawn", "intent", "quit"]

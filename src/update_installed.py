@@ -126,7 +126,11 @@ class InstalledRunner:
             keep = False
         # The helper must own the cross-process lock and pass its own checks
         # before we write a restart intent or request GUI shutdown.
-        if not self._spawn(tip, os.getpid()):
+        try:
+            spawned = self._spawn(tip, os.getpid())
+        except Exception:  # noqa: BLE001 - helper startup failure must allow retry
+            spawned = False
+        if not spawned:
             self._set("failed", "The update could not be started. Nothing was changed.", 0)
             return {"ok": False, "message": self.message}
         # A stream may start while the helper is acquiring its lock/probing.
