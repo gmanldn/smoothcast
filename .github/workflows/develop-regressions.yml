@@ -33,6 +33,20 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13'
+      - name: Provision real GTK bindings for the Linux regression interpreter
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Ubuntu's python3-gi is built for its system Python, not the
+          # actions/setup-python 3.13 ABI. Use a private venv with system
+          # packages rather than copying gi or skipping failing imports.
+          python3 scripts/ci/install_gtk_import_deps.py
+          sudo apt-get install -y -qq --no-install-recommends python3-venv
+          /usr/bin/python3 -m venv --system-site-packages "$RUNNER_TEMP/gtk-regressions"
+          "$RUNNER_TEMP/gtk-regressions/bin/python" -c "import gi; gi.require_version('Gtk', '4.0'); gi.require_version('Adw', '1'); from gi.repository import Gtk, Adw; print('GTK import preflight passed')"
+          echo "$RUNNER_TEMP/gtk-regressions/bin" >> "$GITHUB_PATH"
+          echo "Linux native regression interpreter: $(/usr/bin/python3 --version)" >> "$GITHUB_STEP_SUMMARY"
       - name: Sanity-check exact checkout and complete running identity
         shell: bash
         run: |
