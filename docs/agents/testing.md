@@ -6,17 +6,15 @@ GNOME dock pins, discover/control the user's TV, or touch real media. Never use
 `python3 src/cast_control.py`, or bare `--self-test` in a test loop. Do not use
 the user's live X11/Wayland display or desktop DBus (D-Bus).
 
-**Owner policy (28 Nov 2026):** lazy scheduling, not lazy coverage or evidence.
-Each behavioural change needs a linked regression assertion, ideally red before
-the fix and green after. Run available headless checks before a PR; otherwise
-record UNVERIFIED. Ticket PRs may merge without remote CI or native hardware,
-but merge is not release qualification; PATCH comes automatically after integration through the serial release lane;
-changelog is generated on demand. Full regression testing is required only
-for MINOR/MAJOR, not PATCH. Focused checks may run asynchronously; an untested
-PATCH is not proof of ticket acceptance. Proven pre-existing pytest failures do not block unrelated
-source integration, but remain explicit unresolved evidence for triage; new or
-unclassified failures and mandatory integrity failures still block checked
-shipments.
+**Owner policy (28 Nov 2026):** lazy scheduling, not coverage or evidence.
+Link behavioural changes to regression assertions (ideally red then green).
+Run available headless checks before a PR or record UNVERIFIED. Ticket PRs may
+merge without remote CI or hardware; merge is not qualification or acceptance.
+The serial release lane allocates PATCH; changelog is generated on demand.
+Full regression testing is required only for MINOR/MAJOR, not PATCH. Focused
+checks may run asynchronously. Proven baseline failures remain recorded for
+triage but do not block unrelated integration; new/unclassified failures and
+mandatory integrity failures block checked shipments.
 
 **Setup import boundary (#690):** run
 `python3 -m pytest -q tests/test_no_sys_path_hacks.py tests/test_auto_update.py`
@@ -25,28 +23,23 @@ unit sets its install root as `WorkingDirectory` and uses relative
 `PYTHONPATH=setup:src`; keep that boundary in the unit generator instead of
 adding `sys.path` mutations to setup modules.
 
-`develop-regressions.yml` runs the complete portable suite on Linux, macOS and
-Windows for selected pushed heads: one run finishes while GitHub keeps the newest
-pending run per ref, so superseded SHAs stay unqualified and installers may use
-an older qualified ancestor. The Linux version guard checks cumulatively from a
-proven green ancestor (or the pre-coalescing anchor), so skipped pending runs
-cannot hide later transitions. Each platform publishes SHA-bound JUnit results
-and all three must pass. GTK tests run where PyGObject loads (the Linux job
-provisions it) and skip with a documented reason elsewhere, so a missing GTK is
-never a product failure; an optional isolated public-CI worker adds a GTK lane
-under `SELFHOSTED_GTK=1`, and no private development runner is registered here.
-Version transitions and running identity are sanity-checked; intermediate
-commits in a multi-commit push are not individually qualified. Manual Verify,
-native packaging, real-device qualification and owner-only main integration
-remain separate.
+`develop-regressions.yml` runs the portable suite on Linux, macOS and Windows
+for selected heads. GitHub keeps the newest pending run per ref; superseded
+SHAs stay unqualified, and installers may use an older qualified ancestor.
+The Linux guard checks version history cumulatively from a green ancestor (or
+pre-coalescing anchor); skipped runs cannot hide transitions. All three SHA-bound
+JUnit verdicts must pass. GTK runs where PyGObject loads (provisioned on Linux),
+otherwise skips with a reason; optional isolated public GTK uses `SELFHOSTED_GTK=1`,
+never the private development runner. Check running identity and version transitions;
+intermediate commits are not individually qualified. Manual Verify, packaging,
+physical receivers and owner-only main integration remain separate.
 
-Use the [lazy closure queue](workflow.md#lazy-test-to-close-reconciliation) for
-fully implemented tickets awaiting automated verification; `reconcile
---check-tests` reuses exact-run JUnit artifacts, and closure verifies named
-passing cases (CI green alone is not an acceptance checklist). Link the issue,
-changed paths, tests and results to the exact SHA; missing, skipped, pending or
-failed qualification is not a pass. Never weaken assertions or hide platform
-gaps.
+Use the [lazy closure queue](workflow.md#lazy-test-to-close-reconciliation)
+for implemented tickets awaiting verification. `reconcile --check-tests` reuses
+exact-run JUnit and verifies named passing cases before closure. Link issue,
+paths, tests and results to the SHA; CI green alone is not acceptance. Missing,
+skipped, pending or failed qualification is not a pass. Preserve assertions and
+report platform gaps.
 
 When testing is requested, use the headless lanes (`scripts/ci/test_scope.py`):
 
@@ -107,21 +100,18 @@ outputs and HLS responses; running pytest never sends LAN packets. A successful
 loopback check is never receiver-side inbound reachability, and VPN/firewall
 causation needs a second host. Keep printed private IPs out of support bundles.
 
-**Installed-artifact integrity (P1 SC-097):** the `installed-artifact` CI matrix
-builds a sdist, builds a wheel **from that sdist**, then installs the wheel
-without source-tree imports or editable mode into a fresh venv.
-`scripts/ci/verify_installed_artifact.py` checks the `smoothcast`, `sc` and
-`smoothcast-gui` entry points (version only), canonical metadata and an importable
-HLS helper from another directory after clearing `PYTHONPATH` and display/session
-addresses. This is packaging compatibility, **not** native GTK, FFmpeg or
-receiver playback.
+**Installed-artifact integrity (P1 SC-097):** `installed-artifact` builds a wheel
+**from the sdist** and installs it non-editably in a fresh venv.
+`scripts/ci/verify_installed_artifact.py` checks `smoothcast`, `sc`, `smoothcast-gui`
+(version only), canonical metadata and HLS helper imports outside the checkout,
+with `PYTHONPATH` and display/session addresses cleared. Packaging compatibility
+is not native GTK, FFmpeg or receiver playback.
 
-**P0 early Cast preparation safety (#13):** missing selected subtitles or an
-undiscovered DLNA renderer must reject the new cast without clearing the original
-active receiver's session, playback clock or audio monitor.
-`tests/test_cast_preflight_preservation.py` executes the real GUI handlers with
-injected objects and no GTK or TV commands. Full retry/alternate encoding/device
-tests and physical receiver verification are separate.
+**P0 early Cast preparation safety (#13):** reject missing subtitles or an
+undiscovered DLNA renderer without clearing the original session, playback clock
+or audio monitor. `tests/test_cast_preflight_preservation.py` injects GUI
+handler dependencies without GTK/TV commands. Retry, alternate encoding and
+physical receiver tests remain separate.
 
 **Film screenshot ownership (#140):** select the active receiver/decoder/preview
 clock only when its source matches the loaded film. The GTK-free
