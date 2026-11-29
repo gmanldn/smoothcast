@@ -5,6 +5,7 @@ import guest_messages
 import pathlib
 import threading
 import time
+from itertools import islice
 from typing import Any
 
 import action_state
@@ -315,6 +316,21 @@ class PortalController:
                             and not w.external and w.tracker.known)
             feedback = getattr(w, "_cast_feedback", None)
             media = getattr(w, "media", None) if active and not w.external else None
+            session_state = getattr(w.session, "state", None) if w.session is not None else None
+            media_matches = bool(media is not None and session_state is not None
+                                 and str(getattr(media, "path", "")) == session_state.file)
+            audio_tracks = []
+            if media_matches:
+                for track in islice(getattr(media, "audio_streams", ()), 32):
+                    index = getattr(track, "index", None)
+                    if type(index) is int and 0 <= index <= 4096:
+                        label = getattr(track, "label", "")
+                        label = label.strip()[:120] if isinstance(label, str) else ""
+                        audio_tracks.append({"index": index,
+                                             "label": label or f"Audio track {index + 1}"})
+            can_select_audio_track = bool(
+                audio_tracks and action_state.can_select_audio_track(
+                    w.session, w.external, w.busy, media))
             kind = ("video" if getattr(media, "has_video", False) else
                     "audio" if getattr(media, "is_audio_only", False) else "")
             can_delay_subtitles, can_toggle_subtitles = portal_commands.subtitle_capabilities(w)
@@ -346,6 +362,10 @@ class PortalController:
                 "can_play_pause": active and action_state.can_play_pause(
                     w.device_state, w.session, w.external, None, w.busy),
                 "can_seek": can_seek,
+                "audio_tracks": audio_tracks,
+                "selected_audio_track": (getattr(session_state, "audio_track_index", -1)
+                                          if session_state is not None else -1),
+                "can_select_audio_track": can_select_audio_track,
                 "music_autogain": bool(w.cfg.get("music_autogain", False)),
                 "accent": accent.normalize(w.cfg.get("accent")),
                 "network_activity": network_activity.portal_entries(
