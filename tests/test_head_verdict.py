@@ -79,6 +79,32 @@ class VerdictTests(unittest.TestCase):
         self.assertEqual(api.calls[0], api.calls[-1])
         self.assertEqual(len(api.calls), 4)
 
+    def test_patch_administration_failure_is_not_a_software_regression(self):
+        for status, conclusion, expected in (
+            ("completed", "failure", "failed"),
+            ("queued", None, "pending"),
+            ("completed", "success", "passed"),
+        ):
+            with self.subTest(status=status, conclusion=conclusion):
+                result = verdict.inspect(api=_api(runs=[
+                    _gate(), _external(verdict.PATCH_WORKFLOW,
+                                       status=status, conclusion=conclusion),
+                ]))
+                self.assertEqual(result["software"], "passed")
+                self.assertEqual(result["release"], expected)
+                self.assertEqual(result["verdict"],
+                                 "green" if expected == "passed" else expected)
+                self.assertEqual(result["software_qualified"], expected == "passed")
+
+    def test_patch_success_never_masks_security_failure(self):
+        result = verdict.inspect(api=_api(runs=[
+            _gate(), _external(verdict.PATCH_WORKFLOW),
+            _external("CodeQL", conclusion="failure"),
+        ]))
+        self.assertEqual(result["software"], "failed")
+        self.assertEqual(result["release"], "passed")
+        self.assertFalse(result["software_qualified"])
+
     def test_verdict_job_failure_blocks_verification(self):
         jobs = _jobs()
         jobs[0]["conclusion"] = "failure"

@@ -19,6 +19,7 @@ from typing import Any, Callable
 REPOSITORY = "gmanldn/smoothcast"
 GATE = "Develop regression gate"
 VERDICT_JOB = "Exact-SHA regression verdict"
+PATCH_WORKFLOW = "Automatic develop PATCH"
 SHA = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
 REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\Z")
 
@@ -157,6 +158,8 @@ def inspect(
     elif verdict_job.get("status") != "completed" or verdict_job.get("conclusion") != "success":
         problems.append(f"{VERDICT_JOB}: {verdict_job.get('conclusion') or 'unknown'}")
     for name, state in statuses.items():
+        if name == PATCH_WORKFLOW:
+            continue
         if state == "failed":
             problems.append(f"{name}: failed")
         elif state == "pending":
@@ -173,9 +176,13 @@ def inspect(
         result["software"] = "pending"
     else:
         result["software"] = "passed"
-    # This report covers software regression only. Publishing and device checks
-    # remain owner-directed and must never be inferred from this gate.
-    result["release"] = "not_applicable"
+    # Keep administrative failure visible without calling it a regression.
+    # The aggregate verdict and deployment eligibility remain fail-closed.
+    result["release"] = statuses.get(PATCH_WORKFLOW, "not_applicable")
+    if result["release"] == "failed":
+        problems.append(f"{PATCH_WORKFLOW}: failed")
+    elif result["release"] == "pending":
+        pending.append(f"{PATCH_WORKFLOW}: pending")
     result["blockers"] = (problems + pending)[:12]
     if problems:
         result["verdict"] = "failed"
@@ -194,6 +201,7 @@ def inspect(
         # software. Never infer success from a partial run or missing checks.
         result["software_qualified"] = bool(
             result["software"] == "passed"
+            and result["verdict"] == "green"
             and gate.get("status") == "completed"
             and gate.get("conclusion") == "success"
         )
