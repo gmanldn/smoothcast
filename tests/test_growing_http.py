@@ -1,3 +1,4 @@
+import http.client
 import threading
 import time
 import urllib.error
@@ -61,10 +62,9 @@ def test_stalled_upload_ends_body_short_not_silently_complete(served):
     g, _srv, url = served
     g.append(DATA[:1000], 0, "id")
     r = _get(url)
-    with pytest.raises(Exception):  # IncompleteRead after the stall window
-        got = r.read()
-        assert len(got) < len(DATA)
-        raise AssertionError("short body")  # fixed length: client must see the failure
+    with pytest.raises(http.client.IncompleteRead) as exc:
+        r.read()
+    assert exc.value.partial == DATA[:1000]
 
 
 def test_cancel_stops_readers(served):
@@ -79,3 +79,27 @@ def test_cancel_stops_readers(served):
 
 def test_binds_loopback_only(served):
     assert served[1].server_address[0] == "127.0.0.1"
+
+
+def test_unexpected_source_eof_closes_keepalive_response(served):
+    g, _srv, url = served
+    g.append(DATA, 0, "id")
+    # A file removed/truncated after the producer publishes its watermark
+    # must not strand a Range client until its socket timeout.
+    with open(g.path, "r+b") as f:
+        f.truncate(2000)
+    # urllib sends Connection: close, hiding this HTTP/1.1 keepalive bug.
+    from urllib.parse import urlsplit
+
+    target = urlsplit(url)
+    conn = http.client.HTTPConnection(target.hostname, target.port, timeout=2)
+    try:
+        conn.request("GET", target.path, headers={"Range": "bytes=1000-2999"})
+        with conn.getresponse() as response:
+            assert response.status == 206
+            assert response.headers["Content-Length"] == "2000"
+            with pytest.raises(http.client.IncompleteRead) as exc:
+                response.read()
+            assert exc.value.partial == DATA[1000:2000]
+    finally:
+        conn.close()

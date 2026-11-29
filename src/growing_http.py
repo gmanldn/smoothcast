@@ -80,7 +80,11 @@ class _Handler(BaseHTTPRequestHandler):
                 data = src.read(pos, min(CHUNK, end - pos + 1),
                                 wait=self.server.wait, stall=self.server.stall)
                 if not data:
-                    break
+                    # The advertised range is not complete. Close the socket
+                    # immediately; keeping HTTP/1.1 alive strands the client
+                    # waiting for bytes (or lets another response corrupt it).
+                    self.close_connection = True
+                    return
                 self.wfile.write(data)
                 pos += len(data)
         except (Stalled, Cancelled, Superseded, OSError):
