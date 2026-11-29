@@ -168,13 +168,8 @@ def check_range(before: str, after: str) -> int:
                   "--format=%H%x09%P%x09%s%x09END", f"{before}..{after}")
     checked = 0
     seen: dict[str, str] | None = None
-    versions: dict[str, tuple[int, int, int]] = {}
-
-    def version(rev: str) -> tuple[int, int, int]:
-        if rev not in versions:
-            versions[rev] = revision_version(rev)
-        return versions[rev]
-
+    records: list[tuple[str, list[str], str]] = []
+    revisions: dict[str, str] = {}
     for row in (raw or "").splitlines():
         fields = row.removesuffix("\tEND").split("\t", 2)
         if not row.endswith("\tEND") or len(fields) != 3:
@@ -183,6 +178,33 @@ def check_range(before: str, after: str) -> int:
         parents = parent_text.split()
         if not _SHA.fullmatch(commit) or any(not _SHA.fullmatch(p) for p in parents):
             raise VersionHistoryError("invalid commit metadata")
+        records.append((commit, parents, subject))
+        for rev in (commit, *parents):
+            revisions.setdefault(rev, "")
+
+    # Resolve in bounded batches to avoid OS command-line limits. A missing
+    # path or malformed response is never treated as an unchanged version.
+    keys = list(revisions)
+    for offset in range(0, len(keys), 100):
+        batch = keys[offset:offset + 100]
+        raw_blobs = git("rev-parse", *(f"{rev}:{VERSION_FILE}" for rev in batch))
+        blobs = (raw_blobs or "").splitlines()
+        if len(blobs) != len(batch) or any(not _SHA.fullmatch(b) for b in blobs):
+            raise VersionHistoryError("incomplete version blob resolution")
+        revisions.update(zip(batch, blobs))
+
+    versions: dict[str, tuple[int, int, int]] = {}
+
+    def version(rev: str) -> tuple[int, int, int]:
+        blob = revisions[rev]
+        if blob not in versions:
+            source = git("cat-file", "blob", blob)
+            if source is None:
+                raise VersionHistoryError("missing version blob")
+            versions[blob] = parse_version(source)
+        return versions[blob]
+
+    for commit, parents, subject in records:
         assignment = patch_attribution(subject)
         if assignment:
             if seen is None:
