@@ -1,26 +1,56 @@
 """Offline fact gathering for the Preferences update row (#579, #582). GTK-free."""
 from __future__ import annotations
 
+from pathlib import Path
+
 from update_status import UpdateFacts
 
 
-def facts_for_preferences(cfg: dict, *, root, playing: bool = False) -> UpdateFacts:
+def _staged_candidate(stage_root) -> tuple[str | None, bool | None]:
+    """The last staged flat build and its recorded verdict, if the stage still exists."""
+    import json
+    import re
+    try:
+        data = json.loads((Path(stage_root) / "staged.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None, None
+    commit = data.get("commit") if isinstance(data, dict) else None
+    if not isinstance(commit, str) or not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", commit):
+        return None, None
+    if not (Path(stage_root) / commit[:12]).is_dir():
+        return None, None
+    qualified = data.get("qualified")
+    return commit, qualified if isinstance(qualified, bool) else None
+
+
+def facts_for_preferences(cfg: dict, *, root, playing: bool = False,
+                          stage_root=None) -> UpdateFacts:
     """Offline facts for the Preferences row: no network, Git, import or file writes.
 
-    A check or staging result is not known here, so the phase stays ``idle``;
-    the row therefore never claims an update is available, staged or running.
+    A staged flat build is read from the updater's owner-only display marker, so
+    the row can say "staged, waiting for checks" without guessing. The marker is
+    never activation authority; it only mirrors the last verdict.
     """
     import version
     from settings import UpdateSettings
     from update_managed import managed_facts
     prefs = UpdateSettings.from_config(cfg)
-    active, previous, journal_state = managed_facts(root)
+    app = Path(root)
+    active, previous, journal_state = managed_facts(app)
+    staged = qualified = None
+    if active is None and not (app / ".git").exists():
+        if stage_root is None:
+            import paths
+            stage_root = Path(paths.cache_dir()) / "staged-develop"
+        staged, qualified = _staged_candidate(stage_root)
     return UpdateFacts(
         running_version=version.__version__,
-        running_commit=version.read_checkout_revision(root),
+        running_commit=version.read_checkout_revision(app),
         active_commit=active, previous_commit=previous, journal_state=journal_state,
         channel=prefs.channel, checks_enabled=prefs.check_releases,
         require_signature=prefs.verify_release,
+        candidate=staged, staged_commit=staged, pinned=staged is not None, qualified=qualified,
+        phase="staged" if staged else "idle",
         playing=bool(playing))
 
 

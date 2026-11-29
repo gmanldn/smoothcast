@@ -1,3 +1,4 @@
+import json
 import os
 import subprocess
 import sys
@@ -171,6 +172,23 @@ def test_stage_candidate_accepts_unsigned_exact_sha(tmp_path):
     path = A.stage_candidate(tmp_path, TIP, run=_clone_runner(TIP))
     assert path == tmp_path / TIP[:12] and path.is_dir()
     assert not [p for p in tmp_path.iterdir() if p.name.startswith(".stage-")]   # scratch cleaned
+
+
+def test_stage_metadata_tracks_only_the_current_stage(tmp_path):
+    A.stage_candidate(tmp_path, TIP, run=_clone_runner(TIP))
+    marker = tmp_path / "staged.json"
+    state = json.loads(marker.read_text(encoding="utf-8"))
+    assert state["commit"] == TIP and "qualified" not in state
+    assert marker.stat().st_mode & 0o777 == 0o600
+    A.record_verdict(tmp_path, "c" * 40, True)
+    assert "qualified" not in json.loads(marker.read_text(encoding="utf-8"))
+    A.record_verdict(tmp_path, TIP, False, now=123)
+    state = json.loads(marker.read_text(encoding="utf-8"))
+    assert state["qualified"] is False and state["checked_at"] == 123
+    A.record_verdict(tmp_path, TIP, True, now=456)
+    assert json.loads(marker.read_text(encoding="utf-8"))["qualified"] is True
+    A.stage_candidate(tmp_path, TIP, run=_clone_runner(TIP))
+    assert json.loads(marker.read_text(encoding="utf-8"))["qualified"] is True
 
 
 def test_stage_candidate_rejects_moved_head_and_bad_signature(tmp_path):
