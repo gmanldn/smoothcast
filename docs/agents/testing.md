@@ -23,7 +23,7 @@ running identity are sanity checked; intermediate commits in a multi-commit push
 are not individually qualified. Manual Verify, native packaging, real-device
 qualification and owner-only main integration remain separate.
 
-Use the [lazy closure queue](workflow.md#lazy-test-to-close-reconciliation) for fully implemented tickets awaiting only automated verification. Review the required JUnit cases before closing; CI green alone is not an acceptance checklist.
+Use the [lazy closure queue](workflow.md#lazy-test-to-close-reconciliation) for fully implemented tickets awaiting only automated verification. Use `reconcile --check-tests` to reuse one set of exact-run JUnit artifacts across the queue. Closure verifies named passing cases; CI green alone is not an acceptance checklist.
 
 Link the issue, changed paths, regression tests, actual commands and results to
 the exact SHA in the durable handover. Missing, skipped, pending, stale or failed
