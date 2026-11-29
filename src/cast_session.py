@@ -1027,19 +1027,25 @@ class SessionMixin(AbRepeatUiMixin, RemoteUrlCastMixin):
                 self._reset_ab_repeat()
         if not getattr(self.seekbar, "scrubbing", False):
             if position is not None:
-                self.elapsed_label.set_text(fmt_time(position))
+                elapsed = fmt_time(position)
+                if self.elapsed_label.get_text() != elapsed:
+                    self.elapsed_label.set_text(elapsed)
                 if self.external:
-                    self.remaining_label.set_text(
-                        playback_state.external_length_label(self.device_info))
+                    remaining = playback_state.external_length_label(self.device_info)
                 elif duration:
-                    self.remaining_label.set_text(f"-{fmt_time(duration - position)}")
+                    remaining = f"-{fmt_time(duration - position)}"
                 else:
-                    self.remaining_label.set_text("--:--")
+                    remaining = "--:--"
+                if self.remaining_label.get_text() != remaining:
+                    self.remaining_label.set_text(remaining)
             else:
-                self.elapsed_label.set_text("--:--")
-                self.remaining_label.set_text(
-                    playback_state.external_length_label(self.device_info)
-                    if self.external else "--:--")
+                elapsed = "--:--"
+                remaining = (playback_state.external_length_label(self.device_info)
+                             if self.external else "--:--")
+                if self.elapsed_label.get_text() != elapsed:
+                    self.elapsed_label.set_text(elapsed)
+                if self.remaining_label.get_text() != remaining:
+                    self.remaining_label.set_text(remaining)
         self._update_transport_icon()
         self._update_details(snapshot)
         self._publish_portal_status()
