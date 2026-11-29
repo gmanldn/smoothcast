@@ -36,9 +36,29 @@ def activated(root: Path) -> bool:
 def pending(root: Path) -> tuple[str, str] | None:
     """``(txn, commit)`` of a switched generation still awaiting acknowledgement."""
     journal = ma._load_journal(Path(root))
-    if journal is not None and journal.get("state") == "switched":
+    if journal is not None and journal.get("state") in ("switched", "awaiting_launch"):
         return journal["txn"], journal["to"]
     return None
+
+
+def adopt_pending(root: Path, txn: str, commit: str) -> bool:
+    """Take a fresh lease only for an idle install's next primary launch."""
+    journal = ma._load_journal(Path(root))
+    if journal is None or journal.get("txn") != txn or journal.get("to") != commit:
+        raise ma.ActivationError("No matching generation is awaiting its primary")
+    if journal.get("state") != "awaiting_launch":
+        return False
+    ma.adopt_for_launch(Path(root), txn, commit)
+    return True
+
+
+def rollback_pending(root: Path, txn: str, commit: str) -> bool:
+    """Roll back a candidate that cannot pass launch-time verification."""
+    journal = ma.pending_transaction(Path(root))
+    if journal is None or journal.get("txn") != txn or journal.get("to") != commit:
+        return False
+    ma.rollback(Path(root), txn)
+    return True
 
 
 def active_launch(root: Path) -> tuple[Path, Path] | None:
