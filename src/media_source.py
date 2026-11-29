@@ -30,14 +30,21 @@ def resolve_under(root: Path | str | None, candidate: Path | str) -> Path:
     """A readable regular file that really lives inside ``root`` (symlinks rejected)."""
     if root is None:
         raise SourceError("Media storage is unavailable", 503)
-    real_root = Path(root).resolve()
+    root_path = Path(root)
+    real_root = root_path.resolve()
     raw = Path(candidate)
     try:
-        if raw.is_symlink():
-            raise SourceError("Media is unavailable")
+        lexical_root = Path(os.path.abspath(root_path))
+        lexical_candidate = Path(os.path.abspath(raw))
+        relative = lexical_candidate.relative_to(lexical_root)
+        cursor = lexical_root
+        for part in relative.parts:
+            cursor /= part
+            if cursor.is_symlink():
+                raise SourceError("Media is unavailable")
         real = raw.resolve(strict=True)
         info = real.lstat()
-    except (OSError, RuntimeError):
+    except (OSError, RuntimeError, ValueError):
         raise SourceError("Media is unavailable") from None
     if not _inside(real, real_root):
         raise SourceError("Media is unavailable")
