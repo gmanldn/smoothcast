@@ -1424,6 +1424,7 @@ class _Handler(BaseHTTPRequestHandler):
             if not isinstance(name, str):
                 return self._error(400, "Your name must be text")
             token = self._cookie_token()
+            previous_token = token
             resumed = self.server.resume_session(token)
             try:
                 if resumed is not None:
@@ -1431,6 +1432,11 @@ class _Handler(BaseHTTPRequestHandler):
                     assert token is not None
                 else:
                     token, csrf, participant = self.server.login(client, pin, name)
+                    # The old browser cookie proves ownership of queue-only
+                    # checkpoints after a process restart, but only after this
+                    # request has successfully authenticated a fresh session.
+                    if previous_token and self.server.uploads is not None:
+                        self.server.uploads.rebind_recovered_owner(previous_token, token)
             except (portal_room.RoomError, PortalRequestError) as exc:
                 return self._exception_error(exc)
             cookie = (f"sc_portal_session={token}; Path=/; HttpOnly; SameSite=Strict; "
