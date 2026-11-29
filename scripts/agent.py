@@ -448,8 +448,62 @@ def cmd_next(a: argparse.Namespace) -> int:
 
 
 
+BRIEF_POLICY_VERSION = 2
+BRIEF_VOLATILE_MARKER = (
+    "\n<!-- volatile: issue-specific context follows; keep the byte-stable "
+    "policy prefix above unchanged for client prompt caching -->\n\n"
+)
+
+
+def brief_policy(version: int | None = None) -> str:
+    """Canonical issue-independent brief prefix, byte-stable for prompt caching."""
+    if version is None:
+        version = BRIEF_POLICY_VERSION
+    return (
+        f"# SmoothCast agent brief — stable policy (version {version})\n\n"
+        "Authority: GitHub issue and latest develop source; refresh before each ship.\n"
+        "Start here: AGENTS.md, then the single routed topic in the issue section.\n"
+        "Transport: work only in this private per-ticket worktree; develop receives\n"
+        "changes only through the ticket PR and is never pushed directly; main is\n"
+        "owner-only.\n"
+        "Lease: claim only named production files and release promptly; never bypass\n"
+        "a live lease or update another agent's branch.\n"
+        "Flow: smallest complete diff, focused tests for changed behavior, then\n"
+        "python3 scripts/agent.py ship; record skipped checks plainly.\n"
+        "Safety: never launch the real GUI or control real receivers; use isolated\n"
+        "headless runners; never weaken security, privacy or ownership.\n"
+        "Token discipline: .kilo/skills/ponytail/SKILL.md (smallest complete diff);\n"
+        ".kilo/skills/caveman/SKILL.md (terse evidence). Never trade correctness,\n"
+        "tests or evidence for brevity.\n"
+        "Prompt caching is client-controlled: this brief only keeps the prefix above\n"
+        "byte-stable; never claim cache savings without imported usage metrics.\n"
+    )
+
+
+def brief_topic_line(words: list[str]) -> str:
+    """One routed topic document plus exact commands to widen the read."""
+    import agent_context
+    matches = agent_context.route(words)
+    if not matches:
+        return ("Topic route: no confident match; read docs/agents/README.md and "
+                "search narrowly. List topics: python3 scripts/agent_context.py list")
+    first = matches[0]
+    more = ("" if len(matches) < 2 else
+            " Additional topics available: " + ", ".join(matches[1:3])
+            + " (python3 scripts/agent_context.py list).")
+    return (f"Topic route (one document): python3 scripts/agent_context.py read "
+            f"{first} (docs/agents/{first}.md).{more} Open only task-relevant "
+            "source ranges and direct callers."
+            + agent_context.related_invariants(words))
+
+
 def issue_context_packet(number: int, issue: dict, comments: list[dict], base: str) -> str:
-    """Persist a bounded, source-grounded brief outside the tracked checkout."""
+    """Persist a bounded, source-grounded brief outside the tracked checkout.
+
+    Everything before ``BRIEF_VOLATILE_MARKER`` is issue-independent policy,
+    byte-identical at one policy version so clients can reuse a cached prefix;
+    the issue, baseline SHA, files, acceptance and handovers follow it.
+    """
     ordered = sorted((c for c in comments if isinstance(c, dict)),
                      key=lambda c: int(c.get("id") or 0))
     # A latest-only handover often omits completed earlier slices. Preserve
@@ -473,22 +527,22 @@ def issue_context_packet(number: int, issue: dict, comments: list[dict], base: s
     named = sorted(predicted_files(str(issue.get("body") or "")))
     # Pure local routing: do not consume the entire handbook or query GitHub
     # again just to decide which source invariants this ticket needs.
-    import agent_context
-    guidance = agent_context.route_hint([str(issue.get("title") or ""), *named[:3]])
-    return (
-        f"# SmoothCast issue #{number}: {issue.get('title', '')}\n\n"
+    guidance = brief_topic_line([str(issue.get("title") or ""), *named[:3]])
+    prefix = brief_policy()
+    suffix = (
+        f"## Issue #{number}: {issue.get('title', '')}\n"
         f"Source baseline: {base}\n"
-        "Authority: GitHub issue and latest develop source; refresh before each ship.\n"
         f"Full issue: https://github.com/{REPO}/issues/{number}\n"
         f"Likely files: {', '.join(named) or 'not specified; inspect issue and source'}\n"
-        "Start here: AGENTS.md then one relevant handbook topic.\n"
-        f"Context route: {guidance}\n"
-        "Token discipline: .kilo/skills/ponytail/SKILL.md (smallest complete "
-        "diff); .kilo/skills/caveman/SKILL.md (terse evidence). "
-        "Never trade correctness, tests or evidence for brevity.\n\n"
+        f"{guidance}\n"
+        "Additional context: python3 scripts/agent_context.py list; read source\n"
+        "ranges directly; never load the entire archive.\n\n"
         f"## Acceptance and background\n{body[:30000]}\n\n"
         f"## Recent durable handovers (oldest to newest; verify source)\n{latest}\n"
     )
+    sizes = (f"\nBrief sizes: policy={len(prefix.encode('utf-8'))} bytes, "
+             f"issue={len(suffix.encode('utf-8'))} bytes (bytes, not tokens).\n")
+    return prefix + BRIEF_VOLATILE_MARKER + suffix + sizes
 
 
 def private_task() -> dict | None:
