@@ -3,12 +3,15 @@ from __future__ import annotations
 
 import ast
 import pathlib
+import secrets
 import threading
 from types import SimpleNamespace
 from unittest import mock
 
 import playback_state
+import playlist_control
 import queue_metadata
+import room_events
 
 
 def load_mixin(async_jobs, ffprobe):
@@ -27,6 +30,19 @@ def load_mixin(async_jobs, ffprobe):
     exec(compile(module, str(source), "exec"), namespace)
     namespace[cls.name].w = property(lambda self: self)
     return namespace[cls.name]
+
+
+def load_move_queue():
+    """Load the GTK-free queue move handler from its production source."""
+    source = pathlib.Path(__file__).parents[1] / "src" / "queue_row_ui.py"
+    tree = ast.parse(source.read_text())
+    cls = next(node for node in tree.body if isinstance(node, ast.ClassDef))
+    method = next(node for node in cls.body
+                  if isinstance(node, ast.FunctionDef) and node.name == "_move_queue")
+    namespace = {"playlist_control": playlist_control,
+                 "room_events": room_events, "secrets": secrets}
+    exec(compile(ast.Module(body=[method], type_ignores=[]), str(source), "exec"), namespace)
+    return namespace[method.name]
 
 
 class Window:
@@ -136,6 +152,76 @@ def test_replaced_queue_item_ignores_stale_completion_and_prewarms_replacement(t
     assert str(old_path) not in window._media_cache
     assert window.queue_durations == {str(new_path): 35.0}
     window._rebuild_queue.assert_called_once_with()
+
+
+def test_reordering_next_item_cancels_old_prewarm_and_warms_actual_successor(tmp_path):
+    old_path = tmp_path / "b.mkv"
+    next_path = tmp_path / "c.mkv"
+    old_path.write_bytes(b"B")
+    next_path.write_bytes(b"C")
+    jobs = []
+    probes = []
+
+    def ffprobe(path, *, cancel):
+        probes.append(pathlib.Path(path))
+        return SimpleNamespace(duration=12.0)
+
+    mixin = load_mixin(
+        lambda work, done=None, failed=None, **options:
+            jobs.append((work, done, failed, options)), ffprobe,
+    )
+    window = Window()
+    window.__class__ = type("Window", (mixin, Window), {})
+    window.queue = ["a-playing.mkv", str(old_path), str(next_path)]
+    window.now_playing = "a-playing.mkv"
+    window.busy = False
+    window.selected_index = 1
+    window._move_queue = lambda index, delta: load_move_queue()(window, index, delta)
+    window._cast_path = mock.Mock()
+    window._advance_queue = mock.Mock()
+
+    window._prewarm_queue_media()
+    old_work, _old_done, _, old_options = jobs.pop(0)
+    old_cancel = window._queue_prewarm_cancel
+
+    # Ordinary queue move: move C ahead of B while B's metadata worker is pending.
+    assert window._move_queue(2, -1)
+    assert window.queue == ["a-playing.mkv", str(next_path), str(old_path)]
+    assert old_cancel.is_set() and not old_options["valid"]()
+    new_work, new_done, _, new_options = jobs.pop(0)
+    assert new_options["valid"]()
+
+    result = new_work()
+    assert probes == [next_path]
+    new_done(result)
+    assert list(window._media_cache) == [str(next_path)]
+    assert str(old_path) not in window._media_cache
+    assert window._next_queue_item() == str(next_path)
+    window._cast_path.assert_not_called()
+    window._advance_queue.assert_not_called()
+
+def test_empty_queue_cancels_pending_prewarm(tmp_path):
+    path = tmp_path / "next.mkv"
+    path.write_bytes(b"video")
+    jobs = []
+    mixin = load_mixin(
+        lambda work, done=None, failed=None, **options:
+            jobs.append((work, done, failed, options)), mock.Mock(),
+    )
+    window = Window()
+    window.__class__ = type("Window", (mixin, Window), {})
+    window.queue = ["current.mkv", str(path)]
+    window.now_playing = "current.mkv"
+
+    window._prewarm_queue_media()
+    pending_cancel = window._queue_prewarm_cancel
+    window.queue[:] = ["current.mkv"]
+    window._prewarm_queue_media()
+
+    assert pending_cancel.is_set()
+    assert window._queue_prewarm_cancel is None
+    assert len(jobs) == 1
+    assert not jobs[0][3]["valid"]()
 
 
 def test_auto_next_off_and_repeat_current_do_not_prewarm(tmp_path):
