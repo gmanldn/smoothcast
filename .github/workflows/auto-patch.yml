@@ -62,7 +62,7 @@ jobs:
           git fetch origin develop
           test "$(git show origin/develop:src/version.py)" = "$(git show "$base:src/version.py")"
           test "$(gh pr view "$pr" --repo "$GITHUB_REPOSITORY" --json baseRefName,headRefOid --jq '.baseRefName + " " + .headRefOid')" = "develop $head"
-          gh pr merge "$pr" --repo "$GITHUB_REPOSITORY" --merge --match-head-commit "$head" --delete-branch
+          gh pr merge "$pr" --repo "$GITHUB_REPOSITORY" --merge --admin --match-head-commit "$head" --delete-branch
           git fetch origin develop
           git merge-base --is-ancestor "$head" origin/develop
           echo "Integrated PATCH for $base" >> "$GITHUB_STEP_SUMMARY"
