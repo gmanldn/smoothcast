@@ -14,13 +14,14 @@ from gui_source import handler_globals, main_window_methods
 import hls_pause_recovery
 
 
-def fixture(mode="direct", *, paused=False):
+def fixture(mode="direct", *, paused=False, real_deferred_seek=False):
     methods = main_window_methods()
     source = "class Transport:\n" + "\n\n".join(
         textwrap.indent(textwrap.dedent(methods[name]), "    ")
-        for name in ("toggle_play", "seek_to")
+        for name in ("toggle_play", "seek_to", "stop_stream", "_defer_seek", "_retry_deferred_seek")
     )
     jobs = []
+    timers = []
     cast = mock.Mock()
     cast.is_seekable.return_value = True
     cast.play.return_value = (True, "")
@@ -36,6 +37,7 @@ def fixture(mode="direct", *, paused=False):
         "dlna": dlna,
         "pathlib": pathlib,
         "fmt_time": lambda seconds: str(int(seconds)),
+        "GLib": SimpleNamespace(timeout_add=lambda _ms, callback: timers.append(callback) or len(timers)),
     }
     namespace.update(handler_globals())
     exec(compile(source, "<transport-serialization>", "exec"), namespace)
@@ -74,7 +76,9 @@ def fixture(mode="direct", *, paused=False):
             self._cast_path = mock.Mock()
             self._queue_preview = mock.Mock()
             self._show_nearest_preview = mock.Mock()
-            self._defer_seek = mock.Mock()
+            if not real_deferred_seek:
+                self._defer_seek = mock.Mock()
+            self._test_timers = timers
             self.elapsed_label = mock.Mock()
             self.remaining_label = mock.Mock()
 
@@ -312,6 +316,42 @@ def test_labelled_or_exact_seeks_while_busy_are_still_refused():
         window._defer_seek.assert_not_called()
         window.toast.assert_called_with("Hold on — finishing the last command")
         assert len(jobs) == 1
+
+
+def test_startup_scrubs_collapse_to_latest_position_on_readiness():
+    window, jobs, cast, _ = fixture(real_deferred_seek=True)
+    window.busy = True
+    window._playback_attempt = object()
+    window.seek_to(10)
+    window.seek_to(40)
+    window.seek_to(22)
+
+    assert window._deferred_seek == 22
+    assert len(window._test_timers) == 1
+    assert not jobs
+
+    window.busy = False  # the ordinary transport becomes ready
+    assert window._retry_deferred_seek() is False
+    assert len(jobs) == 1
+    run_job(jobs)
+    cast.seek.assert_called_once_with("TV A", 22)
+
+
+def test_startup_scrub_is_discarded_when_stop_cancels_playback_attempt():
+    window, jobs, cast, _ = fixture(real_deferred_seek=True)
+    window.busy = True
+    window._playback_attempt = object()
+    window.seek_to(10)
+    window.seek_to(40)
+    window.seek_to(22)
+
+    window._dlna_cancel = mock.Mock()
+    window.stop_stream()
+    window._dlna_cancel.set.assert_called_once_with()
+    window.busy = False
+    assert window._retry_deferred_seek() is False
+    assert not jobs
+    cast.seek.assert_not_called()
 
 
 def test_local_preview_seek_shows_the_nearest_cached_frame_before_decoding():
