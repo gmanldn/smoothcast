@@ -65,7 +65,12 @@ def check_media_probe(executable: Path) -> None:
 
 
 def check_project_legal(executable: Path, source_root: Path = ROOT) -> None:
-    """Check the actual frozen package contains the original legal notices."""
+    """Check frozen legal notices, allowing only native CRLF conversion.
+
+    Windows checkouts and PyInstaller may convert LF to CRLF. The payload
+    manifest still verifies exact packaged bytes against the native artifact;
+    this source comparison normalizes that platform line-ending difference.
+    """
     if executable.parent.parent.name == "Contents":
         legal = executable.parent.parent / "Resources" / "legal"
     else:
@@ -75,7 +80,9 @@ def check_project_legal(executable: Path, source_root: Path = ROOT) -> None:
         ("SmoothCast-NOTICE.txt", source_root / "packaging" / "SmoothCast-NOTICE.txt"),
     ):
         packaged = legal / name
-        if not packaged.is_file() or packaged.read_bytes() != source.read_bytes():
+        if (not packaged.is_file()
+                or packaged.read_bytes().replace(b"\r\n", b"\n")
+                != source.read_bytes().replace(b"\r\n", b"\n")):
             raise RuntimeError(f"Missing or modified SmoothCast legal file: {packaged}")
 
 
