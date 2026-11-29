@@ -108,6 +108,37 @@ def qualified_regression(sha: str, *, fetch=_verdict_payload) -> bool:
         for run in exact)
 
 
+_SYNTAX_CHECK = (
+    "import ast,pathlib;"
+    "paths=[*pathlib.Path('src').rglob('*.py'),*pathlib.Path('setup').rglob('*.py')];"
+    "[ast.parse(p.read_text(encoding='utf-8')) for p in paths];"
+    "ast.parse(pathlib.Path('sc.py').read_text(encoding='utf-8'))")
+
+
+def health_probe(stage: Path, *, env_ok=None, run=subprocess.run) -> bool:
+    """GUI-free pre-activation check: every staged source parses and the runtime is usable.
+
+    Parsing catches a candidate that could never start without executing it or
+    writing bytecode into the verified checkout. ``managed_probe`` then checks the
+    interpreter, GTK/cast imports and media tools. Anything unverifiable is False.
+    """
+    import sys
+    stage = Path(stage)
+    if not (stage / "src" / "cast_control.py").is_file():
+        return False
+    try:
+        done = run([sys.executable, "-c", _SYNTAX_CHECK], cwd=str(stage),
+                   capture_output=True, timeout=120, check=False)
+        if done.returncode != 0:
+            return False
+        if env_ok is None:
+            import managed_probe
+            env_ok = managed_probe.default_probe
+        return bool(env_ok(stage))
+    except Exception:  # noqa: BLE001 - an unverifiable stage must never be activated
+        return False
+
+
 def stage_candidate(stage_root: Path, tip: str, *, origin: str = ORIGIN, run=subprocess.run) -> Path:
     """Clone develop at exactly ``tip`` into ``stage_root/<sha12>`` (reused when already staged).
 
@@ -244,11 +275,13 @@ def decide_flip(*, installed: bool, enabled: bool, running_commit: str | None, s
 # ---- one automatic cycle -------------------------------------------------------------------
 
 def run_once(installed: Path, *, stage_root: Path, facts, flip, apply, enabled: bool = True,
-             tip_fn=latest_tip, stage_fn=stage_candidate, verdict_fn=None, log=print) -> str:
+             tip_fn=latest_tip, stage_fn=stage_candidate, verdict_fn=None,
+             probe_fn=health_probe, log=print) -> str:
     """Check, stage and (only when the gate allows) switch. Returns the action taken.
 
     ``facts(installed)`` -> dict(running_commit, primaries, playback, handoff_ok, transfers);
     ``verdict_fn(sha)`` -> True only for an exact-SHA green regression verdict;
+    ``probe_fn(stage)`` -> True only when the staged tree and runtime pass the GUI-free probe;
     ``flip(stage, tip)`` hands the running primary off and installs; ``apply(stage, tip)`` installs
     when nothing is running. Every failure is a quiet "none": the running node is never touched.
     """
@@ -271,6 +304,13 @@ def run_once(installed: Path, *, stage_root: Path, facts, flip, apply, enabled: 
     except StageError as exc:
         log(f"SmoothCast update: {exc}")
         return "none"
+    try:
+        healthy = bool(probe_fn(stage))
+    except Exception:  # noqa: BLE001 - an unverifiable stage must not be activated
+        healthy = False
+    if not healthy:
+        log("SmoothCast update: staged build failed the GUI-free health probe; current build kept.")
+        return "wait"
     # Staging can take minutes. Never use the pre-download playback, transfer
     # or singleton snapshot to authorise stopping the current primary.
     try:
@@ -579,7 +619,7 @@ def pid_alive(pid: int) -> bool:
 
 def apply_staged(installed: Path, tip: str, *, wait_pid: int | None = None, stage_root: Path | None = None,
                  wait_s: float = 45.0, alive=pid_alive, sleep=time.sleep, install=None,
-                 launch_app=None, verdict_fn=None, log=print) -> bool:
+                 launch_app=None, verdict_fn=None, probe_fn=health_probe, log=print) -> bool:
     """Detached helper: wait for the GUI that asked, install the staged build, relaunch. Never kills anything.
 
     A failed install still relaunches the previous build (the installer rolls itself back).
@@ -601,6 +641,13 @@ def apply_staged(installed: Path, tip: str, *, wait_pid: int | None = None, stag
     stage = Path(stage_root) / tip[:12]
     if not stage.is_dir():
         log("SmoothCast update: the staged build is missing; nothing changed.")
+        return False
+    try:
+        healthy = bool(probe_fn(stage))
+    except Exception:  # noqa: BLE001 - an unverifiable stage must not be installed
+        healthy = False
+    if not healthy:
+        log("SmoothCast update: staged build failed the GUI-free health probe; nothing changed.")
         return False
     if wait_pid:
         deadline = time.monotonic() + wait_s

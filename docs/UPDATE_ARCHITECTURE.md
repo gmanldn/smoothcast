@@ -28,9 +28,12 @@ push-triggered `develop-regressions.yml` verdict from the public Actions API and
 fails closed when it is pending, failed, missing, rate-limited or unreadable.
 The installed runner (`src/update_installed.py`) applies the same verdict before
 it advertises a staged build as ready, and the detached `--apply` helper checks
-it again before touching the install. Wiring the managed generation
-activation/rollback path and native launcher evidence remain open under
-#580–#582. Portable tests alone do not prove zero-downtime playback.
+it again before touching the install. Before any switch the updater also runs
+`setup/auto_update.py:health_probe`: every staged source must parse and the
+runtime must pass the GUI-free GTK/cast/media-tools probe; otherwise the current
+build keeps running. Wiring the managed generation activation/rollback path and
+native launcher evidence remain open under #580–#582. Portable tests alone do
+not prove zero-downtime playback.
 
 ## Non-negotiable contracts
 
