@@ -99,3 +99,35 @@ def test_stale_status_does_not_repeat_route_reset(monkeypatch):
 
     assert raised.value.code == "cast.status_unavailable"
     reset.assert_not_called()
+
+
+def test_ffmpeg_compatibility_cache_tracks_replaced_binary_and_retries_failure(
+        tmp_path, monkeypatch):
+    import os
+    import ffmpeg_compat as compat
+
+    binary = tmp_path / "ffmpeg"
+    binary.write_bytes(b"old")
+    monkeypatch.setattr(compat, "_verified", {})
+    monkeypatch.setattr(compat.media_tools, "resolve_media_tool", lambda _: str(binary))
+    probe = mock.Mock(side_effect=[
+        mock.Mock(returncode=0, stdout="ffmpeg version 7.0"),
+        mock.Mock(returncode=1, stdout=""),
+        mock.Mock(returncode=0, stdout="ffmpeg version 6.1"),
+    ])
+    monkeypatch.setattr(compat.subprocess, "run", probe)
+
+    assert streamer.require_compatible_ffmpeg() == (7, 0)
+    assert streamer.require_compatible_ffmpeg() == (7, 0)
+    assert probe.call_count == 1
+
+    previous = binary.stat()
+    replacement = tmp_path / "replacement"
+    replacement.write_bytes(b"new")
+    os.utime(replacement, ns=(previous.st_atime_ns, previous.st_mtime_ns))
+    replacement.replace(binary)
+    with pytest.raises(streamer.StreamError):
+        streamer.require_compatible_ffmpeg()
+    assert streamer.require_compatible_ffmpeg() == (6, 1)
+    assert streamer.require_compatible_ffmpeg() == (6, 1)
+    assert probe.call_count == 3
