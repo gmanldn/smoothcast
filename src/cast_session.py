@@ -263,6 +263,10 @@ class SessionMixin(AbRepeatUiMixin, RemoteUrlCastMixin):
                     queue_metadata.file_fingerprint(path) != prewarm_fingerprint):
                 raise UserFacingError("The queued film changed. Try casting it again.", code="media.changed")
             if previous is not None:
+                previous_state = previous.state
+                if (previous.mode == "transcode" and previous_state is not None
+                        and previous_state.device == device):
+                    previous.stop_owned_hls(device, previous_state.stream_url)
                 previous.stop(device, send_stop=previous.mode == "dlna")
             if cancel.is_set():
                 raise streamer.StreamError("Cast cancelled before receiver handoff")
@@ -304,38 +308,34 @@ class SessionMixin(AbRepeatUiMixin, RemoteUrlCastMixin):
                         # No stable identity or codec: keep the normal direct decision, and
                         # drop the half-built key so nothing is recorded under it later.
                         receiver_key = codec_key = ""
-                gate_ok, _gate_note = capability_gate.direct_allowed(
-                    media, path.suffix, next((d.model for d in getattr(self, "devices", ()) if d.name == device), ""))
+                model = next((d.model for d in getattr(self, "devices", ()) if d.name == device), "")
+                gate_ok, _gate_note = capability_gate.direct_allowed(media, path.suffix, model)
+                # A plain Chromecast advertisement can be a first- or
+                # second-generation dongle. Use their common H.264 limits.
+                if (model.strip().lower() == "chromecast" and media.direct_ok
+                        and (media.width > 1920 or media.height > 1080 or media.fps > 60.01
+                             or (media.fps > 30.01 and (media.width > 1280 or media.height > 720)))):
+                    gate_ok = False
                 direct_eligible = (
-                    use_direct and media.direct_ok and not burn and gate_ok
+                    use_direct and offset == 0 and media.direct_ok and not burn and gate_ok
                     and embedded is None and not music_enabled
                     and (aspect_mode == "original" or getattr(media, "is_audio_only", False)))
                 if receiver_memory.should_try_direct(
                         direct_eligible, learned, receiver_key, codec_key):
-                    try:
-                        session.start_direct(
-                            media, device=device, subs_file=subs_path,
-                            subs_disabled=(subs_mode == "off"), title=title,
-                            offset=offset,
-                        )
-                        outcome = direct_probe.verify_direct_start(device, title)
-                        if outcome == "rejected":
-                            if receiver_key:
-                                learned.record(receiver_key, codec_key, "direct", False)
-                            raise streamer.StreamError("Receiver stayed idle after direct cast; trying HLS")
-                    except streamer.StreamError as exc:
-                        # Another media format cannot fix a receiver that never
-                        # returned status. Avoid a second long, doomed handoff.
-                        if getattr(exc, "code", None) == "cast.receiver_offline":
-                            raise
-                        # The failed direct attempt can leave a catt subprocess.
-                        session.stop(device, send_stop=False)
-                        session = streamer.Session()
-                    else:
-                        stop_if_cancelled_after_start()
-                        if outcome == "accepted" and receiver_key:
-                            learned.record(receiver_key, codec_key, "direct", True)
-                        return session, media
+                    session.start_direct(
+                        media, device=device, subs_file=subs_path,
+                        subs_disabled=(subs_mode == "off"), title=title,
+                        offset=offset,
+                    )
+                    outcome = direct_probe.verify_direct_start(device, title)
+                    if outcome == "rejected":
+                        if receiver_key:
+                            learned.record(receiver_key, codec_key, "direct", False)
+                        raise streamer.StreamError("Receiver stayed idle after the direct Cast.")
+                    stop_if_cancelled_after_start()
+                    if outcome == "accepted" and receiver_key:
+                        learned.record(receiver_key, codec_key, "direct", True)
+                    return session, media
                 session.start_transcode(
                     media, offset, device=device,
                     quality=low_end_policy.effective_quality(cfg, media),
