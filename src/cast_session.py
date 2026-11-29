@@ -113,6 +113,7 @@ class SessionMixin(SessionControlsMixin, AbRepeatUiMixin, RemoteUrlCastMixin):
         self._preview_pending = None
         self._preview_position = offset
         self._playback_attempt = object()
+        attempt = self._playback_attempt
         self.busy = True
         self._finished_handled = False
         device = self._device()
@@ -398,6 +399,54 @@ class SessionMixin(SessionControlsMixin, AbRepeatUiMixin, RemoteUrlCastMixin):
 
         def done(result):
             session, media = result
+            if attempt is not getattr(self, "_playback_attempt", None):
+                # Stop or a newer selection won while this worker was starting.
+                # Retire its local resources off the UI thread, and send a
+                # receiver Stop only when this session still owns playback.
+                def retire_stale_start():
+                    state = session.state
+                    send_stop = False
+                    if state is not None and state.mode == "transcode":
+                        try:
+                            observed = castctl.info(device)
+                        except (OSError, ValueError, TypeError, TimeoutError):
+                            observed = None
+                        send_stop = playback_state.hls_session_matches(
+                            observed, state.stream_url, state.title,
+                        )
+                    elif state is not None and state.mode == "direct":
+                        try:
+                            observed = castctl.info(device, timeout=2)
+                        except (OSError, ValueError, TypeError, TimeoutError):
+                            observed = None
+                        content_id = str((observed or {}).get("content_id") or "").strip()
+                        owned_content_id = str(getattr(
+                            session, "_smoothcast_direct_content_id", "",
+                        ) or "").strip()
+                        send_stop = bool(
+                            owned_content_id and content_id == owned_content_id
+                            and playback_state.direct_session_matches(observed, state.title)
+                        )
+                    # DLNA has no stable identity in its status response, so
+                    # retire local resources without stopping remote playback.
+                    session.stop(device, send_stop=send_stop)
+
+                def retired_stale_start(_result=None):
+                    if getattr(self, "_dlna_cancel", None) is not cancel:
+                        return
+                    self._dlna_cancel = None
+                    self._cast_starting = False
+                    self.busy = False
+                    if self._closing:
+                        self._finish_delayed_close()
+                    else:
+                        self._refresh_controls()
+
+                Async.run(
+                    retire_stale_start, done=retired_stale_start,
+                    failed=lambda _message: retired_stale_start(), domain="transport",
+                )
+                return
             self._cast_feedback = {"receiver": device, "state": "confirmed",
                                    "message": "Receiver confirmed playback."}
             self._cast_starting = False
@@ -459,6 +508,19 @@ class SessionMixin(SessionControlsMixin, AbRepeatUiMixin, RemoteUrlCastMixin):
             self._poll_device()
 
         def failed(message):
+            if attempt is not getattr(self, "_playback_attempt", None):
+                if getattr(self, "_dlna_cancel", None) is cancel:
+                    # Stop invalidates the attempt token but still owns this
+                    # operation's busy state. Preserve an active predecessor
+                    # when cancellation happened before receiver handoff.
+                    if previous is not None and previous is self.session and previous.active():
+                        self._dlna_cancel = None
+                        self._cast_starting = False
+                        self.busy = False
+                        self._refresh_controls()
+                    else:
+                        self._cast_failed(message)
+                return
             self._cast_feedback = {
                 "receiver": device, "state": "cancelled" if cancel.is_set() else "failed",
                 "message": "Playback preparation cancelled." if cancel.is_set() else message,
