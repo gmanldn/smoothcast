@@ -1464,7 +1464,10 @@ class UiMixin(PanelMixin, BookmarkUiMixin):
         )
         # An explicit cast attempt can wake/reconnect a previously offline
         # receiver. A failed background poll is not a permanent cast veto.
-        self.cast_button.set_sensitive(ready_to_cast and bool(self._device().strip()) and not busy)
+        # Keep Cast available as an entry point on first load: with no selected
+        # media cast_selected opens the picker, and a missing receiver is
+        # explained by the normal cast path. Discovery must not gate the UI.
+        self.cast_button.set_sensitive(not busy)
         # Make the next useful action unmistakable: Open when empty, Cast when
         # a local video is ready. Avoid a bright, inert Cast button on startup.
         if ready_to_cast:
@@ -1478,6 +1481,10 @@ class UiMixin(PanelMixin, BookmarkUiMixin):
             self._preview_path, self.session, self.external)
         can_play = action_state.can_play_pause(
             self.device_state, self.session, self.external, self._preview_path, busy)
+        # With no active media, Play is also the fast media-selection entry
+        # point (_toggle_local_preview opens the picker in that state).
+        if not busy and self.session is None and not self.external and self._preview_path is None:
+            can_play = True
         self.play_button.set_sensitive(can_play)
         self.stop_button.set_sensitive(action_state.can_stop(
             self.device_state, self.session, self.external, self._preview_path,
