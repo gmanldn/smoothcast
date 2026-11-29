@@ -241,6 +241,66 @@ class StreamerReliabilityTests(unittest.TestCase):
             popen.assert_not_called()
             self.assertIsNone(session.server)
 
+    def test_stalled_health_probe_spends_only_its_share_then_checks_next_port(self):
+        self._server_env()
+        session = streamer.Session()
+        now = [100.0]
+        socket_timeouts = []
+
+        class Response:
+            status = 200
+
+            @staticmethod
+            def read(_limit):
+                return streamer.hls_server.HEALTH_BODY
+
+            @staticmethod
+            def getheader(name, default=None):
+                return {"X-SmoothCast-Pid": "4321",
+                        "X-SmoothCast-Bind": "192.168.1.23"}.get(name, default)
+
+        class Connection:
+            def __init__(self, _host, port, *, timeout):
+                self.port = port
+                self.sock = self
+                socket_timeouts.append(timeout)
+
+            def connect(self):
+                return None
+
+            def settimeout(self, timeout):
+                socket_timeouts.append(timeout)
+
+            def request(self, *_args):
+                return None
+
+            def getresponse(self):
+                if self.port == 12000:
+                    # The first candidate accepts the connection but never
+                    # returns response headers before its 400ms probe budget.
+                    now[0] += streamer.SERVER_PROBE_SECONDS
+                    raise streamer.socket.timeout("stalled health response")
+                return Response()
+
+            def close(self):
+                return None
+
+        with mock.patch.object(streamer, "candidate_ports", return_value=[12000, 12001]), \
+             mock.patch.object(streamer, "_port_open", return_value=True), \
+             mock.patch.object(streamer, "HTTPConnection", Connection), \
+             mock.patch.object(streamer.time, "monotonic", side_effect=lambda: now[0]), \
+             mock.patch.object(streamer, "_server_probe", wraps=streamer._server_probe) as probe, \
+             mock.patch.object(streamer.subprocess, "Popen") as popen:
+            session._start_server("192.168.1.23", "192.168.1.50")
+
+        self.assertEqual(session.port, 12001)
+        self.assertEqual(probe.call_count, 2)
+        self.assertEqual([call.kwargs["deadline"] for call in probe.call_args_list], [102.0, 102.0])
+        self.assertTrue(socket_timeouts)
+        self.assertLessEqual(max(socket_timeouts), streamer.SERVER_PROBE_SECONDS + 1e-9)
+        self.assertAlmostEqual(now[0], 100.0 + streamer.SERVER_PROBE_SECONDS)
+        popen.assert_not_called()
+
     def test_server_is_bound_to_chosen_interface_and_policy_published(self):
         import server
         root = self._server_env()
