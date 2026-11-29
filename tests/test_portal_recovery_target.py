@@ -25,12 +25,12 @@ recovery_target = method("portal_uploads.py", "recovery_target", {})
 
 def retry(window, upload_id, path):
     import portal_upload_recovery
-    original = portal_upload_recovery.portal.PortalRequestError
-    portal_upload_recovery.portal.PortalRequestError = PortalRequestError
+    original = portal_upload_recovery.PortalRequestError
+    portal_upload_recovery.PortalRequestError = PortalRequestError
     try:
         return portal_upload_recovery.PortalUploadRecoveryController(window).retry(upload_id, path)
     finally:
-        portal_upload_recovery.portal.PortalRequestError = original
+        portal_upload_recovery.PortalRequestError = original
 
 
 @pytest.mark.parametrize("change", [

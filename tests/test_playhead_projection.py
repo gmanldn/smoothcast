@@ -112,7 +112,7 @@ def test_server_snapshot_uses_tracked_source_playback_rate():
     state_label = SimpleNamespace(label="Playing", short="Playing",
                                   accessible="Playing", icon="play")
     namespace = {
-        "portal": SimpleNamespace(PortalRequestError=RuntimeError),
+        "PortalRequestError": RuntimeError,
         "castctl": SimpleNamespace(volume_percent=lambda _: 50),
         "state_labels": SimpleNamespace(present=lambda _: state_label),
         "network_activity": SimpleNamespace(portal_entries=lambda *_: []),

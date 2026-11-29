@@ -32,6 +32,7 @@ import latency_stats
 import mesh_files
 import library_replication
 import portal_commands
+from portal_errors import PortalError as PortalError, PortalRequestError as PortalRequestError
 import command_trace
 import demo_mode
 import design_tokens
@@ -110,20 +111,6 @@ class _Session:
     expiry: float
     participant_id: str
     is_host: bool = False
-
-
-class PortalError(RuntimeError):
-    """Portal configuration, startup, or dispatch failure."""
-
-
-class PortalRequestError(Exception):
-    """A safe request rejection with an HTTP status and user-facing message."""
-
-    def __init__(self, status: int, message: str, *, code: str | None = None) -> None:
-        super().__init__(message)
-        self.status = status
-        self.message = message
-        self.code = code
 
 
 def new_pin(*, choice=secrets.choice) -> str:

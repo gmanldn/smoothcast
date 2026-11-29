@@ -15,7 +15,7 @@ import secrets
 import stat
 
 import settings
-import portal
+from portal_errors import PortalRequestError
 import portal_uploads
 from queue_component import QueueComponent
 import queue_metadata
@@ -140,11 +140,11 @@ class PortalQueueController:
         upload_root = getattr(getattr(portal_instance, "server", None), "uploads", None)
         root = getattr(upload_root, "root", None)
         if root is None:
-            raise portal.PortalRequestError(503, guest_messages.UPLOAD_STORAGE_UNAVAILABLE)
+            raise PortalRequestError(503, guest_messages.UPLOAD_STORAGE_UNAVAILABLE)
         try:
             path = media_source.resolve_under(root, payload.get("path", ""))
         except media_source.SourceError:
-            raise portal.PortalRequestError(400, "Uploaded media is unavailable") from None
+            raise PortalRequestError(400, "Uploaded media is unavailable") from None
         return path
 
     def _portal_library_path(self, key: object) -> pathlib.Path:
@@ -152,15 +152,15 @@ class PortalQueueController:
         w = self.w
         indexer = getattr(w, "_library_indexer", None)
         if indexer is None or indexer.entry(key) is None:
-            raise portal.PortalRequestError(
+            raise PortalRequestError(
                 404, "That item isn't on this computer. Playing from other computers is coming soon.")
         path = indexer.resolve_path(key)
         if path is None:
-            raise portal.PortalRequestError(404, "That file is no longer available.")
+            raise PortalRequestError(404, "That file is no longer available.")
         try:
             return media_source.library_source(indexer.shared_roots(), path)
         except media_source.SourceError:
-            raise portal.PortalRequestError(404, "That file is no longer available.") from None
+            raise PortalRequestError(404, "That file is no longer available.") from None
 
     def _portal_run_async(self, work, done, failed) -> None:
         w = self.w
@@ -180,13 +180,13 @@ class PortalQueueController:
         mesh = getattr(w, "_mesh_library", None)
         source = mesh.remote_source(key) if mesh is not None and isinstance(key, str) else None
         if source is None:
-            raise portal.PortalRequestError(
+            raise PortalRequestError(
                 404, "That item isn't available right now; its computer may be asleep.")
         pending = w.__dict__.setdefault("_portal_fetching", set())
         if key in pending:
             return f"Already fetching “{source['title']}”."
         if len(pending) >= 8:
-            raise portal.PortalRequestError(429, "Too many library copies are in progress. Try again shortly.")
+            raise PortalRequestError(429, "Too many library copies are in progress. Try again shortly.")
         pending.add(key)
         title, where = source["title"], source["name"]
         receipts = w.__dict__.setdefault("_portal_copy_receipts", {})
@@ -246,11 +246,11 @@ class PortalQueueController:
     def _portal_queue_index(self, item_id: object) -> int:
         w = self.w
         if not isinstance(item_id, str):
-            raise portal.PortalRequestError(400, "Queue item is missing")
+            raise PortalRequestError(400, "Queue item is missing")
         for index, path in enumerate(w.queue):
             if portal_queue_id(path) == item_id:
                 return index
-        raise portal.PortalRequestError(404, "That queue item is no longer here")
+        raise PortalRequestError(404, "That queue item is no longer here")
 
     def _portal_media_info(self, payload: dict) -> dict:
         """Resolve one opaque queue ID to a readable regular file for a room screen.
@@ -261,16 +261,16 @@ class PortalQueueController:
         """
         w = self.w
         if not settings.PortalSettings.from_config(w.cfg).screens:
-            raise portal.PortalRequestError(
+            raise PortalRequestError(
                 403, "The host has turned off screens for this room")
         index = w._portal_queue_index(payload.get("id"))
         path = pathlib.Path(w.queue[index])
         try:
             info = path.stat()
         except OSError:
-            raise portal.PortalRequestError(404, "That media is no longer available") from None
+            raise PortalRequestError(404, "That media is no longer available") from None
         if not stat.S_ISREG(info.st_mode) or not os.access(path, os.R_OK):
-            raise portal.PortalRequestError(404, "That media is no longer available")
+            raise PortalRequestError(404, "That media is no longer available")
         display_names = getattr(w, "_portal_queue_display_names", {})
         return {"path": str(path),
                 "title": queue_metadata.display_title(path, getattr(w, "_media_cache", {}),
@@ -285,7 +285,7 @@ class PortalQueueController:
             revision = w._portal_check_queue_revision(payload)
             if getattr(w, "_room_service", None) is not None:
                 if w.clear_queue(expected_revision=revision) is False:
-                    raise portal.PortalRequestError(409, "Up Next changed; refresh before editing")
+                    raise PortalRequestError(409, "Up Next changed; refresh before editing")
             else:
                 w.clear_queue()
             w._portal_observe_queue()
@@ -299,14 +299,14 @@ class PortalQueueController:
                 w._portal_note_display_name(path, payload.get("name"))
             w._portal_enqueue_contributed(str(path), w._portal_contributor(payload), source)
             if str(path) not in w.queue:
-                raise portal.PortalRequestError(503, "The room could not accept this media. Retry shortly.")
+                raise PortalRequestError(503, "The room could not accept this media. Retry shortly.")
             return "Added to the queue."
         if operation == "queue_remove":
             revision = w._portal_check_queue_revision(payload)
             index = w._portal_queue_index(payload.get("id"))
             if getattr(w, "_room_service", None) is not None:
                 if w._remove_queue(index, expected_revision=revision) is False:
-                    raise portal.PortalRequestError(409, "Up Next changed; refresh before editing")
+                    raise PortalRequestError(409, "Up Next changed; refresh before editing")
             else:
                 w._remove_queue(index)
             w._portal_observe_queue()
@@ -318,14 +318,14 @@ class PortalQueueController:
             if operation == "queue_next":
                 current = w.now_playing or getattr(w, "_local_video_path", None)
                 if w.queue[index] == current:
-                    raise portal.PortalRequestError(409, "That item is already playing")
+                    raise PortalRequestError(409, "That item is already playing")
                 if current in w.queue:
                     current_index = w.queue.index(current)
                     position = current_index + int(index > current_index)
                 else:
                     position = 0
             if type(position) is not int or not 0 <= position < len(w.queue):
-                raise portal.PortalRequestError(400, "Queue position is outside the queue")
+                raise PortalRequestError(400, "Queue position is outside the queue")
             selected = getattr(w, "selected_index", None)
             selected_path = w.queue[selected] if selected is not None and 0 <= selected < len(w.queue) else None
             service = getattr(w, "_room_service", None)
@@ -337,7 +337,7 @@ class PortalQueueController:
                 })
                 if not result["ok"]:
                     code = 409 if result["reason"] == "stale_revision" else 400
-                    raise portal.PortalRequestError(code, "Up Next changed; refresh before editing")
+                    raise PortalRequestError(code, "Up Next changed; refresh before editing")
             else:
                 store_for(w).submit(secrets.token_hex(8), "move", index, position)
             w.selected_index = w.queue.index(selected_path) if selected_path in w.queue else None
@@ -347,27 +347,27 @@ class PortalQueueController:
         if operation == "queue_add_key":
             try:
                 path = w._portal_library_path(payload.get("key"))
-            except portal.PortalRequestError:
+            except PortalRequestError:
                 return w._portal_fetch_remote(payload.get("key"), w._portal_contributor(payload),
                                                  payload.get("_portal_auth_key"))
             # Like validated uploads, a library queue edit does not own the receiver.
             w._portal_enqueue_contributed(str(path), w._portal_contributor(payload), "library")
             if str(path) not in w.queue:
-                raise portal.PortalRequestError(503, "The room could not accept this media. Retry shortly.")
+                raise PortalRequestError(503, "The room could not accept this media. Retry shortly.")
             return "Added to the queue."
         if operation == "queue_play":
             index = w._portal_queue_index(payload.get("id"))
             if w.busy:
-                raise portal.PortalRequestError(409, "SmoothCast is finishing another command")
+                raise PortalRequestError(409, "SmoothCast is finishing another command")
             reason = w._cast_path(pathlib.Path(w.queue[index]), 0.0)
             if reason is not None:
-                raise portal.PortalRequestError(409, reason)
+                raise PortalRequestError(409, reason)
             return "Playback requested; waiting for the room receiver."
         if operation in {"next", "previous"}:
             if w.busy:
-                raise portal.PortalRequestError(409, "SmoothCast is finishing another command")
+                raise PortalRequestError(409, "SmoothCast is finishing another command")
             if w.now_playing is None:
-                raise portal.PortalRequestError(409, "There is nothing playing")
+                raise PortalRequestError(409, "There is nothing playing")
             if operation == "next":
                 w.on_next()
             else:
@@ -380,7 +380,7 @@ class PortalQueueController:
         current = w._portal_observe_queue()
         expected = payload.get("queue_revision")
         if type(expected) is not int or expected != current:
-            raise portal.PortalRequestError(409, "Up Next changed; refresh before editing")
+            raise PortalRequestError(409, "Up Next changed; refresh before editing")
         return current
 
     @classmethod

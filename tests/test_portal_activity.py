@@ -70,7 +70,7 @@ def _build_window(tmp_path, *, idle_add=None):
         "_portal_dispatch"))
     idle: list = []
     namespace = {
-        "portal": SimpleNamespace(PortalRequestError=_PortalRequestError),
+        "PortalRequestError": _PortalRequestError,
         "command_trace": command_trace,
         "media_source": media_source,
         "portal_commands": portal_commands,

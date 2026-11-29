@@ -14,7 +14,7 @@ import accent
 import entry_name
 import state_labels
 import lan_interfaces
-import portal
+from portal_errors import PortalRequestError
 import portal_status
 import recovery_view
 import portal_commands
@@ -63,6 +63,8 @@ class PortalController:
             w.portal_status_label.set_text("LAN portal unavailable: no private IPv4 address found.")
             w._set_room_join_link(None, "Room unavailable — connect to a private LAN")
             return True
+        import portal
+
         try:
             snapshot = getattr(w, "_portal_status", None)
             if snapshot is None:
@@ -201,11 +203,11 @@ class PortalController:
         w = self.w
         if operation == "status":
             if w._closing:
-                raise portal.PortalRequestError(503, "SmoothCast is shutting down")
+                raise PortalRequestError(503, "SmoothCast is shutting down")
             snapshot = getattr(w, "_portal_status", None)
             state = snapshot.read() if snapshot is not None else None
             if state is None:
-                raise portal.PortalRequestError(503, "Status snapshot is not ready")
+                raise PortalRequestError(503, "Status snapshot is not ready")
             return state
         completed = threading.Event()
         cancelled = threading.Event()
@@ -234,7 +236,7 @@ class PortalController:
                 GLib.source_remove(source_id)
             except Exception:  # noqa: BLE001 - removing an already-gone source is harmless
                 pass
-            raise portal.PortalRequestError(503, "SmoothCast did not respond in time")
+            raise PortalRequestError(503, "SmoothCast did not respond in time")
         if result and isinstance(result[0], Exception):
             raise result[0]
         return result[0] if result else {}
@@ -243,17 +245,17 @@ class PortalController:
     def _portal_handle(self, operation: str, payload: dict) -> object:
         w = self.w
         if w._closing:
-            raise portal.PortalRequestError(503, "SmoothCast is shutting down")
+            raise PortalRequestError(503, "SmoothCast is shutting down")
         session_key = payload.get("_portal_auth_key")
         if session_key is not None:
             current = getattr(w, "_portal", None)
             if current is None or not current.server.session_key_active(session_key):
-                raise portal.PortalRequestError(401, guest_messages.ACCESS_REMOVED)
+                raise PortalRequestError(401, guest_messages.ACCESS_REMOVED)
         if operation == "room_rename":
             current = getattr(w, "_portal", None)
             if (current is None or session_key is None
                     or not current.server.session_key_is_host(session_key)):
-                raise portal.PortalRequestError(403, "Only the host computer can rename this room")
+                raise PortalRequestError(403, "Only the host computer can rename this room")
             from portal_room import clean_room_name
             name = clean_room_name(payload.get("name"))
             w._rename_portal_room(name)
@@ -263,14 +265,14 @@ class PortalController:
             current = getattr(w, "_portal", None)
             if (current is None or session_key is None
                     or not current.server.session_key_is_host(session_key)):
-                raise portal.PortalRequestError(403, "Only the host computer can change these settings")
+                raise PortalRequestError(403, "Only the host computer can change these settings")
             if operation == "settings_read":
                 return settings_catalog.host_setting_values(owner.cfg)
             try:
                 key, value = settings_catalog.validate_host_setting(
                     payload.get("key"), payload.get("value"))
             except settings_catalog.HostSettingError as exc:
-                raise portal.PortalRequestError(400, exc.message) from exc
+                raise PortalRequestError(400, exc.message) from exc
             owner.cfg[key] = value
             if key == "color_scheme":
                 # Selecting a fixed scheme ends time-of-day switching just as
@@ -296,13 +298,13 @@ class PortalController:
         if operation == "music_autogain":
             value = payload.get("value")
             if type(value) is not bool:
-                raise portal.PortalRequestError(400, "Music autogain must be on or off")
+                raise PortalRequestError(400, "Music autogain must be on or off")
             return w._portal_apply_music_autogain(value)
         if operation == "command":
             envelope = payload.get("envelope")
             fence = getattr(w, "_portal_fence", None)
             if not isinstance(envelope, portal_commands.MutationEnvelope) or fence is None:
-                raise portal.PortalRequestError(400, "Invalid command envelope")
+                raise PortalRequestError(400, "Invalid command envelope")
             return portal_commands.run_mutation(w, fence, envelope)
         if operation == "status":
             position, duration = w._portal_timing()
@@ -391,10 +393,10 @@ class PortalController:
                 return "Upload received; casting started."
             target = payload.get("cast_target")
             if target is not None and w._portal_upload_target()["target_id"] != target:
-                raise portal.PortalRequestError(409, "Casting target changed. The upload has not been sent to another receiver.")
+                raise PortalRequestError(409, "Casting target changed. The upload has not been sent to another receiver.")
             path = w._portal_upload_path(payload)
             if w.busy:
-                raise portal.PortalRequestError(409, "SmoothCast is finishing another command")
+                raise PortalRequestError(409, "SmoothCast is finishing another command")
             # A rejected request or duplicate contribution must not rename media.
             if str(path) not in w.queue and str(path) != w.now_playing:
                 w._portal_note_display_name(path, payload.get("name"))
@@ -415,7 +417,7 @@ class PortalController:
                 w._portal_early = early
                 reason = w._cast_path(path, 0)
                 if reason is not None:
-                    raise portal.PortalRequestError(409, reason)
+                    raise PortalRequestError(409, reason)
             except Exception:  # noqa: BLE001 - a failed submission is not an accepted cast; undo dedupe then re-raise
                 # A failed synchronous submission is not an accepted cast.
                 # Otherwise the same upload ID is silently ignored on retry.
@@ -426,4 +428,4 @@ class PortalController:
             finally:
                 w._portal_early = False
             return "Upload received; casting started."
-        raise portal.PortalRequestError(400, "Unsupported action")
+        raise PortalRequestError(400, "Unsupported action")
