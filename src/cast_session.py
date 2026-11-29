@@ -359,10 +359,24 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
                     audio_track_override: int | None = None,
                     resume_after_pause: bool = False,
                     feedback_label: str | None = None) -> None:
+        if getattr(self, "external", False):
+            self.busy = False
+            self._refresh_controls()
+            return
         if session.mode == "dlna":
             self.busy = False
             self._cast_path(pathlib.Path(session.state.file), target)
             return
+        restart_token = object()
+        self._restart_token = restart_token
+
+        def restart_is_current() -> bool:
+            current_session = getattr(self, "session", session)
+            return (getattr(self, "_restart_token", None) is restart_token
+                    and not getattr(self, "external", False)
+                    and not getattr(self, "_closing", False)
+                    and current_session is session)
+
         device = self._device()
         device_ip = self._device_host(device)
         state = session.state
@@ -392,11 +406,17 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
 
         def work():
             nonlocal media
+            if not restart_is_current():
+                return None
             if media is None:
                 media = streamer.ffprobe(file_path)
             captions = subtitle_restart.validate_restart(state, media, delay)
             streamer.require_compatible_ffmpeg()
+            if not restart_is_current():
+                return None
             session.stop(device, send_stop=False)
+            if not restart_is_current():
+                return None
             try:
                 session.start_transcode(
                     media, target, device=device,
@@ -433,6 +453,13 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
             return session, media
 
         def done(result):
+            if result is None or not restart_is_current():
+                if getattr(self, "session", session) is session:
+                    self.busy = False
+                    self._refresh_controls()
+                return
+            if getattr(self, "_restart_token", None) is restart_token:
+                self._restart_token = None
             _session, media_result = result
             self.media = media_result
             self._update_audio_choices(media_result)
@@ -452,6 +479,13 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
             self._poll_device()
 
         def failed(message):
+            if not restart_is_current():
+                if getattr(self, "session", session) is session:
+                    self.busy = False
+                    self._refresh_controls()
+                return
+            if getattr(self, "_restart_token", None) is restart_token:
+                self._restart_token = None
             if self.session is session and session.active():
                 self.busy = False
                 self.toast(f"Restart cancelled: {message}", error=True)

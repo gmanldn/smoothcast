@@ -447,6 +447,10 @@ class DeviceDiscoveryController:
                 return
         # A matching port, title or playlist suffix is NOT ownership proof.
         # Without a matching saved stream the receiver is playing other media.
+        # Invalidate any queued recovery restart before it can reclaim the
+        # receiver. This token is separate from a deliberate new cast attempt.
+        if getattr(w, "_restart_token", None) is not None:
+            w._restart_token = None
         w.external = True
         w.tracker.clear()
         w._external_runtime = None
