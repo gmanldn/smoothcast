@@ -114,3 +114,42 @@ def test_apply_spawn_failure_clears_intent_and_does_not_quit():
 
 def test_spawn_apply_needs_the_helper_script(tmp_path):
     assert U.spawn_apply(tmp_path, TIP, 1) is False
+
+
+def test_concurrent_checks_claim_state_before_discovery():
+    import threading
+    r, ev = make()
+    entered, release = threading.Event(), threading.Event()
+    calls = []
+
+    def latest():
+        calls.append(1)
+        entered.set()
+        assert release.wait(5)
+        return TIP
+
+    r._latest = latest
+    worker = threading.Thread(target=r.check)
+    worker.start()
+    try:
+        assert entered.wait(5)
+        assert r.check()["state"] == "checking"
+        assert len(calls) == 1
+    finally:
+        release.set()
+        worker.join(5)
+    assert not worker.is_alive()
+    assert ev == [("stage", TIP)]
+
+
+def test_discovery_exception_allows_retry():
+    r, ev = make()
+
+    def fail():
+        raise OSError("offline")
+
+    r._latest = fail
+    assert r.check()["state"] == "failed"
+    r._latest = lambda: TIP
+    assert r.check()["state"] == "available"
+    assert ev == [("stage", TIP)]
