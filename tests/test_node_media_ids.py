@@ -30,3 +30,34 @@ def test_unshared_items_get_no_id_and_ttl_is_bounded():
     assert s.issue("secret", "B", 0) is None
     far = s.issue("film1", "B", 0, ttl=10**9)
     assert int(far.split(".")[1]) == 24 * 3600
+
+
+def test_unshare_and_reshare_never_revives_old_media_id():
+    s = mk()
+    old = s.issue("film1", "B", 0)
+    s.unshare("film1")
+    s.share("film1", "/media/film1.mkv")
+    assert s.resolve(old, "B", 1)[0] is None
+    new = s.issue("film1", "B", 0)
+    assert old != new
+    assert s.resolve(new, "B", 1)[0] == "/media/film1.mkv"
+
+
+def test_replacing_shared_ref_invalidates_old_capability():
+    s = mk()
+    old = s.issue("film1", "B", 0)
+    s.share("film1", "/media/replacement.mkv")
+    assert s.resolve(old, "B", 1)[0] is None
+    assert s.resolve(s.issue("film1", "B", 0), "B", 1)[0] == "/media/replacement.mkv"
+
+
+def test_signing_fields_are_unambiguous_and_malformed_ids_fail_closed():
+    s = mk()
+    s.share("a|b", "/one")
+    s.share("a", "/two")
+    first = s.issue("a|b", "c", 0)
+    forged = "a." + first.split(".", 1)[1]
+    assert s.resolve(forged, "b|c", 1)[0] is None
+    assert s.resolve("film1.60." + "é" * 24, "B", 1)[0] is None
+    assert s.issue("film1", "B", float("nan")) is None
+    assert s.resolve(s.issue("film1", "B", 0, ttl=60), "B", 60)[0] is None
