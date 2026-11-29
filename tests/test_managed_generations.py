@@ -110,6 +110,18 @@ def test_rejects_unsafe_manifest_paths_before_creating_release(tmp_path, name):
     assert (root / "current").read_text() == "old-verified-generation"
 
 
+def test_rejects_non_nfc_unicode_from_direct_manifest_before_staging(tmp_path):
+    source, root, files = sample(tmp_path)
+    files["src/cafe\u0301.py"] = next(iter(files.values()))
+
+    with pytest.raises(mg.StageError, match="not NFC-normalised"):
+        mg.stage_local_snapshot(root, source, COMMIT, files)
+
+    assert (root / "current").read_text() == "old-verified-generation"
+    assert (root / "previous").read_text() == "previous-verified-generation"
+    assert not (root / "releases").exists()
+
+
 def test_rejects_case_collisions_and_invalid_digest(tmp_path):
     source, root, files = sample(tmp_path)
     files["SRC/ENTRY.py"] = next(iter(files.values()))
