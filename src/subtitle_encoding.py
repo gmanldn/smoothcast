@@ -118,6 +118,16 @@ def stage_srt(source: Path, destination: Path) -> tuple[Path, str]:
         raw = _read_regular(source, MAX_SUBTITLE_BYTES + 1)
         normalised, codec = decode_srt(raw)
         destination.parent.mkdir(parents=True, exist_ok=True)
+        # Compare validated bytes, not timestamps: a replaced source or an
+        # incomplete staged file must never be mistaken for a warm hit.
+        try:
+            info = destination.lstat()
+            if (stat.S_ISREG(info.st_mode) and info.st_size == len(normalised)
+                    and (os.name == "nt" or stat.S_IMODE(info.st_mode) == 0o600)
+                    and _read_regular(destination, MAX_SUBTITLE_BYTES + 1) == normalised):
+                return destination, codec
+        except (OSError, SubtitleEncodingError):
+            pass  # missing or invalid cache entry: replace atomically below
         with tempfile.NamedTemporaryFile(
             mode="wb", prefix=".smoothcast-srt-", suffix=".tmp",
             dir=destination.parent, delete=False,
