@@ -160,27 +160,39 @@ def check_range(before: str, after: str) -> int:
     if not _SHA.fullmatch(after) or not _SHA.fullmatch(before):
         raise VersionHistoryError("refs must be full Git SHAs")
     if before == ZERO:
-        # For initial branch creation, the whole reachable history may predate
-        # the guard. Check the tip against its immediate first parent instead.
-        commits = [after]
+        # Initial branch creation: inspect only the tip and its parents.
+        raw = git("log", "-1", "--format=%H%x09%P%x09%s%x09END", after)
     else:
         git("merge-base", "--is-ancestor", before, after)
-        raw = git("rev-list", "--reverse", "--topo-order", f"{before}..{after}")
-        commits = raw.splitlines() if raw else []
+        raw = git("log", "--reverse", "--topo-order",
+                  "--format=%H%x09%P%x09%s%x09END", f"{before}..{after}")
     checked = 0
     seen: dict[str, str] | None = None
-    for commit in commits:
-        parents = (git("rev-list", "--parents", "-n", "1", commit) or "").split()[1:]
-        assignment = patch_attribution(git("show", "-s", "--format=%s", commit) or "")
+    versions: dict[str, tuple[int, int, int]] = {}
+
+    def version(rev: str) -> tuple[int, int, int]:
+        if rev not in versions:
+            versions[rev] = revision_version(rev)
+        return versions[rev]
+
+    for row in (raw or "").splitlines():
+        fields = row.removesuffix("\tEND").split("\t", 2)
+        if not row.endswith("\tEND") or len(fields) != 3:
+            raise VersionHistoryError("incomplete commit metadata")
+        commit, parent_text, subject = fields
+        parents = parent_text.split()
+        if not _SHA.fullmatch(commit) or any(not _SHA.fullmatch(p) for p in parents):
+            raise VersionHistoryError("invalid commit metadata")
+        assignment = patch_attribution(subject)
         if assignment:
             if seen is None:
                 seen = prior_assignments(parents if before == ZERO else [before])
             check_assignment(commit, parents, *assignment, seen)
         if not parents:
-            revision_version(commit)
+            version(commit)
             checked += 1
             continue
-        previous, current = revision_version(parents[0]), revision_version(commit)
+        previous, current = version(parents[0]), version(commit)
         if not valid_transition(previous, current):
             raise VersionHistoryError(
                 f"{commit[:12]} changes {previous} -> {current}; "
@@ -189,7 +201,7 @@ def check_range(before: str, after: str) -> int:
             )
         # A merge must not discard a version already present in a second parent.
         for extra in parents[1:]:
-            incoming = revision_version(extra)
+            incoming = version(extra)
             if current < incoming:
                 raise VersionHistoryError(
                     f"{commit[:12]} merges version {incoming} but resolves to {current}"
