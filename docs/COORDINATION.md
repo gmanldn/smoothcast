@@ -47,10 +47,10 @@ not beside the owner checkout. Stage named files. Never use `main`.
 
 ## Version and changelog lane
 
-Ticket PRs carry a generated PATCH and `CHANGELOG.md` entry when allocation
-succeeds. If PATCH allocation alone fails, the valid source PR continues with
-the unchanged version. The version-history guard still validates every
-candidate transition. MINOR and MAJOR remain owner-directed. Slow
+Ticket PRs never allocate PATCH or edit `CHANGELOG.md`. A serialised,
+post-integration release-only PR coalesces source batches into one PATCH.
+The Git SHA identifies every integrated build even before PATCH allocation.
+The version-history guard still validates every candidate transition. MINOR and MAJOR remain owner-directed. Slow
 qualification, packaging and receiver checks never gate source integration.
 
 ## Claims and evidence
