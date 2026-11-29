@@ -52,7 +52,7 @@ def choose(requested: str | os.PathLike, *, app_root: Path, disk_usage=shutil.di
         getuid = getattr(os, "getuid", None)
         if getuid is not None and info.st_uid != getuid():
             return _reject("That folder belongs to another user.")
-        if info.st_mode & stat.S_IWOTH and not info.st_mode & stat.S_ISVTX:
+        if info.st_mode & stat.S_IWOTH:
             return _reject("That folder is writable by everyone; choose a private one.")
         target = real / MARKER
         if target.is_symlink():
