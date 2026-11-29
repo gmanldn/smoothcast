@@ -457,6 +457,59 @@ class OneSegmentHlsTests(unittest.TestCase):
 class ProgressSamplerTests(unittest.TestCase):
     """SC-069 #78: GTK callbacks read a snapshot sampled off the GTK thread."""
 
+    def test_sampler_ignores_historical_segments_and_reads_current_playlist_only(self):
+        current, stale = "a" * 32, "b" * 32
+        playlist = f"movie-{current}.m3u8"
+        pattern = f"segment-{current}-*.ts"
+        with TemporaryDirectory() as work:
+            root = Path(work)
+            for index in range(10_000):
+                (root / f"segment-{stale}-{index:05d}.ts").touch()
+            (root / f"segment-{current}-00000.ts").touch()
+            (root / playlist).write_text(
+                "#EXTM3U\n#EXTINF:2.0,\n"
+                f"segment-{current}-00000.ts\nsegment-{stale}-00000.ts\n",
+                encoding="utf-8",
+            )
+
+            session = streamer.Session()
+            session._playlist_name = playlist
+            session._segment_pattern = pattern
+            original_count = session._count_segments
+            sampled = 0
+            enough_samples = threading.Event()
+
+            def count(*args):
+                nonlocal sampled
+                result = original_count(*args)
+                sampled += 1
+                if sampled >= 4:  # prime read plus three regular sampler ticks
+                    enough_samples.set()
+                return result
+
+            with mock.patch.object(streamer, "ROOT", root), \
+                 mock.patch.object(streamer, "PROGRESS_FILE", root / "progress.log"), \
+                 mock.patch("os.scandir", wraps=os.scandir) as scan, \
+                 mock.patch.object(session, "_count_segments", side_effect=count):
+                session._start_sampler()
+                try:
+                    self.assertTrue(enough_samples.wait(3))
+                    self.assertEqual(session.segment_count(), 1)
+                    self.assertGreaterEqual(sampled, 4)
+                    self.assertEqual(scan.call_count, 0)
+
+                    (root / f"segment-{current}-00001.ts").touch()
+                    (root / playlist).write_text(
+                        "#EXTM3U\n#EXTINF:2.0,\n"
+                        f"segment-{current}-00000.ts\n"
+                        f"segment-{current}-00001.ts\n"
+                        f"segment-{stale}-00001.ts\n",
+                        encoding="utf-8",
+                    )
+                    self.assertEqual(original_count(root, pattern, playlist), 2)
+                finally:
+                    session._stop_sampler()
+
     def test_progress_and_segment_count_are_cache_only(self):
         session = streamer.Session()
         session._progress_snapshot = progress_model.Progress(speed=1.5, out_time=4.0)

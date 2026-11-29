@@ -1534,7 +1534,7 @@ class Session:
         # walks every historical generation in the shared cache directory.
         # A capped read stays bounded even if a damaged playlist grows huge.
         try:
-            if not playlist_name or Path(playlist_name).name != playlist_name:
+            if not playlist_name or pathlib.Path(playlist_name).name != playlist_name:
                 return 0
             segment_regex = re.compile(
                 re.escape(segment_pattern).replace(r"\*", r"[^/]+") + r"\Z"
@@ -1545,7 +1545,7 @@ class Session:
             return sum(
                 1 for name in names
                 if name and not name.startswith("#")
-                and Path(name).name == name
+                and pathlib.Path(name).name == name
                 and segment_regex.fullmatch(name)
             )
         except (OSError, re.error, TypeError, ValueError):
