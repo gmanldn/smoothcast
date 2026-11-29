@@ -3341,10 +3341,7 @@ const activityLines=new Map();
 let lastRoom=null,participantRenderKey=null;
 function renderGlance(room){
   const set=(id,text)=>{const el=$(id);if(el&&el.textContent!==text)el.textContent=text};
-  const title=$("title"),receiver=$("receiver");
-  set("glanceTitle",title&&title.textContent.trim()||"Nothing playing");
-  const where=(receiver&&receiver.textContent||"").replace(/^Playing on:\s*/,"").trim();
-  set("glanceWhere",where&&where!=="—"?where:"No TV or speaker yet");
+  // Playback glance is committed with the authoritative playback snapshot below.
   const people=Array.isArray(room&&room.participants)?room.participants:[];
   const me=room&&room.me&&room.me.id;
   const names=people.filter(p=>p.online&&p.id!==me).map(p=>typeof p.name==="string"?p.name.trim():"").filter(Boolean);
