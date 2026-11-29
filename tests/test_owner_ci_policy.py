@@ -97,6 +97,20 @@ class OwnerCIPolicyTests(unittest.TestCase):
         self.assertIn("'**/*.md'", triggers(portal))
         self.assertIn("'pyproject.toml'", triggers(portal))
 
+    def test_coordinator_ci_ignores_prose_but_covers_closure_evidence(self):
+        source = workflow("agent-control-plane.yml")
+        events = triggers(source)
+        for prose in ("AGENTS.md", "docs/COORDINATION.md", "docs/ISSUES.md",
+                      "docs/agents/workflow.md", "docs/agents/testing.md"):
+            self.assertNotIn(prose, events)
+        for path in ("scripts/agent.py", "scripts/agent_network.py",
+                     "scripts/ticket_digest.py", "scripts/ci/closure_evidence.py",
+                     "tests/test_closure_evidence.py"):
+            self.assertIn(path, events)
+        suite = source.split("- name: Regression tests", 1)[1]
+        self.assertIn("tests/test_closure_evidence.py", suite)
+        self.assertIn("tests/test_agent_lifecycle.py", suite)
+
     def test_manual_patch_verify_covers_canonical_launcher_and_windows_setup(self):
         text = workflow("verify.yml")
         self.assertIn("python -m py_compile sc.py smoothcast", text)
