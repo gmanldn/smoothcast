@@ -49,6 +49,25 @@ def run(args: list[str], env: dict[str, str], cwd: Path, timeout: int = 120) -> 
     return result.stdout.strip()
 
 
+def stop_wine_server(env: dict[str, str], cwd: Path) -> dict[str, int]:
+    """Stop the prefix server and confirm it has exited, including an idle prefix."""
+    stopped = subprocess.run(["wineserver", "-k"], env=env, cwd=cwd,
+                             stdin=subprocess.DEVNULL, capture_output=True,
+                             text=True, errors="replace", timeout=30, check=False)
+    waited = subprocess.run(["wineserver", "-w"], env=env, cwd=cwd,
+                            stdin=subprocess.DEVNULL, capture_output=True,
+                            text=True, errors="replace", timeout=30, check=False)
+    if waited.returncode:
+        detail = (waited.stderr or waited.stdout)[-1000:]
+        raise InstallerError(
+            f"wineserver shutdown was not confirmed (kill={stopped.returncode}, "
+            f"wait={waited.returncode}): {detail}"
+        )
+    # `-k` can report that there was no server to kill after the final CLI has
+    # already exited. A successful `-w` is the authoritative no-server result.
+    return {"kill_returncode": stopped.returncode, "wait_returncode": waited.returncode}
+
+
 def windows_path(path: Path, env: dict[str, str], cwd: Path) -> str:
     result = run(["winepath", "-w", str(path.resolve())], env, cwd)
     if not re.fullmatch(r"[A-Za-z]:\\[^\r\n]+", result):
@@ -119,9 +138,20 @@ def smoke(directory: Path, report: Path) -> None:
                     steps[step] = "pass"
             finally:
                 if Path(env["WINEPREFIX"]).exists():
-                    run(["wineserver", "-k"], env, root, timeout=30)
-                    run(["wineserver", "-w"], env, root, timeout=30)
+                    active_error = sys.exc_info()[1]
+                    try:
+                        evidence["wine_cleanup"] = stop_wine_server(env, root)
+                        steps["cleanup"] = "pass"
+                    except Exception as cleanup_error:
+                        steps["cleanup"] = "fail"
+                        evidence["cleanup_error"] = str(cleanup_error)
+                        if active_error is None:
+                            raise
+                        print(f"Wine cleanup also failed: {cleanup_error}", file=sys.stderr)
         evidence["result"] = "pass"
+    except Exception as exc:
+        evidence["error"] = str(exc)
+        raise
     finally:
         report.write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
 
