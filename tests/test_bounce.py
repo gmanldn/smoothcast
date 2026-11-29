@@ -72,6 +72,28 @@ def test_offline_fetch_leaves_everything_alone(tmp_path, monkeypatch, capsys):
     assert "untouched" in capsys.readouterr().out
 
 
+def test_untracked_checkout_file_refuses_update_before_merge_or_launch(monkeypatch, capsys):
+    commands = []
+
+    def git(*args, **kwargs):
+        commands.append(args)
+        if args[0] == "status":
+            return subprocess.CompletedProcess(args, 0, "?? local-notes.py\n", "")
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    monkeypatch.setattr(bounce, "_git", git)
+    monkeypatch.setattr(bounce, "_out", lambda *args: A if args[-1] == "HEAD" else B)
+    monkeypatch.setattr(bounce, "_saved_playback", lambda: False)
+    monkeypatch.setattr(bounce, "_running", lambda: False)
+    launched = []
+    monkeypatch.setattr(bounce, "_launch", lambda: launched.append(True))
+
+    assert bounce.main([]) == 1
+    assert not launched
+    assert not any(command and command[0] == "merge" for command in commands)
+    assert "local changes" in capsys.readouterr().out
+
+
 @pytest.mark.parametrize("kw,action", [
     ({"running": True, "playback": True, "handoff": True}, "handoff"),
     ({"running": True, "playback": True, "handoff": False}, "defer"),

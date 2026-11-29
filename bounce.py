@@ -214,7 +214,9 @@ def main(argv: list[str] | None = None) -> int:
             return 1
     head = _out("rev-parse", "HEAD")
     target = head if args.local else _out("rev-parse", f"origin/{CHANNEL}")
-    status = _git("status", "--porcelain", "--untracked-files=no")
+    # Refuse ordinary untracked local files too: a fast-forward must not make
+    # them look disposable or overwrite a pathname the user has not committed.
+    status = _git("status", "--porcelain")
     dirty = None if status is None or status.returncode != 0 else bool(status.stdout.strip())
     ancestor = None
     if head and target:
