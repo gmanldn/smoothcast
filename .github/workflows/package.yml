@@ -1,14 +1,30 @@
 name: Package SmoothCast
 
-# Build only when packaging inputs change, on a real release tag, or by
-# explicit dispatch. A continuously updated develop -> main release PR carries
-# the entire unmerged diff and must NOT rebuild three platforms on every push.
-# Native packaging is expensive. Never rebuild for ordinary develop pushes.
-# The owner requests a build explicitly, or a published version tag triggers it.
+# Build on explicit request, packaging-input changes to develop, and release tags
+# (through package-release.yml). Do not rebuild for ordinary develop pushes.
 on:
   workflow_dispatch:
+  workflow_call:
   push:
-    tags: ['v*']
+    branches: [develop]
+    paths:
+      - '.github/workflows/package.yml'
+      - '.github/workflows/package-release.yml'
+      - 'packaging/**'
+      - 'pyproject.toml'
+      - 'scripts/build_release.py'
+      - 'scripts/build_windows_msi.py'
+      - 'scripts/ci/archive_frozen_artifact.py'
+      - 'scripts/ci/check_version_history.py'
+      - 'scripts/ci/msi_*.py'
+      - 'scripts/ci/smoke_windows_msi.py'
+      - 'scripts/ci/verify_frozen_artifact.py'
+      - 'scripts/ci/verify_windows_payload.py'
+      - 'scripts/ci/windows_payload.py'
+      - 'src/media_tools.py'
+      - 'tests/test_frozen_runtime.py'
+      - 'tests/test_msi_*.py'
+      - 'tests/test_smoke_windows_msi.py'
 
 permissions:
   contents: read

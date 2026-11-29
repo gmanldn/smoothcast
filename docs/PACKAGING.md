@@ -125,9 +125,11 @@ Maintenance Fee terms need the owner's review before any revenue-generating
 use.
 
 The output is an **unsigned CI test artefact**. The `Package SmoothCast`
-workflow builds and uploads it on manual dispatch or a version tag, but does
-not sign it, install it, test upgrades or publish it: those remain #535,
-#536, #537 and #538. Until #529 is approved, the MSI contains no bundled
+workflow builds on manual dispatch and on `develop` pushes that touch the
+workflow, native packaging inputs, MSI lifecycle harnesses, or frozen-runtime
+checks. `Package SmoothCast release tag` calls the same reusable workflow for
+`v*` tags. These runs upload artefacts but do not sign or publish a release.
+Until #529 is approved, the MSI contains no bundled
 FFmpeg sidecars and is not a qualified public installer.
 
 ## Windows MSI lifecycle matrix (issue #535)
