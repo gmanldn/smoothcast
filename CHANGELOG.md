@@ -8,6 +8,15 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
+<!-- sc-changelog-through: 4a7ea6a1d51e60c7f4cb24244ac838aa1fde5a8b -->
+
+## 2026-11-28 · UTC
+
+- ⬜ **22:41:18 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **22:41:18 · Maintenance** — chore(version): PATCH for issue #531 \[sc-auto-patch\] · [`4a7ea6a1d51e`](https://github.com/gmanldn/smoothcast/commit/4a7ea6a1d51e60c7f4cb24244ac838aa1fde5a8b)
+
+- 🟥 **22:41:18 · Fix** — fix: verify Windows MSI payload paths and installed bytes (Refs #531) · [`d34c47f67c92`](https://github.com/gmanldn/smoothcast/commit/d34c47f67c92a742918812a0918a43ddee6b21f8)
 <!-- sc-changelog-through: 7dccc78dbe9ad961e035474ea1b4491373fd77a6 -->
 
 ## 2026-11-28 · UTC

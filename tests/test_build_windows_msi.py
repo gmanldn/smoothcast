@@ -227,10 +227,16 @@ class WixTests(unittest.TestCase):
         return run
 
     def _msi(self, *, version="2.0.38", files=2, commit="a" * 40, scope="perUser",
-             upgrade_code=None):
+             upgrade_code=None, paths=None):
         names = ["SmoothCast.exe", "SmoothCastCLI.exe"][:files]
-        file_xml = "".join(f'<File Id="F{i}" Name="{name}" />'
-                           for i, name in enumerate(names))
+        if paths is None:
+            file_xml = "".join(f'<File Id="F{i}" Name="{name}" />'
+                               for i, name in enumerate(names))
+        else:
+            payload = msi.wix_payload.render(paths)
+            payload_root = msi.ET.fromstring(payload)
+            directory_ref = payload_root.find(f"{{{msi.WIX_NS}}}Fragment/{{{msi.WIX_NS}}}DirectoryRef")
+            file_xml = msi.ET.tostring(directory_ref, encoding="unicode")
         upgrade = msi.product_upgrade_code() if upgrade_code is None else upgrade_code
         return (f'<Wix xmlns="{msi.WIX_NS}"><Package Version="{version}" '
                 f'UpgradeCode="{upgrade}" Scope="{scope}">'
@@ -238,13 +244,26 @@ class WixTests(unittest.TestCase):
                 f'{file_xml}</Package></Wix>')
 
     def test_finished_msi_is_read_back_as_authoring(self):
+        paths = ["SmoothCast.exe", "SmoothCastCLI.exe", "_internal/gtk4.dll"]
         with tempfile.TemporaryDirectory() as folder, \
                 mock.patch.object(msi, "BUILD_DIR", Path(folder)), \
                 mock.patch.object(msi, "wix_exe", return_value="wix"), \
                 mock.patch.object(msi, "_run",
-                                  side_effect=self._decompile(self._msi())):
+                                  side_effect=self._decompile(self._msi(paths=paths))):
             msi.verify_msi(Path(folder) / "test.msi", version="2.0.38",
-                           commit="a" * 40, expected_files=2)
+                           commit="a" * 40, expected_files=3, expected_paths=paths)
+
+    def test_finished_msi_rejects_paths_that_do_not_match_the_payload_manifest(self):
+        expected = ["SmoothCast.exe", "SmoothCastCLI.exe", "_internal/gtk4.dll"]
+        actual = ["SmoothCast.exe", "SmoothCastCLI.exe", "_internal/other.dll"]
+        with tempfile.TemporaryDirectory() as folder, \
+                mock.patch.object(msi, "BUILD_DIR", Path(folder)), \
+                mock.patch.object(msi, "wix_exe", return_value="wix"), \
+                mock.patch.object(msi, "_run",
+                                  side_effect=self._decompile(self._msi(paths=actual))):
+            with self.assertRaisesRegex(msi.BuildError, "target paths do not match"):
+                msi.verify_msi(Path(folder) / "test.msi", version="2.0.38",
+                               commit="a" * 40, expected_files=3, expected_paths=expected)
 
     def test_finished_msi_must_match_version_file_table_and_commit(self):
         cases = [
@@ -329,6 +348,8 @@ class BuildTests(unittest.TestCase):
                                                  "wix": "6.0.2", "python": "3.13"}), \
                     mock.patch.object(msi, "freeze_payload",
                                       return_value=(Path(folder) / "manifest.json", 2)), \
+                    mock.patch.object(msi.wix_payload, "load_files",
+                                      return_value=["SmoothCast.exe", "SmoothCastCLI.exe"]), \
                     mock.patch.object(msi, "generate_fragment", return_value=2), \
                     mock.patch.object(msi, "BUILD_DIR", build_dir), \
                     mock.patch.object(msi, "wix_build", side_effect=fail):
@@ -352,6 +373,8 @@ class BuildTests(unittest.TestCase):
                                                  "wix": "6.0.2", "python": "3.13"}), \
                     mock.patch.object(msi, "freeze_payload",
                                       return_value=(Path(folder) / "manifest.json", 2)), \
+                    mock.patch.object(msi.wix_payload, "load_files",
+                                      return_value=["SmoothCast.exe", "SmoothCastCLI.exe"]), \
                     mock.patch.object(msi, "generate_fragment", return_value=2), \
                     mock.patch.object(msi, "BUILD_DIR", build_dir), \
                     mock.patch.object(msi, "wix_build", side_effect=succeed), \
