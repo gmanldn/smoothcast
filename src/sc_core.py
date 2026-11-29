@@ -119,8 +119,15 @@ class ScCore:
     def _ensure_mesh(self, address: str) -> None:
         """Start (or restart) the mesh only when it is not already running."""
         service = getattr(self._window, "_mesh", None)
-        if service is not None and getattr(service, "state", "") == "running":
-            return
+        if service is not None:
+            # Existing service owns all its generations. Reuse that owner so
+            # a stalled loop cannot lead to concurrent sockets/cache writers.
+            if callable(getattr(service, "request_recovery", None)):
+                import cast_mesh
+                cast_mesh.recover(self._window, service)
+                return
+            if getattr(service, "state", "") in {"running", "starting", "stopping", "disabled"}:
+                return
         start = self._mesh_start
         if start is None:
             import cast_mesh
