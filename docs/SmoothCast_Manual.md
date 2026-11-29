@@ -422,7 +422,7 @@ Owner enablement and configured isolation are required. SMOOTHCAST_LINK_SANDBOX 
 
 **Qualification and mesh telemetry**
 
-smoothcast --link-check --setup provisions the reference wrapper on supported Linux; --tools-only --qualify checks loopback, IPv6, LAN, metadata, home access and descendants. A verdict binds to launcher digest; optional SMOOTHCAST_LINK_REQUIRE_QUALIFIED=1 enforces it. Cross-node acquisition telemetry is read-only, negotiated per peer and excludes URLs/infohashes. Remote assignment and verified delivery are not proven.
+smoothcast --link-check --setup provisions the reference wrapper on supported Linux; --tools-only --qualify checks loopback, IPv6, LAN, metadata, home access and descendants. Qualification is always required before a provider is advertised, and a verdict binds to the launcher digest. Cross-node acquisition telemetry is read-only, negotiated per peer and excludes URLs/infohashes. Remote assignment and verified delivery are not proven.
 
 Sources: docs/LINK_SANDBOX.md; docs/LAN_PORTAL.md; docs/MESH_PROTOCOL.md; #588/#589
 

@@ -37,10 +37,9 @@ When a launcher is configured, `--link-check` also runs each installed engine
 probe but blocks or refuses the engine itself — for example the reference
 launcher below refuses `aria2c`, so magnets cannot be acquired through it.
 
-Default behaviour is unchanged (an owner-configured launcher still enables a
-provider). To make qualification mandatory, set
-`SMOOTHCAST_LINK_REQUIRE_QUALIFIED=1`: providers then advertise only for a
-launcher with a current passing verdict.
+Qualification is mandatory for every launcher. Configuring an executable alone
+never enables a provider: its current file identity must have a passing saved
+verdict. `SMOOTHCAST_LINK_REQUIRE_QUALIFIED` is obsolete and has no effect.
 
 ## One-step setup (Linux)
 
