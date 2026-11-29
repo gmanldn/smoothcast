@@ -12,8 +12,10 @@ import hashlib
 import portal
 import portal_commands
 import portal_join
-from cast_widgets import save_config
-from gi.repository import Gdk, GLib, Gtk
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from gi.repository import Gtk
 
 
 class PortalRoomController:
@@ -21,14 +23,24 @@ class PortalRoomController:
 
     def __init__(self, window, glib=None, save=None) -> None:
         self.w = window
-        self.save = save or save_config
-        self.glib = glib or GLib
+        if save is None:
+            from cast_widgets import save_config
+
+            save = save_config
+        if glib is None:
+            from gi.repository import GLib
+
+            glib = GLib
+        self.save = save
+        self.glib = glib
 
     def _show_portal_qr(self, url: str | None) -> None:
         w = self.w
         picture = w.portal_qr_picture
         texture = None
         if url is not None:
+            from gi.repository import Gdk
+
             try:
                 png = portal_join.qr_png(url)
                 texture = Gdk.Texture.new_from_bytes(self.glib.Bytes.new(png))

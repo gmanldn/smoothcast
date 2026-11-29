@@ -91,7 +91,7 @@ def test_web_cast_confirmation_needs_a_valid_route(host, state, manual, info, al
         device_state=state, cfg={"cast_targets": [host] if manual else []},
         session=None, external=False, busy=False,
     )
-    controller = PortalRoomController(window)
+    controller = PortalRoomController(window, glib=SimpleNamespace(), save=lambda _cfg: None)
     if allowed:
         result = controller._portal_upload_target()
         assert result["receiver"] == receiver
