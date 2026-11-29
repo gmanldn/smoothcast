@@ -1,6 +1,8 @@
 """Offline policy checks for automatic post-integration PATCH allocation."""
 from pathlib import Path
 import sys
+import shutil
+import subprocess
 
 import pytest
 
@@ -35,3 +37,32 @@ def test_workflow_is_serialised_and_never_pushes_develop():
     assert '--match-head-commit "$head"' in text
     assert 'git merge-base --is-ancestor "$head" origin/develop' in text
     assert 'git push origin "$head:refs/heads/$branch"' in text
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="requires Bash")
+@pytest.mark.parametrize("status,expected", [(0, "fetch"), (2, "push"), (128, "")])
+def test_release_branch_probe_fails_closed(status, expected):
+    workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/auto-patch.yml").read_text()
+    block = workflow.split("          probe_status=0", 1)[1].split(
+        '          pr="$(gh pr list', 1)[0]
+    script = """set -euo pipefail
+branch=release
+head=new
+base=base
+git() {
+    case "$1" in
+        ls-remote) printf 'existing\\trefs/heads/release\\n'; return "$PROBE_STATUS";;
+        fetch) echo fetch;;
+        rev-parse) case "$2" in FETCH_HEAD) echo existing;; *^) echo base;; *) echo tree;; esac;;
+        push) echo push;;
+        *) return 99;;
+    esac
+}
+probe_status=0
+""" + block
+    import os
+    result = subprocess.run(
+        ["bash", "-c", script], capture_output=True, text=True,
+        env={**os.environ, "PROBE_STATUS": str(status)}, check=False)
+    assert result.returncode == (128 if status == 128 else 0)
+    assert result.stdout.strip() == expected

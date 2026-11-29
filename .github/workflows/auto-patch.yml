@@ -34,7 +34,7 @@ jobs:
           git config user.name "smoothcast-release"
           git config user.email "smoothcast-release@users.noreply.github.com"
           # Only this lane creates automatic version commits; never push develop.
-          git fetch origin develop
+          # Checkout already fetched develop; the pre-merge fetch below fences races.
           git checkout --detach origin/develop
           base="$(git rev-parse HEAD)"
           python3 scripts/ci/auto_patch.py
@@ -43,9 +43,36 @@ jobs:
           branch="sc/release-patch-$base"
           # Unique deterministic branch; a retry can reuse an existing PR only
           # after verifying its exact tree and its original base.
-          if git ls-remote --exit-code origin "refs/heads/$branch" >/dev/null; then
+          probe_status=0
+          remote="$(git ls-remote --exit-code origin "refs/heads/$branch")" || probe_status=$?
+          if [ "$probe_status" = 0 ]; then
             git fetch origin "refs/heads/$branch"
             existing="$(git rev-parse FETCH_HEAD)"
+            test "$existing" = "${remote%%
+            test "$(git rev-parse "$existing^")" = "$base"
+            test "$(git rev-parse "$existing^{tree}")" = "$(git rev-parse "$head^{tree}")"
+            head="$existing"
+          elif [ "$probe_status" = 2 ]; then
+            git push origin "$head:refs/heads/$branch"
+          else
+            echo "Release branch lookup failed (exit $probe_status); no write attempted" >&2
+            exit "$probe_status"
+          fi
+          pr="$(gh pr list --repo "$GITHUB_REPOSITORY" --base develop --head "$branch" --state open --json number --jq '.[0].number // empty')"
+          if [ -z "$pr" ]; then
+            url="$(gh pr create --repo "$GITHUB_REPOSITORY" --base develop --head "$branch" --title "$(git show -s --format=%s "$head")" --body "Automatic version-only PATCH for integrated source $base. No test gate; no main promotion.")"
+            pr="${url##*/}"
+          fi
+          # If another release changed the version while we prepared, do not
+          # resolve the conflict by overwriting it. Retry from the new tip.
+          git fetch origin develop
+          test "$(git show origin/develop:src/version.py)" = "$(git show "$base:src/version.py")"
+          test "$(gh pr view "$pr" --repo "$GITHUB_REPOSITORY" --json baseRefName,headRefOid --jq '.baseRefName + " " + .headRefOid')" = "develop $head"
+          gh pr merge "$pr" --repo "$GITHUB_REPOSITORY" --merge --admin --match-head-commit "$head" --delete-branch
+          git fetch origin develop
+          git merge-base --is-ancestor "$head" origin/develop
+          echo "Integrated PATCH for $base" >> "$GITHUB_STEP_SUMMARY"
+\t'*}"
             test "$(git rev-parse "$existing^")" = "$base"
             test "$(git rev-parse "$existing^{tree}")" = "$(git rev-parse "$head^{tree}")"
             head="$existing"
