@@ -233,6 +233,24 @@ def test_repeated_start_stop_leaks_no_threads_or_sockets(tmp_path):
     assert fds() <= baseline_fds + 2
 
 
+def test_mesh_probe_uses_generation_runtime_and_delivers_on_loop(tmp_path, monkeypatch):
+    service = make(tmp_path, "probe-runtime")
+    assert service.start()
+    runtime = service._probe_runtime
+    assert runtime is not None
+    result = (True, 7, "")
+    delivered, called = [], threading.Event()
+    monkeypatch.setattr(svc.mv, "connect_probe", lambda *_: result)
+    service._thread_prober(
+        mv.Discovered("probe", "cast", "Probe", time.monotonic(), probe=(LOOP, 8009)),
+        lambda value: (delivered.append(value), called.set()))
+    assert called.wait(2.0)
+    service.stop()
+    assert service._probe_runtime is None
+    assert runtime.shutdown(budget=0.1)
+    assert delivered == [result]
+
+
 def test_startup_failures_are_contained(tmp_path):
     bad = svc.MeshService(svc.MeshConfig(bind_ip="8.8.8.8", enabled=True, state_dir=tmp_path))
     assert bad.start() is False
