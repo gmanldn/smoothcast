@@ -3522,9 +3522,15 @@ function renderRoom(room){lastRoom=room;renderRoomIdentity(room);renderGlance(ro
 const signature=JSON.stringify([room?.me?.id,participants.map(person=>[person.id,person.name,person.color,person.online])]);
 if(signature!==participantRenderKey){participantRenderKey=signature;people.replaceChildren();for(const person of participants){const chip=document.createElement("span");chip.className="person"+(person.online?"":" offline");const avatar=document.createElement("span");avatar.className="avatar";avatar.style.background=person.color;avatar.textContent=initials(person.name);const name=document.createElement("span");name.textContent=person.name+(room.me&&room.me.id===person.id?" (you)":"");chip.append(avatar,name);people.append(chip)}}const activity=$("activity");if(room&&room.activity){const filter=$("activityFilter").value,events=[...room.activity].filter(e=>activityMatches(e,filter)).slice(-12);$("activityEmpty").hidden=events.length>0||!room.activity.length;const keep=new Set(events.map(e=>e.seq));for(const [seq,line] of activityLines)if(!keep.has(seq)){line.remove();activityLines.delete(seq)}for(const event of events){let line=activityLines.get(event.seq);if(!line){line=document.createElement("div");line.className="ev";const time=document.createElement("time"),text=document.createElement("span");text.textContent=describe(event);line.append(time,text);activityLines.set(event.seq,line)}const time=line.firstChild,label=ago(event.at);if(time.textContent!==label)time.textContent=label;if(time.dataset.at!==String(event.at)){time.dataset.at=String(event.at);time.title=new Date(event.at*1000).toLocaleString()}}[...events].reverse().forEach((event,index)=>{const line=activityLines.get(event.seq);if(activity.children[index]!==line)activity.insertBefore(line,activity.children[index]||null)})}}
 $("activityFilter").addEventListener("change",()=>{if(lastRoom)renderRoom(lastRoom)});
+let peerRenderKey=null;
 function renderPeers(peers,available){
   const list=$("peers");
   const entries=available&&Array.isArray(peers)?peers:[];
+  // Discovery snapshots often repeat during playback. Only fields rendered by
+  // this list affect its DOM; heartbeat age and unrelated metadata do not.
+  const signature=JSON.stringify([!!available,entries.map(peer=>[peer.id,peer.name,!!peer.compatible,peer.compatible?peer.url:null])]);
+  if(signature===peerRenderKey)return;
+  peerRenderKey=signature;
   const focused=document.activeElement;
   if(!entries.length){
     const message=available?"No other SmoothCast computers found on this network yet.":"Nearby-computer discovery is unavailable on this network. This room still works.";
@@ -3545,7 +3551,7 @@ function renderPeers(peers,available){
   for(const peer of entries){
     const row=rows.get(peer.id)||document.createElement("li");
     rows.delete(peer.id);
-    row.dataset.peerId=peer.id;
+    if(row.dataset.peerId!==peer.id)row.dataset.peerId=peer.id;
     const label=peer.name+(counts.get(peer.name.toLowerCase())>1?" · "+peer.id.slice(0,6):"");
     if(peer.compatible){
       let link=row.firstElementChild;

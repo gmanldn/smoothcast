@@ -1249,3 +1249,64 @@ assert.equal(row.hidden,true);assert.equal(pick.options.length,0);handler();asse
 """
     subprocess.run(["node", "-"], input=harness + source[start:end] + scenario,
                    check=True, text=True, timeout=10)
+
+
+def test_peer_discovery_ignores_heartbeat_only_changes():
+    import shutil
+    import subprocess
+    import pytest
+
+    if not shutil.which("node"):
+        pytest.skip("Node.js required for peer discovery regression")
+    source = portal._HTML
+    start = source.index("let peerRenderKey=null;")
+    end = source.index("function activityMatches(", start)
+    harness = r"""
+const assert=require("node:assert/strict");
+let writes=0,reads=0,allocations=0;
+const document={activeElement:null,createElement:tag=>new Node(tag),
+  createTextNode:text=>({textContent:text,tagName:"#text"})};
+class Node {
+  constructor(tag){this.tagName=tag;this._children=[];this._text="";this.parent=null;this.href="";
+    this.dataset=new Proxy({}, {set(target,k,v){writes++;target[k]=v;return true}});allocations++}
+  get children(){reads++;return this._children.filter(n=>n.tagName!=="#text")}
+  get firstElementChild(){return this.children[0]||null}
+  get textContent(){return this._text+this._children.map(n=>n.textContent).join("")}
+  set textContent(v){writes++;this._text=v;this._children=[]}
+  getAttribute(k){return this[k]||null}
+  replaceChildren(...nodes){writes++;this._text="";this._children=nodes;for(const n of nodes)n.parent=this}
+  insertBefore(node,before){writes++;if(node.parent)node.remove();const i=before?this._children.indexOf(before):this._children.length;this._children.splice(i,0,node);node.parent=this}
+  remove(){writes++;this.parent._children.splice(this.parent._children.indexOf(this),1);this.parent=null}
+  contains(node){return this===node||this._children.some(n=>n===node||n.contains?.(node))}
+  focus(){document.activeElement=this}
+}
+const list=new Node("ul"),$=()=>list;
+"""
+    scenario = r"""
+const peers=Array.from({length:32},(_,i)=>({id:"peer-"+String(i).padStart(3,"0"),name:"Node "+i,
+  compatible:true,url:"http://node"+i+".local/",age:0}));
+renderPeers(peers,true);
+assert.equal(list.children.length,32);
+const link=list.children[3].firstElementChild;document.activeElement=link;
+reads=writes=allocations=0;
+for(let i=1;i<=20;i++)renderPeers(peers.map(p=>({...p,age:i})),true);
+assert.equal(reads,0);assert.equal(writes,0);assert.equal(allocations,0);
+assert.equal(document.activeElement,link);
+const changed=peers.map((p,i)=>i===3?{...p,url:"http://new.local/"}:p);
+renderPeers(changed,true);
+assert.equal(list.children[3].firstElementChild,link);assert.equal(link.href,"http://new.local/");
+renderPeers(changed.map((p,i)=>i===3?{...p,compatible:false}:p),true);
+assert.equal(list.children[3].firstElementChild,null);
+assert.match(list.children[3].textContent,/incompatible version/);
+renderPeers(changed,true);
+assert.equal(list.children[3].firstElementChild.href,"http://new.local/");
+renderPeers([changed[1],{...changed[0],name:changed[1].name}],true);
+assert.equal(list.children.length,2);
+assert.match(list.children[0].firstElementChild.textContent,/Node 1 · /);
+renderPeers([],false);
+assert.match(list.firstElementChild.textContent,/discovery is unavailable/);
+renderPeers([],true);
+assert.match(list.firstElementChild.textContent,/No other SmoothCast computers/);
+"""
+    subprocess.run(["node", "-"], input=harness + source[start:end] + scenario,
+                   check=True, text=True, timeout=10)
