@@ -102,3 +102,26 @@ address and a home canary, but not arbitrary private/link-local IPv6 ranges,
 rebinding or redirects (`tests/test_link_egress.py` does, for the reference
 proxy), nor disk quotas. A launcher that denies *all* network passes the probe
 but cannot download.
+
+## Owner-opt-in live fixture regression
+
+Routine tests never contact a media provider. To exercise real yt-dlp and/or
+aria2c against a tiny, legally authorised fixture, first install and qualify
+the exact owner sandbox and engines with `smoothcast --link-check --qualify`.
+Then set `SMOOTHCAST_LINK_LIVE_FIXTURES=1`, plus one or both pairs:
+
+- `SMOOTHCAST_LINK_FIXTURE_YOUTUBE_URL` and
+  `SMOOTHCAST_LINK_FIXTURE_YOUTUBE_SHA256`
+- `SMOOTHCAST_LINK_FIXTURE_MAGNET_URL` and
+  `SMOOTHCAST_LINK_FIXTURE_MAGNET_SHA256`
+
+Run `python3 -m pytest -q tests/test_link_acquisition_live.py`. Each expected
+digest is the SHA-256 of the selected payload. The test uses the application's
+qualified `CommandProvider`, its normal metadata and piece-integrity checks,
+and a temporary staging directory. Missing fixture settings skip that fixture;
+an explicitly configured fixture with missing worker capability fails with
+actionable readiness details. This command can contact the supplied source and
+download media, so use only a small fixture whose distribution is authorised.
+Cancellation, malformed metadata/path, quotas, unavailable peers, worker
+failure and cleanup stay covered by offline deterministic tests; this optional
+download does not replace those regressions or platform qualification.
