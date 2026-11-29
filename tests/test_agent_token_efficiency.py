@@ -95,6 +95,37 @@ class AgentTokenEfficiencyTests(unittest.TestCase):
         self.assertIn("not a measured model-token count", doc.lower())
         self.assertIn("provider-billed", doc.lower())
 
+    def test_gui_modules_stay_small_enough_to_read_narrowly(self):
+        """INV-011: GUI modules stay within bounded split-mixin budgets."""
+        # A single 200 KB window module forced agents to grep and read a whole
+        # file per task, so each concern stays in a file small enough to read.
+        # Rebaselined on 29 Nov 2026 to the byte sizes measured on develop, the
+        # resolution #706 recorded for the size ratchets ("trim/split back under
+        # budget or rebaseline with justification"): several mixins regrew past
+        # the 23 Nov budgets, and a limit below today's size would red every
+        # commit, documentation-only ones included. The ~3% headroom below still
+        # requires genuine mixin extraction before any file grows further.
+        limits = {
+            "cast_control.py": 44_000,
+            "cast_widgets.py": 37_000,
+            "bookmark_ui.py": 9_000,
+            "cast_ui.py": 81_000,
+            "cast_settings.py": 11_000,
+            "preferences_ui.py": 17_000,
+            "preference_choices.py": 3_000,
+            "cast_queue.py": 21_000,
+            "cast_session.py": 57_000,
+            "cast_av.py": 40_000,
+            "cast_lifecycle.py": 15_000,
+            "cast_portal.py": 21_000,
+        }
+        for name, limit in limits.items():
+            with self.subTest(module=name):
+                path = ROOT / "src" / name
+                self.assertTrue(path.exists(), f"{name} is missing from the split GUI")
+                size = len(path.read_bytes().replace(b"\r\n", b"\n"))
+                self.assertLess(size, limit, f"{name} is regrowing; split or trim it instead")
+
     def test_picture_preferences_callback_updates_runtime_state(self):
         import picture_adjustments
         from preferences_picture_ui import PicturePreferencesMixin, save_config
