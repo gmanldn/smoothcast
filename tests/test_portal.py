@@ -130,12 +130,15 @@ def test_up_next_render_preserves_focus_and_labels_queue_actions():
     script = source[source.index("let queueRenderKey=null,queuePressed="):source.index("let statusRequest=null")]
     harness = r"""
 const assert = require("node:assert/strict");
+let textWrites=0,attributeWrites=0,replacements=0;
 class Element {
+  get textContent(){return this._text||""}
+  set textContent(value){textWrites++;this._text=value}
   constructor(tag){this.tagName=tag;this.children=[];this.dataset={};this.attributes={};this.listeners={};this.parentElement=null;this.className="";this.textContent="";this.classList={add:name=>{this.className+=(this.className?" ":"")+name}}}
   append(...items){for(const item of items){if(item.parentElement){const siblings=item.parentElement.children;const i=siblings.indexOf(item);if(i>=0)siblings.splice(i,1)}item.parentElement=this;this.children.push(item)}}
-  replaceChildren(...items){this.children=[];this.append(...items)}
+  replaceChildren(...items){replacements++;this.children=[];this.append(...items)}
   addEventListener(name,handler){this.listeners[name]=handler}
-  setAttribute(name,value){this.attributes[name]=String(value)}
+  setAttribute(name,value){attributeWrites++;this.attributes[name]=String(value)}
   getAttribute(name){return this.attributes[name]??null}
   closest(selector){const field=selector==="[data-queue-id]"?"queueId":selector==="[data-queue-action]"?"queueAction":null;if(!field)return null;for(let node=this;node;node=node.parentElement)if(node.dataset[field])return node;return null}
   contains(node){for(let current=node;current;current=current.parentElement)if(current===this)return true;return false}
@@ -177,6 +180,20 @@ assert.deepEqual(calls.at(-1),["queue_next",undefined,{id:"b"}],"pressed button 
 releaseQueuePointer();
 assert.equal(queue.children[0].dataset.queueId,"a");
 assert.equal(document.activeElement,queue,"when the focused row disappears, focus returns to the queue");
+const large=Array.from({length:101},(_,i)=>({id:"item-"+i,title:"Film "+i,votes:0}));
+renderQueue(large);
+const retained=queue.children.slice(), showMore=queue.children[100];
+const focusedButton=queue.children[5].children[1].children[4];
+focusedButton.focus();
+textWrites=attributeWrites=replacements=0;
+renderQueue(large.map((item,i)=>i===42?{...item,votes:1}:item));
+assert.equal(textWrites,1,"a single remote vote changes one visible text field");
+assert.equal(attributeWrites,0,"unchanged accessibility attributes must not be rewritten");
+assert.equal(replacements,0,"metadata changes must not detach any queue row");
+assert.deepEqual(queue.children,retained);
+assert.equal(queue.children[100],showMore,"pagination control identity is stable");
+assert.equal(document.activeElement,focusedButton);
+assert.match(queue.children[42].children[0].children[1].textContent,/1 vote/);
 """
     subprocess.run(["node", "-"], input=harness + script + scenario,
                    text=True, check=True, timeout=10)

@@ -2766,6 +2766,8 @@ function renderQueue(items,revision=queueRevision){
   const oldRows=new Map(Array.from(queue.children)
     .filter(row=>row.dataset?.queueId).map(row=>[row.dataset.queueId,row]));
   const nodes=[];
+  const set=(node,key,value)=>{if(node[key]!==value)node[key]=value};
+  const attr=(node,key,value)=>{if(node.getAttribute(key)!==value)node.setAttribute(key,value)};
   if(!rows.length){
     const empty=document.createElement("li");
     empty.className="empty";
@@ -2792,15 +2794,15 @@ function renderQueue(items,revision=queueRevision){
       }
       li.append(text,actions);
     }
-    li.setAttribute("aria-posinset",String(index+1));
-    li.setAttribute("aria-setsize",String(rows.length));
-    li.children[0].children[0].textContent=itemTitle;
-    li.children[0].children[1].textContent="Position "+(index+1)+" of "+rows.length+" · "+(item.votes?"▲ "+item.votes+" vote"+(item.votes===1?"":"s"):"No votes")
+    attr(li,"aria-posinset",String(index+1));
+    attr(li,"aria-setsize",String(rows.length));
+    set(li.children[0].children[0],"textContent",itemTitle);
+    set(li.children[0].children[1],"textContent","Position "+(index+1)+" of "+rows.length+" · "+(item.votes?"▲ "+item.votes+" vote"+(item.votes===1?"":"s"):"No votes")
       +(mediaKindLabel(item.media_kind)?" · "+mediaKindLabel(item.media_kind):"")
       +(item.duration?" · "+clock(item.duration):"")
       +" · "+(item.contributor?"Added by "+item.contributor:"Contributor not recorded")
-      +({upload:" · File upload",library:" · Shared library",link:" · Link download",local:" · Local media"}[item.source_kind]||"");
-    li.children[0].children[2].textContent=index===0?"Up next":"Queued";
+      +({upload:" · File upload",library:" · Shared library",link:" · Link download",local:" · Local media"}[item.source_kind]||""));
+    set(li.children[0].children[2],"textContent",index===0?"Up next":"Queued");
     const buttons=li.children[1].children;
     const labels=[
       (item.voted?"Remove vote for":"Vote for")+" "+itemTitle,
@@ -2812,35 +2814,41 @@ function renderQueue(items,revision=queueRevision){
     ];
     const captions=[item.voted?"Voted":"Vote","Play now","↑ Earlier","↓ Later","Play next","Remove"];
     Array.from(buttons).forEach((button,i)=>{
-      button.textContent=captions[i];
-      button.setAttribute("aria-label",labels[i]);
-      button.title=labels[i];
-      button.className="tiny"+(i===0?" vote"+(item.voted?" on":""):"")
-        +([2,3,4,5].includes(i)?" secondary":"");
-      button.disabled=(i===2&&index===0)||(i===3&&index===rows.length-1);
+      set(button,"textContent",captions[i]);
+      attr(button,"aria-label",labels[i]);
+      set(button,"title",labels[i]);
+      set(button,"className","tiny"+(i===0?" vote"+(item.voted?" on":""):"")
+        +([2,3,4,5].includes(i)?" secondary":""));
+      set(button,"disabled",(i===2&&index===0)||(i===3&&index===rows.length-1));
     });
     nodes.push(li);
   });
   if(rows.length>queueLimit){
-    const more=document.createElement("li"),button=document.createElement("button");
-    more.className="queue-more";
-    button.type="button";
-    button.className="secondary";
-    button.dataset.queueMore="1";
-    button.textContent="Show "+Math.min(100,rows.length-queueLimit)+" more of "+(rows.length-queueLimit)+" remaining";
-    button.addEventListener("click",()=>{
+    let more=Array.from(queue.children).find(row=>row.className==="queue-more");
+    if(!more){
+      more=document.createElement("li");
+      more.className="queue-more";
+      const button=document.createElement("button");
+      button.type="button";
+      button.className="secondary";
+      button.dataset.queueMore="1";
+      button.addEventListener("click",()=>{
       queueLimit+=100;
       queueRenderKey=null;
       renderQueue(queueState,queueRevision);
       queueElement.querySelectorAll("[data-queue-id]")[queueLimit-100]?.querySelector("button")?.focus();
       $("queueFeedback").textContent="Showing "+Math.min(queueLimit,queueState.length)+" of "+queueState.length+" Up Next items.";
-    });
-    more.append(button);
+      });
+      more.append(button);
+    }
+    set(more.children[0],"textContent","Show "+Math.min(100,rows.length-queueLimit)+" more of "+(rows.length-queueLimit)+" remaining");
     nodes.push(more);
   }
-  queue.replaceChildren(...nodes);
+  // A vote or metadata change must not detach every queue row.
+  const structural=queue.children.length!==nodes.length||nodes.some((node,i)=>queue.children[i]!==node);
+  if(structural)queue.replaceChildren(...nodes);
   paintIncoming();
-  if(focusTarget){
+  if(structural&&focusTarget){
     const row=nodes.find(item=>item.dataset?.queueId===focusTarget.id);
     const target=row&&Array.from(row.children[1].children)
       .find(item=>item.dataset.queueAction===focusTarget.action);
