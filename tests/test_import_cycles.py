@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from test_core_purity import SRC, _imports
 
-KNOWN: set[frozenset[str]] = {frozenset({"cast_app_lifecycle", "cast_control"})}
+KNOWN: set[frozenset[str]] = set()
 
 
 def cycles() -> set[frozenset[str]]:
