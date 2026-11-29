@@ -395,14 +395,14 @@ def test_dashboard_html_is_local_and_contains_no_pin_or_status_data(rig):
     assert 'inputmode="numeric"' in page
     assert 'pattern="[0-9]{6}"' in page
     assert page.index('div id="dashboard" hidden') < page.index('id="networkActivity"')
-    assert 'li.children[0].children[0].textContent=itemTitle' in page
+    assert 'set(li.children[0].children[0],"textContent",itemTitle)' in page
     assert 'detail.textContent=' in page
     assert 'id="musicAutogain"' in page
     assert 'id="name"' in page and 'id="people"' in page and 'id="activity"' in page
     assert 'id="peers"' in page and "renderPeers(s.peers" in page
     assert 'id="queue" aria-label="Shared Up Next queue" tabindex="-1"' in page
     assert "function renderQueue(items,revision=queueRevision)" in page and "renderQueue(s.queue,revision)" in page
-    assert 'button.setAttribute("aria-label",labels[i])' in page
+    assert 'attr(button,"aria-label",labels[i])' in page
     assert ".slice(0,6)" in page
     assert "queue_vote" in page and "queue_play" in page
     assert 'id="clearQueue"' in page and "act(\"queue_clear\")" in page
