@@ -34,7 +34,8 @@ owner-controlled.
 
 ## Versions and changelog
 
-Canonical SemVer changes only in a dedicated release PR, not in ticket PRs.
+Canonical SemVer lives in [`src/version.py`](../../src/version.py) and changes
+only in a dedicated release PR, not in ticket PRs.
 Keep `pyproject.toml` aligned with `python3 scripts/ci/sync_pyproject.py`.
 Ordinary `ship` never allocates PATCH or regenerates `CHANGELOG.md`.
 The legacy flag `--assign-patch` has no effect. A release writer must base
