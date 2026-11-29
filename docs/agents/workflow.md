@@ -61,6 +61,10 @@ content is merged and accepted.
 
 - Structured issue-comment leases arbitrate duplicate tickets and overlapping
   production files. Assignees and `in-flight` labels are advisory.
+- On resume, `start` prints a compact `Resume state` built from the newest
+  durable comment: lease (free/held) and next action. A recorded SHA that is
+  not on `develop` marks prior test evidence STALE — re-read the changed files
+  and re-run; never trust green from an older tree.
 - Keep the private worktree after failed pushes, PR creation failures, merge
   conflicts, uncertain outcomes or pending handovers. Never discard a delivery
   receipt without checking the remote branch and PR state.

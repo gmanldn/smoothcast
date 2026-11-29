@@ -64,6 +64,17 @@ Use `finish` for durable progress, verification and optional evidence-based
 closure. Legacy `done` remains evidence-only. Never say an unrun test passed.
 Keep exact errors and pending delivery receipts in the worktree journal.
 
+## Resume and handover (#857)
+
+`start` rebuilds a compact resume record from the latest durable comment's
+existing `Progress`/`Handover`/`Commit`/`Verification`/`Files` lines — no new
+marker or history dump. It reports the lease (free or held), the recorded SHA,
+and whether that SHA is on `develop`: a SHA that is **not** on `develop` marks
+prior test evidence **STALE**, so re-read the changed files and re-run instead
+of trusting green from an older tree. Contradictory comments resolve to the
+newest; full evidence stays in the issue comment history. A held lease is
+reported so a successor waits or coordinates rather than duplicating work.
+
 ## Hosted connector
 
 Hosted agents follow the same branch → PR → merge path. The old connector
