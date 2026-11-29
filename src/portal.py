@@ -2705,7 +2705,7 @@ function announceQueueMove(){
   const pending=pendingQueueAnnouncement;
   if(!pending||!pending.accepted||!pending.updated)return;
   const position=queueState.findIndex(item=>String(item.id)===pending.id);
-  if(position<0)return;
+  if(position<0||position===pending.position)return;
   $("queueFeedback").textContent=pending.title+" moved to position "+(position+1)+
     " of "+queueState.length+" in Up Next.";
   pendingQueueAnnouncement=null;
@@ -2723,7 +2723,12 @@ function queueAction(button){
   if(moving){
     const position=button.dataset.queueAction==="next"?0:
       Math.max(0,Math.min(queueState.length-1,index+(button.dataset.queueAction==="move-earlier"?-1:1)));
-    pendingQueueAnnouncement={id,title:item.title||"Selected item",revision:queueRevision,
+    if(position===index){
+      if(feedback)feedback.textContent=(item.title||"Selected item")+
+        (button.dataset.queueAction==="next"?" is already first in Up Next.":" is already in that position.");
+      return;
+    }
+    pendingQueueAnnouncement={id,title:item.title||"Selected item",position:index,revision:queueRevision,
       accepted:false,updated:false};
     if(feedback)feedback.textContent="Moving "+pendingQueueAnnouncement.title+" from position "+
       (index+1)+" of "+queueState.length+" to position "+(position+1)+". Waiting for the room to accept the move.";
@@ -2760,8 +2765,11 @@ function renderQueue(items,revision=queueRevision){
   if(queuePressed){deferredQueue={rows,revision};return}
   queueRevision=revision;
   queueState=rows;
-  if(pendingQueueAnnouncement&&revision>pendingQueueAnnouncement.revision)
-    pendingQueueAnnouncement.updated=true;
+  if(pendingQueueAnnouncement&&revision>pendingQueueAnnouncement.revision){
+    const position=rows.findIndex(item=>String(item.id)===pendingQueueAnnouncement.id);
+    if(position>=0&&position!==pendingQueueAnnouncement.position)
+      pendingQueueAnnouncement.updated=true;
+  }
   const key=queueLimit+JSON.stringify(rows.map(item=>[
     item.id,item.title,item.duration,item.votes,item.voted,item.contributor,item.source_kind,item.media_kind,
   ]));
@@ -2827,7 +2835,7 @@ function renderQueue(items,revision=queueRevision){
       set(button,"title",labels[i]);
       set(button,"className","tiny"+(i===0?" vote"+(item.voted?" on":""):"")
         +([2,3,4,5].includes(i)?" secondary":""));
-      set(button,"disabled",(i===2&&index===0)||(i===3&&index===rows.length-1));
+      set(button,"disabled",(i===2&&index===0)||(i===3&&index===rows.length-1)||(i===4&&index===0));
     });
     nodes.push(li);
   });
