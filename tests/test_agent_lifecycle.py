@@ -929,3 +929,38 @@ def test_ship_checks_run_at_lowest_priority_so_they_never_starve_a_live_cast():
     cmd = agent.polite(["pytest", "-q"])
     assert cmd[-2:] == ["pytest", "-q"]
     assert cmd[:3] == ["nice", "-n", "19"] or not __import__("shutil").which("nice")
+
+
+def test_ship_recovers_legacy_metadata_from_own_remote_branch(monkeypatch, tmp_path):
+    """#873: prove remote ownership before stripping generated PATCH commits."""
+    _, first, worker = seed_git(tmp_path)
+    branch = "sc/issue-584-legacy"
+    run(worker, "checkout", "-b", branch)
+    commit(worker, "legacy-feature.txt", "preserve this source\n")
+    base = run(worker, "rev-parse", "origin/develop")
+    legacy = agent.ship_patch.assign_private_patch(worker, base, 584)
+    run(worker, "push", "-u", "origin", branch)
+    assert run(worker, "rev-parse", "HEAD") == legacy
+
+    # Another release advanced develop while this PR was open.
+    agent.ship_patch.assign_private_patch(first, base, 585)
+    run(first, "push", "origin", "develop")
+    commit(first, "other-feature.txt", "independent work\n")
+    run(first, "push", "origin", "develop")
+    monkeypatch.setattr(agent, "ROOT", worker)
+    task = {"issue": 584, "branch": branch, "files": []}
+    monkeypatch.setattr(agent, "private_task", lambda: task)
+    monkeypatch.setattr(agent, "gh", lambda *args: {"state": "open"})
+    monkeypatch.setattr(agent, "ensure_live_task_claim", lambda task: True)
+    monkeypatch.setattr(agent, "persist_private_task", lambda task: True)
+    monkeypatch.setattr(agent, "complete_ticket_pr", lambda *args: (False, "awaiting merge"))
+    args = agent.build_parser().parse_args(["ship", "--skip-checks"])
+    assert agent.cmd_ship(args) == 7
+    head = run(worker, "rev-parse", "HEAD")
+    assert run(worker, "ls-remote", "origin", "refs/heads/" + branch).split()[0] == head
+    assert head != legacy
+    assert run(worker, "show", "HEAD:legacy-feature.txt") == "preserve this source"
+    assert run(worker, "show", "HEAD:other-feature.txt") == "independent work"
+    assert run(worker, "show", "HEAD:src/version.py").endswith("PATCH = 52")
+    assert run(worker, "diff", "--name-only", "origin/develop...HEAD") == "legacy-feature.txt"
+    assert task["pending_pr"]["sha"] == head
