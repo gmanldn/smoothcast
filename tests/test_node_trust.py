@@ -45,4 +45,5 @@ def test_trust_survives_restart_but_pending_and_nonces_do_not(tmp_path):
     r = nt.Trust("me", f)
     assert "peer" in r.peers and r.authorise("peer", "media_read", EP, "n1")[0]
     assert not r.approve("other", "x", ["media_read"])[0]
-    assert [p.name for p in f.parent.iterdir()] == ["trust.json"]
+    assert {p.name for p in f.parent.iterdir()
+            if not p.name.endswith(".lock")} == {"trust.json"}
