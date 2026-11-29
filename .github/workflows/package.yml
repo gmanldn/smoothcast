@@ -231,11 +231,15 @@ jobs:
           [System.IO.File]::WriteAllBytes($corrupt, $bytes)
           $report = 'dist/windows-msi-corrupt-rejection.json'
           py -3 scripts/ci/smoke_windows_msi.py --disposable-ci --candidate-dir $negative --report $report
-          if ($LASTEXITCODE -eq 0) { throw 'Corrupted MSI unexpectedly passed preflight' }
+          $preflightExit = $LASTEXITCODE
+          if ($preflightExit -eq 0) { throw 'Corrupted MSI unexpectedly passed preflight' }
           $evidence = Get-Content -LiteralPath $report -Raw | ConvertFrom-Json
           if ($evidence.result -ne 'fail' -or $evidence.steps.preflight -ne 'fail') {
             throw 'Corrupted MSI failure evidence was not recorded at preflight'
           }
+          # PowerShell returns the last native command's exit code even after
+          # later cmdlets succeed; the checksum failure above is intentional.
+          $global:LASTEXITCODE = 0
       - name: Install, repair and uninstall exact MSI (headless)
         shell: pwsh
         run: py -3 scripts/ci/smoke_windows_msi.py --disposable-ci --candidate-dir candidate --report dist/windows-msi-test-results.json
