@@ -63,7 +63,7 @@ class UiMixin(PanelMixin, BookmarkUiMixin):
         self._apply_color_scheme()
         scheme_action = getattr(self.app, "scheme_action", None)
         if scheme_action is not None:
-            scheme_action.set_state(GLib.Variant("s", self.cfg["color_scheme"]))
+            scheme_action.set_state(GLib.Variant("s", appearance.color_scheme))
         self._refresh_direct_note()
         self._sync_settings_card_from_config()
         preferences = getattr(self, "_preferences_window", None)
@@ -1096,7 +1096,8 @@ class UiMixin(PanelMixin, BookmarkUiMixin):
         )
 
     def _apply_color_scheme(self) -> None:
-        if AppearanceSettings.from_config(self.cfg).auto_theme:
+        appearance = AppearanceSettings.from_config(self.cfg)
+        if appearance.auto_theme:
             import datetime
             dark = ui_theme.is_dark_hour(datetime.datetime.now().hour)
             scheme = Adw.ColorScheme.PREFER_DARK if dark else Adw.ColorScheme.FORCE_LIGHT
@@ -1106,7 +1107,7 @@ class UiMixin(PanelMixin, BookmarkUiMixin):
             "default": Adw.ColorScheme.DEFAULT,
             "force-light": Adw.ColorScheme.FORCE_LIGHT,
             "prefer-dark": Adw.ColorScheme.PREFER_DARK,
-        }.get(self.cfg["color_scheme"], Adw.ColorScheme.PREFER_DARK)
+        }.get(appearance.color_scheme, Adw.ColorScheme.PREFER_DARK)
         Adw.StyleManager.get_default().set_color_scheme(scheme)
 
 

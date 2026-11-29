@@ -28,10 +28,12 @@ def test_appearance_settings_normalize_choices_and_validate_switch():
     assert defaults == st.AppearanceSettings()
     configured = st.Settings.from_config({
         "accent": "teal", "density": "spacious", "auto_theme": True,
+        "color_scheme": "force-light",
     })
-    assert configured.appearance == st.AppearanceSettings("teal", "spacious", True)
+    assert configured.appearance == st.AppearanceSettings("teal", "spacious", True, "force-light")
     invalid = st.AppearanceSettings.from_config({
         "accent": "ultraviolet", "density": "tiny", "auto_theme": "yes",
+        "color_scheme": "force-dark",
     })
     assert invalid == st.AppearanceSettings()
 

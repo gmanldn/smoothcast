@@ -17,6 +17,7 @@ import accent as accent_presets
 import density as density_presets
 
 UPDATE_CHANNELS = ("develop", "main")
+COLOR_SCHEMES = ("default", "force-light", "prefer-dark")
 
 
 def _flag(cfg: dict, key: str, default: bool) -> bool:
@@ -36,12 +37,16 @@ class AppearanceSettings:
     accent: str = accent_presets.DEFAULT_ID
     density: str = density_presets.DEFAULT_ID
     auto_theme: bool = False
+    color_scheme: str = "prefer-dark"
 
     @classmethod
     def from_config(cls, cfg: dict) -> "AppearanceSettings":
         return cls(accent=accent_presets.normalize(cfg.get("accent")),
                    density=density_presets.normalize(cfg.get("density")),
-                   auto_theme=_flag(cfg, "auto_theme", False))
+                   auto_theme=_flag(cfg, "auto_theme", False),
+                   color_scheme=(cfg.get("color_scheme")
+                                 if cfg.get("color_scheme") in COLOR_SCHEMES
+                                 else "prefer-dark"))
 
 
 @dataclass(frozen=True)
