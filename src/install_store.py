@@ -5,6 +5,7 @@ bounded and local: callers must opt in by appending a compact event.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import platform
@@ -24,9 +25,32 @@ DETAIL_LIMIT = 2_048
 BUSY_TIMEOUT_MS = 1_500
 
 
-def database_path() -> Path:
-    """Stable path outside versioned install directories."""
-    return paths.ensure_private(paths.install_state_dir()) / DB_NAME
+def _running_install_root() -> Path:
+    """Find the stable source or frozen application root without temp paths."""
+    if not getattr(sys, "frozen", False):
+        return Path(__file__).resolve().parents[1]
+    executable = Path(sys.executable).resolve()
+    for candidate in (executable.parent, *executable.parents):
+        if candidate.parent.name == "releases":
+            return candidate.parent.parent
+    return executable.parent
+
+
+def database_path(install_root: Path | None = None) -> Path:
+    """Return a private state path unique to this stable installation root.
+
+    A path-derived opaque directory keeps two independent installs from
+    sharing UUIDs or diagnostics, while remaining stable when managed
+    generations switch beneath the same installation root. The real path is
+    never persisted or exposed in the database path.
+    """
+    if install_root is None:
+        install_root = _running_install_root()
+    stable_root = version.installation_root(Path(install_root)).resolve()
+    identity = hashlib.sha256(os.fsencode(os.path.normcase(str(stable_root)))).hexdigest()[:32]
+    state_root = paths.ensure_private(paths.install_state_dir())
+    per_install = paths.ensure_private(state_root / "installs" / identity)
+    return per_install / DB_NAME
 
 
 def _connect(path: Path) -> sqlite3.Connection:
