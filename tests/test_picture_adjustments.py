@@ -123,7 +123,7 @@ def test_transcode_filter_precedes_subtitle_overlay_and_handles_bitmap():
 
 
 def test_cast_uses_per_film_picture_settings_and_transcodes(tmp_path):
-    import cast_session
+    import cast_path
     import cast_widgets
 
     media_path = tmp_path / "film.mkv"
@@ -151,32 +151,32 @@ def test_cast_uses_per_film_picture_settings_and_transcodes(tmp_path):
         video_stream_index=0,
     )
 
-    with mock.patch.object(cast_session, "CONFIG_DIR", tmp_path), \
-         mock.patch.object(cast_session.reliability_metrics, "start_attempt"), \
-         mock.patch.object(cast_session.receiver_memory, "ReceiverMemory", return_value=mock.Mock()), \
-         mock.patch.object(cast_session.Async, "run",
+    with mock.patch.object(cast_path, "CONFIG_DIR", tmp_path), \
+         mock.patch.object(cast_path.reliability_metrics, "start_attempt"), \
+         mock.patch.object(cast_path.receiver_memory, "ReceiverMemory", return_value=mock.Mock()), \
+         mock.patch.object(cast_path.Async, "run",
                            side_effect=lambda work, done=None, failed=None, **_kw:
                            jobs.append((work, done, failed))):
-        cast_session.SessionMixin._cast_path(host, media_path)
+        cast_path.CastPathMixin._cast_path(host, media_path)
         assert host._attempt_mode == "transcode"
         work = jobs.pop()[0]
-        with mock.patch.object(cast_session.queue_metadata, "media_for_cast",
+        with mock.patch.object(cast_path.queue_metadata, "media_for_cast",
                                return_value=(media, None)), \
-             mock.patch.object(cast_session.streamer, "require_compatible_ffmpeg"), \
-             mock.patch.object(cast_session.hdr_tonemap, "require_available"), \
-             mock.patch.object(cast_session.streamer, "audio_cast_options",
+             mock.patch.object(cast_path.streamer, "require_compatible_ffmpeg"), \
+             mock.patch.object(cast_path.hdr_tonemap, "require_available"), \
+             mock.patch.object(cast_path.streamer, "audio_cast_options",
                                return_value=(None, False)), \
-             mock.patch.object(cast_session.streamer, "schedule_music_analysis",
+             mock.patch.object(cast_path.streamer, "schedule_music_analysis",
                                return_value=False), \
-             mock.patch.object(cast_session.preflight, "fingerprint", return_value="safe"), \
-             mock.patch.object(cast_session.preflight, "check_media"), \
-             mock.patch.object(cast_session.streamer, "Session", return_value=session), \
-             mock.patch.object(cast_session.queue_metadata, "media_title", return_value="Film"), \
-             mock.patch.object(cast_session.receiver_memory, "receiver_key", return_value=""), \
-             mock.patch.object(cast_session.receiver_memory, "media_signature", return_value=""), \
-             mock.patch.object(cast_session.capability_gate, "direct_allowed",
+             mock.patch.object(cast_path.preflight, "fingerprint", return_value="safe"), \
+             mock.patch.object(cast_path.preflight, "check_media"), \
+             mock.patch.object(cast_path.streamer, "Session", return_value=session), \
+             mock.patch.object(cast_path.queue_metadata, "media_title", return_value="Film"), \
+             mock.patch.object(cast_path.receiver_memory, "receiver_key", return_value=""), \
+             mock.patch.object(cast_path.receiver_memory, "media_signature", return_value=""), \
+             mock.patch.object(cast_path.capability_gate, "direct_allowed",
                                return_value=(True, "")), \
-             mock.patch.object(cast_session.receiver_memory, "should_try_direct",
+             mock.patch.object(cast_path.receiver_memory, "should_try_direct",
                                return_value=False):
             work()
 
