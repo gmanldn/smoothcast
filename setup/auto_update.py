@@ -685,6 +685,29 @@ def _verify_or_rollback(installed: Path, tip: str, previous: str | None, snapsho
     return False
 
 
+def install_idle(installed: Path, stage: Path, tip: str, *, log=print) -> bool:
+    """Update a closed application without launching it; restore on failure."""
+    _paths(installed)
+    import checkout_refresh
+    import launch
+    import paths
+    if launch.gui_instances(all_installations=True):
+        return False
+    previous = checkout_refresh.installed_revision(installed)
+    snapshot = snapshot_install(installed, paths.cache_dir(), log=log) if previous else None
+    if previous and snapshot is None:
+        log("SmoothCast update: rollback copy unavailable; idle installation deferred.")
+        return False
+    if launch.gui_instances(all_installations=True):
+        return False
+    if install_build(installed, stage, tip, log=log):
+        return True
+    if previous and snapshot is not None and not launch.gui_instances(all_installations=True):
+        if not restore_install(installed, snapshot, previous, log=log):
+            log("SmoothCast update: idle installation rollback failed.")
+    return False
+
+
 def _launch_after_install(installed: Path, tip: str, previous: str | None,
                           snapshot: Path | None, ok: bool, launch_app, *, log=print) -> bool:
     """Recover even when installation or spawning the control plane fails."""
@@ -981,7 +1004,7 @@ def main(argv: list[str] | None = None) -> int:
                     run_once(installed, stage_root=stage_root, facts=gather_facts,
                              tip_fn=lambda: latest_qualified_tip(stage_root, checkout_refresh.installed_revision(installed)),
                              flip=lambda s, t: handoff_and_install(installed, s, t),
-                             apply=lambda s, t: install_build(installed, s, t), enabled=setting_enabled(installed),
+                             apply=lambda s, t: install_idle(installed, s, t), enabled=setting_enabled(installed),
                              verdict_fn=qualified_regression,
                              probe_fn=lambda stage: health_probe(stage, installed=installed),
                              validate_fn=lambda stage, tip: validate_staged(
