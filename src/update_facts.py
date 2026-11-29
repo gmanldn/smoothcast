@@ -37,17 +37,22 @@ def facts_for_preferences(cfg: dict, *, root, playing: bool = False,
     prefs = UpdateSettings.from_config(cfg)
     app = Path(root)
     active, previous, journal_state = managed_facts(app)
+    running = version.RUNNING_REVISION
+    installed = not (app / ".git").exists()
+    scheduled = installed and prefs.channel == "develop" and cfg.get("auto_update_installed") is True
     staged = qualified = None
-    if active is None and not (app / ".git").exists():
+    if installed and prefs.channel == "develop":
         if stage_root is None:
             import paths
             stage_root = Path(paths.cache_dir()) / "staged-develop"
         staged, qualified = _staged_candidate(stage_root)
+        if staged == running:
+            staged = qualified = None  # a completed stage must not hide activation/rollback status
     return UpdateFacts(
         running_version=version.__version__,
-        running_commit=version.read_checkout_revision(app),
+        running_commit=running,
         active_commit=active, previous_commit=previous, journal_state=journal_state,
-        channel=prefs.channel, checks_enabled=prefs.check_releases,
+        channel=prefs.channel, checks_enabled=prefs.check_releases or scheduled,
         require_signature=prefs.verify_release,
         candidate=staged, staged_commit=staged, pinned=staged is not None, qualified=qualified,
         phase="staged" if staged else "idle",
@@ -81,7 +86,8 @@ def check_now(cfg: dict, root) -> str:
     # An unsigned candidate is reported as untrusted, never as available.
     facts = dataclasses.replace(
         facts_for_preferences(cfg, root=root), channel=channel, checks_enabled=True,
-        candidate=candidate, candidate_signed=signed)
+        candidate=candidate, candidate_signed=signed, phase="idle",
+        staged_commit=None, pinned=False, qualified=None)
     status = update_status.describe(facts)
     return f"{status.headline}. {status.detail} Version {release}. No files were changed."
 
