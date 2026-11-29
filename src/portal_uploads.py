@@ -906,12 +906,17 @@ class UploadManager:
         if not ready:
             upload.early_cast = "declined"
             return False
-        upload.early_cast = "requested"
-        upload.keep_partial = True
-        growing_http.register(upload.partial_path, growing_http.PartialFile(
+        source = growing_http.PartialFile(
             upload.partial_path, upload.size,
             lambda: (upload.received, upload.last_progress),
-            lambda: upload.cancelled, changed=upload.progress_changed, clock=self._clock))
+            lambda: upload.cancelled, changed=upload.progress_changed, clock=self._clock)
+        if not growing_http.register(upload.partial_path, source):
+            # Keep the normal completed-upload path when bounded streaming
+            # capacity is exhausted; never cast the raw partial file.
+            upload.early_cast = "declined"
+            return False
+        upload.early_cast = "requested"
+        upload.keep_partial = True
         return True
 
     def finalize(self, owner: str, upload_id: str, *,
