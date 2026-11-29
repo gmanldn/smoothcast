@@ -111,6 +111,22 @@ def test_fakecast_benchmark_uses_a_profile_matched_wide_tolerance():
     assert reliability_benchmark.compare(result, mismatch)["status"] == "profile-mismatch"
 
 
+def test_fakecast_benchmark_reports_descriptive_metrics_observer_overhead():
+    overhead = reliability_benchmark.observer_overhead(iterations=100, repeats=3)
+    assert overhead["iterations_per_sample"] == 100
+    assert overhead["repeats"] == 3
+    assert overhead["noop_ns_per_event"] >= 0
+    assert overhead["instrumented_ns_per_event"] >= 0
+    assert isinstance(overhead["incremental_ns_per_event"], float)
+
+
+def test_overhead_probe_is_bounded():
+    import pytest
+
+    with pytest.raises(ValueError, match="bounds"):
+        reliability_benchmark.observer_overhead(iterations=0)
+
+
 def test_committed_benchmark_baseline_matches_runner_and_gate():
     baseline = json.loads(
         (Path(__file__).resolve().parents[1]
