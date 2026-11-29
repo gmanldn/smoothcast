@@ -30,6 +30,7 @@ class InstalledRunner:
         self._transaction = transaction
         self._lock = threading.Lock()
         self.state, self.message, self.behind, self.tip = "idle", "Not checked yet.", 0, None
+        self.target_version: str | None = None
 
     def snapshot(self) -> dict:
         with self._lock:
@@ -37,11 +38,14 @@ class InstalledRunner:
 
     def _snap(self) -> dict:
         return {"state": self.state, "message": self.message, "behind": self.behind,
-                "channel": self.channel, "can_update": self.state == "available"}
+                "channel": self.channel, "can_update": self.state == "available",
+                "target_version": self.target_version}
 
-    def _set(self, state: str, message: str, behind: int | None = None, tip: str | None = None) -> None:
+    def _set(self, state: str, message: str, behind: int | None = None, tip: str | None = None,
+             target_version: str | None = None) -> None:
         with self._lock:
             self.state, self.message = state, message
+            self.target_version = target_version
             if behind is not None:
                 self.behind = behind
             if tip is not None or state != "available":
@@ -55,9 +59,10 @@ class InstalledRunner:
                 self.state, self.message = "blocked", (
                     "Installed updates on this channel use the release installer. "
                     "No develop update was downloaded.")
-                self.behind, self.tip = 0, None
+                self.behind, self.tip, self.target_version = 0, None, None
                 return self._snap()
             self.state, self.message, self.behind, self.tip = "checking", "Checking for updates…", 0, None
+            self.target_version = None
         try:
             with self._transaction():
                 return self._check_owned()
@@ -79,18 +84,28 @@ class InstalledRunner:
             self._set("current", "SmoothCast is up to date.", 0)
             return self.snapshot()
         try:
-            self._stage(self.stage_root, tip)
+            staged = self._stage(self.stage_root, tip)
         except Exception as exc:  # noqa: BLE001 - any staging failure leaves the install untouched
             self._set("failed", f"A newer build exists but could not be prepared: {exc}", 0)
             return self.snapshot()
+        target_version = None
+        try:
+            import version
+            semantic = version.read_checkout_version(Path(staged) / "src" / "version.py")
+            if semantic:
+                target_version = f"v{semantic}+g{tip[:12]}"
+        except (ImportError, OSError, TypeError, ValueError):
+            target_version = None
         try:
             qualified = bool(self._qualified(tip))
         except Exception:  # noqa: BLE001 - an unavailable verdict must not advertise a ready update
             qualified = False
         if not qualified:
-            self._set("waiting", "A newer build is downloaded; waiting for its safety check.", 1, tip)
+            self._set("waiting", "A newer build is downloaded; waiting for its safety check.",
+                      1, tip, target_version)
             return self.snapshot()
-        self._set("available", "A newer build is downloaded and ready; installing takes a moment.", 1, tip)
+        self._set("available", "A newer build is downloaded and ready; installing takes a moment.",
+                  1, tip, target_version)
         return self.snapshot()
 
     def apply(self, *, confirmed: bool = False) -> dict:

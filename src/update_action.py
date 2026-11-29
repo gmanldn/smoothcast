@@ -74,14 +74,17 @@ class UpdateRunner:
         self._relaunch = relaunch or (lambda: spawn_relaunch(self.repo))
         self._lock = threading.Lock()
         self.state, self.message, self.behind = "idle", "Not checked yet.", 0
+        self.target_version: str | None = None
 
     def snapshot(self) -> dict:
         with self._lock:
             return self.snapshot_unlocked()
 
-    def _set(self, state: str, message: str, behind: int | None = None) -> None:
+    def _set(self, state: str, message: str, behind: int | None = None,
+             target_version: str | None = None) -> None:
         with self._lock:
             self.state, self.message = state, message
+            self.target_version = target_version
             if behind is not None:
                 self.behind = behind
 
@@ -108,6 +111,7 @@ class UpdateRunner:
             # Claim the check before releasing the lock. Otherwise two GTK/web
             # callers can both pass the guard and issue overlapping fetches.
             self.state, self.message, self.behind = "checking", "Checking for updates…", 0
+            self.target_version = None
         blocked = self._eligible()
         if blocked:
             self._set(blocked[0], blocked[1], 0)
@@ -121,14 +125,28 @@ class UpdateRunner:
             return self.snapshot()
         behind = int(count)
         if behind:
-            self._set("available", f"{behind} newer change{'' if behind == 1 else 's'} ready to install.", behind)
+            revision = self._git(self.repo, ["rev-parse", f"origin/{self.channel}"])
+            source = (self._git(self.repo, ["show", f"{revision}:src/version.py"])
+                      if revision and len(revision) in (40, 64) else None)
+            candidate = None
+            if source and revision:
+                try:
+                    import version
+                    semantic = version.parse_version_text(source)
+                    if semantic:
+                        candidate = f"v{semantic}+g{revision[:12]}"
+                except (ImportError, OSError, ValueError):
+                    candidate = None
+            self._set("available", f"{behind} newer change{'' if behind == 1 else 's'} ready to install.",
+                      behind, candidate)
         else:
             self._set("current", "SmoothCast is up to date.", 0)
         return self.snapshot()
 
     def snapshot_unlocked(self) -> dict:
         return {"state": self.state, "message": self.message, "behind": self.behind,
-                "channel": self.channel, "can_update": self.state == "available"}
+                "channel": self.channel, "can_update": self.state == "available",
+                "target_version": self.target_version}
 
     def apply(self, *, confirmed: bool = False) -> dict:
         with self._lock:
