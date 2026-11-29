@@ -392,7 +392,7 @@ class Membership:
     def _on_ping(self, _source: str, body: dict[str, Any]) -> dict[str, Any]:
         local = self._beacon.local
         suspect = body.get("suspect")
-        if type(suspect) is int and suspect >= local.incarnation:
+        if (type(suspect) is int and local.incarnation <= suspect < mesh_model._MAX_COUNTER):
             # Someone suspects us: refute by raising our incarnation.
             self._beacon.update_local(incarnation=suspect + 1)
         return {"node_id": local.node_id, "boot_id": local.boot_id,
