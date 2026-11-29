@@ -228,4 +228,4 @@ def test_cast_confirmation_resets_a_route_that_only_reports_unknown(monkeypatch,
         with pytest.raises(streamer.StreamPreparationError) as caught:
             session._await_receiver("Living Room TV", matcher, timeout=40.0)
         assert "did not report playback state" in str(caught.value)
-    assert resets and len(resets) <= 3 and set(resets) == {"Living Room TV"}
+    assert resets == ["Living Room TV"]
