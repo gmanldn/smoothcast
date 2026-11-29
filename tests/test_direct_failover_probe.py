@@ -104,7 +104,8 @@ def test_network_errors_leave_direct_cast_uncertain_instead_of_overwriting():
             )
 
 
-def cast_worker(status="rejected", *, path="/film.mp4", cfg_extra=None, offset=0, model="", fps=24):
+def cast_worker(status="rejected", *, path="/film.mp4", cfg_extra=None, offset=0, model="", fps=24,
+                include_completion=False):
     source = main_window_methods()["_cast_path"]
     code = "class Handlers:\n" + textwrap.indent(textwrap.dedent(source), "    ")
     jobs = []
@@ -185,11 +186,13 @@ def cast_worker(status="rejected", *, path="/film.mp4", cfg_extra=None, offset=0
             self._device = lambda: "TV A"
             self._dlna_renderer = lambda device: None
             self._device_host = lambda device: "192.168.1.10"
-            self._resolve_subs = lambda path: Path("/captions.srt")
+            self._resolve_subs = mock.Mock(return_value=Path("/captions.srt"))
             self.toast = mock.Mock()
     w = Window()
     w._cast_path(Path(path), offset)
     assert len(jobs) == 1
+    if include_completion:
+        return w, jobs[0][0], jobs[0][1]
     return jobs[0][0], first, second, probe, fake_streamer
 
 
@@ -266,3 +269,29 @@ def test_handoff_probe_is_after_direct_command_and_before_success():
     verify = source.index("direct_probe.verify_direct_start(")
     done = source.index("return session, media", verify)
     assert start < verify < done
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_confirmed_cast_reuses_worker_subtitle_discovery(changed):
+    w, work, done = cast_worker(
+        status="accepted", cfg_extra={"subs": "auto"}, include_completion=True,
+    )
+    w._subs_cache = ("/old.mp4", "/old.srt")
+    w._reset_ab_repeat = mock.Mock()
+    result = work()
+    w._resolve_subs.assert_called_once()
+    if changed:
+        w.cfg["preferred_subtitle_languages"] = ["fr"]
+
+    # The next UI callback is a deliberate boundary: the cache must already
+    # be seeded before any widget can request subtitle status.
+    class StopAfterCache(Exception):
+        pass
+
+    w._update_embedded_choices = mock.Mock(side_effect=StopAfterCache)
+    with mock.patch.object(reliability_metrics, "accept_attempt"):
+        with pytest.raises(StopAfterCache):
+            done(result)
+
+    assert w._subs_cache == (("", None) if changed else ("/film.mp4", "/captions.srt"))
+    w._resolve_subs.assert_called_once()

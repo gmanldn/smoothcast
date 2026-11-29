@@ -97,6 +97,13 @@ class CastPathMixin:
         prewarmed_entry = getattr(self, "_media_cache", {}).get(str(path))
         display_name = getattr(self, "_portal_queue_display_names", {}).get(str(path))
         subs_mode = cfg["subs"]
+        subtitle_config_keys = ("subs", "subs_path", "subtitle_search_folders",
+                                "preferred_subtitle_languages")
+        subtitle_config = tuple(
+            tuple(value) if isinstance(value, list) else value
+            for value in (cfg.get(key) for key in subtitle_config_keys)
+        )
+        resolved_subs = None
         # Keep immediate validation of an explicitly selected subtitle, but
         # defer automatic directory scanning to the cast worker.
         picked_subs_path = self._resolve_subs(path) if subs_mode == "pick" else None
@@ -129,6 +136,7 @@ class CastPathMixin:
             self._cast_tried = []  # a fresh user-initiated cast starts a new attempt history
         self._retry_in_flight = False
         def work():
+            nonlocal resolved_subs
             if cancel.is_set():
                 raise streamer.StreamError("Cast cancelled before receiver handoff")
             # These bounded, read-only checks do not depend on one another.
@@ -145,6 +153,7 @@ class CastPathMixin:
                 ffmpeg_future = workers.submit(streamer.require_compatible_ffmpeg)
                 try:
                     subs_path = subs_future.result() if subs_future is not None else picked_subs_path
+                    resolved_subs = str(subs_path) if subs_path else None
                     media, prewarm_fingerprint = media_future.result()
                     ffmpeg_future.result()
                 except Exception:  # noqa: BLE001 - cancel the sibling checks, then re-raise
@@ -424,6 +433,18 @@ class CastPathMixin:
             if (getattr(self, "_preview_path", None) != str(path)
                     and hasattr(self, "_reset_ab_repeat")):
                 self._reset_ab_repeat()
+            # Publish the worker's discovery only for the confirmed attempt.
+            # A new cast always performs fresh discovery; do not reuse a result
+            # if subtitle settings changed while the worker was running.
+            current_subtitle_config = tuple(
+                tuple(value) if isinstance(value, list) else value
+                for value in (self.cfg.get(key) for key in subtitle_config_keys)
+            )
+            self._subs_cache = (
+                (str(path), resolved_subs)
+                if subs_mode == "auto" and current_subtitle_config == subtitle_config
+                else ("", None)
+            )
             self.session = session
             self.media = media
             self._update_embedded_choices(media)
