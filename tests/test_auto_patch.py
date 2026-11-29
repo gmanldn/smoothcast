@@ -85,7 +85,7 @@ CANDIDATE_HEAD=new
 BASE=base
 git() {
     case "$1" in
-        ls-remote) printf 'existing\\trefs/heads/release\\n'; return "$PROBE_STATUS";;
+        ls-remote) if [ "$PROBE_STATUS" = 2 ]; then return 2; fi; printf 'existing\\trefs/heads/release\\n'; return "$PROBE_STATUS";;
         fetch) echo fetch;;
         rev-parse) case "$2" in FETCH_HEAD) echo existing;; *^) echo base;; *) echo tree;; esac;;
         push) echo push;;
@@ -100,6 +100,29 @@ probe_status=0
         env={**os.environ, "PROBE_STATUS": str(status)}, check=False)
     assert result.returncode == (128 if status == 128 else 0)
     assert result.stdout.strip() == expected
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="requires Bash")
+def test_release_branch_probe_with_status_two_and_ref_row_fails_closed():
+    workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/auto-patch.yml").read_text()
+    block = workflow.split("          probe_status=0", 1)[1].split(
+        '          pr="$(gh pr list', 1)[0]
+    script = """set -euo pipefail
+BRANCH=release
+CANDIDATE_HEAD=new
+BASE=base
+git() {
+    case "$1" in
+        ls-remote) printf 'existing\\trefs/heads/release\\n'; return 2;;
+        fetch|push) echo "$1"; return 0;;
+        *) return 99;;
+    esac
+}
+probe_status=0
+""" + block
+    result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=False)
+    assert result.returncode == 2
+    assert result.stdout.strip() == ""
 
 
 @pytest.mark.skipif(shutil.which("bash") is None, reason="requires Bash")

@@ -77,7 +77,7 @@ jobs:
             test "$(git rev-parse "$existing^")" = "$BASE"
             test "$(git rev-parse "$existing^{tree}")" = "$(git rev-parse "$CANDIDATE_HEAD^{tree}")"
             CANDIDATE_HEAD="$existing"
-          elif [ "$probe_status" = 2 ]; then
+          elif [ "$probe_status" = 2 ] && [ -z "$remote" ]; then
             git push origin "$CANDIDATE_HEAD:refs/heads/$BRANCH"
           else
             echo "Release branch lookup failed (exit $probe_status); no write attempted" >&2
