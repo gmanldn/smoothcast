@@ -1093,3 +1093,110 @@ assert.equal(text,"Nothing waiting");assert.equal(writes,6);
 """
     subprocess.run(["node", "-"], input=harness + script[start:end] + checks,
                    check=True, text=True, timeout=10)
+
+
+def test_network_activity_updates_only_changed_visible_fields():
+    """Read-only receiver rows need no private network identifiers or DOM rebuild."""
+    import shutil
+    import subprocess
+    import pytest
+
+    if not shutil.which("node"):
+        pytest.skip("Node.js required for network activity regression")
+    source = portal._HTML
+    start = source.index("let networkActivityKey=null;")
+    end = source.index("function renderSharedQueue(s)", start)
+    harness = r"""
+const assert=require("node:assert/strict");
+let writes=0,created=0,structural=0;
+class Element {
+  constructor(tag){this.tagName=tag;this.children=[];this.parent=null;this._text="";created++}
+  get textContent(){return this._text}
+  set textContent(value){this._text=value;writes++}
+  get lastElementChild(){return this.children.at(-1)}
+  append(...nodes){for(const node of nodes){node.parent=this;this.children.push(node);structural++}}
+  replaceChildren(...nodes){this.children=[];structural++;this.append(...nodes)}
+  replaceWith(node){const parent=this.parent;parent.children[parent.children.indexOf(this)]=node;node.parent=parent;structural++}
+  remove(){this.parent.children.splice(this.parent.children.indexOf(this),1);structural++}
+}
+const list=new Element("ul"),summary=new Element("p");
+const $=id=>id==="networkActivityRows"?list:summary;
+const document={createElement:tag=>new Element(tag)};
+const clock=x=>String(Math.floor(x));
+"""
+    scenario = r"""
+const streams=Array.from({length:32},(_,i)=>({title:"Film "+i,receiver:"Screen "+i,
+  protocol:"Google Cast",state:"PLAYING",position:10.1,duration:100,is_local:i===0}));
+renderNetworkActivity(streams);
+assert.equal(list.children.length,32);
+assert.equal(summary.textContent,"32 active streams on reachable receivers");
+const original=list.children.slice();
+writes=created=structural=0;
+renderNetworkActivity(streams.map(s=>({...s,position:10.9})));
+assert.equal(writes,0);assert.equal(created,0);assert.equal(structural,0);
+renderNetworkActivity(streams.map((s,i)=>i===12?{...s,position:11.2}:s));
+assert.equal(writes,1);assert.equal(created,0);assert.equal(structural,0);
+assert.equal(list.children[12].children[2].textContent,"Screen 12 · Google Cast · PLAYING · 11 / 100");
+assert.deepEqual(list.children,original);
+renderNetworkActivity([streams[1],{...streams[0],state:"PAUSED",position:null}]);
+assert.equal(list.children.length,2);
+assert.equal(list.children[0].children[0].textContent,"Film 1");
+assert.equal(list.children[1].children[2].textContent,"Screen 0 · Google Cast · PAUSED · This SmoothCast");
+renderNetworkActivity([]);
+assert.equal(list.children.length,1);
+assert.match(list.children[0].textContent,/Unreachable receivers are omitted/);
+renderNetworkActivity([streams[0]]);
+assert.equal(list.children.length,1);
+assert.equal(list.children[0].children[0].textContent,"Film 0");
+assert.equal(summary.textContent,"1 active stream on reachable receivers");
+"""
+    subprocess.run(["node", "-"], input=harness + source[start:end] + scenario,
+                   check=True, text=True, timeout=10)
+
+
+def test_room_activity_does_not_rewrite_unchanged_timestamps():
+    import shutil
+    import subprocess
+    import pytest
+
+    if not shutil.which("node"):
+        pytest.skip("Node.js required for room activity regression")
+    source = portal._HTML
+    start = source.index("function renderRoom(room){")
+    end = source.index('$("activityFilter").addEventListener', start)
+    harness = r"""
+const assert=require("node:assert/strict");
+let writes=0,relative="just now",lastRoom=null,participantRenderKey=null;
+const activityLines=new Map(),window={};
+class Node {
+  constructor(){this.children=[];this.dataset={};this._text="";this._title=""}
+  get textContent(){return this._text}
+  set textContent(v){writes++;this._text=v}
+  get title(){return this._title}
+  set title(v){writes++;this._title=v}
+  get firstChild(){return this.children[0]}
+  append(...nodes){this.children.push(...nodes)}
+  replaceChildren(){this.children=[]}
+  insertBefore(node,before){this.children.splice(before?this.children.indexOf(before):this.children.length,0,node)}
+}
+const nodes={people:new Node(),activity:new Node(),activityFilter:{value:"all"},activityEmpty:{}};
+const $=id=>nodes[id];
+const document={createElement:()=>new Node()};
+const renderRoomIdentity=()=>{},renderGlance=()=>{},renderHomePeople=()=>{};
+const activityMatches=()=>true,describe=()=>"Guest joined",ago=()=>relative;
+"""
+    scenario = r"""
+const room={participants:[],activity:[{seq:1,at:1000}]};
+renderRoom(room);
+const line=nodes.activity.children[0],time=line.firstChild;
+assert.equal(time.textContent,"just now");
+writes=0;
+renderRoom(room);
+assert.equal(writes,0);
+relative="1 min ago";
+renderRoom(room);
+assert.equal(writes,1);assert.equal(time.textContent,"1 min ago");
+assert.equal(nodes.activity.children[0],line);
+"""
+    subprocess.run(["node", "-"], input=harness + source[start:end] + scenario,
+                   check=True, text=True, timeout=10)
