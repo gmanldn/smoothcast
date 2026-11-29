@@ -363,6 +363,95 @@ def shipment_receipts(body: str) -> set[str]:
         r"(?m)^<!-- sc-(?:ship v1|finish v1 issue=\d+) sha=([0-9a-f]{40}) -->\s*$", body))
 
 
+# --- Resume handover (#857): compact, backward-compatible, staleness-aware ---
+# progress, ship and finish already post Progress/Handover/Commit/Verification/
+# Files lines, so a successor can rebuild an exact next step from the latest
+# durable comment without a new marker, cache or memory service. Legacy
+# free-text comments parse the same way.
+_RESUME_LINE = re.compile(
+    r"^\s*(Implementation|Progress|Handover|Remaining|Commit|Verification|Files|Blocker|Test):\s*(.+)$",
+    re.IGNORECASE)
+_SHA40 = re.compile(r"[0-9a-f]{40}")
+_RESUME_FIELD_BYTES = 400
+
+
+def latest_handover(comments: list[dict]) -> dict:
+    """Latest durable resume record, or {} when no progress-bearing comment exists."""
+    ordered = sorted((c for c in comments if isinstance(c, dict)),
+                     key=lambda c: int(c.get("id") or 0))
+    record: dict = {}
+    for comment in ordered:
+        body = str(comment.get("body") or "")
+        found: dict = {}
+        for line in body.splitlines():
+            match = _RESUME_LINE.match(line)
+            if match:
+                label = match.group(1).lower()
+                found[label] = " ".join(match.group(2).split())[:_RESUME_FIELD_BYTES]
+        if found.get("progress") or found.get("handover") or found.get("implementation"):
+            record = {"comment": comment.get("id"), **found}
+    return record
+
+
+def _integrated_on_develop(sha: str) -> bool:
+    if not _SHA40.fullmatch(sha):
+        return False
+    return subprocess.run(["git", "merge-base", "--is-ancestor", sha, "origin/develop"],
+                          cwd=ROOT, capture_output=True).returncode == 0
+
+
+def resume_state(number: int, comments: list[dict], develop_head: str, *,
+                 integrated=_integrated_on_develop) -> str:
+    """Compact, unambiguous successor brief that never shows stale work as green.
+
+    Reads only the latest durable comment; full evidence stays on the issue
+    page. A recorded SHA that is not on develop invalidates any prior test
+    result, so the successor re-runs rather than trusting it. A live lease is
+    reported so no successor duplicates or steals in-flight work.
+    """
+    record = latest_handover(comments)
+    live = [c for c in active_claims(parse_events(comments), utcnow()) if c["issue"] == number]
+    lines = ["Resume (compact; full evidence on the issue page):"]
+    if live:
+        holder = max(live, key=lambda c: c["id"])
+        expiry = (holder["at"] + timedelta(minutes=holder["ttl"])).strftime("%H:%MZ")
+        lines.append(f"  lease: HELD by {holder['agent']} (expires {expiry}); "
+                     "do not duplicate — wait, coordinate, or pick another ticket")
+    else:
+        lines.append("  lease: free (claim it before editing)")
+    if not record:
+        lines.append("  no durable handover; read the issue and latest commits before acting")
+        lines.append("  next: inspect the issue and `git log origin/develop` for this ticket")
+        return "\n".join(lines)
+    if record.get("progress") or record.get("implementation"):
+        lines.append("  landed: " + (record.get("progress") or record.get("implementation")))
+    if record.get("handover"):
+        lines.append("  next: " + record["handover"])
+    if record.get("files"):
+        lines.append("  files: " + record["files"])
+    if record.get("test"):
+        lines.append("  test: " + record["test"])
+    if record.get("blocker"):
+        lines.append("  blocker: " + record["blocker"])
+    sha = ""
+    match = _SHA40.search(record.get("commit", ""))
+    if match:
+        sha = match.group(0)
+    if sha and (integrated(sha) or sha == develop_head):
+        lines.append(f"  evidence SHA {sha[:12]} is on develop")
+    elif sha:
+        lines.append(f"  evidence SHA {sha[:12]} is NOT on develop: prior TEST EVIDENCE IS "
+                     "STALE — re-read changed files and re-run before claiming green")
+    else:
+        lines.append("  no integrated SHA recorded: treat prior results as stale")
+    if record.get("verification"):
+        lines.append("  last verification: " + record["verification"])
+    if record.get("remaining"):
+        lines.append("  remaining: " + record["remaining"])
+    return "\n".join(lines)
+
+
+
 def all_open_issue_pool(tiers: set[str], max_pages: int = 20) -> tuple[dict, set[int]]:
     """One paginated issue snapshot for both work selection and dependencies.
 
@@ -538,7 +627,8 @@ def issue_context_packet(number: int, issue: dict, comments: list[dict], base: s
         "Additional context: python3 scripts/agent_context.py list; read source\n"
         "ranges directly; never load the entire archive.\n\n"
         f"## Acceptance and background\n{body[:30000]}\n\n"
-        f"## Recent durable handovers (oldest to newest; verify source)\n{latest}\n"
+        f"## Recent durable handovers (oldest to newest; verify source)\n{latest}\n\n"
+        f"## Resume state\n{resume_state(number, comments, base)}\n"
     )
     sizes = (f"\nBrief sizes: policy={len(prefix.encode('utf-8'))} bytes, "
              f"issue={len(suffix.encode('utf-8'))} bytes (bytes, not tokens).\n")
