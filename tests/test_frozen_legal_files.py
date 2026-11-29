@@ -45,6 +45,27 @@ class FrozenLegalTests(unittest.TestCase):
                                 verifier.check_project_legal(exe, root)
                             path.write_bytes(original)
 
+    def test_native_crlf_conversion_preserves_legal_file_identity(self):
+        verifier = load_verifier()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "packaging").mkdir()
+            source_license = b"GPL line one\nGPL line two\n"
+            source_notice = b"Notice line one\nNotice line two\n"
+            (root / "LICENSE").write_bytes(source_license)
+            (root / "packaging" / "SmoothCast-NOTICE.txt").write_bytes(source_notice)
+            exe = root / "SmoothCast" / "SmoothCastCLI.exe"
+            legal = exe.parent / "_internal" / "legal"
+            legal.mkdir(parents=True)
+            (legal / "LICENSE").write_bytes(source_license.replace(b"\n", b"\r\n"))
+            (legal / "SmoothCast-NOTICE.txt").write_bytes(source_notice.replace(b"\n", b"\r\n"))
+
+            verifier.check_project_legal(exe, root)
+
+            (legal / "LICENSE").write_bytes(b"GPL altered\r\n")
+            with self.assertRaisesRegex(RuntimeError, "LICENSE"):
+                verifier.check_project_legal(exe, root)
+
 
 if __name__ == "__main__":
     unittest.main()
