@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import stat
+import re
 from typing import Iterable, Mapping
 
 import cache_privacy
@@ -101,6 +102,10 @@ def load_checkpoint(path: Path) -> LoadResult:
         return LoadResult(error="Checkpoint queue is invalid")
 
     restored: list[str] = []
+    restored_names: dict[str, str] = {}
+    names = payload.get("display_names", {})
+    if not isinstance(names, dict):
+        names = {}
     unavailable = 0
     for value in values:
         if (not isinstance(value, str) or not value
@@ -110,11 +115,21 @@ def load_checkpoint(path: Path) -> LoadResult:
             continue
         try:
             media = Path(value)
-            # Progressive or interrupted uploads can still exist as regular
-            # files. A restart has no completion record for a .partial file.
+            # A completed progressive upload has a final-name hard link,
+            # published only after all bytes arrive. Never restore a raw partial.
             if media.resolve().suffix.lower() == ".partial":
-                unavailable += 1
-                continue
+                label = names.get(value)
+                suffix = Path(label).suffix.lower() if isinstance(label, str) else ""
+                if (not re.fullmatch(r"[A-Za-z0-9_-]{32}", media.stem)
+                        or not re.fullmatch(r"\.[a-z0-9]{1,8}", suffix)
+                        or suffix == ".partial" or media.is_symlink()):
+                    unavailable += 1
+                    continue
+                final = media.with_suffix(suffix)
+                if final.is_symlink() or (media.exists() and not final.samefile(media)):
+                    unavailable += 1
+                    continue
+                media = final
             metadata = media.stat()
             if not stat.S_ISREG(metadata.st_mode) or not os.access(media, os.R_OK):
                 unavailable += 1
@@ -122,9 +137,8 @@ def load_checkpoint(path: Path) -> LoadResult:
         except (OSError, RuntimeError, ValueError):
             unavailable += 1
             continue
-        restored.append(value)
-    names = payload.get("display_names", {})
-    if not isinstance(names, dict):
-        names = {}
+        restored.append(str(media))
+        if value in names:
+            restored_names[str(media)] = names[value]
     return LoadResult(tuple(restored), unavailable,
-                      display_names=queue_display_names(restored, names))
+                      display_names=queue_display_names(restored, restored_names))
