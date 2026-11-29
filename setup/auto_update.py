@@ -148,7 +148,7 @@ _SYNTAX_CHECK = (
     "ast.parse(pathlib.Path('sc.py').read_text(encoding='utf-8'))")
 
 
-def health_probe(stage: Path, *, env_ok=None, run=subprocess.run) -> bool:
+def health_probe(stage: Path, *, installed: Path | None = None, env_ok=None, run=subprocess.run) -> bool:
     """GUI-free pre-activation check: every staged source parses and the runtime is usable.
 
     Parsing catches a candidate that could never start without executing it or
@@ -166,7 +166,13 @@ def health_probe(stage: Path, *, env_ok=None, run=subprocess.run) -> bool:
             return False
         if env_ok is None:
             import managed_probe
-            env_ok = managed_probe.default_probe
+            # The systemd timer may run under system Python, which has no
+            # SmoothCast dependencies. A source stage has no venv yet; check
+            # it against the existing installed runtime, without changing it.
+            root = Path(installed) if installed is not None else Path(__file__).resolve().parents[1]
+            runtime = next((root / part for part in managed_probe.VENV_PYTHONS
+                            if (root / part).is_file()), None)
+            env_ok = lambda candidate: managed_probe.default_probe(candidate, fallback_python=runtime)
         return bool(env_ok(stage))
     except Exception:  # noqa: BLE001 - an unverifiable stage must never be activated
         return False
@@ -837,14 +843,16 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.apply:
         return 0 if apply_staged(installed, args.apply, wait_pid=args.wait_pid,
-                                 verdict_fn=qualified_regression) else 1
+                                 verdict_fn=qualified_regression,
+                                 probe_fn=lambda stage: health_probe(stage, installed=installed)) else 1
     if args.run:
         _paths(installed)
         import paths
         run_once(installed, stage_root=paths.cache_dir() / "staged-develop", facts=gather_facts,
                  flip=lambda s, t: handoff_and_install(installed, s, t),
                  apply=lambda s, t: install_build(installed, s, t), enabled=setting_enabled(installed),
-                 verdict_fn=qualified_regression)
+                 verdict_fn=qualified_regression,
+                 probe_fn=lambda stage: health_probe(stage, installed=installed))
         return 0
     parser.print_help()
     return 0
