@@ -1092,3 +1092,70 @@ def test_ship_recovers_legacy_metadata_from_own_remote_branch(monkeypatch, tmp_p
     assert run(worker, "show", "HEAD:src/version.py").endswith("PATCH = 52")
     assert run(worker, "diff", "--name-only", "origin/develop...HEAD") == "legacy-feature.txt"
     assert task["pending_pr"]["sha"] == head
+
+
+def test_deferred_closure_receipt_requires_owner_and_no_newer_work():
+    issue = {"title": "Test ticket", "body": "Acceptance: automated only"}
+    digest = agent.acceptance_digest(issue)
+    sha = "a" * 40
+    body = (f"Required tests: tests/test_core.py::test_example\n"
+            f"<!-- sc-await-tests v1 issue=584 sha={sha} acceptance={digest} -->")
+    receipt = {"id": 1, "body": body, "author_association": "OWNER"}
+    released = {"id": 2, "body": "Released: test.\n<!-- sc-release v1 agent=test -->"}
+    assert agent.deferred_candidate(584, [released, receipt]) == (sha, digest, body)
+    assert agent.deferred_candidate(585, [receipt]) is None
+    assert agent.deferred_candidate(584, [dict(receipt, author_association="NONE")]) is None
+    assert agent.deferred_candidate(584, [receipt, {"id": 3, "body": "New regression found"}]) is None
+    assert agent.acceptance_digest(dict(issue, body="New acceptance")) != digest
+
+
+def test_closure_regression_gate_requires_complete_exact_push_evidence(monkeypatch):
+    sha = "a" * 40
+    run = {"id": 10, "head_sha": sha, "head_branch": "develop", "event": "push",
+           "status": "completed", "conclusion": "success"}
+    payload = {"workflow_runs": [run], "total_count": 1}
+    monkeypatch.setattr(agent, "gh", lambda *args: payload)
+    assert agent.regression_run(sha).endswith("/actions/runs/10")
+    for change in ({"status": "in_progress"}, {"conclusion": "failure"},
+                   {"head_sha": "b" * 40}, {"event": "pull_request"}):
+        payload["workflow_runs"] = [dict(run, **change)]
+        assert agent.regression_run(sha) is None
+    payload["workflow_runs"] = [run]
+    payload["total_count"] = 2
+    assert agent.regression_run(sha) is None
+
+
+def test_deferred_closure_refuses_new_source_or_active_claim(monkeypatch):
+    sha = "a" * 40
+    issue = {"title": "Test", "body": "Acceptance", "state": "open"}
+    digest = agent.acceptance_digest(issue)
+    body = (f"Required tests: tests/test_core.py\n"
+            f"<!-- sc-await-tests v1 issue=584 sha={sha} acceptance={digest} -->")
+    comments = [{"id": 1, "issue": 584, "created_at": "2026-01-01T00:00:00Z",
+                 "author_association": "OWNER", "body": body}]
+    monkeypatch.setattr(agent, "load_issue", lambda n: issue)
+    monkeypatch.setattr(agent, "issue_comments", lambda n: comments)
+    monkeypatch.setattr(agent, "_ancestor", lambda older, newer: True)
+    monkeypatch.setattr(agent, "ticket_commits", lambda n: [sha])
+    assert agent._closure_ready(584, sha) == (sha, body)
+    monkeypatch.setattr(agent, "ticket_commits", lambda n: ["b" * 40])
+    assert agent._closure_ready(584, sha) is None
+    monkeypatch.setattr(agent, "ticket_commits", lambda n: [sha])
+    comments.append({"id": 2, "issue": 584, "created_at": agent.utcnow().isoformat(),
+                     "body": "Claim: other\n<!-- sc-claim v1 agent=other ttl=30 files= -->"})
+    assert agent._closure_ready(584, sha) is None
+
+
+def test_reconcile_never_closes_without_actual_attestation(monkeypatch):
+    args = agent.build_parser().parse_args(["reconcile", "584", "--close"])
+    monkeypatch.setattr(agent, "git", lambda *a, **kw: pytest.fail("must refuse before fetch"))
+    assert agent.cmd_reconcile(args) == 2
+
+
+def test_finish_deferred_requires_named_tests_and_complete_checklist(monkeypatch):
+    args = agent.build_parser().parse_args([
+        "finish", "--done", "implemented", "--next", "none", "--defer-close"])
+    monkeypatch.setattr(agent, "private_task",
+                        lambda: {"issue": 584, "branch": "sc/issue-584-test"})
+    monkeypatch.setattr(agent, "git", lambda *a, **kw: "sc/issue-584-test")
+    assert agent.cmd_finish(args) == 2
