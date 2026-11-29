@@ -78,7 +78,8 @@ class Origin(BaseHTTPRequestHandler):
             cls.dropped = True
             self.wfile.write(body[:cls.drop_after])
             self.wfile.flush()
-            self.connection.close()
+            # HTTP/1.1 handler must exit its keep-alive loop to deliver EOF.
+            self.close_connection = True
             return
         self.wfile.write(body)
 
@@ -191,7 +192,8 @@ def test_retry_budget_is_bounded_when_origin_keeps_dropping():
                 self.send_header("Content-Length", str(len(DATA) - first))
             self.end_headers()
             self.wfile.flush()
-            self.connection.close()
+            # HTTP/1.1 handler must exit its keep-alive loop to deliver EOF.
+            self.close_connection = True
 
     Always.seen = []
     server = ThreadingHTTPServer(("127.0.0.1", 0), Always)

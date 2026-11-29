@@ -159,7 +159,14 @@ def test_two_beacons_find_each_other_and_say_goodbye_over_real_udp(loop):
 
 def test_raw_garbage_from_a_socket_never_breaks_a_beacon(loop):
     ta, ba, ea = make_node(loop, "a")
-    loop.call_soon_threadsafe(ba.start)
+    ready = threading.Event()
+
+    def start():
+        ba.start()
+        ready.set()
+
+    loop.call_soon_threadsafe(start)
+    assert ready.wait(2)
     raw = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
         for blob in (b"", b"\xff" * 2000, b"{}", b"[" * 500):
