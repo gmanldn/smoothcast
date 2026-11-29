@@ -58,21 +58,21 @@ class CodenameTests(unittest.TestCase):
             with self.subTest(revision=revision):
                 self.assertIsNone(commit_identity.codename(revision))
 
-    def test_display_label_omits_anything_not_proven(self):
+    def test_display_label_marks_missing_provenance_unknown(self):
         sha = "a" * 40
         word = commit_identity.codename(sha)
         self.assertEqual(
             commit_identity.display_label(version.label(), sha, "2026-11-09"),
-            f"{version.label()} - 2026-11-09 - {word}")
+            f"{version.label()} - Unknown - {word}")
         self.assertEqual(
             commit_identity.display_label(version.label(), sha, None),
-            f"{version.label()} - {word}")
+            f"{version.label()} - Unknown - {word}")
         self.assertEqual(
             commit_identity.display_label(version.label(), sha, "2026-13-40"),
-            f"{version.label()} - {word}")
+            f"{version.label()} - Unknown - {word}")
         self.assertEqual(
             commit_identity.display_label(version.label(), None, "2026-11-09"),
-            version.label())
+            f"{version.label()} - Unknown - Unknown")
 
     def test_display_label_includes_zero_padded_time_and_rejects_bad_times(self):
         sha = "a" * 40
@@ -82,7 +82,7 @@ class CodenameTests(unittest.TestCase):
         for bad in ("2026-11-26 2400", "2026-11-26 0760", "2026-11-26 726",
                     "2026-02-30 0726", "2026-11-26 07:26"):
             self.assertEqual(commit_identity.display_label("v2.1.5", sha, bad),
-                             f"v2.1.5 - {word}")
+                             f"v2.1.5 - Unknown - {word}")
 
     def test_running_identity_uses_frozen_revision_and_date(self):
         with mock.patch.object(version, "RUNNING_REVISION", "a" * 40), \
@@ -91,6 +91,17 @@ class CodenameTests(unittest.TestCase):
                 version.identity_label(),
                 commit_identity.display_label(
                     version.label(), "a" * 40, "2026-11-09 2330"))
+
+    def test_running_identity_does_not_follow_a_moving_checkout(self):
+        running = "a" * 40
+        with mock.patch.object(version, "RUNNING_REVISION", running), \
+             mock.patch.object(version, "RUNNING_COMMIT_DATE", "2026-11-09 2330"), \
+             mock.patch.object(version, "read_checkout_revision", return_value="b" * 40), \
+             mock.patch.object(version, "read_checkout_commit_date", return_value="2030-01-01 0000"):
+            first = version.identity_label()
+            self.assertEqual(first, commit_identity.display_label(
+                version.label(), running, "2026-11-09 2330"))
+            self.assertEqual(version.identity_label(), first)
 
 
 @unittest.skipUnless(shutil.which("git"), "requires local Git")

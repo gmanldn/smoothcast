@@ -31,8 +31,10 @@ def test_display_label_has_version_date_and_name_for_all_codename_shapes():
         assert FULL.match(label), label
 
 
-def test_label_degrades_to_version_only_without_a_revision_never_garbage():
-    assert commit_identity.display_label("v2.3.470", None, "2026-11-28 1950") == "v2.3.470"
+def test_label_marks_missing_revision_unknown_instead_of_inventing_identity():
+    assert commit_identity.display_label(
+        "v2.3.470", None, "2026-11-28 1950",
+    ) == "v2.3.470 - Unknown - Unknown"
 
 
 def _install(tmp_path, *, date="2026-11-28 1950", sha=SHA):
@@ -73,14 +75,6 @@ def test_web_pages_carry_the_full_identity_and_no_placeholder():
     assert label in page and "__SC_VERSION__" not in page
     if version.RUNNING_REVISION:
         assert FULL.match(label), label
-
-
-def test_gtk_header_badge_never_truncates_the_date_and_name():
-    source = (ROOT / "src" / "panel_ui.py").read_text()
-    block = source[source.index("identity_badge = Gtk.Label"):source.index("self.version_badge")]
-    assert "identity_label()" in block and "set_wrap(True)" in block
-    assert "set_ellipsize" not in block, "ellipsis cuts the trailing date and two-word name"
-    assert "set_tooltip_text(version.identity_label())" in block
 
 
 def test_running_build_identity_is_complete_when_revision_is_known():

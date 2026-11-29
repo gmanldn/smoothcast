@@ -4,13 +4,20 @@ from __future__ import annotations
 import ast
 from html.parser import HTMLParser
 from pathlib import Path
+from types import SimpleNamespace
 
+import commit_identity
 import portal
 import portal_screen_page
 import version
 
 
-IDENTITY = "v4.5.6 - 2026-11-28 1234 - Agile-Badger"
+FIXTURE_SHA = "a" * 40
+FIXTURE_DATETIME = "2026-11-28 0726"
+FIXTURE_VERSION = "v4.5.6"
+IDENTITY = commit_identity.display_label(
+    FIXTURE_VERSION, FIXTURE_SHA, FIXTURE_DATETIME,
+)
 
 
 class _VersionBadge(HTMLParser):
@@ -37,6 +44,7 @@ class _VersionBadge(HTMLParser):
 
 def test_both_web_interfaces_render_the_complete_release_identity(monkeypatch):
     monkeypatch.setattr(version, "identity_label", lambda: IDENTITY)
+    assert IDENTITY == f"v4.5.6 - 2026-11-28 0726 - {commit_identity.codename(FIXTURE_SHA)}"
 
     pages = (portal._page().decode(), portal_screen_page.screen_page().decode())
     for markup in pages:
@@ -57,32 +65,121 @@ def test_both_web_interfaces_render_the_complete_release_identity(monkeypatch):
 
 
 def test_gtk_header_uses_full_identity_and_wraps_instead_of_truncating():
-    source = (Path(__file__).resolve().parents[1] / "src" / "panel_ui.py").read_text()
-    tree = ast.parse(source)
+    class Widget:
+        def __init__(self, *_args, **kwargs):
+            self.props = dict(kwargs)
+            self.children = []
+            self.child = None
+            self.accessible = None
+            self.text = kwargs.get("label", "")
+            self.tooltip = None
+
+        def __getattr__(self, name):
+            if name == "get_child":
+                return lambda: self.child
+            if name == "set_child":
+                return lambda child: setattr(self, "child", child)
+            if name in {"append", "prepend", "pack_start", "pack_end", "add_top_bar"}:
+                return lambda child: self.children.append(child)
+            if name == "update_property":
+                return lambda _properties, values: setattr(self, "accessible", values[0])
+            if name == "set_tooltip_text":
+                return lambda value: setattr(self, "tooltip", value)
+            if name.startswith("set_") or name in {"add_css_class", "connect"}:
+                return lambda *args: self.props.__setitem__(name, args)
+            raise AttributeError(name)
+
+        def get_text(self):
+            return self.text
+
+        def set_wrap(self, value):
+            self.props["wrap"] = value
+
+        def set_max_width_chars(self, value):
+            self.props["max_width_chars"] = value
+
+    class Image:
+        @staticmethod
+        def new_from_icon_name(name):
+            return Widget(icon=name)
+
+    class MissingIcon:
+        @staticmethod
+        def exists():
+            return False
+
+    gtk = SimpleNamespace(
+        AccessibleProperty=SimpleNamespace(LABEL="label"),
+        Align=SimpleNamespace(START="start"),
+        Box=Widget,
+        Button=Widget,
+        Image=Image,
+        Label=Widget,
+        MenuButton=Widget,
+        Orientation=SimpleNamespace(HORIZONTAL="horizontal", VERTICAL="vertical"),
+        PolicyType=SimpleNamespace(NEVER="never", AUTOMATIC="automatic"),
+        ScrolledWindow=Widget,
+        ScrollablePolicy=SimpleNamespace(NATURAL="natural"),
+    )
+    adw = SimpleNamespace(
+        Clamp=Widget, HeaderBar=Widget, ToastOverlay=Widget,
+        ToolbarView=Widget, WindowTitle=Widget,
+    )
+    namespace = {
+        "APP_NAME": "SmoothCast",
+        "Adw": adw,
+        "Gtk": gtk,
+        "Pango": SimpleNamespace(EllipsizeMode=SimpleNamespace(MIDDLE="middle")),
+        "PLAYER_MAX_WIDTH": 1000,
+        "demo_mode": SimpleNamespace(active=lambda: False),
+        "idle_chrome": SimpleNamespace(IdleChrome=lambda *_args: object()),
+        "smoothcast_assets": SimpleNamespace(icon_path=lambda: MissingIcon(), ICON_NAME="smoothcast"),
+        "version": SimpleNamespace(
+            label=lambda: FIXTURE_VERSION,
+            running_label=lambda: f"{FIXTURE_VERSION}+g{FIXTURE_SHA[:12]}",
+            identity_label=lambda: IDENTITY,
+        ),
+    }
+    path = Path(__file__).resolve().parents[1] / "src" / "panel_ui.py"
+    tree = ast.parse(path.read_text())
     panel = next(node for node in tree.body
                  if isinstance(node, ast.ClassDef) and node.name == "PanelMixin")
-    build_ui = next(node for node in panel.body
-                    if isinstance(node, ast.FunctionDef) and node.name == "_build_ui")
-    calls = [node for node in ast.walk(build_ui) if isinstance(node, ast.Call)]
+    methods = [node for node in panel.body if isinstance(node, ast.FunctionDef)
+               and node.name in {"_build_ui", "_build_version_identity_badge"}]
+    cls = ast.ClassDef(name="PanelMixin", bases=[], keywords=[], body=methods,
+                       decorator_list=[])
+    module = ast.fix_missing_locations(ast.Module(body=[cls], type_ignores=[]))
+    exec(compile(module, str(path), "exec"), namespace)
 
-    def is_method(call: ast.Call, name: str) -> bool:
-        return isinstance(call.func, ast.Attribute) and call.func.attr == name
+    class Window(namespace["PanelMixin"]):
+        def __init__(self):
+            self.cfg = {"device": "Living room"}
+            self.subtitles_button = Widget()
+            for name in (
+                "_build_now_playing", "_build_device_card", "_build_network_activity_card",
+                "_build_portal_card", "_build_settings_card", "_build_console_card",
+                "_build_details_card", "_build_mesh_heartbeat_card", "_build_queue",
+                "_build_live_levels", "_build_side_panel", "_build_menu",
+            ):
+                setattr(self, name, lambda *_args, **_kwargs: Widget())
+            self._copy_portal_link = lambda *_args: None
 
-    label_call = next(call for call in calls if is_method(call, "Label"))
-    assert any(isinstance(arg, ast.Call)
-               and isinstance(arg.func, ast.Attribute)
-               and arg.func.attr == "identity_label"
-               for keyword in label_call.keywords for arg in [keyword.value])
-    badge_calls = [call for call in calls
-                   if isinstance(call.func, ast.Attribute)
-                   and isinstance(call.func.value, ast.Name)
-                   and call.func.value.id == "identity_badge"]
-    assert any(is_method(call, "set_wrap") and len(call.args) == 1
-               and isinstance(call.args[0], ast.Constant) and call.args[0].value is True
-               for call in badge_calls)
-    assert any(is_method(call, "set_tooltip_text")
-               and any(isinstance(arg, ast.Call)
-                       and isinstance(arg.func, ast.Attribute)
-                       and arg.func.attr == "identity_label" for arg in call.args)
-               for call in badge_calls)
-    assert not any(is_method(call, "set_ellipsize") for call in badge_calls)
+        def set_title(self, title):
+            self.window_title = title
+
+        def set_content(self, child):
+            self.content = child
+
+    window = Window()
+    window._build_ui()
+
+    badge = window.version_badge
+    assert badge in window.header.children
+    assert badge.get_text() == IDENTITY
+    assert badge.tooltip == IDENTITY
+    assert badge.accessible == f"Running SmoothCast {IDENTITY}"
+    assert badge.props["wrap"] is True
+    assert badge.props["max_width_chars"] == 32
+    assert "ellipsize" not in badge.props
+    assert window.window_title == f"SmoothCast {FIXTURE_VERSION}"
+    assert window.title_widget.tooltip == f"Running SmoothCast {FIXTURE_VERSION}+g{FIXTURE_SHA[:12]}"
