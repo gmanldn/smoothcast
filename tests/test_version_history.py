@@ -124,7 +124,7 @@ class TicketPatchHistoryTests(unittest.TestCase):
         self.git("commit", "--allow-empty", "-qm", subject)
         return self.git("rev-parse", "HEAD")
 
-    def test_linear_history_batches_metadata_and_reads_each_revision_once(self):
+    def test_linear_history_batches_metadata_and_reads_each_blob_once(self):
         self.commit(1, "unchanged")
         self.commit(2, "increment")
         tip = self.commit(2, "unchanged again")
@@ -132,8 +132,16 @@ class TicketPatchHistoryTests(unittest.TestCase):
             self.assertEqual(guard.check_range(self.base, tip), 3)
         commands = [call.args[0] for call in calls.call_args_list]
         self.assertEqual(commands.count("log"), 1)
-        self.assertEqual(commands.count("show"), 4)
-        self.assertEqual(len(commands), 6)
+        self.assertEqual(commands.count("rev-parse"), 1)
+        self.assertEqual(commands.count("cat-file"), 2)
+        self.assertEqual(len(commands), 5)
+
+    def test_missing_version_blob_fails_closed(self):
+        self.git("rm", "src/version.py")
+        self.git("commit", "-qm", "remove version")
+        tip = self.git("rev-parse", "HEAD")
+        with self.assertRaises(guard.VersionHistoryError):
+            guard.check_range(self.base, tip)
 
     def test_initial_tip_checks_empty_parent_and_subject(self):
         self.assertEqual(guard.check_range(guard.ZERO, self.base), 1)
