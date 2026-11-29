@@ -145,7 +145,14 @@ class Runtime:
             scope.cancel()
         end = time.monotonic() + budget
         clean = True
+        # Cancel all queued jobs before waiting on any running job. Otherwise
+        # a blocked worker leaves queued futures unresolved until the budget
+        # expires, even though their scopes have already been cancelled.
         for future in futures:
+            future.cancel()
+        for future in futures:
+            if future.done():
+                continue
             left = end - time.monotonic()
             if left <= 0 or not _wait(future, left):
                 clean = False
