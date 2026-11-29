@@ -231,25 +231,25 @@ class StartTranscodeWiringTests(unittest.TestCase):
                 )
             return popen.call_args_list[0].args[0], measure
 
-    def test_dialogue_profile_downmixes_first_and_measures_the_same_signal(self):
+    def test_dialogue_profile_downmixes_first_without_blocking_for_measurement(self):
         args, measure = self.run_start("dialogue", "5.1", 6)
         chain = args[args.index("-af") + 1].split(",")
         self.assertTrue(chain[0].startswith("pan=stereo|FL="))
-        self.assertIn("volume=", chain[1])           # trim after the matrix
+        self.assertTrue(chain[1].startswith("mcompand="))
         self.assertEqual(args[args.index("-ac") + 1], "2")
-        self.assertTrue(measure.call_args.kwargs["downmix"].startswith("pan=stereo|"))
+        measure.assert_not_called()
 
     def test_original_profile_and_stereo_keep_the_previous_arguments(self):
         args, _ = self.run_start("original", "5.1", 6)
         self.assertNotIn("-af", args)
         args, measure = self.run_start("dialogue", "stereo", 2)
         self.assertNotIn("pan=", " ".join(args))
-        self.assertNotIn("downmix", measure.call_args.kwargs)
+        measure.assert_not_called()
 
     def test_unknown_surround_layout_falls_back_to_plain_downmix(self):
         args, measure = self.run_start("dialogue", "hexagonal", 6)
         self.assertNotIn("pan=", " ".join(args))
-        self.assertNotIn("downmix", measure.call_args.kwargs)
+        measure.assert_not_called()
         self.assertEqual(args[args.index("-ac") + 1], "2")
 
 
