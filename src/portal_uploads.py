@@ -1017,8 +1017,17 @@ class UploadManager:
                     # A progressive cast may still be reading this exact path
                     # (and Windows refuses to rename an open file), so keep it
                     # stable instead of moving it to the final name.
+                    # Publish a durable final-name alias without moving the
+                    # live source or duplicating its bytes. Recovery can then
+                    # distinguish finished media from interrupted partials.
+                    destination = self.root / f"{upload.upload_id}{upload.suffix}"
+                    try:
+                        os.link(upload.partial_path, destination)
+                    except FileExistsError:
+                        if destination.is_symlink() or not destination.samefile(upload.partial_path):
+                            raise UploadError(409, "Completed upload name is already occupied") from None
                     upload.complete_path = upload.partial_path
-                    upload.directory_synced = True
+                    # The new directory entry must be synced before success.
                 else:
                     destination = self.root / f"{upload.upload_id}{upload.suffix}"
                     os.replace(upload.partial_path, destination)
