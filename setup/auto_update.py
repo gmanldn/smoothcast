@@ -687,7 +687,16 @@ def _verify_or_rollback(installed: Path, tip: str, previous: str | None, snapsho
 
 def _launch_after_install(installed: Path, tip: str, previous: str | None,
                           snapshot: Path | None, ok: bool, launch_app, *, log=print) -> bool:
-    """Recover even when spawning the new control plane itself fails."""
+    """Recover even when installation or spawning the control plane fails."""
+    if not ok and previous and snapshot is not None:
+        import launch
+        if launch.gui_instances(all_installations=True):
+            log("SmoothCast update: a node is running; refusing failed-install restoration.")
+            return False
+        # A nonzero bootstrap exit does not prove that the old sources survived.
+        if not restore_install(installed, snapshot, previous, log=log):
+            log("SmoothCast update: failed installation could not be restored; refusing to launch.")
+            return False
     try:
         (launch_app or relaunch)(installed)
     except OSError as exc:

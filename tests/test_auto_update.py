@@ -926,3 +926,31 @@ def test_failed_rollback_spawn_reports_failure_without_raising(tmp_path, monkeyp
     assert not A._verify_or_rollback(installed, TIP, previous, snapshot, log=messages.append)
     assert A._snapshot_revision(installed) == previous
     assert any("relaunch failed" in message for message in messages)
+
+
+def test_failed_install_restores_sources_before_launch(tmp_path, monkeypatch):
+    import types
+    previous = "b" * 40
+    installed = _install_tree(tmp_path / "app", previous)
+    snapshot = A.snapshot_install(installed, tmp_path / "cache")
+    (installed / "src" / ".smoothcast-build").write_text(TIP + "\n", encoding="ascii")
+    (installed / "src" / "app.py").write_text("partial\n", encoding="utf-8")
+    monkeypatch.setitem(sys.modules, "launch", types.SimpleNamespace(gui_instances=lambda **_: []))
+    calls = []
+
+    def launch(root):
+        calls.append(A._snapshot_revision(root))
+        assert (root / "src" / "app.py").read_text(encoding="utf-8") == "old\n"
+
+    assert not A._launch_after_install(installed, TIP, previous, snapshot, False, launch)
+    assert calls == [previous]
+
+
+def test_failed_install_does_not_launch_if_restoration_fails(tmp_path, monkeypatch):
+    import types
+    monkeypatch.setitem(sys.modules, "launch", types.SimpleNamespace(gui_instances=lambda **_: []))
+    monkeypatch.setattr(A, "restore_install", lambda *a, **kw: False)
+    calls = []
+    assert not A._launch_after_install(tmp_path, TIP, "b" * 40, tmp_path / "snapshot",
+                                       False, calls.append)
+    assert not calls
