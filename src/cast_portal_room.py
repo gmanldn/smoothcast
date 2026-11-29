@@ -9,7 +9,7 @@ import paths
 
 import hashlib
 
-import portal
+from portal_errors import PortalRequestError
 import portal_commands
 import portal_join
 from typing import TYPE_CHECKING
@@ -113,7 +113,7 @@ class PortalRoomController:
         portal_commands.precheck(w, getattr(w, "_portal_fence", None), envelope)
         try:
             return w._portal_dispatch("command", {"envelope": envelope})
-        except portal.PortalRequestError as exc:
+        except PortalRequestError as exc:
             raise portal_commands.CommandError(exc.status, exc.message) from exc
     def _rename_portal_room(self, value: object) -> None:
         """Rename the existing room without restarting its services."""
@@ -192,7 +192,7 @@ class PortalRoomController:
         manual = receiver in w.cfg.get("cast_targets", ())
         if (not receiver or not host or w.device_state == "OFFLINE"
                 or (manual and not w.device_info)):
-            raise portal.PortalRequestError(409, "No reachable room receiver. Ask the host to select a TV or speaker.")
+            raise PortalRequestError(409, "No reachable room receiver. Ask the host to select a TV or speaker.")
         # Target confirmation is read-only and remains available during
         # preparation of another stream. Actual cast commands still check busy.
         identity = "\\0".join((receiver, host, str(w.cfg.get("device_uuid") or "")))

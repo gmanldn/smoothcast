@@ -9,7 +9,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, Gtk
 
 import find_results
-import portal
+from portal_errors import PortalRequestError
 from cast_widgets import Async
 
 DEBOUNCE_MS = 150
@@ -113,7 +113,7 @@ class FindWindow(Adw.Window):
         button.set_sensitive(False)
         try:
             message = self.owner._portal_queue_action("queue_add_key", {"key": key})
-        except portal.PortalRequestError as exc:
+        except PortalRequestError as exc:
             self.owner.toast(exc.message, error=True)
             button.set_sensitive(True)
             return
