@@ -144,6 +144,8 @@ class MeshService:
         self._loop: mesh_udp.MeshLoop | None = None
         self.node_id = ""
         self.cache: mesh_cache.MeshCache | None = None
+        self._cache_writer: mesh_cache.CacheWriter | None = None
+        self._retired_cache_writer: mesh_cache.CacheWriter | None = None
         self.feed: mesh_clients.MeshFeed | None = None
 
     # -- lifecycle -----------------------------------------------------------------
@@ -155,6 +157,11 @@ class MeshService:
                 self.state, self.error = "unavailable", "Previous mesh generation is still stopping"
                 return False
             self._retired_thread = None
+            if self._retired_cache_writer is not None:
+                if self._retired_cache_writer.thread.is_alive():
+                    self.state, self.error = "unavailable", "Previous mesh cache is still stopping"
+                    return False
+                self._retired_cache_writer = None
             if not self.config.enabled:
                 self.state = "disabled"
                 return False
@@ -238,6 +245,7 @@ class MeshService:
             prober=cfg.prober or self._thread_prober)
         self.cache = mesh_cache.MeshCache(cfg.cache_path or cfg.state_dir / "mesh_cache.sqlite")
         self.cache.open()
+        self._cache_writer = mesh_cache.CacheWriter(self.cache, self._on_error)
         self.feed = mesh_clients.MeshFeed(self.publisher, primary=lambda: self.roles.primary)
         self.heartbeat = mesh_heartbeat.HeartbeatCoordinator(
             sample=self._heartbeat_sample, on_error=self._on_error)
@@ -342,11 +350,18 @@ class MeshService:
                 udp.close()
             except Exception:  # noqa: BLE001 - teardown closes everything best-effort
                 pass
-        if self.cache is not None:
+        writer, self._cache_writer = self._cache_writer, None
+        if writer is not None:
+            if not writer.stop():
+                self._retired_cache_writer = writer
+                self._on_error(RuntimeError("Mesh cache exceeded its shutdown budget"))
+        elif self.cache is not None:
+            # Startup failed before ownership transferred to the writer.
             try:
                 self.cache.close()
             except Exception:  # noqa: BLE001 - teardown closes everything best-effort
                 pass
+        self.cache = None
         beat = getattr(self, "heartbeat", None)
         if beat is not None:
             try:
@@ -397,11 +412,9 @@ class MeshService:
                 listener(change)
             except Exception:  # noqa: BLE001 - a bad listener must not stop the others; counted
                 self.errors += 1
-        if self.cache is not None and change.new:
-            try:
-                self.cache.set_last_primary(change.new)
-            except Exception:  # noqa: BLE001 - a cache write failure is counted
-                self.errors += 1
+        writer = self._cache_writer
+        if writer is not None and change.new:
+            writer.submit(primary=change.new)
 
     def _regenerate_identity(self) -> None:
         """A clone with an earlier start owns our id: take a fresh one and restart."""
@@ -432,13 +445,11 @@ class MeshService:
                     self._regen_loop = None
 
     def _save_cache(self) -> None:
-        if self.cache is None or self._loop is None or self.state != "running":
+        writer, loop = self._cache_writer, self._loop
+        if writer is None or loop is None or self.state != "running":
             return
-        try:
-            self.cache.record_view(self.publisher.view)
-        except Exception:  # noqa: BLE001 - a cache write failure is counted
-            self.errors += 1
-        self._loop.call_later(CACHE_SAVE_S, self._save_cache)
+        writer.submit(view=self.publisher.view)
+        loop.call_later(CACHE_SAVE_S, self._save_cache)
 
     def _observe_source(self) -> list[mv.Discovered]:
         now = self._loop.monotonic() if self._loop is not None else 0.0
