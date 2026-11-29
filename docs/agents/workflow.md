@@ -50,19 +50,23 @@ At the start/end of an engineering cycle, spend one bounded pass reviewing the
 queue instead of repeatedly checking every job:
 
 ```sh
-python3 scripts/agent.py reconcile --limit 10
+python3 scripts/agent.py reconcile --limit 10 --check-tests
 python3 scripts/agent.py reconcile 123 --tested-sha FULL_TESTED_SHA
-# Review the linked run's JUnit results for every required test and checklist.
+# Review the checklist; --close also verifies every named JUnit case.
 python3 scripts/agent.py reconcile 123 --tested-sha FULL_TESTED_SHA --close \
   --verification "tests/test_feature.py::test_case passed; relevant JUnit reviewed"
 ```
 
 The default sweep checks current develop or a recent verified ancestor.
-Reconciliation never counts a skipped, missing or failed required test as
-acceptance: the reviewer must inspect the named cases, platform coverage and
-checklist before explicitly closing. The command requires a successful public
-exact-SHA regression run containing the latest ticket commit; it does not parse
-JUnit or automatically infer acceptance from CI. It rechecks under a short
+Reconciliation checks the exact run's Linux, macOS and Windows JUnit files once
+per sweep with `--check-tests` (mandatory with `--close`). Required selectors
+are whitespace-separated pytest paths/node IDs; quote parameterised IDs if
+needed. All three platforms are required by default; prefix a selector with
+`linux:`, `macos:` or `windows:` only when acceptance explicitly permits that
+platform restriction. Missing, skipped, ambiguous or failed cases prevent
+closure. The reviewer still confirms the full acceptance checklist; the
+command never infers feature completeness from CI alone. It requires a
+successful public exact-SHA run containing the latest ticket commit. It rechecks under a short
 lease before writing closure evidence. An edited issue, subsequent substantive
 comment, newer ticket commit or another active claim invalidates the receipt.
 If the label is missing, recent receipts or explicit issue numbers still work.
