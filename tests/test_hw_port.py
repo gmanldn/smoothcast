@@ -84,4 +84,5 @@ def test_streamer_records_port_fallback_reason(monkeypatch):
     assert "gpu: driver unavailable" in selection.reason
     assert session._hwaccel_args(True, selection.chosen) == []
     assert "libx264" in session._codec_args("balanced", True)
-    assert "gpu: driver unavailable" in session._begin_attempt([], True, selection.reason)
+    session._hardware_fallback_reason = selection.reason
+    assert "gpu: driver unavailable" in session._begin_attempt([], True)

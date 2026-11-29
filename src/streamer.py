@@ -1600,9 +1600,9 @@ class Session:
 
     _attempt = None  # per-attempt artifact folder for the encoder start in flight (#698)
 
-    def _begin_attempt(self, args: list[str], software: bool,
-                       fallback_reason: str = "") -> str:
+    def _begin_attempt(self, args: list[str], software: bool) -> str:
         """Open an attempt folder (argv, plan reason); returns the plan reason. Never raises."""
+        fallback_reason = getattr(self, "_hardware_fallback_reason", "")
         plan = (fallback_reason if software and fallback_reason else
                 "software encode" if software else
                 "hardware encode (VAAPI), software fallback on stall")
@@ -2179,7 +2179,8 @@ class Session:
             "-hls_flags", "delete_segments+independent_segments",
         ]
         args += hls_output_args
-        plan_reason = self._begin_attempt(args, software, fallback_reason)
+        self._hardware_fallback_reason = fallback_reason
+        plan_reason = self._begin_attempt(args, software)
         with open(FFMPEG_LOG, "w") as log:
             # This encoder feeds the TV in real time; below 1x the receiver
             # buffers, so it keeps normal priority. At nice 10 a busy host
