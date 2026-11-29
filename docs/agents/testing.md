@@ -10,8 +10,10 @@ the user's live X11/Wayland display or desktop DBus (D-Bus).
 Each behavioural change needs a linked regression assertion, ideally red before
 the fix and green after. Run available headless checks before a PR; otherwise
 record UNVERIFIED. Ticket PRs may merge without remote CI or native hardware,
-but merge is not release qualification; PATCH and changelog come only from the
-serial release lane. Proven pre-existing pytest failures do not block unrelated
+but merge is not release qualification; PATCH comes automatically after integration through the serial release lane;
+changelog is generated on demand. Full regression testing is required only
+for MINOR/MAJOR, not PATCH. Focused checks may run asynchronously; an untested
+PATCH is not proof of ticket acceptance. Proven pre-existing pytest failures do not block unrelated
 source integration, but remain explicit unresolved evidence for triage; new or
 unclassified failures and mandatory integrity failures still block checked
 shipments.
