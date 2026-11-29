@@ -1036,6 +1036,10 @@ def _ffprobe_cancellable(args: list[str], cancel: threading.Event, timeout: floa
             raise StreamPreparationError("ffprobe timed out while reading this file", code="media.probe_failed")
         try:
             stdout, stderr = proc.communicate(timeout=min(0.1, remaining))
+            # communicate has reaped the child, but cancellation may have
+            # arrived while it was returning. Never publish cancelled metadata.
+            if cancel.is_set():
+                raise StreamError("Next-item prewarm cancelled")
             return subprocess.CompletedProcess(args, proc.returncode, stdout, stderr)
         except subprocess.TimeoutExpired:
             continue
