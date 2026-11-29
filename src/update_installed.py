@@ -51,6 +51,12 @@ class InstalledRunner:
         with self._lock:
             if self.state in ("checking", "updating", "restarting"):
                 return self._snap()
+            if self.channel != "develop":
+                self.state, self.message = "blocked", (
+                    "Installed updates on this channel use the release installer. "
+                    "No develop update was downloaded.")
+                self.behind, self.tip = 0, None
+                return self._snap()
             self.state, self.message, self.behind, self.tip = "checking", "Checking for updates…", 0, None
         try:
             with self._transaction():
@@ -89,6 +95,8 @@ class InstalledRunner:
 
     def apply(self, *, confirmed: bool = False) -> dict:
         with self._lock:
+            if self.channel != "develop":
+                return {"ok": False, "message": "This channel updates through its release installer."}
             if self.state != "available" or not self.tip:
                 if self.state == "waiting":
                     return {"ok": False, "message": "The update is waiting for its safety check."}
