@@ -12,7 +12,11 @@ the fix and green after. Run available headless checks before a PR; otherwise
 record UNVERIFIED. Ticket PRs may merge without remote CI or native hardware,
 but merge is not release qualification. PATCH and changelog are handled only by the dedicated serial release lane.
 `develop-regressions.yml` runs the complete portable suite on Linux, macOS and
-Windows for each pushed head without coalescing. Each platform publishes
+Windows for selected pushed heads. One full run finishes while GitHub retains
+at most the newest pending run per ref. Superseded SHAs stay unqualified;
+installers may choose an older qualified ancestor. The Linux version guard
+checks cumulatively from a proven green ancestor (or the pre-coalescing anchor),
+so skipped pending runs cannot hide later version transitions. Each platform publishes
 SHA-bound JUnit results and all three must pass. GTK tests run where PyGObject
 loads (the Linux job provisions it) and skip with a reason where it cannot, so a
 missing GTK is never a product failure. An optional isolated public-CI worker adds a GTK

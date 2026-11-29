@@ -8,13 +8,15 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 env:
   SMOOTHCAST_TEST_CONTEXT: '1'
   PIP_DISABLE_PIP_VERSION_CHECK: '1'
 
+# Preserve a running full qualification; superseded pending builds remain unqualified.
 concurrency:
-  group: smoothcast-develop-regression-${{ github.sha }}
+  group: smoothcast-develop-regression-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -58,15 +60,42 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           python -c 'import os,sys,subprocess; sys.path.insert(0,"src"); import version,commit_identity; sha=os.environ["GITHUB_SHA"]; stamp=subprocess.check_output(["git","show","-s","--format=%cI",sha],text=True).strip(); date=stamp[:10]+" "+stamp[11:13]+stamp[14:16]; assert version.RUNNING_REVISION==sha; assert version.RUNNING_COMMIT_DATE==date; assert version.identity_label()==f"{version.label()} - {date} - {commit_identity.codename(sha)}"; assert commit_identity.codename(sha)'
           echo "Tested commit: $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
-      - name: Check every version transition in the shipment
+      - name: Check version history across coalesced shipments
         if: runner.os == 'Linux'
         shell: bash
         env:
           BASE: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
             BASE="$(git rev-parse HEAD^)"
           fi
+          git merge-base --is-ancestor "$BASE" "$GITHUB_SHA"
+          # Pending pushes may be superseded before testing. Check cumulatively
+          # from the pre-coalescing anchor unless a newer green ancestor proves
+          # the earlier range. API failure falls back to the anchor, never BASE.
+          if [ "$GITHUB_REF" = refs/heads/develop ]; then
+            anchor=67bb787939004f1151d7da46d6e7e13e4f68cb0b
+            git merge-base --is-ancestor "$anchor" "$GITHUB_SHA"
+            checked="$anchor"
+            candidates="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/develop-regressions.yml/runs?branch=develop&event=push&status=success&per_page=20" --jq '.workflow_runs[] | select(.status == "completed" and .conclusion == "success" and .event == "push" and .head_branch == "develop") | .head_sha' || true)"
+            while IFS= read -r candidate; do
+              if [[ "$candidate" =~ ^[0-9a-f]{40}$ ]] && [ "$candidate" != "$GITHUB_SHA" ] &&
+                 git merge-base --is-ancestor "$anchor" "$candidate" &&
+                 git merge-base --is-ancestor "$candidate" "$GITHUB_SHA"; then
+                checked="$candidate"
+                break
+              fi
+            done <<< "$candidates"
+            # Also preserve coverage of the immediate push if it starts earlier.
+            if git merge-base --is-ancestor "$checked" "$BASE"; then
+              BASE="$checked"
+            elif ! git merge-base --is-ancestor "$BASE" "$checked"; then
+              BASE="$(git merge-base "$BASE" "$checked")"
+            fi
+          fi
+          echo "Version history checked from $BASE" >> "$GITHUB_STEP_SUMMARY"
           python scripts/ci/check_version_history.py --before "$BASE" --after "$GITHUB_SHA"
       - name: Install the application and declared test dependencies
         # Use the same dependency contract as the portal security job.
