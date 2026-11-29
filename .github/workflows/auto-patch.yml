@@ -1,0 +1,68 @@
+name: Automatic develop PATCH
+
+on:
+  push:
+    branches: [develop]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: smoothcast-develop-patch-writer
+  cancel-in-progress: false
+
+jobs:
+  patch:
+    if: github.repository == 'gmanldn/smoothcast' && github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          ref: develop
+          persist-credentials: false
+      - name: Allocate and merge a version-only PR
+        env:
+          GH_TOKEN: ${{ secrets.SC_PATCH_TOKEN || github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh auth setup-git
+          git config user.name "smoothcast-release"
+          git config user.email "smoothcast-release@users.noreply.github.com"
+          # Only this lane creates automatic version commits; never push develop.
+          git fetch origin develop
+          git checkout --detach origin/develop
+          base="$(git rev-parse HEAD)"
+          python3 scripts/ci/auto_patch.py
+          head="$(git rev-parse HEAD)"
+          if [ "$base" = "$head" ]; then exit 0; fi
+          branch="sc/release-patch-$base"
+          # Unique deterministic branch; a retry can reuse an existing PR only
+          # after verifying its exact tree and its original base.
+          if git ls-remote --exit-code origin "refs/heads/$branch" >/dev/null; then
+            git fetch origin "refs/heads/$branch"
+            existing="$(git rev-parse FETCH_HEAD)"
+            test "$(git rev-parse "$existing^")" = "$base"
+            test "$(git rev-parse "$existing^{tree}")" = "$(git rev-parse "$head^{tree}")"
+            head="$existing"
+          else
+            git push origin "$head:refs/heads/$branch"
+          fi
+          pr="$(gh pr list --repo "$GITHUB_REPOSITORY" --base develop --head "$branch" --state open --json number --jq '.[0].number // empty')"
+          if [ -z "$pr" ]; then
+            url="$(gh pr create --repo "$GITHUB_REPOSITORY" --base develop --head "$branch" --title "$(git show -s --format=%s "$head")" --body "Automatic version-only PATCH for integrated source $base. No test gate; no main promotion.")"
+            pr="${url##*/}"
+          fi
+          # If another release changed the version while we prepared, do not
+          # resolve the conflict by overwriting it. Retry from the new tip.
+          git fetch origin develop
+          test "$(git show origin/develop:src/version.py)" = "$(git show "$base:src/version.py")"
+          test "$(gh pr view "$pr" --repo "$GITHUB_REPOSITORY" --json baseRefName,headRefOid --jq '.baseRefName + " " + .headRefOid')" = "develop $head"
+          gh pr merge "$pr" --repo "$GITHUB_REPOSITORY" --merge --match-head-commit "$head" --delete-branch
+          git fetch origin develop
+          git merge-base --is-ancestor "$head" origin/develop
+          echo "Integrated PATCH for $base" >> "$GITHUB_STEP_SUMMARY"

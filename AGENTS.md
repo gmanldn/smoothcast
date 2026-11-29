@@ -32,9 +32,8 @@ automated tests remain). `scripts/ticket_digest.py --next` is not claim-aware.
 ## Version and journal (P0)
 
 Canonical SemVer lives in `src/version.py` and changes only in a dedicated,
-serialised release PR based on current `develop`. Ticket PRs never allocate
-PATCH or regenerate `CHANGELOG.md`; `--assign-patch` is a retired compatibility
-flag. `python3 sc.py --version` prints the running version. Each integrated
+serialised release PR from current `develop`. Automatic PATCH follows source
+integration (coalesced batches); ticket PRs never edit version or changelog. `python3 sc.py --version` prints the running version. Each integrated
 build is identified by its immutable Git commit SHA, timestamp and codename.
 Generate the current journal with
 `python3 scripts/ci/changelog.py --revision origin/develop`. MINOR/MAJOR are
@@ -54,8 +53,7 @@ Ship small slices through ticket PRs with lazy verification, so `develop` keeps
 moving. Do not wait for optional local tests or slow qualification before
 opening a PR; record skipped checks as UNVERIFIED and let CI catch up. `worddone`
 means source integrated, not CI or hardware passed; proven baseline red is
-nonblocking but recorded, new regressions block checked shipments; only exact-SHA green
-evidence qualifies deployment. Lease, branch and version-history guards still
+nonblocking but recorded, new regressions block checked shipments; MINOR/MAJOR require full regression; PATCH does not. Lease, branch and version-history guards still
 apply. **Never launch the real GUI** or control real receivers in tests. Use
 `scripts/test_gui_isolated.py`; full suite `python3 -m pytest -q tests`. See
 [testing](docs/agents/testing.md). Follow
