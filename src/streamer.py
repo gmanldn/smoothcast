@@ -1522,16 +1522,33 @@ class Session:
             return progress_model.EMPTY
         return progress_model.parse_progress(tail)
 
-    def _count_segments(self, root=None, pattern=None) -> int:
+    def _count_segments(self, root=None, pattern=None, playlist=None) -> int:
         segment_root = ROOT if root is None else root
         segment_pattern = SEGMENT_GLOB if pattern is None else pattern
+        playlist_name = getattr(self, "_playlist_name", HLS_NAME) if playlist is None else playlist
         if not segment_pattern:
             # Older/invalid saved state has no verified HLS generation.
             # Never treat an empty glob as all media or crash background load.
             return 0
+        # Sample only the active HLS playlist. Glob-counting here repeatedly
+        # walks every historical generation in the shared cache directory.
+        # A capped read stays bounded even if a damaged playlist grows huge.
         try:
-            return len(list(segment_root.glob(segment_pattern)))
-        except OSError:
+            if not playlist_name or Path(playlist_name).name != playlist_name:
+                return 0
+            segment_regex = re.compile(
+                re.escape(segment_pattern).replace(r"\*", r"[^/]+") + r"\Z"
+            )
+            with open(segment_root / playlist_name, "rb") as handle:
+                payload = handle.read(_PLAYLIST_PREFIX_BYTES)
+            names = payload.decode("utf-8", "replace").splitlines()
+            return sum(
+                1 for name in names
+                if name and not name.startswith("#")
+                and Path(name).name == name
+                and segment_regex.fullmatch(name)
+            )
+        except (OSError, re.error, TypeError, ValueError):
             return 0
 
     def _start_sampler(self) -> None:
@@ -1544,9 +1561,10 @@ class Session:
         progress_path = PROGRESS_FILE
         root = ROOT
         pattern = getattr(self, "_segment_pattern", SEGMENT_GLOB)
+        playlist = getattr(self, "_playlist_name", HLS_NAME)
         # Prime synchronously so the first UI tick already has data.
         progress = self._read_progress(progress_path)
-        segments = self._count_segments(root, pattern)
+        segments = self._count_segments(root, pattern, playlist)
         with self._snapshot_lock:
             self._progress_snapshot = progress
             self._segments_snapshot = segments
@@ -1556,7 +1574,7 @@ class Session:
                 progress = self._read_progress(progress_path)
                 if stop.is_set():
                     return
-                segments = self._count_segments(root, pattern)
+                segments = self._count_segments(root, pattern, playlist)
                 with self._snapshot_lock:
                     # A timed-out join does not let this worker publish to
                     # a replacement cast once its disk read returns.
