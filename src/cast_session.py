@@ -111,6 +111,7 @@ class SessionMixin(AbRepeatUiMixin, RemoteUrlCastMixin):
         self._preview_generation += 1
         self._preview_pending = None
         self._preview_position = offset
+        self._playback_attempt = object()
         self.busy = True
         self._finished_handled = False
         device = self._device()
@@ -457,6 +458,7 @@ class SessionMixin(AbRepeatUiMixin, RemoteUrlCastMixin):
 
     @command_trace.traced("desktop", "stop")
     def stop_stream(self) -> None:
+        self._playback_attempt = object()
         if hasattr(self, "_reset_ab_repeat"):
             self._reset_ab_repeat()
         pos = self.tracker.value()
@@ -699,19 +701,25 @@ class SessionMixin(AbRepeatUiMixin, RemoteUrlCastMixin):
 
     def _defer_seek(self, target: float) -> None:
         self._deferred_seek = max(0.0, target)
+        self._deferred_seek_attempt = getattr(self, "_playback_attempt", None)
         self._deferred_seek_ticks = 0
         if not getattr(self, "_deferred_seek_timer", 0):
             self._deferred_seek_timer = GLib.timeout_add(100, self._retry_deferred_seek)
 
     def _retry_deferred_seek(self) -> bool:
         target = getattr(self, "_deferred_seek", None)
+        attempt = getattr(self, "_deferred_seek_attempt", None)
         self._deferred_seek_ticks = getattr(self, "_deferred_seek_ticks", 0) + 1
-        if target is not None and self.busy and self._deferred_seek_ticks < 150 \
-                and not getattr(self, "_closing", False):
+        current_attempt = getattr(self, "_playback_attempt", None)
+        if (target is not None and attempt is current_attempt and self.busy
+                and self._deferred_seek_ticks < 150
+                and not getattr(self, "_closing", False)):
             return True  # still finishing the previous command (about 15 s at most)
         self._deferred_seek = None
+        self._deferred_seek_attempt = None
         self._deferred_seek_timer = 0
-        if target is not None and not self.busy and not getattr(self, "_closing", False):
+        if (target is not None and attempt is current_attempt and not self.busy
+                and not getattr(self, "_closing", False)):
             self.seek_to(target)
         return False
 
@@ -897,6 +905,7 @@ class SessionMixin(AbRepeatUiMixin, RemoteUrlCastMixin):
 
 
     def _on_finished(self) -> None:
+        self._playback_attempt = object()
         if hasattr(self, "_reset_ab_repeat"):
             self._reset_ab_repeat()
         reliability_metrics.finish_active(self, "completed", Async.run)
@@ -1207,6 +1216,7 @@ class SessionMixin(AbRepeatUiMixin, RemoteUrlCastMixin):
 
 
     def _cast_failed(self, message: str) -> None:
+        self._playback_attempt = object()
         # Observe before the tracker is cleared; never alters the failure path.
         self._recovery_plan = cast_recovery.plan_for_window(self, message)
         try:  # remember this failed (receiver, mode) so the planner never re-offers it
