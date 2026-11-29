@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 import sys
 
+from scripts.ci import bench_mesh_transfers as bench
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -26,3 +27,21 @@ def test_disk_backed_scenario_measures_flush_and_cleans_upload(tmp_path):
     assert run["measurements"]["durable_bytes"] == 64 * 1024**2
     assert run["measurements"]["files_after_cleanup"] == 0
     assert run["invariants"] == []
+
+
+def test_integrity_count_includes_every_concurrent_client():
+    expected = b"same payload"
+    results = [expected, expected, b"wrong payload"]
+    assert sum(bench._corrupt_bytes(result, expected) for result in results) == 1
+
+
+def test_baseline_key_requires_same_size_and_full_configuration():
+    first = {"scenario": "guests-playing", "size_bytes": 2048,
+             "configuration": {"seed": 573, "clients": 4, "rtt_ms": 1,
+                               "bandwidth_mbps": 10, "drop_first_upload": False}}
+    other_size = {**first, "size_bytes": 4096}
+    other_rtt = {**first, "configuration": {**first["configuration"], "rtt_ms": 10}}
+    legacy = {"scenario": "guests-playing", "size_bytes": 2048}
+    assert bench._baseline_key(first) != bench._baseline_key(other_size)
+    assert bench._baseline_key(first) != bench._baseline_key(other_rtt)
+    assert bench._baseline_key(legacy) is None

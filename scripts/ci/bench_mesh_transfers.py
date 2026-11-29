@@ -64,6 +64,27 @@ def _simulated_link_capacity_bps(name: str, clients: int,
     return bandwidth_mbps * 1_000_000 * streams
 
 
+def _corrupt_bytes(received: bytes, expected: bytes) -> int:
+    """Count changed/missing bytes and retain a digest guard for exactness."""
+    changed = sum(a != b for a, b in zip(received, expected))
+    changed += abs(len(received) - len(expected))
+    if hashlib.sha256(received).digest() != hashlib.sha256(expected).digest():
+        return max(1, changed)
+    return changed
+
+
+def _baseline_key(run: dict) -> tuple | None:
+    """Only compare a run with the same scenario, payload size and shaping."""
+    configuration = run.get("configuration")
+    if not isinstance(configuration, dict) or not isinstance(run.get("size_bytes"), int):
+        return None
+    fields = ("seed", "clients", "rtt_ms", "bandwidth_mbps", "drop_first_upload")
+    if any(field not in configuration for field in fields):
+        return None
+    return (run.get("scenario"), run["size_bytes"],
+            *(configuration[field] for field in fields))
+
+
 class Handler(BaseHTTPRequestHandler):
     def do_PUT(self):
         time.sleep(self.server.rtt_ms / 1000)
@@ -216,6 +237,7 @@ def run_scenario(name: str, data: bytes, clients: int, rtt_ms: float, bandwidth_
     origin, origin_thread, origin_url = server(rtt_ms, bandwidth_mbps, int(drop_first))
     destination, dest_thread, dest_url = server(rtt_ms, bandwidth_mbps, int(drop_first))
     latencies, delivered = [], []
+    received_payloads = []
     started = time.perf_counter()
     cpu_before, _ = _usage()
     first_byte = None
@@ -230,6 +252,7 @@ def run_scenario(name: str, data: bytes, clients: int, rtt_ms: float, bandwidth_
                 shutil.copyfile(source, target)
                 latencies.append((time.perf_counter() - begin) * 1000)
                 received = target.read_bytes()
+                received_payloads = [received]
                 expected = data
             else:
                 upload_url = origin_url
@@ -254,10 +277,12 @@ def run_scenario(name: str, data: bytes, clients: int, rtt_ms: float, bandwidth_
                         "Range": f"bytes=0-{min(len(data), CHUNK) - 1}"})
                     with urllib.request.urlopen(request, timeout=60) as response:
                         received = response.read()
+                    received_payloads = [received]
                     expected = data[:CHUNK]
                 elif name == "relay-browser":
                     with urllib.request.urlopen(dest_url, timeout=60) as response:
                         received = response.read()
+                    received_payloads = [received]
                     expected = data
                 elif name in {"guests-playing", "progressive-playing"}:
                     def fetch(_index):
@@ -269,7 +294,8 @@ def run_scenario(name: str, data: bytes, clients: int, rtt_ms: float, bandwidth_
                         return first + rest, elapsed_first, (time.perf_counter() - began) * 1000
                     with ThreadPoolExecutor(max_workers=clients) as pool:
                         results = list(pool.map(fetch, range(clients)))
-                    received = results[0][0]
+                    received_payloads = [result[0] for result in results]
+                    received = received_payloads[0]
                     first_byte = min(result[1] for result in results)
                     latencies.extend(result[2] for result in results)
                     delivered.extend(len(result[0]) for result in results)
@@ -277,10 +303,9 @@ def run_scenario(name: str, data: bytes, clients: int, rtt_ms: float, bandwidth_
                 else:
                     with urllib.request.urlopen(origin_url, timeout=60) as response:
                         received = response.read()
+                    received_payloads = [received]
                     expected = data
-            corrupt = sum(a != b for a, b in zip(received, expected)) + abs(len(received)-len(expected))
-            if hashlib.sha256(received).digest() != hashlib.sha256(expected).digest():
-                corrupt = max(1, corrupt)
+            corrupt = sum(_corrupt_bytes(item, expected) for item in received_payloads)
             if name not in {"guests-playing", "progressive-playing"}:
                 delivered.append(len(received))
             elapsed = time.perf_counter() - started
@@ -334,16 +359,32 @@ def main() -> int:
         parser.error("bandwidth must be nonnegative and tolerance in [0, 1)")
     sizes = SIZES if args.size == "all" else {args.size: SIZES[args.size]}
     scenarios = SCENARIOS if args.scenario == "all" else (args.scenario,)
-    runs = [run_scenario(scenario, payload(size, args.seed), args.clients, args.rtt_ms, args.bandwidth_mbps, args.drop_first_upload)
-            for size in sizes.values() for scenario in scenarios]
+    runs = []
+    configuration = {"seed": args.seed, "clients": args.clients,
+                     "rtt_ms": args.rtt_ms,
+                     "bandwidth_mbps": args.bandwidth_mbps,
+                     "drop_first_upload": args.drop_first_upload}
+    for size_name, size in sizes.items():
+        for scenario in scenarios:
+            run = run_scenario(
+                scenario, payload(size, args.seed), args.clients, args.rtt_ms,
+                args.bandwidth_mbps, args.drop_first_upload,
+            )
+            run["size_label"] = size_name
+            run["size_bytes"] = size
+            run["configuration"] = configuration
+            runs.append(run)
     report = {"schema": 2, "machine": platform.platform(), "python": platform.python_version(),
               "seed": args.seed, "size_bytes": sizes, "runs": runs}
     if args.baseline:
         baseline = json.loads(args.baseline.read_text(encoding="utf-8"))
-        prior = {run["scenario"]: run["summary"] for run in baseline.get("runs", [])}
+        prior = {_baseline_key(run): run["summary"] for run in baseline.get("runs", [])
+                 if _baseline_key(run) is not None}
         for run in runs:
-            old = prior.get(run["scenario"])
+            old = prior.get(_baseline_key(run))
             run["baseline_regressions"] = transfer_metrics.compare(old, run["summary"], args.tolerance) if old else []
+            if old is None:
+                run["baseline_note"] = "no baseline run with the same size and configuration"
     output = json.dumps(report, indent=2, sort_keys=True) + "\n"
     if args.output:
         args.output.write_text(output, encoding="utf-8")

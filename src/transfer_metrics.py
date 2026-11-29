@@ -16,11 +16,13 @@ def percentile(values: list[float], p: float) -> float:
     return float(v[min(k, len(v)) - 1])
 
 
-def jain(xs: list[float]) -> float:
-    """Jain's fairness index: 1.0 = perfectly equal shares."""
+def jain(xs: list[float]) -> float | None:
+    """Jain's fairness index; missing samples are unknown, zero delivery is 0."""
     xs = [x for x in xs if x >= 0]
+    if not xs:
+        return None
     s = sum(xs)
-    return 1.0 if not xs or s == 0 else (s * s) / (len(xs) * sum(x * x for x in xs))
+    return 0.0 if s == 0 else (s * s) / (len(xs) * sum(x * x for x in xs))
 
 
 def summarise(run: dict) -> dict:
@@ -33,11 +35,16 @@ def summarise(run: dict) -> dict:
     leaked_fds = (int(fds_after) - int(fds_before)
                   if isinstance(fds_before, int) and isinstance(fds_after, int) else None)
     stalls = run.get("stalls")
+    client_bytes = run.get("per_client_bytes")
+    fairness = jain(list(client_bytes)) if isinstance(client_bytes, (list, tuple)) else None
+    corrupt = run.get("corrupt_bytes")
+    retransmitted = run.get("retransmitted")
     return {"mib_s": round(b / MIB / el, 3), "link_fraction": round(b / el * 8 / link, 3) if link else None,
             "ttfb_s": run.get("ttfb_s"), "playable_s": run.get("playable_s"),
             "operation_ms": {f"p{p}": percentile(latency, p) for p in (50, 95, 99)},
-            "fairness": round(jain(list(run.get("per_client_bytes") or [])), 3),
-            "corrupt_bytes": int(run.get("corrupt_bytes") or 0), "retransmitted": int(run.get("retransmitted") or 0),
+            "fairness": round(fairness, 3) if fairness is not None else None,
+            "corrupt_bytes": int(corrupt) if isinstance(corrupt, (int, float)) else None,
+            "retransmitted": int(retransmitted) if isinstance(retransmitted, (int, float)) else None,
             "cpu_pct": run.get("cpu_pct"), "rss_mb": run.get("rss_mb"), "fsyncs": run.get("fsyncs"),
             "leaked_fds": leaked_fds, "stalls": int(stalls) if isinstance(stalls, int) else None}
 
@@ -45,13 +52,15 @@ def summarise(run: dict) -> dict:
 def invariants(s: dict) -> list[str]:
     """Hard faults only: independent of hardware speed, so CI is never flaky."""
     bad = []
-    if s["corrupt_bytes"]:
+    if s["corrupt_bytes"] is None:
+        bad.append("integrity not measured")
+    elif s["corrupt_bytes"]:
         bad.append(f"corrupt bytes: {s['corrupt_bytes']}")
     if s["leaked_fds"] is not None and s["leaked_fds"] > 0:
         bad.append(f"leaked file descriptors: {s['leaked_fds']}")
     if s["stalls"] is not None and s["stalls"] > 0:
         bad.append(f"active playback stalled {s['stalls']} time(s)")
-    if s["fairness"] < 0.5:
+    if s["fairness"] is not None and s["fairness"] < 0.5:
         bad.append(f"unfair shares (Jain {s['fairness']})")
     return bad
 
