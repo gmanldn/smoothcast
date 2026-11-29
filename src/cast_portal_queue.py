@@ -36,8 +36,10 @@ def _fetch_message(error: object, title: str) -> str:
 class PortalQueueController:
     """Composition replacement for PortalQueueMixin (#691); all state stays on the window."""
 
-    def __init__(self, window) -> None:
+    def __init__(self, window, *, metadata_submit=None) -> None:
         self.w = window
+        self._media_reader = (queue_metadata.DisplayMediaReader(metadata_submit)
+                              if metadata_submit is not None else None)
 
     def _portal_observe_queue(self) -> int:
         """Return the main-thread queue revision, advancing on any ordered change."""
@@ -102,9 +104,13 @@ class PortalQueueController:
         provenance = getattr(w, "_portal_queue_provenance", {})
         rows = []
         cache = getattr(w, "_media_cache", {})
-        for path in w.queue[:100]:
+        visible = w.queue[:100]
+        verified = self._media_reader.get(cache, visible) if self._media_reader is not None else None
+        for path in visible:
             name = display_names.get(path)
-            media = queue_metadata.cached_media(cache, path)
+            # The desktop-installed controller never stats files on GTK.
+            # The synchronous fallback is for headless tools/tests only.
+            media = verified.get(path) if verified is not None else queue_metadata.cached_media(cache, path)
             suffix = pathlib.Path(name or path).suffix.lower()
             if media is not None and getattr(media, "has_video", False):
                 kind = "video"
@@ -378,7 +384,11 @@ class PortalQueueController:
     @classmethod
     def install(cls, window) -> "PortalQueueController":
         """Bind every queue method onto ``window`` and return the controller."""
-        controller = cls(window)
+        def submit(*args, **kwargs):
+            from cast_widgets import Async
+            return Async.run(*args, **kwargs)
+
+        controller = cls(window, metadata_submit=submit)
         for name in PORTAL_QUEUE_METHODS:
             setattr(window, name, getattr(controller, name))
         return controller
