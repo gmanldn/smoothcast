@@ -217,3 +217,35 @@ def test_fast_completion_does_not_deadlock_submission():
             future.result(2)
     finally:
         rt.shutdown()
+
+
+def test_shutdown_cancels_queued_futures_before_waiting_for_running_work():
+    rt = tr.Runtime(limits={"cpu": 1})
+    started = threading.Event()
+    release = threading.Event()
+
+    def work(_scope):
+        started.set()
+        release.wait(5)
+
+    try:
+        running = rt.submit("cpu", rt.scope(), work)
+        assert running is not None and started.wait(2)
+        queued = rt.submit("cpu", rt.scope(), lambda s: pytest.fail("queued job ran"))
+        assert queued is not None
+        queued.add_done_callback(lambda _future: release.set())
+        # The running job can finish only once shutdown cancels the queued job.
+        assert rt.shutdown(budget=1.0)
+        assert queued.cancelled()
+        assert running.done()
+    finally:
+        release.set()
+        rt.shutdown()
+
+
+def test_zero_budget_shutdown_ignores_completed_futures():
+    rt = tr.Runtime(limits={"cpu": 1})
+    future = rt.submit("cpu", rt.scope(), lambda s: None)
+    assert future is not None
+    future.result(2)
+    assert rt.shutdown(budget=0.0)
