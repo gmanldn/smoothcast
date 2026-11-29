@@ -1,17 +1,17 @@
 name: Agent control-plane fast checks
 
-# Headless checks only when coordinator or version authority changes.
+# Headless checks only when executable coordinator or version inputs change.
+# Prose budgets are checked by the coalesced full regression lane.
 # Never merges, tags, releases, touches main, or starts GUI/receivers.
 on:
   push:
     branches: [develop]
     paths:
-      - AGENTS.md
-      - docs/COORDINATION.md
-      - docs/agents/workflow.md
-      - docs/agents/testing.md
-      - docs/ISSUES.md
       - scripts/agent.py
+      - scripts/agent_network.py
+      - scripts/ticket_digest.py
+      - scripts/ci/closure_evidence.py
+      - tests/test_closure_evidence.py
       - scripts/ci/check_version_history.py
       - scripts/ci/ship_patch.py
       - scripts/agent_context.py
@@ -61,18 +61,19 @@ jobs:
           cache: pip
           cache-dependency-path: pyproject.toml
       - name: Python syntax
-        run: python -m compileall -q scripts/agent.py scripts/ci/check_version_history.py src/cli.py src/version.py tests/test_agent_lifecycle.py
+        run: python -m compileall -q scripts/agent.py scripts/ci/closure_evidence.py scripts/ci/check_version_history.py src/cli.py src/version.py tests/test_agent_lifecycle.py
       - name: Focused dependencies
         run: python -m pip install 'pytest>=8,<10' 'ruff==0.16.9' 'setuptools>=77'
       - name: Ruff (coordinator and headless regression suite)
         run: >
-          ruff check scripts/agent.py scripts/ci/check_version_history.py
-          tests/test_agent_lifecycle.py tests/test_agent_coordination.py
+          ruff check scripts/agent.py scripts/ci/closure_evidence.py scripts/ci/check_version_history.py
+          tests/test_agent_lifecycle.py tests/test_agent_coordination.py tests/test_closure_evidence.py
           src/version.py src/cli.py
       - name: Regression tests (no GUI, offline Git remotes)
         run: >
           python -m pytest -q -p no:cacheprovider
           tests/test_agent_lifecycle.py
+          tests/test_closure_evidence.py
           tests/test_agent_coordination.py
           tests/test_ship_patch.py
           tests/test_agent_context.py
