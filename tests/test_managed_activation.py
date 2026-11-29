@@ -69,6 +69,17 @@ def settle_into_a(root, clock):
     return ma.read_active(root)
 
 
+def test_release_manifest_can_exceed_activation_state_limit(root, monkeypatch):
+    manifest = root / "releases" / A / "stage-manifest.json"
+    content = manifest.read_bytes() + b" " * ma.MAX_JSON
+    manifest.write_bytes(content)
+    monkeypatch.setattr(mg, "MAX_MANIFEST_BYTES", len(content))
+    ma.verify_release(root, A)
+    with pytest.raises(ma.ActivationError, match="stage-manifest.json is corrupt"):
+        monkeypatch.setattr(mg, "MAX_MANIFEST_BYTES", len(content) - 1)
+        ma.verify_release(root, A)
+
+
 def test_first_activation_then_upgrade_keeps_previous_and_every_release(root):
     clock, before = Clock(), tree_digest(root)
     settle_into_a(root, clock)
