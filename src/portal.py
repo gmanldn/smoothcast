@@ -4023,6 +4023,35 @@ function transferView(phase,received=0,total=0,note="",queueOnly=$("uploadQueue"
   }
 }
 const MAX_UPLOAD_CHUNK_BYTES=8*1024*1024;
+const MIN_UPLOAD_CHUNK_BYTES=256*1024;
+const DEFAULT_UPLOAD_CHUNK_BYTES=1024*1024;
+const UPLOAD_CHUNK_TARGET_MS=750;
+function uploadDeviceChunkLimit(serverLimit=MAX_UPLOAD_CHUNK_BYTES,deviceMemory){
+  if(!validUploadChunkSize(serverLimit))serverLimit=MAX_UPLOAD_CHUNK_BYTES;
+  const memory=arguments.length>1?deviceMemory:
+    (typeof navigator!=="undefined"?navigator.deviceMemory:undefined);
+  const memoryLimit=Number.isFinite(memory)&&memory>0
+    ?Math.floor(memory*1024*1024):DEFAULT_UPLOAD_CHUNK_BYTES;
+  const limit=Math.min(MAX_UPLOAD_CHUNK_BYTES,serverLimit);
+  return Math.max(Math.min(MIN_UPLOAD_CHUNK_BYTES,limit),Math.min(limit,memoryLimit));
+}
+function initialUploadChunkSize(serverLimit=MAX_UPLOAD_CHUNK_BYTES,preferred=DEFAULT_UPLOAD_CHUNK_BYTES){
+  const limit=uploadDeviceChunkLimit(serverLimit);
+  const minimum=Math.min(MIN_UPLOAD_CHUNK_BYTES,limit);
+  const start=validUploadChunkSize(preferred)?preferred:DEFAULT_UPLOAD_CHUNK_BYTES;
+  return Math.max(minimum,Math.min(limit,start));
+}
+function nextUploadChunkSize(current,bytes,elapsedMs,serverLimit=MAX_UPLOAD_CHUNK_BYTES,deviceMemory){
+  const limit=uploadDeviceChunkLimit(serverLimit,deviceMemory);
+  const minimum=Math.min(MIN_UPLOAD_CHUNK_BYTES,limit);
+  if(!validUploadChunkSize(current)||!Number.isFinite(bytes)||bytes<=0||
+    !Number.isFinite(elapsedMs)||elapsedMs<=0)return Math.max(minimum,
+      Math.min(limit,validUploadChunkSize(current)?current:DEFAULT_UPLOAD_CHUNK_BYTES));
+  const target=Math.round((bytes/elapsedMs*UPLOAD_CHUNK_TARGET_MS)/(64*1024))*64*1024;
+  const lower=Math.max(minimum,Math.floor(current/2));
+  const upper=Math.min(limit,Math.ceil(current*1.5));
+  return Math.max(lower,Math.min(upper,Math.max(minimum,Math.min(limit,target))));
+}
 function validUploadChunkSize(size){
   return Number.isSafeInteger(size)&&size>0&&size<=MAX_UPLOAD_CHUNK_BYTES;
 }
@@ -4062,7 +4091,9 @@ async function restoreUpload(){
           showError("uploadStatus","Saved upload progress is invalid. Reload to check it again.");
           return;
         }
-        pendingUpload={...record,received:state.received,queueOnly:state.queue_only??record.queueOnly};
+        const serverLimit=validUploadChunkSize(state.chunk_size)?state.chunk_size:MAX_UPLOAD_CHUNK_BYTES;
+        pendingUpload={...record,chunkSize:initialUploadChunkSize(serverLimit,record.chunkSize),
+          received:state.received,queueOnly:state.queue_only??record.queueOnly};
         monitorText("transferFileName",record.name);
         monitorText("transferDelivery",pendingUpload.queueOnly?"Up Next requested":"Play now requested");
         transferEvent("Interrupted upload found; choose the original file to resume");
@@ -4235,14 +4266,15 @@ $("uploadButton").addEventListener("click",async()=>{
         transferView("prepare",0,file.size,"File "+(batchIndex+1)+" of "+batchFiles.length,queueOnly);
         showError("uploadStatus",`Preparing ${batchIndex+1}/${batchFiles.length}: ${file.name}…`);
         state=await uploadRequest("POST","/api/uploads",JSON.stringify({name:file.name,size:file.size,queue:queueOnly,cast_target:queueOnly?null:batchCastTarget,batch_index:batchIndex+1,batch_total:batchFiles.length}),json);
-        const {id,chunk_size:chunkSize}=state;
-        if(typeof id!=="string"||!/^[A-Za-z0-9_-]{32}$/.test(id)||!validUploadChunkSize(chunkSize))
+        const {id,chunk_size:serverLimit}=state;
+        if(typeof id!=="string"||!/^[A-Za-z0-9_-]{32}$/.test(id)||!validUploadChunkSize(serverLimit))
           throw Error("Upload setup returned invalid transfer parameters. Reload and retry.");
         if(state.queue_only===true&&!queueOnly){
           queueOnly=true;
           transferEvent("Another upload has the Play now lane; this file will join Up Next");
           monitorText("transferDelivery","Up Next — another upload has priority");
         }
+        const chunkSize=initialUploadChunkSize(serverLimit);
         pendingUpload={id,chunkSize,name:file.name,size:file.size,lastModified:file.lastModified,queueOnly,started:Date.now(),received:0};
         updateUploadControls();
         monitorText("transferOperation","Reading local file fingerprint");
@@ -4251,7 +4283,10 @@ $("uploadButton").addEventListener("click",async()=>{
         transferEvent("Host reserved storage; chunk size "+fileUnits(chunkSize));
       }
       if(state.queue_only===true){queueOnly=true;pendingUpload.queueOnly=true;}
-      const {id,chunkSize}=pendingUpload,path="/api/uploads/"+id;
+      const {id}=pendingUpload,path="/api/uploads/"+id;
+      const serverLimit=validUploadChunkSize(state.chunk_size)?state.chunk_size:MAX_UPLOAD_CHUNK_BYTES;
+      let chunkSize=initialUploadChunkSize(serverLimit,pendingUpload.chunkSize);
+      pendingUpload.chunkSize=chunkSize;
       if(!validUploadChunkSize(chunkSize)||!validUploadProgress(state.received,file.size))
         throw Error("Upload progress is invalid. Reload and choose the file again.");
       casting=!!state.ready_to_cast;
@@ -4260,10 +4295,13 @@ $("uploadButton").addEventListener("click",async()=>{
       pendingUpload.received=state.received;
       let milestone=Math.floor(state.received*4/file.size);
       while(state.received<file.size&&!cancelUpload){
-        const end=Math.min(state.received+chunkSize,file.size);
-        state=await sendChunk(path,file,state.received,end);
+        const offset=state.received,end=Math.min(offset+chunkSize,file.size),started=performance.now();
+        state=await sendChunk(path,file,offset,end);
+        const elapsed=Math.max(1,performance.now()-started);
         if(!validUploadProgress(state.received,file.size)||state.received!==end)
           throw Error("The SmoothCast computer reported an unexpected position. Resume to check where the upload got to.");
+        chunkSize=nextUploadChunkSize(chunkSize,end-offset,elapsed,serverLimit);
+        pendingUpload.chunkSize=chunkSize;
         pendingUpload.received=state.received;
         transferView("transfer",state.received,file.size,"",queueOnly);
         if(state.ready_to_cast&&!casting){

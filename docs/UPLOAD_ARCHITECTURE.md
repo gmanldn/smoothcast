@@ -35,8 +35,14 @@ Source of truth: `src/portal_uploads.py` (`UploadManager`). Tests:
   is not yet wired end to end. Play-now uploads are not restored because their
   progressive cast may still own the partial file. Torn, expired or inconsistent
   sidecars never authorize a path or offset and are discarded.
-- **Chunk sizing.** The current server limit is fixed at 8 MiB. Adaptive
-  negotiation from measured network and device capacity remains open in #568.
+- **Chunk sizing.** The server advertises its 8 MiB maximum in create and
+  status responses. The browser starts conservatively at up to 1 MiB, then
+  adjusts subsequent chunks from each response time toward a 750 ms request,
+  bounded between 256 KiB and the server maximum. Where available,
+  `navigator.deviceMemory` caps the chunk size; browsers without that hint use
+  the conservative default. This improves adaptation without changing the
+  sequential byte-range contract. Authenticated owner rebind after a full
+  portal process restart remains open in #568.
 
 ## 100 MiB RAM-backed comparison (27 Nov 2026)
 
