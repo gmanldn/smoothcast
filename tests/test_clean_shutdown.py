@@ -63,6 +63,7 @@ def test_ledger_counts_clean_and_unclean_previous_exits(tmp_path):
     assert ledger.begin() == "clean"
     summary = ledger.summary()
     assert summary["clean_exits"] == 1 and summary["unclean_exits"] == 1
+    assert summary["unclean_exit_ratio"] == 0.5
     assert summary["last_shutdown_ms"] == 312.5 and summary["last_overruns"] == ["portal"]
     assert not list(tmp_path.glob("*.tmp"))
 
@@ -72,6 +73,7 @@ def test_ledger_survives_corruption_and_unwritable_locations(tmp_path):
     path.write_text("{not json")
     ledger = sp.ShutdownLedger(path)
     assert ledger.begin() == "none" and ledger.summary()["unclean_exits"] == 0
+    assert ledger.summary()["unclean_exit_ratio"] is None
     blocked = sp.ShutdownLedger(tmp_path / "file" / "x.json")
     (tmp_path / "file").write_text("a file, not a directory")
     assert blocked.begin() == "none"                                      # never raises
@@ -90,7 +92,7 @@ def test_default_ledger_migrates_legacy_cache_state_without_removing_backup(
 
     ledger = sp.ShutdownLedger()
     assert ledger.summary() == {
-        "clean_exits": 4, "unclean_exits": 2,
+        "clean_exits": 4, "unclean_exits": 2, "unclean_exit_ratio": 0.3333,
         "last_shutdown_ms": None, "last_overruns": [],
     }
     assert sp.default_path() == state / sp.paths.APP_DIR / "shutdown.json"

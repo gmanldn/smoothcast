@@ -21,10 +21,24 @@ end-to-end playback evidence remain unverified. Owner P0: #579; related #138
 ## Regression qualification (P0, 28 November 2026)
 
 A new trusted stage rejects incomplete or invalid committer date/time before
-exporting files. Automatic activation must require the candidate's exact SHA to
-have a successful Linux/macOS/Windows regression verdict, alongside trust, health
-and rollback checks. CI produces the verdict; wiring it into automatic activation
-remains open under #579. Portable tests alone do not prove zero-downtime playback.
+exporting files. Automatic activation requires the candidate's exact SHA to have
+a successful Linux/macOS/Windows regression verdict alongside trust, health and
+rollback checks. `setup/auto_update.py:qualified_regression` reads the
+push-triggered `develop-regressions.yml` verdict from the public Actions API and
+fails closed when it is pending, failed, missing, rate-limited or unreadable.
+The installed runner (`src/update_installed.py`) applies the same verdict before
+it advertises a staged build as ready, and the detached `--apply` helper checks
+it again before touching the install. Before any switch the updater also runs
+`setup/auto_update.py:health_probe`: every staged source must parse and the
+runtime must pass the GUI-free GTK/cast/media-tools probe; otherwise the current
+build keeps running. The last verdict is mirrored into an owner-only
+`staged.json` beside the stage so Preferences can say "staged, waiting for its
+safety check" offline; that marker never authorises activation. A successful
+install that does not acknowledge first paint is restored from an owner-only
+pre-update source snapshot and relaunched, unless a live GUI is still running.
+Wiring the managed generation activation/rollback path and native launcher
+evidence remain open under #580–#582. Portable tests alone do not prove
+zero-downtime playback.
 
 ## Non-negotiable contracts
 

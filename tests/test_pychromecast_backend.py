@@ -1007,3 +1007,98 @@ def test_volume_falls_back_to_receiver_without_stream_volume():
     backend.scan(timeout=0)
     backend.command("Living Room", "volume", "40")
     assert cast.volume_calls and cast.volume_calls[0][0] == 0.4
+
+
+def test_cold_status_refresh_coalesces_per_receiver_and_retries_after_failure():
+    """#787: one stalled receiver must not hold other status routes hostage."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    a = FakeCast()
+    b = FakeCast(name="Kitchen", host="192.168.1.26")
+    backend, _ = discovered_backend([a, b])
+    backend.scan(timeout=0)
+    a.media_controller.calls.clear()
+    b.media_controller.calls.clear()
+    a.receiver_calls.clear()
+    b.receiver_calls.clear()
+    entered = threading.Event()
+    release = threading.Event()
+
+    def failing_refresh():
+        a.receiver_calls.append("update_status")
+        entered.set()
+        assert release.wait(5), "test failed to release receiver A"
+        raise OSError("simulated receiver refresh failure")
+
+    a.socket_client.receiver_controller.update_status = failing_refresh
+    try:
+        with ThreadPoolExecutor(max_workers=7) as pool:
+            first = pool.submit(backend._refresh_status, str(a.uuid))
+            try:
+                assert entered.wait(2)
+                duplicates = [pool.submit(backend._refresh_status, str(a.uuid))
+                              for _ in range(5)]
+                independent = pool.submit(backend._refresh_status, str(b.uuid))
+                for duplicate in duplicates:
+                    duplicate.result(timeout=2)
+                independent.result(timeout=2)
+                assert a.receiver_calls == ["update_status"]
+                assert b.receiver_calls == ["update_status"]
+                assert b.media_controller.calls == [("update_status",)]
+                assert not first.done()
+            finally:
+                release.set()
+            first.result(timeout=2)
+
+        # A failure must retire the in-flight marker, allowing a real retry.
+        a.socket_client.receiver_controller.update_status = (
+            lambda: a.receiver_calls.append("retry"))
+        backend._refresh_status(str(a.uuid))
+        assert a.receiver_calls == ["update_status", "retry"]
+        assert a.media_controller.calls == [("update_status",), ("update_status",)]
+    finally:
+        backend.close()
+
+
+def test_retired_connection_callbacks_cannot_overwrite_replacement():
+    """#786: every status channel must be fenced by connection identity."""
+    old = FakeCast()
+    backend, _ = discovered_backend([old])
+    backend.scan(timeout=0)
+    identifier = str(old.uuid)
+    replacement = FakeCast(identifier=old.uuid)
+    replacement.media_controller.status.player_state = "PAUSED"
+    replacement.media_controller.status.current_time = 42
+    seen = []
+    backend.subscribe("Living Room", seen.append)
+    try:
+        # Explicitly simulate registry replacement, not duplicate discovery.
+        with backend._changed:
+            backend._admit_locked(replacement, replacement.cast_info, identifier)
+        replacement.connection_listener.new_connection_status(SimpleNamespace(status="CONNECTED"))
+        replacement.media_controller.listener.new_media_status(replacement.media_controller.status)
+        current = backend.info("Living Room")
+        assert current["player_state"] == "PAUSED" and current["current_time"] == 42
+        seen.clear()
+
+        old.connection_listener.new_connection_status(SimpleNamespace(status="LOST"))
+        old.media_controller.listener.new_media_status(old.media_controller.status)
+        old.media_controller.listener.load_media_failed(0, 123)
+        old.status_listener.new_cast_status(old.status)
+        # Also exercise a callback which started before replacement and reached
+        # the publication boundary afterwards.
+        backend._publish(identifier, {}, connection=old)
+        assert backend.info("Living Room") == current
+        assert seen == []
+        assert old.receiver_calls == []
+
+        replacement.connection_listener.new_connection_status(SimpleNamespace(status="LOST"))
+        assert backend.info("Living Room") is None and seen == [{}]
+        replacement.receiver_calls.clear()
+        replacement.connection_listener.new_connection_status(SimpleNamespace(status="CONNECTED"))
+        replacement.connection_listener.new_connection_status(SimpleNamespace(status="CONNECTED"))
+        assert replacement.receiver_calls == ["update_status"]
+        replacement.media_controller.listener.new_media_status(replacement.media_controller.status)
+        assert backend.info("Living Room")["player_state"] == "PAUSED"
+    finally:
+        backend.close()

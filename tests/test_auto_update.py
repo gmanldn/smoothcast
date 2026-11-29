@@ -1,3 +1,4 @@
+import json
 import os
 import subprocess
 import sys
@@ -10,7 +11,7 @@ import auto_update as A  # noqa: E402
 
 TIP = "a" * 40
 GOOD = dict(installed=True, enabled=True, running_commit="b" * 40, staged_commit=TIP,
-            primaries=1, playback=False, handoff_ok=False, transfers=False)
+            primaries=1, playback=False, handoff_ok=False, transfers=False, qualified=True)
 
 
 def gate(**kw):
@@ -27,6 +28,12 @@ def test_flip_gate_allows_only_when_safe():
     for key, val in (("installed", False), ("enabled", False), ("staged_commit", None),
                      ("staged_commit", "b" * 40)):
         assert gate(**{key: val}) == "none"
+
+
+def test_flip_gate_requires_exact_sha_green_verdict():
+    assert gate(qualified=False) == "wait"
+    assert gate(qualified=False, primaries=0) == "wait"      # never install unqualified code
+    assert "regression verdict" in A.decide_flip(**{**GOOD, "qualified": False})[1]
 
 
 def test_cadence_is_ten_minutes_with_bounded_backoff():
@@ -75,6 +82,134 @@ def test_latest_tip_accepts_only_exact_develop_answer():
     assert A.latest_tip(run=_fake(lambda c: subprocess.TimeoutExpired("git", 1))) is None
 
 
+def _runs(**changes):
+    run = {"head_sha": TIP, "status": "completed", "conclusion": "success"}
+    run.update(changes)
+    return {"workflow_runs": [run]}
+
+
+def test_regression_verdict_requires_exact_sha_completed_success():
+    seen = []
+
+    def fetch(url):
+        seen.append(url)
+        return _runs()
+
+    assert A.qualified_regression(TIP, fetch=fetch)
+    assert f"head_sha={TIP}" in seen[0] and A.REGRESSION_WORKFLOW in seen[0]
+    assert A.qualified_regression(TIP, fetch=lambda _: {"workflow_runs": [_runs()["workflow_runs"][0]] * 2})
+
+
+def test_regression_verdict_never_qualifies_unproven_builds():
+    for payload in (_runs(conclusion="failure"), _runs(conclusion="cancelled"),
+                    _runs(conclusion="timed_out"), _runs(status="queued", conclusion=None),
+                    _runs(head_sha="c" * 40), {"workflow_runs": []},
+                    {"workflow_runs": "nope"}, {}):
+        assert not A.qualified_regression(TIP, fetch=lambda _url, p=payload: p)
+    mixed = {"workflow_runs": [_runs()["workflow_runs"][0], _runs(conclusion="failure")["workflow_runs"][0]]}
+    assert not A.qualified_regression(TIP, fetch=lambda _url: mixed)
+
+    def offline(_url):
+        raise OSError("offline")
+
+    assert not A.qualified_regression(TIP, fetch=offline)
+    assert not A.qualified_regression("not-a-sha", fetch=lambda _url: _runs())
+
+
+def test_health_probe_requires_parseable_sources_and_usable_runtime(tmp_path):
+    stage = tmp_path / "stage"
+    (stage / "src").mkdir(parents=True)
+    (stage / "setup").mkdir()
+    (stage / "src" / "cast_control.py").write_text("pass\n", encoding="utf-8")
+    (stage / "sc.py").write_text("pass\n", encoding="utf-8")
+    calls = []
+
+    class Done:
+        returncode = 0
+
+    def run(cmd, **kw):
+        calls.append((cmd, kw))
+        return Done()
+
+    assert A.health_probe(stage, env_ok=lambda _p: True, run=run)
+    assert A.health_probe(stage, env_ok=lambda _p: False, run=run) is False
+    assert "ast.parse" in " ".join(calls[0][0]) and calls[0][1]["cwd"] == str(stage)
+    assert not A.health_probe(stage, env_ok=lambda _p: True,
+                              run=lambda *a, **k: type("D", (), {"returncode": 1})())
+
+    def boom(*_a, **_k):
+        raise OSError("no interpreter")
+
+    assert not A.health_probe(stage, env_ok=lambda _p: True, run=boom)
+    (stage / "src" / "cast_control.py").unlink()
+    assert not A.health_probe(stage, env_ok=lambda _p: True, run=run)
+
+
+def _install_tree(root, rev):
+    (root / "src").mkdir(parents=True)
+    (root / "setup").mkdir()
+    (root / "src" / ".smoothcast-build").write_text(rev + "\n2026-01-01 1200\n", encoding="ascii")
+    (root / "src" / "app.py").write_text("old\n", encoding="utf-8")
+    (root / "setup" / "bootstrap.py").write_text("", encoding="utf-8")
+    (root / "pyproject.toml").write_text('[project]\nname = "smoothcast"\n', encoding="utf-8")
+    (root / "sc.py").write_text("old\n", encoding="utf-8")
+    return root
+
+
+def test_snapshot_and_restore_reprove_the_previous_revision(tmp_path):
+    previous = "b" * 40
+    installed = _install_tree(tmp_path / "app", previous)
+    snapshot = A.snapshot_install(installed, tmp_path / "cache", log=lambda _m: None)
+    assert snapshot == tmp_path / "cache" / "rollback" / previous
+    assert A.snapshot_install(installed, tmp_path / "cache", log=lambda _m: None) == snapshot
+    (installed / "src" / ".smoothcast-build").write_text(TIP + "\n", encoding="ascii")
+    (installed / "src" / "app.py").write_text("new\n", encoding="utf-8")
+    assert A.restore_install(installed, snapshot, previous, log=lambda _m: None)
+    assert (installed / "src" / ".smoothcast-build").read_text(encoding="ascii").splitlines()[0] == previous
+    assert (installed / "src" / "app.py").read_text(encoding="utf-8") == "old\n"
+
+
+def test_snapshot_requires_a_proven_revision(tmp_path):
+    (tmp_path / "app" / "src").mkdir(parents=True)
+    assert A.snapshot_install(tmp_path / "app", tmp_path / "cache", log=lambda _m: None) is None
+
+
+def test_unconfirmed_activation_restores_the_previous_sources(tmp_path, monkeypatch):
+    import types
+    previous = "b" * 40
+    installed = _install_tree(tmp_path / "app", previous)
+    snapshot = A.snapshot_install(installed, tmp_path / "cache", log=lambda _m: None)
+    (installed / "src" / ".smoothcast-build").write_text(TIP + "\n", encoding="ascii")
+    (installed / "src" / "app.py").write_text("new\n", encoding="utf-8")
+    results = iter([False, True])
+    calls = []
+    fake_launch = types.ModuleType("launch")
+    fake_launch.gui_instances = lambda **_k: []
+    monkeypatch.setitem(sys.modules, "launch", fake_launch)
+    monkeypatch.setattr(A, "await_live_build", lambda *_a, **_k: next(results))
+    monkeypatch.setattr(A, "relaunch", lambda target: calls.append(target))
+    assert A._verify_or_rollback(installed, TIP, previous, snapshot, log=lambda _m: None) is False
+    assert calls == [installed]
+    assert (installed / "src" / ".smoothcast-build").read_text(encoding="ascii").splitlines()[0] == previous
+    assert (installed / "src" / "app.py").read_text(encoding="utf-8") == "old\n"
+
+
+def test_unconfirmed_activation_is_not_restored_under_a_live_process(tmp_path, monkeypatch):
+    import pytest
+    import types
+    previous = "b" * 40
+    installed = _install_tree(tmp_path / "app", previous)
+    snapshot = A.snapshot_install(installed, tmp_path / "cache", log=lambda _m: None)
+    (installed / "src" / ".smoothcast-build").write_text(TIP + "\n", encoding="ascii")
+    fake_launch = types.ModuleType("launch")
+    fake_launch.gui_instances = lambda **_k: [123]
+    monkeypatch.setitem(sys.modules, "launch", fake_launch)
+    monkeypatch.setattr(A, "await_live_build", lambda *_a, **_k: False)
+    monkeypatch.setattr(A, "relaunch", lambda _target: pytest.fail("must not relaunch"))
+    assert A._verify_or_rollback(installed, TIP, previous, snapshot, log=lambda _m: None) is False
+    assert (installed / "src" / ".smoothcast-build").read_text(encoding="ascii").splitlines()[0] == TIP
+
+
 def test_stage_candidate_refuses_foreign_origin_and_bad_sha(tmp_path):
     for origin, tip in (("https://evil.example/x.git", TIP), (A.ORIGIN, "xyz")):
         try:
@@ -90,7 +225,7 @@ def _clone_runner(head, sig="N"):
         if "clone" in cmd:
             Path(cmd[-1]).mkdir(parents=True)
             return ""
-        if "rev-parse" in cmd:
+        if "rev-parse" in cmd or "rev-list" in cmd:
             return head
         if "log" in cmd:
             return sig
@@ -102,6 +237,23 @@ def test_stage_candidate_accepts_unsigned_exact_sha(tmp_path):
     path = A.stage_candidate(tmp_path, TIP, run=_clone_runner(TIP))
     assert path == tmp_path / TIP[:12] and path.is_dir()
     assert not [p for p in tmp_path.iterdir() if p.name.startswith(".stage-")]   # scratch cleaned
+
+
+def test_stage_metadata_tracks_only_the_current_stage(tmp_path):
+    A.stage_candidate(tmp_path, TIP, run=_clone_runner(TIP))
+    marker = tmp_path / "staged.json"
+    state = json.loads(marker.read_text(encoding="utf-8"))
+    assert state["commit"] == TIP and "qualified" not in state
+    assert marker.stat().st_mode & 0o777 == 0o600
+    A.record_verdict(tmp_path, "c" * 40, True)
+    assert "qualified" not in json.loads(marker.read_text(encoding="utf-8"))
+    A.record_verdict(tmp_path, TIP, False, now=123)
+    state = json.loads(marker.read_text(encoding="utf-8"))
+    assert state["qualified"] is False and state["checked_at"] == 123
+    A.record_verdict(tmp_path, TIP, True, now=456)
+    assert json.loads(marker.read_text(encoding="utf-8"))["qualified"] is True
+    A.stage_candidate(tmp_path, TIP, run=_clone_runner(TIP))
+    assert json.loads(marker.read_text(encoding="utf-8"))["qualified"] is True
 
 
 def test_stage_candidate_rejects_moved_head_and_bad_signature(tmp_path):
@@ -138,7 +290,7 @@ def test_transfers_busy_uses_recent_partial_files(tmp_path):
 
 # ---- run_once ---------------------------------------------------------------------------
 
-def _cycle(tmp_path, *, tip=TIP, facts=None, stage_error=False, enabled=True):
+def _cycle(tmp_path, *, tip=TIP, facts=None, stage_error=False, enabled=True, verdict=True, probe=True):
     log, events = [], []
     f = dict(running_commit="b" * 40, primaries=1, playback=False, handoff_ok=False, transfers=False)
     f.update(facts or {})
@@ -152,13 +304,30 @@ def _cycle(tmp_path, *, tip=TIP, facts=None, stage_error=False, enabled=True):
     action = A.run_once(tmp_path, stage_root=tmp_path / "stage", facts=lambda i: f,
                         flip=lambda s, t: events.append(("flip", t)) or True,
                         apply=lambda s, t: events.append(("apply", t)) or True,
-                        tip_fn=lambda: tip, stage_fn=stage, log=log.append, enabled=enabled)
+                        tip_fn=lambda: tip, stage_fn=stage, verdict_fn=lambda _sha: verdict,
+                        probe_fn=lambda _stage: probe, log=log.append, enabled=enabled)
     return action, events, log
 
 
 def test_cycle_flips_when_safe_and_stages_first(tmp_path):
     action, events, _ = _cycle(tmp_path)
     assert action == "flip" and [e[0] for e in events] == ["stage", "flip"]
+
+
+def test_cycle_never_activates_without_exact_sha_green(tmp_path):
+    action, events, log = _cycle(tmp_path, verdict=False)
+    assert action == "wait" and [e[0] for e in events] == ["stage"]
+    assert any("regression verdict" in line for line in log)
+    action, events, _ = _cycle(tmp_path, verdict=False, facts={"primaries": 0})
+    assert action == "wait" and [e[0] for e in events] == ["stage"]
+
+
+def test_cycle_never_activates_a_stage_that_fails_the_health_probe(tmp_path):
+    action, events, log = _cycle(tmp_path, probe=False)
+    assert action == "wait" and [e[0] for e in events] == ["stage"]
+    assert any("health probe" in line for line in log)
+    action, events, _ = _cycle(tmp_path, probe=False, facts={"primaries": 0})
+    assert action == "wait" and [e[0] for e in events] == ["stage"]
 
 
 def test_cycle_stages_but_never_flips_when_busy(tmp_path):
@@ -206,6 +375,7 @@ def test_unit_files_are_ten_minute_oneshot_that_does_not_kill_children(tmp_path)
     units = A.unit_files(tmp_path, "/usr/bin/python3")
     service, timer = units["smoothcast-update.service"], units["smoothcast-update.timer"]
     assert "Type=oneshot" in service and "KillMode=process" in service
+    assert "TimeoutStartSec=3600" in service
     assert f"/usr/bin/python3 {tmp_path}/setup/auto_update.py --run" in service
     assert "OnUnitActiveSec=10min" in timer and "WantedBy=timers.target" in timer
 
@@ -289,7 +459,8 @@ def test_apply_waits_for_gui_exit_then_installs_and_relaunches(tmp_path):
     ok = A.apply_staged(tmp_path / "app", TIP, wait_pid=42, stage_root=_stage_dir(tmp_path),
                         alive=lambda p: next(alive), sleep=lambda s: None,
                         install=lambda i, s, t: ev.append("install") or True,
-                        launch_app=lambda i: ev.append("launch"), log=lambda m: None)
+                        launch_app=lambda i: ev.append("launch"), probe_fn=lambda _s: True,
+                        log=lambda m: None)
     assert ok and ev == ["install", "launch"]
 
 
@@ -298,7 +469,31 @@ def test_apply_leaves_everything_alone_if_gui_never_exits(tmp_path):
     ok = A.apply_staged(tmp_path / "app", TIP, wait_pid=42, stage_root=_stage_dir(tmp_path), wait_s=0.0,
                         alive=lambda p: True, sleep=lambda s: None,
                         install=lambda *a: ev.append("install"), launch_app=lambda i: ev.append("launch"),
-                        log=lambda m: None)
+                        probe_fn=lambda _s: True, log=lambda m: None)
+    assert not ok and ev == []
+
+
+def test_apply_refuses_unqualified_build_before_touching_the_gui(tmp_path):
+    ev = []
+    stage_root = _stage_dir(tmp_path)
+
+    def boom(_sha):
+        raise OSError("offline")
+
+    for verdict in (lambda _sha: False, boom):
+        ok = A.apply_staged(tmp_path / "app", TIP, wait_pid=42, stage_root=stage_root,
+                            alive=lambda p: ev.append("alive") or False, sleep=lambda s: None,
+                            install=lambda *a: ev.append("install"), launch_app=lambda i: ev.append("launch"),
+                            verdict_fn=verdict, probe_fn=lambda _s: True, log=lambda m: None)
+        assert not ok and ev == []
+
+
+def test_apply_refuses_unhealthy_build_before_touching_the_gui(tmp_path):
+    ev = []
+    ok = A.apply_staged(tmp_path / "app", TIP, wait_pid=42, stage_root=_stage_dir(tmp_path),
+                        alive=lambda p: ev.append("alive") or False, sleep=lambda s: None,
+                        install=lambda *a: ev.append("install"), launch_app=lambda i: ev.append("launch"),
+                        probe_fn=lambda _stage: False, log=lambda m: None)
     assert not ok and ev == []
 
 
@@ -307,7 +502,8 @@ def test_apply_rejects_bad_sha_and_missing_stage_and_relaunches_after_failed_ins
     assert not A.apply_staged(tmp_path, TIP, stage_root=tmp_path / "none", log=lambda m: None)
     ev = []
     ok = A.apply_staged(tmp_path / "app", TIP, stage_root=_stage_dir(tmp_path), install=lambda *a: False,
-                        launch_app=lambda i: ev.append("launch"), log=lambda m: None)
+                        launch_app=lambda i: ev.append("launch"), probe_fn=lambda _s: True,
+                        log=lambda m: None)
     assert not ok and ev == ["launch"]
 
 
@@ -346,3 +542,264 @@ def test_background_work_runs_below_normal_priority():
         assert extra == {"creationflags": 0x00004000}
     else:
         assert cmd[-2:] == ["git", "x"] and ("-n" in cmd or cmd == ["git", "x"]) and "preexec_fn" not in extra
+
+
+# Regression: the service must not confuse files on disk with the live primary.
+def test_current_disk_does_not_hide_stale_running_build(tmp_path):
+    action, events, _ = _cycle(tmp_path, facts={"installed_commit": TIP})
+    assert action == "flip" and events[-1] == ("flip", TIP)
+
+
+def test_unknown_live_identity_is_not_reported_current(tmp_path):
+    action, events, _ = _cycle(tmp_path, facts={"running_commit": None, "installed_commit": TIP})
+    assert action == "flip" and events[-1] == ("flip", TIP)
+
+
+def test_quit_timeout_clears_intent_and_never_installs(monkeypatch, tmp_path):
+    st = _fake_world(monkeypatch, tmp_path, [111])
+
+    def quit_app():
+        raise subprocess.TimeoutExpired("quit", 5)
+
+    assert not A.handoff_and_install(tmp_path, tmp_path / "s", TIP, quit_app=quit_app, timeout=0,
+                                     install=lambda *a: st["events"].append("install"),
+                                     launch_app=lambda i: st["events"].append("launch"))
+    assert st["events"] == []
+    assert st["intent"] == [("write", 111), ("clear",)]
+
+
+def test_dbus_quit_targets_unique_owner_and_checks_pid(monkeypatch):
+    import types
+    monkeypatch.setitem(sys.modules, "launch", types.SimpleNamespace(
+        app_identity=lambda: ("local.cast-control", "/local/cast_control")))
+    run = _fake(lambda cmd: "(':1.42',)\n" if "org.freedesktop.DBus.GetNameOwner" in cmd
+                else "(uint32 111,)\n" if "org.freedesktop.DBus.GetConnectionUnixProcessID" in cmd
+                else "()")
+    assert A.request_primary_quit(111, run=run)
+    assert run.calls[-1][-4:] == ["org.gtk.Actions.Activate", "quit", "[]", "{}"]
+    assert ":1.42" in run.calls[-1]
+    assert not A.request_primary_quit(112, run=run)
+    assert run.calls[-1][-2:] == ["org.freedesktop.DBus.GetConnectionUnixProcessID", ":1.42"]
+
+
+def test_live_build_receipt_is_bound_to_pid_birth_and_install(tmp_path):
+    import pytest
+    if not sys.platform.startswith("linux"):
+        pytest.skip("Linux /proc identity contract")
+    import version
+    proc = tmp_path / "proc"
+    (proc / "sys/kernel/random").mkdir(parents=True)
+    (proc / "sys/kernel/random/boot_id").write_text("boot-one")
+    (proc / "111").mkdir()
+    stat = proc / "111/stat"
+    stat.write_text("111 (name with ) spaces) S " + "0 " * 18 + "1234")
+    cache, root = tmp_path / "cache", tmp_path / "install"
+    assert version.publish_live_revision(cache, root=root, revision=TIP, pid=111, proc=proc)
+    assert version.live_revision(cache, 111, root, proc=proc) == TIP
+    assert version.live_revision(cache, 111, root / "other", proc=proc) is None
+    assert version.live_revision(cache, 112, root, proc=proc) is None
+    stat.write_text("111 (name) S " + "0 " * 18 + "5678")
+    assert version.live_revision(cache, 111, root, proc=proc) is None
+
+
+def test_gather_facts_uses_live_receipt_not_disk(monkeypatch, tmp_path):
+    import types
+    disk, running = TIP, "b" * 40
+    monkeypatch.setitem(sys.modules, "checkout_refresh", types.SimpleNamespace(
+        installed_revision=lambda root: disk))
+    monkeypatch.setitem(sys.modules, "launch", types.SimpleNamespace(gui_instances=lambda **kw: [111]))
+    monkeypatch.setitem(sys.modules, "paths", types.SimpleNamespace(cache_dir=lambda: tmp_path))
+    monkeypatch.setitem(sys.modules, "version", types.SimpleNamespace(live_revision=lambda *a: running))
+    monkeypatch.setitem(sys.modules, "portal_uploads", types.SimpleNamespace(default_upload_root=lambda: tmp_path))
+    assert A.gather_facts(tmp_path)["running_commit"] == running
+    monkeypatch.setitem(sys.modules, "launch", types.SimpleNamespace(gui_instances=lambda **kw: []))
+    assert A.gather_facts(tmp_path)["running_commit"] == disk
+
+
+def test_already_installed_tip_does_not_reinstall(monkeypatch, tmp_path):
+    import types
+    monkeypatch.setitem(sys.modules, "checkout_refresh", types.SimpleNamespace(
+        installed_revision=lambda root: TIP))
+    def forbidden(*a, **kw):
+        raise AssertionError("must not reinstall the current disk build")
+    monkeypatch.setattr(A, "target_name", lambda: "linux")
+    assert A.install_build(tmp_path, tmp_path / "stage", TIP, run=forbidden)
+
+
+def test_activation_requires_exact_live_ack(monkeypatch, tmp_path):
+    import types
+    st = _fake_world(monkeypatch, tmp_path, [111])
+    current = {"revision": "b" * 40}
+    monkeypatch.setitem(sys.modules, "version", types.SimpleNamespace(
+        live_revision=lambda *a: current["revision"]))
+    assert not A.await_live_build(tmp_path, TIP, timeout=0)
+    current["revision"] = TIP
+    assert A.await_live_build(tmp_path, TIP, timeout=0)
+    st["pids"].append(222)
+    assert not A.await_live_build(tmp_path, TIP, timeout=0)
+
+
+def test_timer_preferences_detect_actual_install_target(monkeypatch, tmp_path):
+    # Execute just the pure static method without importing GTK.
+    import ast
+    source = ROOT / "src" / "preferences_update_ui.py"
+    tree = ast.parse(source.read_text(encoding="utf-8"))
+    method = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)
+                  and n.name == "_auto_stage_timer_installed")
+    method.decorator_list = []
+    ns = {"os": os, "sys": sys, "Path": Path}
+    exec(compile(ast.Module(body=[method], type_ignores=[]), str(source), "exec"), ns)
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    unit = tmp_path / "systemd/user"
+    unit.mkdir(parents=True)
+    name = "smoothcast-update.timer"
+    (unit / name).write_text(A.unit_files(tmp_path, "python3")[name])
+    assert not ns["_auto_stage_timer_installed"]()
+    (unit / "timers.target.wants").mkdir()
+    (unit / "timers.target.wants" / name).write_text("enabled")
+    assert ns["_auto_stage_timer_installed"]()
+
+
+def test_stage_reuse_rejects_modified_checkout_without_deleting_it(tmp_path):
+    stage = tmp_path / TIP[:12]
+    stage.mkdir()
+    keep = stage / "keep"
+    keep.write_text("changed", encoding="utf-8")
+    runner = _fake(lambda cmd: TIP if "rev-parse" in cmd else
+                   " M keep" if "status" in cmd else "N")
+    import pytest
+    with pytest.raises(A.StageError, match="local changes"):
+        A.stage_candidate(tmp_path, TIP, run=runner)
+    assert keep.read_text(encoding="utf-8") == "changed"
+    assert not any("clone" in cmd for cmd in runner.calls)
+
+
+def test_new_stage_does_not_borrow_download_cache_objects(tmp_path):
+    runner = _clone_runner(TIP)
+    A.stage_candidate(tmp_path, TIP, run=runner)
+    clone = next(cmd for cmd in runner.calls if "clone" in cmd and "--bare" not in cmd)
+    assert "--shared" not in clone
+
+
+def test_cycle_rechecks_live_safety_after_staging(tmp_path):
+    import pytest
+    initial = dict(running_commit="b" * 40, primaries=1, playback=False,
+                   handoff_ok=False, transfers=False)
+    for change in ({"playback": True}, {"transfers": True}, {"primaries": 2},
+                   {"transfers": None}):
+        current = initial.copy()
+
+        def stage(root, tip):
+            current.update(change)
+            return root / tip[:12]
+
+        action = A.run_once(
+            tmp_path, stage_root=tmp_path / "stage", facts=lambda _: current.copy(),
+            flip=lambda *_: pytest.fail("unsafe flip"),
+            apply=lambda *_: pytest.fail("unsafe install"),
+            tip_fn=lambda: TIP, stage_fn=stage, verdict_fn=lambda _: True,
+            probe_fn=lambda _stage: True, log=lambda _: None)
+        assert action == "wait"
+
+
+def test_cycle_does_not_flip_if_another_update_finished_during_download(tmp_path):
+    import pytest
+    state = dict(running_commit="b" * 40, primaries=1, playback=False,
+                 handoff_ok=False, transfers=False)
+
+    def stage(root, tip):
+        state["running_commit"] = tip
+        return root / tip[:12]
+
+    assert A.run_once(
+        tmp_path, stage_root=tmp_path / "stage", facts=lambda _: state.copy(),
+        flip=lambda *_: pytest.fail("duplicate flip"),
+        apply=lambda *_: pytest.fail("duplicate install"),
+        tip_fn=lambda: TIP, stage_fn=stage, probe_fn=lambda _stage: True,
+        log=lambda _: None) == "none"
+
+
+
+def test_timer_health_probe_uses_installed_venv_when_stage_has_none(tmp_path, monkeypatch):
+    import managed_probe
+    stage = tmp_path / "stage"
+    (stage / "src").mkdir(parents=True)
+    (stage / "src" / "cast_control.py").write_text("pass\n", encoding="utf-8")
+    installed = tmp_path / "installed"
+    runtime = installed / ".venv" / "bin" / "python"
+    runtime.parent.mkdir(parents=True)
+    runtime.touch()
+    seen = []
+
+    def probe(candidate, *, fallback_python=None):
+        seen.append((candidate, fallback_python))
+        return fallback_python == runtime
+
+    monkeypatch.setattr(managed_probe, "default_probe", probe)
+    assert A.health_probe(stage, installed=installed,
+                          run=lambda *a, **k: subprocess.CompletedProcess(a, 0))
+    assert seen == [(stage, runtime)]
+    runtime.unlink()
+    assert not A.health_probe(stage, installed=installed,
+                              run=lambda *a, **k: subprocess.CompletedProcess(a, 0))
+
+
+def test_latest_qualified_tip_prefers_newest_green_first_parent(tmp_path, monkeypatch):
+    installed, green, pending, failed, side = ("a" * 40, "b" * 40, "c" * 40, "d" * 40, "e" * 40)
+    monkeypatch.setattr(A, "_sync_cache", lambda *args: tmp_path)
+    monkeypatch.setattr(A, "_first_parent_history",
+                        lambda *args: [failed, pending, green, installed])
+    monkeypatch.setattr(A, "is_forward", lambda *args, **kw: args[1:] == (installed, green))
+    payload = {"workflow_runs": [
+        {"head_sha": sha, "status": "completed", "conclusion": "success"}
+        for sha in (side, green)]}
+    assert A.latest_qualified_tip(tmp_path, installed, tip_fn=lambda: failed,
+                                 verdict_fn=lambda sha: sha == green,
+                                 fetch=lambda _: payload) == green
+    # A historical success hint is not itself a current verdict.
+    assert A.latest_qualified_tip(tmp_path, installed, tip_fn=lambda: failed,
+                                 verdict_fn=lambda _: False,
+                                 fetch=lambda _: payload) == failed
+
+
+def test_latest_qualified_tip_does_not_choose_older_or_divergent_release(tmp_path, monkeypatch):
+    installed, older, tip = "a" * 40, "b" * 40, "c" * 40
+    monkeypatch.setattr(A, "_sync_cache", lambda *args: tmp_path)
+    monkeypatch.setattr(A, "_first_parent_history", lambda *args: [tip, installed, older])
+    payload = {"workflow_runs": [{"head_sha": older, "status": "completed", "conclusion": "success"}]}
+    assert A.latest_qualified_tip(tmp_path, installed, tip_fn=lambda: tip,
+                                 verdict_fn=lambda sha: sha == older,
+                                 fetch=lambda _: payload) == tip
+
+
+def test_stage_can_pin_recent_first_parent_when_develop_advances(tmp_path):
+    newer = "c" * 40
+
+    def out(cmd):
+        if "clone" in cmd:
+            Path(cmd[-1]).mkdir(parents=True)
+        if "rev-list" in cmd:
+            return newer + "\n" + TIP
+        if "rev-parse" in cmd:
+            return TIP
+        if "log" in cmd:
+            return "N"
+        return ""
+
+    path = A.stage_candidate(tmp_path, TIP, run=_fake(out))
+    assert path == tmp_path / TIP[:12]
+
+
+def test_handoff_does_not_quit_when_rollback_snapshot_fails(monkeypatch, tmp_path):
+    import types
+    st = _fake_world(monkeypatch, tmp_path, [111])
+    monkeypatch.setitem(sys.modules, "checkout_refresh", types.SimpleNamespace(
+        installed_revision=lambda _root: "b" * 40))
+    monkeypatch.setattr(A, "snapshot_install", lambda *a, **kw: None)
+    assert not A.handoff_and_install(
+        tmp_path, tmp_path / "s", TIP,
+        quit_app=lambda: st["events"].append("quit"),
+        install=lambda *a: st["events"].append("install"),
+        launch_app=lambda _i: st["events"].append("launch"), log=lambda _m: None)
+    assert st["events"] == [] and st["intent"] == [] and st["pids"] == [111]

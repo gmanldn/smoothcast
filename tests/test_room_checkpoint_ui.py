@@ -1,4 +1,4 @@
-"""GTK-free recovery prompt and queue checkpoint wiring tests."""
+"""GTK-free automatic queue recovery and checkpoint wiring tests."""
 from __future__ import annotations
 
 import textwrap
@@ -8,39 +8,6 @@ from types import SimpleNamespace
 from gui_source import main_window_methods
 import room_checkpoint
 import room_checkpoint_ui
-
-
-class FakeDialog:
-    instances = []
-
-    def __init__(self, title, detail):
-        self.title = title
-        self.detail = detail
-        self.responses = []
-        self.callback = None
-        type(self).instances.append(self)
-
-    @classmethod
-    def new(cls, title, detail):
-        return cls(title, detail)
-
-    def add_response(self, key, label):
-        self.responses.append((key, label))
-
-    def set_default_response(self, _key):
-        pass
-
-    def set_close_response(self, _key):
-        pass
-
-    def set_response_appearance(self, *_args):
-        pass
-
-    def connect(self, _signal, callback):
-        self.callback = callback
-
-    def present(self, _parent):
-        pass
 
 
 def recovery_type():
@@ -63,8 +30,6 @@ def window(checkpoint, *, selftest=False, live_room=True):
             self.app = SimpleNamespace(selftest=selftest)
             self._room_checkpoint_file = checkpoint
             self._portal = object() if live_room else None
-            self._queue_revision = 0
-            self._observed_queue = ()
             self.session = object()
             self.tracker = object()
             self._room_checkpoint_last = None
@@ -75,20 +40,10 @@ def window(checkpoint, *, selftest=False, live_room=True):
             self.rebuilds = 0
             self.toasts = []
             self.logs = []
-            ctl = room_checkpoint_ui.RoomCheckpointController(self, adw=SimpleNamespace(
-                AlertDialog=FakeDialog,
-                ResponseAppearance=SimpleNamespace(SUGGESTED=1),
-            ))
+            ctl = room_checkpoint_ui.RoomCheckpointController(self)
             self._offer_room_recovery = ctl.offer_recovery
             self._recover_room_checkpoint = ctl.recover
             self._discard_room_checkpoint = ctl.discard
-
-        def _portal_observe_queue(self):
-            items = tuple(self.queue)
-            if items != self._observed_queue:
-                self._observed_queue = items
-                self._queue_revision += 1
-            return self._queue_revision
 
         def _rebuild_queue(self):
             self.rebuilds += 1
@@ -102,8 +57,7 @@ def window(checkpoint, *, selftest=False, live_room=True):
     return TestWindow()
 
 
-def test_startup_prompt_restores_paths_without_restoring_playback(tmp_path):
-    FakeDialog.instances.clear()
+def test_startup_restores_paths_automatically_without_prompt_or_playback(tmp_path):
     files = []
     for index in range(10):
         media = tmp_path / f"{index}.mkv"
@@ -115,39 +69,42 @@ def test_startup_prompt_restores_paths_without_restoring_playback(tmp_path):
 
     owned_session, tracker = host.session, host.tracker
     host._offer_room_recovery()
-    dialog = FakeDialog.instances[-1]
-    assert dialog.title == "Recover previous room?"
-    assert "Playback and old guest sessions will not resume" in dialog.detail
-    assert {response for response, _label in dialog.responses} == {"keep", "discard", "recover"}
-    dialog.callback(dialog, "recover")
 
     assert host.queue == files
     assert host.selected_index is None
     assert host.queue_durations == {}
     assert host.rebuilds == 1
     assert host.toasts == [("Recovered 10 queued item(s)", False)]
-    dialog.callback(dialog, "recover")
-    assert host.queue == files
-    assert host.rebuilds == 1  # Replayed responses cannot restore the same checkpoint twice.
     assert host.session is owned_session and host.tracker is tracker
 
 
-def test_discard_clears_saved_room_and_damaged_file_is_not_silently_removed(tmp_path):
-    FakeDialog.instances.clear()
+def test_startup_recovers_available_items_and_reports_missing_ones(tmp_path):
+    present = tmp_path / "present.mkv"
+    present.write_bytes(b"film")
+    missing = tmp_path / "missing.mkv"
+    checkpoint = tmp_path / "room.json"
+    room_checkpoint.write_checkpoint(checkpoint, [str(present), str(missing)])
+    host = window(checkpoint)
+
+    host._offer_room_recovery()
+
+    assert host.queue == [str(present)]
+    assert host.rebuilds == 1
+    assert host.toasts == [("Recovered 1 item(s); skipped 1 unavailable item(s)", False)]
+
+
+def test_damaged_checkpoint_is_kept_for_inspection_without_a_prompt(tmp_path):
     checkpoint = tmp_path / "room.json"
     checkpoint.write_text("{bad json", encoding="utf-8")
     host = window(checkpoint)
 
     host._offer_room_recovery()
-    dialog = FakeDialog.instances[-1]
-    assert dialog.title == "Previous room could not be read"
+
     assert checkpoint.exists()
-    dialog.callback(dialog, "keep")
-    assert checkpoint.exists()
-    host._offer_room_recovery()
-    discard_dialog = FakeDialog.instances[-1]
-    discard_dialog.callback(discard_dialog, "discard")
-    assert room_checkpoint.load_checkpoint(checkpoint).items == ()
+    assert host.queue == []
+    assert host.rebuilds == 0
+    assert host.toasts == []
+    assert "kept for inspection" in host.logs[0].lower()
 
 
 def test_guest_and_queue_auth_state_are_not_checkpointed(tmp_path):
@@ -169,37 +126,17 @@ def test_guest_and_queue_auth_state_are_not_checkpointed(tmp_path):
 
 
 def test_selftest_mode_never_reads_or_writes_room_state(tmp_path):
-    FakeDialog.instances.clear()
     checkpoint = tmp_path / "room.json"
+    saved = tmp_path / "film.mkv"
+    saved.write_bytes(b"film")
+    room_checkpoint.write_checkpoint(checkpoint, [str(saved)])
     host = window(checkpoint, selftest=True)
     host._offer_room_recovery()
-    host.queue = [str(tmp_path / "film.mkv")]
+    assert host.queue == []
+    host.queue = [str(saved)]
     host._save_room_checkpoint()
-    assert FakeDialog.instances == []
-    assert not checkpoint.exists()
-
-
-
-def test_late_prompt_responses_do_not_replace_or_clear_a_new_room_queue(tmp_path):
-    old_file = tmp_path / "old.mkv"
-    new_file = tmp_path / "new.mkv"
-    for media in (old_file, new_file):
-        media.write_bytes(b"movie")
-    for action in ("recover", "discard"):
-        checkpoint = tmp_path / f"{action}.json"
-        room_checkpoint.write_checkpoint(checkpoint, [str(old_file)])
-        host = window(checkpoint)
-        owned_session, tracker = host.session, host.tracker
-        host._offer_room_recovery()
-        dialog = FakeDialog.instances[-1]
-        host.queue = [str(new_file)]
-        host._save_room_checkpoint()
-        dialog.callback(dialog, action)
-        assert host.queue == [str(new_file)]
-        assert room_checkpoint.load_checkpoint(checkpoint).items == (str(new_file),)
-        assert host.rebuilds == 0
-        assert host.session is owned_session and host.tracker is tracker
-        assert host.toasts == [("The room queue has changed. The current queue was kept.", True)]
+    assert host.rebuilds == 0
+    assert room_checkpoint.load_checkpoint(checkpoint).items == (str(saved),)
 
 
 def test_empty_or_local_only_queue_does_not_create_a_room_checkpoint(tmp_path):
@@ -234,3 +171,34 @@ def test_name_only_change_is_saved_and_restored_before_queue_rebuild(tmp_path):
     restored._rebuild_queue = rebuild
     restored._recover_room_checkpoint()
     assert restored.rebuilds == 1
+
+
+def test_discard_clears_saved_room(tmp_path):
+    checkpoint = tmp_path / "room.json"
+    media = tmp_path / "movie.mkv"
+    media.write_bytes(b"film")
+    room_checkpoint.write_checkpoint(checkpoint, [str(media)])
+    host = window(checkpoint)
+
+    host._discard_room_checkpoint()
+
+    assert room_checkpoint.load_checkpoint(checkpoint).items == ()
+
+
+def test_injected_checkpoint_path_never_needs_gtk(tmp_path, monkeypatch):
+    """All controller operations must use the injected path before a GUI import."""
+    import pytest
+
+    def unexpected_default():
+        pytest.fail("injected recovery path consulted GUI-only default")
+
+    monkeypatch.setattr(room_checkpoint_ui, "_default_checkpoint", unexpected_default)
+    checkpoint = tmp_path / "injected-room.json"
+    media = tmp_path / "movie.mkv"
+    media.write_bytes(b"film")
+    room_checkpoint.write_checkpoint(checkpoint, [str(media)])
+    host = window(checkpoint)
+    host._offer_room_recovery()
+    assert host.queue == [str(media)]
+    host._discard_room_checkpoint()
+    assert room_checkpoint.load_checkpoint(checkpoint).items == ()

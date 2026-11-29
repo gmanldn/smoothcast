@@ -17,13 +17,14 @@ APP_ENTRY = "src/cast_control.py"
 VENV_PYTHONS = (".venv/bin/python", ".venv/bin/python3", ".venv/Scripts/python.exe")
 
 
-def default_probe(generation: Path) -> bool:
+def default_probe(generation: Path, *, fallback_python: Path | None = None) -> bool:
     """Return True only when the runtime satisfies the staged generation."""
     generation = Path(generation)
     if not (generation / APP_ENTRY).is_file():
         return False
+    fallback = Path(fallback_python) if fallback_python is not None else Path(sys.executable)
     python = next((generation / part for part in VENV_PYTHONS
-                   if (generation / part).is_file()), Path(sys.executable))
+                   if (generation / part).is_file()), fallback)
     if not bootstrap.python_ok(python):
         return False
     if not bootstrap.works(python, bootstrap.GUI_CHECK):

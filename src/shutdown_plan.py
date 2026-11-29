@@ -149,9 +149,14 @@ class ShutdownLedger:
                      "ended": int(self._clock())})
 
     def summary(self) -> dict:
+        """Return classified exits and their unclean fraction (0–1), or None before any exits."""
         data = self._read()
-        return {"clean_exits": self._count(data.get("clean")),
-                "unclean_exits": self._count(data.get("unclean")),
+        clean = self._count(data.get("clean"))
+        unclean = self._count(data.get("unclean"))
+        total = clean + unclean
+        return {"clean_exits": clean,
+                "unclean_exits": unclean,
+                "unclean_exit_ratio": round(unclean / total, 4) if total else None,
                 "last_shutdown_ms": data.get("last_ms"),
                 "last_overruns": data.get("last_overruns", [])}
 

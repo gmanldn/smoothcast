@@ -14,6 +14,10 @@ on:
       - 'src/cli.py'
       - 'tests/test_setup_bootstrap.py'
       - 'src/mesh_service.py'
+      - 'src/mesh_http.py'
+      - 'tests/test_mesh_http.py'
+      - 'src/room_checkpoint_ui.py'
+      - 'tests/test_room_checkpoint_ui.py'
       - 'src/mesh_acquisition_activity.py'
       - 'tests/test_mesh_acquisition_activity.py'
       - 'src/cast_mesh.py'
@@ -82,6 +86,7 @@ jobs:
           tests/test_setup_bootstrap.py::SetupContractTests::test_optional_link_tools_readonly_never_installs_or_hides_probe_failure
           tests/test_setup_bootstrap.py::SetupContractTests::test_optional_link_tools_existing_executables_do_not_install
           tests/test_mesh_acquisition_activity.py
+          tests/test_mesh_http.py
           tests/test_mesh_service.py::test_app_hook_advertises_only_enabled_local_link_workers
           tests/test_openapi_contract.py
           tests/test_portal_guest_ux.py

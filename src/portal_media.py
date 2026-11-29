@@ -214,7 +214,9 @@ def serve_transcode(handler, path: str | os.PathLike[str], kind: str,
     with transcode_slot():
         proc = popen(
             ffmpeg_command(ffmpeg, str(path), kind, start),
-            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            # FileIO reads available bytes rather than waiting to fill a
+            # BufferedReader's 64 KiB request (notably the initial MP4 header).
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, bufsize=0,
             stderr=subprocess.DEVNULL, close_fds=True,
             **process_priority.launch_kwargs())
         process_priority.lower(proc)

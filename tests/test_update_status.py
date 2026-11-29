@@ -218,12 +218,46 @@ def test_updated_build_does_not_offer_rollback_during_playback():
 
 
 def test_preferences_facts_are_offline_and_never_claim_a_phase(tmp_path):
-    facts = uf.facts_for_preferences({"update_channel": "main", "check_release_updates": True}, root=tmp_path)
+    facts = uf.facts_for_preferences({"update_channel": "main", "check_release_updates": True},
+                                     root=tmp_path, stage_root=tmp_path / "none")
     assert facts.channel == "main" and facts.checks_enabled and facts.phase == "idle"
     assert facts.running_commit is None and facts.require_signature is True
+    assert not facts.pinned and facts.qualified is None
     status = us.describe(facts)
     assert "main" in status.running_line and not status.running_new_version
     assert facts.playing is False
+
+
+def test_preferences_show_a_staged_flat_build_and_its_verdict(tmp_path):
+    app, stage = tmp_path / "app", tmp_path / "staged"
+    (app / "src").mkdir(parents=True)
+    (app / "src" / ".smoothcast-build").write_text(A + "\n")
+    (stage / B[:12]).mkdir(parents=True)
+    (stage / "staged.json").write_text('{"commit": "%s", "qualified": false}' % B)
+    facts = uf.facts_for_preferences({"check_release_updates": True}, root=app, stage_root=stage)
+    assert facts.phase == "staged" and facts.candidate == B and facts.staged_commit == B
+    assert facts.running_commit == A and facts.pinned and facts.qualified is False
+    status = us.describe(facts)
+    assert status.state == "waiting_checks" and "restart_now" not in status.actions
+    (stage / "staged.json").write_text('{"commit": "%s", "qualified": true}' % B)
+    status = us.describe(uf.facts_for_preferences({"check_release_updates": True}, root=app, stage_root=stage))
+    assert status.state == "ready" and "restart_now" in status.actions
+    (stage / "staged.json").write_text('{"commit": "%s"}' % B)
+    status = us.describe(uf.facts_for_preferences({"check_release_updates": True}, root=app, stage_root=stage))
+    assert status.state == "waiting_checks"
+
+
+def test_stage_markers_are_ignored_for_checkouts_and_missing_stages(tmp_path):
+    app, stage = tmp_path / "app", tmp_path / "staged"
+    app.mkdir()
+    stage.mkdir()
+    (stage / "staged.json").write_text('{"commit": "%s", "qualified": true}' % A)
+    facts = uf.facts_for_preferences({"check_release_updates": True}, root=app, stage_root=stage)
+    assert facts.phase == "idle" and facts.candidate is None and not facts.pinned
+    (stage / A[:12]).mkdir()
+    (app / ".git").mkdir()
+    facts = uf.facts_for_preferences({"check_release_updates": True}, root=app, stage_root=stage)
+    assert facts.phase == "idle" and facts.staged_commit is None
 
 
 def test_managed_install_facts_show_staged_reference_and_corrupt_records_fail_quiet(tmp_path):

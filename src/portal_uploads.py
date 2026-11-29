@@ -237,6 +237,7 @@ class _Upload:
     client: str = ""
     created_at: float = 0.0
     last_at: float = 0.0
+    last_progress: float = 0.0
     cancelled: bool = False
     received: int = 0
     committed: int = 0
@@ -261,6 +262,14 @@ class _Upload:
     # Last monotonic time a durable checkpoint was taken; bounds staleness.
     last_checkpoint: float = 0.0
     lock: threading.Lock = field(default_factory=threading.Lock)
+    progress_changed: threading.Condition = field(default_factory=threading.Condition, repr=False)
+
+
+def _cancel_progress(upload: _Upload) -> None:
+    """Publish cancellation and wake any growing-file consumer immediately."""
+    with upload.progress_changed:
+        upload.cancelled = True
+        upload.progress_changed.notify_all()
 
 
 class UploadManager:
@@ -402,7 +411,8 @@ class UploadManager:
                         os.close(fd)
                 upload = _Upload(
                     upload_id, data["owner"], name, suffix, size, partial,
-                    created_at=float(created_at), last_at=float(last_at), received=committed,
+                    created_at=float(created_at), last_at=float(last_at), last_progress=float(last_at),
+                    received=committed,
                     committed=committed, queue_only=True, audio_only=audio_only,
                     last_checkpoint=float(last_at),
                     batch_index=(data.get("batch_index") if type(data.get("batch_index")) is int else 0),
@@ -476,7 +486,7 @@ class UploadManager:
                     except OSError:
                         continue
                     self._remove_metadata(upload_id)
-                    upload.cancelled = True
+                    _cancel_progress(upload)
                     self._uploads.pop(upload_id)
             finally:
                 upload.lock.release()
@@ -530,6 +540,7 @@ class UploadManager:
             now = self._clock()
             upload = _Upload(upload_id, owner_key, name, suffix, size_value, partial,
                              client=str(client or "")[:64], created_at=now, last_at=now,
+                             last_progress=now,
                              last_checkpoint=now,
                              queue_only=bool(queue_only or audio_only),
                              audio_only=audio_only, cast_target=cast_target if not (queue_only or audio_only) else None)
@@ -811,7 +822,10 @@ class UploadManager:
                     upload.last_checkpoint = now
                     upload.last_at = now
                     self._write_metadata(upload)
-                upload.received = received
+                with upload.progress_changed:
+                    upload.received = received
+                    upload.last_progress = self._clock()
+                    upload.progress_changed.notify_all()
             except BaseException:  # noqa: BLE001 - roll back the in-memory append then re-raise
                 # The append is one in-memory transaction too: never report
                 # bytes that rollback removed from the partial file.
@@ -873,8 +887,9 @@ class UploadManager:
         upload.early_cast = "requested"
         upload.keep_partial = True
         growing_http.register(upload.partial_path, growing_http.PartialFile(
-            upload.partial_path, upload.size, lambda: (upload.received, upload.last_at),
-            lambda: upload.cancelled, clock=self._clock))
+            upload.partial_path, upload.size,
+            lambda: (upload.received, upload.last_progress),
+            lambda: upload.cancelled, changed=upload.progress_changed, clock=self._clock))
         return True
 
     def finalize(self, owner: str, upload_id: str, *,
@@ -947,7 +962,7 @@ class UploadManager:
                     if upload.complete_path != upload.partial_path:
                         upload.complete_path.unlink(missing_ok=True)
                     upload.complete_path = None
-                    upload.cancelled = True
+                    _cancel_progress(upload)
                     upload.partial_path.unlink(missing_ok=True)
                     message = ("The uploaded file is not readable audio" if upload.audio_only
                                else "The uploaded file is not readable media")
@@ -962,7 +977,7 @@ class UploadManager:
                     if upload.complete_path != upload.partial_path:
                         upload.complete_path.unlink(missing_ok=True)
                     upload.complete_path = None
-                    upload.cancelled = True
+                    _cancel_progress(upload)
                     upload.partial_path.unlink(missing_ok=True)
                     message = (
                         "Choose a readable audio file up to 24 hours long"
@@ -1001,7 +1016,7 @@ class UploadManager:
             except FileNotFoundError:
                 pass
             self._remove_metadata(upload_id)
-            upload.cancelled = True
+            _cancel_progress(upload)
             growing_http.unregister(upload.partial_path)
             with self._lock:
                 self._uploads.pop(upload_id, None)
@@ -1020,7 +1035,7 @@ class UploadManager:
             targets = []
             for upload_id, upload in list(self._uploads.items()):
                 if upload.owner in owner_keys:
-                    upload.cancelled = True
+                    _cancel_progress(upload)
                     targets.append(upload)
                     self._uploads.pop(upload_id, None)
         for upload in targets:
@@ -1045,7 +1060,7 @@ class UploadManager:
             self._uploads.clear()
         for upload in uploads:
             with upload.lock:
-                upload.cancelled = True
+                _cancel_progress(upload)
                 if (upload.complete_path is None
                         and upload.early_cast not in {"requested", "active"}):
                     try:

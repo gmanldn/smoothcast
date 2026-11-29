@@ -107,3 +107,19 @@ def test_default_probe_activates_a_staged_generation(tmp_path):
         assert ma.read_active(root)["current"] == commit
     finally:
         mock.patch.stopall()
+
+
+@pytest.mark.parametrize("with_venv", [False, True])
+def test_probe_explicit_installed_fallback_never_overrides_stage_runtime(tmp_path, with_venv):
+    gen = generation(tmp_path, with_venv=with_venv)
+    installed_python = tmp_path / "installed" / ".venv" / "bin" / "python"
+    installed_python.parent.mkdir(parents=True)
+    installed_python.touch()
+    seen = []
+    with mock.patch.object(bootstrap, "check_tools", return_value=[]), \\
+         mock.patch.object(bootstrap, "python_ok", return_value=True), \\
+         mock.patch.object(bootstrap, "works",
+                           side_effect=lambda p, _code, **_: seen.append(Path(p)) or True):
+        assert mp.default_probe(gen, fallback_python=installed_python)
+    expected = gen / ".venv" / "bin" / "python" if with_venv else installed_python
+    assert seen == [expected] * 2

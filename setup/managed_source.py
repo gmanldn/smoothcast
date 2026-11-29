@@ -13,6 +13,7 @@ fetch of the selected branch (and tags when provenance is verified).
 from __future__ import annotations
 
 from datetime import datetime
+import os
 import re
 import subprocess
 import shutil
@@ -31,11 +32,20 @@ class SourceError(ValueError):
     """Candidate cannot be trusted or acquired; nothing was staged."""
 
 
+def _git_env() -> dict[str, str]:
+    """Do not allow an invoking checkout to redirect candidate Git operations."""
+    env = {key: value for key, value in os.environ.items()
+           if not key.startswith("GIT_")}
+    env.update(GIT_TERMINAL_PROMPT="0", GIT_ASKPASS="true", LC_ALL="C")
+    return env
+
+
 def _git(repo: Path, args: list[str], timeout: int) -> str | None:
     """Return stdout for a successful git command, else None (never raises)."""
     try:
         result = subprocess.run(["git", "-C", str(repo), *args], capture_output=True,
-                                text=True, encoding="utf-8", errors="replace", timeout=timeout, check=False)
+                                text=True, encoding="utf-8", errors="replace", timeout=timeout,
+                                stdin=subprocess.DEVNULL, env=_git_env(), check=False)
     except (OSError, subprocess.SubprocessError):
         return None
     return result.stdout.strip() if result.returncode == 0 else None
@@ -67,7 +77,7 @@ def signed_provenance(repo: Path, commit: str, timeout: int = GIT_TIMEOUT) -> bo
         return True
     _git(repo, ["fetch", "--quiet", "--tags", "origin"], timeout)
     tags = (_git(repo, ["tag", "--points-at", commit], timeout) or "").splitlines()
-    return any(_git(repo, ["verify-tag", tag], timeout) is not None for tag in tags[:MAX_TAGS])
+    return any(_git(repo, ["verify-tag", "--", tag], timeout) is not None for tag in tags[:MAX_TAGS])
 
 
 def export_manifest(repo: Path, commit: str, scratch: Path,
@@ -81,7 +91,8 @@ def export_manifest(repo: Path, commit: str, scratch: Path,
     try:
         with archive.open("wb") as sink:
             result = subprocess.run(["git", "-C", str(repo), "archive", "--format=tar", commit],
-                                    stdout=sink, stderr=subprocess.PIPE, timeout=timeout, check=False)
+                                    stdout=sink, stderr=subprocess.PIPE, timeout=timeout,
+                                    stdin=subprocess.DEVNULL, env=_git_env(), check=False)
     except (OSError, subprocess.SubprocessError) as exc:
         raise SourceError(f"Could not export the candidate: {exc}") from exc
     if result.returncode or not archive.stat().st_size:

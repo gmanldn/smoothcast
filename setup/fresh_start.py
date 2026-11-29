@@ -2,10 +2,11 @@
 
 A Python process cannot relaunch its own threads; only a new process resets
 them. This module stops a primary that no longer answers (or any primary when
-`--fresh` is given) and then reaps every helper and stale stream file through
-`startup_cleanup`. It never contacts a receiver and only signals same-user
-processes whose birth time and command line are unchanged since inspection,
-using the same psutil handle for the signal so PID reuse cannot redirect it.
+`--fresh` or `--clean` is given) and then reaps every helper and stale stream
+file through `startup_cleanup`. It never contacts a receiver and only signals
+same-user processes whose birth time and command line are unchanged since
+inspection, using the same psutil handle for the signal so PID reuse cannot
+redirect it.
 """
 from __future__ import annotations
 
@@ -20,12 +21,12 @@ try:  # psutil is a runtime dependency; without it we fail closed.
 except ImportError:  # pragma: no cover - exercised through the None branch
     psutil = None  # type: ignore[assignment]
 
-FRESH_ARG = "--fresh"
+FRESH_ARGS = frozenset({"--fresh", "--clean"})
 
 
 def take_flag(args: list[str]) -> tuple[bool, list[str]]:
-    """Remove `--fresh` from the launch arguments; report whether it was given."""
-    rest = [arg for arg in args if arg != FRESH_ARG]
+    """Remove `--fresh`/`--clean` from the launch arguments; report either one."""
+    rest = [arg for arg in args if arg not in FRESH_ARGS]
     return len(rest) != len(args), rest
 
 
