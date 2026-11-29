@@ -56,10 +56,21 @@ def test_workflow_is_serialised_and_never_pushes_develop():
     text = (Path(__file__).resolve().parents[1] / ".github/workflows/auto-patch.yml").read_text()
     assert "group: smoothcast-develop-patch-writer" in text
     assert "cancel-in-progress: false" in text
-    assert '--base develop --head "$branch"' in text
-    assert '--match-head-commit "$head"' in text
-    assert 'git merge-base --is-ancestor "$head" origin/develop' in text
-    assert 'git push origin "$head:refs/heads/$branch"' in text
+    assert '--base develop --head "$BRANCH"' in text
+    assert '--match-head-commit "$EXPECTED_HEAD"' in text
+    assert 'git merge-base --is-ancestor "$EXPECTED_HEAD" origin/develop' in text
+    assert 'git push origin "$CANDIDATE_HEAD:refs/heads/$BRANCH"' in text
+
+
+def test_workflow_scopes_admin_token_to_exact_head_merge():
+    text = (Path(__file__).resolve().parents[1] / ".github/workflows/auto-patch.yml").read_text()
+    publish, merge = text.split("      - name: Merge PATCH with protected-ref token", 1)
+    assert "GH_TOKEN: ${{ github.token }}" in publish
+    assert "gh pr create" in publish
+    assert "GH_TOKEN: ${{ secrets.SC_PATCH_TOKEN || github.token }}" in merge
+    assert "gh pr merge" in merge
+    assert "gh pr create" not in merge
+    assert "python3 scripts/ci/auto_patch.py" in publish.split("      - name: Publish candidate branch and PR", 1)[0]
 
 
 @pytest.mark.skipif(shutil.which("bash") is None, reason="requires Bash")
@@ -69,9 +80,9 @@ def test_release_branch_probe_fails_closed(status, expected):
     block = workflow.split("          probe_status=0", 1)[1].split(
         '          pr="$(gh pr list', 1)[0]
     script = """set -euo pipefail
-branch=release
-head=new
-base=base
+BRANCH=release
+CANDIDATE_HEAD=new
+BASE=base
 git() {
     case "$1" in
         ls-remote) printf 'existing\\trefs/heads/release\\n'; return "$PROBE_STATUS";;
@@ -99,7 +110,7 @@ def test_superseded_release_is_rejected_before_branch_publication(current, expec
     block = workflow.split("          # Do not publish candidates", 1)[1]
     block = block.split("\n", 1)[1].split("          # Unique deterministic branch", 1)[0]
     script = """set -euo pipefail
-base=base
+BASE=base
 git() {
     case "$1" in
         fetch) return 0;;
