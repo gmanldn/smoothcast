@@ -124,9 +124,9 @@ class SnapshotReader:
 
     def __init__(self, *, clock=time.monotonic):
         self._clock = clock
-        self._pending = None
+        self._pending: object | None = None
         self._next = 0.0
-        self._sample = None
+        self._sample: dict | None = None
         self._expires = 0.0
 
     def get(self, directory, submit) -> dict | None:
