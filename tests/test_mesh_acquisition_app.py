@@ -277,3 +277,21 @@ def test_composite_routes_search_to_capable_peer_not_legacy_worker(tmp_path):
         assert not composite.search_available()
     finally:
         srv.close()
+
+
+def test_reattaching_transport_preserves_live_ledger_and_routes_through_new_bridge(tmp_path):
+    remote, _, _, srv = make(tmp_path)
+    try:
+        ledger, host, collector = remote.ledger, remote.host, remote.collector
+        ledger.create("active-job", core.source_key("youtube", VIDEO), 0.0)
+        ledger.assign("active-job", WORKER, 0.0)
+        sent = []
+        replacement = NS(host=None, send=lambda node, message: sent.append((node, message)))
+        remote.attach(replacement)
+        assert remote.ledger is ledger and remote.host is host and remote.collector is collector
+        assert replacement.host is host
+        assert "active-job" in ledger.jobs
+        host._send(WORKER, {"probe": True})
+        assert sent == [(WORKER, {"probe": True})]
+    finally:
+        srv.close()

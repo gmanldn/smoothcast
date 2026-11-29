@@ -560,3 +560,71 @@ def test_slow_cache_write_does_not_block_mesh_loop_or_overlap_restart(tmp_path, 
             assert service._retired_cache_writer.stop(timeout=2)
     assert service.start()
     service.stop()
+
+
+def test_exited_loop_recovers_same_owner_and_rebinds_portal(tmp_path):
+    import cast_mesh
+
+    service = make(tmp_path, "recovery")
+    window = FakeWindow()
+    window._mesh = service
+    window.session = object()
+    session = window.session
+    assert service.start()
+    identity, old_loop, old_feed = service.node_id, service._loop, service.feed
+    try:
+        old_loop.stop()
+        assert not service.healthy()
+        assert cast_mesh.recover(window, service)
+        assert wait_for(lambda: service.healthy() and service.feed is not old_feed
+                        and window._portal.server.mesh_feed is service.feed)
+        assert service.node_id == identity and service._loop is not old_loop
+        assert window._mesh is service and window.session is session
+        assert not cast_mesh.recover(window, service)
+    finally:
+        service.retire()
+        if service._recovery_thread is not None:
+            service._recovery_thread.join(8)
+        service.stop()
+        window._portal.server.mesh_feed = None
+
+
+def test_recovery_is_single_flight_and_retirement_fences_late_start(tmp_path, monkeypatch):
+    service = make(tmp_path, "recover-fence")
+    entered, release = threading.Event(), threading.Event()
+    ready = []
+
+    def build():
+        entered.set()
+        release.wait(5)
+
+    monkeypatch.setattr(service, "_build", build)
+    try:
+        assert service.request_recovery(lambda: ready.append(True))
+        assert entered.wait(2)
+        for _ in range(100):
+            assert not service.request_recovery(lambda: ready.append(False))
+        service.retire()
+    finally:
+        release.set()
+        service._recovery_thread.join(5)
+    assert not service._recovery_thread.is_alive()
+    assert not ready
+    assert not service.start()
+    assert not service.request_recovery(lambda: ready.append(False))
+    service.stop()
+
+
+def test_failed_recovery_observes_backoff(tmp_path, monkeypatch):
+    service = make(tmp_path, "backoff")
+    now = [100.0]
+    monkeypatch.setattr(svc.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(service, "start", lambda: False)
+    assert service.request_recovery(lambda: pytest.fail("not recovered"))
+    service._recovery_thread.join(2)
+    assert service._recovery_after == 101
+    assert not service.request_recovery(lambda: pytest.fail("too soon"))
+    now[0] = 101
+    assert service.request_recovery(lambda: pytest.fail("not recovered"))
+    service._recovery_thread.join(2)
+    assert service._recovery_after == 103
