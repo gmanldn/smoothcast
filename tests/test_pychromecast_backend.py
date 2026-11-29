@@ -379,6 +379,29 @@ def test_status_commands_and_direct_media_use_the_persistent_cast():
     backend.close()
 
 
+def test_timed_out_cast_load_is_not_reissued():
+    cast = FakeCast()
+    backend, _browser = discovered_backend([cast])
+    backend.scan(timeout=0)
+    url = "http://192.168.1.5/movie-" + "a" * 32 + ".m3u8"
+    load_attempts = []
+
+    def timed_out_load(media_url, content_type, **_options):
+        load_attempts.append((media_url, content_type))
+        raise TimeoutError("receiver acknowledgement timed out")
+
+    cast.media_controller.play_media = timed_out_load
+    backend._request_timeout_errors = (TimeoutError,)
+    try:
+        with mock.patch("pychromecast_backend.log_backend_failure"):
+            assert backend.command("Living Room", "cast", url) == (
+                False, castctl.COMMAND_TIMEOUT_MESSAGE,
+            )
+        assert load_attempts == [(url, "application/vnd.apple.mpegurl")]
+    finally:
+        backend.close()
+
+
 def test_receiver_exception_details_stay_out_of_command_results():
     cast = FakeCast()
     backend, _browser = discovered_backend([cast])
