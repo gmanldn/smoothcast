@@ -325,7 +325,7 @@ class StartupCleanupTests(unittest.TestCase):
         worker = source.split("    def _start_startup_cleanup", 1)[1].split(
             "    def _report_startup_cleanup", 1
         )[0]
-        self.assertIn("threading.Thread(target=recover", worker)
+        self.assertIn("runtime.spawn_daemon(\"startup-recovery\", runtime.scope(), recover", worker)
         self.assertIn("startup_cleanup.cleanup_before_window(", worker)
         self.assertIn("keep_streaming=keep_streaming", worker)
         self.assertIn("GLib.idle_add(self._report_startup_cleanup, window)", worker)
