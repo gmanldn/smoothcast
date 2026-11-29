@@ -43,6 +43,13 @@ Source of truth: `src/portal_uploads.py` (`UploadManager`). Tests:
   the conservative default. This improves adaptation without changing the
   sequential byte-range contract. Authenticated owner rebind after a full
   portal process restart remains open in #568.
+- **Progressive input.** When the early-cast policy accepts a growing upload,
+  FFmpeg reads it through the private loopback Range server instead of opening
+  the partial path directly. Reads wait on the upload watermark, so a paused
+  producer does not look like end of file. The loopback URL is released when
+  its casting session stops; the completed-file, probe and subtitle paths stay
+  local and unchanged. Receiver confirmation remains the boundary for reporting
+  playback as started.
 
 ## 100 MiB RAM-backed comparison (27 Nov 2026)
 
