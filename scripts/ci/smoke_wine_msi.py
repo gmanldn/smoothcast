@@ -44,8 +44,16 @@ def run(args: list[str], env: dict[str, str], cwd: Path, timeout: int = 120) -> 
                             capture_output=True, text=True, errors="replace",
                             timeout=timeout, check=False)
     if result.returncode:
-        raise InstallerError(f"{args[:2]} failed ({result.returncode}): "
-                             f"{(result.stderr or result.stdout)[-1500:]}")
+        output = "\n".join(
+            part for part in (result.stderr, result.stdout)
+            if isinstance(part, str) and part.strip()
+        )
+        if not output:
+            output = "<no stdout or stderr>"
+        raise InstallerError(
+            f"command {args!r} failed with exit code {result.returncode}; "
+            f"cwd={str(cwd)!r}; output:\n{output[-3000:]}"
+        )
     return result.stdout.strip()
 
 
