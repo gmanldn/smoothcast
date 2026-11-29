@@ -73,6 +73,7 @@ def window(*names, playing=True):
             self.session = None
             self.media = None
             self.busy = False
+            self._closing = False
             self.device_state = "PLAYING"
             self.tracker = position_tracker.PositionTracker()
             self.tracker.start(10.0, 200.0, playing)
@@ -93,6 +94,7 @@ def window(*names, playing=True):
 
 
 def run_restart(w, session, *, paused):
+    w.session = session
     w.device_state = "PAUSED" if paused else "PLAYING"
     w.tracker.start(10.0, 200.0, not paused)
     media = SimpleNamespace(path=pathlib.Path("/film.mkv"), duration=200.0)
@@ -122,6 +124,41 @@ def test_restart_applies_current_preferences_not_stale_session_settings():
     assert kwargs["audio_track_index"] == -1
 
 
+def test_takeover_before_queued_restart_work_prevents_receiver_commands():
+    w, jobs, _ = window("_restart_at", "_detect_external")
+    w.external = False
+    session = mock.Mock()
+    session.mode = "transcode"
+    session.state = state()
+    session.state.mode = "transcode"
+    session.state.stream_url = "http://192.0.2.4/movie-owned.m3u8"
+    w.session = session
+    w.device_info = {
+        "player_state": "PLAYING",
+        "content_id": "http://192.0.2.4/other.m3u8",
+        "title": "Other app",
+    }
+    w.device_state = "PLAYING"
+    w._join_slate_showing = lambda _info: False
+    cast_attempt = object()
+    w._playback_attempt = cast_attempt
+
+    w._restart_at(session, 42.0)
+    work, done, _failed = jobs.pop()
+    w._detect_external()
+
+    result = work()
+    done(result)
+
+    assert result is None
+    assert w.external is True
+    assert w._restart_token is None
+    assert w._playback_attempt is cast_attempt
+    session.stop.assert_not_called()
+    session.start_transcode.assert_not_called()
+    assert w.busy is False
+
+
 def test_paused_restart_seeks_and_stays_paused():
     w, jobs, _ = window("_restart_at")
     w.jobs = jobs
@@ -144,6 +181,7 @@ def test_recovery_after_long_pause_restores_play_and_two_x_source_clock():
     session.mode = "transcode"
     session.state = state()
     session.state.speed = 2.0
+    w.session = session
     media = SimpleNamespace(path=pathlib.Path("/film.mkv"), duration=200.0)
     with mock.patch.object(streamer, "ffprobe", return_value=media), \
          mock.patch.object(streamer, "require_compatible_ffmpeg", return_value=(7, 0)), \
@@ -177,6 +215,7 @@ def test_restart_uses_requested_speed_override():
     session = mock.Mock()
     session.mode = "transcode"
     session.state = state()
+    w.session = session
     media = SimpleNamespace(path=pathlib.Path("/film.mkv"), duration=200.0)
     with mock.patch.object(streamer, "ffprobe", return_value=media), \
          mock.patch.object(streamer, "require_compatible_ffmpeg", return_value=(7, 0)), \

@@ -201,6 +201,8 @@ def test_restart_passes_the_selected_film_picture_settings(tmp_path):
     )
     host = cast_session.SessionMixin()
     host.cfg = cfg
+    host.session = session
+    host.external = False
     host.media = SimpleNamespace(path=media_path, duration=120.0)
     host.device_state = "PLAYING"
     host.tracker = SimpleNamespace(known=False, playing=True)
