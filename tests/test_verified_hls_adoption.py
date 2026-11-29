@@ -86,6 +86,8 @@ def window(*names):
             self._closing = False
             self._dlna_cancel = None
             self._preview_path = None
+            self._preview_generation = 0
+            self.selected_index = None
             self.device_state = "PLAYING"
             self.device_info = None
             self.media = None
@@ -166,7 +168,7 @@ def test_missing_hls_segments_cannot_claim_matching_receiver():
 
 
 def test_inflight_recovery_cannot_overwrite_new_cast_or_changed_target():
-    for interruption in ("cast", "busy", "close", "target"):
+    for interruption in ("cast", "busy", "close", "target", "selection"):
         w, jobs = window("_adopt_session")
         media = SimpleNamespace(path=pathlib.Path("/film.mkv"), duration=200.0)
         with mock.patch.object(streamer, "load_session", return_value=saved_state()), \
@@ -183,11 +185,41 @@ def test_inflight_recovery_cannot_overwrite_new_cast_or_changed_target():
                 w.busy = True
             elif interruption == "close":
                 w._closing = True
+            elif interruption == "selection":
+                w._preview_path = "/new.mkv"
+                w._preview_generation += 1
             else:
                 w.cfg["device"] = "Another TV"
             done(result)
         assert w.session is (replacement if interruption == "cast" else None)
+        if interruption == "selection":
+            assert w._preview_path == "/new.mkv"
         assert not w.tracker.start.called
+
+
+def test_recovery_does_not_start_after_user_already_selected_new_media():
+    w, jobs = window("_adopt_session")
+    w._preview_path = "/new.mkv"
+    with mock.patch.object(streamer, "load_session", return_value=saved_state()), \
+         mock.patch.object(streamer, "Session", return_value=PendingSession()):
+        w._adopt_session()
+    assert jobs == []
+    assert w._preview_path == "/new.mkv"
+    assert getattr(w, "_adopting_session", None) is None
+
+
+def test_failed_recovery_does_not_report_after_user_selects_new_media():
+    w, jobs = window("_adopt_session")
+    with mock.patch.object(streamer, "load_session", return_value=saved_state()), \
+         mock.patch.object(streamer, "Session", return_value=PendingSession()):
+        w._adopt_session()
+        _, _, failed = jobs.pop()
+        w._preview_path = "/new.mkv"
+        w._preview_generation += 1
+        failed("receiver unavailable")
+    assert w._adopting_session is None
+    assert w._preview_path == "/new.mkv"
+    w._console.assert_not_called()
 
 
 def test_unavailable_receiver_does_not_discard_saved_session():
