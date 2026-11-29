@@ -14,6 +14,7 @@ the GTK thread are never affected. GTK-free.
 """
 from __future__ import annotations
 
+from concurrent.futures import Future
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 import json
@@ -139,8 +140,8 @@ class MeshService:
         # regeneration both stop the old generation before building a new one.
         self._lifecycle_runtime = task_runtime.Runtime()
         self._lifecycle_scope = self._lifecycle_runtime.scope()
-        self._recovery_future = None
-        self._regen_future = None
+        self._recovery_future: Future | None = None
+        self._regen_future: Future | None = None
         self._recovery_lock = threading.Lock()
         self._recovery_attempts = 0
         self._recovery_after = 0.0
