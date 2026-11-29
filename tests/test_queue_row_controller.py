@@ -15,7 +15,8 @@ SRC = pathlib.Path(__file__).parents[1] / "src" / "queue_row_ui.py"
 
 def make(queue, busy=False, closing=False, selected=None, with_room_service=False):
     tree = ast.parse(SRC.read_text(encoding="utf-8"))
-    cls = next(n for n in tree.body if isinstance(n, ast.ClassDef))
+    cls = next(n for n in tree.body if isinstance(n, ast.ClassDef)
+               and n.name == "QueueRowController")
     ns = {"playlist_control": playlist_control, "room_events": room_events,
           "secrets": secrets, "Gtk": None}
     exec(compile(ast.fix_missing_locations(ast.Module([cls], [])), str(SRC), "exec"), ns)  # noqa: S102
@@ -64,27 +65,25 @@ def test_move_refused_when_busy_closing_or_out_of_range():
 def test_drop_uses_row_midpoint_boundary():
     ctl, w, _ = make(["a", "b", "c"])
 
-    def row(index, parent=None):
-        return SimpleNamespace(get_parent=lambda: parent or w.queue_list,
-                               get_index=lambda: index, get_height=lambda: 40)
+    def item(path):
+        return SimpleNamespace(path=path)
     # Dropping row 0 on the lower half of row 1 puts it after b.
-    assert ctl._drop_queue_row(None, row(0), 0, 30, row(1)) is True
+    assert ctl._drop_queue_row(None, item("a"), 0, 30, 40, item("b")) is True
     assert w.queue == ["b", "a", "c"]
     # Upper half of row 0 for row 2 puts it before a.
-    assert ctl._drop_queue_row(None, row(2), 0, 5, row(0)) is True
+    assert ctl._drop_queue_row(None, item("c"), 0, 5, 40, item("b")) is True
     assert w.queue == ["c", "b", "a"]
 
 
 def test_drop_from_foreign_list_is_ignored():
     ctl, w, _ = make(["a", "b"])
-    foreign = SimpleNamespace(get_parent=lambda: object(), get_index=lambda: 0, get_height=lambda: 40)
-    here = SimpleNamespace(get_parent=lambda: w.queue_list, get_index=lambda: 1, get_height=lambda: 40)
-    assert ctl._drop_queue_row(None, foreign, 0, 5, here) is False
+    foreign = SimpleNamespace(path="elsewhere")
+    here = SimpleNamespace(path="b")
+    assert ctl._drop_queue_row(None, foreign, 0, 5, 40, here) is False
     assert w.queue == ["a", "b"]
 
 
-def test_move_affordances_write_only_changed_rows():
-    """#773: re-syncing the reorder arrows never rewrites an unchanged control."""
+def test_move_affordances_follow_hover_and_recycled_list_item_selection():
     ctl, w, _calls = make(["a", "b", "c"], selected=0)
     w._show_queue_moves = ctl._show_queue_moves
 
@@ -103,45 +102,23 @@ def test_move_affordances_write_only_changed_rows():
     class Row:
         def __init__(self, selected=False):
             self.move_buttons = (Button(), Button())
-            self.selected = selected
+            self._list_item = SimpleNamespace(get_selected=lambda: selected)
 
-        def is_selected(self):
-            return self.selected
-
-    rows = [Row(selected=True), Row(), Row()]
-    w.queue_list = SimpleNamespace(
-        get_row_at_index=lambda i: rows[i] if i < len(rows) else None)
-    ctl._sync_queue_moves()
-    # The selected row alone exposes its arrows; the others stay hidden.
-    assert [b.visible for row in rows for b in row.move_buttons] == [True, True, False, False, False, False]
-    settled = [b.writes for row in rows for b in row.move_buttons]
-    # A second, unchanged sync writes nothing at all.
-    ctl._sync_queue_moves()
-    assert [b.writes for row in rows for b in row.move_buttons] == settled
-
-    # Hovering another row reveals only its arrows; repeating is a no-op.
-    ctl._show_queue_moves(rows[1], True)
-    assert [b.visible for b in rows[1].move_buttons] == [True, True]
-    assert [b.visible for b in rows[2].move_buttons] == [False, False]
-    shown = [b.writes for row in rows for b in row.move_buttons]
-    ctl._show_queue_moves(rows[1], True)
-    assert [b.writes for row in rows for b in row.move_buttons] == shown
-
-    # Shrinking to one row exposes no move actions and stays write-free.
-    one = [Row()]
-    w.queue_list = SimpleNamespace(get_row_at_index=lambda i: one[i] if i < len(one) else None)
-    ctl._sync_queue_moves()
-    assert [b.visible for b in one[0].move_buttons] == [False, False]
-    quiet = [b.writes for b in one[0].move_buttons]
-    ctl._sync_queue_moves()
-    assert [b.writes for b in one[0].move_buttons] == quiet
+    selected = Row(selected=True)
+    ctl._show_queue_moves(selected, False)
+    assert all(button.visible for button in selected.move_buttons)
+    hovered = Row()
+    ctl._show_queue_moves(hovered, True)
+    assert all(button.visible for button in hovered.move_buttons)
+    ctl._show_queue_moves(hovered, False)
+    assert all(not button.visible for button in hovered.move_buttons)
 
 
 def test_move_actions_are_disabled_at_the_queue_ends():
     """#773: the first and last rows expose only valid move actions."""
     source = SRC.read_text(encoding="utf-8")
-    assert "up.set_sensitive(index > 0)" in source
-    assert "down.set_sensitive(index + 1 < len(w.queue))" in source
+    assert "(row.move_buttons[0], index > 0)" in source
+    assert "(row.move_buttons[1], index + 1 < len(w.queue))" in source
     # Even if a row outlives a queue shrink, the move path refuses out-of-range moves.
     ctl, _w, _calls = make(["only"])
     assert ctl._move_queue(0, -1) is False

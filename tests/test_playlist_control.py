@@ -139,11 +139,13 @@ class PlaylistTests(unittest.TestCase):
 
     def test_queue_filter_preserves_original_index_and_focus_shortcut(self):
         source = legacy_self(combined_source())
-        self.assertIn("self.queue_list.set_filter_func(self._queue_row_matches)", source)
-        self.assertIn("self.queue_list.invalidate_filter()", source)
-        self.assertIn("row.source_path = path", source)
-        self.assertIn("row.set_tooltip_text(display_title)", source)
-        self.assertNotIn("row.set_tooltip_text(path)", source)
+        row_source = (ROOT / "src" / "queue_row_ui.py").read_text(encoding="utf-8")
+        queue_source = (ROOT / "src" / "cast_queue.py").read_text(encoding="utf-8")
+        self.assertIn("self.queue_list = self._create_queue_list()", source)
+        self.assertIn("Gtk.CustomFilter.new(w._queue_item_matches)", row_source)
+        self.assertIn("w.queue_filter.changed(Gtk.FilterChange.DIFFERENT)", queue_source)
+        self.assertIn("row.set_tooltip_text(title)", row_source)
+        self.assertNotIn("row.set_tooltip_text(path)", row_source)
         self.assertIn('add("<Control>f", self._focus_queue_search)', source)
         self.assertIn("self.queue_search.grab_focus()", source)
 
@@ -163,9 +165,8 @@ class PlaylistTests(unittest.TestCase):
             exec(textwrap.dedent(methods[name]), namespace)
         queue_list = object()
 
-        def row(index, parent=queue_list):
-            return SimpleNamespace(get_index=lambda: index, get_parent=lambda: parent,
-                                   get_height=lambda: 40)
+        def item(path):
+            return SimpleNamespace(path=path)
 
         host = SimpleNamespace(queue=["a", "hidden", "c", "d"], selected_index=1,
                                _preview_path="hidden", now_playing="c",
@@ -173,20 +174,20 @@ class PlaylistTests(unittest.TestCase):
                                _rebuild_queue=mock.Mock(), _prewarm_queue_media=mock.Mock())
         host._move_queue = lambda index, delta: namespace["_move_queue"](host, index, delta)
         drop = namespace["_drop_queue_row"]
-        self.assertTrue(drop(host, None, row(0), 0, 30, row(2)))
+        self.assertTrue(drop(host, None, item("a"), 0, 30, 40, item("c")))
         self.assertEqual(host.queue, ["hidden", "c", "a", "d"])
         self.assertEqual(host.selected_index, 0)
         self.assertEqual((host._preview_path, host.now_playing), ("hidden", "c"))
-        self.assertTrue(drop(host, None, row(3), 0, 10, row(0)))
+        self.assertTrue(drop(host, None, item("d"), 0, 10, 40, item("hidden")))
         self.assertEqual(host.queue, ["d", "hidden", "c", "a"])
         self.assertEqual(host.selected_index, 1)
 
-        self.assertFalse(drop(host, None, row(0, object()), 0, 30, row(2)))
-        self.assertFalse(drop(host, None, row(0), 0, 30, row(0)))
+        self.assertFalse(drop(host, None, item("elsewhere"), 0, 30, 40, item("c")))
+        self.assertFalse(drop(host, None, item("d"), 0, 30, 40, item("d")))
         host.busy = True
-        self.assertFalse(drop(host, None, row(0), 0, 30, row(2)))
+        self.assertFalse(drop(host, None, item("d"), 0, 30, 40, item("c")))
         host.busy, host._closing = False, True
-        self.assertFalse(drop(host, None, row(0), 0, 30, row(2)))
+        self.assertFalse(drop(host, None, item("d"), 0, 30, 40, item("c")))
         self.assertEqual(host.queue, ["d", "hidden", "c", "a"])
         self.assertEqual(host._rebuild_queue.call_count, 2)
         self.assertEqual(host._prewarm_queue_media.call_count, 2)
@@ -203,10 +204,10 @@ class PlaylistTests(unittest.TestCase):
         methods = main_window_methods()
         activated = methods["_on_queue_activated"]
         selected = methods["_on_queue_selected"]
-        self.assertIn('getattr(row, "source_path", None)', activated)
-        self.assertIn('getattr(row, "source_path", None)', selected)
-        self.assertNotIn("row.get_index()", activated)
-        self.assertNotIn("row.get_index()", selected)
+        self.assertIn('getattr(item, "path", None)', activated)
+        self.assertIn('getattr(row, "path", None)', selected)
+        self.assertNotIn("get_position()", activated)
+        self.assertNotIn("get_position()", selected)
         self.assertIn("playlist_control.selection_after_move(", methods["_move_queue"])
         # Removal goes through the room event store and the shared selection rule.
         self.assertIn('"remove", index', methods["_remove_queue"])
