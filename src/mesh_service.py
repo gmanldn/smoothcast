@@ -46,6 +46,8 @@ from mesh_state import MeshView, Subscription
 
 CACHE_SAVE_S = 30.0
 MULTICAST_HINT_S = 12.0
+RECOVERY_MAX_DELAY_S = 30.0
+RECOVERY_STABLE_S = 30.0
 
 
 def config_path() -> Path:
@@ -131,10 +133,15 @@ class MeshService:
         self.config = config
         self._lock = threading.RLock()
         self._input_lock = threading.Lock()
+        self._retired = threading.Event()
+        self._recovery_lock = threading.Lock()
+        self._recovery_thread: threading.Thread | None = None
+        self._recovery_attempts = 0
+        self._recovery_after = 0.0
         self._pending_clients: tuple | None = None
         self._retired_thread: threading.Thread | None = None
         self._regen_loop: mesh_udp.MeshLoop | None = None
-        self.state = "stopped"          # stopped | running | stopping | disabled | unavailable
+        self.state = "stopped"          # stopped | starting | running | stopping | disabled | unavailable
         self.error = ""
         self.errors = 0
         self.primary_listeners: list = []   # called with each PrimaryChanged (#419)
@@ -151,6 +158,8 @@ class MeshService:
     # -- lifecycle -----------------------------------------------------------------
     def start(self) -> bool:
         with self._lock:
+            if self._retired.is_set():
+                return False
             if self.state == "running":
                 return True
             if self._retired_thread is not None and self._retired_thread.is_alive():
@@ -165,6 +174,7 @@ class MeshService:
             if not self.config.enabled:
                 self.state = "disabled"
                 return False
+            self.state = "starting"
             try:
                 self._build()
             except Exception as exc:               # contain every startup failure  # noqa: BLE001 - contain every startup failure
@@ -172,7 +182,7 @@ class MeshService:
                 self.state, self.error = "unavailable", f"{type(exc).__name__}: {exc}"[:200]
                 return False
             self.state, self.error = "running", ""
-            return True
+            return not self._retired.is_set()
 
     def _build(self) -> None:
         cfg = self.config
@@ -326,8 +336,14 @@ class MeshService:
                     finally:
                         done.set()
 
-                loop.call_soon_threadsafe(shutdown)
-                done.wait(3.0)
+                thread = loop._thread
+                if thread is not None and not thread.is_alive():
+                    # The loop has exited: no concurrent callbacks can run.
+                    shutdown()
+                else:
+                    timer = loop.call_later(0.0, shutdown)
+                    if not timer.cancelled:
+                        done.wait(3.0)
             self._teardown()
             self.state = "stopped"
 
@@ -335,6 +351,53 @@ class MeshService:
         """Report actual event-loop progress, not merely a live thread."""
         loop = self._loop
         return self.state == "running" and loop is not None and loop.healthy()
+
+    def retire(self) -> None:
+        """Fence the owner synchronously before its asynchronous shutdown."""
+        self._retired.set()
+
+    def request_recovery(self, on_ready: Callable[[], None]) -> bool:
+        """Schedule at most one recovery; never wait on the coordinator thread."""
+        with self._recovery_lock:
+            if self._retired.is_set() or self.state in {"starting", "stopping", "disabled"}:
+                return False
+            if self._recovery_thread is not None and self._recovery_thread.is_alive():
+                return False
+            now = time.monotonic()
+            if self.healthy():
+                if now - self.started_at >= RECOVERY_STABLE_S:
+                    self._recovery_attempts = 0
+                    self._recovery_after = 0.0
+                return False
+            if now < self._recovery_after:
+                return False
+            self._recovery_attempts = min(6, self._recovery_attempts + 1)
+            self._recovery_after = now + min(RECOVERY_MAX_DELAY_S, 2 ** (self._recovery_attempts - 1))
+            self._recovery_thread = threading.Thread(
+                target=self._recover_worker, args=(on_ready,),
+                name="smoothcast-mesh-recovery", daemon=True)
+            self._recovery_thread.start()
+            return True
+
+    def _recover_worker(self, on_ready: Callable[[], None]) -> None:
+        try:
+            with self._lock:
+                if self._retired.is_set() or self.healthy():
+                    return
+                if self.state == "running":
+                    # Preserve the peer's membership during a transient outage.
+                    self.stop(graceful=False)
+                if not self.start():
+                    return
+            if not self._retired.is_set():
+                on_ready()
+        except Exception as exc:  # noqa: BLE001 - recovery failure is observable and retried
+            self._on_error(exc)
+        finally:
+            with self._recovery_lock:
+                # Backoff starts at completion, not at the beginning of a slow stop.
+                self._recovery_after = time.monotonic() + min(
+                    RECOVERY_MAX_DELAY_S, 2 ** max(0, self._recovery_attempts - 1))
 
     def _teardown(self) -> None:
         for name in ("_http",):
@@ -430,7 +493,7 @@ class MeshService:
             try:
                 # A worker queued by an earlier generation may wake after an
                 # explicit stop or restart. It has no authority over the new one.
-                if self._loop is not loop or self.state != "running":
+                if self._retired.is_set() or self._loop is not loop or self.state != "running":
                     return
                 self.stop(graceful=False)
                 try:
@@ -515,7 +578,8 @@ class MeshService:
 
     def status(self) -> dict[str, Any]:
         out: dict[str, Any] = {"state": self.state, "error": self.error, "errors": self.errors,
-                               "healthy": self.healthy()}
+                               "healthy": self.healthy(),
+                               "recovery_attempts": self._recovery_attempts}
         if self.state != "running":
             return out
         view = self.publisher.view
