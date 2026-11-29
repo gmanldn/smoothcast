@@ -21,3 +21,16 @@ def test_out_of_range_values_are_clamped():
 def test_valid_values_pass_through():
     s = st.Settings.from_config({"audio_loudness": "album", "playback_speed": 1.5, "loop_all": True})
     assert (s.audio.loudness, s.playback.speed, s.playback.loop_all) == ("album", 1.5, True)
+
+
+def test_appearance_settings_normalize_choices_and_validate_switch():
+    defaults = st.AppearanceSettings.from_config({})
+    assert defaults == st.AppearanceSettings()
+    configured = st.Settings.from_config({
+        "accent": "teal", "density": "spacious", "auto_theme": True,
+    })
+    assert configured.appearance == st.AppearanceSettings("teal", "spacious", True)
+    invalid = st.AppearanceSettings.from_config({
+        "accent": "ultraviolet", "density": "tiny", "auto_theme": "yes",
+    })
+    assert invalid == st.AppearanceSettings()

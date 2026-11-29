@@ -12,6 +12,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+import accent as accent_presets
+import density as density_presets
+
 UPDATE_CHANNELS = ("develop", "main")
 
 
@@ -25,6 +28,19 @@ def _port(cfg: dict, key: str, default: int = 0) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         return default
     return value if 0 <= value <= 65535 else default
+
+
+@dataclass(frozen=True)
+class AppearanceSettings:
+    accent: str = accent_presets.DEFAULT_ID
+    density: str = density_presets.DEFAULT_ID
+    auto_theme: bool = False
+
+    @classmethod
+    def from_config(cls, cfg: dict) -> "AppearanceSettings":
+        return cls(accent=accent_presets.normalize(cfg.get("accent")),
+                   density=density_presets.normalize(cfg.get("density")),
+                   auto_theme=_flag(cfg, "auto_theme", False))
 
 
 @dataclass(frozen=True)
@@ -106,9 +122,11 @@ class Settings:
     portal: PortalSettings
     audio: AudioSettings = AudioSettings()
     playback: PlaybackSettings = PlaybackSettings()
+    appearance: AppearanceSettings = AppearanceSettings()
 
     @classmethod
     def from_config(cls, cfg: object) -> "Settings":
         data = cfg if isinstance(cfg, dict) else {}
         return cls(update=UpdateSettings.from_config(data), portal=PortalSettings.from_config(data),
-                   audio=AudioSettings.from_config(data), playback=PlaybackSettings.from_config(data))
+                   audio=AudioSettings.from_config(data), playback=PlaybackSettings.from_config(data),
+                   appearance=AppearanceSettings.from_config(data))
