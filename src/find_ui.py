@@ -13,6 +13,7 @@ import portal
 from cast_widgets import Async
 
 DEBOUNCE_MS = 150
+RENDER_BATCH_SIZE = 50
 
 
 class FindWindow(Adw.Window):
@@ -21,6 +22,7 @@ class FindWindow(Adw.Window):
         self.owner = owner
         self._timer = 0
         self._ticket = 0
+        self._render_source = 0
         self.set_default_size(560, 600)
         self.entry = Gtk.SearchEntry(placeholder_text="Search films, shows and music in every computer")
         self.entry.update_property([Gtk.AccessibleProperty.LABEL], ["Search every computer"])
@@ -43,6 +45,10 @@ class FindWindow(Adw.Window):
         self.entry.grab_focus()
 
     def _queue_search(self, _entry) -> None:
+        self._ticket += 1
+        if self._render_source:
+            GLib.source_remove(self._render_source)
+            self._render_source = 0
         if self._timer:
             GLib.source_remove(self._timer)
         self._timer = GLib.timeout_add(DEBOUNCE_MS, self._run)
@@ -58,15 +64,28 @@ class FindWindow(Adw.Window):
         self.status.set_text("Searching...")
         Async.run(lambda: self.owner._house_search(text),
                   done=lambda data: ticket == self._ticket and self._render(data, text),
-                  failed=lambda _e: self.status.set_text("Search is unavailable right now."),
+                  failed=lambda _e: ticket == self._ticket and self.status.set_text(
+                      "Search is unavailable right now."),
                   domain="media", valid=lambda: self.get_visible())
         return False
 
     def _render(self, data: dict, text: str) -> None:
+        if self._render_source:
+            GLib.source_remove(self._render_source)
+            self._render_source = 0
         while (row := self.list.get_row_at_index(0)) is not None:
             self.list.remove(row)
         rows = find_results.flatten(data)
-        for item in rows:
+        pending = len(data.get("pending_origins") or [])
+        self._append_result_batch(rows, 0, self._ticket, text, pending)
+
+    def _append_result_batch(self, rows, start: int, ticket: int,
+                             text: str, pending: int) -> bool:
+        if ticket != self._ticket:
+            self._render_source = 0
+            return False
+        end = min(start + RENDER_BATCH_SIZE, len(rows))
+        for item in rows[start:end]:
             row = Adw.ActionRow(title=GLib.markup_escape_text(item.title),
                                 subtitle=GLib.markup_escape_text(item.subtitle))
             if item.key:
@@ -77,7 +96,11 @@ class FindWindow(Adw.Window):
                 button.connect("clicked", lambda b, key=item.key: self._add(b, key))
                 row.add_suffix(button)
             self.list.append(row)
-        pending = len(data.get("pending_origins") or [])
+        if end < len(rows):
+            self._render_source = GLib.idle_add(
+                self._append_result_batch, rows, end, ticket, text, pending)
+            return False
+        self._render_source = 0
         if rows:
             self.status.set_text(f"{len(rows)} result{'s' if len(rows) != 1 else ''}"
                                  + (f" - still checking {pending} computer{'s' if pending != 1 else ''}"
@@ -97,20 +120,24 @@ class FindWindow(Adw.Window):
         button.set_label("Added")
 
 
-class FindMixin:
-    """MainWindow entry points for the Find window."""
+class FindController:
+    """Composition replacement for FindMixin (#691): MainWindow entry points for the Find window."""
+
+    def __init__(self, window) -> None:
+        self.w = window
+        self._window = None
 
     def action_find_house(self) -> None:
-        window = getattr(self, "_find_window", None)
+        window = self._window
         if window is None or not window.get_visible():
-            window = FindWindow(self)
-            self._find_window = window
+            window = FindWindow(self.w)
+            self._window = window
         window.present()
 
-    def _house_search(self, text: str) -> dict:
+    def house_search(self, text: str) -> dict:
         """Federated search when the mesh library is running, else this computer only."""
-        mesh = getattr(self, "_mesh_library", None)
+        mesh = getattr(self.w, "_mesh_library", None)
         if mesh is not None:
             return mesh.search_service.search(text, 50)
-        indexer = getattr(self, "_library_indexer", None)
+        indexer = getattr(self.w, "_library_indexer", None)
         return indexer.search(text, 50) if indexer is not None else {"groups": []}

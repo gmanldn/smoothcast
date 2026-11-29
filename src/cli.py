@@ -33,6 +33,8 @@ def _main() -> int:
     if any(arg == "--demo" or arg.startswith("--demo=") for arg in sys.argv[1:]):
         import demo_launch
         return demo_launch.run(sys.argv[1:])
+    import win_console
+    win_console.install()  # no-op off Windows or with a console (#265)
     from frozen_runtime import dispatch_frozen_helper, is_frozen
     child = dispatch_frozen_helper(sys.argv[1:])
     if child is not None:

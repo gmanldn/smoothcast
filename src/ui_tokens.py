@@ -7,12 +7,51 @@ scales are emitted as browser custom properties and concrete GTK CSS values.
 from __future__ import annotations
 
 import re
+from html import escape
 
 RADIUS = {"sm": 10, "md": 14, "lg": 22, "pill": 999}
 SPACING = {"xs": 4, "sm": 8, "md": 12, "lg": 16, "xl": 22}
 TYPE = {"body": "16px", "caption": ".9em", "eyebrow": ".8em", "hero": "1.65rem"}
 FONT_FAMILY = 'ui-rounded,"SF Pro Rounded","Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,sans-serif'
+ROOM_GLANCE_FIELDS = (
+    {"key": "now_playing", "label": "Now playing", "web_id": "glanceTitle",
+     "initial": "Nothing playing", "gtk_slot": "hero"},
+    {"key": "target", "label": "Selected target", "web_id": "glanceWhere",
+     "initial": "No TV or speaker yet", "gtk_slot": "summary",
+     "gtk_initial": "No screen selected"},
+    {"key": "next", "label": "Up next", "web_id": "glanceQueue",
+     "initial": "Nothing waiting", "gtk_slot": "summary",
+     "gtk_initial": "Nothing waiting", "href": "#queuePanel",
+     "aria_label": "Open Up Next queue"},
+    {"key": "people", "label": "People here", "web_id": "glanceWho",
+     "initial": "Just you", "gtk_slot": "summary", "gtk_initial": "Just you"},
+)
+# Room sections on both surfaces (#708). ``web`` is the browser panel id, ``gtk`` the
+# panel key; None means the surface lacks it, which must be a stated gap.
+ROOM_SECTIONS = (
+    {"key": "queue", "label": "Queue", "icon": "view-list-symbolic", "web": "queuePanel", "gtk": "queue"},
+    {"key": "devices", "label": "Devices", "icon": "video-display-symbolic", "web": "screensPanel", "gtk": "devices"},
+    {"key": "people", "label": "Room", "icon": "network-workgroup-symbolic", "web": "peoplePanel", "gtk": "room"},
+    {"key": "mesh", "label": "Mesh", "icon": "network-server-symbolic", "web": "meshPanel", "gtk": "room"},
+    {"key": "settings", "label": "Settings", "icon": "preferences-system-symbolic", "web": "advancedPanel", "gtk": "settings"},
+    {"key": "home", "label": "Home", "icon": "go-home-symbolic", "web": "homePanel", "gtk": None, "gap": "GTK opens on the queue tab, no separate home panel"},
+    {"key": "find", "label": "Find", "icon": "system-search-symbolic", "web": "findPanel", "gtk": None, "gap": "GTK searches from the queue toolbar, no Find tab"},
+    {"key": "info", "label": "Info", "icon": "dialog-information-symbolic", "web": None, "gtk": "info", "gap": "browser has no Info pane"},
+)
+ROOM_GLANCE_LABELS = {item["key"]: item["label"] for item in ROOM_GLANCE_FIELDS}
 _STEPS = sorted(v for k, v in RADIUS.items() if k != "pill")
+
+
+def gtk_panel_tabs() -> tuple[tuple[str, str, str], ...]:
+    """GTK panel navigation from the shared room-section model."""
+    tabs = []
+    seen = set()
+    for item in ROOM_SECTIONS:
+        key = item["gtk"]
+        if key and key not in seen:
+            tabs.append((key, item["label"], item["icon"]))
+            seen.add(key)
+    return tuple(tabs)
 
 
 def web_css() -> str:
@@ -24,6 +63,23 @@ def web_css() -> str:
     return ":root{" + "".join(f"{name}:{value};" for name, value in values) + "}"
 
 
+def web_glance_html() -> str:
+    """Generate the browser glance tiles from the shared room layout model."""
+    tiles = []
+    for item in ROOM_GLANCE_FIELDS:
+        label = escape(item["label"])
+        element_id = escape(item["web_id"], quote=True)
+        value = escape(item["initial"])
+        if "href" in item:
+            content = (f'<a id="{element_id}" href="{escape(item["href"], quote=True)}" '
+                       f'aria-label="{escape(item["aria_label"], quote=True)}">{value}</a>')
+        else:
+            content = f'<strong id="{element_id}">{value}</strong>'
+        tiles.append(f'<div class="glance-tile"><span class="glance-label">{label}</span>{content}</div>')
+    return ('<div id="glance" class="glance" role="group" aria-label="Room at a glance">'
+            + "".join(tiles) + "</div>")
+
+
 def apply_gtk(css: bytes) -> bytes:
     """Apply shared scales to matching GTK component rules."""
     # Keep the shared hero/card vocabulary identical on GTK and in browser CSS.
@@ -31,6 +87,7 @@ def apply_gtk(css: bytes) -> bytes:
                       f".card {{\n    padding: {SPACING['xl']}px;\n    border-radius: {RADIUS['md']}px;".encode())
     css = css.replace(b"font-size: 1.65em;", f"font-size: {TYPE['hero'].replace('rem', 'em')};".encode())
     css = css.replace(b"font-size: 0.8em;", f"font-size: {TYPE['eyebrow']};".encode())
+    css = css.replace(b"font-size: 0.9em;", f"font-size: {TYPE['caption']};".encode())
     return snap_gtk_spacing(snap_gtk_radii(css))
 
 

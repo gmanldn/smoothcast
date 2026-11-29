@@ -29,6 +29,14 @@ def _post(path, handler, **kw):
     return Route("POST", path, handler, csrf=kw.pop("csrf", True), **kw)
 
 
+def _put(path, handler, **kw):
+    return Route("PUT", path, handler, csrf=kw.pop("csrf", True), **kw)
+
+
+def _delete(path, handler, **kw):
+    return Route("DELETE", path, handler, csrf=kw.pop("csrf", True), **kw)
+
+
 ROUTES: tuple[Route, ...] = (
     _get("/", "page", auth=False),
     _get("/index.html", "page", auth=False),
@@ -41,8 +49,9 @@ ROUTES: tuple[Route, ...] = (
     _get("/api/libraries/", "libraries", prefix=True, throttle="read"),
     _get("/api/search/stream", "search_stream", throttle="read"),
     _get("/api/search", "search", throttle="read"),
-    _get("/mesh/library/", "mesh_library", prefix=True),
-    _get("/mesh/file/", "mesh_file", prefix=True),
+    # Peer replication: no session cookie; library_replication rate-limits by peer address (#410).
+    _get("/mesh/library/", "mesh_library", prefix=True, auth=False),
+    _get("/mesh/file/", "mesh_file", prefix=True, auth=False),  # peer bytes by content key, no session
     _get("/api/events", "events"),
     _get("/api/status", "status", throttle="read"),
     _post("/api/login", "login", auth=False, csrf=False),
@@ -52,7 +61,30 @@ ROUTES: tuple[Route, ...] = (
     _post("/api/search/magnets", "search_magnets", throttle="mutation"),
     _post("/api/search/youtube", "search_youtube", throttle="mutation"),
     _post("/api/profile", "profile", throttle="mutation"),
+    _get("/api/settings", "settings", throttle="read"),
+    _post("/api/settings", "settings_update", throttle="mutation"),
     _post("/api/action", "action", throttle="mutation"),
+    _post("/api/room/rename", "room_rename", throttle="mutation"),
+    _post("/api/link-jobs", "link_jobs", throttle="mutation"),
+    _post("/api/link-jobs/cancel", "link_jobs_cancel", throttle="mutation"),
+    _post("/api/link-jobs/retry", "link_jobs_retry", throttle="mutation"),
+    _get("/api/mesh", "mesh", throttle="read"),
+    _get("/api/mesh/events", "mesh_events"),
+    _get("/api/mesh/heartbeat", "mesh_heartbeat", throttle="read"),
+    _get("/api/mesh/profiles", "mesh_profiles", throttle="read"),
+    _get("/api/mesh/diagram.svg", "mesh_diagram", throttle="read"),
+    _get("/api/update", "update_status", throttle="read"),
+    _post("/api/update", "update_apply", throttle="mutation"),
+    _post("/api/uploads/", "upload_complete", prefix=True, throttle="upload"),
+    _put("/api/uploads/", "upload_chunk", prefix=True, throttle="upload"),
+    _delete("/api/uploads/", "upload_cancel", prefix=True, throttle="upload"),
+    _get("/api/screens", "screens", throttle="read"),
+    _post("/api/screens", "screen_create", throttle="mutation"),
+    _get("/api/screens/", "screen", prefix=True, throttle="read"),
+    _post("/api/screens/", "screen_command", prefix=True, throttle="mutation"),
+    _delete("/api/screens/", "screen_delete", prefix=True, throttle="mutation"),
+    _get("/api/media/", "media", prefix=True),
+    _get("/screen", "screen_page", auth=False),
 )
 
 

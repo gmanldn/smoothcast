@@ -137,7 +137,11 @@ class SetupContractTests(unittest.TestCase):
         # wrongly report success after bootstrap failure. Use straight-line
         # commands plus immediate exit instead.
         self.assertNotIn('if not errorlevel 1 (', batch)
-        self.assertEqual(batch.count('exit /b %errorlevel%'), 2)
+        # The bootstrap code is saved before the double-click pause (find resets
+        # ERRORLEVEL) and is what the script exits with.
+        self.assertIn('set "SC_RC=%errorlevel%"', batch)
+        self.assertIn('exit /b %SC_RC%', batch)
+        self.assertEqual(batch.count('exit /b %errorlevel%'), 1)
 
     def test_windows_first_run_bootstrap_is_not_duplicated(self):
         source = (ROOT / "setup" / "windows_python.ps1").read_text(encoding="utf-8")
@@ -359,7 +363,7 @@ class SetupContractTests(unittest.TestCase):
             if isinstance(result, Exception):
                 raise result
             self.assertEqual(command[1], "-version")
-            self.assertEqual(kwargs["timeout"], 4)
+            self.assertEqual(kwargs["timeout"], bootstrap.PROBE_TIMEOUT_S)
             self.assertIs(kwargs["stdin"], subprocess.DEVNULL)
             return result
 

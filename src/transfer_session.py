@@ -159,8 +159,13 @@ class Transfers:
         x, e = self._live(owner, tid)
         if e:
             return e
-        if x["state"] in ("negotiating", "transferring", "buffering") and x["received_bytes"] != x["size"] or x["state"] == "transferring":
+        if x["state"] in ("negotiating", "transferring", "buffering"):
+            # A full final chunk can be acknowledged before its bytes reach
+            # durable storage. Always resume from the durable offset, even
+            # when received_bytes already equals the declared file size.
             x["received_bytes"] = x["durable_bytes"]
+            if x["received_bytes"] < x["size"]:
+                x["state"] = "transferring" if x["received_bytes"] else "negotiating"
         return 200, self._view(x)
 
     def finalise(self, owner: str, tid: str, computed_digest: str | None = None) -> tuple[int, dict]:

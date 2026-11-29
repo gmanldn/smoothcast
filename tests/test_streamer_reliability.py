@@ -1,15 +1,66 @@
 """Regression tests for safe stream-server startup and stale PID handling."""
+from dataclasses import replace
 from pathlib import Path
+import os
 import sys
+import threading
+from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import progress_model
+import errors
+import failure_boundary
 import streamer
 
 
 class StreamerReliabilityTests(unittest.TestCase):
+    def test_ffmpeg_log_tail_reads_only_a_bounded_suffix_of_a_sparse_log(self):
+        limit = 64 * 1024
+        with TemporaryDirectory() as work:
+            path = Path(work) / "ffmpeg.log"
+            with path.open("wb") as handle:
+                handle.seek(64 * 1024 * 1024, os.SEEK_SET)
+                handle.write("\n first \nsecond\n third\nfourth\nfünf\n".encode())
+
+            read_lengths = []
+            real_open = Path.open
+
+            def instrumented_open(file, *args, **kwargs):
+                handle = real_open(file, *args, **kwargs)
+                read = handle.read
+
+                def measure(size=-1):
+                    data = read(size)
+                    read_lengths.append(len(data))
+                    return data
+
+                handle.read = measure
+                return handle
+
+            with (
+                mock.patch.object(streamer, "FFMPEG_LOG", path),
+                mock.patch.object(Path, "open", autospec=True, side_effect=instrumented_open),
+            ):
+                self.assertEqual(streamer.Session().log_tail(), "first second third fourth fünf")
+            self.assertEqual(read_lengths, [limit])
+
+    def test_ffmpeg_log_tail_handles_missing_empty_and_split_utf8(self):
+        with TemporaryDirectory() as work:
+            path = Path(work) / "ffmpeg.log"
+            with mock.patch.object(streamer, "FFMPEG_LOG", path):
+                session = streamer.Session()
+                self.assertEqual(session.log_tail(), "")
+                path.write_bytes(b"")
+                self.assertEqual(session.log_tail(), "")
+                # The byte limit falls inside the opening multibyte character
+                # of a single, very long unterminated line.
+                suffix = "x" * (64 * 1024 - 2)
+                path.write_bytes(("€" + suffix).encode())
+                tail = session.log_tail()
+                self.assertEqual(tail, "��" + suffix)
+
     def test_stalled_vaapi_encoder_falls_back_even_if_process_is_alive(self):
         from tempfile import TemporaryDirectory
         with TemporaryDirectory() as work:
@@ -153,8 +204,12 @@ class StreamerReliabilityTests(unittest.TestCase):
         with mock.patch.object(streamer.socket, "socket", side_effect=OSError("no route")), \
              mock.patch.object(streamer.lan_interfaces, "select_private_lan_ip",
                                return_value=None):
-            with self.assertRaisesRegex(streamer.StreamError, "LAN IPv4"):
+            with self.assertRaisesRegex(streamer.StreamError, "LAN IPv4") as caught:
                 streamer.host_ip("192.168.1.42")
+        self.assertEqual(failure_boundary.describe(caught.exception).code,
+                         "network.interface_unavailable")
+        self.assertEqual(failure_boundary.describe(caught.exception).message,
+                         errors.CATALOGUE["network.interface_unavailable"].message)
 
     def _server_env(self):
         from contextlib import ExitStack
@@ -337,6 +392,14 @@ class OneSegmentHlsTests(unittest.TestCase):
         session.ffmpeg = proc
         return session
 
+    def test_segment_wait_surfaces_unexpected_progress_reader_errors(self):
+        session = self._session(Path("."), None)
+        with mock.patch.object(
+                session, "_read_progress",
+                side_effect=RuntimeError("broken progress reader")):
+            with self.assertRaisesRegex(RuntimeError, "broken progress reader"):
+                session._wait_for_segments(1.0)
+
     def test_finalised_single_segment_playlist_is_accepted(self):
         from tempfile import TemporaryDirectory
         with TemporaryDirectory() as work:
@@ -405,6 +468,99 @@ class ProgressSamplerTests(unittest.TestCase):
             self.assertEqual(session.progress().speed, 1.5)
             self.assertEqual(session.segment_count(), 7)
             root.glob.assert_not_called()
+
+    def test_retired_sampler_cannot_publish_after_a_replacement_starts(self):
+        session = streamer.Session()
+        old_blocked = threading.Event()
+        new_blocked = threading.Event()
+        release_old = threading.Event()
+        release_new = threading.Event()
+        old_threads = []
+        old_reads = []
+        old_progress = progress_model.Progress(speed=1.0)
+        new_progress = progress_model.Progress(speed=2.0)
+
+        def read_progress(_path):
+            worker = threading.current_thread()
+            if worker is threading.main_thread():
+                return new_progress if old_blocked.is_set() else old_progress
+            if not old_threads:
+                old_threads.append(worker)
+            if worker is old_threads[0]:
+                old_reads.append(worker)
+                old_blocked.set()
+                release_old.wait(5)
+                return old_progress
+            new_blocked.set()
+            release_new.wait(5)
+            return new_progress
+
+        with (
+            mock.patch.object(session, "_read_progress", side_effect=read_progress),
+            mock.patch.object(session, "_count_segments", return_value=3),
+        ):
+            session._start_sampler()
+            old_worker = session._sampler
+            try:
+                self.assertTrue(old_blocked.wait(2))
+                session._start_sampler()  # its one-second join cannot unblock the old read
+                self.assertTrue(new_blocked.wait(2))
+                self.assertIsNot(session._sampler, old_worker)
+                self.assertTrue(old_worker.is_alive())
+                release_old.set()
+                old_worker.join(0.75)
+                self.assertFalse(old_worker.is_alive())
+                self.assertEqual(session.progress(), new_progress)
+                self.assertEqual(len(old_reads), 1)
+            finally:
+                release_old.set()
+                release_new.set()
+                session._stop_sampler()
+                old_worker.join(2)
+
+    def test_restore_direct_does_not_start_an_hls_sampler_or_read_its_files(self):
+        session = streamer.Session()
+        state = streamer.SessionState(file="film.mp4", mode="direct", offset=0,
+                                      duration=60, device="TV", title="Film")
+        with (
+            mock.patch.object(session, "_read_progress") as progress,
+            mock.patch.object(session, "_count_segments") as segments,
+            mock.patch.object(session, "_start_sampler", wraps=session._start_sampler) as start,
+        ):
+            try:
+                session.restore(state)
+                progress.assert_not_called()
+                segments.assert_not_called()
+                start.assert_not_called()
+                self.assertIsNone(session._sampler)
+                self.assertTrue(session.active())
+            finally:
+                session._stop_sampler()
+
+    def test_restore_transcode_samples_then_direct_retires_the_sampler_and_snapshot(self):
+        session = streamer.Session()
+        state = streamer.SessionState(
+            file="film.mp4", mode="transcode", offset=0, duration=60, device="TV", title="Film",
+            stream_url="http://192.168.1.14:8767/movie.m3u8",
+        )
+        sample = progress_model.Progress(speed=1.5, out_time=8.0)
+        with (
+            mock.patch.object(session, "_read_progress", return_value=sample),
+            mock.patch.object(session, "_count_segments", return_value=4),
+        ):
+            try:
+                session.restore(state)
+                worker = session._sampler
+                self.assertTrue(worker.is_alive())
+                self.assertEqual(session.progress(), sample)
+                self.assertEqual(session.segment_count(), 4)
+                session.restore(replace(state, mode="direct", stream_url=""))
+                self.assertFalse(worker.is_alive())
+                self.assertIsNone(session._sampler)
+                self.assertEqual(session.progress(), progress_model.EMPTY)
+                self.assertEqual(session.segment_count(), 0)
+            finally:
+                session._stop_sampler()
 
     def test_sampler_primes_the_snapshot_and_stops_cleanly(self):
         session = streamer.Session()

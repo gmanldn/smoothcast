@@ -234,12 +234,18 @@ def test_direct_seek_rejection_releases_lock_and_resyncs():
 
 def test_dlna_seek_exception_releases_lock_and_resyncs():
     window, jobs, _, dlna = fixture(mode="dlna")
+    session = window.session
+    renderer = window._dlna_renderer()
     dlna.seek.side_effect = OSError("TV disconnected")
     window.seek_to(42)
     assert window.busy
     run_job(jobs)
     assert not window.busy
     assert "TV disconnected" in window.toast.call_args.args[0]
+    dlna.seek.assert_called_once_with(renderer, 42)
+    dlna.stop.assert_not_called()
+    dlna.set_uri.assert_not_called()
+    assert window.session is session
     window._poll_device.assert_called_once()
 
 

@@ -23,6 +23,7 @@ from typing import Any
 
 import benchmark
 import process_priority
+import task_runtime
 import media_tools
 
 SCHEMA = 1
@@ -200,9 +201,7 @@ def schedule_probe(*, enabled: bool, path: Path | None = None,
             with _lock:
                 _running = False
 
-    try:
-        threading.Thread(target=work, name="smoothcast-low-end-probe", daemon=True).start()
-    except RuntimeError:
+    if task_runtime.shared().submit("cpu", task_runtime.shared().scope(), lambda _scope: work()) is None:
         with _lock:
             _running = False
         return False

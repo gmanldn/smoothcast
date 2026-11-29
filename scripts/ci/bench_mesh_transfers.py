@@ -5,8 +5,10 @@ from __future__ import annotations
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
+import io
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import os
 import platform
 import random
 import shutil
@@ -17,6 +19,11 @@ from pathlib import Path
 from threading import Thread
 import time
 import urllib.request
+from unittest import mock
+try:
+    import resource
+except ImportError:  # resource is not available on Windows.
+    resource = None
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 import transfer_metrics
@@ -24,13 +31,37 @@ import transfer_metrics
 SIZES = {"64k": 64 * 1024, "2m": 2 * 1024**2, "64m": 64 * 1024**2,
          "1g": 1024**3}
 SCENARIOS = ("browser-upload-node", "node-copy", "node-range-receiver",
-             "relay-browser", "progressive-playing", "guests-playing")
+             "relay-browser", "progressive-playing", "guests-playing",
+             "disk-backed-upload")
 CHUNK = 64 * 1024
 
 
 def payload(size: int, seed: int) -> bytes:
     rng = random.Random(seed)
     return rng.randbytes(size)
+
+
+def _usage():
+    if resource is None:
+        return None, None
+    usage = resource.getrusage(resource.RUSAGE_SELF)
+    # Linux reports KiB; macOS reports bytes.
+    rss_bytes = usage.ru_maxrss if sys.platform == "darwin" else usage.ru_maxrss * 1024
+    return usage.ru_utime + usage.ru_stime, rss_bytes
+
+
+def _simulated_link_capacity_bps(name: str, clients: int,
+                                 bandwidth_mbps: float) -> float | None:
+    """Capacity of the GET response path shaped by this harness.
+
+    The HTTP fixture applies the cap independently to each concurrent GET, so
+    fan-out scenarios have one configured cap per response. Uploads and local
+    disk copies are not shaped and must not claim a link utilization figure.
+    """
+    if bandwidth_mbps <= 0 or name in {"browser-upload-node", "node-copy"}:
+        return None
+    streams = clients if name in {"progressive-playing", "guests-playing"} else 1
+    return bandwidth_mbps * 1_000_000 * streams
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -81,11 +112,112 @@ def server(rtt_ms: float, bandwidth_mbps: float, drop_uploads: int = 0):
     return instance, thread, f"http://127.0.0.1:{instance.server_port}"
 
 
+def _descriptor_count() -> int | None:
+    """Return a portable descriptor/handle count when the platform exposes one."""
+    fd_dir = Path("/proc/self/fd")
+    if fd_dir.is_dir():
+        try:
+            return len(list(fd_dir.iterdir()))
+        except OSError:
+            return None
+    try:
+        import psutil
+        process = psutil.Process()
+        return process.num_fds() if hasattr(process, "num_fds") else process.num_handles()
+    except (ImportError, OSError, AttributeError):
+        return None
+
+
+def _disk_backed_upload(data: bytes) -> dict:
+    """Exercise the real upload manager on private temporary disk storage."""
+    import portal_uploads
+
+    fsync_count = 0
+    fsync_ms: list[float] = []
+    operations: list[float] = []
+    before = _descriptor_count()
+    cpu_before, _ = _usage()
+    began = time.perf_counter()
+    first_byte = None
+    manager = None
+    upload_id = None
+    leftovers = 0
+    durable_bytes = 0
+    with tempfile.TemporaryDirectory(prefix="smoothcast-disk-bench-") as directory:
+        real_fsync = os.fsync
+
+        def measured_fsync(fd: int) -> None:
+            nonlocal fsync_count
+            fsync_count += 1
+            sync_started = time.perf_counter()
+            try:
+                real_fsync(fd)
+            finally:
+                fsync_ms.append((time.perf_counter() - sync_started) * 1000)
+
+        try:
+            with mock.patch.object(os, "fsync", measured_fsync):
+                manager = portal_uploads.UploadManager(
+                    Path(directory), early_cast_min_bytes=0)
+                reservation = manager.create("benchmark-owner", "benchmark.mp4", len(data),
+                                             queue_only=True)
+                upload_id = reservation["id"]
+                for start in range(0, len(data), portal_uploads.CHUNK_SIZE):
+                    chunk = data[start:start + portal_uploads.CHUNK_SIZE]
+                    operation_started = time.perf_counter()
+                    status = manager.append(
+                        "benchmark-owner", upload_id,
+                        f"bytes {start}-{start + len(chunk) - 1}/{len(data)}", len(chunk),
+                        io.BytesIO(chunk))
+                    durable_bytes = status["committed"]
+                    operations.append((time.perf_counter() - operation_started) * 1000)
+                    if first_byte is None:
+                        first_byte = time.perf_counter() - began
+                partial = next(Path(directory).glob("*.partial"))
+                received = partial.read_bytes()
+                corrupt = int(hashlib.sha256(received).digest() != hashlib.sha256(data).digest())
+                manager.cancel("benchmark-owner", upload_id)
+                upload_id = None
+                leftovers = len(list(Path(directory).iterdir()))
+        finally:
+            if manager is not None and upload_id is not None:
+                try:
+                    manager.cancel("benchmark-owner", upload_id)
+                except portal_uploads.UploadError:
+                    pass
+    after = _descriptor_count()
+    elapsed = time.perf_counter() - began
+    cpu_after, rss_peak_bytes = _usage()
+    record = {"bytes": len(data), "elapsed_s": elapsed, "ttfb_s": first_byte,
+              "playable_s": None, "operation_ms": operations,
+              "per_client_bytes": [len(data)], "corrupt_bytes": corrupt,
+              "retransmitted": 0, "stalls": None, "fsyncs": fsync_count,
+              "fsync_ms_p95": transfer_metrics.percentile(fsync_ms, 95),
+              "fds_before": before, "fds_after": after,
+              "cpu_pct": (max(0.0, (cpu_after - cpu_before) / elapsed * 100)
+                          if cpu_before is not None and cpu_after is not None else None),
+              "rss_mb": rss_peak_bytes / (1024 * 1024)
+              if rss_peak_bytes is not None else None}
+    summary = transfer_metrics.summarise(record)
+    return {"scenario": "disk-backed-upload", "summary": summary,
+            "measurements": {"fsync_ms_p95": record["fsync_ms_p95"],
+                             "fsync_samples": fsync_count,
+                             "durable_bytes": durable_bytes,
+                             "descriptor_delta": summary["leaked_fds"],
+                             "files_after_cleanup": leftovers},
+            "bottleneck_hypothesis": transfer_metrics.bottleneck(record),
+            "invariants": [*transfer_metrics.invariants(summary),
+                           *([f"upload files remained after cleanup: {leftovers}"] if leftovers else [])]}
+
+
 def run_scenario(name: str, data: bytes, clients: int, rtt_ms: float, bandwidth_mbps: float, drop_first: bool) -> dict:
+    if name == "disk-backed-upload":
+        return _disk_backed_upload(data)
     origin, origin_thread, origin_url = server(rtt_ms, bandwidth_mbps, int(drop_first))
     destination, dest_thread, dest_url = server(rtt_ms, bandwidth_mbps, int(drop_first))
     latencies, delivered = [], []
     started = time.perf_counter()
+    cpu_before, _ = _usage()
     first_byte = None
     retries = 0
     try:
@@ -152,13 +284,27 @@ def run_scenario(name: str, data: bytes, clients: int, rtt_ms: float, bandwidth_
             if name not in {"guests-playing", "progressive-playing"}:
                 delivered.append(len(received))
             elapsed = time.perf_counter() - started
+            cpu_after, rss_peak_bytes = _usage()
             record = {"bytes": sum(delivered), "elapsed_s": elapsed,
-                      "ttfb_s": first_byte, "playable_s": first_byte,
-                      "chunk_ms": latencies, "per_client_bytes": delivered,
-                      "corrupt_bytes": corrupt, "retransmitted": len(data) * retries, "stalls": 0,
-                      "fds_before": 0, "fds_after": 0}
+                      "link_bps": _simulated_link_capacity_bps(
+                          name, clients, bandwidth_mbps),
+                      "ttfb_s": first_byte, "playable_s": None,
+                      "operation_ms": latencies, "per_client_bytes": delivered,
+                      "corrupt_bytes": corrupt, "retransmitted": len(data) * retries,
+                      # This synthetic transport has no decoder, fsync, or active
+                      # playback owner. Unknown is safer than claiming zero stalls.
+                      "stalls": None, "fsyncs": None, "fds_before": None, "fds_after": None,
+                      "cpu_pct": (max(0.0, (cpu_after - cpu_before) / elapsed * 100)
+                                  if cpu_before is not None and cpu_after is not None else None),
+                      "rss_mb": rss_peak_bytes / (1024 * 1024) if rss_peak_bytes is not None else None}
             summary = transfer_metrics.summarise(record)
             return {"scenario": name, "summary": summary,
+                    "measurement_limits": [
+                        "latency samples are full transfer-operation durations, not per-chunk timings",
+                        "playable_s and active-playback stalls require a real player",
+                        "fsync count requires a disk-backed production-path run",
+                        "file-descriptor leak delta is unavailable in this synthetic transport",
+                    ],
                     "bottleneck_hypothesis": transfer_metrics.bottleneck(record),
                     "invariants": transfer_metrics.invariants(summary)}
     finally:
@@ -175,7 +321,8 @@ def main() -> int:
     parser.add_argument("--clients", type=int, default=4)
     parser.add_argument("--seed", type=int, default=573)
     parser.add_argument("--rtt-ms", type=float, choices=(0, .1, 1, 10, 100), default=0)
-    parser.add_argument("--bandwidth-mbps", type=float, default=0, help="0 means unshaped")
+    parser.add_argument("--bandwidth-mbps", type=float, default=0,
+                        help="simulated cap per GET response; 0 means unshaped")
     parser.add_argument("--drop-first-upload", action="store_true", help="inject one deterministic disconnect and retry")
     parser.add_argument("--baseline", type=Path, help="compare against prior JSON report")
     parser.add_argument("--tolerance", type=float, default=.25)
@@ -189,7 +336,7 @@ def main() -> int:
     scenarios = SCENARIOS if args.scenario == "all" else (args.scenario,)
     runs = [run_scenario(scenario, payload(size, args.seed), args.clients, args.rtt_ms, args.bandwidth_mbps, args.drop_first_upload)
             for size in sizes.values() for scenario in scenarios]
-    report = {"schema": 1, "machine": platform.platform(), "python": platform.python_version(),
+    report = {"schema": 2, "machine": platform.platform(), "python": platform.python_version(),
               "seed": args.seed, "size_bytes": sizes, "runs": runs}
     if args.baseline:
         baseline = json.loads(args.baseline.read_text(encoding="utf-8"))

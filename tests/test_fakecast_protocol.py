@@ -79,6 +79,68 @@ def test_receiver_accepts_tls_castv2_and_answers_backend_cast_command():
             backend.close()
 
 
+def test_backend_reconnects_and_refreshes_status_after_receiver_reboot():
+    with FakeCastReceiver() as receiver:
+        cast = pychromecast.get_chromecast_from_host(
+            (
+                receiver.host,
+                receiver.port,
+                uuid.uuid4(),
+                "test-model",
+                "Loopback Receiver",
+            ),
+            tries=None,
+            retry_wait=0.1,
+            timeout=1,
+        )
+        browser = SimpleNamespace(stop_discovery=lambda: None)
+
+        def discover(*, callback, **_kwargs):
+            callback(cast)
+            return browser
+
+        backend = PyChromecastBackend(discover=discover)
+        updates: list[dict[str, object]] = []
+        try:
+            assert [device.name for device in backend.scan(timeout=0)] == ["Loopback Receiver"]
+            cast.wait(timeout=2)
+            unsubscribe = backend.subscribe("Loopback Receiver", updates.append)
+            assert unsubscribe is not None
+            cast.start_app("CC1AD845")
+            assert wait_for(lambda: any(
+                namespace == NS_RECEIVER and data.get("type") == "LAUNCH"
+                for namespace, data in receiver.calls
+            ))
+            assert wait_for(lambda: any(
+                status.get("app_id") == "CC1AD845" for status in updates
+            )), "initial receiver status was not observed before the reboot"
+
+            receiver.calls.clear()
+            receiver.reboot(delay=0.1)
+            assert wait_for(lambda: {} in updates, timeout=3), "disconnect was not published"
+            disconnected_at = max(index for index, status in enumerate(updates) if not status)
+            assert wait_for(
+                lambda: any(
+                    status.get("app_id") == "" and status.get("player_state") == "UNKNOWN"
+                    for status in updates[disconnected_at + 1:]
+                ),
+                timeout=15,
+            ), "receiver status was not refreshed after the socket reconnected"
+            assert (backend.info("Loopback Receiver") or {}).get("player_state") == "UNKNOWN"
+            assert any(namespace == NS_RECEIVER and data.get("type") == "GET_STATUS"
+                       for namespace, data in receiver.calls)
+
+            # The same persistent backend can issue control after reconnection.
+            assert backend.command("Loopback Receiver", "volumemute", "true", timeout=3) == (True, "")
+            assert wait_for(lambda: any(
+                namespace == NS_RECEIVER and data.get("type") == "SET_VOLUME"
+                for namespace, data in receiver.calls
+            ))
+            unsubscribe()
+        finally:
+            backend.close()
+
+
 @pytest.mark.parametrize("host", ["0.0.0.0", "192.0.2.1"])
 def test_receiver_refuses_non_loopback_bind(host: str):
     with pytest.raises(ValueError, match="only to loopback"):

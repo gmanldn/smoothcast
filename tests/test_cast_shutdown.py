@@ -56,8 +56,10 @@ def lifecycle_type():
         "flush_config": lambda: True,
         "reliability_metrics": reliability_metrics, "Async": mock.Mock(),
         "peer_discovery_ui": mock.Mock(),
+        "restart_intent": mock.Mock(grant=lambda *_a: False), "paths": mock.Mock(), "os": os,
     }
     exec(compile(code, "<lifecycle-test>", "exec"), namespace)
+    namespace["Lifecycle"].w = property(lambda self: self)   # controller methods read ``self.w``
     return namespace["Lifecycle"]
 
 
@@ -241,6 +243,20 @@ class GuardTests(unittest.TestCase):
         with mock.patch("cast_mesh.stop"):
             obj._stop_portal()
         self.assertEqual(order, ["entry", "portal"])
+
+    def test_portal_shutdown_does_not_wait_for_hung_server(self):
+        obj = window()
+        obj._portal = mock.Mock()
+        release = threading.Event()
+        obj._portal.stop.side_effect = lambda: release.wait(30)
+        started = time.monotonic()
+        try:
+            with mock.patch("cast_mesh.stop"), mock.patch("builtins.print") as log:
+                obj._stop_portal()
+            self.assertLess(time.monotonic() - started, 3.5)
+            log.assert_any_call("SmoothCast portal shutdown timed out after 3 seconds", flush=True)
+        finally:
+            release.set()
 
     def test_portal_quit_does_not_wait_indefinitely_for_entry(self):
         obj = window()

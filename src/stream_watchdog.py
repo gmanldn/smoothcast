@@ -14,7 +14,7 @@ import progress_model
 
 
 class StreamWatchdog:
-    """Differentiate encoder and receiver stalls with at most one recovery.
+    """Differentiate encoder and receiver stalls with at most ``max_restarts`` recoveries (default 2, detected after 12 s / 20 s).
 
     `observe` returns "encoder_stalled", "receiver_stalled" or
     "recovery_exhausted" for a confirmed owned, playing HLS stream. Any
@@ -23,12 +23,13 @@ class StreamWatchdog:
     """
 
     def __init__(
-        self, *, encoder_timeout: float = 24.0,
-        receiver_timeout: float = 36.0, max_restarts: int = 1,
+        self, *, encoder_timeout: float = 12.0,
+        receiver_timeout: float = 20.0, max_restarts: int = 2,
     ) -> None:
         self.encoder_timeout = encoder_timeout
         self.receiver_timeout = receiver_timeout
         self.max_restarts = max_restarts
+        self.suspect_after = 6.0  # show "slow" long before the restart timeouts
         self.reset()
 
     def reset(self) -> None:
@@ -40,6 +41,10 @@ class StreamWatchdog:
         self._receiver_advanced_at: float | None = None
         self.restarts = 0
         self._exhausted_reported = False
+        self._eligible = False
+        self._seen_at: float | None = None
+        self._restart_at: float | None = None
+        self._restart_kind = ""
 
     @staticmethod
     def _seconds(value: object) -> float | None:
@@ -88,7 +93,11 @@ class StreamWatchdog:
             # Resume from pause/network loss without counting those seconds
             # as lost frames. Keep the session-level retry budget.
             self._encoder_advanced_at = self._receiver_advanced_at = now
+            self._eligible = False
+            self._seen_at = now
             return None
+        self._eligible = True
+        self._seen_at = now
 
         encoder_stalled = (
             self._encoder_value is not None and
@@ -113,7 +122,74 @@ class StreamWatchdog:
             return "recovery_exhausted"
         self.restarts += 1
         self._encoder_advanced_at = self._receiver_advanced_at = now
+        self._restart_at = now
+        self._restart_kind = "encoder" if encoder_stalled else "receiver"
         return "encoder_stalled" if encoder_stalled else "receiver_stalled"
+
+    def status(self) -> dict:
+        """What the user should see right now; pure read of the last ``observe``.
+
+        stage: idle | ok | suspect | recovering | exhausted. ``stalled_for`` is
+        seconds without progress on the side that is stuck (None when ok).
+        """
+        now = self._seen_at
+        base = {"stage": "idle", "stalled_for": None, "side": "", "restarts": self.restarts,
+                "max_restarts": self.max_restarts}
+        if now is None or self._session is None:
+            return base
+        if self._exhausted_reported:
+            return {**base, "stage": "exhausted", "side": self._restart_kind}
+        if not self._eligible:
+            return {**base, "stage": "ok"}
+        enc = now - self._encoder_advanced_at if self._encoder_advanced_at is not None else 0.0
+        rcv = now - self._receiver_advanced_at if self._receiver_advanced_at is not None else 0.0
+        if self._restart_at is not None and now - self._restart_at < 20.0 and max(enc, rcv) < self.suspect_after:
+            return {**base, "stage": "recovering", "side": self._restart_kind,
+                    "stalled_for": round(now - self._restart_at, 1)}
+        worst, side = (enc, "encoder") if enc >= rcv else (rcv, "receiver")
+        if worst >= self.suspect_after:
+            return {**base, "stage": "suspect", "side": side, "stalled_for": round(worst, 1)}
+        return {**base, "stage": "ok"}
+
+
+_LEVEL_CLASS = {"warn": "warning", "info": "accent", "error": "error"}
+
+
+def _log_activity(window, view: dict) -> None:
+    """Mirror recovery changes into the native Activity console (best effort)."""
+    note = getattr(window, "_console", None)
+    if note is None:
+        return
+    import activity_feed
+    feed = getattr(window, "_activity_feed", None)
+    if feed is None:
+        feed = window._activity_feed = activity_feed.ActivityFeed()
+    cursor = getattr(window, "_activity_seq", 0)
+    feed.observe({"recovery": {"stage": view.get("stage"), "title": view.get("title"),
+                               "detail": view.get("detail")}})
+    for line in feed.snapshot(cursor):
+        window._activity_seq = line["seq"]
+        note(line["text"])
+
+
+def show_recovery(window) -> None:
+    """Mirror ``StreamWatchdog.status`` into the native banner (duck-typed, cheap, idempotent)."""
+    label = getattr(window, "recovery_banner", None)
+    if label is None:
+        return
+    import recovery_view  # local: keeps this module importable without the view
+    v = recovery_view.view(window._stream_watchdog.status())
+    key = (v["show"], v["level"], v["title"], v["detail"])
+    if getattr(window, "_recovery_key", None) == key:
+        return  # no redundant redraw
+    window._recovery_key = key
+    _log_activity(window, v)
+    for css in _LEVEL_CLASS.values():
+        label.remove_css_class(css)
+    if v["show"]:
+        label.add_css_class(_LEVEL_CLASS.get(v["level"], "accent"))
+        label.set_text(f"{v['title']} — {v['detail']}")
+    label.set_visible(bool(v["show"]))
 
 
 def recover_window(window, snapshot: progress_model.Progress, position: float | None) -> None:
@@ -122,6 +198,7 @@ def recover_window(window, snapshot: progress_model.Progress, position: float | 
     state = session.state if session is not None else None
     if (session is None or session.mode != "transcode" or state is None):
         window._stream_watchdog.reset()
+        show_recovery(window)
         return
     info = window.device_info
     owned = playback_state.hls_session_matches(
@@ -140,6 +217,7 @@ def recover_window(window, snapshot: progress_model.Progress, position: float | 
         encoder_done=snapshot.done,
         seconds_remaining=remaining,
     )
+    show_recovery(window)
     if outcome in {"encoder_stalled", "receiver_stalled"}:
         # Restart is local/async and only permitted while the receiver
         # reports our *exact* HLS URL. Never hijack unrelated TV content.

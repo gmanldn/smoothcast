@@ -293,7 +293,7 @@ def gh_transport(repo: str, branch: str, path: str, content: str) -> None:
     sha: str | None = None
     get = subprocess.run(
         ["gh", "api", f"{endpoint}?ref={branch}", "--jq", ".sha"],
-        capture_output=True, text=True, timeout=30,
+        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
     )
     if get.returncode == 0:
         candidate = get.stdout.strip()
@@ -305,7 +305,7 @@ def gh_transport(repo: str, branch: str, path: str, content: str) -> None:
             "-f", f"branch={branch}", "-f", f"content={payload}"]
     if sha:
         args += ["-f", f"sha={sha}"]
-    result = subprocess.run(args, capture_output=True, text=True, timeout=30)
+    result = subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
     if result.returncode != 0:
         raise PublishDisabled(f"Diagnostics publish failed ({result.returncode}).")
 
@@ -315,7 +315,7 @@ def http_fetch_current(target: PublishTarget) -> str:
     endpoint = f"repos/{target.repo}/contents/{target.path}?ref={target.branch}"
     result = subprocess.run(
         ["gh", "api", endpoint, "--jq", ".content"],
-        capture_output=True, text=True, timeout=30,
+        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
     )
     if result.returncode != 0:
         return ""

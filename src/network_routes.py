@@ -42,6 +42,53 @@ _VPN_INTERFACE = re.compile(
 )
 
 
+_VIRTUAL_INTERFACE = re.compile(r"^(?:docker|br-|veth|virbr|vmnet|vboxnet|lo\b|vEthernet|cni|flannel|podman)", re.I)
+
+
+def score_interfaces(names: list[str], route_iface: str | None = None) -> list[tuple[str, int]]:
+    """Rank interface names best-first for LAN casting (#210). Pure.
+
+    The interface the OS actually routes to the receiver wins; real NICs beat
+    VPN/tunnel adapters, which beat virtual bridges and loopback. Ties keep input order.
+    """
+    def score(name: str) -> int:
+        if route_iface and name == route_iface:
+            return 100
+        if name.lower() == "lo" or name.lower().startswith("lo"):
+            return 0
+        if _VIRTUAL_INTERFACE.match(name):
+            return 5
+        if _VPN_INTERFACE.match(name):
+            return 10
+        return 50
+    return sorted(((n, score(n)) for n in names), key=lambda t: -t[1])
+
+
+def classify_topology(*, source: str | None, receiver: str, tcp_ok: bool | None,
+                      discovered: bool | None, route_iface: str | None = None,
+                      netmask_bits: int = 24) -> tuple[str, str]:
+    """Name the likely network problem as (code, plain advice). Pure (#210).
+
+    ``tcp_ok``/``discovered`` are None when untested. Codes: ok, no_route, vpn_route,
+    other_subnet, client_isolation, mdns_blocked, unreachable.
+    """
+    if source is None:
+        return "no_route", "No network route to the TV. Check Wi-Fi/Ethernet is connected."
+    if route_iface and _VPN_INTERFACE.match(route_iface):
+        return "vpn_route", "Traffic to the TV goes through a VPN. Enable local network access or split tunnel."
+    try:
+        same = ipaddress.ip_address(receiver) in ipaddress.ip_network(f"{source}/{netmask_bits}", strict=False)
+    except ValueError:
+        same = True
+    if not same and tcp_ok is not True:
+        return "other_subnet", "The TV is on a different network or VLAN; put both on one network or enter its address manually."
+    if tcp_ok is False:
+        return "client_isolation", "The TV does not answer. Guest Wi-Fi or client isolation may block devices from each other."
+    if tcp_ok and discovered is False:
+        return "mdns_blocked", "The TV is reachable but not discovered. Multicast looks blocked; add it by address."
+    return "ok", ""
+
+
 def _valid_source(value: str) -> str | None:
     try:
         address = ipaddress.IPv4Address(value)
@@ -95,6 +142,25 @@ def route_source(
         return None, f"Receiver route lookup failed: {type(exc).__name__}"
 
 
+def route_source6(
+    receiver: str, *, socket_factory=socket.socket,
+) -> tuple[str | None, str | None]:
+    """Local global/ULA IPv6 the OS routes to *receiver* (no packets sent), else (None, reason).
+
+    Link-local and zone-scoped sources are rejected: they mean nothing to a TV (#210).
+    """
+    try:
+        with socket_factory(socket.AF_INET6, socket.SOCK_DGRAM) as probe:
+            probe.connect((receiver, CAST_PORT))
+            address = str(probe.getsockname()[0])
+    except (OSError, ValueError, TypeError) as exc:
+        return None, f"Receiver IPv6 route lookup failed: {type(exc).__name__}"
+    host = receiver_url_host(address)
+    if host is None:
+        return None, "No global or ULA IPv6 address routes to the receiver"
+    return host.strip("[]"), None
+
+
 def interface_name(
     receiver: str, source: str | None, *,
     os_name: str, run=subprocess.run,
@@ -106,6 +172,11 @@ def interface_name(
         command = ["ip", "-j", "route", "get", receiver]
     elif os_name == "Darwin":
         command = ["route", "-n", "get", receiver]
+    elif os_name == "Windows":
+        if _valid_source(source) != source:
+            return None  # never embed anything but a validated IPv4 literal
+        command = ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+                   f"(Get-NetIPAddress -AddressFamily IPv4 -IPAddress '{source}').InterfaceAlias"]
     else:
         return None
     try:
@@ -122,6 +193,9 @@ def interface_name(
             if not isinstance(route, dict) or route.get("prefsrc", route.get("src")) != source:
                 return None
             name = str(route.get("dev") or "")
+        elif os_name == "Windows":
+            name = result.stdout.strip()
+            return name if re.fullmatch(r"[\w .()-]{1,64}", name) else None
         else:
             match = re.search(r"^\s*interface:\s*([\w.-]+)\s*$", result.stdout, re.M)
             name = match.group(1) if match else ""
@@ -185,7 +259,12 @@ def report(
     second_host_url = (
         f"http://{source}:{port}{HEALTH_PATH}" if source and private else None
     )
+    tcp = None if port_state == "not_checked" else port_state == "reachable"
+    topo_code, topo_advice = classify_topology(
+        source=source, receiver=target, tcp_ok=tcp, discovered=None, route_iface=name)
     return {
+        "topology": topo_code,
+        "topology_advice": topo_advice,
         "receiver_ip": target,
         "receiver_cast_tcp_port": CAST_PORT,
         "receiver_cast_port": port_state,

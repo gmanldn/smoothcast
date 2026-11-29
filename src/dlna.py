@@ -8,12 +8,12 @@ explicit local file is served per session, under an unguessable URL.
 from __future__ import annotations
 
 import atexit
+from collections import OrderedDict
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from http.client import HTTPConnection, HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import ipaddress
-import logging
 from pathlib import Path
 import re
 import secrets
@@ -46,8 +46,11 @@ SERVICE_PREFIX = "urn:schemas-upnp-org:service:"
 IDEMPOTENT_SOAP_ACTIONS = {"Play", "Pause", "Stop", "Seek", "SetVolume", "SetMute"}
 MAX_DESCRIPTION = 512 * 1024
 MAX_SOAP_RESPONSE = 128 * 1024
+SOAP_TIMEOUT_S = 5.0
 MAX_RENDERERS = 64
 MAX_DISCOVERY_WORKERS = 8
+PROTOCOL_CACHE_SECONDS = 30.0
+MAX_PROTOCOL_CACHE_ENTRIES = MAX_RENDERERS
 CHUNK = 128 * 1024
 RANGE_RE = re.compile(r"bytes=(\d*)-(\d*)\Z")
 MEDIA_TYPE = "video/mp4"
@@ -56,6 +59,8 @@ MPEG_TS_TYPES = {MPEG_TS_MEDIA_TYPE, "video/mp2t", "video/vnd.dlna.mpeg-tts"}
 
 _live_encoders: set[subprocess.Popen] = set()
 _encoder_lock = threading.Lock()
+_protocol_cache: OrderedDict[tuple, tuple[float, frozenset[str]]] = OrderedDict()
+_protocol_cache_lock = threading.Lock()
 
 
 def _stop_encoders_on_exit() -> None:
@@ -218,8 +223,8 @@ def discover(timeout: float = 4.0) -> list[Renderer]:
     """Find LAN MediaRenderers within one end-to-end scan deadline.
 
     SSDP discovery uses at most half the budget (capped at two seconds).
-    Description GETs run concurrently and must finish before the remaining
-    deadline; a slow or malformed receiver cannot delay every other TV.
+    Validated description GETs run while SSDP replies are still arriving.
+    A slow or malformed receiver cannot delay every other TV.
     In-flight GETs have individual socket timeouts and never publish results
     after the scan has returned.
     """
@@ -232,15 +237,29 @@ def discover(timeout: float = 4.0) -> list[Renderer]:
              "MX: 2\r\n"
              f"ST: {DEVICE_TYPE}\r\n\r\n").encode("ascii")
     budget = max(0.2, min(12.0, timeout))
-    deadline = time.monotonic() + budget
-    ssdp_end = time.monotonic() + min(2.0, budget * 0.5)
-    locations: dict[str, str] = {}
+    started = time.monotonic()
+    deadline = started + budget
+    ssdp_end = started + min(2.0, budget * 0.5)
+
+    def inspect(location: str, sender: str) -> Renderer | None:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return None
+        try:
+            xml = _http_get(location, expected_host=sender, timeout=remaining)
+            renderer = parse_renderer(xml, location, sender)
+        except DlnaError:
+            return None
+        return renderer if time.monotonic() <= deadline else None
+
+    pending: dict[str, Future[Renderer | None]] = {}
+    pool = ThreadPoolExecutor(max_workers=MAX_DISCOVERY_WORKERS)
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
             sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 2)
             sock.bind(("0.0.0.0", 0))
             sock.sendto(query, SSDP_ADDRESS)
-            while len(locations) < MAX_RENDERERS:
+            while len(pending) < MAX_RENDERERS:
                 remaining = min(ssdp_end, deadline) - time.monotonic()
                 if remaining <= 0:
                     break
@@ -262,30 +281,13 @@ def discover(timeout: float = 4.0) -> list[Renderer]:
                     _url(location, expected_host=sender)
                 except DlnaError:
                     continue
-                locations.setdefault(location, sender)
+                if location not in pending:
+                    pending[location] = pool.submit(inspect, location, sender)
     except OSError as exc:
         raise errors.coded(DlnaError(f"SSDP multicast discovery failed: {exc}"), "discovery.failed") from exc
 
-    if not locations or time.monotonic() >= deadline:
-        return []
-
-    def inspect(location: str, sender: str) -> Renderer | None:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            return None
-        try:
-            xml = _http_get(location, expected_host=sender, timeout=remaining)
-            return parse_renderer(xml, location, sender)
-        except DlnaError:
-            return None
-
-    pool = ThreadPoolExecutor(max_workers=min(MAX_DISCOVERY_WORKERS, len(locations)))
-    try:
-        pending = [pool.submit(inspect, location, sender)
-                   for location, sender in locations.items()]
-        completed, waiting = wait(pending, timeout=max(0.0, deadline - time.monotonic()))
-        for future in waiting:
-            future.cancel()
+    else:
+        completed, _ = wait(pending.values(), timeout=max(0.0, deadline - time.monotonic()))
         return _collect_responsive_renderers(completed)
     finally:
         # Do not wait for unresponsive receivers. Each outstanding GET still
@@ -300,19 +302,13 @@ def _collect_responsive_renderers(completed: Iterable[Future[Renderer | None]]) 
     """
     devices: list[Renderer] = []
     seen: set[tuple[str, str]] = set()
-    failed = 0
     for future in completed:
-        try:
-            item = future.result()
-        except Exception:
-            failed += 1
-            continue  # A broken responder cannot prevent others being discovered.
+        # Network and protocol failures are converted to DlnaError by inspect().
+        # An unexpected worker bug must reach the caller's failure boundary.
+        item = future.result()
         if item is not None and (item.host, item.transport_url) not in seen:
             devices.append(item)
             seen.add((item.host, item.transport_url))
-    if failed:
-        logging.getLogger(__name__).warning(
-            "DLNA discovery ignored %d failed renderer inspections", failed)
     return sorted(devices, key=lambda x: (x.name.casefold(), x.host))
 
 
@@ -339,8 +335,24 @@ def _upnp_fault(data: bytes) -> str:
     return ""
 
 
+def _soap_timeout(deadline: float | None) -> float:
+    if deadline is None:
+        return SOAP_TIMEOUT_S
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise DlnaError("DLNA status poll deadline expired")
+    return min(SOAP_TIMEOUT_S, remaining)
+
+
+def _limit_status_socket(sock: socket.socket | None, deadline: float) -> None:
+    timeout = _soap_timeout(deadline)
+    if sock is not None:
+        sock.settimeout(timeout)
+
+
 def _soap(renderer: Renderer, action: str, params: dict[str, str],
-          *, rendering: bool = False, connection: bool = False) -> ET.Element:
+          *, rendering: bool = False, connection: bool = False,
+          deadline: float | None = None) -> ET.Element:
     if connection:
         url, service = renderer.connection_url, renderer.connection_service
     elif rendering:
@@ -360,15 +372,26 @@ def _soap(renderer: Renderer, action: str, params: dict[str, str],
     ).encode("utf-8")
     attempts = 2 if action in IDEMPOTENT_SOAP_ACTIONS else 1
     for attempt in range(attempts):
-        conn = HTTPConnection(host, port, timeout=5)
+        conn = HTTPConnection(host, port, timeout=_soap_timeout(deadline))
+        response = None
         try:
+            if deadline is not None:
+                conn.connect()
+                _limit_status_socket(conn.sock, deadline)
             conn.request("POST", target, body=request_xml, headers={
                 "Content-Type": 'text/xml; charset="utf-8"',
                 "SOAPACTION": f'"{service}#{action}"',
                 "Connection": "close",
             })
+            sock = conn.sock if deadline is not None else None
+            if deadline is not None:
+                _limit_status_socket(sock, deadline)
             response = conn.getresponse()
+            if deadline is not None:
+                _limit_status_socket(sock, deadline)
             data = response.read(MAX_SOAP_RESPONSE + 1)
+            if deadline is not None:
+                _soap_timeout(deadline)
             if len(data) > MAX_SOAP_RESPONSE:
                 raise DlnaError("DLNA response exceeds safe size limit")
             if response.status != 200:
@@ -388,6 +411,8 @@ def _soap(renderer: Renderer, action: str, params: dict[str, str],
                 continue
             raise DlnaError(f"DLNA {action} failed: {exc}") from exc
         finally:
+            if response is not None and deadline is not None:
+                response.close()
             conn.close()
     raise DlnaError(f"DLNA {action} failed")
 
@@ -398,22 +423,42 @@ def _value(root: ET.Element, key: str) -> str:
 
 
 def advertised_http_formats(renderer: Renderer) -> frozenset[str]:
-    """Return advertised HTTP MIME types, or an empty set when unknown."""
-    if not renderer.connection_url:
+    """Return recent advertised HTTP MIME types, or an empty set when unknown."""
+    if not renderer.connection_url or not renderer.host:
         return frozenset()
+    try:
+        endpoint = _url(renderer.connection_url, expected_host=renderer.host)
+    except DlnaError:
+        return frozenset()
+    key = (renderer.key, renderer.transport_url, endpoint, renderer.connection_service)
+    with _protocol_cache_lock:
+        cached = _protocol_cache.get(key)
+        if cached is not None:
+            expires, formats = cached
+            if time.monotonic() < expires:
+                _protocol_cache.move_to_end(key)
+                return formats
+            _protocol_cache.pop(key)
     try:
         response = _soap(renderer, "GetProtocolInfo", {}, connection=True)
     except DlnaError:
         return frozenset()
 
-    formats = set()
+    supported = set()
     for entry in _value(response, "Sink").split(","):
         fields = entry.strip().split(":", 3)
         if len(fields) == 4 and fields[0].lower() in {"http-get", "*"}:
             mime = fields[2].strip().lower()
             if mime == "*" or "/" in mime:
-                formats.add(mime)
-    return frozenset(formats)
+                supported.add(mime)
+    formats = frozenset(supported)
+    if formats:
+        with _protocol_cache_lock:
+            _protocol_cache[key] = (time.monotonic() + PROTOCOL_CACHE_SECONDS, formats)
+            _protocol_cache.move_to_end(key)
+            while len(_protocol_cache) > MAX_PROTOCOL_CACHE_ENTRIES:
+                _protocol_cache.popitem(last=False)
+    return formats
 
 
 def negotiate_media_type(renderer: Renderer) -> str:
@@ -443,8 +488,9 @@ def _clock(position: float) -> str:
 
 
 def info(renderer: Renderer, *, include_volume: bool = True) -> dict | None:
+    deadline = time.monotonic() + SOAP_TIMEOUT_S
     try:
-        state = _soap(renderer, "GetTransportInfo", {"InstanceID": "0"})
+        state = _soap(renderer, "GetTransportInfo", {"InstanceID": "0"}, deadline=deadline)
     except DlnaError:
         return None
     raw = _value(state, "CurrentTransportState").upper()
@@ -457,8 +503,10 @@ def info(renderer: Renderer, *, include_volume: bool = True) -> dict | None:
                     "title": renderer.name}
     command_trace.stage("status_observed")
     command_trace.observe_receiver(renderer.key, result["player_state"])
+    if time.monotonic() >= deadline:
+        return result
     try:
-        pos = _soap(renderer, "GetPositionInfo", {"InstanceID": "0"})
+        pos = _soap(renderer, "GetPositionInfo", {"InstanceID": "0"}, deadline=deadline)
         result["current_time"] = _seconds(_value(pos, "RelTime"))
         result["duration"] = _seconds(_value(pos, "TrackDuration"))
         metadata = _value(pos, "TrackMetaData")
@@ -473,11 +521,11 @@ def info(renderer: Renderer, *, include_volume: bool = True) -> dict | None:
                 pass  # Some renderers return partial or non-XML metadata.
     except DlnaError:
         pass
-    if include_volume and renderer.rendering_url:
+    if include_volume and renderer.rendering_url and time.monotonic() < deadline:
         try:
             volume = _soap(renderer, "GetVolume", {
                 "InstanceID": "0", "Channel": "Master",
-            }, rendering=True)
+            }, rendering=True, deadline=deadline)
             result["volume_level"] = max(0.0, min(1.0, int(_value(volume, "CurrentVolume")) / 100))
         except (DlnaError, ValueError):
             pass
@@ -487,11 +535,11 @@ def info(renderer: Renderer, *, include_volume: bool = True) -> dict | None:
 def _traced_mutation(renderer: Renderer, action: str, params: dict[str, str],
                      *, rendering: bool = False) -> None:
     """Record SOAP command ACK/failure; verify playback only on a later status read."""
-    command_trace.clear_receiver_expectation()
+    command_trace.clear_receiver_expectation(renderer.key)
     command_trace.stage("receiver_call")
     try:
         _soap(renderer, action, params, rendering=rendering)
-    except Exception:
+    except Exception:  # noqa: BLE001 - record command outcome before propagation
         command_trace.stage("receiver_failed", code=502)
         raise
     command_trace.stage("receiver_ack")
@@ -674,7 +722,9 @@ class ProgressiveFileServer:
         self.httpd.daemon_threads = True
         self.httpd.media_type = self.media_type
         self.port = self.httpd.server_address[1]
+        # Bound the idle shutdown wait when switching receivers or films.
         self.thread = threading.Thread(target=self.httpd.serve_forever,
+                                       kwargs={"poll_interval": 0.05},
                                        name="smoothcast-dlna-http", daemon=True)
         self.thread.start()
 
@@ -848,7 +898,7 @@ def prepare_mp4(media, output: Path, *, subtitle_file: Path | None = None,
                     if time.monotonic() > deadline:
                         raise DlnaError("FFmpeg exceeded the DLNA preparation time limit")
                     time.sleep(0.2)
-            except BaseException:
+            except BaseException:  # noqa: BLE001 - clean up the helper before re-raising cancellation
                 try:
                     proc.terminate()
                     proc.wait(timeout=3)
@@ -964,7 +1014,7 @@ class Session:
                 audio_delay_ms=audio_delay.normalize(audio_delay_ms),
                 started_at=time.time(),
             )
-        except Exception:
+        except Exception:  # noqa: BLE001 - preserve the original failure while cleaning the session
             self.stop(renderer.key, send_stop=self._owns_renderer)
             raise
 

@@ -136,3 +136,78 @@ def test_staged_candidate_marker_carries_the_commit_time(tmp_path, checkout):
                                                     verify=lambda *a: True)
     lines = (staged / "src" / ".smoothcast-build").read_text().splitlines()
     assert lines == [sha, managed_source.commit_display_date(checkout, sha)]
+
+
+@pytest.mark.parametrize(("value", "expected"), [
+    ("2026-11-09T23:30:00-05:00", "2026-11-09 2330"),
+    ("2026-11-28T07:06:00Z", "2026-11-28 0706"),
+    ("2026-11-28T00:00:00+05:30", "2026-11-28 0000"),
+    (None, None),
+    ("", None),
+    ("2026-02-30T12:30:00Z", None),
+    ("2026-11-28T24:00:00Z", None),
+    ("2026-11-28T07:60:00Z", None),
+    ("2026-11-28T07:26:00+01:60", None),
+    ("2026-11-28", None),
+])
+def test_commit_display_date_requires_complete_valid_provenance(
+    tmp_path, monkeypatch, value, expected
+):
+    monkeypatch.setattr(managed_source, "_git", lambda *args: value)
+    assert managed_source.commit_display_date(tmp_path, "a" * 40) == expected
+
+
+def test_trusted_stage_refuses_missing_identity_before_export(tmp_path, checkout, monkeypatch):
+    root = tmp_path / "installed"
+    first = managed_source.stage_trusted_candidate(root, checkout, channel="develop",
+                                                   verify=lambda *a: True)
+    marker = first / "src" / ".smoothcast-build"
+    original = marker.read_bytes()
+    monkeypatch.setattr(managed_source, "commit_display_date", lambda *a: None)
+
+    def unexpected_export(*args):
+        pytest.fail("must not export a candidate without a verified date")
+
+    monkeypatch.setattr(managed_source, "export_manifest", unexpected_export)
+    with pytest.raises(managed_source.SourceError, match="committer date and time"):
+        managed_source.stage_trusted_candidate(root, checkout, channel="develop",
+                                               verify=lambda *a: True)
+    assert marker.read_bytes() == original
+    assert list((root / "releases").iterdir()) == [first]
+    assert not (root / "current").exists()
+
+
+def test_managed_source_git_ignores_inherited_repository_overrides(
+        tmp_path, checkout, monkeypatch):
+    expected = run(checkout, "rev-parse", "HEAD").stdout.strip()
+    foreign = tmp_path / "foreign"
+    foreign.mkdir()
+    run(foreign, "init", "-q", "-b", "develop")
+    (foreign / "foreign.txt").write_text("wrong repository")
+    run(foreign, "add", "-A")
+    run(foreign, "commit", "-qm", "foreign")
+    foreign_sha = run(foreign, "rev-parse", "HEAD").stdout.strip()
+    assert foreign_sha != expected
+    monkeypatch.setenv("GIT_DIR", str(foreign / ".git"))
+    monkeypatch.setenv("GIT_WORK_TREE", str(foreign))
+    monkeypatch.setenv("GIT_INDEX_FILE", str(foreign / ".git" / "index"))
+    monkeypatch.setenv("GIT_OBJECT_DIRECTORY", str(foreign / ".git" / "objects"))
+    assert managed_source.pin_channel_commit(checkout, "develop") == expected
+    assert managed_source.commit_display_date(checkout, expected) is not None
+    manifest = managed_source.candidate_manifest(
+        checkout, expected, verify=lambda *args: True)
+    assert set(manifest) == {"src/a.py", "src/version.py"}
+
+
+def test_git_environment_disables_interactive_prompts(monkeypatch):
+    monkeypatch.setenv("GIT_TERMINAL_PROMPT", "1")
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", "core.worktree")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", "/foreign")
+    env = managed_source._git_env()
+    assert env["GIT_TERMINAL_PROMPT"] == "0"
+    assert env["GIT_ASKPASS"] == "true"
+    assert "GIT_CONFIG_COUNT" not in env
+    assert "GIT_CONFIG_KEY_0" not in env
+    assert "GIT_CONFIG_VALUE_0" not in env
+

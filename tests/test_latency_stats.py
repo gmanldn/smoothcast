@@ -86,3 +86,12 @@ def test_record_shutdown_accumulates_across_runs(tmp_path):
 
 def test_record_shutdown_reports_unwritable_directory(tmp_path):
     assert L.record_shutdown({"total_ms": 1.0}, tmp_path / "missing") is False
+
+
+def test_record_shutdown_folds_in_shared_samples(tmp_path):
+    shared = L.shared()
+    before = sum(shared.snapshot()["metrics"].get("portal.request", [0]))
+    shared.record("portal.request", 7)
+    assert L.record_shutdown({"total_ms": 5, "steps": []}, tmp_path)
+    saved = L.load(tmp_path).snapshot()["metrics"]["portal.request"]
+    assert sum(saved) >= before + 1

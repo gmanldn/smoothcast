@@ -5,7 +5,7 @@ No sockets are created on import; open_upstream is supplied by the caller.
 """
 from __future__ import annotations
 
-from http.client import HTTPException
+from http.client import HTTPException, HTTPResponse
 import re
 from typing import Callable
 
@@ -160,7 +160,11 @@ def pump_stream(
         while sent < length:
             wanted = min(chunk_size, length - sent)
             try:
-                chunk = reply.read(wanted)
+                # A real HTTP read(n) can wait for the whole 1 MiB buffer.
+                # read1 forwards available bytes promptly while retaining the
+                # existing bounded buffer and exact sent-byte resume offset.
+                chunk = (reply.read1(wanted) if isinstance(reply, HTTPResponse)
+                         else reply.read(wanted))
                 if not chunk or len(chunk) > wanted:
                     raise OSError("upstream returned an invalid body chunk")
             except (OSError, HTTPException):

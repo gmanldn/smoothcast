@@ -17,6 +17,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
+import cli
 import cli_control
 import control_api as api
 
@@ -348,8 +349,15 @@ def test_module_and_cli_entry_do_not_import_gtk():
     subprocess.run([sys.executable, "-I", "-c", code], cwd=ROOT, check=True, env=os.environ.copy())
 
 
-def test_cli_routes_the_flag_and_module_is_installed():
-    assert '["--control-api"]' in (ROOT / "src" / "cli.py").read_text(encoding="utf-8")
+def test_cli_routes_control_api_arguments_to_the_headless_server(monkeypatch):
+    calls = []
+    monkeypatch.setattr(api, "main", lambda args: calls.append(args) or 23)
+    monkeypatch.setattr(sys, "argv", ["smoothcast", "--control-api", "serve", "--port", "8123"])
+    assert cli.main() == 23
+    assert calls == [["serve", "--port", "8123"]]
+
+
+def test_control_api_module_is_installed():
     assert '"control_api"' in (ROOT / "pyproject.toml").read_text(encoding="utf-8")
 
 

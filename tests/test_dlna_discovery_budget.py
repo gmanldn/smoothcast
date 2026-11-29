@@ -7,14 +7,18 @@ from __future__ import annotations
 import socket
 import sys
 import textwrap
+import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
+from concurrent.futures import ThreadPoolExecutor
 import unittest
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import dlna
+import errors
+from async_jobs import UserFacingError
 from gui_source import main_window_methods
 
 
@@ -84,6 +88,41 @@ class DeadlineTests(unittest.TestCase):
         self.assertIn(b"\r\nHOST:", fake.sent)
         self.assertTrue(all(0 < t <= 0.5 for _, t in invoked))
 
+    def test_description_fetch_starts_before_the_last_ssdp_reply(self):
+        first = reply("192.168.12.10")
+        second = reply("192.168.12.20")
+        off_sender = (reply("192.168.12.30")[0], ("192.168.12.99", 1900))
+        first_get_started = threading.Event()
+        fetches = []
+
+        class GatedSsdp(FakeSsdpSocket):
+            overlapped = False
+
+            def recvfrom(self, limit):
+                if len(self.replies) == 1:
+                    self.overlapped = first_get_started.wait(0.2)
+                return super().recvfrom(limit)
+
+        fake = GatedSsdp([first, first, off_sender, second])
+
+        def fetch(url, *, expected_host, timeout):
+            fetches.append((url, expected_host, timeout))
+            if expected_host == "192.168.12.10":
+                first_get_started.set()
+            return DESCRIPTION
+
+        started = time.monotonic()
+        with (
+            mock.patch.object(dlna.socket, "socket", return_value=fake),
+            mock.patch.object(dlna, "_http_get", side_effect=fetch),
+        ):
+            devices = dlna.discover(timeout=0.8)
+        self.assertTrue(fake.overlapped, "SSDP waited for its full window before starting a GET")
+        self.assertEqual([d.host for d in devices], ["192.168.12.10", "192.168.12.20"])
+        self.assertCountEqual([entry[1] for entry in fetches], ["192.168.12.10", "192.168.12.20"])
+        self.assertTrue(all(0.0 < timeout <= 0.8 for _, _, timeout in fetches))
+        self.assertLess(time.monotonic() - started, 1.0)
+
     def test_invalid_off_lan_descriptions_are_skipped_before_fetch(self):
         fake = FakeSsdpSocket([reply("8.8.8.8"), reply("192.168.12.42")])
         with mock.patch.object(dlna.socket, "socket", return_value=fake), \
@@ -100,15 +139,18 @@ class DeadlineTests(unittest.TestCase):
 
 
 class RescanOwnershipTests(unittest.TestCase):
-    def make_window(self):
+    def make_window(self, *, cast_scan=None, dlna_discover=None):
         code = main_window_methods()["scan_devices"]
         callbacks = []
         class Async:
             @staticmethod
             def run(work, done=None, failed=None, **_kwargs):
                 callbacks.append((work, done, failed))
-        namespace = {"Async": Async, "castctl": SimpleNamespace(scan=lambda: []),
-                     "dlna": SimpleNamespace(discover=lambda: [])}
+        namespace = {"Async": Async,
+                     "castctl": SimpleNamespace(scan=cast_scan or (lambda: [])),
+                     "dlna": SimpleNamespace(discover=dlna_discover or (lambda: [])),
+                     "ThreadPoolExecutor": ThreadPoolExecutor,
+                     "errors": errors, "UserFacingError": UserFacingError}
         exec(compile("class Window:\n" + textwrap.indent(code, "    "), "<scanning-test>", "exec"), namespace)
         window = namespace["Window"]()
         window._closing = False
@@ -120,17 +162,18 @@ class RescanOwnershipTests(unittest.TestCase):
         window._scan_failed = lambda message: published.append(("error", message))
         return window, callbacks, published
 
-    def test_rescan_does_not_publish_superseded_results(self):
+    def test_completed_scan_is_published_before_the_queued_refresh_runs(self):
         window, callbacks, published = self.make_window()
         window.scan_devices()
         self.assertEqual(len(callbacks), 1)
         window.scan_devices()  # same window while first discovery is running
         self.assertEqual(len(callbacks), 1)
         callbacks[0][1]((["stale"], []))
-        self.assertEqual(published, [])
+        # #720: a finished snapshot is never hidden behind the queued refresh.
+        self.assertEqual(published, [(["stale"], [])])
         self.assertEqual(len(callbacks), 2)
         callbacks[1][1]((["current"], []))
-        self.assertEqual(published, [(["current"], [])])
+        self.assertEqual(published, [(["stale"], []), (["current"], [])])
 
     def test_close_drops_scan_callbacks_without_touching_window(self):
         window, callbacks, published = self.make_window()
@@ -149,6 +192,29 @@ class RescanOwnershipTests(unittest.TestCase):
         self.assertEqual(len(callbacks), 2)
         callbacks[1][1]((["new"], []))
         self.assertEqual(published, [(["new"], [])])
+
+    def test_total_discovery_failure_uses_catalogue_copy_and_code(self):
+        def fail(message):
+            raise OSError(message)
+        window, callbacks, _published = self.make_window(
+            cast_scan=lambda: fail("private Cast detail"),
+            dlna_discover=lambda: fail("private DLNA detail"),
+        )
+        window.scan_devices()
+        errors.reset_recent()
+        with self.assertRaises(UserFacingError) as raised:
+            callbacks[0][0]()
+        self.assertEqual(raised.exception.code, "discovery.failed")
+        self.assertEqual(raised.exception.user_message,
+                         errors.CATALOGUE["discovery.failed"].message)
+        self.assertNotIn("private Cast detail", raised.exception.user_message)
+        self.assertIn("private Cast detail", str(raised.exception))
+        recorded = errors.recent()
+        self.assertEqual([entry["code"] for entry in recorded],
+                         ["discovery.failed", "discovery.failed"])
+        self.assertEqual({entry["context"]["protocol"] for entry in recorded},
+                         {"cast", "dlna"})
+        errors.reset_recent()
 
 
 if __name__ == "__main__":

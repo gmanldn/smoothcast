@@ -6,6 +6,7 @@ a network, GTK or FFmpeg. Nothing here changes the system; fixes are only ever
 """
 from __future__ import annotations
 
+import media_tools
 import paths
 
 import json
@@ -40,7 +41,12 @@ def python_version(version: tuple = tuple(sys.version_info[:3])) -> Result:
                   "Install Python 3.10 or newer.")
 
 
-def ffmpeg(which: Callable[[str], str | None] = shutil.which,
+def _find_tool(name: str) -> str | None:
+    """Locate a media tool the way the app runs it: the shipped sidecar when frozen, never PATH."""
+    return media_tools.find_media_tool(name)  # type: ignore[arg-type]
+
+
+def ffmpeg(which: Callable[[str], str | None] = _find_tool,
            filters: Callable[[], set[str]] | None = None) -> Result:
     missing_tools = [t for t in ("ffmpeg", "ffprobe") if not which(t)]
     if missing_tools:
@@ -176,6 +182,8 @@ def main(argv: list[str] | None = None) -> int:
     checks.append(firewall)
     from doctor_ssdp import ssdp
     checks.append(ssdp)
+    from doctor_storage import storage
+    checks.append(storage)
     if args.receiver:
         from doctor_vpn import receiver_checks
         checks.extend(receiver_checks(args.receiver))

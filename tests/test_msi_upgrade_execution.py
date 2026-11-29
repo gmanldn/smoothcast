@@ -1,5 +1,6 @@
 """Exercise MSI matrix control flow without starting Windows Installer."""
 import hashlib
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -21,6 +22,31 @@ def test_registration_query_failure_is_not_empty_registration():
     run = Mock(return_value=subprocess.CompletedProcess([], 1, stdout=""))
     with pytest.raises(matrix.UpgradeError, match="could not query"):
         matrix.registered_version(run)
+    assert run.call_args.args[0][0] == "pwsh"
+
+
+def test_registry_query_treats_missing_uninstall_key_as_no_registration():
+    assert "Test-Path -LiteralPath $_" in matrix._UNINSTALL
+    assert "Get-ChildItem -LiteralPath $_" in matrix._UNINSTALL
+    assert "HKCU:" in matrix._UNINSTALL
+    assert "HKLM:" in matrix._UNINSTALL
+    run = Mock(return_value=subprocess.CompletedProcess([], 0, stdout=""))
+    assert matrix.registered_version(run) == ""
+
+
+def test_preflight_failure_writes_red_machine_readable_report(tmp_path, monkeypatch):
+    report = tmp_path / "dist" / "upgrade.json"
+    monkeypatch.setattr(matrix, "run_matrix",
+                        Mock(side_effect=matrix.UpgradeError("registration query failed")))
+    assert matrix.main([
+        "--fixture-a", "a.msi", "--fixture-b", "b.msi", "--report", str(report),
+        "--base-version", "2.0.40", "--commit", "abc", "--runner", "test",
+    ]) == 1
+    body = json.loads(report.read_text(encoding="utf-8"))
+    assert body["ok"] is False
+    assert body["commit"] == "abc"
+    assert body["steps"][0]["status"] == "fail"
+    assert all(step["status"] == "untested" for step in body["steps"][1:])
 
 
 @pytest.mark.parametrize("message", ["MSI operation timed out; discard the target",
@@ -35,22 +61,55 @@ def test_unrelated_install_error_does_not_prove_downgrade_rejection(tmp_path, me
     assert not log.exists()  # A stale log cannot qualify a new failure.
 
 
+def test_user_settings_path_uses_appdata_and_shared_app_directory(tmp_path):
+    assert matrix.user_settings_path({"APPDATA": str(tmp_path)}) == (
+        tmp_path / matrix.app_paths.APP_DIR / "config.json"
+    )
+    assert matrix.user_settings_path({"APPDATA": "relative"}, home=tmp_path) == (
+        tmp_path / "AppData" / "Roaming" / matrix.app_paths.APP_DIR / "config.json"
+    )
+
+
+def test_user_settings_fixture_restores_existing_and_absent_state(tmp_path):
+    absent = tmp_path / "new" / matrix.app_paths.APP_DIR / "config.json"
+    expected, existed, made = matrix._prepare_user_settings(absent)
+    assert not existed and absent.read_bytes() == matrix._SETTINGS_FIXTURE
+    absent.write_bytes(b"changed by hypothetical installer")
+    matrix._restore_user_settings(absent, expected, existed, made)
+    assert not absent.exists()
+    assert not absent.parent.exists()
+
+    present = tmp_path / "existing" / matrix.app_paths.APP_DIR / "config.json"
+    present.parent.mkdir(parents=True)
+    original = b'{"existing":"settings"}\n'
+    present.write_bytes(original)
+    snapshot, existed, made = matrix._prepare_user_settings(present)
+    present.write_bytes(b"changed by hypothetical installer")
+    matrix._restore_user_settings(present, snapshot, existed, made)
+    assert existed and present.read_bytes() == original
+
+
 def test_matrix_really_uninstalls_and_checks_registration(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
     windows = tmp_path / "Windows"
     executable = windows / "System32" / "msiexec.exe"
     executable.parent.mkdir(parents=True)
     executable.touch()
     monkeypatch.setenv("SystemRoot", str(windows))
+    appdata = tmp_path / "appdata"
+    monkeypatch.setenv("APPDATA", str(appdata))
     a, b = tmp_path / "a.msi", tmp_path / "b.msi"
     a.write_bytes(b"fixture A")
     b.write_bytes(b"fixture B")
     for fixture in (a, b):
         write_checksum(fixture)
     calls = []
+    commands = []
     registrations = iter(["", "2.0.40", "2.0.41", "2.0.41", ""])
 
     def installer(argv, *, timeout):
         calls.append(argv[1])
+        commands.append(argv)
         if len(calls) == 3:
             Path(argv[-1]).write_text("A newer SmoothCast is already installed.", encoding="utf-16")
             raise matrix.InstallerError("Windows Installer failed (1603)")
@@ -59,11 +118,14 @@ def test_matrix_really_uninstalls_and_checks_registration(tmp_path, monkeypatch)
         return subprocess.CompletedProcess([], 0, stdout=next(registrations))
 
     with patch.object(matrix, "require_disposable"), patch.object(matrix, "run_installer", installer):
-        result = matrix.run_matrix(a, b, "2.0.40", "2.0.41", report=tmp_path / "report.json",
+        result = matrix.run_matrix(a, b, "2.0.40", "2.0.41", report=Path("dist/report.json"),
                                    os_build="fixture", runner="mock", commit="fixture", run=registry)
     assert result["ok"]
+    assert all("user settings preserved" in step["detail"] for step in result["steps"])
     assert calls == ["/i", "/i", "/i", "/x"]
+    assert all(Path(command[-1]).is_absolute() for command in commands)
     assert next(registrations, None) is None
+    assert not appdata.exists()  # the disposable settings sentinel and dirs are restored
 
 
 def write_checksum(path):

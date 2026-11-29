@@ -26,6 +26,9 @@ MAX_NODES = 6000
 MAX_DEPTH = 60
 
 
+SCREEN_WIDTH = 1280  # isolated Xvfb screen (scripts/test_gui_isolated.py)
+
+
 def find_unnamed(nodes: list[dict]) -> list[dict]:
     """Showing, enabled interactive nodes whose accessible name is empty."""
     return [n for n in nodes
@@ -195,6 +198,10 @@ def main() -> int:
         return 2
     os.environ["DBUS_SESSION_BUS_ADDRESS"] = address  # for this process's Atspi client
     env = dict(os.environ, SMOOTHCAST_A11Y_HOLD=prefix, GTK_A11Y="atspi")
+    if os.environ.get("SMOOTHCAST_A11Y_SCALE_CHECK"):
+        # 200% text by default; a number (e.g. 12) is a negative control that must clip.
+        factor = os.environ["SMOOTHCAST_A11Y_SCALE_CHECK"]
+        env["SMOOTHCAST_A11Y_SCALE"] = factor if factor.replace(".", "", 1).isdigit() and float(factor) > 1 else "2"
     env.pop("NO_AT_BRIDGE", None)
     child = subprocess.Popen([sys.executable, str(ROOT / "src" / "cast_control.py"), "--self-test"],
                              cwd=ROOT, env=env)
@@ -231,9 +238,27 @@ def main() -> int:
             print(f"KEYS stop: {stop['role']} / {stop['name']!r} @({stop['x']},{stop['y']})")
         for problem in keyboard_bad:
             print("KEYS PROBLEM:", problem)
+    scale_bad: list[str] = []
+    scale_file = Path(prefix + ".scale")
+    if scale_file.is_file():
+        result = json.loads(scale_file.read_text(encoding="utf-8"))
+        scale_bad = [f"clipped at scale: {t!r}" for t in result.get("clipped", [])]
+        scale_bad += [f"clipped at minimum window size: {t!r}" for t in result.get("min_clipped", [])]
+        if result.get("min_width") is not None:
+            print("SCALE minimum window:", result["min_width"], "x", result.get("min_height"))
+        if result.get("error"):
+            scale_bad.append(f"scale probe failed: {result['error']}")
+        if not result.get("error") and not result.get("checked"):
+            scale_bad.append("scale probe inspected no labels (vacuous)")
+        if (result.get("window_width") or 0) > SCREEN_WIDTH:
+            scale_bad.append(f"window grew to {result['window_width']}px, wider than the {SCREEN_WIDTH}px screen")
+        print("SCALE detail:", {k: result.get(k) for k in ("scale", "window_width")})
+        print(f"SCALE: {len(result.get('clipped', []))} clipped of {result.get('checked', 0)} labels")
+        for problem in scale_bad:
+            print("SCALE PROBLEM:", problem)
     if os.environ.get("SMOOTHCAST_A11Y_DUMP"):
         Path(os.environ["SMOOTHCAST_A11Y_DUMP"]).write_text(json.dumps(nodes, indent=1), encoding="utf-8")
-    return 1 if bad or keyboard_bad or not interactive else 0
+    return 1 if bad or keyboard_bad or scale_bad or not interactive else 0
 
 
 if __name__ == "__main__":

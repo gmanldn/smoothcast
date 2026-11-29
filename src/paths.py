@@ -19,6 +19,11 @@ def _env_dir(name: str, fallback: Path) -> Path:
     return Path(value) if value and os.path.isabs(value) else fallback
 
 
+def home() -> Path:
+    """The user's home folder; the only sanctioned ``Path.home()`` call site (#701)."""
+    return Path.home()
+
+
 def config_dir(home: Path | None = None) -> Path:
     home = home or Path.home()
     if sys.platform == "win32":
@@ -33,11 +38,36 @@ def cache_dir(home: Path | None = None) -> Path:
     return _env_dir("XDG_CACHE_HOME", home / ".cache") / APP_DIR
 
 
+def legacy_cache_dir(home: Path | None = None) -> Path:
+    """Old ``~/.cache/smoothcast`` location, for lossless one-time migrations."""
+    home = home or Path.home()
+    return _env_dir("XDG_CACHE_HOME", home / ".cache") / "smoothcast"
+
+
 def data_dir(home: Path | None = None) -> Path:
     home = home or Path.home()
     if sys.platform == "win32":
         return _env_dir("LOCALAPPDATA", home / "AppData" / "Local") / APP_DIR
     return _env_dir("XDG_DATA_HOME", home / ".local" / "share") / APP_DIR
+
+
+def state_dir(home: Path | None = None) -> Path:
+    """Per-user durable state that can be regenerated separately from config."""
+    home = home or Path.home()
+    if sys.platform == "win32":
+        return _env_dir("APPDATA", home / "AppData" / "Roaming") / APP_DIR
+    return _env_dir("XDG_STATE_HOME", home / ".local" / "state") / APP_DIR
+
+
+def runtime_dir(home: Path | None = None) -> Path:
+    """Per-user runtime files; fall back to private cache when unavailable."""
+    home = home or Path.home()
+    if sys.platform == "win32":
+        return _env_dir("LOCALAPPDATA", home / "AppData" / "Local") / APP_DIR / "runtime"
+    runtime = os.environ.get("XDG_RUNTIME_DIR", "")
+    if runtime and os.path.isabs(runtime):
+        return Path(runtime) / APP_DIR
+    return cache_dir(home) / "runtime"
 
 
 def ensure_private(path: Path) -> Path:

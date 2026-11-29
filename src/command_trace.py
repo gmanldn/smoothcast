@@ -31,6 +31,10 @@ _STAGE_NAMES = frozenset({
 })
 _LOCK = threading.RLock()
 _RECORDS: OrderedDict[str, Trace] = OrderedDict()
+# Receiver status reads run on a discovery worker after the command scope has
+# ended. Keep only a bounded, keyed receiver fingerprint -> trace expectation
+# so later polling can complete the trace without retaining device IDs.
+_RECEIVER_EXPECTATIONS: OrderedDict[str, Trace] = OrderedDict()
 _ACTIVE: ContextVar[Trace | None] = ContextVar("smoothcast_command_trace", default=None)
 
 
@@ -73,13 +77,25 @@ def stage(name: str, *, code: int | None = None) -> None:
         record.mark(name, code=code)
 
 
-def clear_receiver_expectation() -> None:
+def clear_receiver_expectation(target: str | None = None) -> None:
     """A newer receiver mutation invalidates an earlier unverified outcome."""
     record = _ACTIVE.get()
-    if record is not None:
-        with _LOCK:
+    fingerprint = None
+    if isinstance(target, str) and target:
+        fingerprint = hmac.new(_ID_KEY, target.encode("utf-8"), hashlib.sha256).hexdigest()[:24]
+    with _LOCK:
+        if fingerprint is not None:
+            _RECEIVER_EXPECTATIONS.pop(fingerprint, None)
+        else:
+            # Backends without a target-aware call site must invalidate all
+            # pending confirmations rather than risk crediting stale status.
+            _RECEIVER_EXPECTATIONS.clear()
+        if record is not None:
             record._expected = None
             record._unconfirmed = False
+            for key, owner in list(_RECEIVER_EXPECTATIONS.items()):
+                if owner is record:
+                    _RECEIVER_EXPECTATIONS.pop(key, None)
 
 
 def expect_receiver(target: str, state: str) -> None:
@@ -93,6 +109,10 @@ def expect_receiver(target: str, state: str) -> None:
     with _LOCK:
         record._expected = (fingerprint, state, time.monotonic())
         record._unconfirmed = False
+        _RECEIVER_EXPECTATIONS[fingerprint] = record
+        _RECEIVER_EXPECTATIONS.move_to_end(fingerprint)
+        while len(_RECEIVER_EXPECTATIONS) > MAX_TRACES:
+            _RECEIVER_EXPECTATIONS.popitem(last=False)
 
 
 def observe_receiver(target: str, state: str) -> None:
@@ -101,20 +121,27 @@ def observe_receiver(target: str, state: str) -> None:
     An ACK alone, a different receiver, an unrecognised state or a stale
     observation never proves that playback changed. No extra device IO occurs.
     """
-    record = _ACTIVE.get()
-    if record is None or not isinstance(target, str) or not target:
+    if not isinstance(target, str) or not target:
         return
     fingerprint = hmac.new(_ID_KEY, target.encode("utf-8"), hashlib.sha256).hexdigest()[:24]
     with _LOCK:
+        active = _ACTIVE.get()
+        record = (active if active is not None and active._expected is not None
+                  and active._expected[0] == fingerprint
+                  else _RECEIVER_EXPECTATIONS.get(fingerprint))
+        if record is None:
+            return
         expected = record._expected
         if expected is None or expected[0] != fingerprint:
             return
         if time.monotonic() - expected[2] > 20:
             record._expected = None
+            _RECEIVER_EXPECTATIONS.pop(fingerprint, None)
             if not record._unconfirmed:
                 record.mark("unconfirmed")
         elif state == expected[1]:
             record._expected = None
+            _RECEIVER_EXPECTATIONS.pop(fingerprint, None)
             record.mark("receiver_confirmed")
         elif state not in {"BUFFERING", "UNKNOWN", "OFFLINE"} and not record._unconfirmed:
             record._unconfirmed = True

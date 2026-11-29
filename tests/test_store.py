@@ -30,3 +30,83 @@ def test_quarantine_is_recorded_for_a_startup_notice(tmp_path):
     store.Store(path).read()
     assert store.QUARANTINED == ["y.json"]
     store.QUARANTINED.clear()
+
+
+def test_write_classifies_real_disk_full_and_permission_failures(tmp_path, monkeypatch):
+    import errno
+    import store
+
+    path = tmp_path / "record.json"
+    value = store.Store(path)
+    real_fsync = store.os.fsync
+
+    def disk_full(_fd):
+        raise OSError(errno.ENOSPC, "no space left")
+
+    monkeypatch.setattr(store.os, "fsync", disk_full)
+    assert value.write({"a": 1}) is False
+    assert value.last_error == "disk_full"
+    assert not path.exists()
+
+    def denied(_fd):
+        raise PermissionError(errno.EACCES, "denied")
+
+    monkeypatch.setattr(store.os, "fsync", denied)
+    assert value.write({"a": 1}) is False
+    assert value.last_error == "permission_denied"
+    assert not path.exists()
+
+    monkeypatch.setattr(store.os, "fsync", real_fsync)
+    assert value.write({"a": 1}) is True
+    assert value.last_error is None
+
+
+def test_update_is_atomic_across_processes(tmp_path):
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    source = Path(__file__).resolve().parents[1] / "src"
+    record = tmp_path / "shared.json"
+    workers = [
+        subprocess.Popen(
+            [
+                sys.executable,
+                "-c",
+                "import sys; from pathlib import Path; "
+                "sys.path.insert(0, sys.argv[1]); import store; "
+                "record = store.Store(Path(sys.argv[2])); "
+                "[record.update(lambda d: d.__setitem__('count', d.get('count', 0) + 1)) "
+                "for _ in range(int(sys.argv[3]))]",
+                str(source),
+                str(record),
+                "60",
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        for _ in range(4)
+    ]
+    for worker in workers:
+        stdout, stderr = worker.communicate(timeout=30)
+        assert worker.returncode == 0, f"{stdout}\n{stderr}"
+
+    from store import Store
+
+    assert Store(record).read()["count"] == 240
+    assert record.with_name(record.name + ".lock").exists()
+
+
+def test_lock_file_creation_failure_is_reported(tmp_path, monkeypatch):
+    import errno
+    import store
+
+    record = store.Store(tmp_path / "unwritable" / "record.json")
+
+    def disk_full(*_args, **_kwargs):
+        raise OSError(errno.ENOSPC, "no space left")
+
+    monkeypatch.setattr(store.os, "open", disk_full)
+    assert not record.write({"count": 1})
+    assert record.last_error == "disk_full"

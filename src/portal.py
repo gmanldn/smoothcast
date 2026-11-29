@@ -28,6 +28,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 import actions
 import api_spec
 import lan_guard
+import latency_stats
 import mesh_files
 import library_replication
 import portal_commands
@@ -39,6 +40,7 @@ import error_log
 import failure_boundary
 import peer_discovery
 import portal_room
+import activity_feed
 import room_activity
 import room_event_replay
 import portal_screen_page
@@ -46,6 +48,7 @@ import portal_media
 import portal_mesh_http
 import portal_update_http
 import portal_mesh_panel
+import settings_catalog
 import portal_routing
 import portal_screens_http
 import portal_uploads
@@ -696,6 +699,20 @@ class _Handler(BaseHTTPRequestHandler):
             return False
         return True
 
+    def handle_one_request(self) -> None:
+        uploads = getattr(self.server, "uploads", None)
+        if uploads is not None:
+            try:
+                uploads.sweep_stale()
+            except Exception:  # noqa: BLE001 - retention never blocks a request
+                pass
+        t0 = time.monotonic()
+        try:
+            super().handle_one_request()
+        finally:
+            if getattr(self, "command", None):   # skip idle keep-alive timeouts; numbers only, no path/peer
+                latency_stats.shared().record("portal.request", (time.monotonic() - t0) * 1000.0)
+
     def log_message(self, _format: str, *_args: object) -> None:
         # Request paths, cookies, PINs, and remote addresses can contain secrets
         # or private LAN details; the portal deliberately emits no access log.
@@ -869,6 +886,12 @@ class _Handler(BaseHTTPRequestHandler):
         state["room_transfers"] = uploads.room_transfers() if uploads is not None else []
         state["room"] = self.server.room.snapshot(participant_id)
         state["room"]["can_rename"] = host
+        feed = getattr(self.server, "activity_feed", None)
+        if feed is None:
+            feed = self.server.activity_feed = activity_feed.ActivityFeed()
+        feed.observe({"title": state.get("title"), "state": state.get("state"),
+                      "recovery": state.get("recovery"), "transfers": state["room_transfers"]})
+        state["activity"] = feed.snapshot()[-25:]
         jobs = self.server.link_jobs
         state["link_capabilities"] = jobs.capabilities() if jobs is not None else {"youtube": False, "magnet": False}
         state["link_search_available"] = (jobs.search_available() if jobs is not None
@@ -911,10 +934,14 @@ class _Handler(BaseHTTPRequestHandler):
         items = tuple((q.get("id"), q.get("title")) for q in queue if isinstance(q, dict))
         fields = tuple(state.get(k) for k in (
             "title", "state", "receiver", "duration", "volume", "can_seek", "active", "busy",
-            "session_id", "revision", "queue_revision", "music_autogain"))
+            "session_id", "revision", "queue_revision", "music_autogain",
+            "can_delay_subtitles", "can_toggle_subtitles",
+            "length_label", "media_size", "media_details"))
+        rec = state.get("recovery")
+        recovery = (rec.get("stage"), rec.get("detail")) if isinstance(rec, dict) else None
         jobs = self.server.link_jobs
         activity = getattr(self.server, "mesh_acquisition_activity", None)
-        return (fields, items, self.server.room.seq, jobs.revision() if jobs is not None else 0,
+        return (fields, recovery, items, self.server.room.seq, jobs.revision() if jobs is not None else 0,
                 activity.revision() if activity is not None else 0, transfers)
 
     def _events(self) -> None:
@@ -1191,6 +1218,22 @@ class _Handler(BaseHTTPRequestHandler):
             return self._error(exc.status, exc.message)
         return self._send(200, payload)
 
+    def _get_host_settings(self) -> None:
+        if not self._authorized("/api/settings", "GET"):
+            return
+        if self._throttle("read"):
+            return
+        token = self._cookie_token()
+        try:
+            result = self.server.dispatch("settings_read", {
+                "_portal_auth_key": self.server._session_key(token or ""),
+            })
+        except PortalRequestError as exc:
+            return self._exception_error(exc)
+        if not isinstance(result, dict):
+            return self._error(503, "Host appearance settings are unavailable")
+        return self._send(200, {"ok": True, "settings": result})
+
     _ROUTED_GET = {
         "libraries": lambda self, path: self._libraries(),
         "search_stream": lambda self, path: self._search_stream(),
@@ -1198,6 +1241,7 @@ class _Handler(BaseHTTPRequestHandler):
         "mesh_library": lambda self, path: self._mesh_library(path),
         "mesh_file": lambda self, path: self._mesh_file(path, head=False),
         "session": lambda self, path: self._get_session(),
+        "settings": lambda self, path: self._get_host_settings(),
         "status": lambda self, path: self._get_status(),
     }
 
@@ -1241,11 +1285,11 @@ class _Handler(BaseHTTPRequestHandler):
         if not self._safe_origin(required=True):
             return self._error(403, guest_messages.WRONG_ORIGIN)
         path = self._path()
-        if (path in {"/api/login", "/api/action", "/api/profile", "/api/room/rename", "/api/link-jobs", "/api/link-jobs/cancel",
+        if (path in {"/api/login", "/api/action", "/api/profile", "/api/room/rename", "/api/settings", "/api/link-jobs", "/api/link-jobs/cancel",
                      "/api/link-jobs/retry", "/api/search/youtube", "/api/search/magnets"}
                 or path.startswith("/api/uploads")) and not self._client_compatible():
             return
-        if (path in {"/api/action", "/api/profile", "/api/room/rename", "/api/link-jobs", "/api/link-jobs/cancel",
+        if (path in {"/api/action", "/api/profile", "/api/room/rename", "/api/settings", "/api/link-jobs", "/api/link-jobs/cancel",
                      "/api/link-jobs/retry", "/api/search/youtube", "/api/search/magnets"}
                 or path.startswith("/api/uploads")):
             if not self._authorized(path, "POST", csrf=True):
@@ -1417,6 +1461,23 @@ class _Handler(BaseHTTPRequestHandler):
             room = self.server.room.snapshot(participant_id)
             room["can_rename"] = True
             return self._send(200, {"ok": True, "room": room})
+        if path == "/api/settings":
+            try:
+                key, value = settings_catalog.validate_host_setting(
+                    body.get("key"), body.get("value"))
+            except ValueError as exc:
+                return self._error(400, str(exc))
+            token = self._cookie_token()
+            try:
+                values = self.server.dispatch("settings_update", {
+                    "key": key, "value": value,
+                    "_portal_auth_key": self.server._session_key(token or ""),
+                })
+            except PortalRequestError as exc:
+                return self._exception_error(exc)
+            if not isinstance(values, dict):
+                return self._error(503, "Host appearance setting could not be saved")
+            return self._send(200, {"ok": True, "settings": values})
         if path == "/api/search/magnets":
             if not self._authorized("/api/search/magnets", "POST", csrf=True):
                 return
@@ -1949,6 +2010,8 @@ main{max-width:1120px;padding:clamp(12px,3vw,28px)}
 .steps strong{display:block;margin-bottom:4px;color:var(--text)}
 .field-hint,.section-desc{font-size:.88rem;line-height:1.5;color:var(--muted);margin:0 0 12px}
 .field-hint{margin:6px 0}
+#activityLog{list-style:none;margin:6px 0;padding:6px 10px;max-height:7.5em;overflow-y:auto;font:12px/1.5 ui-monospace,monospace;border:1px solid rgba(128,128,128,.35);border-radius:8px}#activityLog:empty{display:none}#activityLog li[data-level="warn"]{color:#8a5a00}#activityLog li[data-level="error"]{color:#b3261e}#activityLog li[data-level="ok"]{color:#1b7a3a}#recoveryBanner{margin:8px 0;padding:10px 12px;border-radius:10px;border:1px solid currentColor;font-weight:600}
+#recoveryBanner[data-level="warn"]{color:#8a5a00}#recoveryBanner[data-level="info"]{color:#0b5cad}#recoveryBanner[data-level="error"]{color:#b00020}
 #dashboard{display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
 #dashboard>section,#dashboard>details,#dashboard>.welcome,#dashboard>p{margin:0;min-width:0}
 #dashboard>nav,#dashboard>.welcome,#dashboard>#errorDash,#dashboard>#advancedPanel,#dashboard>#castEntry,#dashboard>#screensPanel,#dashboard>#meshPanel{grid-column:1/-1}
@@ -2224,6 +2287,15 @@ body:has(#dashboard:not([hidden])) .invite{max-width:none}
 #homePanel #quickCastCard #homeChooseScreen{display:inline-flex;align-items:center;min-height:44px;padding:0 12px;border:1px solid var(--border);border-radius:var(--r-md);color:var(--text);font-weight:650;text-decoration:none}
 #advancedPanel .settings-scope-list{display:grid;gap:6px;padding:12px 12px 12px 30px;border:1px solid var(--line);border-radius:var(--r-md);background:var(--input);color:var(--text)}
 #advancedPanel .settings-scope-list li{line-height:1.45}
+.preference-map{margin:10px 0;padding:12px 14px;border:1px solid var(--line);border-radius:var(--sc-radius-md);background:var(--card)}
+.preference-map h4{margin:0 0 8px;font-size:1rem}
+.preference-map h5{margin:10px 0 6px;font-size:.95rem}
+.preference-map ul{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.preference-map li{display:grid;gap:2px;line-height:1.4}
+.preference-map li span{color:var(--muted);font-size:.92em}
+.host-setting-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}
+.host-setting{display:grid;gap:6px;align-content:start}
+.host-setting select{width:100%;min-height:40px}
 #homePanel .home-action{min-height:44px;flex-direction:row;align-items:center;gap:8px;padding:9px 10px;border-color:var(--line);background:transparent;transition:none}
 #homePanel .home-action:hover,#homePanel .home-action:active{transform:none}
 #homePanel .home-action span:not(.home-icon){display:none}
@@ -2241,8 +2313,8 @@ body:has(#dashboard:not([hidden])[data-room-blade]:not([data-room-blade="homePan
 #playback #state{font-size:.85rem;font-weight:700;border-radius:99px;padding:4px 10px;background:color-mix(in srgb,currentColor 9%,transparent)}
 #playback #title.big{font-size:var(--sc-type-hero);font-weight:800;line-height:1.2;overflow-wrap:anywhere}
 #playback #receiver,#playback #nowDetails{font-size:.95rem}
-.glance{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin:0 0 14px}
-.glance-tile{background:var(--card);border:1px solid var(--line);border-radius:var(--r-md,12px);padding:12px 14px;min-width:0}
+.glance{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:var(--sc-space-sm);margin:0 0 var(--sc-space-md)}
+.glance-tile{background:var(--card);border:1px solid var(--line);border-radius:var(--sc-radius-md);padding:var(--sc-space-md);min-width:0}
 .glance-label{display:block;color:var(--accent);font-size:.75rem;font-weight:800;letter-spacing:1px;text-transform:uppercase;margin-bottom:4px}
 .glance-tile strong{display:block;font-size:1.05rem;overflow-wrap:anywhere}
 </style></head><body><noscript><p style="margin:0;padding:14px 16px;text-align:center;font:16px/1.4 system-ui,sans-serif">SmoothCast needs JavaScript to work. Turn it on in your browser settings, then reload this page.</p></noscript><header class="app-bar" id="appBar"><a class="home-btn" id="homeButton" href="#roomTop" title="Back to the top of the room"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M12 3.2 2.6 11a1 1 0 0 0 1.3 1.5l.8-.7V20a1 1 0 0 0 1 1h4.3v-5.5h4v5.5h4.3a1 1 0 0 0 1-1v-8.2l.8.7a1 1 0 1 0 1.3-1.5z"/></svg><span>Home</span></a><div class="brand"><a class="site-mark" id="homeLogo" href="#roomTop" aria-label="SmoothCast home" title="SmoothCast home">S</a><h1>SmoothCast</h1><span class="sc-version" id="scVersion" aria-label="Host version __SC_VERSION__">__SC_VERSION__</span><!--SC_DEMO--></div><button type="button" class="update-btn" id="updateBtn" hidden></button><a class="bar-now" id="barNow" href="#playback" hidden><span class="bar-dot" aria-hidden="true"></span><span class="bar-now-text"><span class="bar-now-label">Now playing</span> <span id="barNowTitle"></span></span></a></header><main><p class="site-intro" id="roomTop" tabindex="-1">Watch, listen and build the queue together, on your own Wi-Fi.</p>
@@ -2263,7 +2335,16 @@ body:has(#dashboard:not([hidden])[data-room-blade]:not([data-room-blade="homePan
 <nav aria-label="Jump to room section"><a href="#homePanel">Home</a><a href="#findPanel">Find</a><a href="#screensPanel">Screens</a><a id="meshNavLink" href="#meshPanel">Mesh</a><a href="#peoplePanel">People</a><a href="#advancedPanel">Settings</a></nav>
 <section id="homePanel" aria-labelledby="homeHeading">
 <div class="room-heading"><div class="home-room-title"><h2 id="homeHeading" tabindex="-1">Your room</h2><a id="roomRenameLink" href="#roomNameForm" hidden>Rename</a></div><span class="home-lead"><span id="joinedAs" aria-live="polite"></span> · <a href="#nameForm">Change my display name</a></span></div>
-<div id="glance" class="glance" role="group" aria-label="Room at a glance"><div class="glance-tile"><span class="glance-label">Now playing</span><strong id="glanceTitle">Nothing playing</strong></div><div class="glance-tile"><span class="glance-label">Playing on</span><strong id="glanceWhere">No TV or speaker yet</strong></div><div class="glance-tile"><span class="glance-label">In the room</span><strong id="glanceWho">Just you</strong></div></div>
+__SC_ROOM_GLANCE__
+<div class="actions"><button id="subtitlesOpen" type="button" class="primary-action">Subtitles</button></div>
+<dialog id="subtitlesDialog" aria-labelledby="subtitlesHeading">
+<h2 id="subtitlesHeading">Subtitles</h2>
+<div class="actions"><button id="subtitlesToggle" type="button" disabled>Toggle captions</button></div>
+<p>Adjust subtitle timing in 100 ms steps.</p>
+<div class="actions"><button type="button" data-subtitle-delay="-1" disabled>Earlier</button><button type="button" data-subtitle-delay="1" disabled>Later</button><button type="button" data-subtitle-delay="0" disabled>Reset timing</button></div>
+<p id="subtitleFeedback" role="status"></p>
+<form method="dialog"><button type="submit" class="secondary">Done</button></form>
+</dialog>
 <section id="quickCastCard" aria-labelledby="quickCastHeading">
 <h2 id="quickCastHeading">Start playing</h2>
 <div class="actions"><button id="uploadCastNow" class="primary-action" type="button" aria-describedby="quickCastStatus">Choose a file to cast</button><a href="#screensPanel" id="homeChooseScreen">Choose a TV or speaker</a><a href="#uploadCard" id="quickQueueUpload">Add media to Up Next</a></div>
@@ -2271,7 +2352,7 @@ body:has(#dashboard:not([hidden])[data-room-blade]:not([data-room-blade="homePan
 </section>
 <section id="playback" aria-labelledby="playbackHeading">
 <div class="room-heading"><h2 id="playbackHeading" tabindex="-1">Now Playing</h2><span id="state" class="muted">—</span></div>
-<p id="title" class="big">Nothing playing</p><p id="idleHint" class="field-hint">Nothing is playing yet. Choose something under Find something to play.</p><p id="nowDetails" class="muted" hidden></p><p id="receiver">Playing on: —</p>
+<p id="recoveryBanner" role="status" aria-live="polite" hidden></p><ol id="activityLog" aria-label="Activity" aria-live="off"></ol><p id="title" class="big">Nothing playing</p><p id="idleHint" class="field-hint">Nothing is playing yet. Choose something under Find something to play.</p><p id="nowDetails" class="muted" hidden></p><p id="receiver">Playing on: —</p>
 <progress id="progress" max="1" value="0" aria-label="Playback progress"></progress>
 <div class="row"><span id="elapsed">0:00</span><span id="duration">—</span></div>
 <label for="seek">Playback position</label><p id="seekHelp" class="field-hint">Seeking needs a connected TV or speaker and a known length.</p>
@@ -2379,7 +2460,7 @@ body:has(#dashboard:not([hidden])[data-room-blade]:not([data-room-blade="homePan
 <div id="people" class="participants"></div>
 <details class="help"><summary>Who can see my name and actions?</summary><div class="help-body"><p>Your display name and activity such as joining, voting and queue changes can be seen by people in this shared room. Only you can change your display name.</p></div></details>
 </section>
-<section id="advancedPanel" aria-labelledby="roomSettingsHeading"><h2 id="roomSettingsHeading" tabindex="-1">Settings</h2><p>These settings are grouped by who they affect. Playback and queue controls are on Home; screen selection is under Screens; connection and transfer details are under Mesh.</p><ul class="settings-scope-list" aria-label="Settings and where they apply"><li><strong>Your profile:</strong> your display name in this room.</li><li><strong>This browser:</strong> lock-screen controls and keeping this display awake.</li><li><strong>Everyone in this room:</strong> audio normalisation.</li><li><strong>Room host only:</strong> rename the shared room from the host computer.</li></ul><p>House PIN, host policies and shared-library folders are managed in desktop Preferences.</p>
+<section id="advancedPanel" aria-labelledby="roomSettingsHeading"><h2 id="roomSettingsHeading" tabindex="-1">Settings</h2><p>Change your room name and audio normalisation here. Lock-screen controls and keeping this display awake affect only this browser. Playback, sound, appearance, updates and library preferences are managed on the computer running SmoothCast.</p><ul class="settings-scope-list" aria-label="Settings and where they apply"><li><strong>Your profile:</strong> your display name in this room.</li><li><strong>This browser:</strong> lock-screen controls and keeping this display awake.</li><li><strong>Everyone in this room:</strong> audio normalisation.</li><li><strong>Room host only:</strong> rename the shared room from the host computer.</li></ul><p>Desktop Preferences covers:</p><div class="preference-catalog">__SC_SETTINGS_CATALOG__</div>
 <div class="advanced-grid">
 <section aria-labelledby="profileHeading"><h3 id="profileHeading">Your profile</h3><p class="field-hint">Your display name is shown to people in this room. Changing it does not change the room name.</p><form id="nameForm"><label for="displayName">Your display name</label><div class="actions"><input id="displayName" maxlength="40" autocomplete="nickname" aria-describedby="profileStatus" required><button id="saveDisplayName" class="secondary" type="submit">Update name</button></div><p id="profileStatus" class="field-hint" role="status" aria-live="polite"></p></form></section>
 <section aria-labelledby="phoneHeading"><h3 id="phoneHeading">This browser only</h3>
@@ -2439,7 +2520,7 @@ $("roomLinkCopy").addEventListener("click",async()=>{
 async function post(path,body){
   if(stalePage)throw Error("Reload required");
   // A missing action response must not indefinitely block every room control.
-  const controller=["/api/action","/api/profile","/api/room/rename"].includes(path)?new AbortController():null;
+  const controller=["/api/action","/api/profile","/api/room/rename","/api/settings"].includes(path)?new AbortController():null;
   const deadline=controller?setTimeout(()=>controller.abort(),10000):null;
   try{
     const r=await fetch(path,{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-CSRF-Token":csrf,...clientHeaders},body:JSON.stringify(body),...(controller?{signal:controller.signal}:{})});
@@ -2449,7 +2530,7 @@ async function post(path,body){
     if(!r.ok)throw Error(d.error||"Request failed");
     return d;
   }catch(error){
-    if(controller?.signal.aborted)throw Error(path==="/api/profile"?"Name update timed out; check your current name and retry.":path==="/api/room/rename"?"Room rename timed out; check the displayed room name before retrying.":"Command response timed out; playback may have changed. Check Now Playing before retrying.");
+    if(controller?.signal.aborted)throw Error(path==="/api/profile"?"Name update timed out; check your current name and retry.":path==="/api/room/rename"?"Room rename timed out; check the displayed room name before retrying.":path==="/api/settings"?"Setting update timed out; reload Preferences to confirm its value.":"Command response timed out; playback may have changed. Check Now Playing before retrying.");
     throw error;
   }finally{if(deadline!==null)clearTimeout(deadline)}
 }
@@ -2586,7 +2667,17 @@ function schedulePlayhead(){
 function trackPlayhead(s){stopPlayhead();playhead={s,age:Number(s.snapshot_age_ms)||0,at:performance.now()};paintedAt=-1;paintPlayhead();schedulePlayhead()}
 function paintPlayhead(){if(!playhead)return;const pos=projectPosition(playhead.s,playhead.age,performance.now()-playhead.at);const dur=Number(playhead.s.duration)||0;if(Math.abs(pos-paintedAt)<0.2&&!(dur>0&&pos>=dur&&paintedAt<dur))return;paintedAt=pos;if(dur>0||playhead.s.state!=="PLAYING")$("progress").value=Math.min(pos,dur||pos);if(!editingControls.has("seek")){$("elapsed").textContent=clock(pos);$("seek").value=Math.min(pos,dur||pos)}}
 let queueRenderKey=null,queuePressed=false,deferredQueue=null,queueState=[],queueLimit=100;
+let pendingQueueAnnouncement=null;
 const queueElement=$("queue");
+function announceQueueMove(){
+  const pending=pendingQueueAnnouncement;
+  if(!pending||!pending.accepted||!pending.updated)return;
+  const position=queueState.findIndex(item=>String(item.id)===pending.id);
+  if(position<0)return;
+  $("queueFeedback").textContent=pending.title+" moved to position "+(position+1)+
+    " of "+queueState.length+" in Up Next.";
+  pendingQueueAnnouncement=null;
+}
 function queueAction(button){
   const row=button.closest("[data-queue-id]");
   if(!row)return;
@@ -2596,7 +2687,15 @@ function queueAction(button){
   const item=queueState[index];
   const verb={vote:"Vote",play:"Requesting playback", "move-earlier":"Move earlier", "move-later":"Move later",next:"Move to play next",remove:"Remove"}[button.dataset.queueAction];
   const feedback=$("queueFeedback");
-  if(feedback&&verb)feedback.textContent=verb+" · "+(item.title||"selected item")+" · sending request…";
+  const moving=["move-earlier","move-later","next"].includes(button.dataset.queueAction);
+  if(moving){
+    const position=button.dataset.queueAction==="next"?0:
+      Math.max(0,Math.min(queueState.length-1,index+(button.dataset.queueAction==="move-earlier"?-1:1)));
+    pendingQueueAnnouncement={id,title:item.title||"Selected item",revision:queueRevision,
+      accepted:false,updated:false};
+    if(feedback)feedback.textContent="Moving "+pendingQueueAnnouncement.title+" from position "+
+      (index+1)+" of "+queueState.length+" to position "+(position+1)+". Waiting for the room to accept the move.";
+  }else if(feedback&&verb)feedback.textContent=verb+" · "+(item.title||"selected item")+" · sending request…";
   switch(button.dataset.queueAction){
     case "vote":return act("queue_vote",!item.voted,{id});
     case "play":return act("queue_play",undefined,{id});
@@ -2629,10 +2728,12 @@ function renderQueue(items,revision=queueRevision){
   if(queuePressed){deferredQueue={rows,revision};return}
   queueRevision=revision;
   queueState=rows;
+  if(pendingQueueAnnouncement&&revision>pendingQueueAnnouncement.revision)
+    pendingQueueAnnouncement.updated=true;
   const key=queueLimit+JSON.stringify(rows.map(item=>[
     item.id,item.title,item.duration,item.votes,item.voted,item.contributor,item.source_kind,item.media_kind,
   ]));
-  if(key===queueRenderKey)return;
+  if(key===queueRenderKey){announceQueueMove();return}
   const focused=document.activeElement;
   const focusedRow=focused?.closest?.("[data-queue-id]");
   const focusTarget=focusedRow&&focused.dataset?.queueAction
@@ -2721,6 +2822,7 @@ function renderQueue(items,revision=queueRevision){
       .find(item=>item.dataset.queueAction===focusTarget.action);
     (target||queue).focus({preventScroll:true});
   }
+  announceQueueMove();
 }
 let statusRequest=null,statusTimer=null,statusFailures=0;
 function scheduleRefresh(){
@@ -3123,6 +3225,7 @@ function renderSharedQueue(s){
   renderQueue(s.queue,revision);
   const qTotal=Number.isSafeInteger(s.queue_total)&&s.queue&&s.queue_total>s.queue.length?s.queue_total:0;
   $("queueCount").textContent=s.queue&&s.queue.length?(qTotal?`${s.queue.length} of ${qTotal} shown`:`${s.queue.length} waiting`):"";$("clearQueue").disabled=!s.queue||!s.queue.length;
+  renderGlanceQueue(s.queue);
 }
 function applyStatus(d){
   if(!matchingBuild(d))return false;
@@ -3138,19 +3241,23 @@ function applyStatus(d){
     if(busy)return true;
     applyAccentPreset(s.accent);shortcutState=s;renderExtraTransport(s);
     renderPlaybackToggle(s.state);
+    $("subtitlesToggle").disabled=!s.can_toggle_subtitles;
+    document.querySelectorAll("[data-subtitle-delay]").forEach(b=>b.disabled=!s.can_delay_subtitles);
     document.querySelectorAll("[data-action]").forEach(b=>{
       const action=b.dataset.action;
       const allowed=action==="stop"?s.can_stop:action==="play_pause"?s.can_play_pause:undefined;
       b.disabled=typeof allowed==="boolean"?!allowed:!!s.busy||!s.active;
     });
+    {const al=$("activityLog"),a=Array.isArray(s.activity)?s.activity:[],sig=a.map(x=>x.seq+":"+x.text).join("|");if(al&&al.dataset.sig!==sig){al.dataset.sig=sig;const stick=al.scrollTop+al.clientHeight>=al.scrollHeight-4;al.replaceChildren(...a.map(x=>{const li=document.createElement("li");li.dataset.level=x.level;li.textContent=new Date(x.at*1000).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit",second:"2-digit"})+"  "+x.text;return li}));if(stick)al.scrollTop=al.scrollHeight}}
+    {const rb=$("recoveryBanner"),r=s.recovery;if(rb){const on=!!(r&&r.show);rb.hidden=!on;rb.dataset.level=on?r.level:"";rb.textContent=on?r.title+" — "+r.detail:""}}
     monitorText("state",playbackFeedback(s)||(!s.active&&s.preparing?"Preparing playback":s.state_label||"State unavailable"));
     monitorText("title",s.active?(s.title||"Media title unavailable"):s.preparing?"Preparing playback…":"Nothing playing");
     {const h=$("idleHint");if(h)h.hidden=!!(s.active||s.preparing)||["OFFLINE","ERROR","UNKNOWN","EXTERNAL"].includes(String(s.state||"").toUpperCase())}
-    {const d=$("nowDetails"),t=s.active&&typeof s.media_details==="string"?s.media_details:"";if(d){d.textContent=t;d.hidden=!t}}
+    {const d=$("nowDetails"),parts=[];if(s.active&&typeof s.media_details==="string"&&s.media_details)parts.push(s.media_details);if(s.active&&typeof s.media_size==="string"&&s.media_size)parts.push(s.media_size);const t=parts.join(" · ");if(d){d.textContent=t;d.hidden=!t}}
     monitorText("receiver","Playing on: "+(s.receiver||"—")+(s.active&&mediaKindLabel(s.media_kind)?" · "+mediaKindLabel(s.media_kind):""));
     // Optional lock-screen integration must not prevent core room controls.
     try{syncMediaSession(s)}catch(_){}monitorText("transferRoomState",(s.receiver||"No TV or speaker chosen")+" · "+(s.state_label||"State unavailable"));
-const duration=Number(s.duration)||0,position=Number(s.position)||0;$("progress").max=duration||1;$("progress").value=Math.min(position,duration||position);if(!editingControls.has("seek")){$("seek").max=duration||1;$("seek").value=Math.min(position,duration||position);$("seek").disabled=!s.can_seek||!duration;$("elapsed").textContent=clock(position);}$("duration").textContent=duration>0?clock(duration):(s.active?"length not reported":"—");{const pr=$("progress");if(s.active&&!(duration>0)&&s.state==="PLAYING")pr.removeAttribute("value");}trackPlayhead(s);if(!editingControls.has("volume")){$("volume").disabled=s.volume==null;$("volume").value=s.volume||0;$("volumeText").textContent=s.volume==null?"Volume unavailable":`${s.volume}%`;}
+const duration=Number(s.duration)||0,position=Number(s.position)||0;$("progress").max=duration||1;$("progress").value=Math.min(position,duration||position);if(!editingControls.has("seek")){$("seek").max=duration||1;$("seek").value=Math.min(position,duration||position);$("seek").disabled=!s.can_seek||!duration;$("elapsed").textContent=clock(position);}$("duration").textContent=typeof s.length_label==="string"&&s.length_label?s.length_label:(duration>0?clock(duration):(s.active?"length not reported":"—"));{const pr=$("progress");if(s.active&&!(duration>0)&&s.state==="PLAYING")pr.removeAttribute("value");}trackPlayhead(s);if(!editingControls.has("volume")){$("volume").disabled=s.volume==null;$("volume").value=s.volume||0;$("volumeText").textContent=s.volume==null?"Volume unavailable":`${s.volume}%`;}
 $("musicAutogain").checked=!!s.music_autogain;
 renderQueueDestination(s);
 window.scRenderScreens&&window.scRenderScreens(s);
@@ -3208,11 +3315,56 @@ function renderGlance(room){
   const where=(receiver&&receiver.textContent||"").replace(/^Playing on:\s*/,"").trim();
   set("glanceWhere",where&&where!=="—"?where:"No TV or speaker yet");
   const people=Array.isArray(room&&room.participants)?room.participants:[];
-  const online=people.filter(p=>p.online).length;
-  set("glanceWho",!people.length?"Just you":online===people.length?(online===1?"Just you":online+" people"):online+" of "+people.length+" here");
+  const me=room&&room.me&&room.me.id;
+  const names=people.filter(p=>p.online&&p.id!==me).map(p=>typeof p.name==="string"?p.name.trim():"").filter(Boolean);
+  let who=names.length?"You, "+names.slice(0,2).join(", "):"Just you";
+  if(names.length>2)who+=` +${names.length-2} more`;
+  set("glanceWho",who);
+}
+function renderGlanceQueue(items){
+  const link=$("glanceQueue");if(!link)return;
+  const rows=Array.isArray(items)?items:[],first=rows[0];
+  const title=first&&typeof first.title==="string"&&first.title.trim()?first.title.trim():"Media";
+  link.textContent=rows.length?(title+(rows.length>1?` · +${rows.length-1} more`:"")):"Nothing waiting";
+  link.setAttribute("aria-label",rows.length?`Up Next: ${title}${rows.length>1?`, ${rows.length-1} more waiting`:""}. Open queue`:"Up Next is empty. Open queue");
+}
+let hostSettingsLoaded=false,hostSettingsLoading=false;
+function renderHostSettings(values){
+  for(const [key,value] of Object.entries(values||{})){
+    const input=$("hostSetting-"+key);if(!input)continue;
+    if(input.type==="checkbox")input.checked=value===true;
+    else input.value=String(value);
+    input.disabled=false;
+    if(!input.dataset.bound){input.dataset.bound="1";input.addEventListener("change",()=>saveHostSetting(key,input))}
+  }
+}
+async function loadHostSettings(){
+  if(hostSettingsLoaded||hostSettingsLoading||!csrf||stalePage)return;
+  hostSettingsLoading=true;
+  try{
+    const response=await fetch("/api/settings",{credentials:"same-origin",cache:"no-store",headers:clientHeaders});
+    const data=await response.json();
+    if(!response.ok)throw Error(data.error||"Host settings are unavailable");
+    renderHostSettings(data.settings);$("hostSettingsControls").hidden=false;
+    $("hostSettingsStatus").textContent="Saved on this computer. Changes apply to its interface immediately.";
+  }catch(_){$("hostSettingsControls").hidden=true}
+  finally{hostSettingsLoaded=true;hostSettingsLoading=false}
+}
+async function saveHostSetting(key,input){
+  if(stalePage||!csrf)return;
+  input.disabled=true;$("hostSettingsStatus").textContent="Saving host setting…";
+  const value=input.type==="checkbox"?input.checked:input.value;
+  try{
+    const data=await post("/api/settings",{key,value});
+    renderHostSettings(data.settings);
+    $("hostSettingsStatus").textContent="Saved on this computer. Changes apply to its interface immediately.";
+  }catch(error){$("hostSettingsStatus").textContent=error.message||"Could not save this setting.";input.disabled=false}
 }
 function renderRoomIdentity(room){
   const canRename=room?.can_rename===true;
+  const hostControls=$("hostSettingsControls");
+  if(!canRename&&hostControls)hostControls.hidden=true;
+  if(canRename)void loadHostSettings();
   const renameLink=$("roomRenameLink"),renameForm=$("roomNameForm"),renameInput=$("roomNameInput");
   if(renameLink)renameLink.hidden=!canRename;
   if(renameForm)renameForm.hidden=!canRename;
@@ -3386,6 +3538,28 @@ window.addEventListener("keydown",event=>{
   act(command.action,command.value);
 });
 
+$("subtitlesOpen").addEventListener("click",()=>$("subtitlesDialog").showModal());
+let subtitlePending=false;
+async function changeSubtitles(action,payload){
+  const state=shortcutState;
+  const feedback=$("subtitleFeedback");
+  if(subtitlePending||!state||!csrf||stalePage)return;
+  subtitlePending=true;
+  try{
+    const response=await post("/api/action",{
+      action,payload,client_id:extraTransportClient,
+      command_id:"subtitle-"+(++extraTransportSequence),
+      expected_session_id:state.session_id,expected_revision:state.revision
+    });
+    feedback.textContent=response.message||"Subtitle command accepted.";
+  }catch(err){feedback.textContent=err.message;}
+  finally{subtitlePending=false;}
+}
+$("subtitlesToggle").addEventListener("click",()=>changeSubtitles("subtitle_toggle",{}));
+document.querySelectorAll("[data-subtitle-delay]").forEach(button=>{
+  button.addEventListener("click",()=>changeSubtitles("subtitle_delay",{value:Number(button.dataset.subtitleDelay)}));
+});
+
 async function act(action,value,extra={}){
   if(!csrf||stalePage){showError("errorDash","Reconnect to control this room");return}
   // A delayed positional edit must retain the revision on which it was made.
@@ -3424,7 +3598,19 @@ async function act(action,value,extra={}){
     const result=await post("/api/action",body);
     showError("errorDash",result.message||"Command accepted");
     if(action.startsWith("queue_"))$("queueFeedback").textContent=result.message||"Queue change accepted; updating the list…";
-  }catch(err){showError("errorDash",err.message);if(action.startsWith("queue_"))$("queueFeedback").textContent="Queue action was not applied: "+err.message;}
+    if(["queue_move","queue_next"].includes(action)&&pendingQueueAnnouncement&&
+       pendingQueueAnnouncement.id===String(extra.id||"")){
+      pendingQueueAnnouncement.accepted=true;
+      announceQueueMove();
+      if(pendingQueueAnnouncement)
+        $("queueFeedback").textContent="Move accepted; waiting for the updated Up Next order.";
+    }
+  }catch(err){
+    showError("errorDash",err.message);
+    if(action.startsWith("queue_"))$("queueFeedback").textContent="Queue action was not applied: "+err.message;
+    if(["queue_move","queue_next"].includes(action)&&pendingQueueAnnouncement&&
+       pendingQueueAnnouncement.id===String(extra.id||""))pendingQueueAnnouncement=null;
+  }
   finally{
     busy=false;
     if(pendingControls.size&&csrf&&!stalePage){
@@ -4030,6 +4216,7 @@ $("uploadButton").addEventListener("click",async()=>{
       batchAdded=0;
       batchTotal=selected.length;
       batchQueueOnly=queueIntent;
+      updateUploadControls();
       if(selected.length>1)announceBatch(selected,1);
     }
     while(batchIndex<batchFiles.length&&!cancelUpload){
@@ -4057,6 +4244,7 @@ $("uploadButton").addEventListener("click",async()=>{
           monitorText("transferDelivery","Up Next — another upload has priority");
         }
         pendingUpload={id,chunkSize,name:file.name,size:file.size,lastModified:file.lastModified,queueOnly,started:Date.now(),received:0};
+        updateUploadControls();
         monitorText("transferOperation","Reading local file fingerprint");
         const record={...pendingUpload,hashVersion:3,hash:await firstChunkHash(file,chunkSize)};
         await uploadStorage("readwrite",store=>store.put(record));
@@ -4635,6 +4823,7 @@ function syncMediaSession(s){
     btn.title=d.message||"";
     if(d.state==="available"&&d.can_start){btn.hidden=false;btn.disabled=busy;btn.textContent="Update and restart"}
     else if(d.state==="updating"||d.state==="restarting"){btn.hidden=false;btn.disabled=true;btn.textContent=d.state==="updating"?"Updating…":"Restarting…"}
+    else if(d.state==="blocked"&&d.can_start){btn.hidden=false;btn.disabled=true;btn.textContent="Update unavailable"}
     else btn.hidden=true;
   }
   async function load(){
@@ -4655,4 +4844,6 @@ function syncMediaSession(s){
   window.updateTick=function(){const n=Date.now();if(n-last<60000)return;last=n;load()};
 })();
 </script></body></html>"""
-_HTML = _HTML.replace("/*TOKENS*/", design_tokens.css() + ui_tokens.web_css())
+_HTML = (_HTML.replace("/*TOKENS*/", design_tokens.css() + ui_tokens.web_css())
+         .replace("__SC_SETTINGS_CATALOG__", settings_catalog.web_overview_html())
+         .replace("__SC_ROOM_GLANCE__", ui_tokens.web_glance_html()))

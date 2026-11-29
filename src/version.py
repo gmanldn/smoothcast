@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ast
 import json
+import os
 from pathlib import Path
 import re
 
@@ -16,7 +17,7 @@ import commit_identity
 
 MAJOR = 2
 MINOR = 3
-PATCH = 218
+PATCH = 565
 
 __version__ = f"{MAJOR}.{MINOR}.{PATCH}"
 
@@ -217,3 +218,54 @@ def identity_label() -> str:
 
 if __name__ == "__main__":
     print(f"SmoothCast {label()}")
+
+
+def _linux_birth(pid: int, proc: Path = Path("/proc")) -> str | None:
+    """Boot-scoped process birth token, robust to spaces in the comm field."""
+    try:
+        entry = proc / str(pid)
+        if entry.stat().st_uid != os.getuid():
+            return None
+        start = (entry / "stat").read_text().rsplit(")", 1)[1].split()[19]
+        boot = (proc / "sys/kernel/random/boot_id").read_text().strip()
+        return f"{boot}:{start}" if boot and start.isdecimal() else None
+    except (OSError, ValueError, IndexError, AttributeError):
+        return None
+
+
+def publish_live_revision(cache: Path, *, root: Path, revision: str | None,
+                          pid: int | None = None, proc: Path = Path("/proc")) -> bool:
+    """Publish only the primary's immutable, loaded identity after first paint."""
+    import cache_privacy
+    pid = os.getpid() if pid is None else pid
+    birth = _linux_birth(pid, proc)
+    if not birth or not revision or not _SHA.fullmatch(revision):
+        return False
+    try:
+        cache_privacy.write_private_json_atomic(cache / "running-build.json", {
+            "pid": pid, "birth": birth, "root": str(root.resolve()), "revision": revision.lower(),
+        })
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def live_revision(cache: Path, pid: int, root: Path, *, proc: Path = Path("/proc")) -> str | None:
+    """Read a PID-, boot- and installation-bound receipt; never infer it from disk."""
+    path = cache / "running-build.json"
+    birth = _linux_birth(pid, proc)
+    if not birth:
+        return None
+    try:
+        if path.is_symlink() or path.stat().st_uid != os.getuid() or path.stat().st_mode & 0o077:
+            return None
+        with path.open("rb") as stream:
+            data = json.loads(stream.read(4096))
+        if not isinstance(data, dict) or data.get("pid") != pid or data.get("birth") != birth:
+            return None
+        if data.get("root") != str(root.resolve()):
+            return None
+        rev = data.get("revision")
+        return rev.lower() if isinstance(rev, str) and _SHA.fullmatch(rev) else None
+    except (OSError, ValueError, AttributeError):
+        return None

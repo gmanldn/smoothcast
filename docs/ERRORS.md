@@ -149,6 +149,16 @@ Codes are never translated. See [UX copy](UX_COPY.md) for the voice.
   1. Retry the action.
   2. Try a different file if it keeps happening.
 
+<a id="errors-ffmpeg-encoder-stalled"></a>
+## `ffmpeg.encoder_stalled`
+
+- Severity: error; retryable: yes
+- Message: SmoothCast could not start this stream. Try a lower quality or simpler subtitle option.
+- Try:
+  1. Choose a lower stream quality.
+  2. Turn off subtitle burn-in or choose receiver subtitles.
+  3. Retry the cast and include Copy diagnostics if it keeps happening.
+
 <a id="errors-ffmpeg-probe-missing"></a>
 ## `ffmpeg.probe_missing`
 
@@ -157,6 +167,16 @@ Codes are never translated. See [UX copy](UX_COPY.md) for the voice.
 - Try:
   1. Install FFmpeg 5.0 or newer.
   2. Restart SmoothCast.
+
+<a id="errors-ffmpeg-filters-missing"></a>
+## `ffmpeg.filters_missing`
+
+- Severity: error; retryable: no
+- Message: This HDR film needs conversion filters that are not available.
+- Try:
+  1. Install an FFmpeg build with the zscale and tonemap filters.
+  2. Restart SmoothCast and choose the film again.
+  3. Choose a non-HDR version of the film.
 
 <a id="errors-media-probe-failed"></a>
 ## `media.probe_failed`
@@ -183,6 +203,15 @@ Codes are never translated. See [UX copy](UX_COPY.md) for the voice.
 - Message: This file has no audio. Choose a different file.
 - Try:
   1. Choose a different file.
+
+<a id="errors-media-no-playable-stream"></a>
+## `media.no_playable_stream`
+
+- Severity: warning; retryable: no
+- Message: SmoothCast could not find playable audio or video in this file.
+- Try:
+  1. Choose a file with an audio or video track.
+  2. Try another file if it keeps happening.
 
 <a id="errors-media-changed"></a>
 ## `media.changed`
@@ -357,6 +386,16 @@ Codes are never translated. See [UX copy](UX_COPY.md) for the voice.
   1. Retry the action; SmoothCast picks a free port when it can.
   2. Close other media servers on this computer.
   3. Restart SmoothCast.
+
+<a id="errors-network-interface-unavailable"></a>
+## `network.interface_unavailable`
+
+- Severity: error; retryable: yes
+- Message: SmoothCast could not find a local network address for streaming.
+- Try:
+  1. Connect this computer to Wi-Fi or Ethernet.
+  2. Check that the network adapter is enabled.
+  3. Reconnect the receiver to the same local network.
 
 <a id="errors-network-vpn-default-route"></a>
 ## `network.vpn_default_route`

@@ -97,17 +97,19 @@ class StreamerTests(unittest.TestCase):
 
     def test_audio_filters_profiles(self):
         dialogue = streamer.audio_filters("dialogue")
-        self.assertIn("acompressor=", dialogue[0])
+        self.assertIn("mcompand=", dialogue[0])
+        self.assertEqual(dialogue[0].count("|"), 2)          # three bands
         self.assertIn("alimiter=", dialogue[1])
         night = streamer.audio_filters("night")
-        self.assertIn("threshold=0.04", night[0])
-        self.assertIn("ratio=12", night[0])
+        self.assertIn("mcompand=", night[0])
+        self.assertIn("-32/", night[0])                       # stronger threshold than dialogue
+        self.assertNotEqual(night[0], dialogue[0])
         self.assertEqual(streamer.audio_filters("unknown"), [])
 
     def test_audio_filters_prepends_gain(self):
         chain = streamer.audio_filters("dialogue", gain_db=6.0)
         self.assertTrue(chain[0].startswith("volume=6dB"))
-        self.assertIn("acompressor=", chain[1])
+        self.assertIn("mcompand=", chain[1])
 
     def test_effective_chain_original_skips_measurement(self):
         self.assertEqual(streamer.effective_chain("/anything.mp4", "original"), [])
@@ -117,7 +119,7 @@ class StreamerTests(unittest.TestCase):
         with mock.patch.object(streamer, "measure_mean_volume", return_value=-30.0):
             chain = streamer.effective_chain("/x.mp4", "dialogue")
         self.assertTrue(chain[0].startswith("volume=14dB"))
-        self.assertIn("acompressor=", chain[1])
+        self.assertIn("mcompand=", chain[1])
         self.assertIn("alimiter=", chain[-1])
 
     def test_atempo_filters_normal_is_identity(self):
@@ -402,3 +404,24 @@ class CastctlSubprocessTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MultibandChainTests(unittest.TestCase):
+    def test_ffmpeg_accepts_profiles(self):
+        import shutil
+        import subprocess
+        if not shutil.which("ffmpeg"):
+            self.skipTest("ffmpeg not installed")
+        for profile in ("dialogue", "night"):
+            chain = ",".join(streamer.audio_filters(profile, 3.0))
+            done = subprocess.run(
+                ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "anoisesrc=d=1:c=pink:a=0.05",
+                 "-af", chain, "-f", "null", "-"], capture_output=True, text=True)
+            self.assertEqual(done.returncode, 0, done.stderr)
+
+    def test_bands_are_gentle_and_slow(self):
+        for profile in ("dialogue", "night"):
+            for band in streamer.AUDIO_FILTERS[profile][0].split("'")[1].split(" | "):
+                attack, release = (float(x) for x in band.split(" ", 1)[0].split(","))
+                self.assertGreaterEqual(release, 0.15)        # no fast release pumping
+                self.assertGreater(release, attack * 4)

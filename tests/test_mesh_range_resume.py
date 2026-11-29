@@ -109,9 +109,9 @@ def test_full_get_resumes_byte_identically_at_any_offset(drop_after):
         status, _h, body, short = fetch(proxy)
         assert (status, short) == (200, False)
         assert hashlib.sha256(body).hexdigest() == hashlib.sha256(DATA).hexdigest()
-        # A partial chunk is discarded, never spliced: resume at the last whole chunk.
-        resume = drop_after // MIB * MIB
-        assert handler.dropped and handler.seen[-1] == f"bytes={resume}-{len(DATA) - 1}"
+        # read1 forwards short reads immediately: resume at the exact byte
+        # already delivered, without fetching a previously delivered chunk.
+        assert handler.dropped and handler.seen[-1] == f"bytes={drop_after}-{len(DATA) - 1}"
     finally:
         close(server, proxy)
 

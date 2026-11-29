@@ -21,3 +21,58 @@ def test_auth_and_csrf_match_api_spec_where_declared():
         if got is not None and got != (r.auth, r.csrf):
             drift[f"{r.method} {r.path}"] = {"spec(auth,csrf)": got, "table": (r.auth, r.csrf)}
     assert not drift, drift
+
+
+def _probe(path):
+    """A concrete request path for a templated spec path."""
+    return path.replace("{id}", "x")
+
+
+def test_every_documented_operation_is_routed_with_matching_policy():
+    """A documented endpoint must be in the route table with the declared auth/CSRF (#689)."""
+    problems = {}
+    for path, ops in api_spec.PATHS.items():
+        for method, op in ops.items():
+            route = pr.match(method.upper(), _probe(path))
+            key = f"{method.upper()} {path}"
+            if route is None:
+                problems[key] = "no route"
+                continue
+            sec = op.get("security") or [{}]
+            names = {k for entry in sec for k in entry}
+            if (route.auth, route.csrf) != ("session" in names, "csrf" in names):
+                problems[key] = f"table auth/csrf {(route.auth, route.csrf)} vs spec {sorted(names)}"
+    assert not problems, problems
+
+
+def test_mutating_routes_always_require_csrf_unless_public():
+    for route in pr.ROUTES:
+        if route.method in {"POST", "PUT", "DELETE", "PATCH"} and route.auth:
+            assert route.csrf, f"{route.method} {route.path} is authenticated but not CSRF-protected"
+
+
+# Mutating operations that document no request body. Bodiless by design are marked
+# "none"; "debt" ones accept JSON or bytes today but the spec does not describe it yet.
+NO_BODY_DECLARED = {
+    "POST /api/update": "none",
+    "PUT /api/uploads/{id}": "none",            # raw chunk bytes, Content-Range header
+    "DELETE /api/uploads/{id}": "none",
+    "POST /api/uploads/{id}/complete": "none",
+    "DELETE /api/screens/{id}": "none",
+    "POST /api/screens": "debt",
+    "POST /api/screens/{id}/report": "debt",
+    "POST /api/screens/{id}/command": "debt",
+}
+
+
+def test_mutating_operations_declare_a_body_or_are_listed_here():
+    """A new POST/PUT/DELETE endpoint must declare a request body schema (#689)."""
+    undeclared = {
+        f"{method.upper()} {path}"
+        for path, ops in api_spec.PATHS.items()
+        for method, op in ops.items()
+        if method.upper() in {"POST", "PUT", "PATCH", "DELETE"} and "requestBody" not in op
+    }
+    assert undeclared == set(NO_BODY_DECLARED), {
+        "declare a requestBody for": sorted(undeclared - set(NO_BODY_DECLARED)),
+        "now documented, drop from NO_BODY_DECLARED": sorted(set(NO_BODY_DECLARED) - undeclared)}

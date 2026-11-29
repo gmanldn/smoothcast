@@ -1,0 +1,227 @@
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+import update_installed as U  # noqa: E402
+
+TIP = "a" * 40
+
+
+def make(*, running="b" * 40, latest=TIP, stage_error=None, busy=False, preserve=False, spawn_ok=True,
+         intent_error=False, events=None, qualified=True):
+    ev = events if events is not None else []
+
+    def stage(root, tip):
+        if stage_error:
+            raise stage_error
+        ev.append(("stage", tip))
+
+    def spawn(tip, pid):
+        ev.append(("spawn", tip))
+        return spawn_ok
+
+    def write():
+        if intent_error:
+            raise OSError("no")
+        ev.append(("intent",))
+    r = U.InstalledRunner("/app", stage_root="/stage", installed_rev=lambda r: running, latest=lambda: latest,
+                          stage=stage, spawn_apply=spawn, busy=lambda: busy, preserve=lambda: preserve,
+                          intent=(write, lambda: ev.append(("clear",))), quit_app=lambda: ev.append(("quit",)),
+                          qualified=qualified if callable(qualified) else (lambda _sha: qualified))
+    return r, ev
+
+
+def test_check_stages_ahead_so_available_means_ready():
+    r, ev = make()
+    snap = r.check()
+    assert snap["state"] == "available" and snap["can_update"] and ev == [("stage", TIP)]
+
+
+def test_check_current_offline_and_stage_failure():
+    assert make(running=TIP)[0].check()["state"] == "current"
+    assert make(latest=None)[0].check()["state"] == "failed"
+    r, _ = make(stage_error=RuntimeError("disk full"))
+    snap = r.check()
+    assert snap["state"] == "failed" and not snap["can_update"] and "disk full" in snap["message"]
+
+
+def test_check_stages_but_waits_for_green_verdict():
+    r, ev = make(qualified=False)
+    snap = r.check()
+    assert snap["state"] == "waiting" and not snap["can_update"] and "safety check" in snap["message"]
+    assert ev == [("stage", TIP)]
+    assert r.apply()["ok"] is False and ("spawn", TIP) not in ev
+    assert "waiting" in r.apply()["message"]
+
+
+def test_check_never_advertises_ready_when_verdict_is_unknown():
+    def boom(_sha):
+        raise OSError("offline")
+
+    r, _ = make(qualified=boom)
+    assert r.check()["state"] == "waiting"
+
+
+def test_waiting_update_becomes_ready_once_the_verdict_is_green():
+    verdict = {"ok": False}
+    r, ev = make(qualified=lambda _sha: verdict["ok"])
+    assert r.check()["state"] == "waiting"
+    verdict["ok"] = True
+    assert r.check()["state"] == "available"
+    assert r.apply()["ok"] is True and [e[0] for e in ev] == ["stage", "stage", "spawn", "quit"]
+
+
+def test_apply_requires_a_ready_update():
+    r, ev = make()
+    assert r.apply()["ok"] is False and ev == []
+
+
+def test_apply_idle_spawns_helper_then_quits():
+    r, ev = make()
+    r.check()
+    assert r.apply()["ok"] is True
+    assert [e[0] for e in ev] == ["stage", "spawn", "quit"] and r.snapshot()["state"] == "restarting"
+
+
+def test_apply_playing_preserved_writes_intent_first():
+    r, ev = make(busy=True, preserve=True)
+    r.check()
+    assert r.apply()["ok"] is True
+    assert [e[0] for e in ev] == ["stage", "spawn", "intent", "quit"]
+
+
+def test_apply_playing_not_preservable_asks_then_proceeds_when_confirmed():
+    r, ev = make(busy=True)
+    r.check()
+    first = r.apply()
+    assert first["needs_confirmation"] and [e[0] for e in ev] == ["stage"] and r.snapshot()["state"] == "available"
+    assert r.apply(confirmed=True)["ok"] is True and ev[-1] == ("quit",)
+
+
+def test_apply_intent_failure_asks_instead_of_dropping_the_stream():
+    r, ev = make(busy=True, preserve=True, intent_error=True)
+    r.check()
+    res = r.apply()
+    assert res["needs_confirmation"] and ("quit",) not in ev and r.snapshot()["state"] == "available"
+
+
+def test_apply_spawn_failure_clears_intent_and_does_not_quit():
+    r, ev = make(busy=True, preserve=True, spawn_ok=False)
+    r.check()
+    assert r.apply()["ok"] is False
+    assert ("intent",) not in ev and ("quit",) not in ev and r.snapshot()["state"] == "failed"
+
+
+def test_spawn_apply_needs_the_helper_script(tmp_path):
+    assert U.spawn_apply(tmp_path, TIP, 1) is False
+
+
+def test_concurrent_checks_claim_state_before_discovery():
+    import threading
+    r, ev = make()
+    entered, release = threading.Event(), threading.Event()
+    calls = []
+
+    def latest():
+        calls.append(1)
+        entered.set()
+        assert release.wait(5)
+        return TIP
+
+    r._latest = latest
+    worker = threading.Thread(target=r.check)
+    worker.start()
+    try:
+        assert entered.wait(5)
+        assert r.check()["state"] == "checking"
+        assert len(calls) == 1
+    finally:
+        release.set()
+        worker.join(5)
+    assert not worker.is_alive()
+    assert ev == [("stage", TIP)]
+
+
+def test_discovery_exception_allows_retry():
+    r, ev = make()
+
+    def fail():
+        raise OSError("offline")
+
+    r._latest = fail
+    assert r.check()["state"] == "failed"
+    r._latest = lambda: TIP
+    assert r.check()["state"] == "available"
+    assert ev == [("stage", TIP)]
+
+
+def test_apply_rechecks_exact_verdict_before_quitting():
+    verdict = {"ok": True}
+    r, ev = make(qualified=lambda _: verdict["ok"], busy=True, preserve=True)
+    assert r.check()["state"] == "available"
+    verdict["ok"] = False
+    assert not r.apply()["ok"]
+    assert r.snapshot()["state"] == "waiting"
+    assert ev == [("stage", TIP)]
+
+
+def test_apply_preflight_failure_leaves_playback_and_gui_alone():
+    r, ev = make(busy=True, preserve=True)
+    r._preflight = lambda _: False
+    r.check()
+    assert not r.apply()["ok"]
+    assert r.snapshot()["state"] == "failed"
+    assert ev == [("stage", TIP)]
+
+
+def test_apply_rechecks_playback_after_slow_preflight():
+    r, ev = make()
+    playing = {"active": False}
+    r._busy = lambda: playing["active"]
+
+    def preflight(_):
+        playing["active"] = True
+        return True
+
+    r._preflight = preflight
+    r.check()
+    assert r.apply()["needs_confirmation"]
+    assert ev == [("stage", TIP)]
+    assert r.snapshot()["state"] == "available"
+
+
+def test_check_refuses_owned_cross_process_transaction():
+    from contextlib import contextmanager
+
+    @contextmanager
+    def busy():
+        raise OSError("owned")
+        yield
+
+    r, ev = make()
+    r._transaction = busy
+    assert r.check()["state"] == "failed"
+    assert not ev
+
+
+def test_spawn_failure_never_writes_restart_intent():
+    r, ev = make(busy=True, preserve=True, spawn_ok=False)
+    r.check()
+    assert not r.apply()["ok"]
+    assert ev == [("stage", TIP), ("spawn", TIP)]
+
+
+def test_playback_start_during_helper_readiness_does_not_quit():
+    r, ev = make()
+    playing = {"active": False}
+    r._busy = lambda: playing["active"]
+
+    def spawn(*_):
+        playing["active"] = True
+        return True
+
+    r._spawn = spawn
+    r.check()
+    assert not r.apply()["ok"]
+    assert ev == [("stage", TIP)]
+    assert r.snapshot()["state"] == "available"

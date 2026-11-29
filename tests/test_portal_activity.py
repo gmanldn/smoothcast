@@ -67,9 +67,7 @@ def _build_window(tmp_path, *, idle_add=None):
     code = "\n".join(textwrap.indent(methods[name], "    ") for name in (
         "_portal_upload_path", "_portal_queue_action", "_portal_handle",
         "_portal_note_display_name",
-        "_portal_dispatch", "_publish_portal_status",
-        "_portal_apply_music_autogain", "_reconcile_portal_casts",
-        "_retry_portal_cast"))
+        "_portal_dispatch"))
     idle: list = []
     namespace = {
         "portal": SimpleNamespace(PortalRequestError=_PortalRequestError),
@@ -86,6 +84,15 @@ def _build_window(tmp_path, *, idle_add=None):
     }
     exec(compile("class Window:\n" + code, "<portal-handle-test>", "exec"), namespace)
     window = namespace["Window"]()
+    window.w = window
+    import portal_upload_recovery
+    recovery = portal_upload_recovery.PortalUploadRecoveryController(window, glib=namespace["GLib"])
+    import cast_portal_room
+    room = cast_portal_room.PortalRoomController(window, save=namespace["save_config"])
+    window._publish_portal_status = room._publish_portal_status
+    window._portal_apply_music_autogain = room._portal_apply_music_autogain
+    window._reconcile_portal_casts = recovery.reconcile
+    window._retry_portal_cast = recovery.retry
     saved = []
     window.busy = False
     window.now_playing = None
@@ -228,12 +235,12 @@ def test_status_dispatch_reads_snapshot_without_idle_callback(tmp_path):
     assert idle == []
 
 
-@pytest.mark.parametrize(("info", "expected"), [
-    ({"duration": 3723.2, "stream_type": "BUFFERED"}, "1:02:03"),
-    ({"duration": 0, "stream_type": "LIVE"}, "Live"),
-    ({"duration": None, "stream_type": "BUFFERED"}, "Length unknown"),
+@pytest.mark.parametrize(("info", "expected", "size"), [
+    ({"duration": 3723.2, "stream_type": "BUFFERED", "size_bytes": 2048000}, "1:02:03", "2.05 MB"),
+    ({"duration": 0, "stream_type": "LIVE"}, "Live", "Size unavailable"),
+    ({"duration": None, "stream_type": "BUFFERED", "size_bytes": "unknown"}, "Length unknown", "Size unavailable"),
 ])
-def test_published_external_status_has_an_explicit_total_length_label(tmp_path, info, expected):
+def test_published_external_status_has_explicit_length_and_reported_size(tmp_path, info, expected, size):
     _require_usable_gi()
     window, uploads, _idle = _build_window(tmp_path)
     window.external = True
@@ -244,6 +251,7 @@ def test_published_external_status_has_an_explicit_total_length_label(tmp_path, 
         window._publish_portal_status()
         published = window._portal_status.read()
         assert published["length_label"] == expected
+        assert published["media_size"] == size
     finally:
         uploads.close()
 

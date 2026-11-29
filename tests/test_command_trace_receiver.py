@@ -124,3 +124,33 @@ def test_old_or_replaced_expectation_cannot_confirm():
         command_trace.observe_receiver("receiver A", "PAUSED")
     assert "receiver_confirmed" not in _stages(trace)
     assert _stages(trace).count("unconfirmed") == 1
+
+
+def test_delayed_poll_can_confirm_after_command_scope_ends():
+    with command_trace.scope("desktop", "play_pause") as trace:
+        command_trace.expect_receiver("receiver delayed", "PLAYING")
+
+    # Discovery polling happens later on its own worker/context.
+    command_trace.observe_receiver("receiver delayed", "PLAYING")
+    assert _stages(trace).count("receiver_confirmed") == 1
+
+
+def test_newer_mutation_clears_delayed_expectation_for_same_receiver():
+    with command_trace.scope("desktop", "play_pause") as trace:
+        command_trace.expect_receiver("receiver replaced", "PLAYING")
+    with command_trace.scope("cli", "pause"):
+        command_trace.clear_receiver_expectation("receiver replaced")
+
+    command_trace.observe_receiver("receiver replaced", "PLAYING")
+    assert "receiver_confirmed" not in _stages(trace)
+
+
+def test_untargeted_backend_mutation_drops_pending_confirmations():
+    with command_trace.scope("desktop", "play_pause") as trace:
+        command_trace.expect_receiver("receiver unknown target", "PLAYING")
+    with command_trace.scope("desktop", "stop"):
+        # A backend that cannot supply its target must fail closed.
+        command_trace.clear_receiver_expectation()
+
+    command_trace.observe_receiver("receiver unknown target", "PLAYING")
+    assert "receiver_confirmed" not in _stages(trace)

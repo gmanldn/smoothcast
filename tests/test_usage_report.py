@@ -1,0 +1,193 @@
+"""Offline checks for the redacted agent-usage report (#853)."""
+from __future__ import annotations
+
+import importlib.util
+import json
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+spec = importlib.util.spec_from_file_location(
+    "usage_report", ROOT / "scripts" / "ci" / "usage_report.py"
+)
+usage = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(usage)
+
+
+def _record(**overrides):
+    record = {
+        "issue": 1,
+        "attempt_id": "a1",
+        "model": "small",
+        "provider": "p1",
+        "input_tokens": 100,
+        "output_tokens": 50,
+        "sha": "abc1234",
+        "acceptance_state": "completed",
+    }
+    record.update(overrides)
+    return record
+
+
+FIXTURE = [
+    _record(attempt_id="a1", input_tokens=100, output_tokens=50,
+            cached_input_tokens=30, cache_write_tokens=10,
+            billed_cost=1.5, currency="USD", tool_calls=3, retries=0),
+    _record(attempt_id="a2", input_tokens=40, output_tokens=20,
+            billed_cost=0.5, currency="USD", tool_calls=2),
+    _record(issue=2, attempt_id="a3", model="big", provider="p2",
+            input_tokens=200, output_tokens=80, cached_input_tokens=20,
+            billed_cost=2.0, currency="EUR"),
+    _record(issue=3, attempt_id="a4", input_tokens=10, output_tokens=5,
+            acceptance_state="failed"),
+]
+
+
+def _write(tmp_path, records, name="usage.jsonl"):
+    path = tmp_path / name
+    path.write_text("\n".join(json.dumps(record) for record in records) + "\n",
+                    encoding="utf-8")
+    return path
+
+
+def _report(tmp_path, records, cohort="A"):
+    path = _write(tmp_path, records)
+    assert usage.main(["--input", str(path), "--cohort", cohort, "--json"]) == 0
+    return path
+
+
+def test_totals_and_denominator_are_hand_calculated(tmp_path, capsys):
+    _report(tmp_path, FIXTURE)
+    report = json.loads(capsys.readouterr().out)
+    assert report["cohort"] == "A"
+    assert report["attempts"] == 4
+    assert report["issues"] == 3
+    assert report["completed_tickets"] == 2          # issue 1 repeated attempt counts once
+    assert report["billed_tokens"] == 505            # 150 + 60 + 280 + 15
+    assert report["input_tokens"] == 350
+    assert report["output_tokens"] == 155
+    assert report["tokens_per_completed_ticket"] == {
+        "numerator": 505, "denominator": 2, "value": 252.5}
+    assert report["cached_input_tokens"] == 50       # subset, never added to billed
+    assert report["cache_write_tokens"] == 10
+    assert report["reasoning_tokens"] is None        # never present: unknown, not zero
+    assert report["tool_calls"] == 5
+    assert report["retries"] == 0
+    assert report["billed_cost"] == {"EUR": 2.0, "USD": 2.0}
+    assert report["unavailable"] == {
+        "cached_input_tokens": 2, "cache_write_tokens": 3, "reasoning_tokens": 4,
+        "tool_calls": 2, "retries": 3, "billed_cost": 1}
+    assert report["by_issue"][0] == {
+        "issue": 1, "attempts": 2, "states": ["completed"], "completed": True,
+        "billed_tokens": 210, "billed_cost": {"USD": 2.0}}
+    assert report["by_issue"][2]["issue"] == 3
+    assert report["by_issue"][2]["completed"] is False
+    assert [m["model"] for m in report["by_model"]] == ["big", "small"]  # deterministic order
+    assert report["by_model"][1]["provider"] == "p1"
+    assert report["by_model"][1]["billed_tokens"] == 225
+    assert report["by_model"][0] == {
+        "model": "big", "provider": "p2", "attempts": 1, "billed_tokens": 280,
+        "input_tokens": 200, "output_tokens": 80, "billed_cost": {"EUR": 2.0}}
+
+
+def test_failed_and_abandoned_attempts_stay_in_spend(tmp_path, capsys):
+    _report(tmp_path, [
+        _record(attempt_id="a1", input_tokens=100, output_tokens=0,
+                billed_cost=1.0, currency="USD"),
+        _record(attempt_id="a2", input_tokens=900, output_tokens=100,
+                acceptance_state="abandoned", billed_cost=9.0, currency="USD"),
+        _record(attempt_id="a3", input_tokens=50, output_tokens=50,
+                acceptance_state="failed"),
+    ])
+    report = json.loads(capsys.readouterr().out)
+    assert report["completed_tickets"] == 1
+    assert report["billed_tokens"] == 1200
+    assert report["billed_cost"] == {"USD": 10.0}
+    assert report["tokens_per_completed_ticket"]["value"] == 1200
+
+
+def test_zero_completed_tickets_report_a_null_ratio(tmp_path, capsys):
+    _report(tmp_path, [_record(attempt_id="a1", acceptance_state="failed")])
+    report = json.loads(capsys.readouterr().out)
+    assert report["completed_tickets"] == 0
+    assert report["tokens_per_completed_ticket"]["denominator"] == 0
+    assert report["tokens_per_completed_ticket"]["value"] is None
+
+
+@pytest.mark.parametrize("record,message", [
+    (_record(input_tokens=-1), "input_tokens"),
+    (_record(input_tokens=True), "input_tokens"),
+    (_record(issue=0), "issue"),
+    (_record(attempt_id=" "), "attempt_id"),
+    (_record(acceptance_state="done"), "acceptance_state"),
+    (_record(reasoning_tokens=51), "reasoning_tokens"),
+    (_record(cached_input_tokens=101), "cached_input_tokens"),
+    (_record(billed_cost=1.0), "currency"),
+    (_record(currency="USD"), "billed_cost"),
+    (_record(currency="us"), "currency"),
+    (_record(billed_cost=float("inf"), currency="USD"), "non-finite"),
+    (_record(prompt="SECRET"), "unknown field"),
+    (_record(sha=""), "sha"),
+])
+def test_invalid_records_are_rejected_with_context(tmp_path, capsys, record, message):
+    path = _write(tmp_path, [record])
+    assert usage.main(["--input", str(path)]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "line 1" in captured.err and message in captured.err
+    assert "SECRET" not in captured.err
+
+
+def test_nan_and_malformed_and_duplicate_lines_are_rejected(tmp_path, capsys):
+    path = tmp_path / "usage.jsonl"
+    path.write_text('{"input_tokens": NaN}\nnot json\n', encoding="utf-8")
+    assert usage.main(["--input", str(path)]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "line 1" in captured.err and "non-finite" in captured.err
+
+    duplicate = _write(tmp_path, [_record(), _record(input_tokens=1)], "dupe.jsonl")
+    assert usage.main(["--input", str(duplicate)]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "duplicate attempt_id 'a1'" in captured.err
+    assert "line 2" in captured.err and "line 1" in captured.err
+
+
+def test_missing_file_and_empty_input_are_handled(tmp_path, capsys):
+    assert usage.main(["--input", str(tmp_path / "absent.jsonl")]) == 2
+    assert "cannot read" in capsys.readouterr().err
+
+    empty = tmp_path / "empty.jsonl"
+    empty.write_text("\n\n", encoding="utf-8")
+    assert usage.main(["--input", str(empty), "--json"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["attempts"] == 0
+    assert report["billed_tokens"] == 0
+    assert report["tokens_per_completed_ticket"]["value"] is None
+
+
+def test_json_output_is_deterministic_and_order_independent(tmp_path, capsys):
+    path = _write(tmp_path, FIXTURE)
+    assert usage.main(["--input", str(path), "--json"]) == 0
+    first = capsys.readouterr().out
+    assert usage.main(["--input", str(path), "--json"]) == 0
+    assert capsys.readouterr().out == first
+
+    shuffled = _write(tmp_path, list(reversed(FIXTURE)), "shuffled.jsonl")
+    assert usage.main(["--input", str(shuffled), "--json"]) == 0
+    assert capsys.readouterr().out == first
+
+
+def test_human_summary_is_bounded_and_names_the_denominator(tmp_path, capsys):
+    path = _write(tmp_path, FIXTURE)
+    assert usage.main(["--input", str(path), "--cohort", "B"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert len(lines) == 3
+    assert "cohort B" in lines[0]
+    assert "2 completed tickets" in lines[0]
+    assert "failed/abandoned attempts included" in lines[0]
+    assert "per completed ticket 252.5" in lines[1]
+    assert "EUR 2.0, USD 2.0" in lines[2]
+    assert "reasoning_tokens=4" in lines[2]

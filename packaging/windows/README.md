@@ -26,9 +26,48 @@ Rules this package keeps (checked by `tests/test_windows_msi_authoring.py` and
 - `UpgradeCode` is permanent. Component ids and GUIDs come from each file's path
   (`uuid5`), so an unchanged path keeps the same component across releases.
 - A new release must have a new `ProductVersion`; never ship two payloads under one.
+- The builder decompiles the finished MSI and compares the complete target path
+  list below `INSTALLFOLDER` with the verified manifest, alongside the file
+  count, product identity, version and source revision.
+
+## Upgrade, repair and uninstall (design contract, #532)
+
+Authored behaviour is checked statically by the tests above. Running it on
+Windows Installer is still **UNVERIFIED** until the native lifecycle automation
+in #535 records results.
+
+- **Upgrade:** one major upgrade with the permanent `UpgradeCode`; the old
+  version is removed inside the install transaction. A downgrade is refused with
+  a readable message, and an equal `ProductVersion` is not treated as an upgrade.
+- **Your data stays put:** preferences, logs, cache, playlists, libraries and
+  media live in your user profile, outside the install folder. Upgrade, repair
+  and uninstall do not remove them, and uninstall never deletes folders you
+  chose.
+- **Repair:** `msiexec /fa <SmoothCast.msi>` restores deleted application files
+  and the shortcut and leaves your settings alone.
+- **Return codes:** `0` is success. `3010` means a restart is needed to finish
+  and must not be reported as plain success. Any other nonzero code is a failure
+  and Windows Installer rolls the install back to the previous working version.
+- **While SmoothCast is running:** close it before upgrading. Windows Installer
+  reports files in use instead of overwriting them halfway, and SmoothCast never
+  force-stops ffmpeg or another Cast session on your behalf.
+- **Uninstall** removes only application files, the Start Menu shortcut and the
+  product registration. Uninstalling twice reports that the product is not
+  installed instead of failing partway.
+- **Source installs are separate:** the developer install from
+  `setup/winsetup.bat` is never changed or migrated. Both can exist, which may
+  show two Start Menu entries; remove each with its own method.
+- **Scope:** per-user only. A per-machine MSI is a different Windows Installer
+  context and is not an upgrade of this one.
 
 The build script is the only supported builder; it never signs or publishes.
-Still separate: signing (#536), upgrade, repair and uninstall testing on Windows
-(#532, #535, #537), and the FFmpeg payload and notices (#529). The MSI is an
-unsigned test artefact until real Windows CI and signed release qualification
-record otherwise.
+The Windows lifecycle job reads the manifest from the checksummed frozen
+payload archive, then compares every installed file path, size and SHA-256
+after both install and repair. Portable tests cover this comparison; the exact
+MSI still needs a fresh Windows workflow run for evidence. A hosted CI pass
+does not prove installation as a fresh standard non-admin user without UAC;
+that remains separate from the installer's `perUser` authoring and needs an
+explicit standard-user run. Signing (#536), repair and uninstall testing on
+Windows (#532, #535, #537), and FFmpeg payload provenance and notices (#529)
+remain separate release gates. The MSI is an unsigned test artefact until
+signed release qualification records otherwise.

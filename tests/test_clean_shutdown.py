@@ -63,6 +63,7 @@ def test_ledger_counts_clean_and_unclean_previous_exits(tmp_path):
     assert ledger.begin() == "clean"
     summary = ledger.summary()
     assert summary["clean_exits"] == 1 and summary["unclean_exits"] == 1
+    assert summary["unclean_exit_ratio"] == 0.5
     assert summary["last_shutdown_ms"] == 312.5 and summary["last_overruns"] == ["portal"]
     assert not list(tmp_path.glob("*.tmp"))
 
@@ -72,9 +73,31 @@ def test_ledger_survives_corruption_and_unwritable_locations(tmp_path):
     path.write_text("{not json")
     ledger = sp.ShutdownLedger(path)
     assert ledger.begin() == "none" and ledger.summary()["unclean_exits"] == 0
+    assert ledger.summary()["unclean_exit_ratio"] is None
     blocked = sp.ShutdownLedger(tmp_path / "file" / "x.json")
     (tmp_path / "file").write_text("a file, not a directory")
     assert blocked.begin() == "none"                                      # never raises
+
+
+def test_default_ledger_migrates_legacy_cache_state_without_removing_backup(
+        monkeypatch, tmp_path):
+    cache = tmp_path / "cache"
+    state = tmp_path / "state"
+    legacy = cache / "smoothcast" / "shutdown.json"
+    legacy.parent.mkdir(parents=True)
+    legacy.write_text('{"_schema": 1, "state": "clean", "clean": 4, "unclean": 2}',
+                      encoding="utf-8")
+    monkeypatch.setenv("XDG_CACHE_HOME", str(cache))
+    monkeypatch.setenv("XDG_STATE_HOME", str(state))
+
+    ledger = sp.ShutdownLedger()
+    assert ledger.summary() == {
+        "clean_exits": 4, "unclean_exits": 2, "unclean_exit_ratio": 0.3333,
+        "last_shutdown_ms": None, "last_overruns": [],
+    }
+    assert sp.default_path() == state / sp.paths.APP_DIR / "shutdown.json"
+    assert sp.default_path().is_file()
+    assert legacy.is_file()  # retained as the migration backup
 
 
 # --- a headless app core, quit, nothing left behind -----------------------
@@ -157,7 +180,7 @@ def test_lifecycle_close_uses_named_steps_and_records_a_clean_exit():
                      "house_services", "receiver_watch", "media", "settings"]
     assert body.index('plan.run("sc_core"') < body.index('plan.run("portal"')
     assert body.index('plan.run("portal"') < body.index('plan.run("house_services"')
-    assert body.rstrip().endswith("return False") and "self._finish_shutdown()" in body
+    assert body.rstrip().endswith("return False") and "w._finish_shutdown()" in body
     host = (Path(__file__).resolve().parents[1] / "src" / "cast_portal_host.py").read_text(encoding="utf-8")
     assert "ShutdownLedger().end(report)" in host
     control = (Path(__file__).resolve().parents[1] / "src" / "cast_control.py").read_text(encoding="utf-8")

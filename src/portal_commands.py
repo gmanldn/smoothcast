@@ -134,6 +134,11 @@ def _payload(action: str, value: object) -> dict:
         if isinstance(level, bool) or not isinstance(level, int) or not 0 <= level <= 100:
             raise CommandError(400, "Volume must be from 0 to 100")
         return {"value": level}
+    if action == "subtitle_delay":
+        direction = value.get("value")
+        if type(direction) is not int or direction not in (-1, 0, 1):
+            raise CommandError(400, "Subtitle timing requires earlier, later or reset")
+        return {"value": direction}
     if action == "music_autogain":
         if type(value.get("value")) is not bool:
             raise CommandError(400, "Music autogain must be on or off")
@@ -467,6 +472,17 @@ def precheck(controller: object, fence: CommandFence | None,
     command_trace.stage("fenced")
 
 
+def subtitle_capabilities(controller) -> tuple[bool, bool]:
+    session = controller.session
+    state = getattr(session, "state", None)
+    if state is None or controller.busy or controller.external:
+        return False, False
+    has_sidecar = bool(state.subs)
+    can_delay = has_sidecar or state.embedded_subtitle_index >= 0
+    can_toggle = has_sidecar and not state.burn_subs and session.mode != "dlna"
+    return can_delay, can_toggle
+
+
 def run_mutation(controller: object, fence: CommandFence,
                  envelope: MutationEnvelope) -> CommandReceipt:
     """Check the fence and apply one action on the controller's own thread."""
@@ -518,6 +534,17 @@ def run_mutation(controller: object, fence: CommandFence,
             raise CommandError(409, "Receiver mute is unavailable", revision=revision)
         controller.toggle_mute()
         message = "Mute change requested; the dashboard will refresh with receiver state."
+    elif action in ("subtitle_delay", "subtitle_toggle"):
+        can_delay, can_toggle = subtitle_capabilities(controller)
+        if action == "subtitle_delay" and can_delay:
+            controller._adjust_subtitle_delay(envelope.payload["value"])
+            message = ("Timing saved for the next cast." if controller.session.mode == "direct"
+                       else "Subtitle timing adjustment requested.")
+        elif action == "subtitle_toggle" and can_toggle:
+            controller.cc_button.set_active(controller.cfg["subs"] == "off")
+            message = "Caption change requested."
+        else:
+            raise CommandError(409, "Subtitle control is unavailable for this stream", revision=revision)
     elif action == "music_autogain":
         message = controller._portal_apply_music_autogain(envelope.payload["value"])
     else:

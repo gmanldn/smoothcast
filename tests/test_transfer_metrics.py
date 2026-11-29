@@ -14,15 +14,25 @@ def test_jain():
     assert round(M.jain([10, 0, 0, 0]), 2) == 0.25
 
 
-RUN = {"bytes": 100 * MB, "elapsed_s": 2.0, "link_bps": 1_000_000_000, "ttfb_s": 0.05, "playable_s": 0.4, "chunk_ms": [1, 2, 3, 40], "per_client_bytes": [50, 50],
+RUN = {"bytes": 100 * MB, "elapsed_s": 2.0, "link_bps": 1_000_000_000, "ttfb_s": 0.05, "playable_s": 0.4, "operation_ms": [1, 2, 3, 40], "per_client_bytes": [50, 50],
        "corrupt_bytes": 0, "cpu_pct": 30, "fds_before": 10, "fds_after": 10}
 
 
 def test_summarise_exact_numbers():
     s = M.summarise(RUN)
     assert s["mib_s"] == 50.0 and s["link_fraction"] == 0.419 and s["fairness"] == 1.0
-    assert s["chunk_ms"] == {"p50": 2.0, "p95": 40.0, "p99": 40.0} and s["leaked_fds"] == 0
+    assert s["operation_ms"] == {"p50": 2.0, "p95": 40.0, "p99": 40.0} and s["leaked_fds"] == 0
     assert M.summarise({})["mib_s"] == 0.0
+
+
+def test_unmeasured_metrics_remain_unknown_and_do_not_pass_as_zero():
+    summary = M.summarise({**RUN, "playable_s": None, "stalls": None,
+                           "fsyncs": None, "fds_before": None, "fds_after": None})
+    assert summary["playable_s"] is None
+    assert summary["stalls"] is None
+    assert summary["fsyncs"] is None
+    assert summary["leaked_fds"] is None
+    assert M.invariants(summary) == []
 
 
 def test_invariants_flag_hard_faults_only():
@@ -34,8 +44,14 @@ def test_invariants_flag_hard_faults_only():
 def test_baseline_detects_injected_slow_path_and_ignores_noise():
     base = M.summarise(RUN)
     assert M.compare(base, M.summarise({**RUN, "elapsed_s": 2.2})) == []              # 10% slower: tolerated
-    slow = M.compare(base, M.summarise({**RUN, "elapsed_s": 10.0, "chunk_ms": [1, 2, 3, 400]}))
+    slow = M.compare(base, M.summarise({**RUN, "elapsed_s": 10.0, "operation_ms": [1, 2, 3, 400]}))
     assert len(slow) == 2 and slow[0].startswith("throughput 10.0 MiB/s")
+
+
+def test_old_chunk_latency_baselines_compare_to_operation_latency():
+    old_baseline = {"mib_s": 50.0, "chunk_ms": {"p99": 40.0}}
+    current = M.summarise({**RUN, "operation_ms": [1, 2, 3, 80]})
+    assert M.compare(old_baseline, current) == ["p99 operation latency 80.0 ms > baseline 40.0"]
 
 
 def test_stalled_producer_shows_in_invariants():

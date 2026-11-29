@@ -44,7 +44,7 @@ def test_desktop_rename_uses_existing_config_and_status(monkeypatch):
     source = Path(__file__).resolve().parents[1] / "src" / "cast_portal_room.py"
     tree = ast.parse(source.read_text(encoding="utf-8"))
     cls = next(n for n in tree.body if isinstance(n, ast.ClassDef)
-               and n.name == "PortalRoomMixin")
+               and n.name == "PortalRoomController")
     method = next(n for n in cls.body if isinstance(n, ast.FunctionDef)
                   and n.name == "_rename_portal_room")
     calls = []
@@ -54,10 +54,10 @@ def test_desktop_rename_uses_existing_config_and_status(monkeypatch):
                             _publish_portal_status=lambda: calls.append("publish"),
                             toast=lambda message: calls.append(message))
     rename = namespace["_rename_portal_room"]
-    rename(owner, "  Cinema  ")
+    rename(SimpleNamespace(w=owner, save=lambda cfg: calls.append(("save", dict(cfg)))), "  Cinema  ")
     assert owner.cfg["room_name"] == "Cinema"
     assert calls == [("save", {"room_name": "Cinema"}), "publish", "Room name updated"]
-    rename(owner, "Cinema")
+    rename(SimpleNamespace(w=owner, save=lambda cfg: calls.append(("save", dict(cfg)))), "Cinema")
     assert len(calls) == 3
 
 
@@ -69,7 +69,7 @@ def test_guest_roster_rename_preserves_selection_and_avoids_unchanged_rebuild():
     source = Path(__file__).resolve().parents[1] / "src" / "cast_portal_host.py"
     tree = ast.parse(source.read_text(encoding="utf-8"))
     cls = next(n for n in tree.body if isinstance(n, ast.ClassDef)
-               and n.name == "PortalHostMixin")
+               and n.name == "PortalHostController")
     method = next(n for n in cls.body if isinstance(n, ast.FunctionDef)
                   and n.name == "_sync_portal_guest_roster")
     invalid = 2**32 - 1
@@ -91,25 +91,37 @@ def test_guest_roster_rename_preserves_selection_and_avoids_unchanged_rebuild():
             self.sensitive = value
 
     drop = Dropdown()
+    glance_updates = []
     owner = SimpleNamespace(portal_guest_dropdown=drop, portal_guest_ids=(),
-                            portal_revoke_button=SimpleNamespace(set_sensitive=lambda _: None))
+                            portal_revoke_button=SimpleNamespace(set_sensitive=lambda _: None),
+                            _sync_room_glance=lambda: glance_updates.append(True))
     sync = ns["_sync_portal_guest_roster"]
     guests = [{"id": "a", "name": "Sam"}, {"id": "b", "name": "Jo"}]
-    sync(owner, guests)
+    owner_ctl = SimpleNamespace(w=owner)
+    sync(owner_ctl, guests)
     drop.selected = 1
-    sync(owner, guests)
+    owner_ctl = SimpleNamespace(w=owner)
+    sync(owner_ctl, guests)
     assert len(drop.models) == 1
     guests[1]["name"] = "Joseph"
-    sync(owner, guests)
+    owner_ctl = SimpleNamespace(w=owner)
+    sync(owner_ctl, guests)
     assert drop.models[-1] == ["Sam", "Joseph"]
     assert owner.portal_guest_ids[drop.selected] == "b"
-    sync(owner, guests[::-1])
+    model_count = len(drop.models)
+    guests[1]["online"] = False
+    owner_ctl = SimpleNamespace(w=owner)
+    sync(owner_ctl, guests)
+    assert owner.portal_guest_online_names == ("Sam",)
+    assert len(drop.models) == model_count
+    assert glance_updates[-1]
+    sync(owner_ctl, guests[::-1])
     assert drop.selected == 0 and owner.portal_guest_ids[0] == "b"
-    sync(owner, guests[:1])
+    sync(owner_ctl, guests[:1])
     assert drop.selected == invalid
-    sync(owner, guests[:1])
+    sync(owner_ctl, guests[:1])
     assert drop.selected == invalid
-    sync(owner, [])
+    sync(owner_ctl, [])
     assert not drop.sensitive
 
 

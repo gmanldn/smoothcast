@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 import guest_messages
 import hashlib
 import hmac
+import json
 import math
 import os
 from pathlib import Path
@@ -19,6 +20,8 @@ import unicodedata
 from typing import BinaryIO
 
 import cache_privacy
+import early_cast_policy
+import growing_http
 
 # Larger HTTP chunks amortise request and sync costs while 64 KiB reads keep RAM bounded.
 # Coalesced durable checkpoint: fsync every N bytes or T seconds instead of per chunk.
@@ -33,10 +36,15 @@ MAX_AUDIO_DURATION_SECONDS = 24 * 60 * 60
 MAX_ACTIVE_UPLOADS = 3
 MIN_FREE_BYTES = 512 * 1024 * 1024
 PARTIAL_TTL_SECONDS = 24 * 60 * 60
-# Finished uploads neither written nor read (cast) for two weeks are reclaimed
-# at start-up; without this the private upload folder grows without bound.
+# Finished uploads neither written nor read (cast) for two weeks are stale and
+# reclaimed; without this the private upload folder grows without bound.
 COMPLETED_TTL_SECONDS = 14 * 24 * 60 * 60
+# Long-running hosts never restart, so the TTL is evaluated while serving rather
+# than only at start-up. Checking hourly bounds work while expiring promptly.
+SWEEP_INTERVAL_SECONDS = 60 * 60
 _UPLOAD_STEM = re.compile(r"[A-Za-z0-9_-]{32}")
+_UPLOAD_META_SUFFIX = ".upload.json"
+_UPLOAD_META_VERSION = 1
 ANNOUNCE_TTL_SECONDS = 15 * 60
 ANNOUNCE_MAX = 100
 VIDEO_SUFFIXES = frozenset({
@@ -48,7 +56,7 @@ AUDIO_SUFFIXES = frozenset({
 # Start casting while a large upload is still arriving, once this much is
 # buffered. FFmpeg transcodes with ``-readrate``, so on a LAN the transfer
 # stays well ahead of playback and never catches the end of the file.
-EARLY_CAST_MIN_BYTES = 16 * 1024 * 1024
+EARLY_CAST_MIN_BYTES = early_cast_policy.FLOOR_BYTES
 # A busy or slow host (409/503) retries early casting on later chunks this
 # many times before it falls back to casting the finished file.
 EARLY_CAST_MAX_RETRIES = 6
@@ -59,14 +67,45 @@ _CONTENT_RANGE = re.compile(r"bytes ([0-9]{1,13})-([0-9]{1,13})/([0-9]{1,13})\Z"
 _UPLOAD_ID = re.compile(r"[A-Za-z0-9_-]{32}\Z")
 
 
-def _mp4_index_state(path: Path) -> bool | None:
+@dataclass
+class _Mp4IndexCursor:
+    """Incremental front-index scan state for one growing upload."""
+    offset: int = 0
+    pending_end: int | None = None
+    pending_is_moov: bool = False
+    last_available: int = 0
+    headers_read: int = 0
+
+
+def _mp4_index_state(path: Path, cursor: _Mp4IndexCursor | None = None) -> bool | None:
     """True for complete front index, False for nonprogressive, None for pending bytes."""
     try:
         with open(path, "rb") as handle:
             available = os.fstat(handle.fileno()).st_size
-            scanned = 0
+            if cursor is None:
+                cursor = _Mp4IndexCursor()
+            # A failed append can truncate the partial back to its prior offset.
+            # Cached boundaries past that point are no longer trustworthy.
+            if available < cursor.last_available:
+                cursor.offset = 0
+                cursor.pending_end = None
+                cursor.pending_is_moov = False
+                cursor.headers_read = 0
+            cursor.last_available = available
+            if cursor.pending_end is not None:
+                if cursor.pending_end > available:
+                    return None
+                cursor.offset = cursor.pending_end
+                cursor.pending_end = None
+                if cursor.pending_is_moov:
+                    cursor.pending_is_moov = False
+                    return True
+                cursor.pending_is_moov = False
+            scanned = cursor.offset
+            handle.seek(scanned)
             while scanned < _MP4_SCAN_LIMIT:
                 header = handle.read(8)
+                cursor.headers_read += 1
                 if len(header) < 8:
                     return None
                 size = int.from_bytes(header[:4], "big")
@@ -76,6 +115,7 @@ def _mp4_index_state(path: Path) -> bool | None:
                     return False
                 if size == 1:
                     extended = handle.read(8)
+                    cursor.headers_read += 1
                     if len(extended) < 8:
                         return None
                     size = int.from_bytes(extended, "big")
@@ -83,11 +123,14 @@ def _mp4_index_state(path: Path) -> bool | None:
                 if size < header_len or scanned + size > _MP4_SCAN_LIMIT:
                     return False
                 if scanned + size > available:
+                    cursor.pending_end = scanned + size
+                    cursor.pending_is_moov = kind == b"moov"
                     return None
                 if kind == b"moov":
                     return True
                 handle.seek(size - header_len, os.SEEK_CUR)
                 scanned += size
+                cursor.offset = scanned
             return False
     except OSError:
         return False
@@ -197,6 +240,7 @@ class _Upload:
     client: str = ""
     created_at: float = 0.0
     last_at: float = 0.0
+    last_progress: float = 0.0
     cancelled: bool = False
     received: int = 0
     committed: int = 0
@@ -207,6 +251,7 @@ class _Upload:
     # "idle" -> "requested" -> "active"/"declined"; early casting state.
     early_cast: str = "idle"
     early_retries: int = 0
+    mp4_index_cursor: _Mp4IndexCursor = field(default_factory=_Mp4IndexCursor)
     keep_partial: bool = False
     queue_only: bool = False
     audio_only: bool = False
@@ -220,6 +265,14 @@ class _Upload:
     # Last monotonic time a durable checkpoint was taken; bounds staleness.
     last_checkpoint: float = 0.0
     lock: threading.Lock = field(default_factory=threading.Lock)
+    progress_changed: threading.Condition = field(default_factory=threading.Condition, repr=False)
+
+
+def _cancel_progress(upload: _Upload) -> None:
+    """Publish cancellation and wake any growing-file consumer immediately."""
+    with upload.progress_changed:
+        upload.cancelled = True
+        upload.progress_changed.notify_all()
 
 
 class UploadManager:
@@ -244,8 +297,165 @@ class UploadManager:
         # has chosen but not yet reserved, so the whole batch is visible.
         self._announced: dict[str, tuple[float, list[dict]]] = {}
         self._lock = threading.RLock()
-        self._remove_expired_partials()
-        self._remove_stale_completed()
+        self._last_sweep = 0.0
+        self.sweep_stale(force=True)
+        self._recover_uploads()
+
+    def sweep_stale(self, *, force: bool = False) -> None:
+        """Reclaim finished uploads unused for two weeks and abandoned partials.
+
+        A portal host can run for weeks, so the TTL is re-evaluated while it
+        serves instead of only at start-up. ``force`` bypasses the hourly limit.
+        """
+        now = self._clock()
+        if not force and now - self._last_sweep < SWEEP_INTERVAL_SECONDS:
+            return
+        if not self._lock.acquire(blocking=False):
+            return  # an upload holds the lock; retry on a later request
+        try:
+            self._last_sweep = now
+            self._remove_expired_partials()
+            self._remove_stale_completed()
+        finally:
+            self._lock.release()
+
+    def _metadata_path(self, upload_id: str) -> Path:
+        return self.root / f"{upload_id}{_UPLOAD_META_SUFFIX}"
+
+    def _sync_directory(self) -> None:
+        if os.name == "nt":
+            return
+        fd = os.open(self.root, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+    def _remove_metadata(self, upload_id: str) -> None:
+        for path in (self._metadata_path(upload_id),
+                     self.root / f".{upload_id}.upload.tmp"):
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+    def _write_metadata(self, upload: _Upload) -> None:
+        """Atomically checkpoint only the fsynced offset and its owner-bound recipe."""
+        metadata = {
+            "version": _UPLOAD_META_VERSION,
+            "id": upload.upload_id,
+            "owner": upload.owner,
+            "name": upload.name,
+            "suffix": upload.suffix,
+            "size": upload.size,
+            "committed": upload.committed,
+            "created_at": upload.created_at,
+            "last_at": upload.last_at,
+            "queue_only": upload.queue_only,
+            "audio_only": upload.audio_only,
+            "batch_index": upload.batch_index,
+            "batch_total": upload.batch_total,
+        }
+        raw = json.dumps(metadata, separators=(",", ":"), ensure_ascii=True).encode("ascii")
+        temp = self.root / f".{upload.upload_id}.upload.tmp"
+        target = self._metadata_path(upload.upload_id)
+        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(temp, flags, 0o600)
+        try:
+            if hasattr(os, "fchmod"):
+                os.fchmod(fd, 0o600)
+            view = memoryview(raw)
+            while view:
+                written = os.write(fd, view)
+                if written <= 0:
+                    raise OSError("short write while storing upload checkpoint")
+                view = view[written:]
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        os.replace(temp, target)
+        self._sync_directory()
+
+    def _recover_uploads(self) -> None:
+        """Recover queue-only uploads at their last durable checkpoint, never volatile bytes."""
+        try:
+            for temp in self.root.glob(".*.upload.tmp"):
+                if temp.is_symlink() or temp.is_file():
+                    temp.unlink(missing_ok=True)
+            metadata_paths = tuple(self.root.glob(f"*{_UPLOAD_META_SUFFIX}"))
+        except OSError:
+            return
+        now = self._clock()
+        for meta_path in metadata_paths:
+            upload_id = meta_path.name[:-len(_UPLOAD_META_SUFFIX)]
+            if not _UPLOAD_ID.fullmatch(upload_id):
+                continue
+            try:
+                meta_info = meta_path.lstat()
+                if (not stat.S_ISREG(meta_info.st_mode) or meta_path.is_symlink()
+                        or meta_info.st_size > 4096):
+                    raise ValueError("unsafe upload metadata")
+                data = json.loads(meta_path.read_text(encoding="utf-8"))
+                if (not isinstance(data, dict) or data.get("version") != _UPLOAD_META_VERSION
+                        or data.get("id") != upload_id
+                        or not isinstance(data.get("owner"), str)
+                        or not re.fullmatch(r"[0-9a-f]{64}", data["owner"])):
+                    raise ValueError("invalid upload metadata identity")
+                name, suffix, audio_only = _safe_name(data.get("name"))
+                size, committed = data.get("size"), data.get("committed")
+                created_at, last_at = data.get("created_at"), data.get("last_at")
+                if (type(created_at) not in (int, float) or type(last_at) not in (int, float)
+                        or not math.isfinite(created_at) or not math.isfinite(last_at)
+                        or created_at > last_at or last_at > now
+                        or now - last_at > PARTIAL_TTL_SECONDS):
+                    raise ValueError("expired or invalid upload metadata timestamps")
+                if (type(size) is not int or not 0 < size <= MAX_UPLOAD_BYTES
+                        or type(committed) is not int or not 0 <= committed <= size
+                        or suffix != data.get("suffix")
+                        or type(data.get("queue_only")) is not bool
+                        or data.get("queue_only") is not True
+                        or type(data.get("audio_only")) is not bool
+                        or data.get("audio_only") != audio_only):
+                    raise ValueError("invalid upload metadata fields")
+                partial = self.root / f"{upload_id}.partial"
+                info = partial.lstat()
+                if partial.is_symlink() or not stat.S_ISREG(info.st_mode):
+                    raise ValueError("unsafe partial upload")
+                if info.st_size < committed or info.st_size > size:
+                    raise ValueError("partial does not contain its committed prefix")
+                if info.st_size != committed:
+                    fd = os.open(partial, os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0))
+                    try:
+                        os.ftruncate(fd, committed)
+                        os.fsync(fd)
+                    finally:
+                        os.close(fd)
+                upload = _Upload(
+                    upload_id, data["owner"], name, suffix, size, partial,
+                    created_at=float(created_at), last_at=float(last_at), last_progress=float(last_at),
+                    received=committed,
+                    committed=committed, queue_only=True, audio_only=audio_only,
+                    last_checkpoint=float(last_at),
+                    batch_index=(data.get("batch_index") if type(data.get("batch_index")) is int else 0),
+                    batch_total=(data.get("batch_total") if type(data.get("batch_total")) is int else 0),
+                )
+                with self._lock:
+                    if len(self._uploads) < MAX_ACTIVE_UPLOADS:
+                        self._uploads[upload_id] = upload
+            except FileNotFoundError:
+                # A finalized or cancelled upload may have lost its partial
+                # before its sidecar cleanup; it is not a resumable transfer.
+                try:
+                    meta_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            except (OSError, UnicodeError, ValueError, TypeError, UploadError):
+                # Torn or malformed metadata never authorizes an arbitrary path
+                # or byte range. Leave its file for the TTL sweep.
+                try:
+                    meta_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
 
     def _remove_stale_completed(self) -> None:
         cutoff = self._clock() - COMPLETED_TTL_SECONDS
@@ -261,6 +471,7 @@ class UploadManager:
                 info = path.lstat()
                 if stat.S_ISREG(info.st_mode) and max(info.st_mtime, info.st_atime) < cutoff:
                     path.unlink()
+                    self._remove_metadata(path.stem)
             except OSError:
                 continue
 
@@ -271,6 +482,7 @@ class UploadManager:
                 info = path.lstat()
                 if path.is_file() and not path.is_symlink() and info.st_mtime < cutoff:
                     path.unlink()
+                    self._remove_metadata(path.stem.removesuffix(".partial"))
             except OSError:
                 continue
 
@@ -294,7 +506,8 @@ class UploadManager:
                         upload.partial_path.unlink(missing_ok=True)
                     except OSError:
                         continue
-                    upload.cancelled = True
+                    self._remove_metadata(upload_id)
+                    _cancel_progress(upload)
                     self._uploads.pop(upload_id)
             finally:
                 upload.lock.release()
@@ -348,11 +561,21 @@ class UploadManager:
             now = self._clock()
             upload = _Upload(upload_id, owner_key, name, suffix, size_value, partial,
                              client=str(client or "")[:64], created_at=now, last_at=now,
+                             last_progress=now,
                              last_checkpoint=now,
                              queue_only=bool(queue_only or audio_only),
                              audio_only=audio_only, cast_target=cast_target if not (queue_only or audio_only) else None)
             if batch and 1 <= batch[0] <= batch[1] <= 500:
                 upload.batch_index, upload.batch_total = batch
+            try:
+                self._write_metadata(upload)
+            except OSError:
+                self._remove_metadata(upload_id)
+                try:
+                    partial.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                raise UploadError(507, "The host could not save the upload checkpoint") from None
             self._uploads[upload_id] = upload
             held = self._announced.get(owner_key)
             if held:
@@ -585,6 +808,7 @@ class UploadManager:
             previous_received = upload.received
             previous_committed = upload.committed
             previous_checkpoint = upload.last_checkpoint
+            previous_last_at = upload.last_at
             try:
                 info = os.fstat(fd)
                 if not stat.S_ISREG(info.st_mode) or info.st_size < start:
@@ -617,13 +841,19 @@ class UploadManager:
                     os.fsync(fd)
                     upload.committed = received
                     upload.last_checkpoint = now
-                upload.received = received
+                    upload.last_at = now
+                    self._write_metadata(upload)
+                with upload.progress_changed:
+                    upload.received = received
+                    upload.last_progress = self._clock()
+                    upload.progress_changed.notify_all()
             except BaseException:  # noqa: BLE001 - roll back the in-memory append then re-raise
                 # The append is one in-memory transaction too: never report
                 # bytes that rollback removed from the partial file.
                 upload.received = previous_received
                 upload.committed = previous_committed
                 upload.last_checkpoint = previous_checkpoint
+                upload.last_at = previous_last_at
                 if rollback_safe:
                     try:
                         # External truncation must not turn lost bytes into zeros.
@@ -654,10 +884,18 @@ class UploadManager:
         has enough buffered bytes and a complete progressive container index.
         """
         if (upload.audio_only or upload.queue_only or upload.early_cast != "idle"
-                or upload.received < self._early_cast_min_bytes
                 or upload.received >= upload.size):
             return False
-        ready = (_mp4_index_state(upload.partial_path)
+        if self._early_cast_min_bytes < early_cast_policy.FLOOR_BYTES:
+            # An explicit small floor (tiny media, tests) keeps the plain byte rule.
+            if upload.received < self._early_cast_min_bytes:
+                return False
+        else:
+            elapsed = max(0.001, self._clock() - upload.created_at)
+            if not early_cast_policy.decide(upload.received, upload.size, upload.received / elapsed,
+                                            floor=self._early_cast_min_bytes).start:
+                return False
+        ready = (_mp4_index_state(upload.partial_path, upload.mp4_index_cursor)
                  if upload.suffix in _INDEXED_SUFFIXES
                  else is_progressively_castable(upload.name, upload.partial_path))
         if ready is None:
@@ -669,6 +907,10 @@ class UploadManager:
             return False
         upload.early_cast = "requested"
         upload.keep_partial = True
+        growing_http.register(upload.partial_path, growing_http.PartialFile(
+            upload.partial_path, upload.size,
+            lambda: (upload.received, upload.last_progress),
+            lambda: upload.cancelled, changed=upload.progress_changed, clock=self._clock))
         return True
 
     def finalize(self, owner: str, upload_id: str, *,
@@ -686,6 +928,8 @@ class UploadManager:
                 raise UploadError(409, "The host is still processing this upload. Retry shortly.")
             if upload.cast_submitted and upload.dispatch_queue_only != intent:
                 raise UploadError(409, "This upload already has a different accepted room action.")
+            if upload.complete_path is None and upload.received != upload.size:
+                raise UploadError(409, f"Upload is incomplete at byte {upload.received}")
             if upload.complete_path is None:
                 # Ensure all received bytes are durable before completion.
                 if upload.received > upload.committed:
@@ -695,10 +939,9 @@ class UploadManager:
                         os.fsync(fd)
                         upload.committed = upload.received
                         upload.last_checkpoint = self._clock()
+                        self._write_metadata(upload)
                     finally:
                         os.close(fd)
-                if upload.received != upload.size:
-                    raise UploadError(409, f"Upload is incomplete at byte {upload.received}")
                 flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
                 fd = os.open(upload.partial_path, flags)
                 try:
@@ -730,6 +973,8 @@ class UploadManager:
                     if os.name != "nt":
                         raise
                 upload.directory_synced = True
+            # Complete uploads no longer need a partial-transfer checkpoint.
+            self._remove_metadata(upload_id)
             if intent and not upload.media_validated:
                 try:
                     import streamer
@@ -738,7 +983,7 @@ class UploadManager:
                     if upload.complete_path != upload.partial_path:
                         upload.complete_path.unlink(missing_ok=True)
                     upload.complete_path = None
-                    upload.cancelled = True
+                    _cancel_progress(upload)
                     upload.partial_path.unlink(missing_ok=True)
                     message = ("The uploaded file is not readable audio" if upload.audio_only
                                else "The uploaded file is not readable media")
@@ -753,7 +998,7 @@ class UploadManager:
                     if upload.complete_path != upload.partial_path:
                         upload.complete_path.unlink(missing_ok=True)
                     upload.complete_path = None
-                    upload.cancelled = True
+                    _cancel_progress(upload)
                     upload.partial_path.unlink(missing_ok=True)
                     message = (
                         "Choose a readable audio file up to 24 hours long"
@@ -791,7 +1036,9 @@ class UploadManager:
                 (upload.complete_path or upload.partial_path).unlink()
             except FileNotFoundError:
                 pass
-            upload.cancelled = True
+            self._remove_metadata(upload_id)
+            _cancel_progress(upload)
+            growing_http.unregister(upload.partial_path)
             with self._lock:
                 self._uploads.pop(upload_id, None)
 
@@ -809,7 +1056,7 @@ class UploadManager:
             targets = []
             for upload_id, upload in list(self._uploads.items()):
                 if upload.owner in owner_keys:
-                    upload.cancelled = True
+                    _cancel_progress(upload)
                     targets.append(upload)
                     self._uploads.pop(upload_id, None)
         for upload in targets:
@@ -822,6 +1069,7 @@ class UploadManager:
                     (upload.complete_path or upload.partial_path).unlink(missing_ok=True)
                 except OSError:
                     pass  # Do not break room revocation over disk cleanup.
+                self._remove_metadata(upload.upload_id)
             finally:
                 upload.lock.release()
         return len(targets)
@@ -833,7 +1081,7 @@ class UploadManager:
             self._uploads.clear()
         for upload in uploads:
             with upload.lock:
-                upload.cancelled = True
+                _cancel_progress(upload)
                 if (upload.complete_path is None
                         and upload.early_cast not in {"requested", "active"}):
                     try:
@@ -843,3 +1091,4 @@ class UploadManager:
                         # cleanup of the remaining transfers. Startup expiry
                         # can reclaim it once the filesystem permits removal.
                         continue
+                    self._remove_metadata(upload.upload_id)

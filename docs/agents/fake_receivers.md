@@ -20,14 +20,21 @@ capturing television.
 
 ## Google Cast backend boundary (#202)
 
-`castctl.CastBackend` currently abstracts discovery, status and commands;
-`CattBackend` preserves the existing CLI adapter. `tests/test_cast_backend.py`
-checks that boundary headlessly. Set `SMOOTHCAST_CAST_BACKEND=pychromecast` to
-exercise the persistent PyChromecast adapter in isolated checks; its single
-mDNS browser and receiver connections use PyChromecast's five-second reconnect
-retry. Status callbacks reach the UI through the GTK main loop, and receiver
-changes or window close release the active subscription. `catt` remains the
-default and polling fallback until protocol-level fake receiver coverage and
+`castctl.CastBackend` is the transitional discovery, status and command
+boundary. `scan` returns receiver identities; `info` returns a normalized
+status mapping or `None`; `command` returns success plus user-safe copy;
+`subscribe` returns an unsubscribe callable or `None`, and a backend without
+push events advertises `supports_push_status = False`; `close` releases its
+owned discovery and connections. Subscription callbacks can arrive off the GTK
+thread, so UI callers marshal updates through the main loop. Backends must not
+expose receiver exception details in command results. Media loading and
+connection ownership are not yet represented by this protocol; issue #202
+tracks that fuller contract and parity. `tests/test_cast_backend.py` checks the
+runtime protocol and public boundary headlessly. Set
+`SMOOTHCAST_CAST_BACKEND=pychromecast` to exercise the persistent PyChromecast
+adapter in isolated checks; its single mDNS browser and receiver connections
+use PyChromecast's five-second reconnect retry. `catt` remains the default and
+polling fallback until protocol-level fake receiver coverage and
 device-specific parity are established by issues #202 and #203.
 
 The loopback TLS/CASTV2 fake lives in the top-level `fakecast` package. It

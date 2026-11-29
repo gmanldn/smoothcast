@@ -103,6 +103,15 @@ def test_existing_task_lease_allows_independent_other_issue(monkeypatch):
     assert agent.ensure_live_task_claim({"issue": 584, "files": ["src/streaming.py"]})
 
 
+def test_expired_task_reclaims_at_its_original_duration(monkeypatch):
+    monkeypatch.setattr(agent, "issue_comments", lambda number: [])
+    monkeypatch.setattr(agent, "recent_comments", lambda: [])
+    requested = []
+    monkeypatch.setattr(agent, "cmd_claim", lambda args: requested.append(args) or 0)
+    assert agent.ensure_live_task_claim({"issue": 584, "files": ["src/a.py"], "lease_ttl": 35})
+    assert requested[0].ttl == 35
+
+
 def test_conflicts_same_ticket_and_overlapping_files_but_not_shared_or_own():
     live = claims(marker_comment(1, 10, 5, "a1", ["src/a.py", "src/b.py"]))
     assert agent.conflicts(10, set(), "a2", live)
@@ -247,11 +256,59 @@ def test_recent_claim_feed_empty_second_page_is_complete(monkeypatch):
     assert len(requested) == 2
 
 
+def test_recent_claim_feed_reads_busy_window_past_six_pages(monkeypatch):
+    """Busy parallel work must not fail at the old 600-comment cutoff."""
+    pages = [
+        [comment(page * 100 + i, 584, 1, "claim") for i in range(100)]
+        for page in range(7)
+    ]
+    pages.append([comment(701 + i, 584, 1, "claim") for i in range(17)])
+    requested = []
+
+    def fake_gh(*args):
+        requested.append(args[0])
+        index = len(requested) - 1
+        return pages[index]
+
+    monkeypatch.setattr(agent, "gh", fake_gh)
+    assert len(agent.recent_comments()) == 717
+    assert len(requested) == 8
+
+
 def test_recent_claim_feed_invalid_response_fails_closed(monkeypatch):
     import pytest
     monkeypatch.setattr(agent, "gh", lambda *args: None)
     with pytest.raises(agent.td.DigestError, match="invalid global claim feed"):
         agent.recent_comments()
+
+
+def test_lost_claim_response_is_reconciled_and_arbitrated(monkeypatch):
+    ledger = []
+    calls = []
+
+    def fake_gh(*args):
+        calls.append(args)
+        if args[:2] == ("-X", "POST") and args[2].endswith("/comments"):
+            comment = marker_comment(55, 584, 0, "ours", ["src/a.py"])
+            comment["body"] = args[-1].removeprefix("body=")
+            ledger.append(comment)
+            raise agent.td.DigestError("write timed out")
+        if args[:2] == ("-X", "POST") and args[2].endswith("/labels"):
+            return {}
+        if args == ("user",):
+            return {}
+        raise AssertionError(args)
+
+    monkeypatch.setattr(agent, "gh", fake_gh)
+    monkeypatch.setattr(agent, "issue_comments", lambda number: list(ledger))
+    monkeypatch.setattr(agent, "recent_comments", lambda: [])
+    monkeypatch.setattr(agent, "load_issue", lambda number: {"body": "edit src/a.py"})
+    monkeypatch.setattr(agent, "agent_id", lambda: "ours")
+    monkeypatch.setattr(agent, "utcnow", lambda: NOW)
+    args = agent.build_parser().parse_args(["claim", "584"])
+    assert agent.cmd_claim(args) == 0
+    assert len(ledger) == 1
+    assert len([call for call in calls if call[2:3] == (f"repos/{agent.REPO}/issues/584/comments",)]) == 1
 
 
 def test_claim_withdraws_its_posted_comment_when_followup_read_fails(monkeypatch):
@@ -443,27 +500,33 @@ def test_release_confirmation_prevents_false_advisory_cleanup(monkeypatch):
         agent.release(584, "finish.")
 
 
-def test_heartbeat_requires_server_confirmation(monkeypatch):
+def test_heartbeat_propagates_arbitrated_renewal_failure(monkeypatch):
     claim = marker_comment(10, 584, 1, "ours", ["src/a.py"])
-
-    def fake_gh(*args):
-        if args[0].endswith("/comments?per_page=100"):
-            return [claim]
-        if args[:2] == ("-X", "PATCH"):
-            return {}  # Unknown server outcome must not be accepted as refreshed.
-        raise AssertionError(args)
-
-    monkeypatch.setattr(agent, "gh", fake_gh)
+    monkeypatch.setattr(agent, "issue_comments", lambda _number: [claim])
     monkeypatch.setattr(agent, "agent_id", lambda: "ours")
     monkeypatch.setattr(agent, "utcnow", lambda: NOW)
-    import pytest
-    with pytest.raises(agent.td.DigestError, match="did not confirm heartbeat"):
-        agent.cmd_heartbeat(agent.build_parser().parse_args(["heartbeat", "584"]))
+    monkeypatch.setattr(agent, "cmd_claim", lambda _args: 3)
+    assert agent.cmd_heartbeat(agent.build_parser().parse_args(["heartbeat", "584"])) == 3
+
+
+def test_heartbeat_renews_with_new_arbitrated_claim_event(monkeypatch):
+    current = marker_comment(12, 584, 3, "me", ["src/a.py", "src/b.py"], ttl=45)
+    monkeypatch.setattr(agent, "issue_comments", lambda _number: [current])
+    monkeypatch.setattr(agent, "agent_id", lambda: "me")
+    monkeypatch.setattr(agent, "utcnow", lambda: NOW)
+    requested = []
+    monkeypatch.setattr(agent, "cmd_claim", lambda args: requested.append(args) or 0)
+    args = agent.build_parser().parse_args(["heartbeat", "584"])
+    assert agent.cmd_heartbeat(args) == 0
+    assert len(requested) == 1
+    assert requested[0].number == 584
+    assert requested[0].files == "src/a.py,src/b.py"
+    assert requested[0].ttl == 45
 
 
 def test_scope_expansion_fences_new_source_files_and_persists_metadata(monkeypatch, tmp_path):
     import json
-    task = {"issue": 584, "files": ["src/first.py"]}
+    task = {"issue": 584, "files": ["src/first.py"], "lease_ttl": 40}
     acquired = []
     monkeypatch.setattr(agent, "cmd_claim",
                         lambda args: acquired.append(args) or 0)
@@ -473,6 +536,7 @@ def test_scope_expansion_fences_new_source_files_and_persists_metadata(monkeypat
     )
     assert len(acquired) == 1
     assert acquired[0].number == 584
+    assert acquired[0].ttl == 40
     assert acquired[0].files == "src/first.py,src/second.py"
     assert task["files"] == ["src/first.py", "src/second.py"]
     assert json.loads((tmp_path / "sc-agent-task.json").read_text())["files"] == task["files"]
@@ -530,6 +594,7 @@ def test_scope_narrows_remote_claim_and_private_journal(monkeypatch):
     assert agent.cmd_scope(args) == 0
     assert [(claim.number, claim.files) for claim in renewed] == [(584, "src/keep.py")]
     assert persisted == [task]
+    assert renewed[0].ttl == task["lease_ttl"] == agent.TTL_MIN
     assert task["files"] == ["src/keep.py"]
 
 

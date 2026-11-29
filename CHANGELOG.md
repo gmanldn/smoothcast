@@ -8,13 +8,2009 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
-<!-- sc-changelog-through: b94b18f086475557bd2743a176e9b46701e984ae -->
+<!-- sc-changelog-through: 4a7ea6a1d51e60c7f4cb24244ac838aa1fde5a8b -->
 
 ## 2026-11-28 · UTC
 
-- ⬜ **02:50:31 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+- ⬜ **22:41:18 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **22:41:18 · Maintenance** — chore(version): PATCH for issue #531 \[sc-auto-patch\] · [`4a7ea6a1d51e`](https://github.com/gmanldn/smoothcast/commit/4a7ea6a1d51e60c7f4cb24244ac838aa1fde5a8b)
+
+- 🟥 **22:41:18 · Fix** — fix: verify Windows MSI payload paths and installed bytes (Refs #531) · [`d34c47f67c92`](https://github.com/gmanldn/smoothcast/commit/d34c47f67c92a742918812a0918a43ddee6b21f8)
+<!-- sc-changelog-through: 7dccc78dbe9ad961e035474ea1b4491373fd77a6 -->
+
+## 2026-11-28 · UTC
+
+- ⬜ **22:45:01 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **22:45:01 · Maintenance** — chore(version): PATCH for issue #573 \[sc-auto-patch\] · [`7dccc78dbe9a`](https://github.com/gmanldn/smoothcast/commit/7dccc78dbe9ad961e035474ea1b4491373fd77a6)
+
+- 🟥 **22:45:01 · Fix** — fix: report shaped mesh link utilization (Refs #573) · [`d2c5d8713432`](https://github.com/gmanldn/smoothcast/commit/d2c5d8713432e08d3d18232b236b5a518aa45127)
+<!-- sc-changelog-through: 6054efe88d87449175527325d8a99a43d4cf3cbd -->
+
+## 2026-11-28 · UTC
+
+- ⬜ **22:45:58 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **22:45:58 · Maintenance** — chore(version): PATCH for issue #572 \[sc-auto-patch\] · [`6054efe88d87`](https://github.com/gmanldn/smoothcast/commit/6054efe88d87449175527325d8a99a43d4cf3cbd)
+
+- 🟥 **22:45:57 · Fix** — fix(upload): wake early-cast readers on progress (Refs #572) · [`97f171842824`](https://github.com/gmanldn/smoothcast/commit/97f1718428243ed8530a27a24eb5dd3e71eee0ef)
+
+- ⬜ **22:44:04 · Maintenance** — Merge pull request #828 from gmanldn/sc/issue-692-agent-71d5169a · [`478e1f4bb9aa`](https://github.com/gmanldn/smoothcast/commit/478e1f4bb9aa7be0fa530c35dc6f604661798e91)
+
+- ⬜ **22:43:54 · Maintenance** — chore(version): PATCH for issue #692 \[sc-auto-patch\] · [`8d2412fbd768`](https://github.com/gmanldn/smoothcast/commit/8d2412fbd768715962d75e49b767b1698286e155)
+
+- ⬜ **22:43:54 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`f7509ebd16b5`](https://github.com/gmanldn/smoothcast/commit/f7509ebd16b52befa70436bfbb8daf7542ec75ae)
+
+- 🟩 **22:43:20 · Feature** — feat: report unclean shutdown ratio (Refs #692) · [`36f537fe2720`](https://github.com/gmanldn/smoothcast/commit/36f537fe272047eb32df86b9befc76dd7a1a2b08)
+
+- ⬜ **22:40:44 · Maintenance** — Merge pull request #825 from gmanldn/codex/ticket-pr-merge-fallback · [`f877954c29b4`](https://github.com/gmanldn/smoothcast/commit/f877954c29b45bef2f48cf81ab946bce1185b365)
+
+- 🟥 **22:40:27 · Fix** — fix(agent): complete ticket PRs through PR-only fallback · [`4c5803df164e`](https://github.com/gmanldn/smoothcast/commit/4c5803df164e652801de084385613dc1281ff16f)
+
+- ⬜ **22:38:41 · Maintenance** — Merge pull request #824 from gmanldn/codex/ticket-pr-workflow · [`84ff1328fb01`](https://github.com/gmanldn/smoothcast/commit/84ff1328fb018bdd7305ebfa6eed4154f68df947)
+
+- ⬜ **22:34:47 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`4e1c299c2b04`](https://github.com/gmanldn/smoothcast/commit/4e1c299c2b0414c41ae0386b89d8f54a7bfb972a)
+
+- ⬜ **22:34:47 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`6a068491c372`](https://github.com/gmanldn/smoothcast/commit/6a068491c3727cb8b5a12fca886db4718e4f72fb)
+
+- 🟥 **22:34:46 · Fix** — fix: list every mesh attachment in diagram (Refs #710) · [`2976e1fe0a4d`](https://github.com/gmanldn/smoothcast/commit/2976e1fe0a4d83830539d3b01a1eb72d0c8d999a)
+
+- ⬜ **22:34:22 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`c52fb67aaf2e`](https://github.com/gmanldn/smoothcast/commit/c52fb67aaf2e220646cbede3f9269cb11bf35024)
+
+- ⬜ **22:34:22 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`2f94f1918c33`](https://github.com/gmanldn/smoothcast/commit/2f94f1918c33467a86deff815649cb00a5bfc7cb)
+
+- ⬜ **22:34:21 · Maintenance** — style: split imports · [`bd9c19c4287d`](https://github.com/gmanldn/smoothcast/commit/bd9c19c4287d90bed87e3a21ad40ec909a69c2c4)
+
+- 🟩 **22:34:21 · Feature** — feat(mesh): skip goodbye when this primary is being bounced so peers see a return, not a leave (Refs #626) · [`def9ce463f8b`](https://github.com/gmanldn/smoothcast/commit/def9ce463f8bdac574c3348a99cbe615f62a31fd)
+
+- 🟩 **22:33:18 · Feature** — feat(agent): route ticket work through automatic PRs · [`8b67fe6fb53d`](https://github.com/gmanldn/smoothcast/commit/8b67fe6fb53d9e6e3571ad55b4a811e853be0f36)
+
+- ⬜ **22:27:23 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`42b10a1ece35`](https://github.com/gmanldn/smoothcast/commit/42b10a1ece35ca953939a162bb3d5325248f70b2)
+
+- ⬜ **22:27:22 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`ab83a557361d`](https://github.com/gmanldn/smoothcast/commit/ab83a557361dedf7462950dd0aee7ddb1c488a04)
+
+- 🟨 **22:27:22 · Documentation** — docs: update portal capability enforcement model (Refs #702) · [`2c8e310a6dfe`](https://github.com/gmanldn/smoothcast/commit/2c8e310a6dfe9d906099e9bc5e8b2b9d1c682819)
+
+- ⬜ **22:27:01 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`aa6f7b480fe7`](https://github.com/gmanldn/smoothcast/commit/aa6f7b480fe722f172f97832c53b5bd2c4f37cdf)
+
+- ⬜ **22:27:00 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`6915cd3fc209`](https://github.com/gmanldn/smoothcast/commit/6915cd3fc209ff14bcabed7893675f2706ba3f63)
+
+- 🟩 **22:27:00 · Feature** — feat: web front page activity log fed by the shared feed (Refs #769) · [`0f0769e742a5`](https://github.com/gmanldn/smoothcast/commit/0f0769e742a5fc9d99fb249e22f37fbd97907fa1)
+
+- ⬜ **22:24:55 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`da50af2ed169`](https://github.com/gmanldn/smoothcast/commit/da50af2ed1690b190b7e31726892dbc65f1ba626)
+
+- 🟨 **22:24:53 · Documentation** — docs: record HDR tone-map throughput limits (Refs #26) · [`836d2171249b`](https://github.com/gmanldn/smoothcast/commit/836d2171249b12844489687d152a598163faa0da)
+
+- ⬜ **22:24:28 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`7fab4442248f`](https://github.com/gmanldn/smoothcast/commit/7fab4442248fdf0f7bacc63582db62c3f2684804)
+
+- ⬜ **22:24:27 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`35a1705424b7`](https://github.com/gmanldn/smoothcast/commit/35a1705424b7f54fff60c9c6dec73d3d935d3b1f)
+
+- 🟥 **22:24:26 · Fix** — fix: server encoder-liveness check no longer relies on /proc so Windows does not treat a live encoder as dead (Refs #265) · [`51a8ea0bf3f6`](https://github.com/gmanldn/smoothcast/commit/51a8ea0bf3f6a84a7ed80c4dcf4a0b22a930364c)
+
+- ⬜ **22:20:38 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`5aedf9236628`](https://github.com/gmanldn/smoothcast/commit/5aedf923662859ce63a2849f7962188d3620e613)
+
+- ⬜ **22:20:37 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`0da6ed8920b2`](https://github.com/gmanldn/smoothcast/commit/0da6ed8920b260d4db47d881b35396b7827074fa)
+
+- 🟥 **22:20:37 · Fix** — fix: serialize shared Store updates across processes (Refs #701) · [`7dfaffd2b6b2`](https://github.com/gmanldn/smoothcast/commit/7dfaffd2b6b271649d18270c26e9d4dd1a95ac6e)
+
+- ⬜ **22:16:54 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`8920a758732f`](https://github.com/gmanldn/smoothcast/commit/8920a758732f6e79615c6cdcac319435737a6cca)
+
+- ⬜ **22:16:53 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`739e390869c7`](https://github.com/gmanldn/smoothcast/commit/739e390869c7bef3e7ae004588f56fee57b347e0)
+
+- 🟥 **22:16:52 · Fix** — fix: coalesce concurrent update checks (Refs #582) · [`f1317bea509a`](https://github.com/gmanldn/smoothcast/commit/f1317bea509a3ac5e3815a171c7a0dc51719f22f)
+
+- ⬜ **22:14:05 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`09873e10091f`](https://github.com/gmanldn/smoothcast/commit/09873e10091fae19b109ae205cedb794942fcc43)
+
+- 🟦 **22:14:03 · Performance** — perf: measure disk-backed upload durability (Refs #573) · [`27c5397fc758`](https://github.com/gmanldn/smoothcast/commit/27c5397fc7581ec9e986819e0fc8723e5263e542)
+
+- ⬜ **22:13:39 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`a05a9fcf0702`](https://github.com/gmanldn/smoothcast/commit/a05a9fcf0702180593db11f4ca9766220f640481)
+
+- ⬜ **22:13:38 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`536614ab0e18`](https://github.com/gmanldn/smoothcast/commit/536614ab0e18c359e7c7483a1e3dd9bbb4f10cf3)
+
+- 🟪 **22:13:37 · Tests** — test: fence rejected DLNA seeks to their session (Refs #802) · [`54d327f7be76`](https://github.com/gmanldn/smoothcast/commit/54d327f7be76d9243e463ca14a781812162cef39)
+
+- ⬜ **22:10:44 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`dd1ff4a1b0d9`](https://github.com/gmanldn/smoothcast/commit/dd1ff4a1b0d94dd555f51e211c5d709948dd9d8a)
+
+- ⬜ **22:10:43 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`92dd1b0bbd27`](https://github.com/gmanldn/smoothcast/commit/92dd1b0bbd272954bd3550bdaecf8f6b617d432d)
+
+- 🟥 **22:10:26 · Fix** — fix: skip listeners removed during status delivery (Refs #788) · [`e7b1964ada15`](https://github.com/gmanldn/smoothcast/commit/e7b1964ada1543ed9648ef0b5d56e4807ae30557)
+
+- ⬜ **22:08:29 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`3a0179d003c1`](https://github.com/gmanldn/smoothcast/commit/3a0179d003c1c872d60575414fab522c07d0702c)
+
+- ⬜ **22:08:28 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`a4a20d8c5845`](https://github.com/gmanldn/smoothcast/commit/a4a20d8c58455e398ec7b55484f434caf1fc075f)
+
+- 🟥 **22:08:28 · Fix** — fix: coalesce concurrent Cast status refreshes by receiver (Refs #787) · [`ea1f5f65273d`](https://github.com/gmanldn/smoothcast/commit/ea1f5f65273d74ab6492ab67ebd5fed57deb2792)
+
+- ⬜ **22:08:03 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`c108858ff92a`](https://github.com/gmanldn/smoothcast/commit/c108858ff92a2cc436634c1e41f12fadf09c6330)
+
+- ⬜ **22:08:02 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`146186cda9b2`](https://github.com/gmanldn/smoothcast/commit/146186cda9b202f9278462dd238bc82ef9ef8fef)
+
+- 🟩 **22:07:08 · Feature** — feat(ui): show measured stream health (Refs #49) · [`412ee73309ec`](https://github.com/gmanldn/smoothcast/commit/412ee73309ec658fd800b529da19242cd614e6bb)
+
+- ⬜ **22:06:09 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`b01866941f3e`](https://github.com/gmanldn/smoothcast/commit/b01866941f3e6655bac273c46158ddceaff37c06)
+
+- ⬜ **22:06:08 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`43263ae96fe7`](https://github.com/gmanldn/smoothcast/commit/43263ae96fe7cd4018c650f1d58831f53d39f9e9)
+
+- 🟥 **22:05:53 · Fix** — fix: ignore disconnects from replaced Cast connections (Refs #786) · [`0c39aa8f9e33`](https://github.com/gmanldn/smoothcast/commit/0c39aa8f9e333ce688225fa67ba78d3e820c6997)
+
+- ⬜ **22:04:35 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`a0ab55d70058`](https://github.com/gmanldn/smoothcast/commit/a0ab55d7005833f49593136e19f0a83b6a490424)
+
+- ⬜ **22:04:35 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`497c2ab55204`](https://github.com/gmanldn/smoothcast/commit/497c2ab552042e1751ecb28c865f5fcd614b0d19)
+
+- 🟩 **22:04:34 · Feature** — feat: add persistent install state database (Refs #823) · [`c1fd67382daa`](https://github.com/gmanldn/smoothcast/commit/c1fd67382daa9f7870f71a0f44a8a3d3d9f22d3d)
+
+- ⬜ **22:03:43 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`092277688f97`](https://github.com/gmanldn/smoothcast/commit/092277688f9744137e8f6e239b5c74080b2ed418)
+
+- ⬜ **22:03:42 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`4d7a6be3f009`](https://github.com/gmanldn/smoothcast/commit/4d7a6be3f009f824161af4206765042be8786265)
+
+- 🟥 **22:03:42 · Fix** — fix: generate changelog from rebased develop tip (Refs #785) · [`f2798882b060`](https://github.com/gmanldn/smoothcast/commit/f2798882b060965fe70a4e472c33e9f990a9cb98)
+
+- 🟥 **22:03:42 · Fix** — fix: fence stale queue prewarm completions (Refs #785) · [`bcc78c923667`](https://github.com/gmanldn/smoothcast/commit/bcc78c923667a0766642a3f93f8d5c7846066caf)
+
+- ⬜ **22:03:12 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`1641a4dddd34`](https://github.com/gmanldn/smoothcast/commit/1641a4dddd343b83dde8a9ea597f3927780e0de1)
+
+- ⬜ **22:03:11 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`67b7a78c487c`](https://github.com/gmanldn/smoothcast/commit/67b7a78c487cb6d7f9a5d3255d419f1ab3b78d33)
+
+- 🟨 **22:03:11 · Documentation** — docs: track web and desktop feature parity (Refs #635) · [`34354e067594`](https://github.com/gmanldn/smoothcast/commit/34354e0675942a5377066299180dc3ad57e4ec7a)
+
+- ⬜ **22:02:30 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`11b7afefbb6d`](https://github.com/gmanldn/smoothcast/commit/11b7afefbb6d3aa036e847e3ef43161ddbd2adb9)
+
+- ⬜ **22:02:29 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`b3ddbe183560`](https://github.com/gmanldn/smoothcast/commit/b3ddbe1835609675ef2099c5790e085a7b7284d1)
+
+- 🟪 **22:02:28 · Tests** — test: correct portal queue revision fixture (Refs #324) · [`fc2058050448`](https://github.com/gmanldn/smoothcast/commit/fc20580504480c1ea930fdc983144bb6b361b3e4)
+
+- ⬜ **22:01:05 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`3ceb6b08abf5`](https://github.com/gmanldn/smoothcast/commit/3ceb6b08abf591128908724a2b80f4faf763c588)
+
+- ⬜ **22:01:04 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`5af4a3ef15fd`](https://github.com/gmanldn/smoothcast/commit/5af4a3ef15fd37edd1be6fd6f2a4942048534dc4)
+
+- 🟪 **22:01:03 · Tests** — test: verify HLS range reads stay bounded (Refs #815) · [`4af3592925ee`](https://github.com/gmanldn/smoothcast/commit/4af3592925ee4257a3b61e220ed4f519ad152c87)
+
+- ⬜ **22:00:07 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`e17f5598970e`](https://github.com/gmanldn/smoothcast/commit/e17f5598970ecb00eb10e2437e10979b6d21ed60)
+
+- ⬜ **22:00:06 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`2a55c759c2e8`](https://github.com/gmanldn/smoothcast/commit/2a55c759c2e848e8d72d8b105c6b822fedca6101)
+
+- 🟩 **22:00:05 · Feature** — feat: shared activity feed; native Activity console shows recovery and progress (Refs #769) · [`2abce339d5e0`](https://github.com/gmanldn/smoothcast/commit/2abce339d5e06be977dfa55756c849abbdff948d)
+
+- ⬜ **21:58:49 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`aba5a4fa9b50`](https://github.com/gmanldn/smoothcast/commit/aba5a4fa9b501fda657f36e23ddb20574ef77fb2)
+
+- ⬜ **21:58:49 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`6460c5ef0463`](https://github.com/gmanldn/smoothcast/commit/6460c5ef0463c558e3a2372d5548de3489f142d3)
+
+- 🟥 **21:58:35 · Fix** — fix: prepare changed portal snapshots outside reader lock (Refs #784) · [`602ffe64f247`](https://github.com/gmanldn/smoothcast/commit/602ffe64f2479220c2bb767a1abc707c0ab50997)
+
+- ⬜ **21:57:23 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`fff61ce5e120`](https://github.com/gmanldn/smoothcast/commit/fff61ce5e12000976f756cb7b1e767651f271c2d)
+
+- ⬜ **21:57:23 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`175add197b8c`](https://github.com/gmanldn/smoothcast/commit/175add197b8c14e1a5ce813a9995d9f25fc014a3)
+
+- 🟥 **21:57:22 · Fix** — fix(mesh): add origin content revalidation endpoint (Refs #414) · [`1a1e76671285`](https://github.com/gmanldn/smoothcast/commit/1a1e766712852d02a586e279885aba9b57e1b4a1)
+
+- ⬜ **21:56:52 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`12424b379fe5`](https://github.com/gmanldn/smoothcast/commit/12424b379fe5110bc1f7c95d3ad7f45b5b97c32b)
+
+- ⬜ **21:56:51 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`06b7e99120d3`](https://github.com/gmanldn/smoothcast/commit/06b7e99120d301d17df704ff41f09baca5599e40)
+
+- 🟩 **21:56:50 · Feature** — feat: payload verifier names files whose path would breach Windows MAX\_PATH for per-user installs (Refs #265) · [`b4efc1253ac9`](https://github.com/gmanldn/smoothcast/commit/b4efc1253ac9a06358cee154d5a146591e618a6f)
+
+- ⬜ **21:55:33 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`f301f1d5ad8b`](https://github.com/gmanldn/smoothcast/commit/f301f1d5ad8ba9a8b13c7212d4d8ffb82a712aae)
+
+- ⬜ **21:55:33 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`43cda86099ea`](https://github.com/gmanldn/smoothcast/commit/43cda86099ea301a24f66f6db84a42ef1f16f35d)
+
+- 🟪 **21:55:32 · Tests** — test: verify media HEAD avoids payload reads (Refs #814) · [`4745f1c549ba`](https://github.com/gmanldn/smoothcast/commit/4745f1c549ba6546a3d4d347c5153b42a8e5c278)
+
+- ⬜ **21:54:02 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`dfcc111e67d0`](https://github.com/gmanldn/smoothcast/commit/dfcc111e67d077cb4f14fcc2cbc030c3799921b7)
+
+- ⬜ **21:54:01 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`f4674a2ea5f6`](https://github.com/gmanldn/smoothcast/commit/f4674a2ea5f667d902849df18a1a502faec57dea)
+
+- 🟥 **21:53:36 · Fix** — fix: migrate shutdown ledger into durable state path (Refs #701) · [`ac6b5b695293`](https://github.com/gmanldn/smoothcast/commit/ac6b5b69529316a5b86479ad0285746eccd3a593)
+
+- ⬜ **21:52:28 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`d43bcc8ba00a`](https://github.com/gmanldn/smoothcast/commit/d43bcc8ba00a0f50eed9d474b5bba268d507644d)
+
+- ⬜ **21:52:26 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`0c9ea04063a0`](https://github.com/gmanldn/smoothcast/commit/0c9ea04063a03b6585aa036c044dd24b7e93f203)
+
+- 🟩 **21:52:25 · Feature** — feat(network): report() names the topology problem (Refs #210) · [`94927fa6b4fa`](https://github.com/gmanldn/smoothcast/commit/94927fa6b4fa0dc5759d7b46f418633955cc0f33)
+
+- ⬜ **21:50:59 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`6adff317ddcd`](https://github.com/gmanldn/smoothcast/commit/6adff317ddcd0d2a67ef2453e9db11b56e0a1d79)
+
+- ⬜ **21:50:58 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`a48ad3100990`](https://github.com/gmanldn/smoothcast/commit/a48ad31009906caa8d772ad238e36677a9bdb849)
+
+- 🟥 **21:50:42 · Fix** — fix: discard stale search errors after query changes (Refs #776) · [`a1a9a86d3d10`](https://github.com/gmanldn/smoothcast/commit/a1a9a86d3d10fdfda96e2cb337fe801a52c2e1d7)
+
+- ⬜ **21:48:26 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`2603459b5ee2`](https://github.com/gmanldn/smoothcast/commit/2603459b5ee2c94952dcb59f7137846c0887b51f)
+
+- 🟦 **21:48:26 · Performance** — perf: render house search results in bounded batches (Refs #775) · [`8e842518e33e`](https://github.com/gmanldn/smoothcast/commit/8e842518e33ec58e0af5a20a0693d569995c7dc2)
+
+- ⬜ **21:48:26 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`cf3d2ade3c8e`](https://github.com/gmanldn/smoothcast/commit/cf3d2ade3c8eea62cfbec1c69670948dee9529f3)
+
+- ⬜ **21:47:55 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`966bf6f99fa4`](https://github.com/gmanldn/smoothcast/commit/966bf6f99fa48a783c6b56385dd0c16e3f60bbb0)
+
+- ⬜ **21:47:54 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`8bcc415ce19a`](https://github.com/gmanldn/smoothcast/commit/8bcc415ce19a0d0d4bcfaf5a271a9bd0797deba3)
+
+- 🟪 **21:47:10 · Tests** — test: cover concurrent transfer finalise retries (Refs #569) · [`a05d175fb256`](https://github.com/gmanldn/smoothcast/commit/a05d175fb2565b017fd609e39e91a94351c38a2d)
+
+- ⬜ **21:46:57 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`9b1dc3080fc8`](https://github.com/gmanldn/smoothcast/commit/9b1dc3080fc8c0a91b76221a27622c8fae1bc8b4)
+
+- ⬜ **21:46:56 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`292dc3fcd3b3`](https://github.com/gmanldn/smoothcast/commit/292dc3fcd3b3d353053e4433ea21b87c072c9ef9)
+
+- 🟪 **21:46:56 · Tests** — test: cover mixed DLNA sink negotiation (Refs #792) · [`aaee4394fab6`](https://github.com/gmanldn/smoothcast/commit/aaee4394fab6d16b6738b1bc4cd37665f88f5231)
+
+- ⬜ **21:45:28 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`2657d84c102b`](https://github.com/gmanldn/smoothcast/commit/2657d84c102bfbc75167d718815e0ff5a3096325)
+
+- ⬜ **21:45:27 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`e35144c2a797`](https://github.com/gmanldn/smoothcast/commit/e35144c2a79764fe157710071986fcfbc5878809)
+
+- 🟪 **21:45:27 · Tests** — test: real ffmpeg reads an upload that pauses then resumes (Refs #768) · [`8f7ed0240c82`](https://github.com/gmanldn/smoothcast/commit/8f7ed0240c82e70083249c2ef9a02807e0f7dbd7)
+
+- ⬜ **21:44:14 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`3e32de020371`](https://github.com/gmanldn/smoothcast/commit/3e32de020371f7371998d6e5741aa0a64d52f37e)
+
+- ⬜ **21:44:13 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`dd7d274eb943`](https://github.com/gmanldn/smoothcast/commit/dd7d274eb94361df41142472c22fd2f620022ccf)
+
+- 🟦 **21:44:13 · Performance** — perf: avoid redundant queue arrow visibility writes (Refs #773) · [`eaa0043bf6b3`](https://github.com/gmanldn/smoothcast/commit/eaa0043bf6b39d2f202c00d70d0ff601d270f652)
+
+- ⬜ **21:43:38 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`38cfb5a60c99`](https://github.com/gmanldn/smoothcast/commit/38cfb5a60c991ee95c023e746cde852ae8cd6b2e)
+
+- ⬜ **21:43:37 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`3a954ec415ea`](https://github.com/gmanldn/smoothcast/commit/3a954ec415ea4d3ab0ed4a9506a80c0ccd06a386)
+
+- 🟥 **21:43:37 · Fix** — fix(update): keep granted restart intent 300s so slow installs still re-adopt the stream (Refs #626) (Refs #138) · [`1ee892769957`](https://github.com/gmanldn/smoothcast/commit/1ee89276995712099d3463e6ec22abc88ffc784d)
+
+- ⬜ **21:41:30 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`803e76fa5958`](https://github.com/gmanldn/smoothcast/commit/803e76fa595882cc6b69d436948acb00cef7ccbe)
+
+- ⬜ **21:41:28 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`406f479862c8`](https://github.com/gmanldn/smoothcast/commit/406f479862c8f1a644fe9ba3451ec328f210cced)
+
+- 🟩 **21:41:28 · Feature** — feat: add platform state and runtime paths (Refs #701) · [`5bb72cd3e176`](https://github.com/gmanldn/smoothcast/commit/5bb72cd3e176a6d69c5a513a427d192059300168)
+
+- ⬜ **21:40:43 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`daa9a8512e98`](https://github.com/gmanldn/smoothcast/commit/daa9a8512e987dfb729ca859d946844d57490a97)
+
+- ⬜ **21:40:42 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`b4ce21c1269b`](https://github.com/gmanldn/smoothcast/commit/b4ce21c1269b987db4491ded7962894f6f70cd8c)
+
+- 🟦 **21:40:00 · Performance** — perf: avoid copying unchanged room status snapshots (Refs #772) · [`45a1f8df67b3`](https://github.com/gmanldn/smoothcast/commit/45a1f8df67b3ed49bc3932fa26ff8acc1e9e5947)
+
+- 🟥 **21:35:34 · Fix** — fix: fence stopped mesh generations and forward available Range bytes (Refs #571) (Refs #626) (Refs #696) · [`4ee3a831c661`](https://github.com/gmanldn/smoothcast/commit/4ee3a831c6615c76926d48ec36fe1c872df81d7c)
+
+- ⬜ **21:35:12 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`6d91cae89758`](https://github.com/gmanldn/smoothcast/commit/6d91cae89758e9cb971f8606a2e2cacbd265371e)
+
+- ⬜ **21:35:12 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`4748cd7a526a`](https://github.com/gmanldn/smoothcast/commit/4748cd7a526a6c8ecd2b5b92448aa28c4ee01263)
+
+- 🟥 **21:35:11 · Fix** — fix: classify async callback and dispatch failures (Refs #694) · [`5086cbecb1cd`](https://github.com/gmanldn/smoothcast/commit/5086cbecb1cd4230a0378b6d132863924f7f0235)
+
+- ⬜ **21:34:38 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`7b73d5fe97fe`](https://github.com/gmanldn/smoothcast/commit/7b73d5fe97fecdf15d7d295ae8bf1191510dadb5)
+
+- ⬜ **21:34:37 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`7ba33339390e`](https://github.com/gmanldn/smoothcast/commit/7ba33339390e846561f41651ec691fb19c7a9fc4)
+
+- 🟩 **21:34:37 · Feature** — feat: early cast starts from measured upload rate at 4 MiB; arriving uploads readable via blocking loopback source (Refs #768) · [`eefadacd316f`](https://github.com/gmanldn/smoothcast/commit/eefadacd316f604d4358967519f849523537e995)
+
+- ⬜ **21:33:38 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`79f431340d02`](https://github.com/gmanldn/smoothcast/commit/79f431340d022af5ed7827f25e4763b09e5d0b1e)
+
+- ⬜ **21:33:36 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`3ff81707a026`](https://github.com/gmanldn/smoothcast/commit/3ff81707a026c23575ce343105110c5b848ba5b5)
+
+- 🟪 **21:33:35 · Tests** — test: ratchet undecoded text-mode subprocess output in setup (Refs #265) · [`c3d39de62012`](https://github.com/gmanldn/smoothcast/commit/c3d39de620122d1c9c362d863ae078edcc7de939)
+
+- ⬜ **21:32:12 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`d86fc3296870`](https://github.com/gmanldn/smoothcast/commit/d86fc3296870436fe9df614b415f40fdfba998f9)
+
+- ⬜ **21:32:12 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`79ea749f5c30`](https://github.com/gmanldn/smoothcast/commit/79ea749f5c304e1116327bf5fb2b591a6d7291b8)
+
+- 🟪 **21:32:11 · Tests** — test: verify typed store write failures (Refs #701) · [`e89418808e44`](https://github.com/gmanldn/smoothcast/commit/e89418808e445835956609d20a31c294c77b2ad6)
+
+- ⬜ **21:30:37 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`711df32aedaf`](https://github.com/gmanldn/smoothcast/commit/711df32aedafd9638ab491c0be5ec18666ff3d4f)
+
+- ⬜ **21:30:37 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`0788df616063`](https://github.com/gmanldn/smoothcast/commit/0788df6160633b6858a10dd1c52f8b0bbd94e59c)
+
+- 🟥 **21:30:36 · Fix** — fix(setup): tolerate slow ffmpeg probe on busy nodes so updates do not fail under load; preferences live updater (Refs #138) · [`a34971c204bc`](https://github.com/gmanldn/smoothcast/commit/a34971c204bc76e4f46a69dbba8ce021e18428f1)
+
+- 🟩 **21:30:36 · Feature** — feat(update): Preferences Check now uses the live updater and offers Update and restart (Refs #138) · [`cb1ba052e9dd`](https://github.com/gmanldn/smoothcast/commit/cb1ba052e9dd309831541c647f9ef8509a0b90b4)
+
+- ⬜ **21:25:45 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`df9c8660100f`](https://github.com/gmanldn/smoothcast/commit/df9c8660100fa15191eeecec1e6c66b302028778)
+
+- ⬜ **21:25:45 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`5fd202f399ba`](https://github.com/gmanldn/smoothcast/commit/5fd202f399bad77fe6c86503cdf7b3ca5b51a1ee)
+
+- 🟥 **21:25:15 · Fix** — fix: honor update staging consent before checks (Refs #582) · [`4cc2a322e305`](https://github.com/gmanldn/smoothcast/commit/4cc2a322e30520fdd57ea8b71316f9eddd55b670)
+
+- ⬜ **21:23:54 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`3e5754933986`](https://github.com/gmanldn/smoothcast/commit/3e5754933986451615c14c4f08f28d3f462ab986)
+
+- ⬜ **21:23:53 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`51bcde8570a5`](https://github.com/gmanldn/smoothcast/commit/51bcde8570a5ea3f538cba850de3ca8710acc3ef)
+
+- 🟥 **21:22:42 · Fix** — fix: label async worker failures with stable error codes (Refs #694) · [`389d18bd2588`](https://github.com/gmanldn/smoothcast/commit/389d18bd2588668e56c9754b0b7385eafa9b2b7a)
+
+- ⬜ **21:22:28 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`8c518d24cf53`](https://github.com/gmanldn/smoothcast/commit/8c518d24cf539df79685651d286158277566a8f2)
+
+- ⬜ **21:22:26 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`8d74a01dd259`](https://github.com/gmanldn/smoothcast/commit/8d74a01dd2598078cb19c7ca1395b3c20070146a)
+
+- 🟩 **21:22:25 · Feature** — feat(network): classify topology problems with plain advice (Refs #210) · [`f4aee7b13295`](https://github.com/gmanldn/smoothcast/commit/f4aee7b1329594372c749dcb016ec4746efcb755)
+
+- ⬜ **21:20:28 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`686ccf47ab10`](https://github.com/gmanldn/smoothcast/commit/686ccf47ab107e5d1e84d137ec301a66911282cd)
+
+- 🟪 **21:20:28 · Tests** — test: verify receiver confirmation correlation end to end (Refs #698) · [`47d205e18e38`](https://github.com/gmanldn/smoothcast/commit/47d205e18e38a719f1c3488b6ba574121d3c0bf5)
+
+- ⬜ **21:20:28 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`3b711dcf96bc`](https://github.com/gmanldn/smoothcast/commit/3b711dcf96bcc0e9d460648dfb8ee0c6de2042a3)
+
+- ⬜ **21:19:47 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`5b0d453eea4b`](https://github.com/gmanldn/smoothcast/commit/5b0d453eea4b67ad71004b576f3ae7cc692bb8fd)
+
+- 🟨 **21:19:47 · Documentation** — docs: formalize worddone and lazy verification workflow (Refs #708) · [`fd0a64da27c0`](https://github.com/gmanldn/smoothcast/commit/fd0a64da27c08767173e611267bf031e853a9d09)
+
+- 🟩 **21:19:47 · Feature** — feat: derive GTK panel tabs from shared section model (Refs #708) · [`9c96ca5fecd4`](https://github.com/gmanldn/smoothcast/commit/9c96ca5fecd4c50ae058fb82c498b2dc5e8337ee)
+
+- ⬜ **21:19:47 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`1dfd9cae53b6`](https://github.com/gmanldn/smoothcast/commit/1dfd9cae53b60c0f7239fcd80d5e3e1654412c93)
+
+- 🟩 **21:19:46 · Feature** — feat: derive GTK panel tabs from shared section model (Refs #708) · [`b53ec4428547`](https://github.com/gmanldn/smoothcast/commit/b53ec4428547bacc556f88416bc6a8ffb7ddc98a)
+
+- ⬜ **21:19:26 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`2560019a9ab9`](https://github.com/gmanldn/smoothcast/commit/2560019a9ab97256501776204b95875ded873a90)
+
+- ⬜ **21:19:26 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`e262b8187fa7`](https://github.com/gmanldn/smoothcast/commit/e262b8187fa7d3d2810429dd1e3e45a176b077e1)
+
+- 🟦 **21:19:02 · Refactor** — refactor: put recovery watchdog in playback state (Refs #691) · [`cc09373611de`](https://github.com/gmanldn/smoothcast/commit/cc09373611de1ffc2005f9962f79d3615ba7d2f3)
+
+- ⬜ **21:16:15 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`fc4829322be1`](https://github.com/gmanldn/smoothcast/commit/fc4829322be1a79548b06d62a98ab5a7b12b8a9f)
+
+- 🟥 **21:16:15 · Fix** — fix: decode setup git output as UTF-8 with replacement for Windows ANSI code page (Refs #265) · [`43083684657e`](https://github.com/gmanldn/smoothcast/commit/43083684657e25fb84de01ff79f3a21b7a49ce17)
+
+- ⬜ **21:16:15 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`9172cecce522`](https://github.com/gmanldn/smoothcast/commit/9172cecce52232c6db9014144a1c5cf7c41b70e0)
+
+- ⬜ **21:15:07 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`2ac7dd6786d8`](https://github.com/gmanldn/smoothcast/commit/2ac7dd6786d806c1c3e4fe032300df17f3bbde30)
+
+- ⬜ **21:15:07 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`591a1fa56c38`](https://github.com/gmanldn/smoothcast/commit/591a1fa56c381f08bb35b3460826374c573d7b23)
+
+- 🟩 **21:14:21 · Feature** — feat: require consent for automatic update staging (Refs #582) · [`239638f913c3`](https://github.com/gmanldn/smoothcast/commit/239638f913c3463362fcf4fa37cc284fff9f1511)
+
+- ⬜ **21:14:14 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`799d8fd2c93f`](https://github.com/gmanldn/smoothcast/commit/799d8fd2c93f670f1813ba32f50792bd48b13b1c)
+
+- ⬜ **21:14:14 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`b51f6d362f50`](https://github.com/gmanldn/smoothcast/commit/b51f6d362f50c51b2172b1ccea6cb298c6707b27)
+
+- 🟦 **21:14:13 · Refactor** — refactor: move URL cast ownership into playback state (Refs #691) · [`fcafe4016a0c`](https://github.com/gmanldn/smoothcast/commit/fcafe4016a0c389b6ec306b8059c631799473a99)
+
+- ⬜ **21:13:02 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`5f8d53c36339`](https://github.com/gmanldn/smoothcast/commit/5f8d53c363391881d26b589bf2e15a25c1f42993)
+
+- ⬜ **21:13:02 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`dc93e70b7edd`](https://github.com/gmanldn/smoothcast/commit/dc93e70b7edd7d24e523e9f2e7e3bd77c482bf1f)
+
+- 🟩 **21:13:01 · Feature** — feat(network): pure interface scoring, route interface wins (Refs #210) · [`8033d7d25e03`](https://github.com/gmanldn/smoothcast/commit/8033d7d25e0341ae395c30252b77ddb3d6239d5f)
+
+- ⬜ **21:09:59 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`eea363b3306b`](https://github.com/gmanldn/smoothcast/commit/eea363b3306baa732f7616c97c956e18b7a6ee86)
+
+- 🟥 **21:09:59 · Fix** — fix: rename the native pump meter to compressor (Refs #764) · [`eaa1889c1838`](https://github.com/gmanldn/smoothcast/commit/eaa1889c18384b4a68b2b319b09a0c18972c66b8)
+
+- ⬜ **21:09:59 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`bbc1daa144e2`](https://github.com/gmanldn/smoothcast/commit/bbc1daa144e265e34048c5dd32aab0dcf358d9bb)
+
+- ⬜ **21:05:39 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`fd89b3331fde`](https://github.com/gmanldn/smoothcast/commit/fd89b3331fdeb781757106b0c518a3a8d4d160b1)
+
+- ⬜ **21:05:38 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`064d336d4368`](https://github.com/gmanldn/smoothcast/commit/064d336d4368752db3df9a37307de4e2b9a33459)
+
+- 🟥 **21:05:14 · Fix** — fix: push recovery banner to web guests at once via the event key (Refs #769) · [`b31076941d41`](https://github.com/gmanldn/smoothcast/commit/b31076941d41e96709c1784cab785b11f6ee1ca4)
+
+- ⬜ **21:05:07 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`67490726b412`](https://github.com/gmanldn/smoothcast/commit/67490726b4123f6e5dad2e03e9216a3fba765928)
+
+- ⬜ **21:05:07 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`4d2292f70912`](https://github.com/gmanldn/smoothcast/commit/4d2292f709125bc6f112cd84f700dc58c8cb04f6)
+
+- 🟥 **21:04:44 · Fix** — fix: justify broad DLNA cleanup boundaries (Refs #694) · [`bef598203ba8`](https://github.com/gmanldn/smoothcast/commit/bef598203ba8c2c651df15cc0e73d5621e8b7cb5)
+
+- ⬜ **21:01:37 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`7fc678b0dabd`](https://github.com/gmanldn/smoothcast/commit/7fc678b0dabdb2f09d50a3dc127444286ee7264c)
+
+- ⬜ **21:01:35 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`b7cba6612833`](https://github.com/gmanldn/smoothcast/commit/b7cba66128336a882ed5ef23214b4d11eb599a3b)
+
+- 🟥 **21:01:33 · Fix** — fix: decode git/gh/firewall tool output with explicit encoding/replace so Windows ANSI code page cannot crash (Refs #265) · [`b34b6d011e78`](https://github.com/gmanldn/smoothcast/commit/b34b6d011e78275300dcd39df910e43cb37921e4)
+
+- ⬜ **20:59:34 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`026367384801`](https://github.com/gmanldn/smoothcast/commit/026367384801620870d7200c36a076588d8e8f59)
+
+- ⬜ **20:59:34 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`765b33f29526`](https://github.com/gmanldn/smoothcast/commit/765b33f29526413867eecbf0f9ed00e1e61c6615)
+
+- 🟩 **20:59:33 · Feature** — feat(network): route-based IPv6 source selection, global/ULA only (Refs #210) · [`b38704cb7c32`](https://github.com/gmanldn/smoothcast/commit/b38704cb7c325faeb89a4bbaf8052351b8a8d182)
+
+- ⬜ **20:53:22 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`cc34c324d61b`](https://github.com/gmanldn/smoothcast/commit/cc34c324d61be7db2d1098cbe9d4323779e39f6d)
+
+- ⬜ **20:53:21 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`da379c969cb1`](https://github.com/gmanldn/smoothcast/commit/da379c969cb11ad5ae5ea2236d841815fdbf67fe)
+
+- 🟦 **20:53:21 · Performance** — perf: detect stalled streams in 12s/20s (was 24/36) and allow two automatic restarts (Refs #769) · [`68f77ffa8ae2`](https://github.com/gmanldn/smoothcast/commit/68f77ffa8ae2c98d81834184994d1c68588819a4)
+
+- ⬜ **20:52:43 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`f0384fb2057a`](https://github.com/gmanldn/smoothcast/commit/f0384fb2057a0a05bd42a8a04b8b2409307e7a76)
+
+- ⬜ **20:52:43 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`439bfa4fc56a`](https://github.com/gmanldn/smoothcast/commit/439bfa4fc56a1db067307bbe4c4d5de7fec832f1)
+
+- 🟪 **20:52:42 · Tests** — test: cover Cast receiver reboot reconnect path (Refs #202) · [`1fa2e5e5e780`](https://github.com/gmanldn/smoothcast/commit/1fa2e5e5e7808ad358f9eec4fd87731212098f7b)
+
+- ⬜ **20:51:06 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`086420efea84`](https://github.com/gmanldn/smoothcast/commit/086420efea848c4fbf5f31409191a16809f843cf)
+
+- ⬜ **20:51:06 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`0796ca5a6125`](https://github.com/gmanldn/smoothcast/commit/0796ca5a6125f43ff6ac020e164ed85f3052e0cd)
+
+- 🟩 **20:51:05 · Feature** — feat: native front page shows live stall/recovery banner (Refs #769) · [`e7d6de5b6a7f`](https://github.com/gmanldn/smoothcast/commit/e7d6de5b6a7f8c119196037859d6d1abdc3a87bc)
+
+- ⬜ **20:49:21 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`f1a12a521bd1`](https://github.com/gmanldn/smoothcast/commit/f1a12a521bd125930cd1d8d5c5b620fca6cbe888)
+
+- ⬜ **20:49:20 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`2ab6df3ddf67`](https://github.com/gmanldn/smoothcast/commit/2ab6df3ddf6753121709dc4c965ca845488bf1c3)
+
+- 🟥 **20:49:20 · Fix** — fix: decode media-tool output as UTF-8 so Windows ANSI code page cannot crash on non-ASCII file names (Refs #265) · [`d1d72fed895a`](https://github.com/gmanldn/smoothcast/commit/d1d72fed895a82fd7d3071a935b1e8d3d9dfe4f1)
+
+- ⬜ **20:48:15 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`00ffaa2aaf75`](https://github.com/gmanldn/smoothcast/commit/00ffaa2aaf75d241a8aecdb8d09ce8452874b59e)
+
+- 🟩 **20:48:15 · Feature** — feat(update): niced staging/install without preexec\_fn; document installed-copy update button (Refs #138) · [`b3158d6acec1`](https://github.com/gmanldn/smoothcast/commit/b3158d6acec140f5875d6597b59a82d364a86a6b)
+
+- ⬜ **20:48:15 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`a39232fcd158`](https://github.com/gmanldn/smoothcast/commit/a39232fcd158a5c9005035412c501c876467aabf)
+
+- ⬜ **20:45:56 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`8ff550a72fd3`](https://github.com/gmanldn/smoothcast/commit/8ff550a72fd34e81c173a3b3d6e53111d545e1f8)
+
+- ⬜ **20:45:55 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`af07c47831c1`](https://github.com/gmanldn/smoothcast/commit/af07c47831c1be06325dd911df6eef840a07f59a)
+
+- 🟩 **20:45:55 · Feature** — feat(doctor): check the chosen storage folder (Refs #767, #211) · [`60e6d1bcd373`](https://github.com/gmanldn/smoothcast/commit/60e6d1bcd37373e53ef909e9cd2ba8fbdcd89493)
+
+- ⬜ **20:45:31 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`21eb9dd7ba28`](https://github.com/gmanldn/smoothcast/commit/21eb9dd7ba28e82fee1ad3a3f67a7dd2e830fbd3)
+
+- 🟩 **20:45:31 · Feature** — feat: web front page shows live stall/recovery banner from room state (Refs #769) · [`0fc1f000b278`](https://github.com/gmanldn/smoothcast/commit/0fc1f000b27802b32cd50636f31e164c0b96e4ae)
+
+- ⬜ **20:45:31 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`b0f0613a865f`](https://github.com/gmanldn/smoothcast/commit/b0f0613a865fd8d1a8414926a0794cd7145a8b3e)
+
+- ⬜ **20:43:34 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`4cad94308f1b`](https://github.com/gmanldn/smoothcast/commit/4cad94308f1b78e1a63452d39d35d19899bb60df)
+
+- 🟩 **20:43:34 · Feature** — feat(update): front-page Update button works on installed copies: stage from GitHub ahead, install on click, detached bounce (Refs #138 #579) · [`b33180d3650e`](https://github.com/gmanldn/smoothcast/commit/b33180d3650e5791331d55ffc1644a24ba1c0bbc)
+
+- ⬜ **20:43:34 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`c3182530e70d`](https://github.com/gmanldn/smoothcast/commit/c3182530e70d87fde4f7abe0e58dcbcc53df5976)
+
+- ⬜ **20:40:13 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`e3185d3bad05`](https://github.com/gmanldn/smoothcast/commit/e3185d3bad05575782c188cbc784ec1d2f6cb75f)
+
+- ⬜ **20:40:12 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`2fac8a79bd87`](https://github.com/gmanldn/smoothcast/commit/2fac8a79bd87ea815eb86f6ad8a5b280b20abceb)
+
+- 🟩 **20:40:12 · Feature** — feat: live stall/recovery status model, visible 6s after a stall instead of silently waiting 24-36s (Refs #769) · [`91f0ec9a3ece`](https://github.com/gmanldn/smoothcast/commit/91f0ec9a3ecedb02a644f1bdf203133b8f16ce87)
+
+- ⬜ **20:39:06 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`4bed1b46aefb`](https://github.com/gmanldn/smoothcast/commit/4bed1b46aefb0404f345330d9794c4f759ec1ce2)
+
+- ⬜ **20:39:06 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`b2966ad40227`](https://github.com/gmanldn/smoothcast/commit/b2966ad40227812fb4ad09b5bc82c64d9826c79f)
+
+- 🟩 **20:39:05 · Feature** — feat: honour a pinned network\_interface config setting when choosing the LAN adapter (Refs #210) · [`552412f98580`](https://github.com/gmanldn/smoothcast/commit/552412f9858007e586c2111dbe2c010da7ae2092)
+
+- ⬜ **20:37:46 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`dfae50472e9f`](https://github.com/gmanldn/smoothcast/commit/dfae50472e9fe938b56c4bde8d463a486f6fcc9b)
+
+- ⬜ **20:37:45 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`355945507095`](https://github.com/gmanldn/smoothcast/commit/3559455070957dda3722f8178a12ae8528883379)
+
+- 🟩 **20:37:45 · Feature** — feat(update): installed updater core: incremental stage cache, cross-platform bootstrap install, forward-only guard, detached apply helper (Refs #138 #579) · [`85ba2b3ed88f`](https://github.com/gmanldn/smoothcast/commit/85ba2b3ed88fa89f498ce5729ea10270c480daab)
+
+- ⬜ **20:36:50 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`5dca5bc9a479`](https://github.com/gmanldn/smoothcast/commit/5dca5bc9a479a766fc51edd9bc5104b997d4c7cb)
+
+- ⬜ **20:36:49 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`3b75ca9c2339`](https://github.com/gmanldn/smoothcast/commit/3b75ca9c23392bcd4ccc7cf94511b5124cac9e03)
+
+- 🟥 **20:36:28 · Fix** — fix: propagate unexpected DLNA discovery worker failures (Refs #694) · [`d8e8b813ef5b`](https://github.com/gmanldn/smoothcast/commit/d8e8b813ef5bacf091983c4b59daca470b5f354c)
+
+- ⬜ **20:34:43 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`fb5a0c3efff7`](https://github.com/gmanldn/smoothcast/commit/fb5a0c3efff72bed1ebe024c0d2b90ec321e6276)
+
+- ⬜ **20:34:43 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`3db62f32179a`](https://github.com/gmanldn/smoothcast/commit/3db62f32179a0d371bf42608a180fb9553575e3c)
+
+- 🟩 **20:34:42 · Feature** — feat(storage): read the chosen storage folder from config (Refs #767) · [`be543858779c`](https://github.com/gmanldn/smoothcast/commit/be543858779c00345caee10bda87753fb8511476)
+
+- ⬜ **20:31:02 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`f6483744b5fc`](https://github.com/gmanldn/smoothcast/commit/f6483744b5fc501aef25cc3d52c37e733e7102ec)
+
+- ⬜ **20:31:01 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`7a31d4a2f248`](https://github.com/gmanldn/smoothcast/commit/7a31d4a2f2486c90e550542b5e9f2c3c92da6d98)
+
+- 🟥 **20:31:01 · Fix** — fix: include link RTT and target rate in startup buffering (Refs #571) · [`d0c0aeb2a834`](https://github.com/gmanldn/smoothcast/commit/d0c0aeb2a834718738847334aceb1e3d7442f05b)
+
+- ⬜ **20:30:04 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`7675641e4996`](https://github.com/gmanldn/smoothcast/commit/7675641e4996cc4ef8d3da3ae44e4661baea0f6f)
+
+- ⬜ **20:30:03 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`6d09b9c7ebd1`](https://github.com/gmanldn/smoothcast/commit/6d09b9c7ebd1c270f3279498ef0f93b2523c938b)
+
+- 🟥 **20:30:03 · Fix** — fix: back off portal restart attempts after health failures (Refs #692) · [`fb48d0e0b4d4`](https://github.com/gmanldn/smoothcast/commit/fb48d0e0b4d4a38bee896d8d2d2128da1ed45836)
+
+- ⬜ **20:28:47 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`23299cb24c64`](https://github.com/gmanldn/smoothcast/commit/23299cb24c64907d98f8c27eb2fcca3fc3802408)
+
+- ⬜ **20:28:47 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`571d382a178b`](https://github.com/gmanldn/smoothcast/commit/571d382a178b7ab1280b7cac832d8b94dfb2daea)
+
+- 🟥 **20:28:46 · Fix** — fix: scan a larger busy lease comment window (Refs #766) · [`aee381dab528`](https://github.com/gmanldn/smoothcast/commit/aee381dab528a9b223702f7c053bd612ed269979)
+
+- ⬜ **20:28:26 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`88c72fa0cf67`](https://github.com/gmanldn/smoothcast/commit/88c72fa0cf673993dde03baeee137ceab660902a)
+
+- ⬜ **20:28:26 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`72efcea317ba`](https://github.com/gmanldn/smoothcast/commit/72efcea317bac192d4cf119c08467704d13c8feb)
+
+- 🟪 **20:28:25 · Tests** — test: Windows virtual adapters lose to physical LAN with no receiver (Refs #210) · [`b0dbb7b7b264`](https://github.com/gmanldn/smoothcast/commit/b0dbb7b7b2642ae2b4d36a96b7b1d9aa058bc288)
+
+- ⬜ **20:28:09 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`13fe85a7285e`](https://github.com/gmanldn/smoothcast/commit/13fe85a7285ec6a2912ae51bd4a66bfff3cda09c)
+
+- 🟩 **20:28:09 · Feature** — feat(storage): validate a chosen buffering/upload folder (Refs #767) · [`597e99b2bc79`](https://github.com/gmanldn/smoothcast/commit/597e99b2bc79f43001af96b196dea1140c76ebf6)
+
+- ⬜ **20:28:09 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`73358a715e1c`](https://github.com/gmanldn/smoothcast/commit/73358a715e1ce0c003723718671e7101356e4538)
+
+- ⬜ **20:24:32 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`beac2bf37c8a`](https://github.com/gmanldn/smoothcast/commit/beac2bf37c8a831d8bec44ff6b120554f4f5f73d)
+
+- 🟩 **20:24:32 · Feature** — feat: loopback Range server so ffmpeg waits on a growing upload instead of hitting EOF (Refs #768) · [`9d200c5d5176`](https://github.com/gmanldn/smoothcast/commit/9d200c5d51764c3eb1209c69f915704de6ed2dc6)
+
+- ⬜ **20:24:32 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`46b2861fc414`](https://github.com/gmanldn/smoothcast/commit/46b2861fc414345804737f68e6e405a7a4ff3dd2)
+
+- ⬜ **20:21:46 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`39d0722fc187`](https://github.com/gmanldn/smoothcast/commit/39d0722fc1879d9df15714d0996b19f442cb137b)
+
+- 🟥 **20:21:46 · Fix** — fix(audio): multiband compressor, slower attacks + slow-release limiter vs clipping/clicks (Refs #697) · [`a0e938032361`](https://github.com/gmanldn/smoothcast/commit/a0e938032361b5b65362ebaf11ff000d3d406571)
+
+- ⬜ **20:21:46 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`1668fd9bd683`](https://github.com/gmanldn/smoothcast/commit/1668fd9bd6831f2cbda13aadb03e0e4fa3682565)
+
+- ⬜ **20:20:03 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`5f32d7c2a2d9`](https://github.com/gmanldn/smoothcast/commit/5f32d7c2a2d95f3652b3df9a8acb4778f24141d0)
+
+- ⬜ **20:20:03 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`16e4a4149751`](https://github.com/gmanldn/smoothcast/commit/16e4a4149751a27da107e509f94ab36ac3eade39)
+
+- 🟥 **20:20:02 · Fix** — fix: read session.json as UTF-8 in setup auto-update; ratchet setup text IO encoding (Refs #265) · [`c06ab363849b`](https://github.com/gmanldn/smoothcast/commit/c06ab363849bc065f6d92e7e542536ab95528894)
+
+- ⬜ **20:19:18 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`ad96842df673`](https://github.com/gmanldn/smoothcast/commit/ad96842df6738f6ed5559af1d953ca25584f73e4)
+
+- ⬜ **20:19:18 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`5afa00168370`](https://github.com/gmanldn/smoothcast/commit/5afa00168370a489f13d39d2eab7e7ce6b828009)
+
+- 🟩 **20:19:17 · Feature** — feat: pure early-cast admission policy from upload rate and bitrate (Refs #768) · [`9a04d106cb5f`](https://github.com/gmanldn/smoothcast/commit/9a04d106cb5f7989daf5e61f647658412b861ef3)
+
+- ⬜ **20:18:28 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`265c8462764a`](https://github.com/gmanldn/smoothcast/commit/265c8462764a93105d957490f6a195987f5ca166)
+
+- ⬜ **20:18:27 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`6ec523dc77d4`](https://github.com/gmanldn/smoothcast/commit/6ec523dc77d45fd6ec8a6ef81f21fb4937f2e284)
+
+- 🟥 **20:18:27 · Fix** — fix(parity): declare subtitle, media and chapter fields in the state table (Refs #635) · [`0a685c09cbff`](https://github.com/gmanldn/smoothcast/commit/0a685c09cbff7944b57565c15690ab373e5b251a)
+
+- ⬜ **20:14:48 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`1c5b8d54eb24`](https://github.com/gmanldn/smoothcast/commit/1c5b8d54eb24729ef79fa9f5e27cef850229761a)
+
+- ⬜ **20:14:47 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`75b86707cdc2`](https://github.com/gmanldn/smoothcast/commit/75b86707cdc29d2121b2526b54bfaafd6b2c36d3)
+
+- 🟥 **20:14:47 · Fix** — fix: surface unexpected wake sender failures (Refs #694) · [`b55355ee45da`](https://github.com/gmanldn/smoothcast/commit/b55355ee45da7ee6443938848473210662b3f4bf)
+
+- 🟥 **20:14:47 · Fix** — fix: surface unexpected wake sender failures (Refs #694) · [`2b0473e7b21f`](https://github.com/gmanldn/smoothcast/commit/2b0473e7b21f5522520a3aa95cdd89648c6f3f2d)
+
+- ⬜ **20:10:42 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`00f36a3ad730`](https://github.com/gmanldn/smoothcast/commit/00f36a3ad7301cea7d53c0a2168154f8da942e16)
+
+- ⬜ **20:10:41 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`a538fbb741ac`](https://github.com/gmanldn/smoothcast/commit/a538fbb741ac206bf52a053fd0db58244b6c6137)
+
+- 🟥 **20:10:41 · Fix** — fix: control API token lives under %APPDATA% on Windows via paths.config\_dir (Refs #265) · [`4d1ae1c901b1`](https://github.com/gmanldn/smoothcast/commit/4d1ae1c901b166563a3a4a13cef8b6c0cdead32d)
+
+- 🟥 **20:10:41 · Fix** — fix: control API token lives under %APPDATA% on Windows via paths.config\_dir (Refs #265) · [`9ee50135a803`](https://github.com/gmanldn/smoothcast/commit/9ee50135a803955a38c8c373c26f6b67e8e44253)
+
+- 🟪 **20:09:14 · CI** — ci: require exact-SHA cross-platform regression evidence and complete trusted-stage identity (Refs #579) · [`f0b3b5bd0156`](https://github.com/gmanldn/smoothcast/commit/f0b3b5bd0156935d344ba69213250644512ab962)
+
+- ⬜ **20:02:49 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`d0dbf960369a`](https://github.com/gmanldn/smoothcast/commit/d0dbf960369aeecd7e7718cf4266b45390c65baf)
+
+- ⬜ **20:02:49 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`1ae1ead56901`](https://github.com/gmanldn/smoothcast/commit/1ae1ead5690167aeabf14ecb2473f5d9e3c1920a)
+
+- 🟪 **20:01:20 · Tests** — test: prove corrupted MSI candidates fail preflight (Refs #535) · [`0c5571df43a2`](https://github.com/gmanldn/smoothcast/commit/0c5571df43a273695d1d4c020f1b030ad4b1bd5f)
+
+- ⬜ **20:01:02 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`d2e1e335a444`](https://github.com/gmanldn/smoothcast/commit/d2e1e335a444c2a8288b0aacecd333b2aef4cd7c)
+
+- ⬜ **20:01:02 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`1427b9d0208d`](https://github.com/gmanldn/smoothcast/commit/1427b9d0208d64e91b7322205231c8db88d8b0ae)
+
+- 🟥 **20:01:01 · Fix** — fix: suppress console-window flashes from child processes in the windowed Windows app (Refs #265) · [`969d07c6e6a2`](https://github.com/gmanldn/smoothcast/commit/969d07c6e6a2e77131ef60f36b67cd82b10f1ce9)
+
+- ⬜ **20:00:38 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`badfc4eba06b`](https://github.com/gmanldn/smoothcast/commit/badfc4eba06b96184a4ff9819b910e1cfe063897)
+
+- ⬜ **20:00:38 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`ae02075541f2`](https://github.com/gmanldn/smoothcast/commit/ae02075541f22759a3c16f32119432b78f411d2b)
+
+- 🟥 **20:00:18 · Fix** — fix: share adapter scoring in LAN source fallback (Refs #210) · [`e38f2b980690`](https://github.com/gmanldn/smoothcast/commit/e38f2b980690592b7cc5a167278e68579b767d80)
+
+- ⬜ **19:54:54 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`9254065f6d79`](https://github.com/gmanldn/smoothcast/commit/9254065f6d79a4fc309c469c90a64d291aaef19f)
+
+- ⬜ **19:54:53 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`0684bf6ec3f7`](https://github.com/gmanldn/smoothcast/commit/0684bf6ec3f76f790665998f1bce871b8221deb9)
+
+- 🟥 **19:54:19 · Fix** — fix: never truncate build date and two-word name in header; per-root install report; identity display tests (Refs #623) (Refs #626) · [`abee458b79f7`](https://github.com/gmanldn/smoothcast/commit/abee458b79f75eb715e1b45b7be764bbe851e46a)
+
+- ⬜ **19:53:56 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`3ede7de7dc21`](https://github.com/gmanldn/smoothcast/commit/3ede7de7dc2142ddd1050252824631fdcefe28fa)
+
+- ⬜ **19:53:56 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`657499dd0913`](https://github.com/gmanldn/smoothcast/commit/657499dd09137c814ac16655505011808e51c062)
+
+- 🟥 **19:52:44 · Fix** — fix: arbitrate lease renewals as new claim events (Refs #766) · [`cb71eb3988bf`](https://github.com/gmanldn/smoothcast/commit/cb71eb3988bff830bb0801e088bef9696889331f)
+
+- ⬜ **19:50:59 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`270b61a08e9d`](https://github.com/gmanldn/smoothcast/commit/270b61a08e9de3aa6ff197d28ffac0612dd37b95)
+
+- 🟥 **19:50:59 · Fix** — fix: read config JSON as UTF-8 so Windows ANSI code page cannot garble non-ASCII paths; add ratchet (Refs #265) · [`d1860a9d9879`](https://github.com/gmanldn/smoothcast/commit/d1860a9d9879b77cb9cab1b3f662ab6948095d92)
+
+- 🟥 **19:50:59 · Fix** — fix: read config JSON as UTF-8 so Windows ANSI code page cannot garble non-ASCII paths; add ratchet (Refs #265) · [`fd73a28fdfd4`](https://github.com/gmanldn/smoothcast/commit/fd73a28fdfd47168dce89f123170321676993673)
+
+- ⬜ **19:50:59 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`a987884e0398`](https://github.com/gmanldn/smoothcast/commit/a987884e039851d3aee1615178b2f011dac02139)
+
+- ⬜ **19:48:40 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`31c81d934118`](https://github.com/gmanldn/smoothcast/commit/31c81d9341187b4cf973c13972e7a8431ef58586)
+
+- ⬜ **19:48:40 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`ccec913b48e2`](https://github.com/gmanldn/smoothcast/commit/ccec913b48e23d6d50fcbd83d24919e9d9ef452e)
+
+- 🟥 **19:48:32 · Fix** — fix: recover ticket claims after a lost response (Refs #766) · [`e23282a30dd0`](https://github.com/gmanldn/smoothcast/commit/e23282a30dd0024535287b91bcc2aefacc45ae70)
+
+- ⬜ **19:46:56 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`05c443a4e09f`](https://github.com/gmanldn/smoothcast/commit/05c443a4e09f4bff60259b123fbe037f32f39918)
+
+- 🟥 **19:46:56 · Fix** — fix: report only measured transfer benchmark metrics (Refs #573) · [`418f48bd1649`](https://github.com/gmanldn/smoothcast/commit/418f48bd16493ba8df6848d21628cc334ab0f3f9)
+
+- ⬜ **19:46:56 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`496687b6725b`](https://github.com/gmanldn/smoothcast/commit/496687b6725be9bae86b719537823809e1e4a708)
+
+- ⬜ **19:46:42 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`39007942059f`](https://github.com/gmanldn/smoothcast/commit/39007942059f6095dda8302a71eb45aa5f337e1c)
+
+- ⬜ **19:46:41 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`9cb3cefd2521`](https://github.com/gmanldn/smoothcast/commit/9cb3cefd2521e5f956d7024d1c5a54cb54c59165)
+
+- 🟥 **19:46:41 · Fix** — fix: preserve ticket lease duration through shipment (Refs #766) · [`f912462bc9fe`](https://github.com/gmanldn/smoothcast/commit/f912462bc9feceee334f8a5b793d19bd227a7888)
+
+- ⬜ **19:45:41 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`2b1f6e9e3f49`](https://github.com/gmanldn/smoothcast/commit/2b1f6e9e3f49084b4f70eb4d5a2217786b11afa6)
+
+- ⬜ **19:45:41 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`276c910d9f03`](https://github.com/gmanldn/smoothcast/commit/276c910d9f039557d499d0826807d647ea465d52)
+
+- 🟪 **19:45:36 · Tests** — test: ratchet against new unreviewed POSIX-only API in src (Refs #265) · [`07988f5c802b`](https://github.com/gmanldn/smoothcast/commit/07988f5c802b77b4c9cb7d72e3f82c1947064544)
+
+- ⬜ **19:44:18 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`52504ca5bd03`](https://github.com/gmanldn/smoothcast/commit/52504ca5bd038ba15ce960f24d992f08d76d4498)
+
+- ⬜ **19:44:17 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`cc95a00686da`](https://github.com/gmanldn/smoothcast/commit/cc95a00686dacbea7dc338139d5b0eb90150f092)
+
+- 🟩 **19:44:17 · Feature** — feat: Windows route interface lookup so the VPN doctor check works on Windows (Refs #210) · [`f0b3bcb4e37e`](https://github.com/gmanldn/smoothcast/commit/f0b3bcb4e37ef95838d40b898132a06b26d25f70)
+
+- ⬜ **19:43:46 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`d5b84e32cd10`](https://github.com/gmanldn/smoothcast/commit/d5b84e32cd106f68f0197895f163d83d5d08209a)
+
+- 🟥 **19:43:46 · Fix** — fix: retain Windows MSI preflight failure evidence (Refs #535) · [`f5bbbbc94627`](https://github.com/gmanldn/smoothcast/commit/f5bbbbc94627095dc55b4ba6c8ae8b3128969af9)
+
+- ⬜ **19:43:46 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`2e0b9b2408ed`](https://github.com/gmanldn/smoothcast/commit/2e0b9b2408edf66988fcd79a9ba9421b2683e3d0)
+
+- ⬜ **19:43:14 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`2cc885474223`](https://github.com/gmanldn/smoothcast/commit/2cc885474223e37f905e04f59a4d460ae748838d)
+
+- 🟩 **19:43:14 · Feature** — feat(update): bootstrap installs the 10-min self-update timer; document auto-update (Refs #626 #579) (Refs #580) · [`e9beb131622b`](https://github.com/gmanldn/smoothcast/commit/e9beb131622b9a51981315e16619bd386d13c3af)
+
+- ⬜ **19:43:14 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`4c9cea48e25d`](https://github.com/gmanldn/smoothcast/commit/4c9cea48e25dde990c3d13f7fc8a96e2fb018414)
+
+- ⬜ **19:41:22 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`6cfd4bd1e2d0`](https://github.com/gmanldn/smoothcast/commit/6cfd4bd1e2d04ac6e26e589010050f9ba75a692f)
+
+- ⬜ **19:41:22 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`5b67a565bc67`](https://github.com/gmanldn/smoothcast/commit/5b67a565bc6702ef870398bbeefd7206762cc00a)
+
+- 🟩 **19:41:05 · Feature** — feat: supervise portal lifecycle and health (Refs #692) · [`c3633ab67931`](https://github.com/gmanldn/smoothcast/commit/c3633ab679312f4a721536dc47f4e0c9023362d8)
+
+- ⬜ **19:40:16 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`a380607323be`](https://github.com/gmanldn/smoothcast/commit/a380607323be09ac96c3850ab9ddd07cf82e4add)
+
+- 🟩 **19:40:16 · Feature** — feat: pure interface scoring for LAN source selection, VPN/virtual-aware (Refs #210) · [`840f1c8eccc4`](https://github.com/gmanldn/smoothcast/commit/840f1c8eccc4d6aaa35de78303f5b79fded3fb0a)
+
+- ⬜ **19:40:16 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`5d3c5c8637a5`](https://github.com/gmanldn/smoothcast/commit/5d3c5c8637a5533c565103028d6512fcc91aec26)
+
+- ⬜ **19:39:39 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`5708e4547cab`](https://github.com/gmanldn/smoothcast/commit/5708e4547cabf7e9319387e24f67f317fdecba7e)
+
+- 🟩 **19:39:39 · Feature** — feat(update): self-update wiring: cooperative handoff+install, relaunch, 10-min systemd user timer (Refs #626 #579) (Refs #580) · [`b80450b35c66`](https://github.com/gmanldn/smoothcast/commit/b80450b35c669a5e787a7a248b6f8dd29c0d8d33)
+
+- ⬜ **19:39:39 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`2fa1f8298418`](https://github.com/gmanldn/smoothcast/commit/2fa1f82984185f654493cfa625946cf203a02af8)
+
+- ⬜ **19:38:59 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`5da20c60f678`](https://github.com/gmanldn/smoothcast/commit/5da20c60f6781f4aa0b44c0acfba8c94ece10f9d)
+
+- ⬜ **19:38:58 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`208749f7fb0f`](https://github.com/gmanldn/smoothcast/commit/208749f7fb0f5333f004503f4ad37e90f44fe7cc)
+
+- 🟪 **19:38:58 · Tests** — test: give isolated \_portal\_handle its portal\_commands import · [`da80183dc74a`](https://github.com/gmanldn/smoothcast/commit/da80183dc74ae63b90df087620732816d9ca4d7a)
+
+- 🟩 **19:38:58 · Feature** — feat: installed copy updates via source bounce, preserving a qualified live stream (Refs #626) · [`73f80746031f`](https://github.com/gmanldn/smoothcast/commit/73f80746031f6e5df3b2d502b357f429b281e01b)
+
+- ⬜ **19:36:14 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`ba7e04d02d12`](https://github.com/gmanldn/smoothcast/commit/ba7e04d02d128c7608d0f1d3e664fd5707308f8e)
+
+- ⬜ **19:36:14 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`4e75fa2f60f5`](https://github.com/gmanldn/smoothcast/commit/4e75fa2f60f59ed5f3af9a389d7cea0df0da1599)
+
+- 🟥 **19:35:59 · Fix** — fix: clarify funding policy and cancellation (Refs #758) · [`0bb60dd1b2a9`](https://github.com/gmanldn/smoothcast/commit/0bb60dd1b2a98d7f58ea09146c689b3792b67043)
+
+- ⬜ **19:35:44 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`284a8e6b15b1`](https://github.com/gmanldn/smoothcast/commit/284a8e6b15b1311e9eb9b51df4d37770acf4fad1)
+
+- ⬜ **19:35:43 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`fce9f520fe0c`](https://github.com/gmanldn/smoothcast/commit/fce9f520fe0c6930bfc920eaeae4eeac52a6af92)
+
+- 🟩 **19:35:43 · Feature** — feat(update): one self-update cycle: check, stage, gated flip (Refs #626) (Refs #580) · [`19e0e747b3b2`](https://github.com/gmanldn/smoothcast/commit/19e0e747b3b23635a699731e2d1d12710a490862)
+
+- ⬜ **19:34:33 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`666db2096def`](https://github.com/gmanldn/smoothcast/commit/666db2096def05d84a2e67b3408c3a135acbb6e7)
+
+- ⬜ **19:34:33 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`c4c138f7128c`](https://github.com/gmanldn/smoothcast/commit/c4c138f7128c06c68eb684e7c4bef16058e7c1f1)
+
+- 🟥 **19:34:18 · Fix** — fix: bound portal shutdown during window close (Refs #692) · [`6bb4d3565af2`](https://github.com/gmanldn/smoothcast/commit/6bb4d3565af208f568d494c61c995fbf0ee739c1)
+
+- ⬜ **19:33:48 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`9fe3d1a4effd`](https://github.com/gmanldn/smoothcast/commit/9fe3d1a4effd37f4a956e1d399b11929b5b3aff9)
+
+- ⬜ **19:33:48 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`479b6e9429b1`](https://github.com/gmanldn/smoothcast/commit/479b6e9429b109db4334b548c751bee958cbe867)
+
+- 🟪 **19:33:47 · Tests** — test: Windows user data stays in profile, outside MSI tree, Unicode-safe (Refs #533) · [`8b2d22e46b99`](https://github.com/gmanldn/smoothcast/commit/8b2d22e46b9985de66642aa3ab5f23bdc6fffb1f)
+
+- ⬜ **19:32:36 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`04c9746390e8`](https://github.com/gmanldn/smoothcast/commit/04c9746390e810347b7dbd3bccdbcbee1d8c2681)
+
+- ⬜ **19:32:36 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`6168c8946834`](https://github.com/gmanldn/smoothcast/commit/6168c89468345ec3b04943b0d4758ba0cb49f27e)
+
+- 🟩 **19:32:35 · Feature** — feat(update): installed-node self-update core: 10-min cadence, pinned-SHA stage clone, flip gate (Refs #626 #579) (Refs #580) · [`7be9c97523a7`](https://github.com/gmanldn/smoothcast/commit/7be9c97523a743be38dd2f967979a9a0cc538e38)
+
+- ⬜ **19:30:15 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`1d8b1f850cbb`](https://github.com/gmanldn/smoothcast/commit/1d8b1f850cbbaf7972e598b9afecb869cfa4f4d7)
+
+- ⬜ **19:30:15 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`5da67091d03c`](https://github.com/gmanldn/smoothcast/commit/5da67091d03c0920b38360dc1f55082f483e8052)
+
+- 🟪 **19:30:08 · Tests** — test: assert portal media updates through event behavior (Refs #699) · [`b02bd90465d0`](https://github.com/gmanldn/smoothcast/commit/b02bd90465d0e93397fe0d0decc0dd2acd5b5814)
+
+- ⬜ **19:27:22 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`241d2f49bb1a`](https://github.com/gmanldn/smoothcast/commit/241d2f49bb1a92d1868766463e792108f3301afb)
+
+- ⬜ **19:27:22 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`46d6f8d81b40`](https://github.com/gmanldn/smoothcast/commit/46d6f8d81b40a95c43147110751cd78652d55a80)
+
+- 🟩 **19:27:17 · Feature** — feat: fail-closed Windows MSI release evidence gate, dry-run only (Refs #538) · [`72989411fc7c`](https://github.com/gmanldn/smoothcast/commit/72989411fc7c3fa5dcc39cc4635ba200e904ca9a)
+
+- ⬜ **19:26:19 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`5c1b3f45d8c0`](https://github.com/gmanldn/smoothcast/commit/5c1b3f45d8c08ef5555313d55ff8611d4da531aa)
+
+- 🟨 **19:26:19 · Documentation** — docs: Windows MSI physical qualification run sheet, all BLOCKED (Refs #537) · [`1eaaa01bc3c1`](https://github.com/gmanldn/smoothcast/commit/1eaaa01bc3c154c1f6b16341b999516404bc03fa)
+
+- ⬜ **19:26:19 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`ffd85d93d9e7`](https://github.com/gmanldn/smoothcast/commit/ffd85d93d9e74870b73262b621280082fd177494)
+
+- ⬜ **19:26:06 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`5e7246766fb4`](https://github.com/gmanldn/smoothcast/commit/5e7246766fb4bf4b37ec2c02e1d20ffc5058dfd3)
+
+- 🟪 **19:26:06 · Tests** — test: execute picture settings through cast and restart (Refs #699) · [`c41bd1d2bf57`](https://github.com/gmanldn/smoothcast/commit/c41bd1d2bf57f0c13b4bcb78786f747ba06a8e65)
+
+- ⬜ **19:26:06 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`bcf379d0d79b`](https://github.com/gmanldn/smoothcast/commit/bcf379d0d79b6bdd5a2b5ad74c300a47f7d6cd2f)
+
+- ⬜ **19:24:01 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`b52399cfdafa`](https://github.com/gmanldn/smoothcast/commit/b52399cfdafa9548b78f0036daf3333dcbe04ad0)
+
+- ⬜ **19:24:00 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`f1c5962a8f22`](https://github.com/gmanldn/smoothcast/commit/f1c5962a8f22d71d25ad9c6ab8a634d7c64d5bae)
+
+- 🟨 **19:24:00 · Documentation** — docs: Windows FFmpeg provenance record, blocked on owner decision (Refs #529) · [`3ed03699d0fc`](https://github.com/gmanldn/smoothcast/commit/3ed03699d0fc781f78264479df456cf71e83f566)
+
+- ⬜ **19:21:25 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`96a14fda6dc9`](https://github.com/gmanldn/smoothcast/commit/96a14fda6dc9c7deed8b57587043596750f4627e)
+
+- 🟩 **19:21:25 · Feature** — feat: update button preserves a qualified live stream via restart handoff (Refs #626) · [`e031b8a6c0d6`](https://github.com/gmanldn/smoothcast/commit/e031b8a6c0d62f015d766426e3033b84f89dd6cb)
+
+- ⬜ **19:21:25 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`cbeb45a74e01`](https://github.com/gmanldn/smoothcast/commit/cbeb45a74e0179e69e8f248fc6bda36869135e0c)
+
+- ⬜ **19:18:03 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`663f203b3531`](https://github.com/gmanldn/smoothcast/commit/663f203b3531fdf76d16ab39729402f9a5c19ee5)
+
+- 🟩 **19:18:03 · Feature** — feat: secret-free signing-order contract for Windows MSI candidate (Refs #536) · [`6f9e4ac08a80`](https://github.com/gmanldn/smoothcast/commit/6f9e4ac08a807602b2959a816f492f0e07c98148)
+
+- ⬜ **19:18:03 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`6ff7833a0d35`](https://github.com/gmanldn/smoothcast/commit/6ff7833a0d3590e5524b2bedbd3091fb913144cf)
+
+- ⬜ **19:17:31 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`7a0b8d5bf33f`](https://github.com/gmanldn/smoothcast/commit/7a0b8d5bf33f0be28a320b0a0e0c22704b6caba5)
+
+- ⬜ **19:17:31 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`b4d936ab575d`](https://github.com/gmanldn/smoothcast/commit/b4d936ab575d4c9b120d6c2e67389a4cd11df96c)
+
+- 🟪 **19:16:12 · Tests** — test: exercise bookmark mixin behavior directly (Refs #699) · [`e7c40ea0e2a0`](https://github.com/gmanldn/smoothcast/commit/e7c40ea0e2a017182f820744389f7a39e66e165b)
+
+- ⬜ **19:14:47 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`9c02e42239de`](https://github.com/gmanldn/smoothcast/commit/9c02e42239de36e800ce8a8eea0b5483944205e0)
+
+- ⬜ **19:14:47 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`d20bc355df36`](https://github.com/gmanldn/smoothcast/commit/d20bc355df364fa62e30c1afede418d29bf64dea)
+
+- 🟩 **19:14:39 · Feature** — feat(setup): final success report with install location, version, latest commit date and two-word name; keep Windows window open (Refs #580) · [`f57cdbd1f71b`](https://github.com/gmanldn/smoothcast/commit/f57cdbd1f71b5c255c4379df65d5e67296a9f0fb)
+
+- ⬜ **19:14:06 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`5b0b8a51faa0`](https://github.com/gmanldn/smoothcast/commit/5b0b8a51faa01388f34003f611a287b4f35f60fb)
+
+- 🟨 **19:14:06 · Documentation** — docs: record what Windows MSI CI covers and leaves UNVERIFIED (Refs #535) · [`398bbbb53ba1`](https://github.com/gmanldn/smoothcast/commit/398bbbb53ba16d1858c91fab1a136cfc5a7a0ee8)
+
+- ⬜ **19:14:06 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`83ed56fd58f8`](https://github.com/gmanldn/smoothcast/commit/83ed56fd58f89fad4a428e8940009a3e0c950a98)
+
+- ⬜ **19:13:24 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`055ea61532b3`](https://github.com/gmanldn/smoothcast/commit/055ea61532b3253e236eb345b5e4d4c134fb6bb7)
+
+- 🟪 **19:13:24 · Tests** — test: exercise the configured empty receiver default (Refs #699) · [`a3c585b18bae`](https://github.com/gmanldn/smoothcast/commit/a3c585b18baeb809661700518add7d0d1dcf20f9)
+
+- ⬜ **19:13:24 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`c3cb89d67a6d`](https://github.com/gmanldn/smoothcast/commit/c3cb89d67a6da6997944d5a22903545ee6e6d676)
+
+- ⬜ **19:11:13 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`f784e1a0d3a4`](https://github.com/gmanldn/smoothcast/commit/f784e1a0d3a485fe3791f0c1bb86e52fead67880)
+
+- ⬜ **19:11:13 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`ab27844d1c84`](https://github.com/gmanldn/smoothcast/commit/ab27844d1c846aafde5c8dcbccdf70e86e3cfd37)
+
+- 🟥 **19:10:55 · Fix** — fix: resume transfers from durable offset (Refs #569) · [`5e2f13b1e7bc`](https://github.com/gmanldn/smoothcast/commit/5e2f13b1e7bc27cf5d7921df5822e2e8deb5b54e)
+
+- ⬜ **19:10:14 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`b6fe3b8f0eaf`](https://github.com/gmanldn/smoothcast/commit/b6fe3b8f0eafe787ca9b261e10935df833cc2d0d)
+
+- 🟪 **19:10:14 · Tests** — test: exercise GUI mixin behavior at runtime (Refs #699) · [`4dd9490428d8`](https://github.com/gmanldn/smoothcast/commit/4dd9490428d8a8502f7663d1de831143588902b7)
+
+- ⬜ **19:10:14 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`9836f9c3e1fc`](https://github.com/gmanldn/smoothcast/commit/9836f9c3e1fc2f64c8699b57684ef3b3c570bdab)
+
+- ⬜ **19:09:01 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`85edf2fd982b`](https://github.com/gmanldn/smoothcast/commit/85edf2fd982b5e393e0fa6ac657742879862f57f)
+
+- ⬜ **19:09:01 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`c394f1e1f28b`](https://github.com/gmanldn/smoothcast/commit/c394f1e1f28bfadba4a31f926069a1b4a64eb3e1)
+
+- 🟪 **19:08:56 · Tests** — test: quarantine mixin-shape test red from #691 composition move; frozen build no-git test (Refs #533) · [`d34232b8f3fe`](https://github.com/gmanldn/smoothcast/commit/d34232b8f3fea67253a49d280e4748e864d98ce5)
+
+- 🟪 **19:07:37 · Tests** — test: frozen build never runs git or probes updates, even with hostile .git (Refs #533) · [`f518c4de98b6`](https://github.com/gmanldn/smoothcast/commit/f518c4de98b661208625299110eb31365a65d615)
+
+- ⬜ **19:06:15 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`8e670b28c893`](https://github.com/gmanldn/smoothcast/commit/8e670b28c893c9c619c98964dc59385376a73ea8)
+
+- ⬜ **19:06:15 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`67d539510a4b`](https://github.com/gmanldn/smoothcast/commit/67d539510a4bbf45dab7f75fbc9c0ad6b2f8a6e0)
+
+- 🟩 **19:06:14 · Feature** — feat(update): What's new expander in Preferences from offline changelog (Refs #582) · [`558d72894534`](https://github.com/gmanldn/smoothcast/commit/558d728945348018a21ce1ace9a261d10afd4ab3)
+
+- ⬜ **19:04:25 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`dcaf5d210c74`](https://github.com/gmanldn/smoothcast/commit/dcaf5d210c7496a056ae3f401631898a24e536f7)
+
+- ⬜ **19:04:24 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`c190c4f171b3`](https://github.com/gmanldn/smoothcast/commit/c190c4f171b367b08db2d22965c0f52e805250f0)
+
+- 🟦 **19:04:24 · Refactor** — refactor: move device info into playback status (Refs #691) · [`d7c316c47168`](https://github.com/gmanldn/smoothcast/commit/d7c316c4716825b1f22fd92a9badf2e7fdb0d0dc)
+
+- ⬜ **19:03:37 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`1364a522f0fa`](https://github.com/gmanldn/smoothcast/commit/1364a522f0fabceee964dc84a57b8a1e61b2057b)
+
+- ⬜ **19:03:37 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`3e1066487654`](https://github.com/gmanldn/smoothcast/commit/3e1066487654fcd8618d9f46040611c4ca7a717f)
+
+- 🟪 **19:03:36 · Tests** — test: keep bounded JSONL compaction valid (Refs #698) · [`28122cc7f3da`](https://github.com/gmanldn/smoothcast/commit/28122cc7f3da43c7a924a919d911516072db0bc1)
+
+- ⬜ **19:02:49 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`525f4a4eaef5`](https://github.com/gmanldn/smoothcast/commit/525f4a4eaef5ea3ec2a1eb12f3b69a489d4a8432)
+
+- ⬜ **19:02:48 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`c822de8c48ee`](https://github.com/gmanldn/smoothcast/commit/c822de8c48eed5a990fd2c270d61fcf721f337c9)
+
+- 🟦 **19:02:48 · Refactor** — refactor: low-end probe runs on task\_runtime, not a raw thread (Refs #696) · [`8333b1ad14c6`](https://github.com/gmanldn/smoothcast/commit/8333b1ad14c6e1e69251d159f0b04b800fd69f54)
+
+- ⬜ **19:02:11 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`e5e65e75839e`](https://github.com/gmanldn/smoothcast/commit/e5e65e75839e8517444f42656f21864907f4d86b)
+
+- ⬜ **19:02:11 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`97f52a4dc8f2`](https://github.com/gmanldn/smoothcast/commit/97f52a4dc8f2a3ddf54bc03f20f1145a010ba4eb)
+
+- 🟦 **19:02:10 · Refactor** — refactor: move discovery catalog into state (Refs #691) · [`caf4e691d34c`](https://github.com/gmanldn/smoothcast/commit/caf4e691d34c31174417e763c06e4bb951b3945c)
+
+- ⬜ **19:01:44 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`adddf3725680`](https://github.com/gmanldn/smoothcast/commit/adddf37256804ae1d2ef80c86c390205095b71a8)
+
+- ⬜ **19:01:43 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`bcc2d4b0be8b`](https://github.com/gmanldn/smoothcast/commit/bcc2d4b0be8bf325209698afaf429077d3a39c45)
+
+- 🟨 **19:01:43 · Documentation** — docs: MSI upgrade, repair, uninstall contract (Refs #532) · [`ba25c4f2a41e`](https://github.com/gmanldn/smoothcast/commit/ba25c4f2a41ec9ee5da7a9eb74b3157b856cdfc9)
+
+- 🟨 **19:01:43 · Documentation** — docs: MSI upgrade, repair, uninstall contract (Refs #532) · [`656c05207fb5`](https://github.com/gmanldn/smoothcast/commit/656c05207fb5ff31aeb932259c12a9ee56a6764f)
+
+- ⬜ **18:57:58 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`7f8617a3066a`](https://github.com/gmanldn/smoothcast/commit/7f8617a3066a41e1361e615cfd439bced85fdd4a)
+
+- ⬜ **18:57:58 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`528baa678524`](https://github.com/gmanldn/smoothcast/commit/528baa67852433ba9c89eecddbd0aae44ddca207)
+
+- 🟩 **18:57:43 · Feature** — feat(update): offline release-notes reader for the Updates group (Refs #582) · [`aa7c900ab079`](https://github.com/gmanldn/smoothcast/commit/aa7c900ab0797ca198f3e4356600ce2275c9cce0)
+
+- ⬜ **18:56:24 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`008213352592`](https://github.com/gmanldn/smoothcast/commit/0082133525926bcc2c917b6c455c8c23043777ed)
+
+- ⬜ **18:56:23 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`1f50a21ab4d9`](https://github.com/gmanldn/smoothcast/commit/1f50a21ab4d927a259da07de6dc3ad7d1796f2bd)
+
+- 🟥 **18:56:23 · Fix** — fix: cast volume slider controls stream volume, not receiver master (Refs #588) · [`9489600bfd8e`](https://github.com/gmanldn/smoothcast/commit/9489600bfd8ec4de91dd4336f515cd574f24cce0)
+
+- ⬜ **18:56:00 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`6a7e8e57b1ca`](https://github.com/gmanldn/smoothcast/commit/6a7e8e57b1caed45afdbc078d4248f9473f53ffd)
+
+- ⬜ **18:55:59 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`cab539bc8da6`](https://github.com/gmanldn/smoothcast/commit/cab539bc8da69e3697afaef9d51b694068d6ba84)
+
+- 🟦 **18:55:22 · Refactor** — refactor: move receiver status into GTK-free state (Refs #691) · [`d0b80ee33e4d`](https://github.com/gmanldn/smoothcast/commit/d0b80ee33e4de0e86e96b054a7e7e01e09fc1900)
+
+- ⬜ **18:55:00 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`858e41bb1111`](https://github.com/gmanldn/smoothcast/commit/858e41bb11114a346cc6eae456e21c32e3036aca)
+
+- 🟩 **18:55:00 · Feature** — feat: put subtitle controls on both home screens (Refs #765) · [`609db5654473`](https://github.com/gmanldn/smoothcast/commit/609db56544732b6e6899d7edca6131d24ba99f04)
+
+- ⬜ **18:55:00 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`cc49aaaa7f55`](https://github.com/gmanldn/smoothcast/commit/cc49aaaa7f551a94b4c4f03fe72edb43314e98cb)
+
+- ⬜ **18:54:46 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`2e813609d3ee`](https://github.com/gmanldn/smoothcast/commit/2e813609d3ee01d5669747d8e1d238c8a9b9a99d)
+
+- ⬜ **18:54:46 · Maintenance** — Link delayed receiver confirmation to command traces (Refs #698) · [`e7d8ca6f3c9a`](https://github.com/gmanldn/smoothcast/commit/e7d8ca6f3c9a3344c06019a026649add629bee04)
+
+- ⬜ **18:54:46 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`5be411fdf792`](https://github.com/gmanldn/smoothcast/commit/5be411fdf7925a8dc248c47d7a06877f3dc2c7d4)
+
+- ⬜ **18:53:38 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`c115b440358f`](https://github.com/gmanldn/smoothcast/commit/c115b440358f0935b09d99746c271f5ffb19d3f9)
+
+- ⬜ **18:53:37 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`5f63339a45b6`](https://github.com/gmanldn/smoothcast/commit/5f63339a45b6cba94f5eb381729124a4e01702c6)
+
+- 🟩 **18:53:37 · Feature** — feat(ui): shared room section model with GTK/web parity test (Refs #708) · [`53e653e01cfc`](https://github.com/gmanldn/smoothcast/commit/53e653e01cfcb1edb0db59ff9fe8f0cfcc962b97)
+
+- ⬜ **18:52:54 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`f5ad050e214f`](https://github.com/gmanldn/smoothcast/commit/f5ad050e214f715c56a47ce24483b87bde5521bb)
+
+- ⬜ **18:52:53 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`9a2404db1630`](https://github.com/gmanldn/smoothcast/commit/9a2404db163021620bcb7628b14b0bd0bea88448)
+
+- 🟥 **18:52:53 · Fix** — fix: doctor checks the shipped FFmpeg sidecar, never PATH, when frozen (Refs #530) · [`396ebe571922`](https://github.com/gmanldn/smoothcast/commit/396ebe571922a22e03bf17647afc3039964dd249)
+
+- ⬜ **18:51:42 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`969af2713d3d`](https://github.com/gmanldn/smoothcast/commit/969af2713d3d0947037adf4b627d8284d9172a0c)
+
+- ⬜ **18:51:41 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`99d3acdbd871`](https://github.com/gmanldn/smoothcast/commit/99d3acdbd871f8d12ed2ac034327049d3d85c0e8)
+
+- 🟦 **18:51:24 · Refactor** — refactor: move receiver operation flags into state (Refs #691) · [`74e9885e9eab`](https://github.com/gmanldn/smoothcast/commit/74e9885e9eabeb67be5c1087d69ba46d1f97dd87)
+
+- 🟦 **18:50:35 · Refactor** — refactor: move receiver operation flags into state (Refs #691) · [`e15151d9ec6b`](https://github.com/gmanldn/smoothcast/commit/e15151d9ec6ba5ee107fd396a9e6004519b272eb)
+
+- ⬜ **18:49:20 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`9f694391c651`](https://github.com/gmanldn/smoothcast/commit/9f694391c6510d1d63f26c9848c1dc6cba264e4a)
+
+- ⬜ **18:49:19 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`1b7adc97f695`](https://github.com/gmanldn/smoothcast/commit/1b7adc97f695e23045c2fda81a8c3c4a9e7d86dd)
+
+- 🟪 **18:49:19 · Tests** — test: measure shared queue acknowledgement and sync p95 (Refs #324) · [`a46aafd1906d`](https://github.com/gmanldn/smoothcast/commit/a46aafd1906dddf5b64934f60025c7f10d7ffe59)
+
+- ⬜ **18:48:47 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`5288af1f521b`](https://github.com/gmanldn/smoothcast/commit/5288af1f521b93f14fbe790e71ca78ae4e4787d6)
+
+- ⬜ **18:48:47 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`6025a9195342`](https://github.com/gmanldn/smoothcast/commit/6025a919534242ea0edb5aca5dfa688e9c10703f)
+
+- 🟥 **18:48:35 · Fix** — fix(packaging): align Pillow HarfBuzz with macOS GTK (Refs #535) · [`fe0b351b99bb`](https://github.com/gmanldn/smoothcast/commit/fe0b351b99bbbc01721b82a3ec3cc2926630f07e)
+
+- ⬜ **18:41:39 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`cda666bf5eb6`](https://github.com/gmanldn/smoothcast/commit/cda666bf5eb6c0ea524025965a7953d0dc1bf0d7)
+
+- ⬜ **18:41:39 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`d746355667b3`](https://github.com/gmanldn/smoothcast/commit/d746355667b381f051651adf61f12f01ecb64a5b)
+
+- 🟥 **18:41:23 · Fix** — fix(errors): tag discovery boundaries and room\_service cleanup re-raise; ratchet green (Refs #694) · [`c613fbd6668e`](https://github.com/gmanldn/smoothcast/commit/c613fbd6668ef3089439b831cd011c230fd77a44)
+
+- ⬜ **18:38:23 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`c49201fe9970`](https://github.com/gmanldn/smoothcast/commit/c49201fe9970f0d83c242fcbcc5ed7456af618a1)
+
+- 🟩 **18:38:23 · Feature** — feat: feed receiver observations into room playback log (Refs #695) · [`eec9314f5ed5`](https://github.com/gmanldn/smoothcast/commit/eec9314f5ed5911e1d1800aac0c32df3835a1b5f)
+
+- ⬜ **18:38:23 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`ee2e29af857c`](https://github.com/gmanldn/smoothcast/commit/ee2e29af857cdb723b853316a31876ffa00dca23)
+
+- ⬜ **18:34:27 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`3388e5f6a1c1`](https://github.com/gmanldn/smoothcast/commit/3388e5f6a1c1acb38b0cb9f556c2cfaf729cca1b)
+
+- ⬜ **18:34:27 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`e2f3dd7efc8b`](https://github.com/gmanldn/smoothcast/commit/e2f3dd7efc8b1f6d8e9d92520c4d963cff3abb6f)
+
+- 🟦 **18:34:17 · Refactor** — refactor(store): hw encoder state reads through Store, quarantining corrupt records (Refs #701) · [`8c0d2ce91507`](https://github.com/gmanldn/smoothcast/commit/8c0d2ce915077dc8c52e1b1d8ea6445caa2ef1a1)
+
+- ⬜ **18:32:49 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`3648822bffbf`](https://github.com/gmanldn/smoothcast/commit/3648822bffbfe5457bdb9d543bd693dd73dbdca2)
+
+- 🟨 **18:32:49 · Documentation** — docs(funding): README support section consistent with FUNDING.md policy (Refs #760) · [`81855e566bb1`](https://github.com/gmanldn/smoothcast/commit/81855e566bb155bd470ab707ab983643bd01974d)
+
+- ⬜ **18:32:49 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`0ac537c74ff5`](https://github.com/gmanldn/smoothcast/commit/0ac537c74ff5cb76758a19208d5e0014249ecc60)
+
+- ⬜ **18:32:10 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`2d0e8f3f187f`](https://github.com/gmanldn/smoothcast/commit/2d0e8f3f187f0c6c21c54297dab3ef190dba55c7)
+
+- ⬜ **18:32:09 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`9ce01e32ddba`](https://github.com/gmanldn/smoothcast/commit/9ce01e32ddba7731a9286ba75fa3c97a4ae34ec7)
+
+- 🟥 **18:32:05 · Fix** — fix: isolate playback from the launcher service (Refs #626) · [`ffb64c99776f`](https://github.com/gmanldn/smoothcast/commit/ffb64c99776f9b8a553be14c3faed3e00268beba)
+
+- ⬜ **18:27:14 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`53c76a92c1b5`](https://github.com/gmanldn/smoothcast/commit/53c76a92c1b5433f64f194805a42434e1e5ee822)
+
+- ⬜ **18:27:14 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`466050fc320d`](https://github.com/gmanldn/smoothcast/commit/466050fc320d80297896388dc9ab70f42d03ea35)
+
+- 🟨 **18:27:11 · Documentation** — docs(bounce): document root bounce.py decisions and unqualified paths (Refs #626) · [`f2f6550d46d5`](https://github.com/gmanldn/smoothcast/commit/f2f6550d46d5bf320d05284b8df381471965f532)
+
+- ⬜ **18:26:16 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`8d2046829a60`](https://github.com/gmanldn/smoothcast/commit/8d2046829a60b73ebc7b166d2a2387a8d2bc7869)
+
+- ⬜ **18:26:15 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`b878fbb22da6`](https://github.com/gmanldn/smoothcast/commit/b878fbb22da64f13878520242de2aabac662015b)
+
+- 🟥 **18:26:15 · Fix** — fix(msi): read registration from both Windows hives (Refs #535) · [`4b0481f59d80`](https://github.com/gmanldn/smoothcast/commit/4b0481f59d80b352f08a0cb88f7129345a01d20a)
+
+- ⬜ **18:26:07 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`2355d844629a`](https://github.com/gmanldn/smoothcast/commit/2355d844629a7ef57b571d21469ad749940939b3)
+
+- 🟩 **18:26:07 · Feature** — feat(updates): cancellable manual update check in Preferences (Refs #582) · [`466c7495813d`](https://github.com/gmanldn/smoothcast/commit/466c7495813dd4f2fe11f85481dafa0df24de898)
+
+- ⬜ **18:26:07 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`5d99303186cc`](https://github.com/gmanldn/smoothcast/commit/5d99303186cce6a7e1ae80f937a7d170a887a612)
+
+- ⬜ **18:25:52 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`c85ce5fafdfc`](https://github.com/gmanldn/smoothcast/commit/c85ce5fafdfc31bf1a2e235fbe04ec761ee286b1)
+
+- 🟪 **18:25:52 · Tests** — test: verify browser transfer reconnect and responsiveness (Refs #570) · [`a413c11c63f2`](https://github.com/gmanldn/smoothcast/commit/a413c11c63f2b4240bf6ce414d40bec07d947a13)
+
+- ⬜ **18:25:52 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`a496c1f2ee49`](https://github.com/gmanldn/smoothcast/commit/a496c1f2ee49e67aa9ae5373e0c68891d297769f)
+
+- ⬜ **18:25:07 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`771930552c34`](https://github.com/gmanldn/smoothcast/commit/771930552c34005e68f2378b6a562fee7725e9bf)
+
+- ⬜ **18:25:07 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`99c0bd7b32c3`](https://github.com/gmanldn/smoothcast/commit/99c0bd7b32c30086d21b37b5fb2a24a2527134c5)
+
+- 🟥 **18:25:02 · Fix** — fix: soften cast audio compression (Refs #764) · [`35be933c8e7b`](https://github.com/gmanldn/smoothcast/commit/35be933c8e7b1f85d7c839a7abe51fe265188729)
+
+- ⬜ **18:23:14 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`5fa29777ecf6`](https://github.com/gmanldn/smoothcast/commit/5fa29777ecf63b8440e2912a6475a61baf7e8afa)
+
+- ⬜ **18:23:14 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`ac1123f404ce`](https://github.com/gmanldn/smoothcast/commit/ac1123f404ce6a0a7adcc8f1049215b9a4345cc1)
+
+- 🟩 **18:22:59 · Feature** — feat: bind receiver status subscription to room playback store (Refs #695) · [`912dd15f5b28`](https://github.com/gmanldn/smoothcast/commit/912dd15f5b28e1694b1fe017a37041159899bb8f)
+
+- ⬜ **18:19:46 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`0f5941855cdd`](https://github.com/gmanldn/smoothcast/commit/0f5941855cdd93d2582274398a4852184d86bdd7)
+
+- ⬜ **18:19:45 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`c4182d79fab4`](https://github.com/gmanldn/smoothcast/commit/c4182d79fab4c69a49c678125c319c0658cd25c7)
+
+- 🟩 **18:19:45 · Feature** — feat(funding): SmoothCast Founders static page renderer with allowlisted links (Refs #758) · [`fc4c77af62eb`](https://github.com/gmanldn/smoothcast/commit/fc4c77af62eb244b1ddb06a1092c4fb41c42e45c)
+
+- ⬜ **18:18:06 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`9e95578f3df6`](https://github.com/gmanldn/smoothcast/commit/9e95578f3df637e6250223608cd22b8d38099beb)
+
+- ⬜ **18:18:06 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`93f855d63d37`](https://github.com/gmanldn/smoothcast/commit/93f855d63d37187d6687aafb44b1dcc5d61910b7)
+
+- 🟩 **18:17:52 · Feature** — feat: route receiver poller reports through room service (Refs #695) · [`dba903ab3dee`](https://github.com/gmanldn/smoothcast/commit/dba903ab3deee751c1e7aa709e155e15805ebb1f)
+
+- ⬜ **18:13:17 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`c1ebf05bcbf1`](https://github.com/gmanldn/smoothcast/commit/c1ebf05bcbf1ab0955eb22519a87c886585db3d2)
+
+- 🟥 **18:13:17 · Fix** — fix(diagnostics): preferences row uses paths.home and Async, clearing path and thread ratchets (Refs #698) · [`266497d0b068`](https://github.com/gmanldn/smoothcast/commit/266497d0b06831073bbbc247b063f4cbd8e087ce)
+
+- ⬜ **18:13:17 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`c7636fffb0a9`](https://github.com/gmanldn/smoothcast/commit/c7636fffb0a930fb19695afc6ff0bdeb13a99e81)
+
+- ⬜ **18:11:25 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`3a50ebe6bbf1`](https://github.com/gmanldn/smoothcast/commit/3a50ebe6bbf11430e6923f87d10141772ea6d1b1)
+
+- 🟥 **18:11:25 · Fix** — fix(msi): use absolute upgrade log paths on Windows (Refs #535) · [`b4dc77393708`](https://github.com/gmanldn/smoothcast/commit/b4dc773937087cc496aa9290984e58ec88945f1b)
+
+- ⬜ **18:11:25 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`d1808e6060b6`](https://github.com/gmanldn/smoothcast/commit/d1808e6060b679514cc20b0fa8954c9edd0bb801)
+
+- ⬜ **18:07:52 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`da802a79355b`](https://github.com/gmanldn/smoothcast/commit/da802a79355ba95e41f96002842bb2e26ac92b84)
+
+- ⬜ **18:07:51 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`a28abfc845d1`](https://github.com/gmanldn/smoothcast/commit/a28abfc845d142de949322fed996b117f13bb31e)
+
+- 🟥 **18:07:42 · Fix** — fix: surface progress reader failures during stream startup (Refs #694) · [`6777cd76f805`](https://github.com/gmanldn/smoothcast/commit/6777cd76f805cd182a8b1c07737a140aad0ee574)
+
+- ⬜ **18:06:33 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`6a201865e76c`](https://github.com/gmanldn/smoothcast/commit/6a201865e76c3dc39eb374606eab2483577bfa2f)
+
+- 🟥 **18:06:33 · Fix** — fix(msi): retain failure artifacts for upgrade preflight (Refs #535) · [`382eedde3eb0`](https://github.com/gmanldn/smoothcast/commit/382eedde3eb0003eb42b5fb2760d970f9a35f063)
+
+- ⬜ **18:06:33 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`e7df4c86fe42`](https://github.com/gmanldn/smoothcast/commit/e7df4c86fe42be0f340ab5ef34b40c50a63051e7)
+
+- ⬜ **18:05:48 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`eb2c0c8a43ac`](https://github.com/gmanldn/smoothcast/commit/eb2c0c8a43aced89a6895c4ead171bd2b127462a)
+
+- ⬜ **18:05:47 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`bb5963d4d014`](https://github.com/gmanldn/smoothcast/commit/bb5963d4d0142ce842869619b5da7257672ea65b)
+
+- 🟪 **18:05:47 · Tests** — test: MainWindow guard allows queue-state property delegates (Refs #691) · [`661f6dd6c48d`](https://github.com/gmanldn/smoothcast/commit/661f6dd6c48d22bd2a1a414bf8fd1b5a9c3618de)
+
+- 🟪 **18:05:47 · Tests** — test(shutdown): lifecycle test namespace provides restart\_intent, paths, os (Refs #626) · [`c19f0f1cc174`](https://github.com/gmanldn/smoothcast/commit/c19f0f1cc174fbc7e114cec9131f8b0609bf59fc)
+
+- ⬜ **18:03:23 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`91384daae0cb`](https://github.com/gmanldn/smoothcast/commit/91384daae0cbc470d111d3da032f9aa6a9e27753)
+
+- ⬜ **18:03:23 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`732f3d25ec06`](https://github.com/gmanldn/smoothcast/commit/732f3d25ec06236ec75737a87eb966161f72f39b)
+
+- 🟥 **18:03:14 · Fix** — fix: narrow optional volume analysis failures (Refs #694) · [`0563f609ba75`](https://github.com/gmanldn/smoothcast/commit/0563f609ba753bb92b111f4578612c1b21ce1aa8)
+
+- ⬜ **18:02:24 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`0e4c32a3cc18`](https://github.com/gmanldn/smoothcast/commit/0e4c32a3cc18de9712d70f13528e94ba721bf10b)
+
+- ⬜ **18:02:24 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`29fa0b3c0077`](https://github.com/gmanldn/smoothcast/commit/29fa0b3c007736f13b67581cb0ce8eb97ed5c5cd)
+
+- 🟥 **18:02:10 · Fix** — fix(msi): query upgrade registration safely on clean workers (Refs #535) · [`36a9d8feeb8f`](https://github.com/gmanldn/smoothcast/commit/36a9d8feeb8f30642b8340bbd4c3020d177a4b86)
+
+- ⬜ **17:52:26 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`a234259fc2f6`](https://github.com/gmanldn/smoothcast/commit/a234259fc2f60d9a38a62a187a30c81e04528b7d)
+
+- ⬜ **17:52:25 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`970d6908eb71`](https://github.com/gmanldn/smoothcast/commit/970d6908eb71f8ed3c10051606cb000d95a2809c)
+
+- 🟥 **17:52:14 · Fix** — fix(preferences): report rejected update check tasks (Refs #582) · [`022018a2bb37`](https://github.com/gmanldn/smoothcast/commit/022018a2bb376d7e3c2137711bbad6ccff998b53)
+
+- ⬜ **17:51:39 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`9479df554b4a`](https://github.com/gmanldn/smoothcast/commit/9479df554b4a4e07c430390dbc99ee3ba2f7e65b)
+
+- 🟪 **17:51:39 · Tests** — test: drive file selection by keyboard in isolated GUI (Refs #449) · [`1922cc075fc4`](https://github.com/gmanldn/smoothcast/commit/1922cc075fc476b447541c6ae8ce489b96139e09)
+
+- ⬜ **17:51:39 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`186092f683c4`](https://github.com/gmanldn/smoothcast/commit/186092f683c4ec33cf9d43c37cae19374c1ef479)
+
+- ⬜ **17:50:15 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`9bd2b13ac93e`](https://github.com/gmanldn/smoothcast/commit/9bd2b13ac93e8650bbb11334c9b14a2726cb2d0b)
+
+- ⬜ **17:50:14 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`d7e43f147d87`](https://github.com/gmanldn/smoothcast/commit/d7e43f147d871b2cec8a413d2649564cc4432e4e)
+
+- 🟦 **17:49:47 · Refactor** — refactor(queue): route selection additions through QueuePort (Refs #691) · [`65850992f09f`](https://github.com/gmanldn/smoothcast/commit/65850992f09f314823e6a72eaefdf32c24e8f05f)
+
+- ⬜ **17:43:41 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`bd170c0d2cdc`](https://github.com/gmanldn/smoothcast/commit/bd170c0d2cdcfe64a0db239cef3f4e2bc77e760b)
+
+- ⬜ **17:43:39 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`47e143986993`](https://github.com/gmanldn/smoothcast/commit/47e143986993d1c4fd4b0bb68d187e2554182d32)
+
+- 🟥 **17:43:20 · Fix** — fix(cast): start discovery outside registry lock (Refs #202) · [`a5fc89f6025e`](https://github.com/gmanldn/smoothcast/commit/a5fc89f6025ec923cdce702ec84f40e9d2006a97)
+
+- ⬜ **17:42:26 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`f715043851fd`](https://github.com/gmanldn/smoothcast/commit/f715043851fdef85b7bcfbc314189aa826593ee5)
+
+- ⬜ **17:42:26 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`94f1b6d98eed`](https://github.com/gmanldn/smoothcast/commit/94f1b6d98eed6dec98bf0c284747f4c224c427a1)
+
+- 🟨 **17:42:25 · Documentation** — docs: reconcile update lifecycle status with shipped foundations (Refs #582) · [`2f32d0508ebb`](https://github.com/gmanldn/smoothcast/commit/2f32d0508ebbac7c6e7d5d52967f2c0705b62532)
+
+- ⬜ **17:37:39 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`412bf603f2da`](https://github.com/gmanldn/smoothcast/commit/412bf603f2dab46425e75cf99a5147b15063558b)
+
+- ⬜ **17:37:39 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`1b033fb27efb`](https://github.com/gmanldn/smoothcast/commit/1b033fb27efb6e3a8c28cb89521517aa8c529f8b)
+
+- 🟩 **17:37:27 · Feature** — feat(portal): show receiver reported media size (Refs #635) · [`4bb534bc0030`](https://github.com/gmanldn/smoothcast/commit/4bb534bc0030b7c2ec79cd7f3dc9937139bf4ada)
+
+- ⬜ **17:36:09 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`f35274d40569`](https://github.com/gmanldn/smoothcast/commit/f35274d4056933b2e324c32b986ee03326874de2)
+
+- ⬜ **17:36:09 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`97f572c7e0a1`](https://github.com/gmanldn/smoothcast/commit/97f572c7e0a1972c7e75450047d8b6a108112b21)
+
+- 🟦 **17:35:57 · Refactor** — refactor(queue): move window queue state into component (Refs #691) · [`6f0650498072`](https://github.com/gmanldn/smoothcast/commit/6f0650498072a3545f16fa62f3b96fd0d953f270)
+
+- ⬜ **17:33:00 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`13d73345d48a`](https://github.com/gmanldn/smoothcast/commit/13d73345d48a3d3957a4720b3fddc8048b180f39)
+
+- ⬜ **17:32:59 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`3fa005c1accd`](https://github.com/gmanldn/smoothcast/commit/3fa005c1accd32f5f3e80fc16a60878b42ee4585)
+
+- 🟨 **17:32:59 · Documentation** — docs: align upload rollback contract with implementation (Refs #568) · [`7f00bd0b8ea5`](https://github.com/gmanldn/smoothcast/commit/7f00bd0b8ea55308107ebdd216662be8a60d9848)
+
+- ⬜ **17:32:36 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`77119e7d58f5`](https://github.com/gmanldn/smoothcast/commit/77119e7d58f589c086421a85b9107e5f214bf7f6)
+
+- 🟪 **17:32:36 · Tests** — test(portal): mutating endpoints must declare a request body schema (Refs #689) · [`dc25cf0de6b8`](https://github.com/gmanldn/smoothcast/commit/dc25cf0de6b82fe503c464e04460b3e95082e9d0)
+
+- ⬜ **17:32:36 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`0c0863358a00`](https://github.com/gmanldn/smoothcast/commit/0c0863358a00f8db8a99c74c60b4215636e5211e)
+
+- ⬜ **17:29:25 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`5fe1591ff5b1`](https://github.com/gmanldn/smoothcast/commit/5fe1591ff5b15f4af00d5318bd2ae09f90b16fb4)
+
+- ⬜ **17:29:24 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`09d77ee9bf52`](https://github.com/gmanldn/smoothcast/commit/09d77ee9bf5204570d7caa6ee8e171b1df86ea26)
+
+- 🟥 **17:29:13 · Fix** — fix(preferences): restore update check retry on task rejection (Refs #582) · [`954513766ead`](https://github.com/gmanldn/smoothcast/commit/954513766eaddd916837ca1e8f25ee54a50120ce)
+
+- 🟦 **17:27:42 · Performance** — perf: release Cast registry lock before initial status request (Refs #202) · [`52f44a4952fe`](https://github.com/gmanldn/smoothcast/commit/52f44a4952feeda7af6eaa8395ca69007d0b1125)
+
+- ⬜ **17:26:03 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`7006270fe1c9`](https://github.com/gmanldn/smoothcast/commit/7006270fe1c97febf24d0330ee0babd929cacc8b)
+
+- 🟩 **17:26:03 · Feature** — feat(bounce): stream-preserving restart handoff via one-use restart intent (Refs #626) · [`570168704b67`](https://github.com/gmanldn/smoothcast/commit/570168704b678da08321f9f69084125dc83faf48)
+
+- 🟩 **17:26:03 · Feature** — feat(bounce): stream-preserving restart handoff via one-use restart intent (Refs #626) · [`b0530350a48e`](https://github.com/gmanldn/smoothcast/commit/b0530350a48e0eb44539a3000b9526bfc15331b5)
+
+- ⬜ **17:26:03 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`2b4e21574b24`](https://github.com/gmanldn/smoothcast/commit/2b4e21574b24c4c876cf06900fe5f795bd8caf62)
+
+- ⬜ **17:23:17 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`2bc2c50e76a1`](https://github.com/gmanldn/smoothcast/commit/2bc2c50e76a188d6abebb4d65afb849458fc2999)
+
+- 🟪 **17:23:17 · Tests** — test: verify embedded subtitle startup budget behavior (Refs #699) · [`3cee0eef1c80`](https://github.com/gmanldn/smoothcast/commit/3cee0eef1c80e112fdfb71e8339319dccb6dabeb)
+
+- ⬜ **17:23:17 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`75b96809abe2`](https://github.com/gmanldn/smoothcast/commit/75b96809abe2b0a48aafcfee46d2b12dccb6989c)
+
+- ⬜ **17:23:06 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`3ffb854026a8`](https://github.com/gmanldn/smoothcast/commit/3ffb854026a804798dd01ccf8c8bb6436c670822)
+
+- ⬜ **17:23:05 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`ed0cbe36d24c`](https://github.com/gmanldn/smoothcast/commit/ed0cbe36d24cd03dd2f58f32b9100706e0dda542)
+
+- 🟩 **17:23:05 · Feature** — feat(portal): route table covers every documented operation; reverse spec parity test (Refs #689) · [`787342ebe179`](https://github.com/gmanldn/smoothcast/commit/787342ebe179eb4a3e1381a95189cee07d85089c)
+
+- ⬜ **17:22:05 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`1f67444091a1`](https://github.com/gmanldn/smoothcast/commit/1f67444091a109519c19acd719fc8cf8c238b30b)
+
+- ⬜ **17:22:04 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`517a91db6b1d`](https://github.com/gmanldn/smoothcast/commit/517a91db6b1d03c9c56e3a5853aee04ae8aab6e2)
+
+- 🟩 **17:22:04 · Feature** — feat(obs): record app.startup latency histogram (Refs #698) · [`d314d8364154`](https://github.com/gmanldn/smoothcast/commit/d314d8364154135d7c3a6f6cfc08eaf0745ed471)
+
+- ⬜ **17:21:48 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`bd3936e82ff8`](https://github.com/gmanldn/smoothcast/commit/bd3936e82ff82521b8a847efdf8a6583bbd68c9c)
+
+- ⬜ **17:21:47 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`8189f0e3f335`](https://github.com/gmanldn/smoothcast/commit/8189f0e3f335f0672167299d7236ff2bd0f54f21)
+
+- 🟨 **17:21:47 · Documentation** — docs: funding policy and Stripe owner checklist (Refs #760) · [`68abb990d5c6`](https://github.com/gmanldn/smoothcast/commit/68abb990d5c67c06ba55b55f0b478e2160822dc7)
+
+- ⬜ **17:19:43 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`d8a2df75ac34`](https://github.com/gmanldn/smoothcast/commit/d8a2df75ac34279e2462df0e12eff8aa6b2dc6d4)
+
+- ⬜ **17:19:43 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`177dc310c94c`](https://github.com/gmanldn/smoothcast/commit/177dc310c94c0858ff235f9f4b87f6a9ecbe7545)
+
+- 🟨 **17:15:10 · Documentation** — docs(cast): define transitional backend contract (Refs #202) · [`db9a34297eeb`](https://github.com/gmanldn/smoothcast/commit/db9a34297eeb63e829279339066c7542cd4ba495)
+
+- ⬜ **17:12:25 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`9a595c04db84`](https://github.com/gmanldn/smoothcast/commit/9a595c04db844111c6b7444696b70e8fc49ba9b7)
+
+- ⬜ **17:12:24 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`61095c42e6ba`](https://github.com/gmanldn/smoothcast/commit/61095c42e6bae9c9f0428c6542d07512a2d82962)
+
+- 🟪 **17:12:24 · Tests** — test: count catalogued failure call sites (Refs #207) · [`e11b3ffc3dff`](https://github.com/gmanldn/smoothcast/commit/e11b3ffc3dff65a0f9e60fdeb727ec0e8bf3868a)
+
+- ⬜ **17:10:28 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`4c93f0fe25d5`](https://github.com/gmanldn/smoothcast/commit/4c93f0fe25d5bde3790afdb35404a932c8835249)
+
+- ⬜ **17:10:28 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`bff1f596db63`](https://github.com/gmanldn/smoothcast/commit/bff1f596db63ffda24062c22733ccb5012322327)
+
+- 🟪 **17:10:27 · Tests** — test: keyboard-only journey coverage for desktop (Refs #449) · [`3f6ad3c2d802`](https://github.com/gmanldn/smoothcast/commit/3f6ad3c2d802250ff4d4912a2ef493380ee6c346)
+
+- ⬜ **17:09:13 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`ab9a0f66fff0`](https://github.com/gmanldn/smoothcast/commit/ab9a0f66fff0854b598916847c533ad9d0169719)
+
+- ⬜ **17:09:12 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`e4be05c0a8a0`](https://github.com/gmanldn/smoothcast/commit/e4be05c0a8a0bbe5ba5e03bc24d6d029a113393c)
+
+- 🟥 **17:09:11 · Fix** — fix(cast): ignore cached media during reconnect receiver status (Refs #202) · [`5b2b1dc71323`](https://github.com/gmanldn/smoothcast/commit/5b2b1dc71323e81abe71d1a888c122c31cef7e65)
+
+- ⬜ **17:02:24 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`3cfd648d337f`](https://github.com/gmanldn/smoothcast/commit/3cfd648d337f7fd75de8ef64138d85daf8b20963)
+
+- ⬜ **17:02:24 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`28fe9ffa1223`](https://github.com/gmanldn/smoothcast/commit/28fe9ffa12231fa179c3d7c2b474f02604ac8c2e)
+
+- 🟪 **17:02:19 · Tests** — test(window): ratchet on MainWindow-owned state, 22 business attrs listed (Refs #691) · [`483234449c86`](https://github.com/gmanldn/smoothcast/commit/483234449c865d964e4db458e4894d9451c58bdf)
+
+- ⬜ **17:01:06 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`14545382d1a6`](https://github.com/gmanldn/smoothcast/commit/14545382d1a652c325457e8266208b9e89fdd7cb)
+
+- 🟪 **17:01:06 · Tests** — test(music): headless MusicImportController lifecycle tests (Refs #691) · [`86c27e35db00`](https://github.com/gmanldn/smoothcast/commit/86c27e35db005d2fa857a0092564729d10cbfc8b)
+
+- ⬜ **17:01:06 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`9082bf2e1902`](https://github.com/gmanldn/smoothcast/commit/9082bf2e19026126182d8d486d165bfffec05b18)
+
+- 🟪 **16:59:16 · Tests** — test: exercise error banner dialog privacy (Refs #699) (Refs #699) · [`c5a688dbaefd`](https://github.com/gmanldn/smoothcast/commit/c5a688dbaefd37115e573cba1c749f170096b9ec)
+
+- ⬜ **16:58:28 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`b1a8da70e6c2`](https://github.com/gmanldn/smoothcast/commit/b1a8da70e6c291dc4f675305dbb75181cacc9efc)
+
+- 🟪 **16:58:28 · Tests** — test(discovery): headless DeviceDiscoveryController status/targeting tests (Refs #691) · [`9674ad2a0949`](https://github.com/gmanldn/smoothcast/commit/9674ad2a09498790869659c90b90f60ff16fd218)
+
+- ⬜ **16:58:28 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`e7e651bd1186`](https://github.com/gmanldn/smoothcast/commit/e7e651bd118654a4e9154674ef060f9608bd6c38)
+
+- ⬜ **16:57:44 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`0d6a63eb4879`](https://github.com/gmanldn/smoothcast/commit/0d6a63eb4879b77269f367e55e153826b8b33f1a)
+
+- ⬜ **16:57:44 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`93a322bf149d`](https://github.com/gmanldn/smoothcast/commit/93a322bf149d6aa42dbe35974e9a9ef9eb007712)
+
+- 🟩 **16:57:43 · Feature** — feat(obs): record portal request latency histogram, persist at shutdown (Refs #698) · [`2eeb2e209e91`](https://github.com/gmanldn/smoothcast/commit/2eeb2e209e91c4c9b9f60f8d6b1157b991ebe2fc)
+
+- ⬜ **16:56:26 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`6c170fa4d39a`](https://github.com/gmanldn/smoothcast/commit/6c170fa4d39a8344990b9280774ff25c405cdee9)
+
+- ⬜ **16:56:26 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`2b1e653ac330`](https://github.com/gmanldn/smoothcast/commit/2b1e653ac3309ccea46254121f84fbfd2e0bd267)
+
+- 🟩 **16:56:25 · Feature** — feat(diagnostics): Preferences saves redacted diagnostics bundle; fix room\_service to use PlaybackStore (Refs #698, #695) (Refs #588) · [`5ed306b13fc4`](https://github.com/gmanldn/smoothcast/commit/5ed306b13fc4810f865687aaa22d2733c4e8850c)
+
+- 🟩 **16:56:25 · Feature** — feat(diagnostics): Preferences button saves redacted diagnostics bundle (Refs #698) (Refs #588) · [`980191aa6de7`](https://github.com/gmanldn/smoothcast/commit/980191aa6de76ed8e90e1df2b51540ccec97d071)
+
+- 🟪 **16:53:13 · Tests** — test: guard agent context imports at runtime (Refs #699) (Refs #699) · [`d6cbc0616bfb`](https://github.com/gmanldn/smoothcast/commit/d6cbc0616bfbf2ab60e118dbcb9f0431aa170194)
+
+- ⬜ **16:49:53 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`f0186d46f935`](https://github.com/gmanldn/smoothcast/commit/f0186d46f9356961faea289e91ba06951225e239)
+
+- 🟪 **16:49:53 · Tests** — test(queue): headless QueueRowController reorder tests (Refs #691) · [`d1908d27545d`](https://github.com/gmanldn/smoothcast/commit/d1908d27545d3b8d6605313fa5181a3fcebd99da)
+
+- ⬜ **16:49:53 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`d662b7fb3fd2`](https://github.com/gmanldn/smoothcast/commit/d662b7fb3fd20cd33d477e706d40f3eff9cdca2b)
+
+- 🟪 **16:48:25 · Tests** — test: remove idle slate source-text assertion (Refs #699) (Refs #699) · [`f9ce938fb292`](https://github.com/gmanldn/smoothcast/commit/f9ce938fb29229ec176f4bc3e90da057ee624702)
+
+- ⬜ **16:46:46 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`e22b401d9f2b`](https://github.com/gmanldn/smoothcast/commit/e22b401d9f2baeff87ba1971bb702b6e6507e620)
+
+- ⬜ **16:46:45 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`ad57247a79b0`](https://github.com/gmanldn/smoothcast/commit/ad57247a79b0046f080fbab34493997af6a0c608)
+
+- 🟪 **16:46:45 · Tests** — test(playlist): headless PlaylistController behaviour tests (Refs #691) · [`c2edb929c4ac`](https://github.com/gmanldn/smoothcast/commit/c2edb929c4ac64603c3ccfef04e19c5b94ca5145)
+
+- 🟪 **16:46:45 · Tests** — test(playlist): headless PlaylistController behaviour tests (Refs #691) · [`6b17ae5c542d`](https://github.com/gmanldn/smoothcast/commit/6b17ae5c542dca04aa878408b7fb0319eb2c7b0a)
+
+- 🟪 **16:44:55 · Tests** — test: exercise CLI control API routing behavior (Refs #699) (Refs #699) · [`c7f159288940`](https://github.com/gmanldn/smoothcast/commit/c7f159288940cc6fb11d04a525e9e8287999331c)
+
+- ⬜ **16:40:32 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`c042f2d39a49`](https://github.com/gmanldn/smoothcast/commit/c042f2d39a4903e74718168e70fcce6a04a8aeee)
+
+- ⬜ **16:40:32 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`47c749a22cdc`](https://github.com/gmanldn/smoothcast/commit/47c749a22cdce5ec30135197fd4a83a7c37588ca)
+
+- 🟪 **16:40:30 · Tests** — test(hw\_port): replace lambda assignment flagged by ruff (Refs #703) · [`e72210f2d7e1`](https://github.com/gmanldn/smoothcast/commit/e72210f2d7e12386f38e774a1fc9e3fef667bf08)
+
+- 🟥 **16:39:56 · Fix** — fix(streamer): VAAPI device from probed render node, drop fixed path (Refs #703) · [`0831f9a94875`](https://github.com/gmanldn/smoothcast/commit/0831f9a9487521cfd7d030cc875839ce6ac46d38)
+
+- ⬜ **11:34:31 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`5fe06a941b15`](https://github.com/gmanldn/smoothcast/commit/5fe06a941b15dd327f3ea0b19642df712e70df3a)
+
+- ⬜ **11:34:31 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`c87524111887`](https://github.com/gmanldn/smoothcast/commit/c8752411188755a561f378dcf6392e397f1b9730)
+
+- 🟪 **11:34:27 · Tests** — test(arch): contract test for all nine extracted MainWindow controllers (Refs #691) · [`d6aa2df4cd88`](https://github.com/gmanldn/smoothcast/commit/d6aa2df4cd8855c0e77c502f84afda6cd12c74c0)
+
+- ⬜ **11:32:14 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`5ac1ecc606cf`](https://github.com/gmanldn/smoothcast/commit/5ac1ecc606cf1f2a8cad7edda43276ea9e58eb78)
+
+- ⬜ **11:32:14 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`d9b564579549`](https://github.com/gmanldn/smoothcast/commit/d9b564579549a14aa47bd1a11bd62761ae6f1d09)
+
+- 🟩 **11:32:02 · Feature** — feat(queue): QueuePort protocol with a store/fake contract test (Refs #691) · [`5e11051a0a1a`](https://github.com/gmanldn/smoothcast/commit/5e11051a0a1a5332dd479b619e0747718f6d4f2c)
+
+- ⬜ **11:29:53 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`04c71342c24a`](https://github.com/gmanldn/smoothcast/commit/04c71342c24a615ea4d9e87bae14dd68232a5b87)
+
+- ⬜ **11:29:53 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`f295ca7b4a17`](https://github.com/gmanldn/smoothcast/commit/f295ca7b4a1719e976119a194b669d1008f2c9d4)
+
+- 🟪 **11:29:41 · Tests** — test(gui): keyboard-driven demo journey (Return/Space/Right via xdotool) with receiver wire-order check (Refs #449) · [`e70441971694`](https://github.com/gmanldn/smoothcast/commit/e704419716946aded8971c2a33e5f413d7c3488f)
+
+- ⬜ **11:24:28 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`67281775ff0e`](https://github.com/gmanldn/smoothcast/commit/67281775ff0e4cebf5fb19cb760e264ed486d826)
+
+- ⬜ **11:24:27 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`a7452864a06a`](https://github.com/gmanldn/smoothcast/commit/a7452864a06ada81567cebe9acd7196e00ccea52)
+
+- 🟪 **11:24:17 · Tests** — test(a11y): scale probe re-checks labels at the smallest window the layout allows (Refs #449) · [`240b2b92e48e`](https://github.com/gmanldn/smoothcast/commit/240b2b92e48e32c9013f797da01dfd902cf7c4b4)
+
+- ⬜ **11:21:25 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`6577367c7a74`](https://github.com/gmanldn/smoothcast/commit/6577367c7a7491d53fac4855ce8da99ca4cc377c)
+
+- ⬜ **11:21:25 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`1ad7f94c2532`](https://github.com/gmanldn/smoothcast/commit/1ad7f94c253289013d1c2ece6d7e6c67354fd64c)
+
+- 🟥 **11:21:14 · Fix** — fix(a11y): scale probe applied font-size to \* which compounds per nesting level; apply to window root (Refs #449) · [`1ecc0ae7b614`](https://github.com/gmanldn/smoothcast/commit/1ecc0ae7b6149342ab3ca761d92cca158cdd590e)
+
+- ⬜ **11:18:47 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`2aede22e5032`](https://github.com/gmanldn/smoothcast/commit/2aede22e5032fe8635978fe46c77937411614e40)
+
+- ⬜ **11:18:47 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`7df57ac6191f`](https://github.com/gmanldn/smoothcast/commit/7df57ac6191f17c5f42f4173d25b378be30266b7)
+
+- 🟪 **11:18:29 · Tests** — test(a11y): scale probe waits for relayout and fails when the window outgrows the screen (Refs #449) · [`68384f404a5d`](https://github.com/gmanldn/smoothcast/commit/68384f404a5d755836bb72e4a33e895282c51afc)
+
+- ⬜ **11:13:40 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`354118750bb5`](https://github.com/gmanldn/smoothcast/commit/354118750bb537a60b7bdc19f5e28ac20abe5017)
+
+- ⬜ **11:13:40 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`f8740dda1ac6`](https://github.com/gmanldn/smoothcast/commit/f8740dda1ac66d4eccd7b0e807a59684a2270829)
+
+- 🟨 **11:13:37 · Documentation** — docs(platform): hardware encoder port evidence table, native results UNVERIFIED (Refs #703) · [`4e19b7e3f01c`](https://github.com/gmanldn/smoothcast/commit/4e19b7e3f01c90e2d0a990bcdf7894053af239ba)
+
+- ⬜ **11:07:19 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`ca7b40a82a28`](https://github.com/gmanldn/smoothcast/commit/ca7b40a82a28adbd152929d81e219dc8c4f0a773)
+
+- ⬜ **11:07:19 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`5a9ce04359e3`](https://github.com/gmanldn/smoothcast/commit/5a9ce04359e3546edd3124db29abebd06a5c2f80)
+
+- 🟩 **11:07:09 · Feature** — feat(state): events carry command id so idempotency survives rejoin (Refs #695) · [`6b92e20dd1ba`](https://github.com/gmanldn/smoothcast/commit/6b92e20dd1baefd2bbc3080bbc2fab242fa6bcf2)
+
+- ⬜ **11:05:20 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`4871563d199e`](https://github.com/gmanldn/smoothcast/commit/4871563d199ea6103934428f65a33e5a72f52d1a)
+
+- ⬜ **11:05:20 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`87e9996f66d4`](https://github.com/gmanldn/smoothcast/commit/87e9996f66d4cb7c858633d525102459d34c4c95)
+
+- 🟪 **11:05:11 · Tests** — test(state): disconnect/rejoin property test; stores restore from replayed log (Refs #695) · [`d098611c3b41`](https://github.com/gmanldn/smoothcast/commit/d098611c3b419679b971b7879cbc4c4d35dbf368)
+
+- ⬜ **11:03:36 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`b1f6f292d8db`](https://github.com/gmanldn/smoothcast/commit/b1f6f292d8dbdf288bad90b02480e069b6ff965c)
+
+- ⬜ **11:03:36 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`1594c0d2764d`](https://github.com/gmanldn/smoothcast/commit/1594c0d2764d57ad5fb9571fe292c83973b18330)
+
+- 🟩 **11:03:25 · Feature** — feat(state): event-sourced playback and receiver ownership store, single-poller by construction (Refs #695) · [`4904acd5b14d`](https://github.com/gmanldn/smoothcast/commit/4904acd5b14dc2cd22f11252b8a8599c51d93e35)
+
+- ⬜ **11:01:38 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`bd07c87cc28e`](https://github.com/gmanldn/smoothcast/commit/bd07c87cc28ea6bbde9be2c2b5a7bf97f6c5648f)
+
+- ⬜ **11:01:38 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`592c58526a1a`](https://github.com/gmanldn/smoothcast/commit/592c58526a1a1e2bbf1c7c76a4cfecbbffb1df44)
+
+- 🟪 **11:01:26 · Tests** — test(dlna): fake-receiver query test accounts for #725 format cache · [`8118c23b86b9`](https://github.com/gmanldn/smoothcast/commit/8118c23b86b9c1dc5a1bea24ae580f81de5cdc2e)
+
+- ⬜ **10:58:34 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`362edfdf3c7d`](https://github.com/gmanldn/smoothcast/commit/362edfdf3c7db6452584924094b5b2e18193d862)
+
+- ⬜ **10:58:34 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`2ace28627ffa`](https://github.com/gmanldn/smoothcast/commit/2ace28627ffabd4d3a86e7c269db801f8fe07228)
+
+- 🟦 **10:58:24 · Refactor** — refactor(queue): \_move\_queue via QueueStore; outside edits and rebinds logged so replay matches live queue (Refs #695) · [`30b89b627c45`](https://github.com/gmanldn/smoothcast/commit/30b89b627c45eb7742e0266b3c8fca6f2db4a595)
+
+- ⬜ **10:46:59 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`98c3a20d8198`](https://github.com/gmanldn/smoothcast/commit/98c3a20d8198fedeff0c1ac299245c869dc46d90)
+
+- ⬜ **10:46:59 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`4811e67e7eb7`](https://github.com/gmanldn/smoothcast/commit/4811e67e7eb7dcd6d2d839c79e06a7b1769c2748)
+
+- 🟦 **10:46:48 · Refactor** — refactor(queue): add/remove/clear go through QueueStore (Refs #695) · [`d1cd64dd8dec`](https://github.com/gmanldn/smoothcast/commit/d1cd64dd8deccceb8e317e644b6add7eca42f43c)
+
+- ⬜ **10:35:25 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`91a17842ff64`](https://github.com/gmanldn/smoothcast/commit/91a17842ff64b8d4e597c5facedef35c00606a32)
+
+- ⬜ **10:35:24 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`0939371d43d1`](https://github.com/gmanldn/smoothcast/commit/0939371d43d15eb3a89cd56702b8f997891f2383)
+
+- 🟦 **10:35:12 · Refactor** — refactor(portal): queue\_move runs through QueueStore on the live list (Refs #695) · [`263830f61b26`](https://github.com/gmanldn/smoothcast/commit/263830f61b26b97a8655df16ca0c9f176b747a67)
+
+- ⬜ **10:32:01 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`c2a0598c3d1b`](https://github.com/gmanldn/smoothcast/commit/c2a0598c3d1bc84f5b0170d2f14a41f7d4f4d881)
+
+- ⬜ **10:32:01 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`21b641bb91ac`](https://github.com/gmanldn/smoothcast/commit/21b641bb91ac15161259be326b6bcb5c63b8ca1c)
+
+- 🟩 **10:31:49 · Feature** — feat(state): event-sourced queue store with idempotent commands, revision fence, replay (Refs #695) · [`5e03dbadbe3b`](https://github.com/gmanldn/smoothcast/commit/5e03dbadbe3b9908320a06a8bee4eff3a8a67097)
+
+- ⬜ **10:29:21 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`42f4bf342157`](https://github.com/gmanldn/smoothcast/commit/42f4bf34215714e48ed8a8e67724cc5d07a64d71)
+
+- ⬜ **10:29:21 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`4546b10c2f6a`](https://github.com/gmanldn/smoothcast/commit/4546b10c2f6aea7ea7b703377b2c4cf7bf5cbeef)
+
+- 🟪 **10:29:16 · Tests** — test: repair source-text assertions after Av/queue/lifecycle controller moves (Refs #691) · [`c5794eed760c`](https://github.com/gmanldn/smoothcast/commit/c5794eed760c9906a96600bb4ea09aa21b4dfeff)
+
+- ⬜ **10:14:03 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`741a06cb41e7`](https://github.com/gmanldn/smoothcast/commit/741a06cb41e77de8b821045d124a1fd817b9c789)
+
+- ⬜ **10:14:03 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`13df1c0d495d`](https://github.com/gmanldn/smoothcast/commit/13df1c0d495df34fedda15a7271291ba05f70883)
+
+- 🟦 **10:13:59 · Refactor** — refactor(av): AvMixin -&gt; AvController, MainWindow bases 4-&gt;3 (Refs #691) · [`aa3f560ce482`](https://github.com/gmanldn/smoothcast/commit/aa3f560ce482ffae6e659c7521a5ad6c5ba4df96)
+
+- 🟦 **10:12:32 · Refactor** — refactor(av): AvMixin -&gt; AvController, MainWindow bases 4-&gt;3 (Refs #691) · [`dc69f2fc1101`](https://github.com/gmanldn/smoothcast/commit/dc69f2fc110112fab8eb46c3d0cbff3d5bf82dee)
+
+- ⬜ **10:10:51 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`595ac65d855b`](https://github.com/gmanldn/smoothcast/commit/595ac65d855bce941187cd72cba33f34bbbd8fde)
+
+- ⬜ **10:10:51 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`08524d5dc217`](https://github.com/gmanldn/smoothcast/commit/08524d5dc217c316c88a86e126e8fd75245c9152)
+
+- 🟦 **10:10:46 · Refactor** — refactor(queue): QueueMixin family -&gt; controllers, MainWindow bases 5-&gt;4 (Refs #691) · [`9ee25e93f90c`](https://github.com/gmanldn/smoothcast/commit/9ee25e93f90c8bee0c733acc80a2ac7fb83828b8)
+
+- 🟦 **10:09:25 · Refactor** — refactor(queue): QueueMixin family -&gt; controllers, MainWindow bases 5-&gt;4 (Refs #691) · [`54970f195fc4`](https://github.com/gmanldn/smoothcast/commit/54970f195fc4afe5ec9aa8132fb7879f8d3fe18f)
+
+- ⬜ **10:06:20 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`3dd304962f7f`](https://github.com/gmanldn/smoothcast/commit/3dd304962f7fbe5f7976dbaf715bb18325dce77b)
+
+- ⬜ **10:06:20 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`1d69af217691`](https://github.com/gmanldn/smoothcast/commit/1d69af217691e86e48df8ed4c9005d763a67c504)
+
+- 🟦 **10:06:15 · Refactor** — refactor(lifecycle): LifecycleMixin -&gt; LifecycleController, MainWindow bases 6-&gt;5 (Refs #691) · [`e2f148d6eabe`](https://github.com/gmanldn/smoothcast/commit/e2f148d6eabe8ab83085629e6cd1698f1df4f570)
+
+- 🟦 **10:04:38 · Refactor** — refactor(lifecycle): LifecycleMixin -&gt; LifecycleController, MainWindow bases 6-&gt;5 (Refs #691) · [`de12128b641f`](https://github.com/gmanldn/smoothcast/commit/de12128b641f7ecc72e24663051e11619584329d)
+
+- ⬜ **09:59:11 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`5b2bfb8538a0`](https://github.com/gmanldn/smoothcast/commit/5b2bfb8538a01bb000c8157800086282fa7b5751)
+
+- ⬜ **09:59:11 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`c629ebaf950f`](https://github.com/gmanldn/smoothcast/commit/c629ebaf950f911dc122422a959b0699a48e4a87)
+
+- 🟦 **09:58:58 · Refactor** — refactor(portal): PortalQueueMixin -&gt; PortalQueueController, MainWindow bases 7-&gt;6 (Refs #691) · [`62d62ceec9d8`](https://github.com/gmanldn/smoothcast/commit/62d62ceec9d8200c2b430d26c8817eaf71f78fe2)
+
+- ⬜ **09:55:36 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`9cee670fb2aa`](https://github.com/gmanldn/smoothcast/commit/9cee670fb2aa1cac6c5207508ec734aa68fac001)
+
+- ⬜ **09:55:36 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`00c9d1b77cda`](https://github.com/gmanldn/smoothcast/commit/00c9d1b77cda5b0cf5c65e382db812945e7ff6f6)
+
+- 🟦 **09:55:32 · Refactor** — refactor(ui): UiTimerMixin -&gt; UiTimerController, MainWindow bases 8-&gt;7 (Refs #691) · [`e5de328bb333`](https://github.com/gmanldn/smoothcast/commit/e5de328bb333dad6d27ffee83dbbf6c6a84fff8c)
+
+- 🟦 **09:53:51 · Refactor** — refactor(ui): UiTimerMixin -&gt; UiTimerController, MainWindow bases 8-&gt;7 (Refs #691) · [`372ae5584aa6`](https://github.com/gmanldn/smoothcast/commit/372ae5584aa6fe54e4fdce9700feab3a1c58a29f)
+
+- ⬜ **09:50:59 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`0e5fa18944fc`](https://github.com/gmanldn/smoothcast/commit/0e5fa18944fc048ad68ab065d045a13fbfd00df6)
+
+- ⬜ **09:50:59 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`907413030dff`](https://github.com/gmanldn/smoothcast/commit/907413030dff784ad6c193554fed67e66a128796)
+
+- 🟦 **09:50:46 · Refactor** — refactor(portal): PortalMixin -&gt; PortalController, MainWindow bases 9-&gt;8 (Refs #691) · [`afd34580021f`](https://github.com/gmanldn/smoothcast/commit/afd34580021fe437dfe791e4045903e0d9bc23c6)
+
+- ⬜ **09:46:45 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`30f7f50526db`](https://github.com/gmanldn/smoothcast/commit/30f7f50526db2fce80f87345c37ac8175af30157)
+
+- ⬜ **09:46:45 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`6181c21ceeb4`](https://github.com/gmanldn/smoothcast/commit/6181c21ceeb4b2a529fd611cd441de63a2976577)
+
+- 🟦 **09:46:40 · Refactor** — refactor(portal): PortalHostMixin -&gt; PortalHostController (Refs #691) · [`74649177ce50`](https://github.com/gmanldn/smoothcast/commit/74649177ce5028f331cdf2a31f000a35d47c7996)
+
+- 🟦 **09:44:56 · Refactor** — refactor(portal): PortalHostMixin -&gt; PortalHostController (Refs #691) · [`c0eb4f1d6d3a`](https://github.com/gmanldn/smoothcast/commit/c0eb4f1d6d3a272e2063122c7ccaa9319809e2e3)
+
+- ⬜ **09:41:35 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`269840f09be8`](https://github.com/gmanldn/smoothcast/commit/269840f09be84fc25dc1aa1d2e3967f6f49d9667)
+
+- ⬜ **09:41:34 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`2afe4f3859b9`](https://github.com/gmanldn/smoothcast/commit/2afe4f3859b95a6e05bf0498c6b6c1e1fba4b957)
+
+- 🟦 **09:41:22 · Refactor** — refactor(portal): PortalRoomMixin -&gt; PortalRoomController (Refs #691) · [`8c71d6453765`](https://github.com/gmanldn/smoothcast/commit/8c71d6453765f0061a93b7da07c5ad89fe377bbc)
+
+- ⬜ **09:38:03 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`cd849c44b83d`](https://github.com/gmanldn/smoothcast/commit/cd849c44b83dbc071a1e07dede888c959d9cf7c0)
+
+- ⬜ **09:38:03 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`beb424a60e4e`](https://github.com/gmanldn/smoothcast/commit/beb424a60e4e2251f14255d1cb45ad8efeea7041)
+
+- 🟦 **09:37:51 · Refactor** — refactor(portal): PortalUploadRecoveryMixin becomes composed PortalUploadRecoveryController (Refs #691) · [`84dc531c8c4c`](https://github.com/gmanldn/smoothcast/commit/84dc531c8c4c1fe15b0426c63c03622d7a947d27)
+
+- ⬜ **09:34:50 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`2664d9d74ed3`](https://github.com/gmanldn/smoothcast/commit/2664d9d74ed38be08cf8bc98b027682b991e330c)
+
+- ⬜ **09:34:50 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`9bb595d69afb`](https://github.com/gmanldn/smoothcast/commit/9bb595d69afbdd58d2f35bba92543192071e7359)
+
+- 🟦 **09:34:37 · Refactor** — refactor(network-activity): NetworkActivityMixin becomes composed NetworkActivityController (Refs #691) · [`f70f010956b7`](https://github.com/gmanldn/smoothcast/commit/f70f010956b78eb87cd397f797687626d7bb4000)
+
+- ⬜ **09:30:33 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`ed05c905663d`](https://github.com/gmanldn/smoothcast/commit/ed05c905663d8fd82909fee4537d6f3341ab5ea6)
+
+- ⬜ **09:30:33 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`202dd9c4e472`](https://github.com/gmanldn/smoothcast/commit/202dd9c4e472d8781bfc0c091b8936c37ce99eb0)
+
+- 🟦 **09:30:20 · Refactor** — refactor(settings): SettingsCardMixin becomes composed SettingsCardController; bases 10-&gt;9 (Refs #691) · [`1b476e620242`](https://github.com/gmanldn/smoothcast/commit/1b476e6202424f5f35c370705b76c41e4a4bfe80)
+
+- ⬜ **09:15:02 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`40e38fe8a3aa`](https://github.com/gmanldn/smoothcast/commit/40e38fe8a3aa792fe9a27594ac00af95edabb7d0)
+
+- ⬜ **09:15:02 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`6de7e9ec3302`](https://github.com/gmanldn/smoothcast/commit/6de7e9ec33023f65920a54a28bd596100c5be050)
+
+- 🟦 **09:14:49 · Refactor** — refactor(subtitles): SubtitleFileMixin becomes composed SubtitleFileController; bases 11-&gt;10 (Refs #691) · [`d0aa639db0cc`](https://github.com/gmanldn/smoothcast/commit/d0aa639db0ccf3917296848017305436e77ad88b)
+
+- ⬜ **09:11:53 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`e56b15b4c6a4`](https://github.com/gmanldn/smoothcast/commit/e56b15b4c6a412ac4e09f5e4a4d6a7611f1c4ded)
+
+- ⬜ **09:11:53 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`6410bfd5edad`](https://github.com/gmanldn/smoothcast/commit/6410bfd5edadfebbd482f0ec50e449bfc82efee0)
+
+- 🟦 **09:11:41 · Refactor** — refactor(join-slate): JoinSlateMixin becomes composed JoinSlateController; bases 12-&gt;11 (Refs #691) · [`d53167cd9753`](https://github.com/gmanldn/smoothcast/commit/d53167cd975382a8efef9c8db64ff08a4b27fce8)
+
+- ⬜ **09:09:33 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`ae725d3f918d`](https://github.com/gmanldn/smoothcast/commit/ae725d3f918decd0457a10317a0a1b0257798999)
+
+- ⬜ **09:09:33 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`2a4e717bf6cf`](https://github.com/gmanldn/smoothcast/commit/2a4e717bf6cfbceb60716070a76e1ee954457fd2)
+
+- 🟦 **09:09:21 · Refactor** — refactor(find): FindMixin becomes composed FindController; bases 13-&gt;12 (Refs #691) · [`7a369f543768`](https://github.com/gmanldn/smoothcast/commit/7a369f543768fe08fb1fe0c832a306a3522afe8c)
+
+- ⬜ **09:07:27 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`cfe8df78f125`](https://github.com/gmanldn/smoothcast/commit/cfe8df78f12504a6b43afdab540f899ae13ca2ab)
+
+- ⬜ **09:07:27 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`7ee37e6398f7`](https://github.com/gmanldn/smoothcast/commit/7ee37e6398f74f9b97984d7fb39a892b124a2f22)
+
+- 🟦 **09:07:15 · Refactor** — refactor(room): RoomCheckpointUiMixin becomes composed RoomCheckpointController; bases 14-&gt;13 (Refs #691) · [`8ecc6c91daa3`](https://github.com/gmanldn/smoothcast/commit/8ecc6c91daa3b8abc05eb1c950c577ab74069fec)
+
+- ⬜ **09:04:34 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`8a7dd4537d0c`](https://github.com/gmanldn/smoothcast/commit/8a7dd4537d0c5bcb8ac4dee3714d26f060c814a7)
+
+- ⬜ **09:04:34 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`5d66f6a7527d`](https://github.com/gmanldn/smoothcast/commit/5d66f6a7527d4e91950cb325a6f8fb136bb35e19)
+
+- 🟦 **09:04:22 · Refactor** — refactor(subtitles): SubtitleMixin becomes composed SubtitleController; bases 15-&gt;14 (Refs #691) · [`1109a22ac828`](https://github.com/gmanldn/smoothcast/commit/1109a22ac828c48a6db1c8e695961a738e36f893)
+
+- ⬜ **09:00:56 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`170874bc5d93`](https://github.com/gmanldn/smoothcast/commit/170874bc5d9391bec4fea163ce830e879ea2936e)
+
+- ⬜ **09:00:56 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`cf9940b3ff9d`](https://github.com/gmanldn/smoothcast/commit/cf9940b3ff9d02fdeb3cb0672fde66fa4a4854ae)
+
+- 🟦 **09:00:43 · Refactor** — refactor(audio-sync): AudioSyncMixin becomes composed AudioSyncController; bases 16-&gt;15 (Refs #691) · [`16be823a3966`](https://github.com/gmanldn/smoothcast/commit/16be823a39666b1814e9d9dff01ef891777acd6c)
+
+- ⬜ **08:58:12 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`f7743b1304be`](https://github.com/gmanldn/smoothcast/commit/f7743b1304beedbbc21c4290a3eb5d7a807332bc)
+
+- ⬜ **08:58:12 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`b30b9137602a`](https://github.com/gmanldn/smoothcast/commit/b30b9137602a9e0690efcd347ac3cf79e94be53b)
+
+- 🟦 **08:58:08 · Refactor** — refactor(retry): RetryMixin becomes composed RetryController; MainWindow bases 17-&gt;16 (Refs #691) · [`15b521cd711f`](https://github.com/gmanldn/smoothcast/commit/15b521cd711ffb6a71a55597ff33b3218c7386e2)
+
+- 🟦 **08:56:01 · Refactor** — refactor(retry): RetryMixin becomes composed RetryController; MainWindow bases 17-&gt;16 (Refs #691) · [`86adb93900ba`](https://github.com/gmanldn/smoothcast/commit/86adb93900ba735dac112334e74d48f4cdfce6c3)
+
+- ⬜ **08:52:29 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`d09e87e78155`](https://github.com/gmanldn/smoothcast/commit/d09e87e78155e950da8e76612dda1b0a73113d89)
+
+- ⬜ **08:52:29 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`c04133be63af`](https://github.com/gmanldn/smoothcast/commit/c04133be63af33d08e0846f1aabc8ce1c40f01f6)
+
+- 🟦 **08:52:17 · Refactor** — refactor(retry): GTK-free retry\_component holds identity/guard/label rules (Refs #691) · [`5dbd65a68408`](https://github.com/gmanldn/smoothcast/commit/5dbd65a68408556153e3e8970874ddd109785aa4)
+
+- ⬜ **08:49:23 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`a07fe2d14061`](https://github.com/gmanldn/smoothcast/commit/a07fe2d1406182ede2e2aa7676c0bed7a8f8a7f0)
+
+- ⬜ **08:49:22 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`81ab041162c0`](https://github.com/gmanldn/smoothcast/commit/81ab041162c069d0d584cb06c0c276da86797ab9)
+
+- 🟦 **08:49:10 · Refactor** — refactor(queue): QueueComponent.advance\_revision owns portal revision rule (Refs #691) · [`5eca5c1a83b7`](https://github.com/gmanldn/smoothcast/commit/5eca5c1a83b73a9c741d6b1da4f8f87bb994f77e)
+
+- ⬜ **08:47:18 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`c053fafd2caa`](https://github.com/gmanldn/smoothcast/commit/c053fafd2caa96b69b095d910203e416cc27e1e6)
+
+- ⬜ **08:47:18 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`6b47b244d3b2`](https://github.com/gmanldn/smoothcast/commit/6b47b244d3b27d1129d219a408906905baf54980)
+
+- 🟦 **08:47:06 · Refactor** — refactor(queue): QueueComponent.prune\_records owns provenance pruning (Refs #691) · [`805b95571d80`](https://github.com/gmanldn/smoothcast/commit/805b95571d809300103488413010f553ef3ecb2a)
+
+- ⬜ **08:45:17 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`0016d18220e3`](https://github.com/gmanldn/smoothcast/commit/0016d18220e316e2fbb32c71d779179b36c09389)
+
+- ⬜ **08:45:17 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`5d649a2d4246`](https://github.com/gmanldn/smoothcast/commit/5d649a2d42465391706485a4e02084e95b88ffd2)
+
+- 🟦 **08:45:03 · Refactor** — refactor(queue): QueueComponent.total\_duration owns summary duration rule (Refs #691) · [`582f1ba0f922`](https://github.com/gmanldn/smoothcast/commit/582f1ba0f92265f7f47af5a4192247466df0e2b4)
+
+- ⬜ **08:43:11 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`77cc50058fb2`](https://github.com/gmanldn/smoothcast/commit/77cc50058fb2822a7fba65699c6392db85b4f392)
+
+- ⬜ **08:43:11 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`59b090558061`](https://github.com/gmanldn/smoothcast/commit/59b0905580611019f10dc5e3dc54f8510df9a92e)
+
+- 🟪 **08:43:07 · Tests** — test(a11y): clipped\_labels positive/negative control with GTK-free fakes (Refs #449) · [`aa3ae5712d5d`](https://github.com/gmanldn/smoothcast/commit/aa3ae5712d5d5f9a86f5d734b60bc59029ec4340)
+
+- ⬜ **08:41:18 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`e76ee56be22a`](https://github.com/gmanldn/smoothcast/commit/e76ee56be22ae10f0b3dfa3f8705d37144ea9de0)
+
+- ⬜ **08:41:18 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`87a9775a1369`](https://github.com/gmanldn/smoothcast/commit/87a9775a1369ea46010e040481091a4cc02e3064)
+
+- 🟥 **08:41:06 · Fix** — fix(a11y): apply 200% scale via CSS font-size (xft-dpi did not take); scale override knob (Refs #449) · [`8e34f61a4732`](https://github.com/gmanldn/smoothcast/commit/8e34f61a47323518272296184015af8471c488be)
+
+- ⬜ **08:37:37 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`41f4d728705e`](https://github.com/gmanldn/smoothcast/commit/41f4d728705ebe091635dfbda381fbbac1e58c68)
+
+- ⬜ **08:37:37 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`6c5bd60f7ac5`](https://github.com/gmanldn/smoothcast/commit/6c5bd60f7ac5ae27523f3be3cff05506d8cad903)
+
+- 🟪 **08:37:25 · Tests** — test(a11y): opt-in 200% text-scale clipped-label probe in isolated walk (Refs #449) · [`f3935415b036`](https://github.com/gmanldn/smoothcast/commit/f3935415b0362670265a1f101b5cc645b30c7b16)
+
+- ⬜ **08:34:48 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`08070ef3d4de`](https://github.com/gmanldn/smoothcast/commit/08070ef3d4de63a045025c50c9eea2349e3d9b90)
+
+- ⬜ **08:34:48 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`210e2a5956b2`](https://github.com/gmanldn/smoothcast/commit/210e2a5956b2d0315bd855921806db4ccfbf61c2)
+
+- 🟪 **08:34:43 · Tests** — test(portal): throttled 768/1440 upload progress cadence p95 (Refs #570) · [`3052253417d9`](https://github.com/gmanldn/smoothcast/commit/3052253417d955ee3b1497097ab9dcff3e4a8ef6)
+
+- ⬜ **08:31:03 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`32c74f73d578`](https://github.com/gmanldn/smoothcast/commit/32c74f73d5789de2a6ca14e8695fcf0ca988a019)
+
+- ⬜ **08:31:03 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`80062fc9e6f8`](https://github.com/gmanldn/smoothcast/commit/80062fc9e6f8c11d8a41084bad52a5f328bcbc2d)
+
+- 🟪 **08:30:58 · Tests** — test(portal): busy receiver at completion shows guidance, no false success (Refs #570) · [`f48fd8b7cd26`](https://github.com/gmanldn/smoothcast/commit/f48fd8b7cd26bbb56e254d102b3bd783bf823379)
+
+- ⬜ **08:28:26 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`c52bc9681931`](https://github.com/gmanldn/smoothcast/commit/c52bc9681931887c31c3adf6d5f19826586b7536)
+
+- ⬜ **08:28:25 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`56f61dd7f6d3`](https://github.com/gmanldn/smoothcast/commit/56f61dd7f6d3bab56eddbc116894dc4c0c5ea54d)
+
+- 🟪 **08:28:20 · Tests** — test(portal): receiver change after confirm forces reconfirmation (Refs #570) · [`2638ac787487`](https://github.com/gmanldn/smoothcast/commit/2638ac78748707a30dbee35028106eb63c2ca5e1)
+
+- ⬜ **08:25:48 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`50cd9df8639c`](https://github.com/gmanldn/smoothcast/commit/50cd9df8639c7d95a8b5df1661e830ca95760713)
+
+- ⬜ **08:25:47 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`4d806f5fc6bc`](https://github.com/gmanldn/smoothcast/commit/4d806f5fc6bc5293f66e78a7826273848b9aee0e)
+
+- 🟪 **08:25:43 · Tests** — test(portal): cast-confirm journey, no target and declined confirm (Refs #570) · [`e7967ad92b40`](https://github.com/gmanldn/smoothcast/commit/e7967ad92b407dc4643f4f90cd5f318f8eaea13a)
+
+- ⬜ **08:23:07 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`edb5b75719e6`](https://github.com/gmanldn/smoothcast/commit/edb5b75719e6b088f276a78f1ab54dbe580b7a62)
+
+- ⬜ **08:23:07 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`b5fa3ce33791`](https://github.com/gmanldn/smoothcast/commit/b5fa3ce33791dd751502ff3f4acfd602ccc276a2)
+
+- 🟪 **08:23:03 · Tests** — test(portal): two phones upload concurrently without crosstalk (Refs #570) · [`260636b77a9b`](https://github.com/gmanldn/smoothcast/commit/260636b77a9b17d891f4b7f55915d3b9d5909b02)
+
+- ⬜ **08:20:26 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`0d0dc7b74e1b`](https://github.com/gmanldn/smoothcast/commit/0d0dc7b74e1bdf41d3bc9f4d6d59d0fb8826cb36)
+
+- ⬜ **08:20:26 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`81340880bcb8`](https://github.com/gmanldn/smoothcast/commit/81340880bcb8604082afd780dbe2cb5a9374a65f)
+
+- 🟪 **08:20:22 · Tests** — test(portal): browser refuses a different file on resume, accepts the original (Refs #570) · [`9d5a40349c33`](https://github.com/gmanldn/smoothcast/commit/9d5a40349c332b7d186e581bdc9a897a265eca1b)
+
+- ⬜ **08:17:59 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`6e1524a059aa`](https://github.com/gmanldn/smoothcast/commit/6e1524a059aaf8a31a8a6178a3048a4cfa083f77)
+
+- ⬜ **08:17:59 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`ba3506f530e4`](https://github.com/gmanldn/smoothcast/commit/ba3506f530e4377a71777aa457edd06d2b7b72fa)
+
+- 🟪 **08:17:55 · Tests** — test(portal): browser reload then reselect resumes upload once (Refs #570) · [`4c630dd77403`](https://github.com/gmanldn/smoothcast/commit/4c630dd774035217a9e4986ef1105ef91fa46f66)
+
+- ⬜ **08:15:18 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`107a7aab17c7`](https://github.com/gmanldn/smoothcast/commit/107a7aab17c75dc871d57b1459c6b537fb8d6286)
+
+- ⬜ **08:15:18 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`f5b3d4ae312b`](https://github.com/gmanldn/smoothcast/commit/f5b3d4ae312baa8f4d40ad3095aaf3915a88edca)
+
+- 🟪 **08:15:14 · Tests** — test(portal): browser pause then resume delivers once (Refs #570) · [`b826af5b6740`](https://github.com/gmanldn/smoothcast/commit/b826af5b67409a9466400824838881c6c6fc7990)
+
+- ⬜ **08:11:14 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`3c9bcb4a3f21`](https://github.com/gmanldn/smoothcast/commit/3c9bcb4a3f21996617ca46f71b9d9852334d389a)
+
+- ⬜ **08:11:14 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`e051d9bf52c3`](https://github.com/gmanldn/smoothcast/commit/e051d9bf52c3ab4ca4fb5293f02b3b5d420de4c3)
+
+- 🟥 **08:11:10 · Fix** — fix(portal): show Cancel/Pause once an upload session exists; browser cancel test (Refs #570) · [`3e84c44e7746`](https://github.com/gmanldn/smoothcast/commit/3e84c44e77465257990ed5fbd95a20f1bae64181)
+
+- ⬜ **07:58:22 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`dabf921f0423`](https://github.com/gmanldn/smoothcast/commit/dabf921f04236624e4ee11d715b93dcfcdaa858f)
+
+- 🟥 **07:58:22 · Fix** — fix(lint): ffprobe size stat uses explicit suppress; restores silent-swallow ratchet (Refs #207) · [`3dd2974130c2`](https://github.com/gmanldn/smoothcast/commit/3dd2974130c2d8e0c30d74483bb0035d4854943d)
+
+- ⬜ **07:58:22 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`4e6f132ce3f5`](https://github.com/gmanldn/smoothcast/commit/4e6f132ce3f5311bdb025c9a53572d49f879cfd1)
+
+- 🟪 **07:56:10 · Tests** — test(cast): measure intent, LOAD and playback confirmation separately (Refs #737) · [`d233f5bc6340`](https://github.com/gmanldn/smoothcast/commit/d233f5bc6340e23124b13d5b438447fef236493d)
+
+- 🟦 **07:55:06 · Performance** — perf(upload): resume progressive MP4 index scans (Refs #735) (Refs #735) · [`23db532153e3`](https://github.com/gmanldn/smoothcast/commit/23db532153e3cb70f3216c583619876127940ffa)
+
+- 🟥 **07:53:41 · Fix** — fix(screens): serialize and coalesce browser playback reports (Refs #755) · [`90885b759278`](https://github.com/gmanldn/smoothcast/commit/90885b759278cdfaa226fe55a5a988488ca49a52)
+
+- ⬜ **07:52:02 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`92d254387dfd`](https://github.com/gmanldn/smoothcast/commit/92d254387dfdce920ff177cb6f7e8c4086028c34)
+
+- ⬜ **07:52:02 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`4544dfdd6f4b`](https://github.com/gmanldn/smoothcast/commit/4544dfdd6f4b71a3ec1355b85b7dd61d48962a40)
+
+- 🟪 **07:50:32 · Tests** — test(portal): guest upload card fits 320/768/1440 px without overflow (Refs #570) · [`1af2461d5d98`](https://github.com/gmanldn/smoothcast/commit/1af2461d5d980ea8cfaaf60dde633b706e29cc31)
+
+- 🟦 **07:49:30 · Performance** — perf(cast): wake startup confirmation from receiver push status (Refs #728) · [`621159852ac5`](https://github.com/gmanldn/smoothcast/commit/621159852ac5b1bbca12fe174f2f04633619ff60)
+
+- 🟥 **07:46:14 · Fix** — fix(dlna): preserve playback state within a shared SOAP status budget (Refs #726) · [`fc48ba4a2350`](https://github.com/gmanldn/smoothcast/commit/fc48ba4a2350b33c54adb64748847cb1a4234bde)
+
+- ⬜ **07:44:18 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`4f0adaeb45f4`](https://github.com/gmanldn/smoothcast/commit/4f0adaeb45f43c808224d7c1a2039323f3075f0c)
+
+- 🟪 **07:44:18 · Tests** — test(queue): headless QueueComponent scenario, no GTK import (Refs #691) · [`c612518aa9d0`](https://github.com/gmanldn/smoothcast/commit/c612518aa9d074429bfd2547da9c52f56b056e61)
+
+- ⬜ **07:44:18 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`6b53020d867b`](https://github.com/gmanldn/smoothcast/commit/6b53020d867b07232b87beae692b377f9b5cd670)
+
+- 🟦 **07:43:40 · Performance** — perf(dlna): reuse recent successful receiver format negotiation (Refs #725) · [`591f2add0865`](https://github.com/gmanldn/smoothcast/commit/591f2add0865407d128cb1ba496d0dc1a3fb4dae)
+
+- ⬜ **07:43:18 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`51ffa1cb65e2`](https://github.com/gmanldn/smoothcast/commit/51ffa1cb65e2f6c3358173672115cdece59d2713)
+
+- 🟥 **07:43:18 · Fix** — fix(types): narrow duration in screen play so mypy passes (Refs #588) · [`5529b1581bf5`](https://github.com/gmanldn/smoothcast/commit/5529b1581bf5247a70b3761c933338f8418dcab6)
+
+- ⬜ **07:43:18 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`3faf610ff1dc`](https://github.com/gmanldn/smoothcast/commit/3faf610ff1dc95c9d61afd60fcf5812005e5b0fe)
+
+- ⬜ **07:41:28 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`87475d771c67`](https://github.com/gmanldn/smoothcast/commit/87475d771c677ec9fb1fed9a9eca65cfa5a65452)
+
+- ⬜ **07:41:28 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`a368b14e25f7`](https://github.com/gmanldn/smoothcast/commit/a368b14e25f7d2adc1bf8d0bc7f9f32678297250)
+
+- 🟥 **07:41:27 · Fix** — fix(picker): treat conflicting fresh ready/foreign-busy as temporarily unavailable (Refs #743) · [`92b31c6826be`](https://github.com/gmanldn/smoothcast/commit/92b31c6826be73cbf6e939458eb4f568560e0862)
+
+- 🟥 **07:41:27 · Fix** — fix(picker): treat conflicting fresh ready/foreign-busy as temporarily unavailable (Refs #743) · [`a8ab472f0607`](https://github.com/gmanldn/smoothcast/commit/a8ab472f0607b3a739d324175e5790d54d72b6c5)
+
+- 🟦 **07:40:56 · Performance** — perf(hls): validate fMP4 init once per playlist check (Refs #731) · [`6130190a0570`](https://github.com/gmanldn/smoothcast/commit/6130190a057088a74b45245980b4a53a82a27f35)
+
+- 🟦 **07:39:21 · Performance** — perf(dlna): start renderer descriptions while SSDP replies arrive (Refs #724) · [`2187dff5aa2f`](https://github.com/gmanldn/smoothcast/commit/2187dff5aa2f27b2be3b2e99009329ed032eb983)
+
+- 🟪 **07:38:19 · Tests** — test(msi): verify user settings survive lifecycle (Refs #532) · [`0f2e05a9fc92`](https://github.com/gmanldn/smoothcast/commit/0f2e05a9fc9200b4c95a527be2153c2d6b90864f)
+
+- 🟦 **07:37:31 · Performance** — perf(hls): skip HLS sampling when restoring a direct cast (Refs #732) · [`f3c5de4b99c7`](https://github.com/gmanldn/smoothcast/commit/f3c5de4b99c74375827a71a489735388a69e5b78)
+
+- ⬜ **07:36:07 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`e6ab31c5ee01`](https://github.com/gmanldn/smoothcast/commit/e6ab31c5ee018737d4557b7ce686e0c731dd4cd7)
+
+- ⬜ **07:36:07 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`26073165149f`](https://github.com/gmanldn/smoothcast/commit/26073165149fb98bd23c39a668028b35b5f293ed)
+
+- ⬜ **07:35:38 · Maintenance** — chore(baseline): rebaseline queue\_component.py 40-&gt;46 lines for QueueComponent.move (Refs #691) · [`38bcfac55438`](https://github.com/gmanldn/smoothcast/commit/38bcfac554386624be1903617fca275809afb85f)
+
+- 🟥 **07:34:34 · Fix** — fix(hls): stop retired samplers from publishing into a replacement cast (Refs #734) · [`5a0b4a69a072`](https://github.com/gmanldn/smoothcast/commit/5a0b4a69a072f0cb068aad35a99cfc6cdac3ba5a)
+
+- 🟦 **07:33:42 · Performance** — perf(screens): avoid fetching full room status to start playback (Refs #756) · [`819e20c2c4e3`](https://github.com/gmanldn/smoothcast/commit/819e20c2c4e39e21b345ace0eabe345a244c0b6d)
+
+- ⬜ **07:31:13 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`2e4c34be9796`](https://github.com/gmanldn/smoothcast/commit/2e4c34be979638c1366335784cd381a762b9abd5)
+
+- 🟦 **07:31:13 · Refactor** — refactor(queue): clear\_queue uses QueueComponent (Refs #691) · [`6b4ec84bf84f`](https://github.com/gmanldn/smoothcast/commit/6b4ec84bf84fcbeaf46460a5f4d8d541479cfb5d)
+
+- ⬜ **07:31:13 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`c2243c8a265f`](https://github.com/gmanldn/smoothcast/commit/c2243c8a265feea72a3f7ecae6d796d9fbd8687c)
+
+- 🟥 **07:30:49 · Fix** — fix(hls): recover completed playback on its advertised port (Refs #730) · [`84c83d7ad5b7`](https://github.com/gmanldn/smoothcast/commit/84c83d7ad5b7399b4efe8c63e30b6a5116021a05)
+
+- 🟦 **07:29:09 · Performance** — perf(screens): wake only the browser with an order or registration change (Refs #757) · [`3aa80fec29fe`](https://github.com/gmanldn/smoothcast/commit/3aa80fec29fe861fb5a325d7017e75a7ed3e0cb9)
+
+- 🟪 **07:26:39 · Tests** — test: repair stale headless and UI parity checks (Refs #699) · [`a2acd87fd9ea`](https://github.com/gmanldn/smoothcast/commit/a2acd87fd9ea3c3674016a61061d0a61c9857daf)
+
+- 🟥 **07:25:48 · Fix** — fix(encoder): bound FFmpeg diagnostics before retry (Refs #733) · [`aa1305cf8426`](https://github.com/gmanldn/smoothcast/commit/aa1305cf84266b715fc76d7efdc5532efc8ea4ae)
+
+- ⬜ **07:25:11 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`d069557f4c31`](https://github.com/gmanldn/smoothcast/commit/d069557f4c31e581a31ab3b4bab72df8d1567328)
+
+- ⬜ **07:25:10 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`d2edfdfdffa1`](https://github.com/gmanldn/smoothcast/commit/d2edfdfdffa12254b614bc32afa29d483310aa44)
+
+- 🟦 **07:25:10 · Refactor** — refactor(queue): portal move uses QueueComponent (Refs #691) · [`4431a425486b`](https://github.com/gmanldn/smoothcast/commit/4431a425486b28cd384fa80d9af5f696a69e1dd1)
+
+- 🟥 **07:23:50 · Fix** — fix(mesh): discard obsolete endpoint probe results (Refs #742) · [`427940cb617c`](https://github.com/gmanldn/smoothcast/commit/427940cb617c221e44f63665f05788cd3328f91d)
+
+- 🟥 **07:20:43 · Fix** — fix(screens): report terminal conversion stalls once and respect pause (Refs #754) · [`3a745b0c7fff`](https://github.com/gmanldn/smoothcast/commit/3a745b0c7fff60649972388b0993951ed289269c)
+
+- 🟥 **07:17:50 · Fix** — fix(mesh): rotate reachability probes across visible receivers (Refs #741) · [`8674a42fd8a0`](https://github.com/gmanldn/smoothcast/commit/8674a42fd8a08de93a67942de26c7a4415239b0f)
+
+- ⬜ **07:17:11 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`5ded1212e084`](https://github.com/gmanldn/smoothcast/commit/5ded1212e084d480aa31230f2e4036f77f327f60)
+
+- 🟪 **07:17:11 · Tests** — test: ratchet against new hard-coded paths (Refs #701) · [`9e49aba31794`](https://github.com/gmanldn/smoothcast/commit/9e49aba31794e0bb6f0e9fc2d50d7256ee85f901)
+
+- ⬜ **07:17:11 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`b88bb60958be`](https://github.com/gmanldn/smoothcast/commit/b88bb60958be2533b132fe1dd0319abe13416c8f)
+
+- 🟥 **07:15:03 · Fix** — fix(cast): release the registry lock before disconnecting rejected receivers (Refs #722) · [`51f673c9e95f`](https://github.com/gmanldn/smoothcast/commit/51f673c9e95fbf4089815498bd6c9ea12a500bba)
+
+- ⬜ **07:14:16 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`b1ae8090ee99`](https://github.com/gmanldn/smoothcast/commit/b1ae8090ee99d887d228f3ba2980607e6404688d)
+
+- ⬜ **07:14:16 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`c429d044fc06`](https://github.com/gmanldn/smoothcast/commit/c429d044fc062b4fc3ccc968264319cf66160541)
+
+- 🟥 **07:12:08 · Fix** — fix(screen): bound automatic transcode recovery budget per play generation (Refs #754) · [`203386f61357`](https://github.com/gmanldn/smoothcast/commit/203386f61357d2d7ddaf4a0655399ddca4c4d99e)
+
+- ⬜ **07:08:08 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`3453a14d606f`](https://github.com/gmanldn/smoothcast/commit/3453a14d606fae591ffeba25469008cb7d2660af)
+
+- 🟩 **07:08:08 · Feature** — feat: Stripe Payment Link donate entry in About dialog (Refs #763) · [`71b88a2396fd`](https://github.com/gmanldn/smoothcast/commit/71b88a2396fd326e67798d73b4592701a6745656)
+
+- ⬜ **07:08:08 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`abccc187ca48`](https://github.com/gmanldn/smoothcast/commit/abccc187ca485cc82afa234c8da80a85f8ba4072)
+
+- ⬜ **07:07:04 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`002bcaa3fc58`](https://github.com/gmanldn/smoothcast/commit/002bcaa3fc58414c7dd3c03e8ef91835daa5b0a3)
+
+- ⬜ **07:07:04 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`188c74d6b268`](https://github.com/gmanldn/smoothcast/commit/188c74d6b268810b25ad314571905a13f31ed8c0)
+
+- 🟥 **07:07:01 · Fix** — fix(tests): fix the three #708 shared-model reds instead of quarantining them · [`f8c509319277`](https://github.com/gmanldn/smoothcast/commit/f8c5093192776a6084c6fdec3d100e8a4afa766b)
+
+- ⬜ **07:02:41 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`760c9b2714f5`](https://github.com/gmanldn/smoothcast/commit/760c9b2714f59a89e4385068b723d23b6c5c1c99)
+
+- ⬜ **07:02:41 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`03e3b0fcca64`](https://github.com/gmanldn/smoothcast/commit/03e3b0fcca64dbaf045b52eb62fd8e7fda34217c)
+
+- 🟪 **07:02:39 · Tests** — test: update DLNA scan contracts for #718/#720; quarantine the #708 shared-model reds with owner and expiry (Refs #700) · [`3ccd433d1eea`](https://github.com/gmanldn/smoothcast/commit/3ccd433d1eeadb10d8653affe430ec7179351d0d)
+
+- ⬜ **07:00:51 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`05f152e4f920`](https://github.com/gmanldn/smoothcast/commit/05f152e4f92073a441e292dc3ff858aa0eb287d9)
+
+- ⬜ **07:00:51 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`d243c0d49f04`](https://github.com/gmanldn/smoothcast/commit/d243c0d49f044db5852990eca6a858a11b3fb70f)
+
+- 🟩 **07:00:41 · Feature** — feat(encode-plan): rotation + VAAPI GPU round trip in the pure planner; golden-argv matrix (Refs #697) · [`cfac5ead0ad4`](https://github.com/gmanldn/smoothcast/commit/cfac5ead0ad4ec6afe199fc51b21b5c0ccd54d3e)
+
+- ⬜ **06:58:53 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`1a5478d3c31d`](https://github.com/gmanldn/smoothcast/commit/1a5478d3c31d833e060e62b2cadc829e490eb0dc)
+
+- ⬜ **06:58:53 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`953b511a6cd4`](https://github.com/gmanldn/smoothcast/commit/953b511a6cd42c2aae9e27ff7561ee6c94ccf9f3)
+
+- 🟥 **06:56:38 · Fix** — fix(fence): serialize claim/accept/release/revoke/owners with a lock for atomic node claims (Refs #739) · [`9964cf43cbe1`](https://github.com/gmanldn/smoothcast/commit/9964cf43cbe194205cf44f1eb3b84b75517bf441)
+
+- ⬜ **06:52:39 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`cfc0327f1008`](https://github.com/gmanldn/smoothcast/commit/cfc0327f100845bb0f4ee4fc920c6e522f909f43)
+
+- ⬜ **06:52:39 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`f57b6c154ea6`](https://github.com/gmanldn/smoothcast/commit/f57b6c154ea625ce705483eee2b6ec18d1fa5090)
+
+- 🟥 **06:52:35 · Fix** — fix(discovery): publish completed scan result before queued refresh (Refs #720) · [`c2f0c8f3da9b`](https://github.com/gmanldn/smoothcast/commit/c2f0c8f3da9bdbd3f79f874a59d729199c46eef6)
+
+- ⬜ **06:24:51 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`c547a2bc276b`](https://github.com/gmanldn/smoothcast/commit/c547a2bc276b6ae3eb38487a2165da5085c6f4e5)
+
+- ⬜ **06:24:51 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`59e5daa3e9d5`](https://github.com/gmanldn/smoothcast/commit/59e5daa3e9d55d71f59eca534b58121fa0b566b1)
+
+- 🟥 **06:24:39 · Fix** — fix(errors): unknown-state play/pause toggle reports cast.status\_unavailable (#207) · [`b253fa73b68c`](https://github.com/gmanldn/smoothcast/commit/b253fa73b68c29aa196bb3b9c3ef0069d1124606)
+
+- ⬜ **06:14:44 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`c75cb5982c91`](https://github.com/gmanldn/smoothcast/commit/c75cb5982c911fb76e61b38de2f6117132de2388)
+
+- ⬜ **06:14:44 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`10e85d97f913`](https://github.com/gmanldn/smoothcast/commit/10e85d97f91342fe9be6151bf68a9e5fff084dd6)
+
+- 🟪 **06:14:41 · Tests** — test(cast): cover stale media snapshots after reconnect; fix scan tests sharing one host (#202) · [`02e0fe9cf06a`](https://github.com/gmanldn/smoothcast/commit/02e0fe9cf06a3a6261265b123fa887d081331245)
+
+- ⬜ **06:11:20 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`ca1cf50d8a16`](https://github.com/gmanldn/smoothcast/commit/ca1cf50d8a1635c6ee9e2fa9b102ca64464ca9cd)
+
+- ⬜ **06:11:20 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`4490a1930da4`](https://github.com/gmanldn/smoothcast/commit/4490a1930da442ee754c8808d49453ba611a38dd)
+
+- 🟦 **06:11:17 · Performance** — perf(hls): check HLS startup readiness from the playlist, not the cache directory · [`c08db6d39503`](https://github.com/gmanldn/smoothcast/commit/c08db6d39503b0770aecce0e1581b4ecea61fcf0)
+
+- ⬜ **06:08:15 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`e0c1714a04a2`](https://github.com/gmanldn/smoothcast/commit/e0c1714a04a2e6799ca77c42bf60b30852264da8)
+
+- ⬜ **06:08:15 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`00227b3db602`](https://github.com/gmanldn/smoothcast/commit/00227b3db6026a9d62b0a41be7ff29bafce613fd)
+
+- 🟥 **06:08:11 · Fix** — fix(screens): rebuild a reclaimed screen's player from the host, not just the missed orders · [`0d0b428cf782`](https://github.com/gmanldn/smoothcast/commit/0d0b428cf782676aa307ed1b3a743d9e66f47400)
+
+- ⬜ **06:04:07 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`e37243944d24`](https://github.com/gmanldn/smoothcast/commit/e37243944d2429168c65b1c13f3ec9b7d18fa007)
+
+- ⬜ **06:04:07 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`22745933f7b2`](https://github.com/gmanldn/smoothcast/commit/22745933f7b2f6143622bd964163f8f791700105)
+
+- 🟥 **06:04:03 · Fix** — fix(screens): resync a screen whose poll cursor fell behind the mailbox · [`84d9571a9ec1`](https://github.com/gmanldn/smoothcast/commit/84d9571a9ec1e781119af7e5999fd263617601cf)
+
+- ⬜ **06:03:21 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`6a840ae8dfb7`](https://github.com/gmanldn/smoothcast/commit/6a840ae8dfb72961ba4b165c49a3735d8a74b7b9)
+
+- ⬜ **06:03:21 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`e5fb510265b2`](https://github.com/gmanldn/smoothcast/commit/e5fb510265b2428cc010394d45106eac50143638)
+
+- ⬜ **06:03:17 · Maintenance** — chore(complexity): budget the screen command-intent and mailbox-resync logic · [`515490329f93`](https://github.com/gmanldn/smoothcast/commit/515490329f93bcfd9234ba73f7ff092c97559b32)
+
+- ⬜ **05:59:30 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`093bf65182da`](https://github.com/gmanldn/smoothcast/commit/093bf65182da2cb2645715bf2eba7d1d7593eac1)
+
+- ⬜ **05:59:29 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`24179eafd1db`](https://github.com/gmanldn/smoothcast/commit/24179eafd1db5d01b7c12987fcea0f9498a16b58)
+
+- 🟥 **05:59:06 · Fix** — fix(screens): reject a reused command ID that carries a different intent · [`695596ad7f19`](https://github.com/gmanldn/smoothcast/commit/695596ad7f19cd1424e3777ff6e535ab820a45a5)
+
+- ⬜ **05:58:38 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`8b8f3790b4b2`](https://github.com/gmanldn/smoothcast/commit/8b8f3790b4b2bccb09de22ee4a2baf033eb39b4e)
+
+- 🟥 **05:58:38 · Fix** — fix: show why Update is unavailable (dirty checkout or wrong branch) instead of hiding the button (Refs #711) · [`4e055922921f`](https://github.com/gmanldn/smoothcast/commit/4e055922921f15a7ef5425d0017986af428d0479)
+
+- ⬜ **05:58:38 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`ce35889e1daf`](https://github.com/gmanldn/smoothcast/commit/ce35889e1daf61b5e4b46ed94b4aadb716d14e32)
+
+- ⬜ **05:58:07 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`2183c0d0b10d`](https://github.com/gmanldn/smoothcast/commit/2183c0d0b10dc1e277c28c7414324513804a8e7c)
+
+- ⬜ **05:58:07 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`16a10bebcf56`](https://github.com/gmanldn/smoothcast/commit/16a10bebcf563ed0f73c563d2290040b80408121)
+
+- ⬜ **05:58:03 · Maintenance** — chore(complexity): budget the #708 glance layout and #338 playback validation growth · [`6aa0b0c11347`](https://github.com/gmanldn/smoothcast/commit/6aa0b0c11347fe485d9f858a6ee44cdc062908d4)
+
+- 🟦 **05:39:44 · Performance** — perf: preserve receiver dropdown model across unchanged scans (Refs #721) · [`f210459598da`](https://github.com/gmanldn/smoothcast/commit/f210459598dada2db31714d28f52d1008bc16a5a)
+
+- ⬜ **05:38:11 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`e48b256db021`](https://github.com/gmanldn/smoothcast/commit/e48b256db0218e2102079fb395b58d8913ba32f0)
+
+- ⬜ **05:38:10 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`2c2a4e40248e`](https://github.com/gmanldn/smoothcast/commit/2c2a4e40248e2d3896c8363b105a7c1ba8aee7ce)
+
+- 🟥 **05:38:10 · Fix** — fix: preserve HDR filter error codes (Refs #207) · [`110abd0f1516`](https://github.com/gmanldn/smoothcast/commit/110abd0f1516db3cc7ebbdf4f584f74bffca6b1f)
+
+- ⬜ **05:36:43 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`03ac84dd9f43`](https://github.com/gmanldn/smoothcast/commit/03ac84dd9f435a308edc4514588e5bdf6e1d1a9c)
+
+- ⬜ **05:36:43 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`c1a6ebb8664f`](https://github.com/gmanldn/smoothcast/commit/c1a6ebb8664ff418963869c819a279dcbd585462)
+
+- 🟥 **05:36:38 · Fix** — fix(status): validate room playback measurements and codes (Refs #338) · [`e4e3693344a0`](https://github.com/gmanldn/smoothcast/commit/e4e3693344a00d2c078eb0b27abad90f9f22637e)
+
+- 🟦 **05:28:03 · Performance** — perf: reduce idle DLNA HTTP shutdown latency (Refs #727) · [`a8c35fec036e`](https://github.com/gmanldn/smoothcast/commit/a8c35fec036e14ce411db30b1fba9a4ef9f23619)
+
+- ⬜ **05:25:44 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`013b37ab6591`](https://github.com/gmanldn/smoothcast/commit/013b37ab6591acc044f9dc9d2697cf63ff3c388c)
+
+- ⬜ **05:25:44 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`5f1fb60d2448`](https://github.com/gmanldn/smoothcast/commit/5f1fb60d2448d43705d5d51a99cf2a3690cc0a27)
+
+- 🟥 **05:25:43 · Fix** — fix: code unavailable streaming interface failures (Refs #207) · [`7d22f3632f59`](https://github.com/gmanldn/smoothcast/commit/7d22f3632f5957d9eee947ee8dd71dd3eb061335)
+
+- ⬜ **05:24:42 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`a351c6350ad6`](https://github.com/gmanldn/smoothcast/commit/a351c6350ad643c92be08777982968c0b3004566)
+
+- ⬜ **05:24:42 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`a83ee270c8b4`](https://github.com/gmanldn/smoothcast/commit/a83ee270c8b4383ebc44a8402a96af170ac25bca)
+
+- 🟥 **05:24:38 · Fix** — fix(cast): refresh only from post-reconnect status (Refs #202) · [`9bb0fd5cef50`](https://github.com/gmanldn/smoothcast/commit/9bb0fd5cef5084fb4cb6a3f6c11304e57748ca01)
+
+- ⬜ **05:20:17 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`5258c63f6ae1`](https://github.com/gmanldn/smoothcast/commit/5258c63f6ae1f9206d37522fe6ea1d38f05fabfd)
+
+- 🟥 **05:20:17 · Fix** — fix(cast): require media evidence before reporting idle (Refs #202) · [`86d43fb2ddd4`](https://github.com/gmanldn/smoothcast/commit/86d43fb2ddd4ea3a1fa9f9613568e9523954c297)
+
+- ⬜ **05:20:17 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`f19c14bf353f`](https://github.com/gmanldn/smoothcast/commit/f19c14bf353f77d1f66d88c9e77f5076b5260679)
+
+- ⬜ **05:16:02 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`0fe72d010f4d`](https://github.com/gmanldn/smoothcast/commit/0fe72d010f4db62d88a4f441ae4d7c542abd2214)
+
+- ⬜ **05:16:01 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`082fc6f03099`](https://github.com/gmanldn/smoothcast/commit/082fc6f03099c998ff8d6485d815cb6383bbf476)
+
+- 🟥 **05:15:50 · Fix** — fix: preserve FFmpeg error codes during startup (Refs #207) · [`e3d40bf9a9ad`](https://github.com/gmanldn/smoothcast/commit/e3d40bf9a9ade6b639a04a5c883222618dbfb420)
+
+- ⬜ **05:14:11 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`fd61182c9894`](https://github.com/gmanldn/smoothcast/commit/fd61182c989479e9afe5f3a37e1a8b37cf0e1763)
+
+- ⬜ **05:14:10 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`4569fc7397f6`](https://github.com/gmanldn/smoothcast/commit/4569fc7397f6d0ab4d28e59c8c173689f0a7724a)
+
+- 🟥 **05:14:10 · Fix** — fix(cast): avoid treating partial receiver status as idle (Refs #202) · [`ba010b2a449c`](https://github.com/gmanldn/smoothcast/commit/ba010b2a449c1b1994c034977f21305a91b67338)
+
+- ⬜ **05:13:12 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`d3f17d1fd713`](https://github.com/gmanldn/smoothcast/commit/d3f17d1fd7133d56fb470d6da71767b5914e8545)
+
+- ⬜ **05:13:11 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`d4519f8e488c`](https://github.com/gmanldn/smoothcast/commit/d4519f8e488c6656427d1867fd7ac5c79e5ed250)
+
+- 🟦 **05:13:00 · Refactor** — refactor(ui): generate glance layout from shared model (Refs #708) · [`b75fd3c30cb3`](https://github.com/gmanldn/smoothcast/commit/b75fd3c30cb3f70c17ae8876cbcaccb9fdfb8119)
+
+- ⬜ **05:07:14 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`d4fe43e9122d`](https://github.com/gmanldn/smoothcast/commit/d4fe43e9122d0745d05ee9fa97a667051c358ec0)
+
+- ⬜ **05:07:14 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`67e349469e86`](https://github.com/gmanldn/smoothcast/commit/67e349469e86ef52961d709a1292748b31fb1ba0)
+
+- 🟥 **05:07:01 · Fix** — fix: code total streaming port conflicts (Refs #207) · [`a56f64ccbfb7`](https://github.com/gmanldn/smoothcast/commit/a56f64ccbfb72ef1527f422ac6f962bac4e3d953)
+
+- ⬜ **05:05:10 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`758b0c50f55b`](https://github.com/gmanldn/smoothcast/commit/758b0c50f55b68835f93509df6c2f501dd2e0cb4)
+
+- ⬜ **05:05:09 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`33af8c980f04`](https://github.com/gmanldn/smoothcast/commit/33af8c980f0485e715e06a974bcc693fd0abe53c)
+
+- 🟥 **05:05:09 · Fix** — fix(cast): deduplicate concurrent receiver registration (Refs #202) · [`dbb06e16182e`](https://github.com/gmanldn/smoothcast/commit/dbb06e16182e0a13da50f1125d7ed582aee82ee8)
+
+- ⬜ **05:04:24 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`a262964fd9d3`](https://github.com/gmanldn/smoothcast/commit/a262964fd9d32932d09b8168d1326e4618b3e170)
+
+- ⬜ **05:04:24 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`732f3d97322c`](https://github.com/gmanldn/smoothcast/commit/732f3d97322cead9c829be5709a47352ecf4e7bc)
+
+- 🟦 **05:04:06 · Refactor** — refactor(ui): share room glance labels across GTK and web (Refs #708) · [`742f801664c4`](https://github.com/gmanldn/smoothcast/commit/742f801664c4da0c066fa80692652ef7a8738415)
+
+- ⬜ **05:00:36 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`53162a1a3197`](https://github.com/gmanldn/smoothcast/commit/53162a1a3197961d172f13179521d2018e55ce6a)
+
+- ⬜ **05:00:36 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`c6364f006e7e`](https://github.com/gmanldn/smoothcast/commit/c6364f006e7e7e11c400bf9a3dbdbd31904b71a0)
+
+- 🟥 **05:00:35 · Fix** — fix: preserve options in Cast media timeout adapter (Refs #202) · [`7e4b4be1fee4`](https://github.com/gmanldn/smoothcast/commit/7e4b4be1fee4815079818f1f14fa52f51c563379)
+
+- ⬜ **05:00:09 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`f8aed8863487`](https://github.com/gmanldn/smoothcast/commit/f8aed8863487655292326c30183e081e08f6218a)
+
+- ⬜ **05:00:09 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`a6786a2abc32`](https://github.com/gmanldn/smoothcast/commit/a6786a2abc32f84c99bff9eb6ba0dd00b6964b08)
+
+- 🟩 **04:59:39 · Feature** — feat(room): name online people in Home glance (Refs #709) · [`2a366b25b95a`](https://github.com/gmanldn/smoothcast/commit/2a366b25b95a7e694baf75c37dd113ca99e20319)
+
+- ⬜ **04:57:09 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`0975a9494e19`](https://github.com/gmanldn/smoothcast/commit/0975a9494e19e833113f0c2113bb4c8cfe76957b)
+
+- ⬜ **04:57:08 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`fc9eaa73d0fc`](https://github.com/gmanldn/smoothcast/commit/fc9eaa73d0fcc6bca5a6dc9e840ff8247041f2cf)
+
+- 🟩 **04:56:55 · Feature** — feat(gtk): show room at a glance on the player card (Refs #709) · [`7b70f19c6853`](https://github.com/gmanldn/smoothcast/commit/7b70f19c68533690fad848e43e05626d5a71c3f0)
+
+- ⬜ **04:48:54 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`0ca096276fe8`](https://github.com/gmanldn/smoothcast/commit/0ca096276fe85139fd9e3c0c58c173917dcc1b32)
+
+- 🟥 **04:48:54 · Fix** — fix: bootstrap installed launcher from latest checkout; refresh complexity baseline after justified #745 recovery UI growth (Refs #579) · [`5fc67d7b980d`](https://github.com/gmanldn/smoothcast/commit/5fc67d7b980d40cfaf5ba74b956b767f3bde8520)
+
+- 🟥 **04:48:54 · Fix** — fix: update registered install before launcher handoff (Refs #579) · [`01453b6fb746`](https://github.com/gmanldn/smoothcast/commit/01453b6fb7467d83fc72099c947056202978d794)
+
+- ⬜ **04:48:54 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`e89af69384b8`](https://github.com/gmanldn/smoothcast/commit/e89af69384b82e9d6270e8f2e17af86c4035d301)
+
+- ⬜ **04:48:06 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`2b4e95c266cc`](https://github.com/gmanldn/smoothcast/commit/2b4e95c266cc613a5b43a4fae32937e50572139f)
+
+- 🟥 **04:48:06 · Fix** — fix: give discovery failures stable error code (Refs #207) · [`be41b7ab728a`](https://github.com/gmanldn/smoothcast/commit/be41b7ab728a4dde923cb538af495ae039e7a4af)
+
+- ⬜ **04:48:06 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`c78709f1ccb1`](https://github.com/gmanldn/smoothcast/commit/c78709f1ccb1e1dadfb87b8730ecd0747e4b1b65)
+
+- ⬜ **04:42:24 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`658f87a73d7d`](https://github.com/gmanldn/smoothcast/commit/658f87a73d7db8164c4f97775e82c30448f77f12)
+
+- ⬜ **04:42:24 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`f160ecf54e67`](https://github.com/gmanldn/smoothcast/commit/f160ecf54e67c954ff1595c3bc1c3120719dab15)
+
+- 🟩 **04:42:14 · Feature** — feat(room): show Up Next in the Home glance (Refs #709) · [`dd0ad47a5194`](https://github.com/gmanldn/smoothcast/commit/dd0ad47a5194ebf4315cd3aa450dd43bb911b55d)
+
+- 🟥 **04:38:28 · Fix** — fix: pin cast recovery actions to the original receiver identity (Refs #745) · [`9c3d20953f0b`](https://github.com/gmanldn/smoothcast/commit/9c3d20953f0b595aab53d0e16a091eb43826c8c9)
+
+- ⬜ **04:37:26 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`92253d8e0e8d`](https://github.com/gmanldn/smoothcast/commit/92253d8e0e8d356d042b83696abe237dcfc730a4)
+
+- ⬜ **04:37:25 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`0fa2dcb107f6`](https://github.com/gmanldn/smoothcast/commit/0fa2dcb107f6796b5d0361bfa37e606b886a132e)
+
+- 🟪 **04:37:25 · Tests** — test(update): verify detached canonical launcher handoff (Refs #711) · [`239b86838800`](https://github.com/gmanldn/smoothcast/commit/239b86838800869c85b9d3a6d5aeb385a45d9cfd)
+
+- 🟥 **04:36:24 · Fix** — fix: verify frozen MSI version and publish atomically across volumes (Refs #535) · [`29a5a135fb37`](https://github.com/gmanldn/smoothcast/commit/29a5a135fb37875362d33715e1ed94e017e112fc)
+
+- ⬜ **04:35:26 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`9af8dc0de376`](https://github.com/gmanldn/smoothcast/commit/9af8dc0de376ba3305bc053570915975b5c647ba)
+
+- ⬜ **04:35:26 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`e31759fe05d7`](https://github.com/gmanldn/smoothcast/commit/e31759fe05d73e42a0c194d65a98acbdbf383a50)
+
+- 🟥 **04:35:25 · Fix** — fix: start installed smoothcast on latest develop build (Refs #579) · [`3f3a0de461aa`](https://github.com/gmanldn/smoothcast/commit/3f3a0de461aa5360a0bca775b44f932bb2d7cd81)
+
+- ⬜ **04:32:46 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`d34db4c4eff0`](https://github.com/gmanldn/smoothcast/commit/d34db4c4eff0f2545bd8c272134df927c501e453)
+
+- ⬜ **04:32:46 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`aed3b9c5515e`](https://github.com/gmanldn/smoothcast/commit/aed3b9c5515e3193017c9833052b3868cd3d92a0)
+
+- 🟥 **04:31:03 · Fix** — fix: fence stale screen playback reports (Refs #748) · [`691cd06187f6`](https://github.com/gmanldn/smoothcast/commit/691cd06187f6773d23cfcbbfddca1f7117726658)
+
+- ⬜ **04:28:37 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`152a16e27206`](https://github.com/gmanldn/smoothcast/commit/152a16e27206511e5fa3172e940e3d9d34723fef)
+
+- ⬜ **04:28:36 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`d83fa46b318d`](https://github.com/gmanldn/smoothcast/commit/d83fa46b318da92519759858690e1b8eb59b6a8c)
+
+- 🟦 **04:28:33 · Refactor** — refactor(ui): apply caption scale across GTK and web (Refs #708) · [`c935f59243d0`](https://github.com/gmanldn/smoothcast/commit/c935f59243d061a9c4e64b3f098741bb6903c02f)
+
+- ⬜ **04:26:48 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`005b7fb9e343`](https://github.com/gmanldn/smoothcast/commit/005b7fb9e343621554e760c06ab05b12ae59392b)
+
+- ⬜ **04:26:48 · Maintenance** — chore: record justified URL callback guard growth (Refs #747) · [`847976eebb5c`](https://github.com/gmanldn/smoothcast/commit/847976eebb5cef5dd4d7eee25d78d745ed19292c)
+
+- 🟥 **04:26:48 · Fix** — fix: ignore stale remote URL cast completions (Refs #747) · [`f4ab7e0aa614`](https://github.com/gmanldn/smoothcast/commit/f4ab7e0aa614ca894b7099d3566f1ca12ce5e4bb)
+
+- ⬜ **04:26:48 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`993507495bad`](https://github.com/gmanldn/smoothcast/commit/993507495baddc6c7d66f53b25d31b697ab5dbd0)
+
+- ⬜ **04:26:09 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`f751d8a7de47`](https://github.com/gmanldn/smoothcast/commit/f751d8a7de475449107281afeb238965abb89f3a)
+
+- 🟦 **04:26:09 · Refactor** — refactor(settings): share preferences group descriptions (Refs #708) · [`3a24d44e9d97`](https://github.com/gmanldn/smoothcast/commit/3a24d44e9d97adb05b3338a60e51446213050141)
+
+- ⬜ **04:26:09 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`e7f1f02b7b41`](https://github.com/gmanldn/smoothcast/commit/e7f1f02b7b4187aa864718c883c425901eb2b02a)
+
+- 🟥 **04:22:22 · Fix** — fix(bounce): refresh and verify installed build before idle launch (Refs #626) · [`6ee0679bd3eb`](https://github.com/gmanldn/smoothcast/commit/6ee0679bd3eb5d534c681f1446cdd36d57744743)
+
+- ⬜ **04:20:47 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`244abfd9118c`](https://github.com/gmanldn/smoothcast/commit/244abfd9118c79eccdb83fd15e3e5d5544693620)
+
+- ⬜ **04:20:47 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`bbb04bc4861b`](https://github.com/gmanldn/smoothcast/commit/bbb04bc4861b982a102991c7c6ddaffd1528b6cd)
+
+- 🟥 **04:20:42 · Fix** — fix(cast): bound media load command wait (Refs #202) · [`734be6833e02`](https://github.com/gmanldn/smoothcast/commit/734be6833e02548b73f33d77e7f342f54d82fb0e)
+
+- ⬜ **04:17:21 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`0790384d3ddf`](https://github.com/gmanldn/smoothcast/commit/0790384d3ddf4b771b3682f360f07852e0ac2840)
+
+- ⬜ **04:17:20 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`6e2f1658546f`](https://github.com/gmanldn/smoothcast/commit/6e2f1658546f79cad55dd9706d9bfd1834dc57eb)
+
+- 🟩 **04:17:08 · Feature** — feat(settings): add clear host playback and caption controls (Refs #708) · [`16ff1416a58a`](https://github.com/gmanldn/smoothcast/commit/16ff1416a58a3e573ad1001959d0b3578de1dc3b)
+
+- 🟩 **04:16:32 · Feature** — feat(settings): add clear host playback and caption controls (Refs #708) · [`27690559b0e7`](https://github.com/gmanldn/smoothcast/commit/27690559b0e7f575368c7522b515db3a462af75b)
+
+- ⬜ **04:10:28 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`29c3c8b3c55b`](https://github.com/gmanldn/smoothcast/commit/29c3c8b3c55b9032a7c74278b03d08240aabefee)
+
+- ⬜ **04:10:28 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`b84c1556baca`](https://github.com/gmanldn/smoothcast/commit/b84c1556bacafb1feb4aa42ca4ef7cd091a476b3)
+
+- 🟥 **04:10:14 · Fix** — fix: explain media without playable tracks (Refs #207) · [`87abdfa1aa0d`](https://github.com/gmanldn/smoothcast/commit/87abdfa1aa0d83098fd8c5e4afdeef651ece063f)
+
+- ⬜ **04:06:54 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`2694c98e9162`](https://github.com/gmanldn/smoothcast/commit/2694c98e9162af2db2a949d99457ed5b1cc35046)
+
+- ⬜ **04:06:54 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`692fc3bf33f4`](https://github.com/gmanldn/smoothcast/commit/692fc3bf33f4dc1089e9b4b17a1d6340985ce0b8)
+
+- 🟪 **04:06:51 · Tests** — test: cover Cast status connection startup cleanup race (Refs #202) · [`cd024fd77456`](https://github.com/gmanldn/smoothcast/commit/cd024fd7745659162476bef1d319d5c8a1e3a6fb)
+
+- ⬜ **04:04:09 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`b99ab4b3ff35`](https://github.com/gmanldn/smoothcast/commit/b99ab4b3ff352c456b7c598ceb115705f1919e03)
+
+- 🟥 **04:04:09 · Fix** — fix(update): fail closed on unknown remote comparison (Refs #711) · [`e99f9cc616d9`](https://github.com/gmanldn/smoothcast/commit/e99f9cc616d9efcee72955544f3c276fdff1b296)
+
+- ⬜ **04:04:09 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`470c7d19f681`](https://github.com/gmanldn/smoothcast/commit/470c7d19f681df665c94a7728b5dac0d27416512)
+
+- ⬜ **03:59:59 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`d130bc2292f8`](https://github.com/gmanldn/smoothcast/commit/d130bc2292f8067b8d2904a99f024a5eaf7fbcf7)
+
+- ⬜ **03:59:58 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`78fffcf20b26`](https://github.com/gmanldn/smoothcast/commit/78fffcf20b2612b61ff35b0f2ce6ba6e681276ee)
+
+- 🟥 **03:59:54 · Fix** — fix: avoid flushing incomplete guest uploads (Refs #736) · [`11214b31c47a`](https://github.com/gmanldn/smoothcast/commit/11214b31c47ac109f44b865640e562de6c6cb761)
+
+- ⬜ **03:58:02 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`47e1c917bfa2`](https://github.com/gmanldn/smoothcast/commit/47e1c917bfa23ca2988a46cbb8476ac89a945b14)
+
+- ⬜ **03:58:01 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`6dd264c82942`](https://github.com/gmanldn/smoothcast/commit/6dd264c829429e51466d71bf08043f706c64fc41)
+
+- 🟥 **03:58:01 · Fix** — fix: show external cast length in portal player (Refs #704) · [`63df8f9c9e2d`](https://github.com/gmanldn/smoothcast/commit/63df8f9c9e2d5e0abfef1929a5dbd03e4c38b49d)
+
+- ⬜ **03:56:44 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`081ea3db1947`](https://github.com/gmanldn/smoothcast/commit/081ea3db194793c681e52d11ba3b0b1986949a59)
+
+- 🟦 **03:56:44 · Performance** — perf: run receiver discovery protocols concurrently (Refs #718) · [`567f44c2ab5a`](https://github.com/gmanldn/smoothcast/commit/567f44c2ab5ae9aa31e97b005b3432a1106c78e7)
+
+- ⬜ **03:56:44 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`9bc4e1f30450`](https://github.com/gmanldn/smoothcast/commit/9bc4e1f3045008cd19e84431c5426f0e79db9e5c)
+
+- ⬜ **03:56:33 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`99b173037272`](https://github.com/gmanldn/smoothcast/commit/99b173037272e1947a1939f31ae78835ca207734)
+
+- 🟥 **03:56:33 · Fix** — fix: explain stalled encoder failures (Refs #207) · [`a71bf6755805`](https://github.com/gmanldn/smoothcast/commit/a71bf67558058924b7caf3121bef9dfca3c21b3d)
+
+- ⬜ **03:56:33 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`b16145f8978a`](https://github.com/gmanldn/smoothcast/commit/b16145f8978a4313a112b5d1d650e5ff764f0da6)
+
+- ⬜ **03:53:24 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`20a66e817c26`](https://github.com/gmanldn/smoothcast/commit/20a66e817c26e665c7bf9b71b4afed964b25038c)
+
+- ⬜ **03:53:23 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`c3e3b077d66e`](https://github.com/gmanldn/smoothcast/commit/c3e3b077d66e9d77ac3d1df462ea23aab486fa6e)
+
+- 🟥 **03:53:21 · Fix** — fix: keep core import-light and re-pin the parallel cast preflight · [`edbfc86000cf`](https://github.com/gmanldn/smoothcast/commit/edbfc86000cf2309c198a754eb0a26c1d110527b)
+
+- ⬜ **03:46:18 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`64fa1f47ae04`](https://github.com/gmanldn/smoothcast/commit/64fa1f47ae046480cbe4d3fe2c7292ef97ce10bb)
+
+- ⬜ **03:46:18 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`ad6080eb4eae`](https://github.com/gmanldn/smoothcast/commit/ad6080eb4eae93bf08f15d840549b334bfd5911b)
+
+- 🟥 **03:46:11 · Fix** — fix: type host-setting errors, follow #708 in the portal harness, budget cast\_portal growth · [`9c185e36bea5`](https://github.com/gmanldn/smoothcast/commit/9c185e36bea52b67497d06cdca7c3127efde5891)
+
+- 🟥 **03:46:11 · Fix** — fix(tests): treat an unreaped zombie as gone in the link-worker lifecycle tests · [`a0e68bff79fb`](https://github.com/gmanldn/smoothcast/commit/a0e68bff79fbe7c17e5639febec3a8d406346e8e)
+
+- 🟥 **03:44:29 · Fix** — fix(runtime): fence cancelled tasks and serialize shutdown admission (Refs #696) · [`5f99735a98fb`](https://github.com/gmanldn/smoothcast/commit/5f99735a98fbec020f7436029319ab9f93a1e2ba)
+
+- ⬜ **03:42:28 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`9d966f8df015`](https://github.com/gmanldn/smoothcast/commit/9d966f8df0159d3703b5c5475f91cd324adc47d2)
+
+- ⬜ **03:42:28 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`68136a11aa13`](https://github.com/gmanldn/smoothcast/commit/68136a11aa13abc6258e17f8ebcc8f240263ac73)
+
+- 🟩 **03:41:13 · Feature** — feat: extend host queue and appearance settings (Refs #708) · [`92da50590939`](https://github.com/gmanldn/smoothcast/commit/92da5059093943c51cfe7f3781455fe021052e79)
+
+- ⬜ **03:41:08 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`9432b3db35e2`](https://github.com/gmanldn/smoothcast/commit/9432b3db35e2a489a211a8f451cf42b5738f2ef4)
+
+- ⬜ **03:41:08 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`a9c6bccfa3cf`](https://github.com/gmanldn/smoothcast/commit/a9c6bccfa3cf3461697ec3cbcde3917fc6fe0934)
+
+- 🟦 **03:39:08 · Performance** — perf: parallelize independent cast preflight checks (Refs #207) · [`1dea034efe5a`](https://github.com/gmanldn/smoothcast/commit/1dea034efe5aab2124e879d50788461ca0626e4a)
+
+- ⬜ **03:32:04 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`1481395504bf`](https://github.com/gmanldn/smoothcast/commit/1481395504bf59f5f59967dbae2bfc98b2c85323)
+
+- 🟩 **03:32:04 · Feature** — feat: add host-only appearance settings to web remote (Refs #708) · [`93b9953d5b15`](https://github.com/gmanldn/smoothcast/commit/93b9953d5b15aea97c402783101203d4e32a225c)
+
+- ⬜ **03:32:04 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`5e86a42c19e8`](https://github.com/gmanldn/smoothcast/commit/5e86a42c19e8676d1afebc459becc3cb41fd0313)
+
+- ⬜ **03:31:33 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`3063866a099d`](https://github.com/gmanldn/smoothcast/commit/3063866a099d413a7048f1f32a175c7f360601fd)
+
+- ⬜ **03:31:33 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`98f8be2cc989`](https://github.com/gmanldn/smoothcast/commit/98f8be2cc989726841611fb3b48ffebd0929421a)
+
+- 🟥 **03:31:31 · Fix** — fix(tests): follow the #708 settings copy and the #568 upload checkpoint writer · [`7e66cc4ea486`](https://github.com/gmanldn/smoothcast/commit/7e66cc4ea4862b5214ad2efbc6fbb108d8baf789)
+
+- ⬜ **03:28:52 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`85b08e0c4b3c`](https://github.com/gmanldn/smoothcast/commit/85b08e0c4b3c9a9656f93e97d078107fd85d001e)
+
+- ⬜ **03:28:52 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`76fab1844f88`](https://github.com/gmanldn/smoothcast/commit/76fab1844f88bbf7eeb629bf91916aa54e314959)
+
+- 🟥 **03:28:49 · Fix** — fix: keep endpoint coalescing within module budget (Refs #723) · [`19015e13e9e7`](https://github.com/gmanldn/smoothcast/commit/19015e13e9e78480a7c1d363d5dfdb7328eb37c4)
+
+- 🟥 **03:25:57 · Fix** — fix: coalesce manual Cast connections by endpoint (Refs #723) · [`816f33dc549a`](https://github.com/gmanldn/smoothcast/commit/816f33dc549a4fc6bc68481e6772cca48e211629)
+
+- ⬜ **03:20:57 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`f0a7fbd357af`](https://github.com/gmanldn/smoothcast/commit/f0a7fbd357af7a8b164b3f957cc224b25a2d5163)
+
+- 🟦 **03:20:57 · Performance** — perf: return warm Cast scan snapshot immediately (Refs #719) · [`5aba068b655e`](https://github.com/gmanldn/smoothcast/commit/5aba068b655e63c081f981f7f2efb836a6907d9e)
+
+- ⬜ **03:20:57 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`f3b2b35af162`](https://github.com/gmanldn/smoothcast/commit/f3b2b35af16248d751284e562b783c17260705b9)
+
+- ⬜ **03:19:40 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`724b0a1e039a`](https://github.com/gmanldn/smoothcast/commit/724b0a1e039a3a007b6cffdf823b6d4df149c00e)
+
+- ⬜ **03:19:40 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`4f4d41d1498f`](https://github.com/gmanldn/smoothcast/commit/4f4d41d1498f349de390e00a90b277536ce7e8b9)
+
+- 🟩 **03:19:34 · Feature** — feat: map desktop preferences in web settings (Refs #708) · [`6d23410aab7e`](https://github.com/gmanldn/smoothcast/commit/6d23410aab7eb7fc7715f0e0925d86ddfd5a73ba)
+
+- ⬜ **03:17:02 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`435853806cd6`](https://github.com/gmanldn/smoothcast/commit/435853806cd61992276c0ad05aaeabf2c8ccacee)
+
+- ⬜ **03:17:02 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`09bcb624a87f`](https://github.com/gmanldn/smoothcast/commit/09bcb624a87f1011f5b5a51dd91dace8d67bb787)
+
+- 🟥 **03:16:57 · Fix** — fix: share target observation freshness cutoff (Refs #744) · [`25ceb3225693`](https://github.com/gmanldn/smoothcast/commit/25ceb32256937d83ba3a2377c99e9695a8c4863d)
+
+- ⬜ **03:15:40 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`eba94749b9c9`](https://github.com/gmanldn/smoothcast/commit/eba94749b9c9fc837acbbec56ce23fed54a8fca4)
+
+- ⬜ **03:15:40 · Maintenance** — chore(ci): refresh complexity baseline after shipped #568 and #710 growth (Refs #704) · [`29289debc5c7`](https://github.com/gmanldn/smoothcast/commit/29289debc5c741bc8aceb772567629bef9fbadce)
+
+- 🟥 **03:15:40 · Fix** — fix(cast): show the receiver reported total length (Refs #704) · [`933146abf9bc`](https://github.com/gmanldn/smoothcast/commit/933146abf9bcc7ff9d6dd9b668d6fac43930a1d6)
+
+- ⬜ **03:15:40 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`bea91e3e32db`](https://github.com/gmanldn/smoothcast/commit/bea91e3e32db7a8dcfc90778bb4a5d502d3aca05)
+
+- ⬜ **03:14:13 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`76cd100ef827`](https://github.com/gmanldn/smoothcast/commit/76cd100ef82714943d65ba72fc4d238b7f49b055)
+
+- 🟥 **03:14:13 · Fix** — fix: cancel stale screen queue advances (Refs #749) · [`2feb4aa970c9`](https://github.com/gmanldn/smoothcast/commit/2feb4aa970c924695bbc06cc2faef9c282607509)
+
+- ⬜ **03:14:13 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`d0b4ffe4afbd`](https://github.com/gmanldn/smoothcast/commit/d0b4ffe4afbd84e6579fef4f39ab77ce5d612b18)
+
+- ⬜ **03:11:37 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`60b0b0731d29`](https://github.com/gmanldn/smoothcast/commit/60b0b0731d291b8bd2cee632c205b381d63f7eb6)
+
+- ⬜ **03:11:36 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`2ee595562ae6`](https://github.com/gmanldn/smoothcast/commit/2ee595562ae64ef5c003ae8a1491831c3b1b0a3b)
+
+- 🟥 **03:11:36 · Fix** — fix: announce confirmed queue move position (Refs #324) · [`f5133d631c12`](https://github.com/gmanldn/smoothcast/commit/f5133d631c125629403b4d33485840a019cf32d2)
+
+- ⬜ **03:07:34 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`bd3f39958f54`](https://github.com/gmanldn/smoothcast/commit/bd3f39958f54aca9fa415634f4d50a33bfd5b9f1)
+
+- ⬜ **03:07:34 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`c9ce3458304a`](https://github.com/gmanldn/smoothcast/commit/c9ce3458304ae6a4c4602f9dadc69a81f79cd29f)
+
+- 🟥 **03:06:27 · Fix** — fix: tag the two attempt-recording re-raise handlers in streamer; lower broad-except baseline 6-&gt;5 (comment-only, no behaviour change) (Refs #706, #694) · [`0777c854b602`](https://github.com/gmanldn/smoothcast/commit/0777c854b6028a38ceb1ec2e81aecd104ff1381c)
+
+- ⬜ **03:03:58 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`0cb5753522f0`](https://github.com/gmanldn/smoothcast/commit/0cb5753522f037679b3212c6f52b07281db90512)
+
+- 🟪 **03:03:58 · Tests** — test: protect active playback during queue contributions (Refs #325) · [`59e528e1891d`](https://github.com/gmanldn/smoothcast/commit/59e528e1891dc39b1237159923d592c1d7cabc29)
+
+- ⬜ **03:03:58 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`f591bf7c4bcc`](https://github.com/gmanldn/smoothcast/commit/f591bf7c4bccb0794bbc4735da07f356a94cb57d)
+
+- ⬜ **03:00:07 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`d829cd4044a1`](https://github.com/gmanldn/smoothcast/commit/d829cd4044a1f4e85304db1ed3aa523982eb802f)
+
+- 🟥 **03:00:07 · Fix** — fix(screen): retain the active transcode route for seek and recovery (Refs #753) · [`c29c05b56909`](https://github.com/gmanldn/smoothcast/commit/c29c05b569098a36b5eebfe2c33d3b69cd3485ac)
+
+- ⬜ **03:00:07 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`c6f3d93ed432`](https://github.com/gmanldn/smoothcast/commit/c6f3d93ed432444e682b7159e1a590a1923ed69d)
+
+- ⬜ **02:56:53 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`145e7daf1492`](https://github.com/gmanldn/smoothcast/commit/145e7daf14929a219da703231d3c064bd9e83985)
+
+- ⬜ **02:56:53 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`a16ed1c934c4`](https://github.com/gmanldn/smoothcast/commit/a16ed1c934c42db7a11b263fd44288a71ef04955)
+
+- 🟩 **02:56:52 · Feature** — feat: show room people in network map (Refs #710) · [`8e4db8da9518`](https://github.com/gmanldn/smoothcast/commit/8e4db8da95189a9141a51b5e42a0da5980be87d5)
+
+- ⬜ **02:56:37 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`89ae42174b18`](https://github.com/gmanldn/smoothcast/commit/89ae42174b18a6982b91cf02f953a24583cf4867)
+
+- ⬜ **02:56:37 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`187e84097259`](https://github.com/gmanldn/smoothcast/commit/187e84097259f0fe9e6c7509da6689efacd86b0a)
+
+- 🟥 **02:56:36 · Fix** — fix: reject Windows reparse points when staging sources (Refs #580) · [`a7d7095a8943`](https://github.com/gmanldn/smoothcast/commit/a7d7095a8943c74493245f18ef9a991d59c32576)
+
+- ⬜ **02:54:31 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`84c2bdced15a`](https://github.com/gmanldn/smoothcast/commit/84c2bdced15a0c33e54871920fc3be799530197d)
+
+- 🟩 **02:54:31 · Feature** — feat: recover durable queue upload checkpoints (Refs #568) · [`585993241694`](https://github.com/gmanldn/smoothcast/commit/5859932416947872a5951f8bb0f91afb8a3ae5fa)
+
+- ⬜ **02:54:31 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`13123e587401`](https://github.com/gmanldn/smoothcast/commit/13123e5874012557ebefa4d27fdc7361ef4554a7)
+
+- 🟥 **02:51:36 · Fix** — fix(mesh): reject malformed or stale playback eligibility observations (Refs #740) · [`3997fdbd55bc`](https://github.com/gmanldn/smoothcast/commit/3997fdbd55bc09bdf4f46aac5cb0c88cb9d2ef6a)
+
+- ⬜ **02:50:50 · Maintenance** — Merge branch 'main' into develop · [`f363d78f1030`](https://github.com/gmanldn/smoothcast/commit/f363d78f10306f334e151b5d244c6178334358a2)
 
 - ⬜ **02:50:31 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`b94b18f08647`](https://github.com/gmanldn/smoothcast/commit/b94b18f086475557bd2743a176e9b46701e984ae)
+
+- ⬜ **02:50:31 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`0658ad562c0a`](https://github.com/gmanldn/smoothcast/commit/0658ad562c0aae7f1e1c9fea220d4658c745ae10)
 
 - 🟥 **02:50:26 · Fix** — fix(cast): serialize status mirror connection teardown per receiver (Refs #202) · [`7ba24a007d6a`](https://github.com/gmanldn/smoothcast/commit/7ba24a007d6a1b2759b032784142ac050810d797)
 
@@ -735,6 +2731,8 @@ A provisional entry describes the current publication before its own SHA exists;
 - ⬜ **16:17:35 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] · [`7d466e0ea9c3`](https://github.com/gmanldn/smoothcast/commit/7d466e0ea9c3eebff5fcdafc19f8920f3e11ef0b)
 
 - ⬜ **16:17:34 · Maintenance** — chore: rebaseline update\_managed.py complexity 26-&gt;41; #690 moved setup-module loading into it to drop sys.path mutation (Refs #706) · [`b94e6b37cb1c`](https://github.com/gmanldn/smoothcast/commit/b94e6b37cb1c94aa0bd10279f849570e9eaee7f2)
+
+- ⬜ **16:17:17 · Maintenance** — Merge pull request #716 from gmanldn/develop · [`1122bbb01731`](https://github.com/gmanldn/smoothcast/commit/1122bbb01731536a47bccb76dc05f1c5a70cc676)
 
 - ⬜ **16:14:23 · Maintenance** — chore(version): advance shipment PATCH \[sc-auto-patch\] · [`1c408ddef26a`](https://github.com/gmanldn/smoothcast/commit/1c408ddef26a3285c6662a000bf5fc0423634d2a)
 
@@ -1511,6 +3509,8 @@ A provisional entry describes the current publication before its own SHA exists;
 - 🟨 **04:01:11 · Documentation** — docs: make hardware qualification non-blocking for develop (Refs #714) · [`2aa97d0bfa1f`](https://github.com/gmanldn/smoothcast/commit/2aa97d0bfa1f0e728ebef0ba943d8117f3006129)
 
 - 🟥 **03:56:59 · Fix** — fix: trim cast\_portal.py comments to stay within size budget · [`ed522d724ede`](https://github.com/gmanldn/smoothcast/commit/ed522d724ede94c9a2a58b7b85274829761dc7f7)
+
+- ⬜ **03:41:14 · Maintenance** — Merge pull request #713 from gmanldn/develop · [`22ab63b67bf4`](https://github.com/gmanldn/smoothcast/commit/22ab63b67bf4691401b4ec60649b05f13a921681)
 
 - ⬜ **03:41:05 · Maintenance** — Merge branch 'main' into develop · [`cf3472700dca`](https://github.com/gmanldn/smoothcast/commit/cf3472700dca33031f91c1860cf22565a231cf77)
 

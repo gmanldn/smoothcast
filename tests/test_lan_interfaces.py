@@ -60,6 +60,20 @@ def test_up_physical_wins_over_virtual_or_down_interface():
     assert choose(records, states=states) == "192.168.5.26"
 
 
+def test_shared_interface_scorer_rejects_newer_vpn_names_and_honours_preference():
+    records = {
+        "WireGuard": [rec("10.0.0.220")],
+        "Ethernet": [rec("10.0.0.12")],
+        "Wi-Fi": [rec("10.0.0.14")],
+    }
+    assert choose(records, "10.0.0.5") == "10.0.0.12"
+    assert lan_interfaces.select_private_lan_ip(
+        "10.0.0.5", interface_addrs=interfaces(**records),
+        interface_stats=lambda: {}, hostname_lookup=no_dns,
+        preferred_interface="Wi-Fi",
+    ) == "10.0.0.14"
+
+
 def test_portal_client_address_ignores_receiver_route():
     records = {
         "wg0": [rec("10.6.0.10", "255.255.255.0")],
@@ -163,3 +177,32 @@ def test_no_shell_command_and_portable_enumerator_is_packaged():
     assert '["hostname", "-I"]' not in source
     assert '"lan_interfaces"' in manifest
     assert '"psutil>=' in manifest
+
+
+@pytest.mark.parametrize("virtual", [
+    "vEthernet (WSL (Hyper-V firewall))", "vEthernet (Default Switch)",
+    "VMware Network Adapter VMnet8", "VirtualBox Host-Only Network", "Npcap Loopback Adapter",
+])
+def test_windows_virtual_adapters_lose_to_physical_without_a_receiver(virtual):
+    """#210: WSL/Hyper-V/VM adapters sort ahead lexically but must not be advertised."""
+    records = {virtual: [rec("10.0.0.1")], "Ethernet": [rec("192.168.1.20")]}
+    assert choose(records) == "192.168.1.20"
+
+
+def test_configured_interface_reads_a_pinned_adapter_and_ignores_junk(tmp_path):
+    path = tmp_path / "config.json"
+    assert lan_interfaces.configured_interface(path) is None
+    path.write_text('{"network_interface": "  Wi-Fi 2 "}', encoding="utf-8")
+    assert lan_interfaces.configured_interface(path) == "Wi-Fi 2"
+    for bad in ('{"network_interface": 5}', '{"network_interface": ""}', "[]", "not json",
+                '{"network_interface": "' + "x" * 65 + '"}'):
+        path.write_text(bad, encoding="utf-8")
+        assert lan_interfaces.configured_interface(path) is None
+
+
+def test_pinned_adapter_wins_between_two_physical_adapters(tmp_path):
+    records = {"Ethernet": [rec("192.168.1.20")], "Wi-Fi 2": [rec("10.0.0.5")]}
+    got = lan_interfaces.select_private_lan_ip(
+        interface_addrs=interfaces(**records), interface_stats=lambda: {},
+        hostname_lookup=no_dns, preferred_interface="Wi-Fi 2")
+    assert got == "10.0.0.5"

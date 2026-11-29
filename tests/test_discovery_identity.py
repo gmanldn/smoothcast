@@ -7,15 +7,20 @@ from __future__ import annotations
 
 from pathlib import Path
 import sys
+from threading import Event
 import textwrap
 from types import SimpleNamespace
 from unittest import mock
+from concurrent.futures import ThreadPoolExecutor
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 from gui_source import main_window_methods
 import castctl
 import cast_targets
+import dlna
+import errors
+from async_jobs import UserFacingError
 
 
 def device(name, uuid, host="192.168.1.40"):
@@ -64,9 +69,14 @@ class Entry:
 
 def window(name="Old TV", uuid="uuid-a"):
     methods = main_window_methods()
+    queued = {}
+
+    def capture_work(work, **kwargs):
+        queued.update(work=work, **kwargs)
+
     source = "class Discovery:\n" + "\n\n".join(
         textwrap.indent(textwrap.dedent(methods[method]), "    ")
-        for method in ("_scan_done", "_scan_failed", "_on_device_selected",
+        for method in ("scan_devices", "_scan_done", "_scan_failed", "_on_device_selected",
                        "_add_cast_target", "_device_host")
     )
     saved = []
@@ -78,6 +88,11 @@ def window(name="Old TV", uuid="uuid-a"):
         "GLib": SimpleNamespace(source_remove=lambda _: None),
         "castctl": castctl,
         "cast_targets": cast_targets,
+        "dlna": dlna,
+        "errors": errors,
+        "UserFacingError": UserFacingError,
+        "Async": SimpleNamespace(run=capture_work),
+        "ThreadPoolExecutor": ThreadPoolExecutor,
         "save_config": lambda cfg: saved.append(dict(cfg)),
     }
     exec(compile(source, "<discovery>", "exec"), namespace)
@@ -103,6 +118,10 @@ def window(name="Old TV", uuid="uuid-a"):
             self.toasts = []
             self.polls = 0
             self.badges = []
+            self.scan_busy = False
+            self._scan_again = False
+            self._closing = False
+            self.queued_work = queued
 
         def toast(self, message, *, error=False):
             self.toasts.append(message)
@@ -120,6 +139,46 @@ def window(name="Old TV", uuid="uuid-a"):
             self.badges.append(name)
 
     return FakeWindow(), saved
+
+
+def test_discovery_starts_both_protocols_before_waiting_and_keeps_partial_success():
+    w, _ = window()
+    old_cast = device("Old TV", "uuid-a")
+    old_dlna = SimpleNamespace(key="DLNA · Old Renderer", model="Old", host="192.168.1.10")
+    new_dlna = SimpleNamespace(key="DLNA · New Renderer", model="New", host="192.168.1.11")
+    w.devices = [old_cast]
+    w.dlna_devices = [old_dlna]
+    both_entered = Event()
+    release = Event()
+    entered = set()
+
+    def scanner(name, result=None, failure=None):
+        def run():
+            entered.add(name)
+            if len(entered) == 2:
+                both_entered.set()
+            assert release.wait(2), "discovery scanners were not released"
+            if failure is not None:
+                raise failure
+            return result
+        return run
+
+    with mock.patch.object(castctl, "scan", side_effect=scanner(
+            "cast", failure=RuntimeError("Cast unavailable"))), \
+            mock.patch.object(dlna, "discover", side_effect=scanner("dlna", [new_dlna])):
+        w.scan_devices()
+        assert w.scan_busy
+        with ThreadPoolExecutor(max_workers=1) as worker:
+            result_future = worker.submit(w.queued_work["work"])
+            assert both_entered.wait(1), "the second protocol did not start before the first completed"
+            release.set()
+            cast_result, dlna_result = result_future.result(timeout=2)
+
+    assert cast_result is None
+    assert dlna_result == [new_dlna]
+    w._scan_done((cast_result, dlna_result))
+    assert w.devices == [old_cast]
+    assert w.dlna_devices == [new_dlna]
 
 
 def test_unique_uuid_resolves_only_one_physical_receiver():
@@ -144,6 +203,39 @@ def test_idle_scan_recovers_renamed_device_and_persists_user_selection():
     assert w._volume_job is None and w._volume_target is None
     assert w.polls == 1  # status is queried on the new target
     assert "Reconnected renamed Cast receiver" in w.toasts[0]
+
+
+def test_identical_scans_preserve_dropdown_model_and_refresh_status():
+    w, _ = window()
+    snapshot = [device("Old TV", "uuid-a"), device("Bedroom", "uuid-b")]
+    with mock.patch.object(w.device_dropdown, "set_model",
+                           wraps=w.device_dropdown.set_model) as install:
+        w._scan_done(snapshot)
+        original = w.device_dropdown.get_model()
+        with mock.patch.object(w.device_dropdown, "set_selected",
+                               wraps=w.device_dropdown.set_selected) as select:
+            w._scan_done(snapshot)
+            w._scan_done(snapshot)
+            assert select.call_count == 0
+        assert install.call_count == 1
+        assert w.device_dropdown.get_model() is original
+        assert w.badges.count("FOUND ON LAN") == 3
+        w._scan_done([device("New TV", "uuid-a"), snapshot[1]])
+        assert install.call_count == 2
+        assert w.cfg["device_uuid"] == "uuid-a"
+        assert w.device_dropdown.get_model().get_string(
+            w.device_dropdown.get_selected()) == "New TV"
+
+
+def test_same_names_with_changed_selection_reuses_dropdown_model():
+    w, _ = window()
+    snapshot = [device("Old TV", "uuid-a"), device("Bedroom", "uuid-b")]
+    w._scan_done(snapshot)
+    original = w.device_dropdown.get_model()
+    w.cfg.update(device="Bedroom", device_uuid="uuid-b")
+    w._scan_done(snapshot)
+    assert w.device_dropdown.get_model() is original
+    assert original.get_string(w.device_dropdown.get_selected()) == "Bedroom"
 
 
 def test_reused_name_migrates_only_to_saved_uuid_not_the_impostor():
@@ -227,3 +319,89 @@ def test_discovered_host_requires_one_current_name_match():
     w._scan_failed("network unavailable")
     assert w.cfg["device"] == "Living Room"
     assert w._device_host("Living Room") == "192.168.1.41"
+
+
+def test_queued_refresh_publishes_scan_a_before_scan_b():
+    """A completed scan's result is published before a queued refresh starts,
+    even when refresh is requested repeatedly while the scan is in flight."""
+    w, _ = window()
+    scan_starts = []
+    events = [Event(), Event()]
+
+    def fake_cast_scan():
+        scan_starts.append(True)
+        idx = len(scan_starts) - 1
+        events[idx].wait(2)
+        return [device("TV A", "uuid-a")] if idx == 0 else [device("TV B", "uuid-b")]
+
+    def fake_dlna_discover():
+        return None
+
+    with mock.patch.object(castctl, "scan", side_effect=fake_cast_scan), \
+            mock.patch.object(dlna, "discover", side_effect=fake_dlna_discover):
+        # Start scan A
+        w.scan_devices()
+        assert w.scan_busy
+        assert not w._scan_again
+
+        # Queue 10 refreshes while scan A is in flight
+        for _ in range(10):
+            w.scan_devices()
+        assert w._scan_again
+
+        # Complete scan A: run the work, then invoke the done callback
+        events[0].set()
+        result_a = w.queued_work["work"]()
+        w.queued_work["done"](result_a)
+
+        # Scan A's results are published before scan B starts
+        assert w.devices[0].name == "TV A"
+        assert w.devices[0].uuid == "uuid-a"
+        assert w.device_dropdown.get_model().names == ["TV A"]
+        assert w.scan_busy  # scan B is now in flight
+        assert not w._scan_again
+        assert len(scan_starts) == 1  # scan A started, scan B's scan not yet called
+
+        # Complete scan B
+        events[1].set()
+        result_b = w.queued_work["work"]()
+        w.queued_work["done"](result_b)
+
+        # Scan B's results are published
+        assert w.devices[0].name == "TV B"
+        assert w.devices[0].uuid == "uuid-b"
+        # select_index inserts the saved device ("TV A") at position 0
+        assert w.device_dropdown.get_model().names == ["TV A", "TV B"]
+        assert not w.scan_busy
+        assert len(scan_starts) == 2  # both scans started
+
+
+def test_late_completion_after_close_does_not_update_ui():
+    """A late scan completion after the window is closing makes zero UI updates."""
+    w, _ = window()
+    event = Event()
+
+    def fake_cast_scan():
+        event.wait(2)
+        return [device("Late TV", "uuid-late")]
+
+    def fake_dlna_discover():
+        return None
+
+    with mock.patch.object(castctl, "scan", side_effect=fake_cast_scan), \
+            mock.patch.object(dlna, "discover", side_effect=fake_dlna_discover):
+        w.scan_devices()
+        assert w.scan_busy
+
+        # Close while scan is in flight
+        w._closing = True
+
+        # Complete scan — should not update UI
+        event.set()
+        result = w.queued_work["work"]()
+        w.queued_work["done"](result)
+
+        assert not w.scan_busy
+        assert w.devices == []
+        assert w.device_dropdown.get_model().names == []
+        assert w.badges == []

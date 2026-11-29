@@ -29,6 +29,25 @@ class OwnerCIPolicyTests(unittest.TestCase):
         self.assertNotIn("  pull_request:", text)
         self.assertNotIn("  schedule:", text)
 
+    def test_develop_regression_gate_is_exact_sha_and_all_platforms(self):
+        text = workflow("develop-regressions.yml")
+        self.assertIn("    branches: [develop]", triggers(text))
+        self.assertIn("ref: ${{ github.sha }}", text)
+        self.assertIn("group: smoothcast-develop-regression-${{ github.sha }}", text)
+        self.assertIn("cancel-in-progress: false", text)
+        self.assertIn("os: [ubuntu-24.04, macos-15, windows-2025]", text)
+        self.assertIn("fail-fast: false", text)
+        self.assertIn("python -m pytest -q tests", text)
+        self.assertIn("--junitxml=regression-results.xml", text)
+        self.assertIn("version.RUNNING_COMMIT_DATE==date", text)
+        self.assertIn("version.RUNNING_REVISION==sha", text)
+        self.assertIn("check_version_history.py", text)
+        self.assertIn("if: always()", text)
+        self.assertIn('test "$RESULT" = success', text)
+        self.assertIn("contents: read", text)
+        self.assertNotIn("continue-on-error", text)
+        self.assertNotIn("promote_release.py", text)
+
     def test_manual_patch_verify_covers_canonical_launcher_and_windows_setup(self):
         text = workflow("verify.yml")
         self.assertIn("python -m py_compile sc.py smoothcast", text)

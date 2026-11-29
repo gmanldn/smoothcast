@@ -26,8 +26,18 @@ def test_gtk_and_web_consume_shared_component_tokens():
     css = ui_theme.CSS.decode() if isinstance(ui_theme.CSS, bytes) else ui_theme.CSS
     assert f".card {{\n    padding: {ui_tokens.SPACING['xl']}px;\n    border-radius: {ui_tokens.RADIUS['md']}px;" in css
     assert f"font-size: {ui_tokens.TYPE['hero'].replace('rem', 'em')};" in css
+    assert f"font-size: {ui_tokens.TYPE['caption']};" in css
     assert "--font:var(--sc-font-family)" in portal._HTML
     assert "font-size:var(--sc-type-hero)" in portal._HTML
+    assert f"--sc-type-caption:{ui_tokens.TYPE['caption']}" in portal._HTML
+
+
+def test_gtk_and_web_room_glance_use_the_same_geometry_tokens():
+    css = ui_theme.CSS.decode() if isinstance(ui_theme.CSS, bytes) else ui_theme.CSS
+    assert (f".room-glance-tile {{\n    padding: {ui_tokens.SPACING['md']}px;\n    "
+            f"border-radius: {ui_tokens.RADIUS['md']}px;") in css
+    assert ".glance{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:var(--sc-space-sm);" in portal._HTML
+    assert ".glance-tile{background:var(--card);border:1px solid var(--line);border-radius:var(--sc-radius-md);padding:var(--sc-space-md);" in portal._HTML
 
 
 def test_snap():
@@ -46,3 +56,22 @@ def test_snap_space():
     assert ui_tokens.snap_space(18) == 16 and ui_tokens.snap_space(5) == 4 and ui_tokens.snap_space(10) == 8
     assert ui_tokens.snap_gtk_spacing(b".a { padding: 6px 14px; margin-top: 2px; }") == \
         b".a { padding: 4px 12px; margin-top: 2px; }"
+
+
+def test_room_sections_exist_on_both_surfaces_or_state_the_gap():
+    import re
+    import panel_ui
+    tabs = {key for key, _label, _icon in panel_ui.PANEL_TABS}
+    blades = set(re.findall(r'data-room-blade="(\w+)"', portal._HTML))
+    for item in ui_tokens.ROOM_SECTIONS:
+        if item["web"] is None or item["gtk"] is None:
+            assert item.get("gap"), f"{item['key']} is on one surface only with no stated gap"
+        if item["web"]:
+            assert item["web"] in portal._HTML, item  # some panels are built client-side
+        if item["gtk"]:
+            assert item["gtk"] in tabs, item
+    assert tabs <= {i["gtk"] for i in ui_tokens.ROOM_SECTIONS}, "GTK tab missing from the model"
+    assert blades <= {i["web"] for i in ui_tokens.ROOM_SECTIONS}, "web panel missing from the model"
+    assert set(panel_ui.PANEL_TABS) == set(ui_tokens.gtk_panel_tabs())
+    assert all((item["gtk"] is None or item["web"] is None) == bool(item.get("gap"))
+               for item in ui_tokens.ROOM_SECTIONS)

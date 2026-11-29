@@ -65,8 +65,68 @@ class DlnaCapabilityTests(unittest.TestCase):
                              {"video/mp4", "video/webm"})
         soap.assert_called_once_with(renderer, "GetProtocolInfo", {}, connection=True)
 
+        unavailable = replace(renderer, connection_url="http://192.168.12.25:1400/missing")
         with mock.patch.object(dlna, "_soap", side_effect=dlna.DlnaError("timeout")):
-            self.assertEqual(dlna.advertised_http_formats(renderer), set())
+            self.assertEqual(dlna.advertised_http_formats(unavailable), set())
+
+    def test_protocol_negotiation_reuses_a_success_until_expiry_or_endpoint_change(self):
+        from dataclasses import replace
+        from xml.etree import ElementTree
+
+        renderer = replace(dlna.parse_renderer(DESCRIPTION, LOCATION, "192.168.12.25"),
+                           connection_url="http://192.168.12.25:1400/cacheable")
+        alternate = replace(renderer, connection_url="http://192.168.12.25:1400/updated")
+        invalid = replace(renderer, connection_url="http://192.168.12.99:1400/cacheable")
+        response = ElementTree.fromstring("<root><Sink>http-get:*:video/mpeg:*</Sink></root>")
+        now = [100.0]
+        with (
+            mock.patch.object(dlna.time, "monotonic", side_effect=lambda: now[0]),
+            mock.patch.object(dlna, "_soap", return_value=response) as soap,
+        ):
+            self.assertEqual(dlna.negotiate_media_type(renderer), "video/mpeg")
+            self.assertEqual(dlna.negotiate_media_type(renderer), "video/mpeg")
+            self.assertEqual(soap.call_count, 1)
+            self.assertEqual(dlna.negotiate_media_type(alternate), "video/mpeg")
+            self.assertEqual(soap.call_count, 2)
+            self.assertEqual(dlna.advertised_http_formats(invalid), frozenset())
+            self.assertEqual(soap.call_count, 2)
+            now[0] += 31.0
+            self.assertEqual(dlna.negotiate_media_type(renderer), "video/mpeg")
+            self.assertEqual(soap.call_count, 3)
+
+    def test_protocol_negotiation_retries_a_failed_probe(self):
+        from dataclasses import replace
+        from xml.etree import ElementTree
+
+        renderer = replace(dlna.parse_renderer(DESCRIPTION, LOCATION, "192.168.12.25"),
+                           connection_url="http://192.168.12.25:1400/retry-protocol")
+        response = ElementTree.fromstring("<root><Sink>http-get:*:video/mpeg:*</Sink></root>")
+        with mock.patch.object(dlna, "_soap", side_effect=[dlna.DlnaError("timeout"), response, response]) as soap:
+            self.assertEqual(dlna.negotiate_media_type(renderer), "video/mp4")
+            self.assertEqual(dlna.negotiate_media_type(renderer), "video/mpeg")
+            self.assertEqual(dlna.negotiate_media_type(renderer), "video/mpeg")
+            self.assertEqual(soap.call_count, 2)
+
+    def test_protocol_cache_evicts_the_least_recently_used_endpoint(self):
+        from collections import OrderedDict
+        from dataclasses import replace
+        from xml.etree import ElementTree
+
+        renderer = dlna.parse_renderer(DESCRIPTION, LOCATION, "192.168.12.25")
+        first, second, third = [
+            replace(renderer, connection_url=f"http://192.168.12.25:1400/{name}")
+            for name in ("first", "second", "third")
+        ]
+        response = ElementTree.fromstring("<root><Sink>http-get:*:video/mp4:*</Sink></root>")
+        with (
+            mock.patch.object(dlna, "_protocol_cache", OrderedDict()),
+            mock.patch.object(dlna, "MAX_PROTOCOL_CACHE_ENTRIES", 2),
+            mock.patch.object(dlna, "_soap", return_value=response) as soap,
+        ):
+            for receiver in (first, second, first, third, first, second):
+                self.assertEqual(dlna.negotiate_media_type(receiver), "video/mp4")
+            self.assertEqual([call.args[0] for call in soap.call_args_list],
+                             [first, second, third, second])
 
     def test_sink_negotiation_prefers_mp4_then_supported_mpeg_ts(self):
         renderer = dlna.parse_renderer(DESCRIPTION, LOCATION, "192.168.12.25")
@@ -81,6 +141,51 @@ class DlnaCapabilityTests(unittest.TestCase):
             ):
                 self.assertEqual(dlna.negotiate_media_type(renderer), mime)
         with mock.patch.object(dlna, "advertised_http_formats", return_value={"video/webm"}):
+            with self.assertRaisesRegex(dlna.DlnaError, "no supported MP4 or MPEG-TS"):
+                dlna.negotiate_media_type(renderer)
+
+    def test_mixed_sink_entries_choose_compatible_http_video_in_every_order(self):
+        from dataclasses import replace
+        from itertools import permutations
+        from xml.etree import ElementTree
+
+        renderer = dlna.parse_renderer(DESCRIPTION, LOCATION, "192.168.12.25")
+        entries = (
+            "malformed-entry",
+            "http-get:*:audio/mpeg:*",  # valid protocol entry, incompatible media family
+            "http-get:*:video/mp4:*",
+        )
+        for index, ordered in enumerate(permutations(entries)):
+            receiver = replace(
+                renderer,
+                connection_url=f"http://192.168.12.25:1400/mixed-{index}",
+            )
+            response = ElementTree.fromstring(
+                f"<GetProtocolInfoResponse><Sink>{','.join(ordered)}</Sink>"
+                "</GetProtocolInfoResponse>"
+            )
+            with self.subTest(entries=ordered), mock.patch.object(
+                dlna, "_soap", return_value=response
+            ) as soap:
+                self.assertEqual(dlna.negotiate_media_type(receiver), "video/mp4")
+                soap.assert_called_once_with(
+                    receiver, "GetProtocolInfo", {}, connection=True
+                )
+
+    def test_explicit_audio_only_sink_does_not_fall_back_to_supported_video(self):
+        from dataclasses import replace
+        from xml.etree import ElementTree
+
+        renderer = replace(
+            dlna.parse_renderer(DESCRIPTION, LOCATION, "192.168.12.25"),
+            connection_url="http://192.168.12.25:1400/audio-only",
+        )
+        response = ElementTree.fromstring(
+            "<GetProtocolInfoResponse><Sink>malformed-entry,"
+            "http-get:*:audio/mpeg:*,rtsp-rtp-udp:*:video/mpeg:*</Sink>"
+            "</GetProtocolInfoResponse>"
+        )
+        with mock.patch.object(dlna, "_soap", return_value=response):
             with self.assertRaisesRegex(dlna.DlnaError, "no supported MP4 or MPEG-TS"):
                 dlna.negotiate_media_type(renderer)
 
@@ -189,6 +294,48 @@ class DlnaSOAPTests(unittest.TestCase):
         result.read.return_value = body
         return result
 
+    def test_status_preserves_playing_when_position_spends_the_remaining_budget(self):
+        now = [100.0]
+        timing = []
+
+        def read_transport(_limit):
+            now[0] += 3.0
+            return b"<root><CurrentTransportState>PLAYING</CurrentTransportState></root>"
+
+        def read_position(_limit):
+            now[0] += 2.0
+            raise TimeoutError("position did not arrive")
+
+        connections = []
+        for read in (read_transport, read_position, lambda _: b"<root/>"):
+            conn = mock.Mock()
+            conn.getresponse.return_value = mock.Mock(status=200)
+            conn.getresponse.return_value.read.side_effect = read
+            conn.sock.settimeout.side_effect = lambda timeout: timing.append((now[0], timeout))
+            connections.append(conn)
+        with (
+            mock.patch.object(dlna.time, "monotonic", side_effect=lambda: now[0]),
+            mock.patch.object(dlna, "HTTPConnection", side_effect=connections) as connect,
+        ):
+            info = dlna.info(self.renderer)
+        self.assertEqual(info["player_state"], "PLAYING")
+        self.assertNotIn("current_time", info)
+        self.assertNotIn("volume_level", info)
+        self.assertEqual([call.kwargs["timeout"] for call in connect.call_args_list], [5.0, 2.0])
+        self.assertIn("GetTransportInfo", connections[0].request.call_args.kwargs["headers"]["SOAPACTION"])
+        self.assertIn("GetPositionInfo", connections[1].request.call_args.kwargs["headers"]["SOAPACTION"])
+        connections[2].request.assert_not_called()
+        self.assertTrue(timing)
+        self.assertTrue(all(0 < timeout <= 105.0 - moment for moment, timeout in timing))
+
+    def test_status_never_requests_optional_metadata_if_transport_is_unavailable(self):
+        conn = mock.Mock()
+        conn.getresponse.side_effect = TimeoutError("no answer")
+        with mock.patch.object(dlna, "HTTPConnection", return_value=conn) as connect:
+            self.assertIsNone(dlna.info(self.renderer))
+        connect.assert_called_once()
+        self.assertIn("GetTransportInfo", conn.request.call_args.kwargs["headers"]["SOAPACTION"])
+
     def test_set_uri_escapes_title_and_sends_correct_action(self):
         envelope = b"<s:Envelope xmlns:s='urn:test'><s:Body /></s:Envelope>"
         connection = mock.MagicMock()
@@ -261,7 +408,11 @@ class DlnaSOAPTests(unittest.TestCase):
             with self.assertRaisesRegex(
                 dlna.DlnaError, r"DLNA Seek failed \(HTTP 500; UPnP 710: No such object\)"
             ):
-                dlna._soap(self.renderer, "Seek", {"InstanceID": "0"})
+                dlna.seek(self.renderer, 123.0)
+        connection.request.assert_called_once()
+        body = connection.request.call_args.kwargs["body"].decode("utf-8")
+        self.assertIn("<u:Seek", body)
+        self.assertIn("<Target>00:02:03</Target>", body)
         connection.close.assert_called_once()
 
     def test_malformed_and_oversized_faults_are_not_leaked(self):

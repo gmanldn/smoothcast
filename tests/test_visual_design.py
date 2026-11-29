@@ -49,8 +49,8 @@ class VisualDesignTests(unittest.TestCase):
             'card.add_css_class("settings-card")',
             'card.add_css_class("device-card")',
             'card.add_css_class("diagnostics-card")',
-            'state_labels.present(self.device_state).short.upper()',  # #446 vocabulary
-            'self.queue_scroller.set_visible(bool(visible))',
+            'state_labels.present(w.device_state).short.upper()',  # #446 vocabulary
+            'w.queue_scroller.set_visible(bool(visible))',
             'self.console_empty.set_visible(not has_activity)',
             'self.preview = PreviewScreen()',
         ):
@@ -117,7 +117,7 @@ class VisualDesignTests(unittest.TestCase):
         self.assertIn('window.cfg["auto_theme"] = False', control)
         # The schedule is re-evaluated while the app runs, not only at startup.
         timers = (ROOT / "src/cast_ui_timers.py").read_text("utf-8")
-        self.assertIn("GLib.timeout_add_seconds(600, self._theme_tick)", timers)
+        self.assertIn("GLib.timeout_add_seconds(600, w._theme_tick)", timers)
         ui = (ROOT / "src/cast_ui.py").read_text("utf-8")
         self.assertIn("ui_theme.is_dark_hour(", ui)
         lifecycle = (ROOT / "src/cast_lifecycle.py").read_text("utf-8")

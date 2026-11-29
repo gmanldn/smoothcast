@@ -152,6 +152,52 @@ def test_expected_failure_preserves_only_reviewed_copy(wrapped):
         pool.shutdown()
 
 
+def test_callback_failure_logs_a_stable_code_and_command_trace():
+    from command_trace import scope
+
+    pool, callbacks, failures = fixture()
+    try:
+        with scope("desktop", "play_pause") as trace:
+            def broken_callback(_value):
+                raise OSError("Private callback failure")
+
+            assert pool.submit(lambda: "done", done=broken_callback, domain="transport")
+        deliver(callbacks)
+        assert len(failures) == 1
+        assert "[code:internal.unexpected]" in failures[0]
+        assert f"[command:{trace.id}]" in failures[0]
+        assert "Private callback failure" not in failures[0]
+    finally:
+        pool.shutdown()
+
+
+def test_dispatch_failure_logs_a_stable_code_and_command_trace():
+    from command_trace import scope
+
+    failed = threading.Event()
+    messages = []
+
+    def dispatch(_callback):
+        raise OSError("Private dispatch failure")
+
+    pool = WorkDomains(
+        dispatch,
+        on_error=lambda message, **_kwargs: (messages.append(message), failed.set()),
+        limits={"transport": (1, 2)},
+    )
+    try:
+        with scope("desktop", "pause") as trace:
+            assert pool.submit(lambda: "done", done=lambda _value: None,
+                               domain="transport")
+        assert failed.wait(3), "dispatch failure was not reported"
+        assert len(messages) == 1
+        assert "[code:internal.unexpected]" in messages[0]
+        assert f"[command:{trace.id}]" in messages[0]
+        assert "Private dispatch failure" not in messages[0]
+    finally:
+        pool.shutdown()
+
+
 def test_shutdown_discards_pending_jobs_and_already_scheduled_callbacks():
     pool, callbacks, _ = fixture()
     started, release = threading.Event(), threading.Event()
@@ -201,7 +247,7 @@ def test_work_domains_are_inherited_by_real_gui_adapter_without_importing_gtk():
     session_source = (root / "src" / "cast_session.py").read_text("utf-8")
     assert "async_jobs.WorkDomains(" in widget_source
     assert "GLib.idle_add, on_error=error_log.log" in widget_source
-    assert f'domain="media"' in queue_source
+    assert 'domain="media"' in queue_source
     discovery_source = (root / "src" / "cast_discovery.py").read_text("utf-8")
     assert 'domain="discovery"' in discovery_source
     assert 'domain="status"' in discovery_source

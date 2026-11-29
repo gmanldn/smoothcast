@@ -17,10 +17,8 @@ import settings
 import sys
 import threading
 import accent
-import castctl
 import density
 import sleep_fade
-import dlna
 import streamer
 import smoothcast_assets
 import stream_watchdog
@@ -28,9 +26,13 @@ import audio_monitor
 import ab_repeat
 import responsive_layout
 import gui_test_safety
-from cast_portal import PortalMixin
-from cast_portal_queue import PortalQueueMixin
-from join_slate_ui import JoinSlateMixin
+from cast_portal import PortalController
+from network_activity_ui import NetworkActivityController
+from cast_portal_host import PortalHostController
+from cast_portal_room import PortalRoomController
+from portal_upload_recovery import PortalUploadRecoveryController
+from cast_portal_queue import PortalQueueController
+from join_slate_ui import JoinSlateController
 import version
 import error_log
 import desktop_failure_notice
@@ -41,54 +43,145 @@ import jank_ui
 import interaction_benchmark
 import local_playback
 import demo_mode
+import paths
+import restart_intent
 import startup_cleanup
 from cast_widgets import APP_ID, APP_NAME, ICON_NAME, CSS, load_config, save_config, LevelMeter, PreviewScreen, Async
 from cast_ui import UiMixin
-from cast_settings import SettingsCardMixin
-from cast_queue import QueueMixin
-from cast_retry_ui import RetryMixin
+from cast_settings import SettingsCardController
+from cast_discovery import DeviceDiscoveryController
+from cast_queue import QueueController
+from queue_component import QueueComponent
+from music_import_ui import MusicImportController
+from playlist_ui import PlaylistController
+from queue_prewarm_ui import QueuePrewarmController
+from queue_row_ui import QueueRowController
+from cast_retry_ui import RetryController
 from cast_session import SessionMixin
-from cast_av import AvMixin
-from cast_subtitle_files import SubtitleFileMixin
-from cast_lifecycle import LifecycleMixin
-from cast_ui_timers import UiTimerMixin
-from find_ui import FindMixin
-from cast_subtitles import SubtitleMixin
-from cast_audio_sync import AudioSyncMixin
-from room_checkpoint_ui import RoomCheckpointUiMixin
+from cast_av import AvController
+from cast_subtitle_files import SubtitleFileController
+from cast_lifecycle import LifecycleController
+from cast_ui_timers import UiTimerController
+from find_ui import FindController
+from cast_subtitles import SubtitleController
+from cast_audio_sync import AudioSyncController
+from room_checkpoint_ui import RoomCheckpointController
+from room_service import RoomService
+from operation_state import OperationState
+from playback_status_state import PlaybackStatusState
+from device_catalog_state import DeviceCatalogState
 
 
-class MainWindow(UiMixin, SettingsCardMixin, QueueMixin, SessionMixin, AvMixin, LifecycleMixin, UiTimerMixin, FindMixin, PortalMixin, PortalQueueMixin, JoinSlateMixin, SubtitleMixin, AudioSyncMixin, SubtitleFileMixin, RoomCheckpointUiMixin, RetryMixin, Adw.ApplicationWindow):
+class MainWindow(UiMixin, SessionMixin, Adw.ApplicationWindow):
     def __init__(self, app) -> None:
         super().__init__(application=app)
+        self._queue_component = QueueComponent()
+        self._room_service = RoomService()
+        self._operation_state = OperationState()
+        self._playback_status = PlaybackStatusState()
+        self._device_catalog = DeviceCatalogState()
+        self._retry = RetryController(self)
+        self._portal_queue = PortalQueueController.install(self)
+        self._lifecycle = LifecycleController.install(self)
+        self._queue_ctl = QueueController.install(self)
+        self._av = AvController.install(self)
+        self._playlist_ctl = PlaylistController.install(self)
+        self._queue_rows = QueueRowController.install(self)
+        self._queue_prewarm = QueuePrewarmController.install(self)
+        self._music_import = MusicImportController.install(self)
+        self._discovery = DeviceDiscoveryController.install(self)
+        self._ui_timers = UiTimerController(self)
+        self._start_window_timers = self._ui_timers._start_window_timers
+        self._publish_core_status = self._ui_timers._publish_core_status
+        self._mesh_heartbeat_tick = self._ui_timers._mesh_heartbeat_tick
+        self._bind_surface_resize = self._ui_timers._bind_surface_resize
+        self._queue_reflow = self._ui_timers._queue_reflow
+        self._flush_reflow = self._ui_timers._flush_reflow
+        self._on_mapping_change = self._ui_timers._on_mapping_change
+        self._ui_playing = self._ui_timers._ui_playing
+        self._set_ui_timer = self._ui_timers._set_ui_timer
+        self._sync_ui_timers = self._ui_timers._sync_ui_timers
+        self._resume_seek_tick = self._ui_timers._resume_seek_tick
+        self._cancel_seek_resume = self._ui_timers._cancel_seek_resume
+        self._hidden_watchdog_tick = self._ui_timers._hidden_watchdog_tick
+        self._scheduled_sleep_tick = self._ui_timers._scheduled_sleep_tick
+        self._scheduled_fade_tick = self._ui_timers._scheduled_fade_tick
+        self._stop_ui_timers = self._ui_timers._stop_ui_timers
+        self._sleep_timer = self._ui_timers._sleep_timer
+        self._sleep_tick = self._ui_timers._sleep_tick
+        self._sleep_stop_url_cast = self._ui_timers._sleep_stop_url_cast
+        self._portal_ctl = PortalController(self)
+        self._refresh_portal = self._portal_ctl._refresh_portal
+        self._stop_portal = self._portal_ctl._stop_portal
+        self._portal_dispatch = self._portal_ctl._portal_dispatch
+        self._portal_handle = self._portal_ctl._portal_handle
+        self._portal_room = PortalRoomController(self)
+        self._show_portal_qr = self._portal_room._show_portal_qr
+        self._copy_portal_link = self._portal_room._copy_portal_link
+        self._refresh_portal_qr = self._portal_room._refresh_portal_qr
+        self.reload_house_services = self._portal_room.reload_house_services
+        self._sync_portal_activity_timer = self._portal_room._sync_portal_activity_timer
+        self._portal_apply_music_autogain = self._portal_room._portal_apply_music_autogain
+        self._portal_apply_command = self._portal_room._portal_apply_command
+        self._rename_portal_room = self._portal_room._rename_portal_room
+        self._publish_portal_status = self._portal_room._publish_portal_status
+        self._portal_upload_target = self._portal_room._portal_upload_target
+        self._portal_host = PortalHostController(self)
+        self._sync_host_setting_widgets = self._portal_host._sync_host_setting_widgets
+        self._attach_update_runner = self._portal_host._attach_update_runner
+        self._portal_timing = self._portal_host._portal_timing
+        self._shutdown_plan = self._portal_host._shutdown_plan
+        self._finish_shutdown = self._portal_host._finish_shutdown
+        self._stop_house_services = self._portal_host._stop_house_services
+        self._ensure_library_indexer = self._portal_host._ensure_library_indexer
+        self._ensure_mesh_library = self._portal_host._ensure_mesh_library
+        self.on_library_folders_changed = self._portal_host.on_library_folders_changed
+        self._portal_revoke_selected = self._portal_host._portal_revoke_selected
+        self._portal_confirm_end_access = self._portal_host._portal_confirm_end_access
+        self._portal_end_guest_access = self._portal_host._portal_end_guest_access
+        self._sync_portal_guest_roster = self._portal_host._sync_portal_guest_roster
+        self._refresh_portal_activity = self._portal_host._refresh_portal_activity
+        self._upload_recovery = PortalUploadRecoveryController(self)
+        self._reconcile_portal_casts = self._upload_recovery.reconcile  # #691
+        self._retry_portal_cast = self._upload_recovery.retry
+        self._network_activity = NetworkActivityController(self)
+        self._build_network_activity_card = self._network_activity._build_network_activity_card  # #691
+        self._refresh_network_activity = self._network_activity._refresh_network_activity
+        self._settings_card = SettingsCardController(self)
+        self._build_settings_card = self._settings_card._build_settings_card  # #691
+        self._sleep_fade_tick = self._settings_card._sleep_fade_tick
+        self._subtitle_files = SubtitleFileController(self)
+        self._subs_file_chosen = self._subtitle_files.subs_file_chosen  # #691
+        self._drop_subtitle = self._subtitle_files.drop_subtitle
+        self._timed_subtitle_preview = self._subtitle_files._timed_subtitle_preview
+        self._join_slate = JoinSlateController(self)
+        self._join_slate_observe = self._join_slate._join_slate_observe  # #691
+        self._join_slate_showing = self._join_slate._join_slate_showing
+        self._join_slate_clear_now = self._join_slate._join_slate_clear_now
+        self._find = FindController(self)
+        self.action_find_house = self._find.action_find_house  # #691
+        self._house_search = self._find.house_search
+        self._room_checkpoint_ui = RoomCheckpointController(self)
+        self._offer_room_recovery = self._room_checkpoint_ui.offer_recovery  # #691
+        self._recover_room_checkpoint = self._room_checkpoint_ui.recover
+        self._discard_room_checkpoint = self._room_checkpoint_ui.discard
+        self._subtitles = SubtitleController(self)
+        self._on_burn = self._subtitles._on_burn  # bound before the settings card connects it (#691)
+        self._adjust_subtitle_delay = self._subtitles._adjust_subtitle_delay
+        self._adjust_audio_delay = AudioSyncController(self).adjust  # lip-sync nudge (#113, #691)
+        self._retry_action = self._retry.action  # (label, callback) | None (#13, #691)
         self.app = app
         self.cfg = load_config()
         self.connect("notify::is-active", self._refresh_config_on_focus)
         self.session: streamer.Session | None = None
         self.media: streamer.MediaInfo | None = None
-        self.device_info: dict | None = None
-        self.devices: list[castctl.Device] = []
-        self.dlna_devices: list[dlna.Renderer] = []
-        self._dlna_by_key: dict[str, dlna.Renderer] = {}
-        self.device_state = "IDLE"
-        self.external = False
         # A remote URL cast has no local Session. Remember the exact URL we sent
         # so the sleep timer can stop our own stream but never a replacement.
-        self._url_cast_url: str | None = None
-        self._url_cast_seen = False
         self._sleep_fader = sleep_fade.make_fader(Async.run)
-        self.busy = False
         self._dlna_cancel: threading.Event | None = None
-        self.poll_busy = False
-        self.scan_busy = False
         self._scan_again = False
-        self.queue: list[str] = []
-        self.queue_durations: dict[str, float] = {}
-        self.now_playing: str | None = None
-        self.selected_index: int | None = None
         self.tracker = PositionTracker()
         self.ab_repeat = ab_repeat.ABRepeat()
-        self._stream_watchdog = stream_watchdog.StreamWatchdog()
         self._volume_job: int | None = None
         self._volume_target: str | None = None
         self._volume_user_ts = 0.0
@@ -157,6 +250,130 @@ class MainWindow(UiMixin, SettingsCardMixin, QueueMixin, SessionMixin, AvMixin, 
         self._apply_color_scheme()
         self._refresh_controls()
 
+    @property
+    def queue(self) -> list[str]:
+        return self._queue_component.paths
+
+    @queue.setter
+    def queue(self, value: list[str]) -> None:
+        self._queue_component.paths = value
+
+    @property
+    def queue_durations(self) -> dict[str, float]:
+        return self._queue_component.durations
+
+    @queue_durations.setter
+    def queue_durations(self, value: dict[str, float]) -> None:
+        self._queue_component.durations = value
+
+    @property
+    def selected_index(self) -> int | None:
+        return self._queue_component.selected_index
+
+    @selected_index.setter
+    def selected_index(self, value: int | None) -> None:
+        self._queue_component.selected_index = value
+
+    @property
+    def busy(self) -> bool:
+        return self._operation_state.busy
+
+    @busy.setter
+    def busy(self, value: bool) -> None:
+        self._operation_state.busy = bool(value)
+
+    @property
+    def poll_busy(self) -> bool:
+        return self._operation_state.poll_busy
+
+    @poll_busy.setter
+    def poll_busy(self, value: bool) -> None:
+        self._operation_state.poll_busy = bool(value)
+
+    @property
+    def scan_busy(self) -> bool:
+        return self._operation_state.scan_busy
+
+    @scan_busy.setter
+    def scan_busy(self, value: bool) -> None:
+        self._operation_state.scan_busy = bool(value)
+
+    @property
+    def device_state(self) -> str:
+        return self._playback_status.device_state
+
+    @device_state.setter
+    def device_state(self, value: str) -> None:
+        self._playback_status.device_state = value
+
+    @property
+    def device_info(self) -> dict | None:
+        return self._playback_status.device_info
+
+    @device_info.setter
+    def device_info(self, value: dict | None) -> None:
+        self._playback_status.device_info = value
+
+    @property
+    def external(self) -> bool:
+        return self._playback_status.external
+
+    @external.setter
+    def external(self, value: bool) -> None:
+        self._playback_status.external = bool(value)
+
+    @property
+    def now_playing(self) -> str | None:
+        return self._playback_status.now_playing
+
+    @now_playing.setter
+    def now_playing(self, value: str | None) -> None:
+        self._playback_status.now_playing = value
+
+    @property
+    def _url_cast_url(self) -> str | None:
+        return self._playback_status.url_cast_url
+
+    @_url_cast_url.setter
+    def _url_cast_url(self, value: str | None) -> None:
+        self._playback_status.url_cast_url = value
+
+    @property
+    def _url_cast_seen(self) -> bool:
+        return self._playback_status.url_cast_seen
+
+    @_url_cast_seen.setter
+    def _url_cast_seen(self, value: bool) -> None:
+        self._playback_status.url_cast_seen = bool(value)
+
+    @property
+    def _stream_watchdog(self) -> stream_watchdog.StreamWatchdog:
+        return self._playback_status.stream_watchdog
+
+    @property
+    def devices(self) -> list:
+        return self._device_catalog.devices
+
+    @devices.setter
+    def devices(self, value: list) -> None:
+        self._device_catalog.devices = value
+
+    @property
+    def dlna_devices(self) -> list:
+        return self._device_catalog.dlna_devices
+
+    @dlna_devices.setter
+    def dlna_devices(self, value: list) -> None:
+        self._device_catalog.dlna_devices = value
+
+    @property
+    def _dlna_by_key(self) -> dict:
+        return self._device_catalog.dlna_by_key
+
+    @_dlna_by_key.setter
+    def _dlna_by_key(self, value: dict) -> None:
+        self._device_catalog.dlna_by_key = value
+
 
 class CastControlApp(AppLifecycleMixin, jank_ui.JankMonitorMixin,
                      interaction_benchmark.InteractionBenchmarkMixin, Adw.Application):
@@ -195,7 +412,8 @@ class CastControlApp(AppLifecycleMixin, jank_ui.JankMonitorMixin,
             shutdown_plan.begin_ledger()  # previous exit clean? (#465)
             try:
                 self._startup_report = startup_cleanup.cleanup_before_window(
-                    keep_streaming=bool(load_config().get("keep_streaming", True)),
+                    keep_streaming=bool(load_config().get("keep_streaming", True))
+                    or restart_intent.consume(paths.cache_dir()),   # a bounce handoff (#626)
                 )
                 report = self._startup_report
                 if report.stopped or report.files_removed or report.temp_dirs_removed:
@@ -419,6 +637,11 @@ class CastControlApp(AppLifecycleMixin, jank_ui.JankMonitorMixin,
     def _after_first_paint(self, clock, window: MainWindow) -> None:
         clock.disconnect(self._paint_handler)
         startup_timeline.mark("first_frame")
+        if sys.platform.startswith("linux") and not self.selftest and not demo_mode.active():
+            if not version.publish_live_revision(
+                    paths.cache_dir(), root=pathlib.Path(__file__).resolve().parents[1],
+                    revision=self._run_revision):
+                error_log.log("Could not publish running build identity")
         GLib.idle_add(self._guard_glib(self._after_paint_idle), window)
 
     def _after_paint_idle(self, window: MainWindow) -> bool:
@@ -633,6 +856,18 @@ def main() -> int:
         print(gui_test_safety.refusal(), file=sys.stderr)
         return 2
     argv = [arg for arg in sys.argv if arg != "--self-test"]
+
+    # The per-install diagnostics database is optional runtime state. Initialize
+    # off the GTK thread and keep storage failures from delaying playback/UI.
+    def initialize_install_store() -> None:
+        try:
+            import install_store
+            install_store.initialize()
+        except Exception as exc:
+            print(f"Install state database unavailable: {exc}", file=sys.stderr)
+
+    threading.Thread(target=initialize_install_store,
+                     name="install-state-init", daemon=True).start()
 
     # GTK startup is never delayed by a network-based git pull.
     # The first visible window schedules a non-blocking update check.

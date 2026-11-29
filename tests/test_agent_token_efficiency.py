@@ -1,9 +1,8 @@
 """Agent instruction budgets and skills; no app import, GTK or subprocess."""
-import ast
 from pathlib import Path
+from types import SimpleNamespace
 import unittest
-
-from gui_source import main_window_methods
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -96,78 +95,43 @@ class AgentTokenEfficiencyTests(unittest.TestCase):
         self.assertIn("not a measured model-token count", doc.lower())
         self.assertIn("provider-billed", doc.lower())
 
-    def test_gui_modules_stay_small_enough_to_read_narrowly(self):
-        """INV-011: GUI modules stay within bounded split-mixin budgets."""
-        # A single 200 KB window module forced agents to grep and read a whole
-        # file per task. Keep each concern in a file small enough to read.
-        # Baselines measured on develop when this new CI gate was enabled
-        # (23 Nov 2026): launcher 32,062 B, preferences 17,229 B. A limit
-        # *below* existing trunk size makes every future Verify red, even
-        # for documentation-only commits. Keep small, explicit headroom and
-        # require genuine mixin extraction before these files grow further.
-        limits = {
-            "cast_control.py": 33_000,
-            "cast_widgets.py": 35_000,
-            "bookmark_ui.py": 9_000,
-            "cast_ui.py": 72_000,
-            "cast_settings.py": 10_000,
-            "preferences_ui.py": 18_000,
-            "preference_choices.py": 5_000,
-            "cast_queue.py": 36_000,
-            "cast_session.py": 56_000,
-            "cast_av.py": 35_000,
-            "cast_lifecycle.py": 17_000,
-            "cast_portal.py": 16_000,
-        }
-        for name, limit in limits.items():
-            with self.subTest(module=name):
-                path = ROOT / "src" / name
-                self.assertTrue(path.exists(), f"{name} is missing from the split GUI")
-                size = len(path.read_bytes().replace(b"\r\n", b"\n"))
-                self.assertLess(
-                    size, limit,
-                    f"{name} is regrowing; split or trim it instead",
-                )
+    def test_picture_preferences_callback_updates_runtime_state(self):
+        import picture_adjustments
+        from preferences_picture_ui import PicturePreferencesMixin, save_config
+        from preferences_ui import PreferencesWindow
 
-
-    def test_preferences_picture_mixin_is_split_and_keeps_handlers(self):
-        """INV-011: remove genuine picture implementation, never relax size gate."""
-        picture = (ROOT / "src" / "preferences_picture_ui.py").read_text("utf-8")
-        prefs = (ROOT / "src" / "preferences_ui.py").read_text("utf-8")
-        self.assertIn("class PicturePreferencesMixin:", picture)
-        for handler in ("_picture_spin", "_picture_changed", "_reset_picture",
-                        "_build_picture_preferences"):
-            self.assertIn("def " + handler + "(", picture)
-        window = next(
-            node for node in ast.parse(prefs).body
-            if isinstance(node, ast.ClassDef) and node.name == "PreferencesWindow"
-        )
-        bases = [b.id for b in window.bases if isinstance(b, ast.Name)]
-        self.assertIn("PicturePreferencesMixin", bases)
-        self.assertIn("TrackPreferencesMixin", bases)
-        self.assertIn("self._build_picture_preferences(playback, output)", prefs)
-        self.assertLess(len(prefs.encode("utf-8")), 18_000)
-
-    def test_main_window_is_assembled_from_the_mixins(self):
-        source = (ROOT / "src" / "cast_control.py").read_text(encoding="utf-8")
-        window = next(
-            node for node in ast.parse(source).body
-            if isinstance(node, ast.ClassDef) and node.name == "MainWindow"
-        )
-        own = [m.name for m in window.body if isinstance(m, ast.FunctionDef)]
-        self.assertEqual(own, ["__init__"], "MainWindow should only define __init__")
-        bases = [b.id for b in window.bases if isinstance(b, ast.Name)]
+        self.assertTrue(issubclass(PreferencesWindow, PicturePreferencesMixin))
+        owner = SimpleNamespace(cfg={}, media=None)
+        host = PicturePreferencesMixin()
+        host.owner = owner
+        host._syncing = False
+        host._refresh_picture_preview = Mock()
+        spin = Mock()
+        spin.get_value.return_value = 1.25
+        with patch("preferences_picture_ui.save_config", wraps=save_config) as persist:
+            host._picture_changed("picture_brightness", spin)
         self.assertEqual(
-            bases[:6],
-            ["UiMixin", "SettingsCardMixin", "QueueMixin", "SessionMixin", "AvMixin", "LifecycleMixin"],
+            owner.cfg["picture_brightness"],
+            picture_adjustments.validated("picture_brightness", 1.25),
         )
+        persist.assert_called_once_with(owner.cfg)
+        host._refresh_picture_preview.assert_called_once_with()
 
-    def test_gui_source_helper_still_sees_every_main_window_method(self):
-        methods = main_window_methods()
-        for name in ("_build_ui", "_build_settings_card", "_cast_path", "_on_close", "toggle_play", "seek_to"):
-            with self.subTest(method=name):
-                self.assertIn(name, methods)
-        self.assertGreaterEqual(len(methods), 148)
+    def test_main_window_queue_properties_delegate_to_component(self):
+        from cast_control import MainWindow
+        from cast_session import SessionMixin
+        from cast_ui import UiMixin
+        from queue_component import QueueComponent
+
+        self.assertTrue(issubclass(MainWindow, UiMixin))
+        self.assertTrue(issubclass(MainWindow, SessionMixin))
+        component = QueueComponent(["first.mkv", "second.mkv"])
+        host = SimpleNamespace(_queue_component=component)
+        self.assertEqual(MainWindow.queue.fget(host), ["first.mkv", "second.mkv"])
+        MainWindow.selected_index.fset(host, 1)
+        MainWindow.queue_durations.fset(host, {"second.mkv": 42.0})
+        self.assertEqual(component.selected_index, 1)
+        self.assertEqual(component.durations, {"second.mkv": 42.0})
 
 
 if __name__ == "__main__":

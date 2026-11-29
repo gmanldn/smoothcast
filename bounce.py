@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Bring this checkout to the latest develop build without interrupting playback (#626).
 
-An explicit, operator-triggered update. It never runs on ordinary launch, never
+An explicit, operator-triggered update for a source checkout (installed nodes self-update via
+setup/auto_update.py; see docs/BOUNCE.md). It never runs on ordinary launch, never
 touches ``main``, never overwrites a dirty or diverged checkout and never stops
 a running SmoothCast: a live primary keeps its code and its media, and the new
 build is simply ready for the next start. With no primary running it starts the
@@ -39,8 +40,12 @@ def _out(*args: str) -> str | None:
 
 def decide(*, head: str | None, target: str | None, dirty: bool | None,
            ancestor: bool | None, running: bool, restart: bool = False,
-           playback: bool = False) -> tuple[str, str]:
-    """Pure plan: (action, one-line message). Unknown facts fail closed."""
+           playback: bool = False, handoff: bool = False) -> tuple[str, str]:
+    """Pure plan: (action, one-line message). Unknown facts fail closed.
+
+    ``handoff``: the live stream is a qualified direct/HLS cast whose workers outlive the
+    primary, so the primary may be asked to quit cooperatively and the stream re-adopted.
+    """
     if head is None or target is None:
         return "refuse", "Cannot read the checkout or the latest build; nothing changed."
     if dirty is not False:
@@ -48,27 +53,67 @@ def decide(*, head: str | None, target: str | None, dirty: bool | None,
     if head != target:
         if ancestor is not True:
             return "refuse", "This checkout has diverged from the latest build; not overwriting it."
+        if running and handoff:
+            return "handoff", f"Updating to {target[:12]}; preserving playback."
         if running:
             reason = "playback session" if playback else "running SmoothCast"
             return "defer", (
                 f"Update ready ({target[:12]}); waiting for the {reason} to finish. "
                 "Playback is untouched.")
         return "update", f"Updating to {target[:12]}."
+    if running and handoff and restart:
+        return "handoff", f"Restarting controls on {head[:12]}; preserving playback."
     if running:
         if restart:
-            message = ("Already on the latest build; playback is active, so restart was deferred."
+            message = ("Checkout is current; playback is active, so restart was deferred."
                        if playback else
-                       "Already on the latest build; restart it when playback ends.")
+                       "Checkout is current; running build unverified. Quit SmoothCast normally, then rerun bounce.")
             return "defer", message
         if playback:
             return "noop", "A saved playback session is active; no restart was attempted."
-        return "noop", f"Already running the latest build ({head[:12]})."
-    return "start", f"Already on the latest build ({head[:12]}); starting SmoothCast."
+        return "noop", f"Checkout is current ({head[:12]}); running build unverified. Quit SmoothCast normally, then rerun bounce."
+    return "start", f"Checkout is current ({head[:12]}); starting SmoothCast after install verification."
+
+
+def _prepare_install(target: str, *, handoff: bool = False) -> bool:
+    """Refresh an idle registered install and verify the selected build."""
+    import sc
+    import checkout_refresh
+    import launch
+    import managed_startup
+
+    platform = sc._target()
+    if platform is None:
+        return False
+    installed = sc._installed_root(platform)
+    if installed is None or installed == ROOT.resolve():
+        return True  # Canonical launcher owns first-time setup.
+    def running():
+        return launch.gui_instances(all_installations=True)
+    if running() or (_saved_playback() and not handoff):
+        print("SmoothCast became active; update deferred.")
+        return False
+    selected = installed
+    if managed_startup.activated(installed):
+        active = managed_startup.active_launch(installed)
+        if active is None:
+            print("Managed activation could not be verified; use its update controls.")
+            return False
+        selected = active[1].parents[1]
+    elif checkout_refresh.refresh(ROOT, installed, platform, running):
+        return False
+    if (checkout_refresh.installed_revision(selected) != target
+            or checkout_refresh.read_version(selected) != checkout_refresh.read_version(ROOT)):
+        print("Installed build does not match the requested checkout; not launching stale code.")
+        return False
+    print(f"Verified installed build {target[:12]}.")
+    return True
 
 
 def _launch() -> None:
     subprocess.Popen([sys.executable, str(ROOT / "sc.py")], cwd=str(ROOT), start_new_session=True,
-                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                     stdin=subprocess.DEVNULL,
+                     env={**os.environ, "SMOOTHCAST_UPDATE_APPLIED": "1"})
 
 
 def _saved_playback() -> bool:
@@ -92,9 +137,57 @@ def _running() -> bool:
     sys.path.insert(0, str(ROOT / "src"))
     try:
         import launch
-        return bool(launch.gui_instances())
+        return bool(launch.gui_instances(all_installations=True))
     except Exception:  # an unreadable process table must not look like "idle"
         return True
+
+
+def qualified_handoff() -> bool:
+    """True only for a saved Chromecast direct/HLS cast whose workers are proven alive.
+
+    DLNA, local playback, unreadable or unrecognised state all return False (defer).
+    """
+    try:
+        import json
+        state = json.loads((Path.home() / ".cache" / "cast-control" / "session.json").read_text())
+        mode = state.get("mode")
+        if mode == "direct":
+            return True
+        if mode != "transcode":
+            return False
+        sys.path[:0] = [str(ROOT / "setup"), str(ROOT / "src")]
+        import launch
+        import startup_cleanup
+        kinds = {p.pid: p.kind for p in startup_cleanup.discover()}
+        return all(
+            kinds.get(pid) == kind and launch.systemd_service_cgroup(pid) is None
+            for pid, kind in ((state.get("server_pid"), "server"), (state.get("ffmpeg_pid"), "encoder"))
+        )
+    except Exception:  # unknown means defer, never guess
+        return False
+
+
+def _handoff_quit(timeout: float = 20.0) -> bool:
+    """Ask the single running primary to quit cooperatively, keeping its stream. No signals, no kill."""
+    import time
+    sys.path[:0] = [str(ROOT / "setup"), str(ROOT / "src")]
+    import launch
+    import paths
+    import restart_intent
+    pids = launch.gui_instances(all_installations=True)
+    if len(pids) != 1:
+        return False
+    cache = paths.cache_dir()
+    restart_intent.write(cache, pids[0])
+    done = subprocess.run([sys.executable, str(ROOT / "sc.py"), "--action", "quit"], cwd=str(ROOT),
+                          capture_output=True, timeout=30, check=False)
+    deadline = time.monotonic() + timeout
+    while done.returncode == 0 and time.monotonic() < deadline:
+        if not launch.gui_instances(all_installations=True):
+            return True
+        time.sleep(0.2)
+    restart_intent.clear(cache)  # the old primary keeps running, untouched
+    return False
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -119,20 +212,49 @@ def main(argv: list[str] | None = None) -> int:
         probe = _git("merge-base", "--is-ancestor", head, target)
         ancestor = None if probe is None or probe.returncode not in (0, 1) else probe.returncode == 0
     playback = _saved_playback()
+    handoff = playback and qualified_handoff()
     action, message = decide(head=head, target=target, dirty=dirty, ancestor=ancestor,
                              running=playback or _running(), restart=args.restart,
-                             playback=playback)
+                             playback=playback, handoff=handoff)
     print(message)
     if args.dry_run or action in ("refuse", "defer", "noop"):
         return 1 if action == "refuse" else 0
+    if action == "handoff":
+        if head != target:
+            merged = _git("merge", "--ff-only", "--quiet", target or "", timeout=60.0)
+            if merged is None or merged.returncode != 0:
+                print("Could not apply the update cleanly; nothing was changed.")
+                return 1
+            print(f"Prepared {(target or '')[:12]}.")
+        print("Preserving playback…")
+        if not _handoff_quit():
+            print("The running SmoothCast did not hand off; it and its playback are untouched.")
+            return 1
+        try:
+            if not _prepare_install(target or "", handoff=True):
+                print("Could not verify the new build; restarting the previous one to resume control.")
+            print("Restarting controls…")
+            _launch()
+        except (OSError, ValueError) as exc:
+            print(f"SmoothCast could not restart: {exc}. Run sc.py to re-adopt the playing stream.")
+            return 1
+        print("SmoothCast is starting; it will re-adopt the playing stream.")
+        return 0
     if action == "update":
         merged = _git("merge", "--ff-only", "--quiet", target or "", timeout=60.0)
         if merged is None or merged.returncode != 0:
             print("Could not apply the update cleanly; nothing was changed.")
             return 1
         print(f"Prepared {(target or '')[:12]}.")
-    print("Restarting controls…")
-    _launch()
+    try:
+        if _running() or _saved_playback() or not _prepare_install(target or ""):
+            print("Requested build not started; existing playback is untouched.")
+            return 1
+        print("Restarting controls…")
+        _launch()
+    except (OSError, ValueError) as exc:
+        print(f"SmoothCast could not prepare or launch the requested build: {exc}")
+        return 1
     print("SmoothCast is starting.")
     return 0
 

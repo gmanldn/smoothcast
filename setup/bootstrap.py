@@ -25,6 +25,8 @@ import urllib.request
 
 import native_runtime
 import install_location
+import auto_update
+import install_summary
 
 ROOT = Path(__file__).resolve().parents[1]
 VENV = ROOT / ".venv"
@@ -154,6 +156,10 @@ def venv_python(venv: Path = VENV) -> Path:
     return next((p for p in candidates if p.is_file()), candidates[0])
 
 
+# A busy node (load 40+) can take seconds to exec ffmpeg; a probe is not a performance test.
+PROBE_TIMEOUT_S = 20
+
+
 def check_tools(env: dict[str, str] | None = None) -> list[str]:
     """Verify the actual media executables, not only names on PATH.
 
@@ -171,7 +177,7 @@ def check_tools(env: dict[str, str] | None = None) -> list[str]:
             result = subprocess.run(
                 [executable, "-version"], stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE if tool == "ffmpeg" else subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL, env=env, timeout=4, check=False,
+                stderr=subprocess.DEVNULL, env=env, timeout=PROBE_TIMEOUT_S, check=False,
             )
         except subprocess.TimeoutExpired:
             failures.append(tool + " (version probe timed out)")
@@ -723,6 +729,13 @@ def main(argv: list[str] | None = None) -> int:
         say(f"Verified Python/GTK4/libadwaita/catt/FFmpeg: {isolated}")
         if not args.check:
             say(f"Installed. Launch with: {isolated} {ROOT / 'sc.py'}")
+        if args.target == "linux" and not args.check and not args.no_shortcuts and not (ROOT / ".git").exists():
+            try:       # best effort: self-update every ~10 min while the node runs (#626)
+                auto_update.install_timer(ROOT)
+                say("Automatic updates: checking develop every 10 minutes; switches only when playback and transfers are safe.")
+            except OSError as exc:
+                say(f"Automatic update timer not installed ({exc}); update with bounce.py.")
+        install_summary.report(ROOT, checked=args.check)
         return 0
     except (SetupError, ValueError, OSError) as exc:
         print(f"[SmoothCast setup] FAILED: {exc}", file=sys.stderr, flush=True)

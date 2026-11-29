@@ -9,22 +9,32 @@ from __future__ import annotations
 def _stat(stat: dict | None, unit: str, scale: float = 1.0, digits: int = 0) -> str:
     if not stat:
         return "not measured"
-    f = lambda v: f"{v / scale:.{digits}f}"
+
+    def f(value: float) -> str:
+        return f"{value / scale:.{digits}f}"
+
     return f"{f(stat['last'])} {unit} (median {f(stat['median'])}, p95 {f(stat['p95'])}, n={stat['samples']})"
 
 
-def rows(snapshot: dict | None) -> list[tuple[str, str]]:
-    if not snapshot:
+def rows(snapshot: dict | None, receiver: dict | None = None) -> list[tuple[str, str]]:
+    """Format HLS server measurements plus independently observed receiver state."""
+    measured = dict(snapshot) if isinstance(snapshot, dict) else {}
+    if isinstance(receiver, dict):
+        for key in ("decoder", "recoveries"):
+            if key in receiver:
+                measured[key] = receiver[key]
+    if not measured:
         return [("Stream health", "not measured")]
-    failed, ok = snapshot.get("segments_failed", 0), snapshot.get("segments_ok", 0)
-    rate = snapshot.get("failure_rate")
-    seg = f"{ok} ok, {failed} failed" + (f" ({rate * 100:.1f}% failing)" if rate else "")
+    failed, ok = measured.get("segments_failed", 0), measured.get("segments_ok", 0)
+    rate = measured.get("failure_rate")
+    seg = (f"{ok} ok, {failed} failed" + (f" ({rate * 100:.1f}% failing)" if rate else "")
+           if ok or failed else "not measured")
     return [
-        ("Throughput", _stat(snapshot.get("throughput_kbps"), "Mbit/s", 1000.0, 1)),
-        ("HLS latency", _stat(snapshot.get("latency_ms"), "ms")),
-        ("Decoder", str(snapshot.get("decoder") or "unknown")),
+        ("Throughput", _stat(measured.get("throughput_kbps"), "Mbit/s", 1000.0, 1)),
+        ("HLS latency", _stat(measured.get("latency_ms"), "ms")),
+        ("Decoder", str(measured.get("decoder") or "unknown")),
         ("Segments", seg),
-        ("Recoveries", str(snapshot.get("recoveries", 0))),
+        ("Recoveries", str(measured.get("recoveries", 0))),
     ]
 
 

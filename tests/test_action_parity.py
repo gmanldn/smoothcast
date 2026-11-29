@@ -35,6 +35,12 @@ KNOWN_GAPS = {
        for name in ("queue_play", "queue_remove", "queue_move", "queue_next", "queue_clear",
                     "queue_vote", "queue_add_key")
        for surface in ("desktop", "mpris", "cli")},
+    ("subtitle_delay", "desktop"): "dedicated timing buttons and keyboard actions",
+    ("subtitle_delay", "mpris"): "MPRIS has no subtitle timing control",
+    ("subtitle_delay", "cli"): "CLI has no subtitle timing control",
+    ("subtitle_toggle", "desktop"): "dedicated CC toggle",
+    ("subtitle_toggle", "mpris"): "MPRIS has no subtitle toggle",
+    ("subtitle_toggle", "cli"): "CLI has no receiver toggle action",
     ("music_autogain", "desktop"): "a Preferences switch, not a named action",
     ("music_autogain", "mpris"): "not a transport action",
     ("music_autogain", "cli"): "not a transport action",

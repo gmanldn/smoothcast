@@ -249,6 +249,31 @@ def test_jsonl_mode_stays_valid_and_bounded_for_huge_or_hostile_entries(tmp_path
         assert json.loads(line)["level"] == "error"
 
 
+def test_jsonl_burst_remains_valid_across_bounded_compaction(tmp_path, monkeypatch):
+    import json
+
+    monkeypatch.setenv("SMOOTHCAST_LOG_FORMAT", "jsonl")
+    path = tmp_path / "errors.log"
+    logger = error_log.ErrorLog(path)
+    with mock.patch.object(error_log, "MAX_LOG_BYTES", 1024), \
+         mock.patch.object(error_log, "MAX_RETAIN_BYTES", 512), \
+         mock.patch.object(error_log, "MAX_ENTRY_BYTES", 256), \
+         mock.patch.object(logger, "_persist", wraps=logger._persist) as compaction:
+        for index in range(120):
+            logger.add(f"burst {index}: " + "x" * 40)
+            data = path.read_bytes()
+            assert len(data) <= error_log.MAX_LOG_BYTES
+            records = [json.loads(line) for line in data.decode("utf-8").splitlines()]
+            assert records and records[-1]["msg"].startswith(f"burst {index}:")
+            assert len(records) < 20
+        assert compaction.call_count < 30
+
+    restored = error_log.ErrorLog(path)
+    rows = [json.loads(line) for line in restored.read()]
+    assert rows[-1]["msg"].startswith("burst 119:")
+    assert all(row["level"] == "error" for row in rows)
+
+
 def test_default_format_is_unchanged_plain_text(tmp_path, monkeypatch):
     monkeypatch.delenv("SMOOTHCAST_LOG_FORMAT", raising=False)
     log = error_log.ErrorLog(tmp_path / "errors.log")

@@ -1,17 +1,20 @@
 """GTK-free behavioral checks for bookmark save and verified seek callbacks."""
 from __future__ import annotations
 
-import ast
 from pathlib import Path
 import sys
-import textwrap
-import time
 from types import SimpleNamespace
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+
 import bookmarks
+import bookmark_ui
 
 
 class ImmediateAsync:
@@ -77,28 +80,20 @@ class FakeDialog:
         pass
 
 
-def methods(*names):
-    source = (ROOT / "src" / "bookmark_ui.py").read_text("utf-8")
-    tree = ast.parse(source)
-    owner = next(node for node in tree.body
-                 if isinstance(node, ast.ClassDef) and node.name == "BookmarkUiMixin")
-    found = {node.name: ast.get_source_segment(source, node) for node in owner.body
-             if isinstance(node, ast.FunctionDef)}
-    body = "\n\n".join(textwrap.indent(textwrap.dedent(found[name]), "    ") for name in names)
-    namespace = {
-        "bookmarks": bookmarks, "Async": ImmediateAsync, "Gtk": SimpleNamespace(Entry=FakeEntry, AccessibleProperty=SimpleNamespace(LABEL="label")),
-        "Adw": SimpleNamespace(AlertDialog=FakeDialog, ResponseAppearance=SimpleNamespace(SUGGESTED=1)),
-        "fmt_time": lambda seconds: f"{int(seconds)}s", "save_config": mock.Mock(),
-        "time": time, "FakeDialog": FakeDialog,
-    }
-    exec(compile("class UI:\n" + body, "<bookmark-methods>", "exec"), namespace)
-    namespace["UI"].testing_globals = namespace
-    return namespace["UI"]
+bookmark_ui.Async = ImmediateAsync
+bookmark_ui.Gtk = SimpleNamespace(
+    Entry=FakeEntry, AccessibleProperty=SimpleNamespace(LABEL="label"),
+)
+bookmark_ui.Adw = SimpleNamespace(
+    AlertDialog=FakeDialog, ResponseAppearance=SimpleNamespace(SUGGESTED=1),
+)
+bookmark_ui.save_config = mock.Mock()
 
 
 def window(path: Path, digest: str):
-    UI = methods("_bookmark_current", "_prompt_bookmark_name", "_open_bookmark")
-    ui = UI()
+    FakeDialog.last = None
+    bookmark_ui.save_config.reset_mock()
+    ui = bookmark_ui.BookmarkUiMixin()
     ui.session = None
     ui._preview_path = str(path)
     ui._preview_position = 24.5
@@ -141,11 +136,11 @@ def test_named_bookmark_dialog_persists_marker_and_refreshes_menu(tmp_path):
     digest = bookmarks.fingerprint(media)
     ui = window(media, digest)
     ui._prompt_bookmark_name(str(media), media.name, 24.5, digest)
-    instance = ui.testing_globals["FakeDialog"].last
+    instance = FakeDialog.last
     assert instance.entry.accessible == {"label": "Bookmark name"}  # screen readers
     instance.entry.value = "Key scene"
     instance.response(instance, "save")
     assert ui.cfg["bookmarks"][0]["name"] == "Key scene"
     assert ui.cfg["bookmarks"][0]["position"] == 24.5
-    ui.testing_globals["save_config"].assert_called_once_with(ui.cfg)
+    bookmark_ui.save_config.assert_called_once_with(ui.cfg)
     ui.menu_button.set_menu_model.assert_called_once()

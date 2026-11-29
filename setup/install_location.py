@@ -138,7 +138,7 @@ def _clean_source_revision(source: Path) -> str | None:
     def git(*args: str) -> str:
         return subprocess.run(
             ["git", "-C", str(source), *args],
-            capture_output=True, text=True, timeout=8, check=True,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=8, check=True,
         ).stdout.strip()
 
     try:
@@ -157,7 +157,7 @@ def _clean_commit_date(source: Path, revision: str) -> str | None:
     try:
         value = subprocess.run(
             ["git", "-C", str(source), "show", "-s", "--format=%cI", revision],
-            capture_output=True, text=True, timeout=8, check=True,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=8, check=True,
         ).stdout.strip()
     except (OSError, subprocess.SubprocessError, UnicodeError):
         return None
@@ -197,13 +197,15 @@ def _lock_path(destination: Path) -> Path:
 
 
 @contextmanager
-def _transaction_lock(destination: Path):
+def _transaction_lock(destination: Path, *, update: bool = False):
     """Persistent sibling inode; the OS releases the lock on process exit.
 
     Do not unlink the lock file: another process might already have opened it.
     This serializes cooperating source-copy installers, not live GUI lifetimes.
     """
     path = _lock_path(destination)
+    if update:
+        path = path.with_name(path.name + ".update")
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.is_symlink():
         raise OSError(f"Refusing linked installation lock: {path}")
@@ -233,6 +235,14 @@ def _transaction_lock(destination: Path):
         yield
     finally:
         os.close(fd)
+
+
+def update_lock(destination: Path):
+    """Serialize updater discovery, staging, handoff and rollback across processes.
+
+    Separate from the source-copy lock acquired by the installer subprocess.
+    """
+    return _transaction_lock(destination, update=True)
 
 
 def check_install_idle(destination: Path) -> None:

@@ -23,18 +23,28 @@ def _t(x: float, y: float, text: str, size: int = 11, anchor: str = "middle", we
 def render(profiles, *, max_orbit: int = 6) -> str:
     """*profiles* is an iterable of ``node_profile.NodeProfile``."""
     items = list(profiles)
-    background = f'<rect width="{W}" height="{H}" rx="12" fill="{BACKGROUND}"/>'
     if not items:
+        background = f'<rect width="{W}" height="{H}" rx="12" fill="{BACKGROUND}"/>'
         return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" role="img" '
                 f'aria-label="No devices found yet">{background}{_t(W / 2, H / 2, "No devices found yet", 14)}</svg>')
+    attachments = [
+        (p.name, "receiver", target)
+        for p in items for target in p.targets
+    ] + [
+        (p.name, "client", client)
+        for p in items for client in p.clients
+    ]
+    height = H + (24 + 16 * len(attachments) if attachments else 0)
+    background = f'<rect width="{W}" height="{height}" rx="12" fill="{BACKGROUND}"/>'
     cx, cy = W / 2, H / 2
     radius = 0 if len(items) == 1 else min(W, H) * 0.30
     pos = {}
     for i, p in enumerate(items):
         a = -math.pi / 2 + 2 * math.pi * i / len(items)
         pos[p.node_id] = (cx + radius * math.cos(a), cy + radius * math.sin(a), a)
-    out = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" role="img" '
-           f'aria-label="Mesh diagram: {len(items)} device{"" if len(items) == 1 else "s"}">', background]
+    out = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {height}" role="img" '
+           f'aria-label="Mesh diagram: {len(items)} device{"" if len(items) == 1 else "s"}; '
+           f'{len(attachments)} receiver and client attachments listed below">', background]
     # Reachability is measured independently in each direction. A successful
     # observation must not hide a failed reverse path when records are reordered.
     names = {p.node_id: p.name for p in items}
@@ -71,5 +81,9 @@ def render(profiles, *, max_orbit: int = 6) -> str:
             out.append(_t(sx, sy + 17, label.split(" (")[0], 9))
         if len(sat) > max_orbit:
             out.append(_t(x, y + 56, f"+{len(sat) - max_orbit} more", 9))
+    if attachments:
+        out.append(_t(12, H + 18, "Receiver and client connections", 12, anchor="start", weight="700"))
+        for index, (host, kind, name) in enumerate(attachments):
+            out.append(_t(12, H + 38 + index * 16, f"{host} → {kind}: {name}", 10, anchor="start"))
     out.append("</svg>")
     return "".join(out)

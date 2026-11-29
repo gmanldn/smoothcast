@@ -46,6 +46,12 @@ def desktop_published_keys() -> set[str]:
                     and isinstance(node.value, ast.Dict)):
                 keys |= {key.value for key in node.value.keys
                          if isinstance(key, ast.Constant) and isinstance(key.value, str)}
+    # The room module adds receiver-reported fields to the same document.
+    room = ast.parse((ROOT / "src/cast_portal_room.py").read_text(encoding="utf-8"))
+    for node in ast.walk(room):
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                keys |= _state_subscripts(target)
     return keys
 
 
@@ -89,6 +95,13 @@ DESKTOP_STATE = {
     "music_autogain": False,
     "accent": "default",
     "network_activity": [],
+    "can_delay_subtitles": False,
+    "can_toggle_subtitles": False,
+    "media_size": "",
+    "media_details": "",
+    "length_label": "Length unknown",
+    "chapters": [],
+    "stream_health": {},
     "session_id": "sess-1",
     "revision": 12,
 }

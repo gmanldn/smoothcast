@@ -153,6 +153,23 @@ def _number(value: object, upper: float = MAX_POSITION) -> float | None:
     return min(number, upper)
 
 
+def _intent(action: str, item: object, start: object, value: object,
+            follow: object) -> tuple:
+    """Stable user inputs that identify one order, for command-ID reuse checks.
+
+    Display metadata (title, duration, container suffix) is deliberately left out
+    so a retry that only re-labels the same request still replays its receipt.
+    """
+    if action == "play":
+        return (action, item if isinstance(item, str) else "",
+                _number(start) or 0.0, bool(follow))
+    if action == "seek":
+        return (action, _number(value))
+    if action == "volume":
+        return (action, value if type(value) is int else None)
+    return (action,)
+
+
 @dataclass
 class Screen:
     id: str
@@ -162,6 +179,7 @@ class Screen:
     capabilities: frozenset[str]
     registered: float
     last_seen: float
+    _orders_changed: threading.Condition = field(repr=False, compare=False)
     state: str = "idle"
     position: float = 0.0
     duration: float = 0.0
@@ -177,6 +195,8 @@ class Screen:
     ack: int = 0                    # last order the screen says it applied
     orders: deque = field(default_factory=lambda: deque(maxlen=MAX_PENDING_ORDERS))
     commands: OrderedDict = field(default_factory=OrderedDict)
+    anchor: dict | None = None  # latest play/stop order, kept after the mailbox evicts it
+    resume_ack: int = 0  # reclaimed: this ack proves a new document applied the resume
 
     def public(self, now: float) -> dict:
         age = max(0.0, now - self.last_seen)
@@ -198,17 +218,19 @@ class ScreenRegistry:
                  can_transcode: Callable[[], bool] = lambda: True) -> None:
         self._clock = clock
         self._can_transcode = can_transcode
-        self._cond = threading.Condition(threading.RLock())
+        self._lock = threading.RLock()
         self._screens: dict[str, Screen] = {}
         self._ids = 0
-        self._generation = 0   # bumps on any change; wakes long pollers
 
     # -- lifecycle -----------------------------------------------------------
     def _expire(self, now: float) -> None:
         for screen_id, screen in list(self._screens.items()):
             if now - screen.last_seen > SCREEN_TTL:
-                self._screens.pop(screen_id, None)
-                self._generation += 1
+                self._drop_screen(screen_id)
+
+    def _drop_screen(self, screen_id: str) -> None:
+        screen = self._screens.pop(screen_id)
+        screen._orders_changed.notify_all()
 
     def _new_id(self) -> str:
         import secrets
@@ -223,7 +245,7 @@ class ScreenRegistry:
         now = self._clock()
         caps = clean_capabilities(capabilities)
         clean = clean_name(name)
-        with self._cond:
+        with self._lock:
             self._expire(now)
             existing = None
             if isinstance(claim, str) and _ID.fullmatch(claim):
@@ -239,17 +261,22 @@ class ScreenRegistry:
                 existing.name = self._unique_name(clean, except_id=existing.id)
                 existing.capabilities = caps
                 existing.last_seen = now
-                self._generation += 1
-                self._cond.notify_all()
+                # The returning document has an empty player whatever the browser
+                # applied before, so replay the current intent rather than only
+                # the orders it missed (#752).
+                if existing.anchor is not None:
+                    existing.resume_ack = existing.anchor["seq"]
+                elif existing.orders:
+                    existing.resume_ack = existing.orders[0]["seq"]
+                if existing.resume_ack:
+                    existing._orders_changed.notify_all()
                 return existing
             if len(self._screens) >= MAX_SCREENS:
                 raise ScreenError(409, "This room already has the maximum number "
                                        "of screens")
             screen = Screen(self._new_id(), self._unique_name(clean), owner_key,
-                            owner_id, caps, now, now)
+                            owner_id, caps, now, now, threading.Condition(self._lock))
             self._screens[screen.id] = screen
-            self._generation += 1
-            self._cond.notify_all()
             return screen
 
     def _unique_name(self, name: str, *, except_id: str = "") -> str:
@@ -264,55 +291,46 @@ class ScreenRegistry:
         return name
 
     def remove(self, screen_id: str, owner_key: str) -> bool:
-        with self._cond:
+        with self._lock:
             screen = self._screens.get(screen_id)
             if screen is None or screen.owner_key != owner_key:
                 return False
-            self._screens.pop(screen_id, None)
-            self._generation += 1
-            self._cond.notify_all()
+            self._drop_screen(screen_id)
             return True
 
     def drop_owner_keys(self, keys: set[str] | frozenset[str]) -> int:
         """Remove screens whose paired session was revoked or expired."""
-        with self._cond:
+        with self._lock:
             doomed = [sid for sid, s in self._screens.items()
                       if s.owner_key in keys]
             for sid in doomed:
-                self._screens.pop(sid, None)
-            if doomed:
-                self._generation += 1
-                self._cond.notify_all()
+                self._drop_screen(sid)
             return len(doomed)
 
     def retain_owner_keys(self, is_active: Callable[[str], bool]) -> int:
         """Drop screens whose session is no longer valid."""
-        with self._cond:
+        with self._lock:
             doomed = [sid for sid, s in self._screens.items()
                       if not is_active(s.owner_key)]
             for sid in doomed:
-                self._screens.pop(sid, None)
-            if doomed:
-                self._generation += 1
-                self._cond.notify_all()
+                self._drop_screen(sid)
             return len(doomed)
 
     def close(self) -> None:
-        with self._cond:
-            self._screens.clear()
-            self._generation += 1
-            self._cond.notify_all()
+        with self._lock:
+            for screen_id in list(self._screens):
+                self._drop_screen(screen_id)
 
     # -- reads ---------------------------------------------------------------
     def snapshot(self) -> list[dict]:
         now = self._clock()
-        with self._cond:
+        with self._lock:
             self._expire(now)
             return [s.public(now) for s in sorted(
                 self._screens.values(), key=lambda s: (s.registered, s.id))]
 
     def get(self, screen_id: str) -> Screen | None:
-        with self._cond:
+        with self._lock:
             self._expire(self._clock())
             return self._screens.get(screen_id)
 
@@ -328,7 +346,7 @@ class ScreenRegistry:
         Polling counts as contact, so an idle screen stays registered.
         """
         deadline = self._clock() + max(0.0, min(wait, POLL_WAIT_MAX))
-        with self._cond:
+        with self._lock:
             while True:
                 now = self._clock()
                 self._expire(now)
@@ -336,10 +354,37 @@ class ScreenRegistry:
                 if screen is None or screen.owner_key != owner_key:
                     raise ScreenError(404, "This screen is no longer registered")
                 screen.last_seen = now
+                if screen.resume_ack or (
+                        screen.orders and screen.orders[0]["seq"] > since + 1):
+                    return self._resync(screen)
                 pending = [dict(o) for o in screen.orders if o["seq"] > since]
                 if pending or now >= deadline:
                     return {"seq": screen.seq, "orders": pending}
-                self._cond.wait(timeout=min(0.5, max(0.0, deadline - now)))
+                screen._orders_changed.wait(timeout=deadline - now)
+
+    @staticmethod
+    def _resync(screen: Screen) -> dict:
+        """Answer a cursor that fell behind the bounded mailbox.
+
+        Orders between the cursor and the oldest retained one are gone, so the
+        screen cannot tell what it missed and must not apply later controls to a
+        film that may have been replaced. Rebuild the current intent from the
+        host instead: the latest play or stop order (resuming a play where the
+        host last saw it) followed by whatever retained orders came after it.
+        ``resync.from`` is the cursor the screen should adopt before applying
+        ``orders``; it is also what a fresh poll must send to see no gap.
+        """
+        anchor = screen.anchor
+        if anchor is None:
+            orders = [dict(o) for o in screen.orders]
+            return {"seq": screen.seq, "orders": orders,
+                    "resync": {"from": orders[0]["seq"] - 1}}
+        first = dict(anchor)
+        if first["kind"] == "play":
+            first["start"] = round(screen.position, 1)
+        later = [dict(o) for o in screen.orders if o["seq"] > anchor["seq"]]
+        return {"seq": screen.seq, "orders": [first, *later],
+                "resync": {"from": anchor["seq"] - 1}}
 
     def report(self, screen_id: str, owner_key: str, report: dict) -> dict:
         """Record the screen's playback state. Returns follow-on information.
@@ -354,7 +399,7 @@ class ScreenRegistry:
         if state not in STATES:
             raise ScreenError(400, "Unknown playback state")
         now = self._clock()
-        with self._cond:
+        with self._lock:
             self._expire(now)
             screen = self._screens.get(screen_id)
             if screen is None or screen.owner_key != owner_key:
@@ -364,37 +409,42 @@ class ScreenRegistry:
             if (isinstance(ack, int) and not isinstance(ack, bool)
                     and 0 <= ack <= screen.seq):
                 screen.ack = max(screen.ack, ack)
-            screen.position = _number(report.get("position")) or 0.0
-            duration = _number(report.get("duration"))
-            if duration is not None and duration > 0:
-                screen.duration = duration
-            volume = report.get("volume")
-            if (isinstance(volume, int) and not isinstance(volume, bool)
-                    and 0 <= volume <= 100):
-                screen.volume = volume
-            error = report.get("error")
-            screen.error = clean_text(error, 120) if state == "error" else ""
+                if screen.resume_ack and ack >= screen.resume_ack:
+                    screen.resume_ack = 0
             previous = screen.state
-            # Only trust a report about the order currently in force; a late
-            # report from an older play must not overwrite newer state.
+            # Legacy clients omit play_seq. Accept them only before any play or
+            # stop generation exists; otherwise their playback evidence is
+            # ambiguous and may describe an item that has already been replaced.
             about = report.get("play_seq")
-            current = (not isinstance(about, int) or isinstance(about, bool)
-                       or about == screen.play_seq)
+            current = not screen.resume_ack and (
+                (isinstance(about, int) and not isinstance(about, bool)
+                 and about == screen.play_seq)
+                or ("play_seq" not in report and screen.play_seq == 0)
+            )
             advance = ""
             if current:
+                screen.position = _number(report.get("position")) or 0.0
+                duration = _number(report.get("duration"))
+                if duration is not None and duration > 0:
+                    screen.duration = duration
+                volume = report.get("volume")
+                if (isinstance(volume, int) and not isinstance(volume, bool)
+                        and 0 <= volume <= 100):
+                    screen.volume = volume
+                error = report.get("error")
+                screen.error = clean_text(error, 120) if state == "error" else ""
                 screen.state = state
                 if state == "ended" and previous != "ended" and screen.follow \
                         and screen.item:
                     advance = screen.item
-            self._generation += 1
-            self._cond.notify_all()
             return {"advance": advance, "play_seq": screen.play_seq}
 
     # -- controller side -----------------------------------------------------
     def command(self, screen_id: str, action: str, *, command_id: object = None,
                 item: str = "", title: str = "", duration: float = 0.0,
                 suffix: str = "", value: object = None,
-                follow: bool = False, start: float = 0.0) -> dict:
+                follow: bool = False, start: float = 0.0,
+                expected_play_seq: int | None = None) -> dict:
         """Issue one fenced order to a screen; identical retries are idempotent."""
         if action not in ACTIONS:
             raise ScreenError(400, "Unsupported screen action")
@@ -403,14 +453,22 @@ class ScreenRegistry:
                 or not _COMMAND_ID.fullmatch(command_id)):
             raise ScreenError(400, "Command ID is invalid")
         now = self._clock()
-        with self._cond:
+        with self._lock:
             self._expire(now)
             screen = self._screens.get(screen_id)
             if screen is None:
                 raise ScreenError(404, "That screen is no longer here")
+            if (expected_play_seq is not None
+                    and screen.play_seq != expected_play_seq):
+                raise ScreenError(409, "Playback changed before the next item could start")
+            intent = _intent(action, item, start, value, follow)
             if command_id is not None and command_id in screen.commands:
+                stored_intent, stored_receipt = screen.commands[command_id]
+                if stored_intent != intent:
+                    raise ScreenError(
+                        409, "That command ID was already used for a different request")
                 screen.commands.move_to_end(command_id)
-                return dict(screen.commands[command_id])
+                return dict(stored_receipt)
             if now - screen.last_seen > STALE_AFTER:
                 raise ScreenError(409, "That screen is not responding right now")
             order: dict = {"kind": action}
@@ -461,12 +519,13 @@ class ScreenRegistry:
                 screen.state = "idle"
                 screen.item = screen.title = screen.kind = screen.mode = ""
                 screen.position = screen.duration = 0.0
+            if action in {"play", "stop"}:
+                screen.anchor = dict(order)
             screen.orders.append(order)
             receipt = {"ok": True, "seq": screen.seq, "screen": screen.id}
             if command_id is not None:
-                screen.commands[command_id] = receipt
+                screen.commands[command_id] = (intent, receipt)
                 while len(screen.commands) > COMMAND_CACHE:
                     screen.commands.popitem(last=False)
-            self._generation += 1
-            self._cond.notify_all()
+            screen._orders_changed.notify_all()
             return dict(receipt)

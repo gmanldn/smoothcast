@@ -38,6 +38,11 @@ class PlanTests(unittest.TestCase):
 
 
 class ParseTests(unittest.TestCase):
+    def test_registered_version_checks_per_user_and_machine_uninstall_roots(self):
+        self.assertIn("HKCU:", upgrade._UNINSTALL)
+        self.assertIn("HKLM:", upgrade._UNINSTALL)
+        self.assertIn("DisplayVersion", upgrade._UNINSTALL)
+
     def test_registered_version_reads_the_first_nonblank_line(self):
         self.assertEqual(upgrade.parse_registered_version("\n  2.0.41  \n"), "2.0.41")
         self.assertEqual(upgrade.parse_registered_version(""), "")
@@ -85,14 +90,16 @@ class MainTests(unittest.TestCase):
         self.assertEqual(body["schema"], upgrade.SCHEMA)
         self.assertFalse(body["ok"])
 
-    def test_invalid_base_version_fails_without_writing(self):
+    def test_invalid_base_version_writes_a_red_preflight_report(self):
         with tempfile.TemporaryDirectory() as folder:
             report = Path(folder) / "upgrade.json"
             argv = ["--fixture-a", "a", "--fixture-b", "b", "--report", str(report),
                     "--base-version", "nope", "--dry-run"]
             with mock.patch("sys.stderr", new=io.StringIO()):
                 self.assertEqual(upgrade.main(argv), 1)
-            self.assertFalse(report.exists())
+            body = json.loads(report.read_text(encoding="utf-8"))
+            self.assertFalse(body["ok"])
+            self.assertEqual(body["steps"][0]["name"], "preflight")
 
 
 if __name__ == "__main__":

@@ -5,6 +5,8 @@ import contextlib
 import importlib.util
 import io
 from pathlib import Path
+import subprocess
+import sys
 import unittest
 from unittest import mock
 
@@ -138,11 +140,23 @@ class AgentContextTests(unittest.TestCase):
         self.assertIn("Main — manual owner action only", stdout.getvalue())
         self.assertEqual(stderr.getvalue(), "")
 
-    def test_no_network_child_process_or_ui_imports(self):
-        source = (ROOT / "scripts" / "agent_context.py").read_text("utf-8")
-        for forbidden in ("import gi", "import requests", "import subprocess",
-                          "import socket", "exec(", "eval(", "Popen("):
-            self.assertNotIn(forbidden, source)
+    def test_module_import_avoids_network_child_process_and_ui_modules(self):
+        code = r'''
+import builtins
+from pathlib import Path
+import sys
+sys.path.insert(0, str(Path.cwd() / "scripts"))
+forbidden = {"gi", "requests", "subprocess", "socket"}
+original_import = builtins.__import__
+def guarded_import(name, *args, **kwargs):
+    if name.split(".", 1)[0] in forbidden:
+        raise AssertionError(f"forbidden import: {name}")
+    return original_import(name, *args, **kwargs)
+builtins.__import__ = guarded_import
+import agent_context
+'''
+        subprocess.run([sys.executable, "-I", "-c", code], cwd=ROOT,
+                       check=True, timeout=5)
 
 
 if __name__ == "__main__":

@@ -85,6 +85,20 @@ FIELDS: tuple[StateField, ...] = (
                "null when no command fence exists yet"),
     StateField("revision", "self._portal_fence.snapshot()", "monotonic integer | null", "none",
                "null when no command fence exists yet"),
+    StateField("can_delay_subtitles", "portal_commands.subtitle_capabilities(self)", "capability boolean", "none",
+               "never null; false when idle, busy, external or no subtitle track"),
+    StateField("can_toggle_subtitles", "portal_commands.subtitle_capabilities(self)", "capability boolean", "none",
+               "never null; false without a sidecar track, when burned in, or on DLNA"),
+    StateField("media_size", "external_media_labels(self.device_info)", "display text", "none",
+               "empty when the receiver reports no size"),
+    StateField("media_details", "external_details(self.device_info)", "display text", "none",
+               "empty when the receiver reports no details"),
+    StateField("length_label", "fmt_time(runtime[1]) | Live | Length unknown", "display text", "source",
+               "'Length unknown' when the receiver reports no duration"),
+    StateField("chapters", "self.media.chapters", "list of {start seconds, title} | absent", "none",
+               "absent for external playback or media without chapters"),
+    StateField("stream_health", "stream_health.read_snapshot(cache_dir)", "measured health dict | absent", "source/wall",
+               "absent when no measurement exists"),
 )
 
 BY_KEY = {field.snapshot: field for field in FIELDS}

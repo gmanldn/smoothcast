@@ -1,6 +1,7 @@
 """Casting session management: ffmpeg HLS transcode, direct play, device cast."""
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import ipaddress
 import json
@@ -12,6 +13,7 @@ import platform
 import re
 import secrets
 import socket
+import stat
 import subprocess
 import threading
 import time
@@ -33,6 +35,8 @@ import castctl
 import errors
 import frozen_runtime
 import hw_encoder_state
+import hw_port
+import render_nodes
 import hdr_tonemap
 import lan_interfaces
 import language_prefs
@@ -74,6 +78,7 @@ def _hls_server_script() -> str:
 SESSION_FILE = ROOT / "session.json"
 PROGRESS_FILE = ROOT / "progress.log"
 FFMPEG_LOG = ROOT / "ffmpeg.log"
+_FFMPEG_LOG_TAIL_BYTES = 64 * 1024  # per retry and saved encode attempt
 _ATTEMPT_LOG = logging.getLogger("smoothcast.attempts")
 PORT = hls_server.PORT  # default; Session picks a free fallback if it is taken
 FALLBACK_PORTS = 32  # PORT .. PORT+31 are scanned for a free port or our own server
@@ -88,6 +93,14 @@ if HLS_SEGMENT_TYPE not in {"mpegts", "fmp4"}:
 # A half-window margin avoids resuming into deleted live HLS segments.
 HLS_PAUSE_RESTART_AFTER = HLS_SEGMENT_SECONDS * HLS_PLAYLIST_SEGMENTS / 2
 _GENERATION_PLAYLIST = re.compile(r"movie-([0-9a-f]{32})(-fmp4)?\.m3u8\Z")
+_PLAYLIST_PREFIX_BYTES = 64 * 1024  # enough for the header and the first entries
+
+
+def _hls_url_path(url: str) -> str:
+    try:
+        return urlsplit(url).path
+    except ValueError:
+        return ""
 
 
 def _hls_names_from_url(url: str) -> tuple[str, str]:
@@ -96,7 +109,7 @@ def _hls_names_from_url(url: str) -> tuple[str, str]:
     Legacy fixed URLs can be recovered only while their old files exist;
     all newly encoded casts use distinct random resource names.
     """
-    path = urlsplit(url).path
+    path = _hls_url_path(url)
     if path == "/movie.m3u8":
         return HLS_NAME, SEGMENT_GLOB
     match = _GENERATION_PLAYLIST.fullmatch(path.removeprefix("/"))
@@ -110,7 +123,7 @@ def _hls_names_from_url(url: str) -> tuple[str, str]:
 
 def _hls_init_from_url(url: str) -> str:
     """Return the generation-bound fMP4 initialization resource, if any."""
-    match = _GENERATION_PLAYLIST.fullmatch(urlsplit(url).path.removeprefix("/"))
+    match = _GENERATION_PLAYLIST.fullmatch(_hls_url_path(url).removeprefix("/"))
     return f"init-{match.group(1)}.mp4" if match and match.group(2) else ""
 
 
@@ -132,7 +145,6 @@ def _hls_output(generation: str) -> tuple[str, str, str, list[str]]:
     return playlist, pattern, init, output_args
 
 
-VAAPI_PATH = "/dev/dri/renderD128"
 # 10-bit 4:2:0 is decoded on the GPU, converted to nv12 on the CPU, then
 # encoded on the GPU: software x264 on a weak CPU cannot hold 1080p HEVC10 at
 # real time. A GPU that cannot decode it stalls and takes the software retry.
@@ -171,6 +183,25 @@ QUALITY_DETAILS = {
     "saver": "Softer picture, lighter network use (QP 28)",
 }
 
+# Multiband, linked-feeling compression without pumping (#compressor). Three bands
+# (low <250 Hz, speech 250 Hz-4 kHz, air >4 kHz) each get a soft 6 dB knee, a gentle
+# ratio and a slow, band-appropriate release, so a loud effect only dips the band
+# it lives in and the level recovers over ~0.2-0.7 s instead of audibly breathing.
+# Band tuple: (crossover Hz, attack s, release s, threshold dB, ratio, makeup dB).
+def _multiband(bands) -> str:
+    parts = []
+    for freq, attack, release, thr, ratio, makeup in bands:
+        out_thr = thr + makeup
+        top = out_thr + (0 - thr) / ratio          # output level at 0 dBFS input
+        parts.append(f"{attack:g},{release:g} 6 -90/{-90 + makeup:g},{thr:g}/{out_thr:g},0/{top:g} {freq}")
+    return "mcompand='" + " | ".join(parts) + "'"
+
+
+# Lookahead limiter with auto-release: a slow, programme-dependent release avoids the
+# audible gain "pump" a fixed short release causes after a transient.
+_LIMITER = "alimiter=limit=0.95:attack=5:release=200:asc=1"
+
+
 AUDIO_FILTERS = {
     "original": [],
     # Dialogue: a compressor does the real work — it pulls loud passages *down*
@@ -181,19 +212,20 @@ AUDIO_FILTERS = {
     # old dynaudnorm chain this adds no multi-second buffering, so audio stays in
     # sync with the video.
     "dialogue": [
-        "acompressor=threshold=0.06:ratio=8:attack=20:release=250:makeup=1.8",
-        "alimiter=limit=0.95:attack=5:release=80",
+        _multiband(((250, 0.040, 0.60, -26, 2.2, 0.0), (4000, 0.025, 0.30, -24, 2.0, 1.5),
+                    (20000, 0.020, 0.25, -26, 2.0, 0.0))),
+        _LIMITER,
     ],
-    # Night: stronger compression for low-volume late-night viewing.
+    # Night: stronger compression for late-night, low-volume viewing.
     "night": [
-        "acompressor=threshold=0.04:ratio=12:attack=25:release=300:makeup=2",
-        "alimiter=limit=0.95:attack=5:release=80",
+        _multiband(((250, 0.050, 0.70, -32, 3.0, 1.0), (4000, 0.030, 0.40, -32, 3.0, 2.5),
+                    (20000, 0.025, 0.30, -32, 3.0, 0.5))),
+        _LIMITER,
     ],
 }
 
-# Target mean loudness (dBFS) for auto input trim.  Sits well above the
-# compressor thresholds (≈ -24 dB for dialogue, -28 dB for night) so the
-# compressor is always engaging on average programme material.
+# Target mean loudness (dBFS) for auto input trim. The soft knees ease
+# into compression around -18 dB for dialogue and -22 dB for night.
 _AUTO_TRIM_TARGET_DB = -16.0
 _AUTO_TRIM_CLAMP_DB = (-12.0, 24.0)
 AUDIO_LABELS = {
@@ -387,7 +419,7 @@ def measure_mean_volume(path: str, max_seconds: int = 60,
              "-f", "null", "-"],
             capture_output=True, text=True, timeout=30,
         )
-    except Exception:
+    except (OSError, subprocess.SubprocessError):
         return None
     for line in result.stderr.splitlines():
         if "mean_volume:" in line:
@@ -711,7 +743,7 @@ def require_compatible_ffmpeg() -> tuple[int, int]:
     try:
         return ffmpeg_compat.require_supported_ffmpeg()
     except ffmpeg_compat.FFmpegVersionError as exc:
-        raise StreamError(str(exc)) from exc
+        raise errors.coded(StreamError(str(exc)), exc.code) from exc
 
 
 def host_ip(device_host: str | None = None) -> str:
@@ -745,11 +777,11 @@ def host_ip(device_host: str | None = None) -> str:
     except OSError:
         pass
 
-    raise StreamError(
+    raise errors.coded(StreamError(
         "No usable LAN IPv4 source address for streaming. "
         "Check that Wi-Fi/Ethernet is connected and the receiver is reachable "
         "on the selected network (interface enumeration and route probe failed)."
-    )
+    ), "network.interface_unavailable")
 
 _IS_WINDOWS = os.name == "nt"
 
@@ -984,10 +1016,8 @@ def _ffprobe_cancellable(args: list[str], cancel: threading.Event, timeout: floa
 
 def ffprobe(path: pathlib.Path, *, cancel: threading.Event | None = None) -> MediaInfo:
     media = MediaInfo(path=path)
-    try:
+    with contextlib.suppress(OSError):  # size is informational; probing below reports real failures
         media.size = path.stat().st_size
-    except OSError:
-        pass
     try:
         args = [media_tools.resolve_media_tool("ffprobe"), "-v", "error", "-print_format", "json",
                 "-show_format", "-show_streams", "-show_chapters", str(path)]
@@ -1094,7 +1124,9 @@ def _read_probe(media: MediaInfo, data: dict) -> None:
             subtitle_index += 1
     media.audio_only = selected_video is None and bool(media.audio_streams)
     if not media.vcodec and not media.audio_streams:
-        raise StreamError("No motion-video stream found (file may contain only cover artwork)")
+        raise errors.coded(
+            StreamError("No motion-video stream found (file may contain only cover artwork)"),
+            "media.no_playable_stream")
     media.direct_ok, media.direct_reason = _direct_capable(media)
 
 
@@ -1286,6 +1318,37 @@ def clear_session() -> None:
     SESSION_FILE.unlink(missing_ok=True)
 
 
+def _ffmpeg_log_tail() -> bytes:
+    with FFMPEG_LOG.open("rb") as handle:
+        end = handle.seek(0, os.SEEK_END)
+        size = min(end, _FFMPEG_LOG_TAIL_BYTES)
+        handle.seek(end - size)
+        return handle.read(size)
+
+
+class _ReceiverUpdates:
+    """Keep the latest push status and wake the confirmation worker."""
+
+    def __init__(self) -> None:
+        self._changed = threading.Condition()
+        self._latest: progress_model.ReceiverInfo | None = None
+
+    def publish(self, info: progress_model.ReceiverInfo) -> None:
+        with self._changed:
+            self._latest = info
+            self._changed.notify()
+
+    def take(self) -> progress_model.ReceiverInfo | None:
+        with self._changed:
+            status, self._latest = self._latest, None
+            return status
+
+    def wait(self, timeout: float) -> None:
+        with self._changed:
+            if self._latest is None:
+                self._changed.wait(timeout)
+
+
 class Session:
     """A live casting session: HLS transcode (or direct play) plus cast."""
 
@@ -1321,10 +1384,9 @@ class Session:
 
     def restore(self, state: SessionState) -> None:
         self.state = state
-        self._playlist_name, self._segment_pattern = _hls_names_from_url(
-            state.stream_url if state.mode == "transcode" else "",
-        )
-        self._init_name = _hls_init_from_url(state.stream_url)
+        hls_url = state.stream_url if state.mode == "transcode" else ""
+        self._playlist_name, self._segment_pattern = _hls_names_from_url(hls_url)
+        self._init_name = _hls_init_from_url(hls_url)
         self.audio_chain = audio_filters(
             state.audio, state.audio_gain_db, state.audio_loudness)
         def recovered(pid: int, role: str, created_at: float):
@@ -1337,7 +1399,13 @@ class Session:
         self.ffmpeg = recovered(state.ffmpeg_pid, "encoder", state.ffmpeg_created_at)
         self.server = recovered(state.server_pid, "server", state.server_created_at)
         self.caster = recovered(state.caster_pid, "caster", state.caster_created_at)
-        self._start_sampler()
+        if state.mode == "transcode":
+            self._start_sampler()
+        else:
+            self._stop_sampler()
+            with self._snapshot_lock:
+                self._progress_snapshot = progress_model.EMPTY
+                self._segments_snapshot = 0
 
     def active(self) -> bool:
         if self.mode == "direct":
@@ -1360,12 +1428,24 @@ class Session:
             return False
         if self.ffmpeg is not None and self.ffmpeg.poll() is None:
             return False
+        try:
+            address = urlsplit(self.state.stream_url)
+            port = address.port
+        except ValueError:
+            return False
+        if (address.scheme != "http" or not address.hostname or address.username is not None
+                or address.fragment or port is None or not valid_port(port)
+                or any(char.isspace() for char in address.netloc)):
+            return False
         playlist, pattern = _hls_names_from_url(self.state.stream_url)
         if not playlist or not pattern:
             return False
         self._playlist_name, self._segment_pattern = playlist, pattern
         self._init_name = _hls_init_from_url(self.state.stream_url)
-        return self._playlist_is_complete(ROOT / playlist) and _server_healthy()
+        if not self._playlist_is_complete(ROOT / playlist) or not _server_healthy(port):
+            return False
+        self.port = port
+        return True
 
     def encoder_finished(self) -> bool:
         if self.mode == "transcode":
@@ -1412,7 +1492,8 @@ class Session:
     def _start_sampler(self) -> None:
         """Sample progress and segment count off the GTK thread."""
         self._stop_sampler()
-        self._sampler_stop = threading.Event()
+        stop = threading.Event()
+        self._sampler_stop = stop
         # Bind the paths now so a session created inside a patched test
         # environment cannot later read the real cache.
         progress_path = PROGRESS_FILE
@@ -1426,13 +1507,19 @@ class Session:
             self._segments_snapshot = segments
 
         def pump():
-            while not self._sampler_stop.is_set():
+            while not stop.is_set():
                 progress = self._read_progress(progress_path)
+                if stop.is_set():
+                    return
                 segments = self._count_segments(root, pattern)
                 with self._snapshot_lock:
+                    # A timed-out join does not let this worker publish to
+                    # a replacement cast once its disk read returns.
+                    if stop.is_set():
+                        return
                     self._progress_snapshot = progress
                     self._segments_snapshot = segments
-                self._sampler_stop.wait(0.5)
+                stop.wait(0.5)
 
         self._sampler = threading.Thread(target=pump, daemon=True)
         self._sampler.start()
@@ -1465,10 +1552,7 @@ class Session:
         if attempt is None:
             return
         try:
-            with open(FFMPEG_LOG, "rb") as handle:
-                handle.seek(0, os.SEEK_END)
-                handle.seek(max(0, handle.tell() - 65536))
-                attempt.write("ffmpeg.log", handle.read())
+            attempt.write("ffmpeg.log", _ffmpeg_log_tail())
         except OSError as exc:
             _ATTEMPT_LOG.warning("could not keep ffmpeg stderr for this attempt: %s", exc)
         try:
@@ -1478,7 +1562,7 @@ class Session:
 
     def log_tail(self, lines: int = 5) -> str:
         try:
-            content = FFMPEG_LOG.read_text(errors="replace").splitlines()
+            content = _ffmpeg_log_tail().decode("utf-8", errors="replace").splitlines()
         except OSError:
             return ""
         return " ".join(line.strip() for line in content[-lines:] if line.strip())
@@ -1572,9 +1656,10 @@ class Session:
             # Pass 2: the first port nobody is listening on.
             free = next((p for p in ports if p not in busy), None)
             if free is None:
-                raise StreamError(
+                raise errors.coded(StreamError(
                     f"Port {ports[0]} is already occupied by an unrecognised server and no "
-                    f"fallback port in {PORT}-{PORT + FALLBACK_PORTS - 1} is free")
+                    f"fallback port in {PORT}-{PORT + FALLBACK_PORTS - 1} is free"),
+                    "network.port_in_use")
             self.port = free
         self.server = subprocess.Popen(
             frozen_runtime.server_command(pathlib.Path(_hls_server_script()))
@@ -1641,19 +1726,23 @@ class Session:
     def _hw_state_path(self) -> pathlib.Path:
         return ROOT / hw_encoder_state.STATE_NAME
 
+    @staticmethod
+    def _vaapi_port() -> hw_port.Vaapi:
+        """VAAPI backend bound to the first real render node (#703)."""
+        port = hw_port.Vaapi(nodes=lambda: render_nodes.render_nodes())
+        port.available()
+        return port
+
     def _vaapi_known_bad(self) -> bool:
         """A fresh, matching record says VAAPI stalled here before (#236)."""
         return hw_encoder_state.is_known_bad(
-            self._hw_state_path(), hw_encoder_state.current_key(VAAPI_PATH))
+            self._hw_state_path(), hw_encoder_state.current_key(self._vaapi_port().node or render_nodes.FALLBACK))
 
     def _hwaccel_args(self, software: bool) -> list[str]:
         """Hardware decoder args — must come BEFORE -i (input options)."""
         if software:
             return []
-        return [
-            "-hwaccel", "vaapi", "-hwaccel_device", VAAPI_PATH,
-            "-hwaccel_output_format", "vaapi",
-        ]
+        return self._vaapi_port().input_args()
 
     def _codec_args(self, quality: str, software: bool) -> list[str]:
         """Output video codec args — must come AFTER -i (output options)."""
@@ -1821,7 +1910,7 @@ class Session:
         try:
             hdr_tonemap.require_available(media)
         except hdr_tonemap.TonemapUnavailable as exc:
-            raise StreamError(str(exc)) from exc
+            raise errors.coded(StreamError(str(exc)), exc.code) from exc
         subtitle_delay_ms = subtitle_delay.normalize(subtitle_delay_ms)
         audio_delay_ms = audio_delay.normalize(audio_delay_ms)
         # Detect an unusable source address before spawning encoder/server jobs.
@@ -2012,7 +2101,7 @@ class Session:
             process_priority.lower(self.ffmpeg, low_priority)
         try:
             self._start_server(local_ip, device_ip, token=generation)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - record the attempt outcome, then re-raise
             self._end_attempt("failed", f"stream server did not start: {exc}")
             _terminate(self.ffmpeg)
             self.ffmpeg = None
@@ -2053,12 +2142,14 @@ class Session:
                     music_autogain=music_autogain,
                 )
                 return
-            raise StreamError("the encoder failed to produce a stream within "
-                              f"{timeout}s ({plan_reason})" + (f" — {tail}" if tail else " — ffmpeg was silent (large source or subtitle burn-in?)"))
+            raise errors.coded(StreamError(
+                "the encoder failed to produce a stream within "
+                f"{timeout}s ({plan_reason})" + (f" — {tail}" if tail else " — ffmpeg was silent (large source or subtitle burn-in?)")
+            ), "ffmpeg.encoder_stalled")
         if self._vaapi_stalled:
             self._vaapi_stalled = False
             hw_encoder_state.record_failure(
-                self._hw_state_path(), hw_encoder_state.current_key(VAAPI_PATH))
+                self._hw_state_path(), hw_encoder_state.current_key(self._vaapi_port().node or render_nodes.FALLBACK))
         url = f"http://{local_ip}:{self.port}/{self._playlist_name}"
         cast_args = ["-d", device, "cast", "--stream-type", "live", "-l", title, url]
         if not burn_subs and receiver_subs is not None and receiver_subs.suffix.lower() in CAST_SUBTITLE_EXTS:
@@ -2075,7 +2166,7 @@ class Session:
                 device,
                 lambda info: playback_state.hls_session_matches(info, url, title),
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - record the attempt outcome, then re-raise
             self._end_attempt("failed", f"receiver did not accept the stream: {exc}")
             raise
         self.state = SessionState(
@@ -2114,18 +2205,14 @@ class Session:
         hard_cap = start + max(timeout, max_wait)
         last_progress: tuple[float, int | None] | None = None
         while time.monotonic() < deadline:
-            try:
-                current = self._read_progress()
-                marker = (current.out_time, current.frame)
-            except Exception:
-                marker = None
+            current = self._read_progress()
+            marker = (current.out_time, current.frame)
             if marker is not None and marker != (0.0, None):
                 if last_progress is not None and marker != last_progress:
                     deadline = max(deadline, min(hard_cap, time.monotonic() + 10.0))
                 last_progress = marker
             playlist = ROOT / getattr(self, "_playlist_name", HLS_NAME)
-            pattern = getattr(self, "_segment_pattern", SEGMENT_GLOB)
-            if playlist.exists() and len(list(ROOT.glob(pattern))) >= 2:
+            if self._first_segments_ready(playlist):
                 return True
             if self.ffmpeg is not None and self.ffmpeg.poll() is not None:
                 # A two-second clip, or a seek into a film's final seconds, can
@@ -2143,12 +2230,31 @@ class Session:
         """Confirm the receiver plays our media before a cast is treated as started.
 
         A fixed sleep cannot tell a successful cast from one that fails a moment
-        later. Poll the receiver's own state until it reports our content, or a
-        clear timeout; a catt process that exits non-zero fails immediately.
+        later. Observe receiver status until it reports our content or times
+        out. A catt process that exits non-zero fails immediately.
         """
         # catt itself allows up to 30 seconds for connection, plus discovery.
         # A 10-second confirmation deadline could kill a still-connecting load.
         deadline = time.monotonic() + timeout
+        if not castctl.supports_push_status():
+            self._confirm_receiver(device, matches, deadline, interval, None)
+            return
+        updates = _ReceiverUpdates()
+        watch = castctl.CastStatusWatch(updates.publish)
+        try:
+            try:
+                subscribed = watch.select(device, True)
+            except (castctl.CastError, OSError, ValueError):
+                subscribed = False
+            self._confirm_receiver(device, matches, deadline, interval,
+                                   updates if subscribed else None)
+        finally:
+            watch.close()
+
+    def _confirm_receiver(
+        self, device: str, matches: Callable[[dict | None], bool],
+        deadline: float, interval: float, updates: _ReceiverUpdates | None,
+    ) -> None:
         observed = False
         known_state = False
         last_status = {}
@@ -2162,10 +2268,16 @@ class Session:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 break
-            try:
-                info = castctl.info(device, timeout=min(8.0, remaining))
-            except (OSError, ValueError, TypeError):
-                info = None
+            info = updates.take() if updates is not None else None
+            if info is None:
+                try:
+                    info = castctl.info(device, timeout=min(8.0, remaining))
+                except (OSError, ValueError, TypeError):
+                    pass
+                if updates is not None:
+                    newer = updates.take()
+                    if newer is not None:
+                        info = newer
             if isinstance(info, dict) and info:
                 observed = True
                 last_status = info
@@ -2187,9 +2299,12 @@ class Session:
                         castctl.reset_status_route(device)
                     except Exception as exc:  # noqa: BLE001 - best-effort recovery only
                         castctl.log_backend_failure(f"status route reset failed: {exc}")
-            remaining = deadline - time.monotonic()
+            remaining = min(interval, deadline - time.monotonic())
             if remaining > 0:
-                time.sleep(min(interval, remaining))
+                if updates is None:
+                    time.sleep(remaining)
+                else:
+                    updates.wait(remaining)
         if not observed:
             raise StreamPreparationError(
                 "Receiver did not return status. Check its power, network and Cast connection.",
@@ -2218,6 +2333,39 @@ class Session:
             pass
         return (output or fallback).strip()[-300:]
 
+    @staticmethod
+    def _nonempty_hls_file(name: str) -> bool:
+        try:
+            info = (ROOT / name).stat()
+        except OSError:
+            return False
+        return stat.S_ISREG(info.st_mode) and info.st_size > 0
+
+    def _listed_segments_ok(self, names: list[str], text: str) -> bool:
+        """Validate the generation and init once, then every advertised segment."""
+        if not names:
+            return False
+        playlist_name = getattr(self, "_playlist_name", HLS_NAME)
+        if playlist_name == HLS_NAME:
+            pattern = re.compile(r"segment-[0-9]+\.ts")
+        else:
+            match = _GENERATION_PLAYLIST.fullmatch(playlist_name)
+            if match is None:
+                return False
+            generation, fmp4 = match.groups()
+            extension = "m4s" if fmp4 else "ts"
+            if fmp4:
+                init = f"init-{generation}.mp4"
+                expected = f'#EXT-X-MAP:URI="{init}"'
+                maps = [line.strip() for line in text.splitlines()
+                        if line.lstrip().startswith("#EXT-X-MAP:")]
+                if (not maps or any(line != expected and not line.startswith(expected + ",")
+                                    for line in maps)
+                        or not self._nonempty_hls_file(init)):
+                    return False
+            pattern = re.compile(rf"segment-{generation}-[0-9]+\.{extension}")
+        return all(pattern.fullmatch(name) and self._nonempty_hls_file(name) for name in names)
+
     def _playlist_is_complete(self, playlist: pathlib.Path) -> bool:
         """True when a finalised playlist references only complete segments."""
         try:
@@ -2228,41 +2376,27 @@ class Session:
             return False
         names = [line.strip() for line in text.splitlines()
                  if line.strip() and not line.startswith("#")]
-        if not names:
+        return self._listed_segments_ok(names, text)
+
+    def _first_segments_ready(self, playlist: pathlib.Path, count: int = 2) -> bool:
+        """True once the playlist's first *count* entries are complete, servable segments.
+
+        Reads a bounded prefix and stats only those entries, so the cost does not
+        grow with the number of files in the cache directory.
+        """
+        try:
+            with playlist.open("rb") as handle:
+                text = handle.read(_PLAYLIST_PREFIX_BYTES).decode("utf-8", errors="replace")
+        except OSError:
             return False
-        for name in names:
-            # Only files the HLS HTTP server is permitted to expose can
-            # establish recoverability. Do not follow playlist traversal,
-            # absolute paths or unrelated temporary files.
-            playlist_name = getattr(self, "_playlist_name", HLS_NAME)
-            if playlist_name == HLS_NAME:
-                valid = re.fullmatch(r"segment-[0-9]+\.ts", name) is not None
-            else:
-                match = _GENERATION_PLAYLIST.fullmatch(playlist_name)
-                if match and match.group(2):
-                    init = f"init-{match.group(1)}.mp4"
-                    if f'#EXT-X-MAP:URI="{init}"' not in text:
-                        return False
-                    try:
-                        init_path = ROOT / init
-                        if not init_path.is_file() or init_path.stat().st_size == 0:
-                            return False
-                    except OSError:
-                        return False
-                    valid = re.fullmatch(rf"segment-{match.group(1)}-[0-9]+\.m4s", name) is not None
-                else:
-                    valid = bool(match and re.fullmatch(
-                        rf"segment-{match.group(1)}-[0-9]+\.ts", name,
-                    ))
-            if not valid:
-                return False
-            try:
-                segment = ROOT / name
-                if not segment.is_file() or segment.stat().st_size == 0:
-                    return False
-            except OSError:
-                return False
-        return True
+        names = []
+        for line in text.splitlines():
+            line = line.strip()
+            if line and not line.startswith("#"):
+                names.append(line)
+                if len(names) == count:
+                    break
+        return len(names) == count and self._listed_segments_ok(names, text)
 
     def start_direct(
         self,

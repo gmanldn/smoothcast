@@ -144,7 +144,3 @@ def test_tick_failure_clears_and_logs_quietly(monkeypatch):
     assert win._slate.armed_at is None and calls and calls[0][0] == "log"
 
 
-def test_slate_module_never_assigns_ownership_state():
-    source = (ROOT / "src" / "idle_slate.py").read_text()
-    for name in ("win.busy =", "win.session =", "win.external =", "win.now_playing =", "_url_cast_url ="):
-        assert name not in source

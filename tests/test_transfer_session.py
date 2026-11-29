@@ -1,4 +1,6 @@
 import itertools
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 
 import pytest
 
@@ -107,6 +109,17 @@ def test_resume_restarts_at_durable_bytes(tr):
     assert tr.put_chunk("o", tid, 30, 70)[1]["state"] == "buffering"
 
 
+def test_resume_discards_unflushed_final_chunk_before_finalise(tr):
+    tid = tr.create("o", body(), PEERS)[1]["id"]
+    tr.put_chunk("o", tid, 0, 100)  # complete in memory, not yet durable
+    tr.mark_durable(tid, 60)
+    st, v = tr.resume("o", tid)
+    assert st == 200 and v["received_bytes"] == v["durable_bytes"] == 60
+    assert v["state"] == "transferring"
+    assert tr.finalise("o", tid)[1]["error"] == "incomplete"
+    assert tr.put_chunk("o", tid, 60, 40)[1]["state"] == "buffering"
+
+
 def test_finalise_incomplete_digest_and_idempotent_retry(tr):
     tid = tr.create("o", body(), PEERS)[1]["id"]
     tr.put_chunk("o", tid, 0, 50)
@@ -123,6 +136,23 @@ def test_finalise_incomplete_digest_and_idempotent_retry(tr):
     assert tr.put_chunk("o", t2, 100, 1)[0] == 409
 
 
+def test_concurrent_finalise_retry_is_idempotent(tr):
+    tid = tr.create("o", body(), PEERS)[1]["id"]
+    tr.put_chunk("o", tid, 0, 100)
+    gate = Barrier(2)
+
+    def finalise_together():
+        gate.wait()
+        return tr.finalise("o", tid)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda _n: finalise_together(), range(2)))
+
+    assert [status for status, _ in results] == [200, 200]
+    assert all(view["state"] == "ready" for _, view in results)
+    assert tr.get("o", tid)[1]["durable_bytes"] == 100
+
+
 def test_cancel_then_chunk_and_double_cancel(tr):
     tid = tr.create("o", body(), PEERS)[1]["id"]
     assert tr.cancel("o", tid)[0] == 204 and tr.cancel("o", tid)[0] == 204
@@ -130,7 +160,8 @@ def test_cancel_then_chunk_and_double_cancel(tr):
     t2 = tr.create("o", body(client_op_id="z"), PEERS)[1]["id"]
     tr.put_chunk("o", t2, 0, 100)
     tr.finalise("o", t2)
-    tr.advance(t2, "playing"); tr.advance(t2, "completed")
+    tr.advance(t2, "playing")
+    tr.advance(t2, "completed")
     assert tr.cancel("o", t2)[1]["error"] == "already_finished"
 
 

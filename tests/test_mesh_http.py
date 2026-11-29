@@ -1,0 +1,115 @@
+"""Bounded mesh RPC workers and generation fencing, loopback only (#696)."""
+from concurrent.futures import Future
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+import sys
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+import mesh_http
+
+
+class QueuedLoop:
+    def __init__(self):
+        self.callbacks = []
+
+    def call_soon_threadsafe(self, callback):
+        self.callbacks.append(callback)
+
+    def drain(self):
+        while self.callbacks:
+            self.callbacks.pop(0)()
+
+
+class HeldPool:
+    def __init__(self, **_kwargs):
+        self.tasks = []
+
+    def submit(self, work):
+        future = Future()
+        self.tasks.append((work, future))
+        return future
+
+    def shutdown(self, **_kwargs):
+        for _, future in self.tasks:
+            future.cancel()
+
+
+@pytest.fixture
+def rpc(monkeypatch):
+    monkeypatch.setattr(mesh_http, "ThreadPoolExecutor", HeldPool)
+    loop = QueuedLoop()
+    transport = mesh_http.HttpRpc(loop, "127.0.0.1")
+    try:
+        yield transport, loop
+    finally:
+        transport.close()
+
+
+def test_outbound_queue_is_bounded_and_releases_completed_capacity(rpc):
+    transport, loop = rpc
+    results = []
+    def callback(reply, error):
+        results.append((reply, error))
+
+    for _ in range(mesh_http.MAX_CLIENT_PENDING + 1):
+        transport.request("127.0.0.1:8888", b"x", callback)
+    assert len(transport._pool.tasks) == mesh_http.MAX_CLIENT_PENDING
+    loop.drain()
+    assert results == [(None, "busy")]
+    transport._pool.tasks[0][1].set_result((b"ok", None))
+    loop.drain()
+    assert results[-1] == (b"ok", None)
+    transport.request("127.0.0.1:8888", b"x", callback)
+    assert len(transport._pool.tasks) == mesh_http.MAX_CLIENT_PENDING + 1
+
+
+def test_close_fences_already_queued_rpc_completions(rpc):
+    transport, loop = rpc
+    results = []
+    transport.request("127.0.0.1:8888", b"x", lambda *args: results.append(args))
+    transport._pool.tasks[0][1].set_result((b"ok", None))
+    assert loop.callbacks
+    transport.close()
+    loop.drain()
+    assert results == []
+
+
+def test_inbound_timed_out_callback_cannot_mutate_mesh(rpc, monkeypatch):
+    transport, loop = rpc
+    calls = []
+    transport.set_handler(lambda *args: calls.append(args))
+    monkeypatch.setattr(mesh_http, "SERVE_TIMEOUT_S", 0)
+    assert transport._call("127.0.0.1", b"x") is None
+    loop.drain()
+    assert calls == []
+
+
+def test_expired_queued_request_never_opens_socket(rpc, monkeypatch):
+    transport, _ = rpc
+    transport.request("127.0.0.1:8888", b"x", lambda *_: None, timeout=0)
+    work, _future = transport._pool.tasks[0]
+    monkeypatch.setattr(mesh_http.http.client, "HTTPConnection",
+                        lambda *_a, **_k: pytest.fail("expired request opened socket"))
+    assert work() == (None, "timeout")
+
+
+def test_connection_admission_happens_before_worker_creation(monkeypatch):
+    admitted, rejected = [], []
+    monkeypatch.setattr(ThreadingHTTPServer, "process_request",
+                        lambda self, request, address: admitted.append(request))
+    monkeypatch.setattr(ThreadingHTTPServer, "process_request_thread",
+                        lambda self, request, address: None)
+    server = mesh_http._Server(("127.0.0.1", 0), mesh_http.BaseHTTPRequestHandler)
+    monkeypatch.setattr(server, "shutdown_request", rejected.append)
+    try:
+        for n in range(mesh_http.MAX_CONCURRENT + 1):
+            server.process_request(n, None)
+        assert len(admitted) == mesh_http.MAX_CONCURRENT
+        assert rejected == [mesh_http.MAX_CONCURRENT]
+        server.process_request_thread(admitted[0], None)
+        server.process_request("new", None)
+        assert admitted[-1] == "new"
+    finally:
+        server.server_close()

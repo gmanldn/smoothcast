@@ -13,12 +13,12 @@ import threading
 from pathlib import Path
 
 CHANNELS = ("develop", "main")
-STATES = ("idle", "checking", "current", "available", "updating", "restarting", "failed")
+STATES = ("idle", "checking", "current", "blocked", "available", "updating", "restarting", "failed")
 
 
 def _git(repo: Path, args: list[str], timeout: int = 30) -> str | None:
     try:
-        done = subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True, timeout=timeout)
+        done = subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
     except (OSError, subprocess.TimeoutExpired):
         return None
     return done.stdout.strip() if done.returncode == 0 else None
@@ -39,13 +39,38 @@ def spawn_relaunch(root: Path, delay: float = 3.0) -> bool:
     return True
 
 
+def spawn_bounce(source: Path, *, handoff: bool, delay: float = 0.0) -> bool:
+    """Run the source checkout's ``bounce.py`` detached. It refreshes the installed copy and
+    restarts it; with ``handoff`` it also quits the running primary cooperatively, so a
+    qualified live stream is re-adopted instead of stopped (#626)."""
+    script = Path(source) / "bounce.py"
+    if not script.is_file():
+        return False
+    args = ["--local", "--restart"] if handoff else ["--local"]
+    try:
+        subprocess.Popen(
+            ["sh", "-c", f'sleep {float(delay):g}; exec "$0" "$@"', sys.executable, str(script), *args],
+            cwd=source, start_new_session=True, stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        return False
+    return True
+
+
 class UpdateRunner:
     def __init__(self, repo, *, channel: str = "develop", verify: bool = False,
-                 busy=lambda: False, quit_app=lambda: None, relaunch=None, git=_git) -> None:
+                 busy=lambda: False, quit_app=lambda: None, relaunch=None, git=_git,
+                 preserve=lambda: False, intent=None, bounce=None) -> None:
         self.repo = Path(repo)
         self.channel = channel if channel in CHANNELS else "develop"
         self.verify = verify
         self._busy, self._quit, self._git = busy, quit_app, git
+        # preserve(): the live stream can survive a restart (qualified direct/HLS handoff).
+        # intent: (write, clear) callables for the one-use restart intent (#626).
+        self._preserve, self._intent = preserve, intent
+        # bounce(handoff, delay): installed copy; ``repo`` is its recorded source checkout and
+        # bounce.py there does the install refresh, cooperative quit and relaunch.
+        self._bounce = bounce
         self._relaunch = relaunch or (lambda: spawn_relaunch(self.repo))
         self._lock = threading.Lock()
         self.state, self.message, self.behind = "idle", "Not checked yet.", 0
@@ -60,15 +85,18 @@ class UpdateRunner:
             if behind is not None:
                 self.behind = behind
 
-    def _eligible(self) -> str | None:
-        """None when the checkout may be updated, else a plain-words reason."""
+    def _eligible(self) -> tuple[str, str] | None:
+        """None when the checkout may be updated, else (state, plain-words reason).
+
+        "current" is a benign non-source install; "blocked" is something the owner can fix.
+        """
         g = lambda *a: self._git(self.repo, list(a))  # noqa: E731
         if g("rev-parse", "--is-inside-work-tree") != "true":
-            return "This install is not a source checkout, so it updates through its installer."
+            return "current", "This install is not a source checkout, so it updates through its installer."
         if g("rev-parse", "--abbrev-ref", "HEAD") != self.channel:
-            return f"This checkout is not on the {self.channel} branch."
+            return "blocked", f"This checkout is not on the {self.channel} branch, so it was not updated."
         if g("status", "--porcelain") != "":
-            return "This checkout has local changes, so it was left alone."
+            return "blocked", "This checkout has local changes, so it was left alone. Commit or stash them to update."
         return None
 
     def check(self) -> dict:
@@ -77,16 +105,21 @@ class UpdateRunner:
                 return self.snapshot_unlocked()
             if self.state == "checking":
                 return self.snapshot_unlocked()
-        self._set("checking", "Checking for updates…")
-        why = self._eligible()
-        if why:
-            self._set("current", why, 0)
+            # Claim the check before releasing the lock. Otherwise two GTK/web
+            # callers can both pass the guard and issue overlapping fetches.
+            self.state, self.message, self.behind = "checking", "Checking for updates…", 0
+        blocked = self._eligible()
+        if blocked:
+            self._set(blocked[0], blocked[1], 0)
             return self.snapshot()
         if self._git(self.repo, ["fetch", "--quiet", "origin", self.channel], ) is None:
             self._set("failed", "Could not reach the update server. Check your network.")
             return self.snapshot()
         count = self._git(self.repo, ["rev-list", "--count", f"HEAD..origin/{self.channel}"])
-        behind = int(count) if count and count.isdigit() else 0
+        if count is None or not count.isdigit():
+            self._set("failed", "Could not confirm which build is latest. Check again before updating.")
+            return self.snapshot()
+        behind = int(count)
         if behind:
             self._set("available", f"{behind} newer change{'' if behind == 1 else 's'} ready to install.", behind)
         else:
@@ -101,9 +134,17 @@ class UpdateRunner:
         with self._lock:
             if self.state != "available":
                 return {"ok": False, "message": "No update is ready. Check for updates first."}
-            if self._busy() and not confirmed:
-                return {"ok": False, "needs_confirmation": True,
-                        "message": "Something is playing. Updating restarts SmoothCast and interrupts it."}
+            keep = False
+            if self._busy():
+                keep = bool(self._intent or self._bounce) and bool(self._preserve())
+                if keep:
+                    pass
+                elif self._bounce:
+                    return {"ok": False, "message": "Playback can't be kept through an update. "
+                            "Stop it, then update."}
+                elif not confirmed:
+                    return {"ok": False, "needs_confirmation": True,
+                            "message": "Something is playing. Updating restarts SmoothCast and interrupts it."}
             self.state, self.message = "updating", "Installing the update…"
         if self.verify:
             import update_control
@@ -114,9 +155,19 @@ class UpdateRunner:
         if self._git(self.repo, ["merge", "--ff-only", f"origin/{self.channel}"], 60) is None:
             self._set("failed", "The update could not be applied cleanly. Nothing was changed.")
             return {"ok": False, "message": self.message}
-        self._set("restarting", "Updated. Restarting SmoothCast…", 0)
-        if not self._relaunch():
+        if keep and not self._bounce:
+            try:
+                self._intent[0]()
+            except Exception:  # noqa: BLE001 - no intent means the stream would stop; fall back to asking
+                keep = False
+        self._set("restarting", "Updated. Restarting controls; playback continues…" if keep
+                  else "Updated. Restarting SmoothCast…", 0)
+        started = (self._bounce(keep, 0.0 if keep else 5.0) if self._bounce else self._relaunch())
+        if not started:
+            if keep and not self._bounce:
+                self._intent[1]()
             self._set("failed", "Updated, but SmoothCast could not restart itself. Please reopen it.")
             return {"ok": False, "message": self.message}
-        self._quit()
+        if not (keep and self._bounce):   # bounce.py quits the primary itself on a handoff
+            self._quit()
         return {"ok": True, "message": self.message}

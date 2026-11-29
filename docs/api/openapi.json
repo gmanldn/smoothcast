@@ -37,6 +37,41 @@
         },
         "type": "object"
       },
+      "HostSetting": {
+        "properties": {
+          "key": {
+            "enum": [
+              "accent",
+              "aspect_override",
+              "audio",
+              "audio_gain",
+              "audio_loudness",
+              "auto_crop",
+              "auto_deinterlace",
+              "auto_theme",
+              "autonext",
+              "burn_subs",
+              "color_scheme",
+              "density",
+              "direct",
+              "keep_streaming",
+              "loop",
+              "loop_all",
+              "music_autogain",
+              "quality",
+              "rotation",
+              "subtitle_style"
+            ],
+            "type": "string"
+          },
+          "value": {}
+        },
+        "required": [
+          "key",
+          "value"
+        ],
+        "type": "object"
+      },
       "LinkCancel": {
         "properties": {
           "id": {
@@ -177,7 +212,7 @@
   "info": {
     "description": "HTTP/SSE API of a SmoothCast node on the trusted home LAN. Sessions are cookie-based; mutations also need the CSRF token returned by /api/login in X-CSRF-Token.",
     "title": "SmoothCast room API",
-    "version": "1.2"
+    "version": "1.5"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -1393,6 +1428,79 @@
         "summary": "Resume an existing session after a reload",
         "tags": [
           "room"
+        ]
+      }
+    },
+    "/api/settings": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Read the host's safe appearance settings",
+        "tags": [
+          "settings"
+        ]
+      },
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HostSetting"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "csrf": []
+          }
+        ],
+        "summary": "Update one allowlisted host appearance setting",
+        "tags": [
+          "settings"
         ]
       }
     },

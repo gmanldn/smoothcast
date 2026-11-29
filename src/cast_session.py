@@ -2,6 +2,8 @@
 """Cast sessions, transport, seeking and window modes."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+
 import gi
 
 gi.require_version("Gtk", "4.0")
@@ -22,6 +24,7 @@ import capability_gate
 import cast_recovery
 import castctl
 import command_trace
+import errors
 
 import dlna
 
@@ -169,25 +172,38 @@ class SessionMixin(AbRepeatUiMixin, RemoteUrlCastMixin):
         def work():
             if cancel.is_set():
                 raise streamer.StreamError("Cast cancelled before receiver handoff")
-            subs_path = (self._resolve_subs(path, config=cfg)
-                         if subs_mode == "auto" else picked_subs_path)
+            # These bounded, read-only checks do not depend on one another.
+            # Collect in their former order so simultaneous failures keep a
+            # predictable user-facing cause.
+            with ThreadPoolExecutor(max_workers=3, thread_name_prefix="cast-preflight") as workers:
+                subs_future = workers.submit(
+                    self._resolve_subs, path, config=cfg,
+                ) if subs_mode == "auto" else None
+                media_future = workers.submit(
+                    queue_metadata.media_for_cast, prewarmed_entry, path,
+                    lambda source: streamer.ffprobe(source, cancel=cancel),
+                )
+                ffmpeg_future = workers.submit(streamer.require_compatible_ffmpeg)
+                try:
+                    subs_path = subs_future.result() if subs_future is not None else picked_subs_path
+                    media, prewarm_fingerprint = media_future.result()
+                    ffmpeg_future.result()
+                except Exception:  # noqa: BLE001 - cancel the sibling checks, then re-raise
+                    for future in (subs_future, media_future, ffmpeg_future):
+                        if future is not None:
+                            future.cancel()
+                    raise
             if cancel.is_set():
                 raise streamer.StreamError("Cast cancelled before receiver handoff")
             burn = subs_path is not None and (
                 bool(cfg["burn_subs"]) or subs_path.suffix.lower() not in streamer.CAST_SUBTITLE_EXTS
                 or delay != 0 or preset != subtitle_style.DEFAULT
             )
-            media, prewarm_fingerprint = queue_metadata.media_for_cast(
-                prewarmed_entry, path, streamer.ffprobe,
-            )
-            if cancel.is_set():
-                raise streamer.StreamError("Cast cancelled before receiver handoff")
-            streamer.require_compatible_ffmpeg()
             # Reject an FFmpeg without HDR filters before stopping an owned cast.
             try:
                 hdr_tonemap.require_available(media)
             except hdr_tonemap.TonemapUnavailable as exc:
-                raise streamer.StreamError(str(exc)) from exc
+                raise errors.coded(streamer.StreamError(str(exc)), exc.code) from exc
             effective_subs_path, effective_burn = streamer.audio_cast_options(
                 media, subs_mode, subs_path, burn, dlna=renderer is not None)
             if audio_track >= 0 and streamer.preferred_audio_track(media, audio_track) is None:
@@ -1003,13 +1019,18 @@ class SessionMixin(AbRepeatUiMixin, RemoteUrlCastMixin):
         if not getattr(self.seekbar, "scrubbing", False):
             if position is not None:
                 self.elapsed_label.set_text(fmt_time(position))
-                if duration:
+                if self.external:
+                    self.remaining_label.set_text(
+                        playback_state.external_length_label(self.device_info))
+                elif duration:
                     self.remaining_label.set_text(f"-{fmt_time(duration - position)}")
                 else:
-                    self.remaining_label.set_text("Live" if self.external else "--:--")
+                    self.remaining_label.set_text("--:--")
             else:
                 self.elapsed_label.set_text("--:--")
-                self.remaining_label.set_text("--:--")
+                self.remaining_label.set_text(
+                    playback_state.external_length_label(self.device_info)
+                    if self.external else "--:--")
         self._update_transport_icon()
         self._update_details(snapshot)
         self._publish_portal_status()

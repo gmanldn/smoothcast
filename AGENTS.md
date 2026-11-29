@@ -7,54 +7,56 @@ not policy. [GitHub Issues](docs/ISSUES.md) are authoritative.
 
 ## Transport and lifecycle (P0)
 
-Hosted ChatGPT containers: assume offline for native Git/gh/curl/downloads.
-Use the GitHub connector first, with the [guarded transport](docs/agents/sandbox-network.md).
-Native Git remains preferred on connected machines.
-Only `develop` receives agent changes; `main` is owner-controlled. Never
-force-push, reset another agent's work, auto-promote, tag or publish main.
+Only `develop` receives agent changes; never push it. Hosted ChatGPT: assume
+offline for Git/gh/curl and use the GitHub connector. See
+[sandbox networking](docs/agents/sandbox-network.md). Native Git is preferred
+when connected. `main` is owner-controlled: never force-push,
+auto-promote, tag or publish main, or update another agent's branch. A ticket
+agent may refresh only its own PR branch with `--force-with-lease` after
+rebasing on `develop`.
 
 ```sh
 python3 scripts/agent.py start
-# cd into the printed worktree; read the task brief
+# cd into the printed private detached worktree; read the task brief
 python3 scripts/agent.py ship --message "fix: concrete result"
 python3 scripts/agent.py finish --done "landed" --next "remaining checks" --verification "not run (unverified)"
 ```
 
-Work only in private detached worktrees, not the owner checkout. Claim only
-production files edited, prefer 30-minute slices and release promptly with
-durable SHA, checks and next action. Use `agent.py scope --files src/one.py`
-to relinquish unused scope. Never bypass overlapping live leases. Stage named
-files; ship non-force. On exit 5/7 rerun ship in the same worktree to reconcile.
-See [workflow](docs/agents/workflow.md) and [coordination](docs/COORDINATION.md).
-Close only with demonstrated acceptance. `scripts/ticket_digest.py --next` is not
-claim-aware.
+Work only in private per-ticket branch worktrees, not `develop` or the owner
+checkout. Claim only production files edited; prefer 30-minute slices and
+release promptly with durable SHA, checks and next action. Use
+`agent.py scope --files src/one.py` to relinquish unused scope. Never bypass
+live leases. Stage named files and ship only the ticket branch; on exit 5/7
+rerun ship in the same worktree. See [workflow](docs/agents/workflow.md) and
+[coordination](docs/COORDINATION.md). Close only with demonstrated acceptance.
+`scripts/ticket_digest.py --next` is not claim-aware.
 
 ## Version and journal (P0)
 
-`src/version.py` is canonical (`--version`); Git commit SHA identifies every
-build. Strongly prefer automatic +1 PATCH per nonempty develop shipment, not
-per ticket, without owner approval. MINOR/MAJOR remain owner-directed. If PATCH
-allocation alone fails, ship at unchanged valid version. Never bypass history
-integrity, even with `--skip-checks`. No release qualification blocks a
-coherent develop push. Every shipment generates the root
-[CHANGELOG.md](CHANGELOG.md) from fresh history; never hand-edit or lease it.
-See [journal rules](docs/CHANGELOG.md). Packaging: `packaging/SmoothCast.spec`.
+`src/version.py` is canonical (`--version`); the Git commit SHA identifies every
+build. `ship` allocates +1 PATCH and refreshes [CHANGELOG.md](CHANGELOG.md) on
+the ticket branch when possible; if that alone fails, keep the valid version and
+open the source PR. MINOR/MAJOR remain owner-directed. Never hand-edit or lease
+the log. See [journal rules](docs/CHANGELOG.md). Packaging:
+`packaging/SmoothCast.spec`.
 
 ## Product and quality (P0)
 
 UX first: users choose media and targets; SmoothCast handles discovery, routing,
-workers, recovery and cleanup. Keep GTK/browser controls responsive: bounded
-off-thread I/O, coalesced updates, no redundant polls/redraws. Preserve input,
+workers, recovery and cleanup. Keep GTK/browser controls responsive with bounded
+off-thread I/O, coalesced updates and no redundant polls. Preserve input,
 playback, ownership, privacy and consent. Never fake readiness, hide failure or
-weaken security. [UX](docs/agents/preferences.md#ux-and-orchestration) and
+weaken security. See [UX](docs/agents/preferences.md#ux-and-orchestration) and
 [architecture](docs/agents/architecture.md).
 
-Ship small complete slices promptly. Test lazily; hardware/device qualification
-is desirable but never blocks develop. Record skipped checks UNVERIFIED;
-ticket acceptance and release qualification are distinct. Lease, non-force
-and version-integrity guards still apply. **Never launch the real GUI** or
-control real receivers in tests. Use `scripts/test_gui_isolated.py`; full suite
-`python3 -m pytest -q tests`. See [testing](docs/agents/testing.md).
-Follow [Ponytail](.kilo/skills/ponytail/SKILL.md) and
+Ship small slices through ticket PRs with lazy verification, so `develop` keeps
+moving. Do not wait for optional local tests or slow qualification before
+opening a PR; record skipped checks as UNVERIFIED and let CI catch up. `worddone`
+means source integrated, not CI or hardware passed; only exact-SHA green
+evidence qualifies deployment. Lease, branch and version-history guards still
+apply. **Never launch the real GUI** or control real receivers in tests. Use
+`scripts/test_gui_isolated.py`; full suite `python3 -m pytest -q tests`. See
+[testing](docs/agents/testing.md). Follow
+[Ponytail](.kilo/skills/ponytail/SKILL.md) and
 [Caveman](.kilo/skills/caveman/SKILL.md); [efficiency](docs/agents/efficiency.md).
 Smallest correct diff, terse evidence; correctness wins.

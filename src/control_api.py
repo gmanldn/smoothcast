@@ -87,8 +87,7 @@ class RequestError(Exception):
 # --- configuration ---------------------------------------------------------
 
 def default_token_path() -> Path:
-    base = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
-    return Path(base) / paths.APP_DIR / "control_api_token"
+    return paths.config_dir() / "control_api_token"  # %APPDATA% on Windows (#265)
 
 
 def validate_bind(address: str) -> str:
@@ -132,7 +131,7 @@ def load_token(path: Path | None = None, *, create: bool = False) -> str:
             handle.write(secrets.token_urlsafe(32) + "\n")
     if os.name == "posix" and token_path.stat().st_mode & 0o077:
         raise ControlApiError(f"{token_path} must not be readable by others (chmod 600)")
-    token = token_path.read_text().strip()
+    token = token_path.read_text(encoding="utf-8").strip()
     if len(token) < MIN_TOKEN_LENGTH:
         raise ControlApiError(f"token in {token_path} is too short; delete it and run 'token' again")
     return token

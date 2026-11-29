@@ -32,7 +32,7 @@ def _git(repo: Path, args: list[str], timeout: int) -> str | None:
     try:
         result = subprocess.run(
             ["git", *args], cwd=repo,
-            capture_output=True, text=True, timeout=timeout,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout,
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
@@ -225,7 +225,7 @@ def refresh_checkout(repo: Path, timeout: int = 8, *, enabled: bool = False,
     try:
         pulled = subprocess.run(
             ["git", "pull", "--ff-only"], cwd=repo,
-            capture_output=True, text=True, timeout=timeout,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout,
         )
     except (OSError, subprocess.TimeoutExpired):
         return None

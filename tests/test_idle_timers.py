@@ -60,16 +60,16 @@ def test_no_unconditional_visual_timers_and_close_cleans_sources():
     control = (src / "cast_control.py").read_text()
     timers = (src / "cast_ui_timers.py").read_text()
     methods = {method.name for node in ast.parse(timers).body if isinstance(node, ast.ClassDef)
-               and node.name == "UiTimerMixin" for method in node.body
+               and node.name == "UiTimerController" for method in node.body
                if isinstance(method, ast.FunctionDef)}
     assert {"_sync_ui_timers", "_stop_ui_timers", "_bind_surface_resize"} <= methods
-    assert "UiTimerMixin" in control
+    assert "UiTimerController" in control
     assert "GLib.timeout_add_seconds(1, self._mpris_tick)" not in control
     for text in (control, timers):
         assert "GLib.timeout_add(100, self._meter_tick)" not in text
         assert "GLib.timeout_add(500, self._tick)" not in text
     lifecycle = (Path(__file__).parents[1] / "src/cast_lifecycle.py").read_text()
-    assert 'plan.run("ui_timers", self._stop_ui_timers)' in lifecycle
+    assert 'plan.run("ui_timers", w._stop_ui_timers)' in lifecycle
 
 
 def test_real_window_timer_callbacks_under_fake_glib_clock():
@@ -123,8 +123,7 @@ def test_real_window_timer_callbacks_under_fake_glib_clock():
 
     names = ("_set_ui_timer", "_sync_ui_timers", "_ui_playing",
              "_scheduled_sleep_tick", "_scheduled_fade_tick", "_stop_ui_timers",
-             "_hidden_watchdog_tick", "_resume_seek_tick", "_cancel_seek_resume",
-             "_sync_portal_activity_timer")
+             "_hidden_watchdog_tick", "_resume_seek_tick", "_cancel_seek_resume")
     sources = main_window_methods()
     code = "class Window:\n" + "\n".join(
         textwrap.indent(textwrap.dedent(sources[name]), "    ") + "\n"
@@ -135,6 +134,10 @@ def test_real_window_timer_callbacks_under_fake_glib_clock():
                  "stream_watchdog": __import__("stream_watchdog")}
     exec(compile(code, "<headless-timers>", "exec"), namespace)  # noqa: S102
     window = namespace["Window"]()
+    window.w = window
+    import cast_portal_room
+    window._sync_portal_activity_timer = cast_portal_room.PortalRoomController(
+        window, glib=clock)._sync_portal_activity_timer
     window._timers_enabled = True
     window._closing = False
     window._timer_ids = {}

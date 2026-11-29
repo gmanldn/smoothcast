@@ -6,6 +6,7 @@ to verify callback lifecycle without opening a desktop or contacting a TV.
 from __future__ import annotations
 
 import ast
+import os
 from pathlib import Path
 import sys
 import textwrap
@@ -41,6 +42,9 @@ def extracted_preferences(*names):
         "picture_adjustments": picture_adjustments,
         "save_config": mock.Mock(),
         "clean_room_name": portal_room.clean_room_name,
+        "os": os,
+        "Path": Path,
+        "sys": sys,
         "GLib": SimpleNamespace(Variant=lambda fmt, value: (fmt, value)),
         "Gtk": SimpleNamespace(StringList=SimpleNamespace(new=list)),
     }
@@ -81,7 +85,7 @@ def test_preferences_open_reuses_window_and_resynchronises_without_casting():
 
 
 def test_reopening_reads_latest_config_and_updates_on_main_context():
-    UI = extracted_preferences("sync_from_owner", "_sync_update_status")
+    UI = extracted_preferences("sync_from_owner", "_sync_update_status", "_sync_auto_staging")
     prefs = UI()
     prefs._syncing = False
     prefs._audio_labels = None
@@ -94,6 +98,7 @@ def test_reopening_reads_latest_config_and_updates_on_main_context():
     prefs.room_name_row = mock.Mock()
     prefs._saved_room_name = ""
     prefs.update_status_row = mock.Mock()
+    prefs.auto_stage_row = mock.Mock()
     prefs._picture_spins = {"picture_brightness": mock.Mock()}
     prefs._combos = {"quality": mock.Mock(), "color_scheme": mock.Mock()}
     prefs._switches = {"direct": mock.Mock(), "auto_theme": mock.Mock()}
@@ -117,6 +122,8 @@ def test_reopening_reads_latest_config_and_updates_on_main_context():
     assert prefs._syncing is False
     prefs._combos["quality"].set_selected.assert_called_with(1)
     prefs._switches["direct"].set_active.assert_called_with(True)
+    prefs.auto_stage_row.set_active.assert_called_with(False)
+    prefs.auto_stage_row.set_sensitive.assert_called_with(True)
     prefs.gain.set_value.assert_called_with(3.0)
     prefs._picture_spins["picture_brightness"].set_value.assert_called_with(
         picture_adjustments.validated("picture_brightness", 0.25))
@@ -127,6 +134,107 @@ def test_reopening_reads_latest_config_and_updates_on_main_context():
     prefs._combos["quality"].set_selected.assert_called_with(0)
     prefs._switches["direct"].set_active.assert_called_with(False)
     prefs.gain.set_value.assert_called_with(12.0)
+
+
+def test_rejected_manual_update_check_restores_retry_button():
+    UI = extracted_preferences("_check_updates_now")
+    UI._check_updates_now.__globals__["_ROOT"] = ROOT
+    prefs = UI()
+    prefs.owner = SimpleNamespace(cfg={"update_channel": "develop"})
+    prefs.update_check_button = mock.Mock()
+    prefs.update_cancel_button = mock.Mock()
+    prefs.update_status_row = mock.Mock()
+    glib = UI._check_updates_now.__globals__["GLib"]
+    dispatch = getattr(glib, "idle_add", None)
+    glib.idle_add = lambda callback, text: callback(text)
+    import update_facts
+    start_check = mock.Mock(side_effect=RuntimeError("pool closed"))
+    try:
+        with mock.patch.object(update_facts, "start_check", start_check):
+            prefs._check_updates_now()
+    finally:
+        if dispatch is None:
+            del glib.idle_add
+        else:
+            glib.idle_add = dispatch
+
+    prefs.update_check_button.set_sensitive.assert_any_call(False)
+    prefs.update_check_button.set_sensitive.assert_any_call(True)
+    prefs.update_status_row.set_subtitle.assert_any_call(
+        "The update check could not start. Please try again."
+    )
+
+
+def test_auto_staging_consent_is_shown_only_for_enabled_linux_timer(tmp_path, monkeypatch):
+    UI = extracted_preferences("_auto_stage_timer_installed")
+    helper = UI._auto_stage_timer_installed
+    monkeypatch.setitem(helper.__globals__, "sys", SimpleNamespace(platform="linux"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    unit_dir = tmp_path / "systemd" / "user"
+    timer = unit_dir / "smoothcast-update.timer"
+    assert helper() is False
+    timer.parent.mkdir(parents=True)
+    timer.write_text("[Timer]\n", encoding="utf-8")
+    assert helper() is False  # disabled timer cannot stage anything
+    wants = unit_dir / "default.target.wants"
+    wants.mkdir()
+    (wants / timer.name).symlink_to(timer)
+    assert helper() is True
+    helper.__globals__["sys"].platform = "win32"
+    assert helper() is False
+
+
+def test_auto_staging_toggle_persists_consent_only_for_develop(monkeypatch):
+    UI = extracted_preferences("_set_auto_staging", "_auto_stage_timer_installed")
+    prefs = UI()
+    prefs._syncing = False
+    prefs._auto_stage_timer_installed = lambda: True
+    prefs.auto_stage_row = mock.Mock()
+    prefs.owner = SimpleNamespace(cfg={"update_channel": "develop"})
+    save = UI._set_auto_staging.__globals__["save_config"]
+    save.reset_mock()
+    with mock.patch.dict(sys.modules, {"cast_widgets": SimpleNamespace(save_config=save)}):
+        prefs._set_auto_staging(True)
+    assert prefs.owner.cfg["auto_update_installed"] is True
+    save.assert_called_once_with(prefs.owner.cfg)
+
+    save.reset_mock()
+    prefs.owner.cfg["update_channel"] = "main"
+    with mock.patch.dict(sys.modules, {"cast_widgets": SimpleNamespace(save_config=save)}):
+        prefs._set_auto_staging(True)
+    assert prefs.owner.cfg["auto_update_installed"] is True
+    prefs.auto_stage_row.set_active.assert_called_with(False)
+    save.assert_not_called()
+
+
+def test_unaccepted_manual_update_check_restores_retry_button():
+    UI = extracted_preferences("_check_updates_now")
+    UI._check_updates_now.__globals__["_ROOT"] = ROOT
+    prefs = UI()
+    prefs.owner = SimpleNamespace(cfg={"update_channel": "develop"})
+    prefs.update_check_button = mock.Mock()
+    prefs.update_cancel_button = mock.Mock()
+    prefs.update_status_row = mock.Mock()
+    glib = UI._check_updates_now.__globals__["GLib"]
+    dispatch = getattr(glib, "idle_add", None)
+    glib.idle_add = lambda callback, text: callback(text)
+    import update_facts
+    start_check = mock.Mock(return_value=False)
+    try:
+        with mock.patch.object(update_facts, "start_check", start_check):
+            prefs._check_updates_now()
+    finally:
+        if dispatch is None:
+            del glib.idle_add
+        else:
+            glib.idle_add = dispatch
+
+    start_check.assert_called_once()
+    prefs.update_check_button.set_sensitive.assert_any_call(False)
+    prefs.update_check_button.set_sensitive.assert_any_call(True)
+    prefs.update_status_row.set_subtitle.assert_any_call(
+        "The update check could not start. Please try again."
+    )
 
 
 def test_preferences_choices_delegate_to_existing_owner_callbacks():
@@ -237,3 +345,41 @@ def test_picture_changes_without_a_film_update_the_global_defaults():
         "picture_contrast", SimpleNamespace(get_value=lambda: 1.2))
     assert prefs.owner.cfg["picture_contrast"] == 1.2
     assert "picture_by_file" not in prefs.owner.cfg
+
+
+def test_cancelling_a_manual_update_check_restores_retry_and_ignores_late_result():
+    UI = extracted_preferences("_check_updates_now", "_cancel_update_check")
+    UI._check_updates_now.__globals__["_ROOT"] = ROOT
+    prefs = UI()
+    prefs.owner = SimpleNamespace(cfg={"update_channel": "develop"})
+    prefs.update_check_button = mock.Mock()
+    prefs.update_cancel_button = mock.Mock()
+    prefs.update_status_row = mock.Mock()
+    glib = UI._check_updates_now.__globals__["GLib"]
+    queued = []
+    dispatch = getattr(glib, "idle_add", None)
+    glib.idle_add = lambda callback, text: queued.append((callback, text))
+    import update_facts
+    seen = {}
+
+    def fake_start(cfg, root, on_done, scope=None):
+        seen["scope"], seen["on_done"] = scope, on_done
+        return True
+    try:
+        with mock.patch.object(update_facts, "start_check", fake_start):
+            prefs._check_updates_now()
+            prefs.update_cancel_button.set_visible.assert_called_with(True)
+            prefs._cancel_update_check()
+            assert seen["scope"].cancelled
+            seen["on_done"]("late result")
+            for callback, text in queued:
+                callback(text)
+    finally:
+        if dispatch is None:
+            del glib.idle_add
+        else:
+            glib.idle_add = dispatch
+    prefs.update_check_button.set_sensitive.assert_called_with(True)
+    prefs.update_cancel_button.set_visible.assert_called_with(False)
+    prefs.update_status_row.set_subtitle.assert_called_with("Update check cancelled. Nothing was changed.")
+    prefs._cancel_update_check()  # idempotent

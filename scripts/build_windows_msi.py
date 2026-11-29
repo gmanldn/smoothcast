@@ -19,6 +19,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -182,6 +183,20 @@ def stage_media(media_dir: Path | None) -> list[str]:
     return [f"ffmpeg/{name}" for name in MEDIA_TOOLS]
 
 
+def check_frozen_version() -> None:
+    """Require the actual console executable to report the canonical source version."""
+    cli = PAYLOAD / windows_payload.CLI_EXE
+    expected = f"SmoothCast v{release_version()}"
+    try:
+        result = subprocess.run([str(cli), "--version"], cwd=cli.parent,
+                                stdin=subprocess.DEVNULL, capture_output=True,
+                                text=True, timeout=30, check=False)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise BuildError("frozen CLI version probe could not complete; rebuild the payload") from exc
+    if result.returncode or result.stdout.strip() != expected:
+        raise BuildError(f"frozen CLI version does not match {expected}; rebuild the payload")
+
+
 def freeze_payload(*, skip_pyinstaller: bool, media_dir: Path | None) -> tuple[Path, int]:
     if not skip_pyinstaller:
         _run([sys.executable, str(BUILD_RELEASE)])
@@ -193,6 +208,7 @@ def freeze_payload(*, skip_pyinstaller: bool, media_dir: Path | None) -> tuple[P
     if problems:
         shown = "\n".join(f"- {problem}" for problem in problems[:20])
         raise BuildError(f"payload is not MSI-ready:\n{shown}")
+    check_frozen_version()
     try:
         count = len(json.loads(manifest.read_text(encoding="utf-8"))["files"])
     except (OSError, ValueError, KeyError, TypeError) as exc:
@@ -240,7 +256,44 @@ def _normalise_guid(value: object) -> str:
     return str(value or "").strip().strip("{}").upper()
 
 
-def verify_msi(msi: Path, *, version: str, commit: str, expected_files: int) -> None:
+def _msi_payload_paths(root: ET.Element) -> list[str]:
+    """Collect target paths below INSTALLFOLDER from WiX's MSI decompile."""
+    found: list[str] = []
+
+    def walk(element: ET.Element, prefix: tuple[str, ...], inside: bool) -> None:
+        tag = element.tag.rsplit("}", 1)[-1]
+        current_prefix = prefix
+        current_inside = inside
+        if tag in {"Directory", "DirectoryRef"}:
+            directory_id = element.get("Id", "")
+            if directory_id == "INSTALLFOLDER":
+                current_prefix, current_inside = (), True
+            elif inside and tag == "Directory":
+                name = element.get("Name")
+                if not name:
+                    raise BuildError("MSI payload directory has no target Name")
+                current_prefix = (*prefix, name)
+        if tag == "File" and inside:
+            name = element.get("Name")
+            if not name:
+                raise BuildError("MSI payload file has no target Name")
+            path = "/".join((*current_prefix, name))
+            found.append(path)
+        for child in element:
+            walk(child, current_prefix, current_inside)
+
+    walk(root, (), False)
+    if not found:
+        raise BuildError("cannot find payload files below the MSI INSTALLFOLDER")
+    try:
+        wix_payload._validate_paths(found)
+    except wix_payload.WixError as exc:
+        raise BuildError(f"MSI has an unsafe or duplicate payload path: {exc}") from None
+    return sorted(found)
+
+
+def verify_msi(msi: Path, *, version: str, commit: str, expected_files: int,
+               expected_paths: list[str] | None = None) -> None:
     """Read the finished MSI back as authoring; no installation or signing."""
     output = BUILD_DIR / "decompiled.wxs"
     _run([wix_exe(), "msi", "decompile", "-o", str(output), str(msi)])
@@ -276,6 +329,13 @@ def verify_msi(msi: Path, *, version: str, commit: str, expected_files: int) -> 
     for required in (windows_payload.GUI_EXE, windows_payload.CLI_EXE):
         if required.casefold() not in names:
             raise BuildError(f"MSI file table is missing {required}")
+    if expected_paths is not None:
+        actual_paths = _msi_payload_paths(root)
+        if actual_paths != sorted(expected_paths):
+            missing = sorted(set(expected_paths) - set(actual_paths))
+            extra = sorted(set(actual_paths) - set(expected_paths))
+            raise BuildError(f"MSI target paths do not match the payload manifest; "
+                             f"missing={missing[:5]}, extra={extra[:5]}")
     properties = {element.get("Id"): element.get("Value")
                   for element in root.iter(f"{{{WIX_NS}}}Property")}
     if properties.get("SMOOTHCAST_SOURCE_REVISION") != commit:
@@ -305,15 +365,15 @@ def build(options: argparse.Namespace) -> dict[str, object]:
     generate_fragment(manifest)
     output_dir.mkdir(parents=True, exist_ok=True)
     BUILD_DIR.mkdir(parents=True, exist_ok=True)
-    temporary = BUILD_DIR / final.name
-    temporary.unlink(missing_ok=True)
-    try:
+    # Atomic replacement requires the staged file to be on the output volume.
+    # A unique sibling staging directory also prevents stale build collisions.
+    with tempfile.TemporaryDirectory(prefix=".smoothcast-msi-", dir=output_dir) as staging:
+        temporary = Path(staging) / final.name
         wix_build(temporary, manufacturer=options.manufacturer, version=version, commit=commit)
-        verify_msi(temporary, version=version, commit=commit, expected_files=expected_files)
+        expected_paths = wix_payload.load_files(manifest)
+        verify_msi(temporary, version=version, commit=commit, expected_files=expected_files,
+                   expected_paths=expected_paths)
         os.replace(temporary, final)
-    except BaseException:
-        temporary.unlink(missing_ok=True)
-        raise
     digest, checksum = write_sha256(final)
     return {"status": "ok", "signed": False, "version": version, "commit": commit,
             "msi": str(final), "sha256": digest, "checksum": str(checksum),

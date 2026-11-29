@@ -5,6 +5,8 @@ import sys
 import uuid
 import os
 import subprocess
+import threading
+import time
 import types
 from pathlib import Path
 from types import SimpleNamespace
@@ -15,7 +17,24 @@ import pytest
 sys.path.insert(0, "src")
 
 import castctl
-from pychromecast_backend import PyChromecastBackend
+from pychromecast_backend import PyChromecastBackend, _media_call
+
+
+def test_media_call_forwards_supported_timeout_and_preserves_other_keywords():
+    observed = []
+
+    def current_api(url, *, timeout=10, **options):
+        observed.append((url, timeout, options))
+
+    def older_api(url, *, title):
+        observed.append((url, title))
+
+    _media_call(current_api, "media-url", timeout=3, title="Film")
+    _media_call(older_api, "media-url", timeout=3, title="Film")
+    assert observed == [
+        ("media-url", 3, {"title": "Film"}),
+        ("media-url", "Film"),
+    ]
 
 
 class FakeMediaController:
@@ -80,6 +99,9 @@ class FakeCast:
         self.connection_listener = None
         self.disconnected = []
         self.volume_calls = []
+        self.receiver_calls = []
+        self.socket_client = SimpleNamespace(receiver_controller=SimpleNamespace(
+            update_status=lambda: self.receiver_calls.append("update_status")))
 
     def register_connection_listener(self, listener):
         self.connection_listener = listener
@@ -117,6 +139,128 @@ def discovered_backend(casts):
     return backend, browser
 
 
+@pytest.mark.parametrize("same_uuid", [True, False])
+def test_duplicate_disconnect_does_not_block_another_receivers_status(same_uuid):
+    retained = FakeCast()
+    other = FakeCast(name="Kitchen", host="192.168.1.26")
+    backend, _ = discovered_backend([retained, other])
+    backend.scan(timeout=0)
+    assert backend.info("Kitchen")["player_state"] == "PLAYING"
+    duplicate = FakeCast(identifier=retained.uuid if same_uuid else None)
+    assert backend._register(retained) == str(retained.uuid)
+    assert retained.disconnected == []
+
+    disconnect_entered = threading.Event()
+    allow_disconnect = threading.Event()
+    read_finished = threading.Event()
+    observed = []
+
+    def disconnect(timeout):
+        duplicate.disconnected.append(timeout)
+        disconnect_entered.set()
+        allow_disconnect.wait(5)
+
+    def read_status():
+        observed.append(backend.info("Kitchen"))
+        read_finished.set()
+
+    duplicate.disconnect = disconnect
+    register = threading.Thread(target=backend._discovered, args=(duplicate,))
+    reader = threading.Thread(target=read_status)
+    register.start()
+    try:
+        assert disconnect_entered.wait(2)
+        reader.start()
+        assert read_finished.wait(1), "the registry is locked during disconnect"
+        assert observed[0]["player_state"] == "PLAYING"
+    finally:
+        allow_disconnect.set()
+        register.join(2)
+        if reader.ident is not None:
+            reader.join(2)
+
+    assert duplicate.disconnected == [1]
+    assert retained.disconnected == other.disconnected == []
+    backend.close()
+
+
+def test_slow_initial_status_request_does_not_lock_other_receivers():
+    existing = FakeCast()
+    backend, _ = discovered_backend([existing])
+    backend.scan(timeout=0)
+    assert backend.info("Living Room")["player_state"] == "PLAYING"
+    newcomer = FakeCast(name="Kitchen", host="192.168.1.26")
+    entered = threading.Event()
+    release = threading.Event()
+    finished = threading.Event()
+    observed = []
+
+    def slow_request():
+        newcomer.media_controller.calls.append(("update_status",))
+        entered.set()
+        release.wait(5)
+
+    def read_existing():
+        observed.append(backend.info("Living Room"))
+        finished.set()
+
+    newcomer.media_controller.update_status = slow_request
+    register = threading.Thread(target=backend._discovered, args=(newcomer,))
+    reader = threading.Thread(target=read_existing)
+    register.start()
+    try:
+        assert entered.wait(2)
+        reader.start()
+        assert finished.wait(1), "initial status request held the registry lock"
+        assert observed[0]["player_state"] == "PLAYING"
+    finally:
+        release.set()
+        register.join(2)
+        if reader.ident is not None:
+            reader.join(2)
+        backend.close()
+    assert newcomer.media_controller.calls.count(("update_status",)) == 1
+
+
+def test_cold_discovery_callback_status_request_does_not_lock_other_receivers():
+    existing = FakeCast(name="Living Room", host="192.168.1.25")
+    newcomer = FakeCast(name="Kitchen", host="192.168.1.26")
+    entered = threading.Event()
+    release = threading.Event()
+    finished = threading.Event()
+    observed = []
+
+    def slow_request():
+        entered.set()
+        release.wait(5)
+
+    newcomer.media_controller.update_status = slow_request
+    browser = FakeBrowser()
+
+    def discover(*, callback, **_kwargs):
+        callback(newcomer)
+        return browser
+
+    backend = PyChromecastBackend(discover=discover, connect_from_host=mock.Mock())
+    backend._register(existing)
+    scanner = threading.Thread(target=lambda: backend.scan(timeout=0))
+    reader = threading.Thread(
+        target=lambda: (observed.append(backend.info("Living Room")), finished.set())
+    )
+    scanner.start()
+    try:
+        assert entered.wait(2)
+        reader.start()
+        assert finished.wait(1), "cold discovery held the registry during initial status I/O"
+        assert observed[0]["player_state"] == "PLAYING"
+    finally:
+        release.set()
+        scanner.join(2)
+        if reader.ident is not None:
+            reader.join(2)
+        backend.close()
+
+
 def test_scan_keeps_one_browser_and_returns_device_identity():
     cast = FakeCast()
     backend, browser = discovered_backend([cast])
@@ -131,6 +275,63 @@ def test_scan_keeps_one_browser_and_returns_device_identity():
     backend.close()
     assert browser.stopped
     assert cast.disconnected == [2]
+
+
+def test_warm_scan_returns_snapshot_without_waiting_and_sees_later_advertisements():
+    # One host:port is one device, so each fake TV needs its own address.
+    first = FakeCast(name="Den", host="192.168.1.31")
+    second = FakeCast(name="Lounge", host="192.168.1.32")
+    third = FakeCast(name="Bedroom", host="192.168.1.33")
+    browser = FakeBrowser()
+    callbacks = []
+    discover_calls = []
+
+    def discover(*, callback, **_kwargs):
+        discover_calls.append(1)
+        callbacks.append(callback)
+        callback(first)
+        callback(second)
+        return browser
+
+    backend = PyChromecastBackend(discover=discover, connect_from_host=mock.Mock())
+    try:
+        initial = backend.scan(timeout=0)
+        assert len(initial) == 2
+        backend._changed.wait = mock.Mock(side_effect=AssertionError("warm scan must not wait"))
+
+        assert backend.scan(timeout=30) == initial
+        callbacks[0](third)
+        updated = backend.scan(timeout=30)
+
+        assert len(updated) == 3 and {device.name for device in updated} == {"Den", "Lounge", "Bedroom"}
+        assert discover_calls == [1]
+        backend._changed.wait.assert_not_called()
+    finally:
+        backend.close()
+
+
+def test_cold_scan_still_collects_late_advertisements_and_closed_scan_fails():
+    first = FakeCast(name="Den", host="192.168.1.31")
+    second = FakeCast(name="Lounge", host="192.168.1.32")
+    browser = FakeBrowser()
+    callbacks = []
+
+    def discover(*, callback, **_kwargs):
+        callbacks.append(callback)
+        callback(first)
+
+        def advertise_later():
+            time.sleep(0.01)
+            callback(second)
+
+        threading.Thread(target=advertise_later, daemon=True).start()
+        return browser
+
+    backend = PyChromecastBackend(discover=discover, connect_from_host=mock.Mock())
+    assert len(backend.scan(timeout=0.5)) == 2
+    backend.close()
+    with pytest.raises(castctl.CastError, match="backend is closed"):
+        backend.scan(timeout=30)
 
 
 def test_status_commands_and_direct_media_use_the_persistent_cast():
@@ -287,6 +488,160 @@ def test_manual_private_ip_connection_uses_one_persistent_connection():
     backend.close()
 
 
+def test_simultaneous_manual_connects_share_only_the_same_endpoint():
+    entered, release = threading.Event(), threading.Event()
+    factory_calls = []
+
+    def connect(endpoint, **_kwargs):
+        factory_calls.append(endpoint)
+        entered.set()
+        assert release.wait(2)
+        cast = FakeCast(name=f"{endpoint[0]}:{endpoint[1]}", host=endpoint[0], identifier=endpoint[2])
+        cast.cast_info.port = endpoint[1]
+        return cast
+
+    backend = PyChromecastBackend(discover=mock.Mock(return_value=FakeBrowser()),
+                                  connect_from_host=connect)
+    wait_entered = threading.Event()
+    original_wait = backend._changed.wait
+
+    def observed_wait(timeout=None):
+        wait_entered.set()
+        return original_wait(timeout)
+
+    backend._changed.wait = observed_wait
+    start = threading.Barrier(3)
+    results, failures = [], []
+
+    def caller(port):
+        start.wait()
+        try:
+            results.append(backend.connect_manual("192.168.1.44", port=port))
+        except Exception as exc:  # pragma: no cover - captured for assertion below
+            failures.append(exc)
+
+    threads = [threading.Thread(target=caller, args=(8009,)) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    start.wait()
+    try:
+        assert entered.wait(2)
+        assert wait_entered.wait(2), "the second caller did not join the in-flight attempt"
+    finally:
+        release.set()
+    for thread in threads:
+        thread.join(2)
+
+    assert all(not thread.is_alive() for thread in threads)
+    assert failures == [] and len(results) == 2 and results[0] == results[1]
+    assert len(factory_calls) == 1
+
+    other_port = backend.connect_manual("192.168.1.44", port=9000)
+    assert other_port.port == 9000
+    assert len(factory_calls) == 2 and [endpoint[1] for endpoint in factory_calls] == [8009, 9000]
+    backend.close()
+
+
+def test_failed_manual_connect_wakes_all_waiters_and_can_be_retried():
+    entered, release = threading.Event(), threading.Event()
+    factory_calls = []
+
+    def connect(endpoint, **_kwargs):
+        factory_calls.append(endpoint)
+        if len(factory_calls) == 1:
+            entered.set()
+            assert release.wait(2)
+            raise RuntimeError("receiver did not answer")
+        return FakeCast(host=endpoint[0], identifier=endpoint[2])
+
+    backend = PyChromecastBackend(discover=mock.Mock(return_value=FakeBrowser()),
+                                  connect_from_host=connect)
+    wait_entered = threading.Event()
+    original_wait = backend._changed.wait
+
+    def observed_wait(timeout=None):
+        wait_entered.set()
+        return original_wait(timeout)
+
+    backend._changed.wait = observed_wait
+    start = threading.Barrier(3)
+    results, failures = [], []
+
+    def caller():
+        start.wait()
+        try:
+            results.append(backend.connect_manual("192.168.1.45"))
+        except Exception as exc:
+            failures.append(exc)
+
+    threads = [threading.Thread(target=caller) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    start.wait()
+    try:
+        assert entered.wait(2)
+        assert wait_entered.wait(2), "the second caller did not join the in-flight attempt"
+    finally:
+        release.set()
+    for thread in threads:
+        thread.join(2)
+
+    assert all(not thread.is_alive() for thread in threads)
+    assert results == [] and len(failures) == 2
+    assert all("Cannot connect to Google Cast receiver 192.168.1.45:8009" in str(exc)
+               for exc in failures)
+    recovered = backend.connect_manual("192.168.1.45")
+    assert recovered.host == "192.168.1.45" and len(factory_calls) == 2
+    backend.close()
+
+
+def test_manual_connect_waiters_are_released_when_backend_closes():
+    entered, release = threading.Event(), threading.Event()
+    casts = []
+
+    def connect(endpoint, **_kwargs):
+        entered.set()
+        assert release.wait(2)
+        cast = FakeCast(host=endpoint[0], identifier=endpoint[2])
+        casts.append(cast)
+        return cast
+
+    backend = PyChromecastBackend(discover=mock.Mock(return_value=FakeBrowser()),
+                                  connect_from_host=connect)
+    wait_entered = threading.Event()
+    original_wait = backend._changed.wait
+
+    def observed_wait(timeout=None):
+        wait_entered.set()
+        return original_wait(timeout)
+
+    backend._changed.wait = observed_wait
+    start = threading.Barrier(3)
+    failures = []
+
+    def caller():
+        start.wait()
+        try:
+            backend.connect_manual("192.168.1.46")
+        except Exception as exc:
+            failures.append(exc)
+
+    threads = [threading.Thread(target=caller) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    start.wait()
+    assert entered.wait(2)
+    assert wait_entered.wait(2), "the second caller did not join the in-flight attempt"
+    backend.close()
+    release.set()
+    for thread in threads:
+        thread.join(2)
+
+    assert all(not thread.is_alive() for thread in threads)
+    assert len(failures) == 2 and all("backend is closed" in str(exc) for exc in failures)
+    assert casts and casts[0].disconnected == [1]
+
+
 def test_backend_selection_is_explicit_and_catt_remains_the_fallback():
     fake_library = types.ModuleType("pychromecast")
     fake_library.get_chromecasts = mock.Mock()
@@ -411,9 +766,17 @@ def test_disconnect_invalidates_status_and_reconnect_requires_fresh_observation(
     # Media events arriving while disconnected are not current evidence.
     cast.media_controller.listener.new_media_status(cast.media_controller.status)
     assert backend.info("Living Room") is None
+    cast.receiver_calls.clear()
+    cast.media_controller.calls.clear()   # only requests made by the reconnect count
     cast.connection_listener.new_connection_status(SimpleNamespace(status="CONNECTED"))
-    # A reconnect re-observes the current playback status so the receiver keeps
-    # reporting instead of appearing silent.
+    # The receiver is asked for fresh status; the object cached before the
+    # disconnect is never republished as if it were current.
+    assert backend.info("Living Room") is None
+    assert updates[-1] == {}
+    assert cast.receiver_calls == ["update_status"]
+    assert cast.media_controller.calls == [("update_status",)]
+    # The receiver's fresh reply is what makes it report again.
+    cast.media_controller.listener.new_media_status(cast.media_controller.status)
     assert backend.info("Living Room")["player_state"] == "PLAYING"
     cast.media_controller.status.player_state = "PAUSED"
     cast.media_controller.listener.new_media_status(cast.media_controller.status)
@@ -422,6 +785,104 @@ def test_disconnect_invalidates_status_and_reconnect_requires_fresh_observation(
     backend.close()
     cast.media_controller.listener.new_media_status(cast.media_controller.status)
     assert backend.info("Living Room") is None
+
+
+def test_receiver_status_during_reconnect_does_not_republish_stale_media_snapshot():
+    cast = FakeCast()
+    backend, _browser = discovered_backend([cast])
+    backend.scan(timeout=0)
+    updates = []
+    backend.subscribe("Living Room", updates.append)
+    reconnect(cast)
+
+    # A receiver callback can arrive before the requested fresh media reply.
+    # It must not pair new receiver data with the controller's stale PLAYING cache.
+    cast.status = SimpleNamespace(
+        volume_level=0.4, volume_muted=True, app_id="233637DE"
+    )
+    cast.status_listener.new_cast_status(cast.status)
+
+    current = backend.info("Living Room")
+    assert current["player_state"] == "UNKNOWN"
+    assert "content_id" not in current
+    assert current["volume_level"] == 0.4 and current["volume_muted"] is True
+    assert current["app_id"] == "233637DE"
+    assert not any(item.get("player_state") == "PLAYING" for item in updates[1:])
+
+    cast.media_controller.status.player_state = "IDLE"
+    cast.media_controller.status.idle_reason = "FINISHED"
+    cast.media_controller.listener.new_media_status(cast.media_controller.status)
+    assert backend.info("Living Room")["player_state"] == "IDLE"
+    backend.close()
+
+
+def reconnect(cast):
+    cast.connection_listener.new_connection_status(SimpleNamespace(status="LOST"))
+    cast.connection_listener.new_connection_status(SimpleNamespace(status="CONNECTED"))
+
+
+def test_stale_playing_snapshot_is_never_reported_after_the_media_ended_during_the_outage():
+    cast = FakeCast()
+    backend, _browser = discovered_backend([cast])
+    backend.scan(timeout=0)
+    seen = []
+    backend.subscribe("Living Room", seen.append)
+    assert backend.info("Living Room")["player_state"] == "PLAYING"
+    # The TV finished the film while SmoothCast was disconnected, but the
+    # controller object still holds the old PLAYING status.
+    reconnect(cast)
+    assert cast.media_controller.status.player_state == "PLAYING"  # stale cache
+    assert backend.info("Living Room") is None
+    assert not any(item.get("player_state") == "PLAYING" for item in seen[1:])
+    # The fresh receiver reply says it is idle.
+    cast.media_controller.status.player_state = "IDLE"
+    cast.media_controller.status.idle_reason = "FINISHED"
+    cast.media_controller.listener.new_media_status(cast.media_controller.status)
+    assert backend.info("Living Room")["player_state"] == "IDLE"
+    assert [item.get("player_state") for item in seen[1:] if item] == ["IDLE"]
+    backend.close()
+
+
+def test_failed_refresh_request_neither_raises_nor_invents_a_status():
+    cast = FakeCast()
+    backend, _browser = discovered_backend([cast])
+    backend.scan(timeout=0)
+    assert backend.info("Living Room")["player_state"] == "PLAYING"
+
+    def broken(*_args, **_kwargs):
+        raise OSError("socket closed")
+
+    cast.media_controller.update_status = broken
+    cast.socket_client.receiver_controller.update_status = broken
+    reconnect(cast)                      # must not raise
+    assert backend.info("Living Room") is None
+    cast.media_controller.listener.new_media_status(cast.media_controller.status)
+    assert backend.info("Living Room")["player_state"] == "PLAYING"
+    backend.close()
+
+
+def test_status_is_requested_once_per_reconnect_not_on_every_connected_event():
+    cast = FakeCast()
+    backend, _browser = discovered_backend([cast])
+    backend.scan(timeout=0)
+    cast.receiver_calls.clear()
+    cast.media_controller.calls.clear()   # drop the request made at registration
+    connected = SimpleNamespace(status="CONNECTED")
+    cast.connection_listener.new_connection_status(connected)   # first sight
+    assert cast.receiver_calls == ["update_status"]
+    cast.connection_listener.new_connection_status(connected)   # already connected
+    cast.connection_listener.new_connection_status(connected)
+    assert cast.receiver_calls == ["update_status"]
+    assert cast.media_controller.calls == [("update_status",)]
+    reconnect(cast)
+    reconnect(cast)
+    assert cast.receiver_calls == ["update_status"] * 3
+    assert cast.media_controller.calls == [("update_status",)] * 3
+    backend.close()
+    cast.connection_listener.new_connection_status(SimpleNamespace(status="LOST"))
+    cast.connection_listener.new_connection_status(connected)
+    assert len(cast.receiver_calls) == 3  # a closed backend asks for nothing
+
 
 def test_status_subscription_never_connects_a_manual_target_on_ui_context():
     factory = mock.Mock(
@@ -467,7 +928,12 @@ def test_toggle_requires_known_receiver_playback_state(state, expected):
         cast.media_controller.calls.clear()
         success, message = backend.command("Living Room", "play_toggle")
         if expected is None:
-            assert not success and message
+            import errors
+            assert not success
+            if state is None:   # connection lost: the receiver is simply not connected
+                assert message == "Receiver is not connected. Scan the network and choose it again."
+            else:               # connected but no usable state: specific, actionable copy
+                assert message == errors.CATALOGUE["cast.status_unavailable"].message
             assert cast.media_controller.calls == []
         else:
             assert success
@@ -514,5 +980,125 @@ def test_explicitly_disconnected_receiver_rejects_commands_until_reconnect():
         success, _ = backend.command("Living Room", "pause")
         assert success
         assert receiver.media_controller.calls[-1] == ("pause", 12)
+    finally:
+        backend.close()
+
+
+def test_volume_sets_the_stream_not_the_receiver_master_when_supported():
+    cast = FakeCast()
+    cast.status = SimpleNamespace(volume_level=0.9, volume_muted=False, app_id="CC1AD845")
+    cast.media_controller.status.supports_stream_volume = True
+    sent = []
+    cast.media_controller.send_message = lambda data, **kw: sent.append((data, kw))
+    backend, _browser = discovered_backend([cast])
+    backend.scan(timeout=0)
+    assert backend.command("Living Room", "volume", "25") == (True, "")
+    assert backend.command("Living Room", "volumemute", "true") == (True, "")
+    assert sent == [({"type": "SET_VOLUME", "volume": {"level": 0.25}}, {"inc_session_id": True}),
+                    ({"type": "SET_VOLUME", "volume": {"muted": True}}, {"inc_session_id": True})]
+    assert cast.volume_calls == []                      # receiver master untouched
+    info = backend.info("Living Room")
+    assert info["volume_level"] == 0.6 and info["master_volume_level"] == 0.9
+
+
+def test_volume_falls_back_to_receiver_without_stream_volume():
+    cast = FakeCast()
+    backend, _browser = discovered_backend([cast])
+    backend.scan(timeout=0)
+    backend.command("Living Room", "volume", "40")
+    assert cast.volume_calls and cast.volume_calls[0][0] == 0.4
+
+
+def test_cold_status_refresh_coalesces_per_receiver_and_retries_after_failure():
+    """#787: one stalled receiver must not hold other status routes hostage."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    a = FakeCast()
+    b = FakeCast(name="Kitchen", host="192.168.1.26")
+    backend, _ = discovered_backend([a, b])
+    backend.scan(timeout=0)
+    a.media_controller.calls.clear()
+    b.media_controller.calls.clear()
+    a.receiver_calls.clear()
+    b.receiver_calls.clear()
+    entered = threading.Event()
+    release = threading.Event()
+
+    def failing_refresh():
+        a.receiver_calls.append("update_status")
+        entered.set()
+        assert release.wait(5), "test failed to release receiver A"
+        raise OSError("simulated receiver refresh failure")
+
+    a.socket_client.receiver_controller.update_status = failing_refresh
+    try:
+        with ThreadPoolExecutor(max_workers=7) as pool:
+            first = pool.submit(backend._refresh_status, str(a.uuid))
+            try:
+                assert entered.wait(2)
+                duplicates = [pool.submit(backend._refresh_status, str(a.uuid))
+                              for _ in range(5)]
+                independent = pool.submit(backend._refresh_status, str(b.uuid))
+                for duplicate in duplicates:
+                    duplicate.result(timeout=2)
+                independent.result(timeout=2)
+                assert a.receiver_calls == ["update_status"]
+                assert b.receiver_calls == ["update_status"]
+                assert b.media_controller.calls == [("update_status",)]
+                assert not first.done()
+            finally:
+                release.set()
+            first.result(timeout=2)
+
+        # A failure must retire the in-flight marker, allowing a real retry.
+        a.socket_client.receiver_controller.update_status = (
+            lambda: a.receiver_calls.append("retry"))
+        backend._refresh_status(str(a.uuid))
+        assert a.receiver_calls == ["update_status", "retry"]
+        assert a.media_controller.calls == [("update_status",), ("update_status",)]
+    finally:
+        backend.close()
+
+
+def test_retired_connection_callbacks_cannot_overwrite_replacement():
+    """#786: every status channel must be fenced by connection identity."""
+    old = FakeCast()
+    backend, _ = discovered_backend([old])
+    backend.scan(timeout=0)
+    identifier = str(old.uuid)
+    replacement = FakeCast(identifier=old.uuid)
+    replacement.media_controller.status.player_state = "PAUSED"
+    replacement.media_controller.status.current_time = 42
+    seen = []
+    backend.subscribe("Living Room", seen.append)
+    try:
+        # Explicitly simulate registry replacement, not duplicate discovery.
+        with backend._changed:
+            backend._admit_locked(replacement, replacement.cast_info, identifier)
+        replacement.connection_listener.new_connection_status(SimpleNamespace(status="CONNECTED"))
+        replacement.media_controller.listener.new_media_status(replacement.media_controller.status)
+        current = backend.info("Living Room")
+        assert current["player_state"] == "PAUSED" and current["current_time"] == 42
+        seen.clear()
+
+        old.connection_listener.new_connection_status(SimpleNamespace(status="LOST"))
+        old.media_controller.listener.new_media_status(old.media_controller.status)
+        old.media_controller.listener.load_media_failed(0, 123)
+        old.status_listener.new_cast_status(old.status)
+        # Also exercise a callback which started before replacement and reached
+        # the publication boundary afterwards.
+        backend._publish(identifier, {}, connection=old)
+        assert backend.info("Living Room") == current
+        assert seen == []
+        assert old.receiver_calls == []
+
+        replacement.connection_listener.new_connection_status(SimpleNamespace(status="LOST"))
+        assert backend.info("Living Room") is None and seen == [{}]
+        replacement.receiver_calls.clear()
+        replacement.connection_listener.new_connection_status(SimpleNamespace(status="CONNECTED"))
+        replacement.connection_listener.new_connection_status(SimpleNamespace(status="CONNECTED"))
+        assert replacement.receiver_calls == ["update_status"]
+        replacement.media_controller.listener.new_media_status(replacement.media_controller.status)
+        assert backend.info("Living Room")["player_state"] == "PAUSED"
     finally:
         backend.close()

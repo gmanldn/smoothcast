@@ -3,13 +3,42 @@
 > **P0 lifecycle contract — #579 (23 November 2026).** Users have requested a
 > continuously running managed installation, with rolling background staging
 > from a selectable channel (default **develop**, alternative **main**).
-> **Channel selection and read-only candidate discovery are implemented first.**
-> Background *installation*, atomic generation switching, health acknowledgement
-> and rollback are **not implemented yet**; do not advertise a zero-downtime
-> updater until all of #579's acceptance gates are green.
+> **Implemented foundations:** channel selection, read-only candidate discovery,
+> a Preferences status summary, offline generation staging, and a launch-time
+> activation journal. These pieces do not yet constitute an unattended,
+> end-to-end updater. Native restart, playback-safe activation, signed package
+> integration, and the full #579 acceptance matrix remain open; do not
+> advertise a zero-downtime updater until those gates are green.
 
+Status: the S0 safety baseline, P0 channel selection, Preferences status summary,
+offline generation staging, and launch-time activation/acknowledgement are on
+`develop`; none hot-mutate the running process. The GTK flow does not yet drive
+the complete stage/activate/rollback lifecycle, and native restart, MSI and
+end-to-end playback evidence remain unverified. Owner P0: #579; related #138
+(update UI), #540 (stale GUI), #350 (source installations), #533 (Windows MSI),
+#426 (playback handoff). Reviewed 28 November 2026.
 
-Status: **S0 safety baseline plus P0 channel selection on `develop`**; no live source mutations. Transactional staged install and the launch-time activation/acknowledgement path are on `develop`; native restart, MSI and end-to-end evidence are **not yet implemented**. Owner P0: #579; related #138 (update UI), #540 (stale GUI), #350 (source installations), #533 (Windows MSI), #426 (playback handoff). Reviewed 23 November 2026.
+## Regression qualification (P0, 28 November 2026)
+
+A new trusted stage rejects incomplete or invalid committer date/time before
+exporting files. Automatic activation requires the candidate's exact SHA to have
+a successful Linux/macOS/Windows regression verdict alongside trust, health and
+rollback checks. `setup/auto_update.py:qualified_regression` reads the
+push-triggered `develop-regressions.yml` verdict from the public Actions API and
+fails closed when it is pending, failed, missing, rate-limited or unreadable.
+The installed runner (`src/update_installed.py`) applies the same verdict before
+it advertises a staged build as ready, and the detached `--apply` helper checks
+it again before touching the install. Before any switch the updater also runs
+`setup/auto_update.py:health_probe`: every staged source must parse and the
+runtime must pass the GUI-free GTK/cast/media-tools probe; otherwise the current
+build keeps running. The last verdict is mirrored into an owner-only
+`staged.json` beside the stage so Preferences can say "staged, waiting for its
+safety check" offline; that marker never authorises activation. A successful
+install that does not acknowledge first paint is restored from an owner-only
+pre-update source snapshot and relaunched, unless a live GUI is still running.
+Wiring the managed generation activation/rollback path and native launcher
+evidence remain open under #580–#582. Portable tests alone do not prove
+zero-downtime playback.
 
 ## Non-negotiable contracts
 
@@ -110,7 +139,7 @@ installs follow their own signed installer mechanisms.
 - `setup/launch.py` and `smoothcast`: detect/activate the primary before expensive bootstrap. Do not kill from /proc PID-only scans if D-Bus fails; preserve the possibly active process and refuse a duplicate. Command-line media forwarding still goes through GApplication.
 - Portable regression tests cover opt-out/legacy settings, signed and unsigned candidate checks in temporary Git repos, non-mutating checks, version parsing, dirty/diverged branches, unrelated fetched tags, singleton refusal, no PID-only termination and early activation. Full native GUI/receiver evidence is separate (#209/#208).
 
-## Final architecture S1–S3 (not yet shipped)
+## Remaining release lifecycle acceptance
 
 ### S1 — trusted discovery and review
 

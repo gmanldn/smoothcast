@@ -13,7 +13,6 @@ record means "not known bad", never an error.
 """
 from __future__ import annotations
 
-import json
 import os
 from pathlib import Path
 import platform
@@ -65,8 +64,12 @@ def current_key(device: str) -> dict[str, str]:
 
 def is_known_bad(path: Path, key: dict[str, str], now: float | None = None) -> bool:
     """True only for a fresh record whose key equals *key* exactly."""
+    import store
+
     try:
-        record = json.loads(Path(path).read_text("utf-8"))
+        # Store.read never raises and quarantines a corrupt file, so a bad record
+        # reads as "not known bad" and is kept for the owner (#701).
+        record = store.Store(path, _SCHEMA).read()
         failed_at = float(record["failed_at"])
         age = (time.time() if now is None else now) - failed_at
         return (record.get("schema") == _SCHEMA and record["key"] == key

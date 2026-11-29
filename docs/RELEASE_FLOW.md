@@ -11,14 +11,13 @@ automatic release PR or dependency on main's version or CI verdict.
   `develop` and merged there; no agent, test or CI promotes `main`.
 - Every development slice is also identified by its Git SHA (`smoothcast
   --build-id`); `smoothcast --version` remains the semantic baseline.
-- `agent.py ship` refreshes `origin/develop`, checks claims and version
-  integrity, rebases only unpublished code and fast-forward pushes. It never
-  automatically promotes a release or writes to main.
-- Owner policy (27 Nov 2026): strongly prefer one canonical PATCH increment per
-  nonempty shipment to `develop`, independent of ticket closure or release
-  qualification. Allocation failure alone must not block a valid unchanged-version
-  shipment; version-history integrity remains mandatory. MINOR and MAJOR are
-  owner-directed. Historical generated unpublished version-only commits remain recoverable.
+- `agent.py ship` works from a private per-ticket branch, opens/reuses a PR into
+  `develop`, and requests automatic merge. Agents never push ticket code
+  directly to `develop`.
+- `ship` adds one PATCH and regenerates the changelog on the ticket branch
+  when allocation succeeds. A PATCH allocation failure alone falls back to an
+  unchanged valid version, so it cannot block the source PR. MINOR and MAJOR
+  are owner-directed.
 - Source checkout, downloaded, installed and running processes can differ;
   changing a file on disk does not activate a running build.
 
@@ -51,6 +50,31 @@ vX.Y.Z - YYYY-MM-DD HHMM - Codename
 - Installed source copies carry the commit date and time in `src/.smoothcast-build`
   beside their SHA. Legacy date-only markers remain valid; no time is fabricated. Frozen distributions without embedded provenance report
   SemVer only; the Git SHA remains authoritative (`smoothcast --build-id`).
+
+## Regression evidence and rolling deployment (P0)
+
+Every pushed develop head runs [Develop regression gate](../.github/workflows/develop-regressions.yml)
+on Linux, macOS and Windows. Link the exact SHA, issue, tests, commands and
+actual results in the handover. New failures are defects, not reasons to weaken
+assertions or expand skip lists. The gate checks each version transition in the
+push and sanity-checks running identity against Git's committer date. The three
+JUnit artefacts and `Exact-SHA regression verdict` belong only to the tested head.
+Pending, failed, cancelled, missing or stale results never qualify another SHA.
+Intermediate commits require their own run before becoming deployment candidates.
+
+Rolling deployment stages immutable trusted candidates while the current generation
+stays live. New trusted stages require the exact committer date/time; missing
+provenance is an error, not a reduced identity badge. Preserve current, previous,
+user data and active media on staging failure. Automatic activation requires the
+exact-SHA green regression verdict, enforced in
+`setup/auto_update.py:qualified_regression`; pending, failed, missing or
+unreadable verdicts defer activation. The staged tree must also parse and pass
+the GUI-free runtime health probe before the switch. The installed update button
+uses the same verdict before calling a staged build ready or installing it.
+Unconfirmed Linux activation restores the pre-update source snapshot and
+relaunches unless a live GUI is still running. Managed-generation rollback and
+active-stream deferral remain open under #579. Native package/receiver
+qualification remains separate.
 
 ## Owner-controlled integration and publishing
 

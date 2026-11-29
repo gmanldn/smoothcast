@@ -108,7 +108,7 @@ def test_server_snapshot_uses_tracked_source_playback_rate():
     from gui_source import main_window_methods
 
     methods = main_window_methods()
-    method = methods["_portal_handle"] + "\n" + methods["_portal_timing"]
+    method = methods["_portal_handle"]
     state_label = SimpleNamespace(label="Playing", short="Playing",
                                   accessible="Playing", icon="play")
     namespace = {
@@ -118,10 +118,14 @@ def test_server_snapshot_uses_tracked_source_playback_rate():
         "network_activity": SimpleNamespace(portal_entries=lambda *_: []),
         "action_state": __import__("action_state"),
         "accent": __import__("accent"),
+        "portal_commands": __import__("portal_commands"),
     }
     exec(compile("class Window:\n" + textwrap.indent(method, "    "),
                  "<isolated-room-status>", "exec"), namespace)
     window = namespace["Window"]()
+    window.w = window
+    import cast_portal_host
+    window._portal_timing = cast_portal_host.PortalHostController(window)._portal_timing
     window._closing = False
     window._portal = None
     window.tracker = SimpleNamespace(value=lambda: 18.0, duration=120.0,
@@ -303,6 +307,7 @@ def test_unknown_length_external_stream_shows_a_moving_marker_not_a_made_up_leng
     import portal
     text = portal._HTML
     assert 'pr.removeAttribute("value")' in text and "length not reported" in text
+    assert 'typeof s.length_label==="string"&&s.length_label?s.length_label' in text
     widgets = open("src/cast_widgets.py").read()
     assert "unknown_length" in widgets and "self.position % 60.0" in widgets
     assert "unknown_length=" in open("src/cast_session.py").read()

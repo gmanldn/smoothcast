@@ -12,6 +12,7 @@ import threading
 import time
 import uuid
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import Any, cast
 from urllib.parse import unquote, urlsplit
@@ -31,53 +32,86 @@ def _fail(code: str) -> tuple[bool, str]:
     return False, errors.CATALOGUE[code].message
 
 
-def _media_call(method: Callable[..., Any], *args: Any, timeout: float) -> Any:
+def _media_call(method: Callable[..., Any], *args: Any, timeout: float,
+                **kwargs: Any) -> Any:
     """Call media APIs across PyChromecast 13 and 14 timeout signatures."""
     if "timeout" in inspect.signature(method).parameters:
-        return method(*args, timeout=timeout)
-    return method(*args)
+        kwargs["timeout"] = timeout
+    return method(*args, **kwargs)
+
+
+def _stream_volume(media: Any, volume: dict) -> bool:
+    """Set this stream's own volume (media namespace SET_VOLUME), leaving the receiver's
+    master volume alone. False when there is no live media session that supports it."""
+    status = getattr(media, "status", None)
+    if status is None or getattr(status, "media_session_id", None) is None:
+        return False
+    if not getattr(status, "supports_stream_volume", False):
+        return False
+    media.send_message({"type": "SET_VOLUME", "volume": volume}, inc_session_id=True)
+    return True
 
 
 class _MediaStatusListener:
-    def __init__(self, backend: PyChromecastBackend, identifier: str):
+    def __init__(self, backend: PyChromecastBackend, identifier: str, cast: Any):
         self.backend = backend
         self.identifier = identifier
+        self.cast = cast
 
     def new_media_status(self, status: Any) -> None:
         with self.backend._lock:
-            cast = self.backend._casts.get(self.identifier)
+            if (self.backend._closed
+                    or self.backend._casts.get(self.identifier) is not self.cast
+                    or self.backend._connection_state.get(self.identifier, "CONNECTED") != "CONNECTED"):
+                return
+            self.backend._awaiting_media_status.discard(self.identifier)
         # Keep the running app id on media-status publishes too (#420).
-        cast_status = getattr(cast, "status", None) if cast is not None else None
-        self.backend._publish(self.identifier, self.backend._status_dict(status, cast_status))
+        cast_status = getattr(self.cast, "status", None)
+        self.backend._publish(self.identifier, self.backend._status_dict(status, cast_status),
+                              connection=self.cast)
 
     def load_media_failed(self, _queue_item_id: int, error_code: int) -> None:
         self.backend._publish(
             self.identifier,
             {"player_state": "IDLE", "idle_reason": "ERROR", "error_code": error_code},
+            connection=self.cast,
         )
 
 
 class _ConnectionListener:
-    def __init__(self, backend: PyChromecastBackend, identifier: str):
+    def __init__(self, backend: PyChromecastBackend, identifier: str, cast: Any):
         self.backend = backend
         self.identifier = identifier
+        self.cast = cast
 
     def new_connection_status(self, status: Any) -> None:
-        self.backend._connection_changed(self.identifier, status)
+        self.backend._connection_changed(self.identifier, status, self.cast)
 
 
 class _CastStatusListener:
-    def __init__(self, backend: PyChromecastBackend, identifier: str):
+    def __init__(self, backend: PyChromecastBackend, identifier: str, cast: Any):
         self.backend = backend
         self.identifier = identifier
+        self.cast = cast
 
     def new_cast_status(self, status: Any) -> None:
         with self.backend._lock:
-            cast = self.backend._casts.get(self.identifier)
-        media_status = cast.media_controller.status if cast is not None else None
+            if (self.backend._closed
+                    or self.backend._casts.get(self.identifier) is not self.cast):
+                return
+            awaiting_media = self.identifier in self.backend._awaiting_media_status
+        media_status = self.cast.media_controller.status if not awaiting_media else None
         self.backend._publish(
-            self.identifier, self.backend._status_dict(media_status, status)
+            self.identifier, self.backend._status_dict(media_status, status),
+            connection=self.cast,
         )
+
+
+@dataclass
+class _ManualConnectAttempt:
+    done: bool = False
+    device: Device | None = None
+    error: str | None = None
 
 
 class PyChromecastBackend:
@@ -110,39 +144,75 @@ class PyChromecastBackend:
         self._cast_status_listeners: dict[str, _CastStatusListener] = {}
         self._connection_listeners: dict[str, _ConnectionListener] = {}
         self._status: dict[str, ReceiverInfo] = {}
+        self._awaiting_media_status: set[str] = set()
         self._subscribers: dict[str, set[StatusListener]] = {}
         self._connection_state: dict[str, str] = {}
+        self._status_refreshing: set[str] = set()
+        self._manual_connects: dict[tuple[str, int], _ManualConnectAttempt] = {}
+        self._discovering = False
         self._closed = False
 
     def scan(self, timeout: float = 30) -> list[Device]:
         """Start one ongoing mDNS browser and return discovered receivers.
 
-        The first call waits up to ``timeout`` for discovery. Later calls reuse
-        the same browser and persistent receiver connections while they wait
-        for new records. PyChromecast maintains receiver connection threads.
+        A cold call waits up to ``timeout`` for discovery. Once the persistent
+        browser has known receivers, later calls return the current snapshot
+        immediately while discovery continues in the background. PyChromecast
+        maintains receiver connection threads.
         """
+        deadline = time.monotonic() + max(0.0, timeout)
+        start_discovery = False
         with self._changed:
             if self._closed:
                 raise CastError("Cast backend is closed")
-            if self._browser is None:
-                try:
-                    self._browser = self._discover(
-                        blocking=False,
-                        callback=self._discovered,
-                        tries=None,
-                        retry_wait=5,
-                        timeout=max(1.0, min(timeout, 15.0)),
-                    )
-                except Exception as exc:  # noqa: BLE001 - third-party discovery failure is re-raised as a coded CastError
-                    raise errors.coded(CastError(f"Google Cast discovery failed: {exc}"), "discovery.failed") from exc
+            if self._browser is not None and self._devices:
+                return sorted(self._devices.values(), key=lambda item: item.name.casefold())
+            while self._browser is None and self._discovering and timeout > 0 and not self._closed:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                self._changed.wait(remaining)
+            if self._closed:
+                raise CastError("Cast backend is closed")
+            if self._browser is None and not self._discovering:
+                self._discovering = True
+                start_discovery = True
 
-            if timeout > 0:
-                deadline = time.monotonic() + timeout
-                while not self._closed:
-                    remaining = deadline - time.monotonic()
-                    if remaining <= 0:
-                        break
-                    self._changed.wait(remaining)
+        if start_discovery:
+            try:
+                browser = self._discover(
+                    blocking=False,
+                    callback=self._discovered,
+                    tries=None,
+                    retry_wait=5,
+                    timeout=max(1.0, min(timeout, 15.0)),
+                )
+            except Exception as exc:  # noqa: BLE001 - third-party discovery failure is re-raised as a coded CastError
+                with self._changed:
+                    self._discovering = False
+                    self._changed.notify_all()
+                raise errors.coded(
+                    CastError(f"Google Cast discovery failed: {exc}"), "discovery.failed"
+                ) from exc
+            with self._changed:
+                self._discovering = False
+                closed = self._closed
+                if not closed:
+                    self._browser = browser
+                self._changed.notify_all()
+            if closed:
+                try:
+                    browser.stop_discovery()
+                except Exception:  # noqa: BLE001 - late discovery teardown is best-effort
+                    pass
+                raise CastError("Cast backend is closed")
+
+        with self._changed:
+            while timeout > 0 and not self._closed:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                self._changed.wait(remaining)
             return sorted(self._devices.values(), key=lambda item: item.name.casefold())
 
     def _discovered(self, cast: Any) -> None:
@@ -155,56 +225,88 @@ class PyChromecastBackend:
     def _register(self, cast: Any) -> str:
         cast_info = cast.cast_info
         identifier = str(cast_info.uuid)
+        admitted = False
         with self._changed:
-            if self._closed:
-                try:
-                    cast.disconnect(timeout=1)
-                except Exception:  # noqa: BLE001 - best-effort disconnect
-                    pass
+            if self._casts.get(identifier) is cast:
                 return identifier
-            if identifier in self._casts:
-                if self._casts[identifier] is not cast:
-                    try:
-                        cast.disconnect(timeout=1)
-                    except Exception:  # noqa: BLE001 - best-effort disconnect
-                        pass
-                return identifier
+            if not self._closed and identifier not in self._casts:
+                endpoint_device = next(
+                    (device for device in self._devices.values()
+                     if device.host == cast_info.host and device.port == cast_info.port),
+                    None,
+                )
+                if endpoint_device is None:
+                    self._admit_locked(cast, cast_info, identifier)
+                    admitted = True
+                else:
+                    identifier = endpoint_device.uuid
 
-            name = cast_info.friendly_name or cast_info.host
-            self._casts[identifier] = cast
-            self._devices[identifier] = Device(
-                name=name,
-                host=cast_info.host,
-                port=cast_info.port,
-                model=cast_info.model_name or "",
-                manufacturer=cast_info.manufacturer or "",
-                uuid=identifier,
-            )
-            media_listener = _MediaStatusListener(self, identifier)
-            cast_status_listener = _CastStatusListener(self, identifier)
-            connection_listener = _ConnectionListener(self, identifier)
-            self._media_listeners[identifier] = media_listener
-            self._cast_status_listeners[identifier] = cast_status_listener
-            self._connection_listeners[identifier] = connection_listener
-            cast.media_controller.register_status_listener(media_listener)
-            cast.register_status_listener(cast_status_listener)
-            cast.register_connection_listener(connection_listener)
+        if admitted:
+            # A new receiver's socket may be slow to accept a status request.
+            # Never hold the shared registry lock during that request.
             try:
-                # Request one initial snapshot; subsequent reads use the cache
-                # refreshed by PyChromecast's media and receiver listeners.
                 cast.media_controller.update_status()
             except Exception:  # noqa: BLE001 - the initial status request is optional
                 pass
-            self._changed.notify_all()
+            return identifier
+
+        # A rejected connection can wait on its socket thread. Keep unrelated
+        # receiver status and commands free to acquire the registry lock.
+        try:
+            cast.disconnect(timeout=1)
+        except Exception:  # noqa: BLE001 - best-effort disconnect of rejected connection
+            pass
         return identifier
+
+    def _admit_locked(self, cast: Any, cast_info: Any, identifier: str) -> None:
+        name = cast_info.friendly_name or cast_info.host
+        self._casts[identifier] = cast
+        self._devices[identifier] = Device(
+            name=name,
+            host=cast_info.host,
+            port=cast_info.port,
+            model=cast_info.model_name or "",
+            manufacturer=cast_info.manufacturer or "",
+            uuid=identifier,
+        )
+        media_listener = _MediaStatusListener(self, identifier, cast)
+        cast_status_listener = _CastStatusListener(self, identifier, cast)
+        connection_listener = _ConnectionListener(self, identifier, cast)
+        self._media_listeners[identifier] = media_listener
+        self._cast_status_listeners[identifier] = cast_status_listener
+        self._connection_listeners[identifier] = connection_listener
+        cast.media_controller.register_status_listener(media_listener)
+        cast.register_status_listener(cast_status_listener)
+        cast.register_connection_listener(connection_listener)
+        self._changed.notify_all()
 
     def connect_manual(self, address: str, *, port: int = 8009) -> Device:
         """Connect directly to a user-selected private IPv4 Cast target."""
         host = validate_manual_target(address)
-        with self._lock:
-            existing = next((d for d in self._devices.values() if d.host == host), None)
+        endpoint = (host, port)
+        with self._changed:
+            if self._closed:
+                raise CastError("Cast backend is closed")
+            existing = next((d for d in self._devices.values()
+                             if d.host == host and d.port == port), None)
             if existing is not None:
                 return existing
+            attempt = self._manual_connects.get(endpoint)
+            if attempt is None:
+                attempt = _ManualConnectAttempt()
+                self._manual_connects[endpoint] = attempt
+                owner = True
+            else:
+                owner = False
+            if not owner:
+                while not attempt.done and not self._closed:
+                    self._changed.wait()
+                if attempt.error is not None:
+                    raise CastError(attempt.error)
+                if attempt.device is not None:
+                    return attempt.device
+                raise CastError("Cast backend is closed")
+
         identifier = uuid.uuid5(uuid.NAMESPACE_URL, f"smoothcast-cast:{host}:{port}")
         try:
             cast = self._connect_from_host(
@@ -212,10 +314,30 @@ class PyChromecastBackend:
                 tries=None,
                 retry_wait=5,
             )
+            registered_identifier = self._register(cast)
         except Exception as exc:  # noqa: BLE001 - third-party connect failure is re-raised as CastError
-            raise CastError(f"Cannot connect to Google Cast receiver {host}: {exc}") from exc
-        self._register(cast)
-        return self._devices[str(identifier)]
+            failure = CastError(f"Cannot connect to Google Cast receiver {host}:{port}: {exc}")
+            with self._changed:
+                attempt.error = str(failure)
+                attempt.done = True
+                if self._manual_connects.get(endpoint) is attempt:
+                    self._manual_connects.pop(endpoint, None)
+                self._changed.notify_all()
+            raise failure from exc
+
+        with self._changed:
+            device = self._devices.get(registered_identifier)
+            if self._closed or device is None:
+                attempt.error = "Cast backend is closed" if self._closed else "Cast receiver was not registered"
+            else:
+                attempt.device = device
+            attempt.done = True
+            if self._manual_connects.get(endpoint) is attempt:
+                self._manual_connects.pop(endpoint, None)
+            self._changed.notify_all()
+            if attempt.error is not None or device is None:
+                raise CastError(attempt.error or "Cast receiver was not registered")
+            return device
 
     def _resolve(self, target: str, *, allow_connect: bool = True) -> tuple[str | None, str | None]:
         value = target.strip()
@@ -266,7 +388,7 @@ class PyChromecastBackend:
             snapshot = self._status_dict(media_status, cast_status)
         except Exception:  # noqa: BLE001 - status read falls back to the cached status
             return self._cached_status(identifier) or None
-        self._publish(identifier, snapshot)
+        self._publish(identifier, snapshot, connection=cast)
         # Publication may reject an observation raced by a disconnect or close.
         # Return only the accepted cache, never the discarded local snapshot.
         return self._cached_status(identifier) or None
@@ -299,16 +421,20 @@ class PyChromecastBackend:
                 elif state == "PAUSED":
                     _media_call(media.play, timeout=timeout)
                 else:
-                    return _fail("cast.command_failed")
+                    # Never guess a toggle direction from an unknown state.
+                    return _fail("cast.status_unavailable")
             elif action == "stop":
                 _media_call(media.stop, timeout=timeout)
             elif action == "seek" and len(args) > 1:
                 _media_call(media.seek, float(args[1]), timeout=timeout)
             elif action == "volume" and len(args) > 1:
-                media_level = max(0.0, min(1.0, float(args[1]) / 100.0))
-                cast.set_volume(media_level, timeout=timeout)
+                level = max(0.0, min(1.0, float(args[1]) / 100.0))
+                if not _stream_volume(media, {"level": level}):
+                    cast.set_volume(level, timeout=timeout)    # receiver master: only without stream volume
             elif action == "volumemute" and len(args) > 1:
-                cast.set_volume_muted(args[1].lower() == "true", timeout=timeout)
+                muted = args[1].lower() == "true"
+                if not _stream_volume(media, {"muted": muted}):
+                    cast.set_volume_muted(muted, timeout=timeout)
             elif action == "subs":
                 if len(args) > 1 and args[1] == "-n":
                     _media_call(media.disable_subtitle, timeout=timeout)
@@ -344,7 +470,7 @@ class PyChromecastBackend:
                 options: dict[str, Any] = {"title": title, "stream_type": "BUFFERED"}
                 if media_info is not None:
                     options["media_info"] = media_info
-                media.play_media(url, content_type, **options)
+                _media_call(media.play_media, url, content_type, timeout=timeout, **options)
             else:
                 return False, f"Unsupported Google Cast command: {action}"
         except (TypeError, ValueError):
@@ -395,8 +521,12 @@ class PyChromecastBackend:
                 status["title"] = str(title)
             status["volume_level"] = getattr(media_status, "volume_level", 1.0)
             status["volume_muted"] = bool(getattr(media_status, "volume_muted", False))
+            if getattr(media_status, "supports_stream_volume", False) is True:
+                status["stream_volume"] = True
         elif cast_status is not None:
-            status["player_state"] = "IDLE"
+            # Receiver app status alone cannot distinguish an idle receiver
+            # from an active media app whose media snapshot has not arrived.
+            status["player_state"] = "UNKNOWN"
         if cast_status is not None:
             # Receiver-level facts let callers prove the TV is on its backdrop
             # before showing anything unprompted (#420); absent means unknown.
@@ -410,10 +540,18 @@ class PyChromecastBackend:
                 status["is_active_input"] = active_input
             level = getattr(cast_status, "volume_level", None)
             muted = getattr(cast_status, "volume_muted", None)
-            if level is not None:
-                status["volume_level"] = level
-            if muted is not None:
-                status["volume_muted"] = bool(muted)
+            # The slider shows what it sets: the stream's volume when it has one
+            # (receiver master kept aside), otherwise the receiver's master volume.
+            if status.get("stream_volume"):
+                if level is not None:
+                    status["master_volume_level"] = level
+                if muted is not None:
+                    status["master_volume_muted"] = bool(muted)
+            else:
+                if level is not None:
+                    status["volume_level"] = level
+                if muted is not None:
+                    status["volume_muted"] = bool(muted)
             # Real CastStatus always has app_id (None = no app). A status without
             # the attribute stays "unknown" so idle-slate checks fail closed (#420).
             if hasattr(cast_status, "app_id"):
@@ -428,14 +566,21 @@ class PyChromecastBackend:
                 status["is_active_input"] = active_input
         return status
 
-    def _publish(self, identifier: str, status: ReceiverInfo) -> None:
+    def _publish(self, identifier: str, status: ReceiverInfo, *,
+                 connection: Any | None = None) -> None:
         with self._lock:
-            if self._closed or (status and self._connection_state.get(
-                    identifier, "CONNECTED") != "CONNECTED"):
+            if (self._closed
+                    or (connection is not None and self._casts.get(identifier) is not connection)
+                    or (status and self._connection_state.get(identifier, "CONNECTED") != "CONNECTED")):
                 return
             self._status[identifier] = cast(ReceiverInfo, dict(status))
             listeners = tuple(self._subscribers.get(identifier, ()))
         for listener in listeners:
+            with self._lock:
+                if (self._closed
+                        or (connection is not None and self._casts.get(identifier) is not connection)
+                        or listener not in self._subscribers.get(identifier, ())):
+                    continue
             try:
                 listener(cast(ReceiverInfo, dict(status)))
             except Exception:  # noqa: BLE001 - one bad listener must not stop the others
@@ -446,10 +591,12 @@ class PyChromecastBackend:
             status = self._status.get(identifier)
             return cast(ReceiverInfo, dict(status)) if status is not None else None
 
-    def _connection_changed(self, identifier: str, status: Any) -> None:
+    def _connection_changed(self, identifier: str, status: Any,
+                            connection: Any | None = None) -> None:
         value = str(getattr(status, "status", status)).upper()
         with self._lock:
-            if self._closed:
+            if (self._closed or (connection is not None
+                                 and self._casts.get(identifier) is not connection)):
                 return
             previously = self._connection_state.get(identifier)
             self._connection_state[identifier] = value
@@ -457,48 +604,41 @@ class PyChromecastBackend:
                 # Empty status is explicit unavailability, not IDLE or proof
                 # of completion. Discard all previously cached media evidence.
                 self._status[identifier] = {}
+                self._awaiting_media_status.add(identifier)
         if value != "CONNECTED":
-            self._publish(identifier, {})
+            self._publish(identifier, {}, connection=connection)
         elif previously != "CONNECTED":
             # The receiver came back online. PyChromecast only emits media-status
             # events on change, so a receiver that reconnects while still playing
             # the same content fires no new event and would otherwise appear to
             # stop reporting playback. Re-observe the current status so the device
             # keeps reporting playback instead of going silent.
-            self._refresh_status(identifier)
+            self._refresh_status(identifier, connection=connection)
 
-    def _refresh_status(self, identifier: str) -> None:
-        """Re-observe current receiver media status after a reconnect.
-
-        A disconnect discards the cached media evidence, and PyChromecast only
-        emits media-status events on change. When the receiver reconnects while
-        still playing the same content, no new event fires, so the device would
-        otherwise appear to stop reporting playback. Read the receiver's current
-        status and republish it.
-        """
+    def _refresh_status(self, identifier: str, *, connection: Any | None = None) -> None:
+        """Request fresh receiver and media status after a reconnect."""
         with self._lock:
-            if self._closed or identifier not in self._casts:
+            if (self._closed or identifier not in self._casts
+                    or (connection is not None and self._casts.get(identifier) is not connection)
+                    or identifier in self._status_refreshing):
                 return
             cast = self._casts.get(identifier)
-        if cast is None:
-            return
+            self._status_refreshing.add(identifier)
+        # Never republish controller objects cached before the disconnect:
+        # they may describe media that is no longer playing. The fresh replies
+        # arrive through the registered status listeners.
         try:
-            media_status = cast.media_controller.status
-            cast_status = cast.status
-        except Exception:  # noqa: BLE001 - status refresh is best-effort
-            return
-        self._publish(identifier, self._status_dict(media_status, cast_status))
-        # The cached objects can be stale or still empty (UNKNOWN) after a
-        # reconnect: ask the receiver for fresh status. The answers arrive
-        # through the registered listeners and replace this snapshot.
-        for request in (
-            lambda: cast.socket_client.receiver_controller.update_status(),
-            lambda: cast.media_controller.update_status(),
-        ):
-            try:
-                request()
-            except Exception:  # noqa: BLE001 - a refresh request is best-effort
-                continue
+            for request in (
+                lambda: cast.socket_client.receiver_controller.update_status(),
+                lambda: cast.media_controller.update_status(),
+            ):
+                try:
+                    request()
+                except Exception:  # noqa: BLE001 - a refresh request is best-effort
+                    continue
+        finally:
+            with self._lock:
+                self._status_refreshing.discard(identifier)
 
     def close(self) -> None:
         with self._changed:

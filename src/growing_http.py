@@ -1,0 +1,204 @@
+"""Loopback Range server for a still-arriving upload (#768).
+
+ffmpeg reads ``http://127.0.0.1:<port>/<token>`` instead of the partial file, so
+a slow or paused upload makes the read *wait* (``Growing.read``) instead of
+hitting EOF and ending the stream. Seeks work (Range). Loopback only; the token
+is random, per source, and never sent to the browser.
+"""
+from __future__ import annotations
+
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import re
+import secrets
+import threading
+
+from growing_file import Cancelled, Stalled, Superseded
+
+_RANGE = re.compile(r"bytes=(\d{1,15})-(\d{0,15})\Z")
+CHUNK = 1024 * 1024
+
+
+class _Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    server: "GrowingServer"
+
+    def log_message(self, *_args) -> None:  # silence stderr noise
+        return
+
+    def _source(self):
+        token = self.path.lstrip("/").split("?", 1)[0]
+        src = self.server.sources.get(token)
+        if src is None:
+            self.send_error(404)
+        return src
+
+    def do_HEAD(self) -> None:  # noqa: N802
+        self._serve(head=True)
+
+    def do_GET(self) -> None:  # noqa: N802
+        self._serve(head=False)
+
+    def _serve(self, *, head: bool) -> None:
+        src = self._source()
+        if src is None:
+            return
+        total = int(src.total)
+        start, end = 0, total - 1
+        status = 200
+        header = self.headers.get("Range")
+        if header:
+            m = _RANGE.match(header.strip())
+            if not m or int(m.group(1)) >= total:
+                self.send_response(416)
+                self.send_header("Content-Range", f"bytes */{total}")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            start = int(m.group(1))
+            end = min(total - 1, int(m.group(2))) if m.group(2) else total - 1
+            status = 206
+        self.send_response(status)
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Length", str(end - start + 1))
+        if status == 206:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{total}")
+        self.end_headers()
+        if head:
+            return
+        pos = start
+        try:
+            while pos <= end:
+                data = src.read(pos, min(CHUNK, end - pos + 1),
+                                wait=self.server.wait, stall=self.server.stall)
+                if not data:
+                    break
+                self.wfile.write(data)
+                pos += len(data)
+        except (Stalled, Cancelled, Superseded, OSError):
+            # Short body with a fixed Content-Length: the client sees a clean
+            # failure it can retry/reconnect, never silently truncated media.
+            self.close_connection = True
+
+
+class GrowingServer(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def __init__(self, *, wait: float = 10.0, stall: float = 30.0) -> None:
+        super().__init__(("127.0.0.1", 0), _Handler)
+        self.sources: dict[str, object] = {}
+        self.wait, self.stall = wait, stall
+        self._thread: threading.Thread | None = None
+
+    def start(self) -> None:
+        self._thread = threading.Thread(target=self.serve_forever, name="growing-http", daemon=True)
+        self._thread.start()
+
+    def add(self, source) -> str:
+        """Register *source* (has ``total`` and ``read``); returns its URL."""
+        token = secrets.token_urlsafe(24)
+        self.sources[token] = source
+        return f"http://127.0.0.1:{self.server_address[1]}/{token}"
+
+    def remove(self, url: str) -> None:
+        self.sources.pop(url.rsplit("/", 1)[-1], None)
+
+    def close(self) -> None:
+        self.shutdown()
+        self.server_close()
+
+
+class PartialFile:
+    """``Growing``-compatible reader over a file another thread is appending to.
+
+    ``progress()`` returns ``(bytes_received, last_write_time)``;
+    ``cancelled()`` says the upload was discarded. With ``changed``, the
+    writer publishes its watermark and notifies under that condition, so a
+    paused upload blocks without a polling loop.
+    """
+
+    def __init__(self, path, total: int, progress, cancelled=lambda: False, *,
+                 changed: threading.Condition | None = None, clock=None) -> None:
+        import time
+        self.path, self.total = str(path), int(total)
+        self._progress, self._cancelled = progress, cancelled
+        self._changed = changed
+        self._clock = clock or time.time
+
+    def read(self, pos: int, n: int, *, wait: float = 10.0, stall: float = 30.0) -> bytes:
+        import time
+        n = max(1, min(int(n), 8 * 1024 * 1024))
+        deadline = time.monotonic() + wait
+        while True:
+            if self._changed is None:
+                if self._cancelled():
+                    raise Cancelled()
+                if pos >= self.total:
+                    return b""
+                received, last = self._progress()
+                if pos < received:
+                    n = min(n, received - pos)
+                    break
+                remaining = min(deadline - time.monotonic(), stall - (self._clock() - last))
+                if remaining <= 0:
+                    raise Stalled()
+                time.sleep(min(remaining, 0.05))
+                continue
+
+            # The producer publishes the watermark and notifies while holding
+            # this same condition, so the check and wait cannot lose a wake-up.
+            with self._changed:
+                if self._cancelled():
+                    raise Cancelled()
+                if pos >= self.total:
+                    return b""
+                received, last = self._progress()
+                if pos < received:
+                    n = min(n, received - pos)
+                    break
+                remaining = min(deadline - time.monotonic(), stall - (self._clock() - last))
+                if remaining <= 0:
+                    raise Stalled()
+                self._changed.wait(remaining)
+        with open(self.path, "rb") as f:
+            f.seek(pos)
+            return f.read(n)
+
+
+_ARRIVING: dict[str, object] = {}
+_MAX_ARRIVING = 8
+_shared: GrowingServer | None = None
+_lock = threading.Lock()
+
+
+def register(path, source) -> None:
+    """Remember that *path* is still arriving and readable through *source*."""
+    with _lock:
+        _ARRIVING.pop(str(path), None)
+        _ARRIVING[str(path)] = source
+        while len(_ARRIVING) > _MAX_ARRIVING:
+            _ARRIVING.pop(next(iter(_ARRIVING)))
+
+
+def unregister(path) -> None:
+    with _lock:
+        _ARRIVING.pop(str(path), None)
+
+
+def is_arriving(path) -> bool:
+    with _lock:
+        return str(path) in _ARRIVING
+
+
+def input_for(path) -> str:
+    """URL ffmpeg should read for *path* while it arrives, else the path itself."""
+    global _shared
+    with _lock:
+        source = _ARRIVING.get(str(path))
+        if source is None:
+            return str(path)
+        if _shared is None:
+            _shared = GrowingServer()
+            _shared.start()
+        server = _shared
+    return server.add(source)

@@ -1,5 +1,9 @@
 import portal_service
 import supervisor
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+from cast_portal import PortalController
 
 
 class FakePortal:
@@ -33,3 +37,45 @@ def test_start_failure_is_contained_by_the_supervisor():
     sup = supervisor.Supervisor()
     sup.add("portal", portal_service.PortalService(boom))
     assert sup.start("portal") == "failed"
+
+
+def test_restart_backoff_doubles_to_a_bound_and_resets_after_recovery():
+    now = [10.0]
+    policy = portal_service.RestartBackoff(
+        initial_seconds=15, max_seconds=40, clock=lambda: now[0])
+    assert policy.ready()
+    assert policy.failed() == 15
+    assert not policy.ready()
+    now[0] += 15
+    assert policy.ready()
+    assert policy.failed() == 30
+    now[0] += 30
+    assert policy.ready()
+    assert policy.failed() == 40
+    now[0] += 40
+    assert policy.ready()
+    policy.recovered()
+    assert policy.failed() == 15
+
+
+def test_unhealthy_portal_is_stopped_and_restart_is_backed_off():
+    now = [100.0]
+    policy = portal_service.RestartBackoff(clock=lambda: now[0])
+    service = Mock()
+    service.healthy.return_value = False
+    window = SimpleNamespace(
+        _closing=False, _portal_ip="192.168.1.2", _portal=object(),
+        _portal_service=service, _portal_restart_backoff=policy,
+        session=object(), portal_status_label=Mock(),
+    )
+    session = window.session
+    window._stop_portal = Mock(side_effect=lambda: setattr(window, "_portal_service", None))
+    with patch("cast_portal.lan_interfaces.select_private_lan_ip", return_value="192.168.1.2"):
+        assert PortalController(window)._refresh_portal() is True
+    window._stop_portal.assert_called_once_with()
+    assert window._portal_service is None
+    assert window.session is session
+    window.portal_status_label.set_text.assert_called_once_with(
+        "The web room is recovering; an active cast is left running."
+    )
+    assert not policy.ready()

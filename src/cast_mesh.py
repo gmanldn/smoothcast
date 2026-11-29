@@ -136,8 +136,18 @@ def _remote_acquisition(settings: dict, address: str, jobs: object):
         return None
 
 
-def stop(window: object) -> None:
-    """Stop the mesh if running; never raises."""
+def stop(window: object, *, graceful: bool | None = None) -> None:
+    """Stop the mesh if running; never raises. ``graceful=False`` skips the goodbye so
+    peers keep this node through a bounce and see it return, not leave. ``None`` decides
+    from a live restart intent naming this process."""
+    if graceful is None:
+        try:
+            import os
+            import paths
+            import restart_intent
+            graceful = not restart_intent.pending(paths.cache_dir(), os.getpid())
+        except Exception:  # noqa: BLE001 - unknown means the normal goodbye
+            graceful = True
     try:
         service = getattr(window, "_mesh", None)
         window._mesh = None                          # type: ignore[attr-defined]
@@ -163,8 +173,8 @@ def stop(window: object) -> None:
             portal.server.mesh_feed = None
             portal.server.mesh_heartbeat = None
             portal.server.mesh_acquisition_activity = None
-        threading.Thread(target=service.stop, name="smoothcast-mesh-stop",
-                         daemon=True).start()
+        threading.Thread(target=lambda: service.stop(graceful=graceful),
+                         name="smoothcast-mesh-stop", daemon=True).start()
     except Exception:  # noqa: BLE001 - mesh stop must never break the app
         return
 

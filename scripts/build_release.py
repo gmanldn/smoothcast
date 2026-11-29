@@ -75,6 +75,14 @@ def build() -> None:
         "--distpath", str(ROOT / "dist"), str(SPEC),
     ]
     subprocess.run(command, cwd=ROOT, check=True)
+    if sys.platform == "darwin":
+        prefix = subprocess.run(
+            ["brew", "--prefix", "harfbuzz"], cwd=ROOT, check=True,
+            capture_output=True, text=True, timeout=30,
+        ).stdout.strip()
+        from ci.fix_macos_pillow_harfbuzz import replace_pillow_harfbuzz
+        replaced = replace_pillow_harfbuzz(ROOT / "dist", Path(prefix))
+        print(f"Replaced {replaced} Pillow HarfBuzz bundle(s) with GTK-compatible Homebrew build.")
     from ci.verify_frozen_artifact import verify
 
     verify(ROOT / "dist")

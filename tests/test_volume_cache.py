@@ -65,6 +65,11 @@ class VolumeCacheTests(unittest.TestCase):
         self.assertEqual(self.measure(run), -22.0)
         self.assertEqual(run.call_count, 3)
 
+    def test_unexpected_process_errors_are_not_hidden_as_missing_measurements(self):
+        run = mock.Mock(side_effect=RuntimeError("broken process adapter"))
+        with self.assertRaisesRegex(RuntimeError, "broken process adapter"):
+            self.measure(run)
+
     def test_unidentifiable_file_is_never_cached(self):
         run = mock.Mock(return_value=completed(-20.0))
         with mock.patch.object(streamer.subprocess, "run", run):

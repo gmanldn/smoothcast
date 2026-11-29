@@ -121,6 +121,7 @@ def record_shutdown(report: dict, directory) -> bool:
     Merges with what earlier runs saved, so the p95 grows across sessions; False when the disk refuses.
     """
     stats = load(directory)
+    stats.restore(shared().snapshot())     # this run's portal/start-up samples
     stats.record("app.shutdown", report.get("total_ms"))
     for step in report.get("steps") or ():
         if isinstance(step, dict):

@@ -176,7 +176,7 @@ def config_path() -> Path:
 def configured_cap_mb(path: Path | None = None) -> int:
     """The user's cap in MB, falling back to the default on any problem."""
     try:
-        raw = json.loads((path or config_path()).read_text())
+        raw = json.loads((path or config_path()).read_text(encoding="utf-8"))
         cap = valid_cap_mb(raw.get("cache_cap_mb")) if isinstance(raw, dict) else None
     except (OSError, ValueError, RuntimeError):
         cap = None

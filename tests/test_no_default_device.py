@@ -16,14 +16,18 @@ from test_discovery_identity import device, window
 
 
 def test_default_device_is_empty_and_survives_config_loading():
+    import cast_widgets
+
     assert castctl.DEFAULT_DEVICE == ""
-    # The GUI defaults take the device from the constant (parsed, not imported: no GTK).
-    assert '"device": castctl.DEFAULT_DEVICE' in (ROOT / "src" / "cast_widgets.py").read_text()
-    defaults = {"device": castctl.DEFAULT_DEVICE}
+    assert cast_widgets.DEFAULTS["device"] == ""
+    defaults = cast_widgets.DEFAULTS
     for raw in ({}, {"device": ""}, {"device": "   "}):
         assert config_control.sanitise_config(raw, defaults)["device"] == ""
     kept = config_control.sanitise_config({"device": "Kitchen"}, defaults)
     assert kept["device"] == "Kitchen"
+
+    with mock.patch.object(cast_widgets, "CONFIG_FILE", ROOT / "missing-test-config.json"):
+        assert cast_widgets.load_config()["device"] == ""
 
 
 @pytest.mark.parametrize("blank", ["", "  "])

@@ -1,7 +1,7 @@
 """Reject hostile HTTP byte lengths before numeric conversion (#567)."""
 from __future__ import annotations
 
-from http.client import BadStatusLine, IncompleteRead
+from http.client import BadStatusLine, HTTPResponse, IncompleteRead
 from io import BytesIO
 from pathlib import Path
 import sys
@@ -161,4 +161,41 @@ def test_resume_accepts_explicit_identity_content_encoding():
         "ETag": '"same"', "Content-Encoding": "Identity",
     })
     assert _valid_resume(reply, 4, 7, "8", '"same"')
+
+
+def test_http_relay_forwards_available_bytes_before_full_chunk():
+    reply = Mock(spec=HTTPResponse)
+    client = SimpleNamespace(wfile=BytesIO(), close_connection=False)
+
+    def read1(_wanted):
+        return {b"": b"AB", b"AB": b"CD", b"ABCD": b"EF"}[client.wfile.getvalue()]
+
+    reply.read1.side_effect = read1
+    conn = Mock()
+    pump_stream(Mock(), client, "key", "url", conn, reply,
+                0, 6, "6", '"same"', chunk_size=6)
+    assert client.wfile.getvalue() == b"ABCDEF"
+    assert not client.close_connection
+    reply.read.assert_not_called()
+    conn.close.assert_called_once()
+
+
+def test_http_relay_resume_uses_short_read_bytes_already_forwarded():
+    first = Mock(spec=HTTPResponse)
+    first.read1.side_effect = [b"AB", OSError("drop")]
+    resumed = Mock(spec=HTTPResponse, status=206)
+    resumed.getheader.side_effect = {
+        "Content-Range": "bytes 2-5/6", "Content-Length": "4", "ETag": '"same"',
+    }.get
+    resumed.read1.return_value = b"CDEF"
+    conn, next_conn = Mock(), Mock()
+    opener = Mock(return_value=(next_conn, resumed))
+    client = SimpleNamespace(wfile=BytesIO(), close_connection=False)
+    pump_stream(opener, client, "key", "url", conn, first,
+                0, 6, "6", '"same"', chunk_size=6)
+    assert client.wfile.getvalue() == b"ABCDEF"
+    assert not client.close_connection
+    opener.assert_called_once_with("url", "key", "bytes=2-5", False)
+    conn.close.assert_called_once()
+    next_conn.close.assert_called_once()
 

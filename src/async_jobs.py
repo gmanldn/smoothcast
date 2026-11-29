@@ -12,6 +12,7 @@ import threading
 from typing import Callable
 
 import command_trace
+import failure_boundary
 
 # (workers, waiting jobs).  Short control/status work cannot queue behind
 # FFmpeg conversion or library scanning.  No new runtime dependency.
@@ -112,9 +113,19 @@ class WorkDomains:
             except Exception:  # noqa: BLE001 - logging must not strand a worker
                 pass  # Logging must not strand a worker or the GTK event loop.
 
+    def _report_failure(self, context: str, exc: Exception,
+                        trace_id: str | None = None) -> None:
+        failure = failure_boundary.describe(exc)
+        trace_id = trace_id or command_trace.current_id()
+        suffix = f" [command:{trace_id}]" if trace_id else ""
+        self._log(
+            f"Async {context} failed [code:{failure.code}]{suffix}",
+            exc_info=True,
+        )
+
     def _schedule(
         self, callback: Callable | None, value: object,
-        valid: Callable[[], bool] | None,
+        valid: Callable[[], bool] | None, trace_id: str | None = None,
     ) -> None:
         if callback is None:
             return
@@ -125,14 +136,14 @@ class WorkDomains:
             try:
                 if valid is None or valid():
                     callback(value)
-            except Exception:  # noqa: BLE001 - callback failure is logged
-                self._log("Async callback failed", exc_info=True)
+            except Exception as exc:  # noqa: BLE001 - callback failure is logged
+                self._report_failure("callback", exc, trace_id)
             return False  # GLib.idle_add is one-shot, not a repeating timer.
 
         try:
             self._dispatch(deliver)
-        except Exception:  # noqa: BLE001 - dispatch failure is logged
-            self._log("Async main-context dispatch failed", exc_info=True)
+        except Exception as exc:  # noqa: BLE001 - dispatch failure is logged
+            self._report_failure("main-context dispatch", exc, trace_id)
 
     def _worker(self, domain: str) -> None:
         tasks = self._queues[domain]
@@ -146,14 +157,13 @@ class WorkDomains:
                 try:
                     value = job.work()
                 except Exception as exc:  # noqa: BLE001 - worker failure is logged and reported
-                    suffix = f" [command:{job.trace_id}]" if job.trace_id else ""
-                    self._log(f"Async {domain} work failed{suffix}", exc_info=True)
+                    self._report_failure(f"{domain} work", exc, job.trace_id)
                     expected = exc if isinstance(exc, UserFacingError) else exc.__cause__
                     message = (expected.user_message if isinstance(expected, UserFacingError)
                                else _FAILURE_MESSAGES.get(domain, _DEFAULT_FAILURE))
-                    self._schedule(job.failed, message, job.valid)
+                    self._schedule(job.failed, message, job.valid, job.trace_id)
                 else:
-                    self._schedule(job.done, value, job.valid)
+                    self._schedule(job.done, value, job.valid, job.trace_id)
             finally:
                 tasks.task_done()
 
@@ -193,7 +203,7 @@ class WorkDomains:
                 rejection = f"{domain.capitalize()} work queue is busy; retry shortly"
         if rejection is not None:
             self._log(rejection)
-            self._schedule(failed, rejection, valid)
+            self._schedule(failed, rejection, valid, command_trace.current_id())
             return False
         return True
 

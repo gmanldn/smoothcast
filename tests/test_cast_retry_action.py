@@ -14,15 +14,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cast_failure_code
 import cast_recovery
+import cast_retry_ui
+import retry_component
 from gui_source import main_window_methods
 
-NAMES = ("_cast_failed", "_retry_action", "_retry_cast", "_select_receiver")
+NAMES = ("_cast_failed",)
 
 
 def make_window(*, session=None, busy=False, closing=False, plan_kwargs=None):
     methods = main_window_methods()
     body = "\n".join(textwrap.indent(textwrap.dedent(methods[n]), "    ") for n in NAMES)
-    ns = {"pathlib": pathlib, "cast_recovery": cast_recovery,
+    ns = {"pathlib": pathlib, "cast_recovery": cast_recovery, "retry_component": retry_component,
           "cast_failure_code": cast_failure_code, "LABELS": {
               "retry": "Try again", "alternate_encoding": "Convert and retry"},
           "fmt_time": cast_recovery.format_position,
@@ -33,11 +35,14 @@ def make_window(*, session=None, busy=False, closing=False, plan_kwargs=None):
 
     class Window(ns["H"]):
         def __init__(self):
+            self._retry = cast_retry_ui.RetryController(self)
+            self._retry_action = self._retry.action
             self.session, self.busy, self._closing = session, busy, closing
             self._dlna_cancel = None
             self._finished_handled = False
             self.tracker = SimpleNamespace(value=lambda: 125.0, clear=mock.Mock())
-            self.devices = [SimpleNamespace(name="Kitchen")]
+            self.devices = [SimpleNamespace(name="Living Room", uuid="receiver-a", host="192.168.1.10"),
+                            SimpleNamespace(name="Kitchen", uuid="receiver-b", host="192.168.1.11")]
             self.device_info = {"duration": 3600}
             self.toasts = []
             self._console = mock.Mock()
@@ -61,7 +66,7 @@ def make_window(*, session=None, busy=False, closing=False, plan_kwargs=None):
             self.toasts.append((message, error, action))
 
         def _device(self):
-            return "Living Room"
+            return self.cfg["device"]
 
     return Window()
 
@@ -116,6 +121,37 @@ def test_retry_never_interrupts_other_work(state):
     action()
     w._cast_path.assert_not_called()
     assert "not retrying" in w.toasts[-1][0]
+
+
+def test_retry_rejects_changed_receiver():
+    w = make_window()
+    action = fail(w)[2][1]
+    w._dropdown_selected(1)
+    action()
+    w._cast_path.assert_not_called()
+    assert "Receiver changed" in w.toasts[-1][0]
+
+
+@pytest.mark.parametrize("replacement", [
+    [SimpleNamespace(name="Living Room", uuid="receiver-b", host="192.168.1.11")],
+    [SimpleNamespace(name="Living Room", uuid="receiver-a", host="192.168.1.10"),
+     SimpleNamespace(name="Living Room", uuid="receiver-b", host="192.168.1.11")],
+])
+def test_retry_rejects_replaced_or_ambiguous_friendly_name(replacement):
+    w = make_window()
+    action = fail(w)[2][1]
+    w.devices = replacement
+    action()
+    w._cast_path.assert_not_called()
+    assert "Receiver changed" in w.toasts[-1][0]
+
+
+def test_retry_does_not_interrupt_external_playback():
+    w = make_window()
+    action = fail(w)[2][1]
+    w.external = True
+    action()
+    w._cast_path.assert_not_called()
 
 
 def test_inactive_leftover_session_does_not_block_a_retry():
@@ -196,9 +232,10 @@ def test_cast_path_forces_hls_once_and_resets_history_for_fresh_user_casts():
     assert body.index("self._cast_tried = []") < body.index("self._retry_in_flight = False")
 
 
-def test_retry_mixin_is_registered_in_the_main_window():
+def test_retry_controller_is_composed_not_a_main_window_base():
     control = (Path(__file__).resolve().parents[1] / "src" / "cast_control.py").read_text("utf-8")
-    assert "from cast_retry_ui import RetryMixin" in control and "RetryMixin, Adw.ApplicationWindow" in control
+    assert "from cast_retry_ui import RetryController" in control
+    assert "self._retry = RetryController(self)" in control and "RetryMixin" not in control
 
 
 def test_toast_explains_why_for_convert_and_other_receiver_but_not_plain_retry():

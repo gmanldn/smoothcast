@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from http.client import HTTPConnection
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -26,6 +27,7 @@ class PortalRig:
     def __init__(self, uploads=None, clock=None, queue=None):
         self.calls = []
         self.queue = list(queue or [])
+        self.settings = portal.settings_catalog.host_setting_values({})
 
         def dispatch(action, payload):
             self.calls.append((action, payload))
@@ -34,6 +36,15 @@ class PortalRig:
             if action == "room_rename":
                 self.server.room.set_name(payload["name"])
                 return {"name": self.server.room.name}
+            if action == "settings_read":
+                return dict(self.settings)
+            if action == "settings_update":
+                key, value = portal.settings_catalog.validate_host_setting(
+                    payload.get("key"), payload.get("value"))
+                self.settings[key] = value
+                if key == "color_scheme":
+                    self.settings["auto_theme"] = False
+                return dict(self.settings)
             return "accepted"
 
         self.server = portal._PortalHTTPServer(("127.0.0.1", 0), PIN, dispatch,
@@ -720,6 +731,52 @@ def test_room_rename_is_visible_and_available_only_to_host_session(rig):
     assert status == 200 and decode(body)["state"]["room"]["can_rename"] is True
 
 
+def test_host_settings_are_private_allowlisted_csrf_protected_and_validated(rig):
+    host_token, host_csrf, _ = rig.server.login("127.0.0.1", PIN, "Host")
+    guest_token, guest_csrf, _ = rig.server.login("127.0.0.2", PIN, "Guest")
+    host_cookie = f"sc_portal_session={host_token}"
+    guest_cookie = f"sc_portal_session={guest_token}"
+    origin = f"http://{rig.host}"
+
+    status, body, _ = rig.request("GET", "/api/settings", cookie=guest_cookie)
+    assert status == 403 and "settings" not in decode(body)
+    assert not any(action == "settings_read" for action, _payload in rig.calls)
+
+    status, body, _ = rig.request("GET", "/api/settings", cookie=host_cookie)
+    assert status == 200
+    values = decode(body)["settings"]
+    assert set(values) == set(portal.settings_catalog.HOST_CONTROLS)
+
+    status, _body, _ = rig.request(
+        "POST", "/api/settings", {"key": "accent", "value": "default"},
+        cookie=guest_cookie, csrf=guest_csrf, origin=origin)
+    assert status == 403
+    status, _body, _ = rig.request(
+        "POST", "/api/settings", {"key": "accent", "value": "default"},
+        cookie=host_cookie, origin=origin)
+    assert status == 403  # CSRF is required even for the host
+    before = len(rig.calls)
+    for payload in ({"key": "config_path", "value": "/etc/passwd"},
+                    {"key": "auto_theme", "value": "true"},
+                    {"key": "density", "value": "huge"}):
+        status, _body, _ = rig.request(
+            "POST", "/api/settings", payload, cookie=host_cookie,
+            csrf=host_csrf, origin=origin)
+        assert status == 400
+    assert len(rig.calls) == before
+
+    status, body, _ = rig.request(
+        "POST", "/api/settings", {"key": "color_scheme", "value": "force-light"},
+        cookie=host_cookie, csrf=host_csrf, origin=origin)
+    assert status == 200
+    assert decode(body)["settings"]["color_scheme"] == "force-light"
+    assert decode(body)["settings"]["auto_theme"] is False
+    status, body, _ = rig.request(
+        "POST", "/api/settings", {"key": "autonext", "value": True},
+        cookie=host_cookie, csrf=host_csrf, origin=origin)
+    assert status == 200 and decode(body)["settings"]["autonext"] is True
+
+
 def test_queue_votes_are_per_person_and_require_a_live_item():
     queue = [{"id": "abc123", "title": "film.mkv", "duration": 90}]
     rig = PortalRig(queue=queue)
@@ -970,25 +1027,21 @@ def test_friendly_hostname_is_allowed_when_configured():
 
 
 def test_copy_room_link_uses_only_the_current_listener_url():
-    from textwrap import dedent
 
-    from gui_source import main_window_methods
+    import cast_portal_room
 
-    namespace = {}
-    exec("from __future__ import annotations\n"
-         + dedent(main_window_methods()["_copy_portal_link"]), namespace)
-    copy = namespace["_copy_portal_link"]
     clipboard = []
     window = SimpleNamespace(
         _portal=None, get_clipboard=lambda: SimpleNamespace(set=clipboard.append),
         toast=lambda _message: None,
     )
-    copy(window, None)
+    copy = cast_portal_room.PortalRoomController(window)._copy_portal_link
+    copy(None)
     for url in ("http://192.168.1.20:8765/", "http://192.168.1.21:8766/"):
         window._portal = SimpleNamespace(url=url, pin=PIN)
-        copy(window, None)
+        copy(None)
     window._portal = None
-    copy(window, None)
+    copy(None)
     assert clipboard == ["http://192.168.1.20:8765/", "http://192.168.1.21:8766/"]
 
 
@@ -1002,9 +1055,9 @@ def test_application_wires_portal_into_home_screen_and_closes_it():
     assert "portal_peers_box" in card
     assert "local network" in card
     assert "GLib.idle_add(run)" in methods["_portal_dispatch"]
-    assert "self._refresh_portal()" in methods["_start_window_timers"]
+    assert "w._refresh_portal()" in methods["_start_window_timers"]
     assert "self._refresh_portal()" not in methods["__init__"]
-    assert 'plan.run("portal", self._stop_portal)' in methods["_on_close"]
+    assert 'plan.run("portal", w._stop_portal)' in methods["_on_close"]
     assert "_sync_portal_activity_timer" in methods["_refresh_portal"]
     assert "room.snapshot()" in methods["_refresh_portal_activity"]
     assert "In room:" in methods["_refresh_portal_activity"]
@@ -1012,12 +1065,12 @@ def test_application_wires_portal_into_home_screen_and_closes_it():
     assert "peer_discovery_ui.refresh_peer_links" in methods["_refresh_portal_activity"]
     peer_ui = Path(__file__).resolve().parents[1] / "src" / "peer_discovery_ui.py"
     assert "peer['id'][:6]" in peer_ui.read_text(encoding="utf-8")
-    assert "mark_early_cast" in methods["_reconcile_portal_casts"]
+    assert "mark_early_cast" in (Path(__file__).resolve().parents[1] / "src" / "portal_upload_recovery.py").read_text(encoding="utf-8")
     queue_actions = methods["_portal_queue_action"]
     for operation in ("queue_add", "queue_remove", "queue_move", "queue_play",
                       "queue_clear", "next", "previous"):
         assert operation in queue_actions
-    assert "self.clear_queue()" in queue_actions
+    assert "w.clear_queue()" in queue_actions
     assert "queue_revision" in queue_actions
     assert "_portal_observe_queue()" in methods["_portal_handle"]
     assert "portal_queue_id" in methods["_portal_queue_status"]
@@ -1649,15 +1702,15 @@ def test_cast_upload_submission_failure_can_retry_same_upload_id(tmp_path):
     )
     payload = {"upload_id": "retry-me", "early": True}
     with pytest.raises(RuntimeError, match="submission failed"):
-        handle(host, "cast_upload", payload)
+        handle(SimpleNamespace(w=host), "cast_upload", payload)
     assert "retry-me" not in host._portal_accepted_uploads
     assert "retry-me" not in host._portal_cast_uploads
     assert host._portal_early is False
 
     payload["early"] = False
-    handle(host, "cast_upload", payload)
+    handle(SimpleNamespace(w=host), "cast_upload", payload)
     assert "retry-me" in host._portal_accepted_uploads
-    handle(host, "cast_upload", payload)
+    handle(SimpleNamespace(w=host), "cast_upload", payload)
     assert cast.call_count == 2
 
 
@@ -1681,7 +1734,7 @@ def test_cast_upload_keeps_the_guest_filename_in_the_queue(tmp_path):
     )
     host._portal_note_display_name = MethodType(
         cast_portal_queue.PortalQueueMixin._portal_note_display_name, host)
-    handle(host, "cast_upload", {"upload_id": "u1", "early": False,
+    handle(SimpleNamespace(w=host), "cast_upload", {"upload_id": "u1", "early": False,
                                  "name": "Holiday 2024.mp4"})
     assert host._portal_queue_display_names[str(path)] == "Holiday 2024.mp4"
 
@@ -2047,3 +2100,23 @@ assert.equal($("elapsed").textContent,"15");
 """
     subprocess.run(["node", "-"], input=harness + paint + status + scenario,
                    text=True, check=True, timeout=10)
+
+
+def test_request_reclaims_stale_uploads_for_a_long_running_host(tmp_path):
+    day = 24 * 3600
+    now = [time.time()]
+    uploads = portal.portal_uploads.UploadManager(tmp_path, clock=lambda: now[0],
+                                                  disk_usage=lambda _path: None)
+    rig = PortalRig(uploads=uploads)
+    try:
+        stale = tmp_path / ("Z" * 32 + ".mkv")
+        stale.write_bytes(b"x")
+        stamp = now[0] - 20 * day
+        os.utime(stale, (stamp, stamp))
+        assert stale.exists()
+        now[0] += portal.portal_uploads.SWEEP_INTERVAL_SECONDS + 1
+        status, _body, _headers = rig.request("GET", "/")
+        assert status == 200
+        assert not stale.exists()
+    finally:
+        rig.close()

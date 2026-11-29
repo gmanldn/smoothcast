@@ -160,6 +160,15 @@ class Replication:
             rows = self.indexer.search_rows(params.get("q", ""), _clamp(params.get("limit", 50)))
             status, payload = 200, {"entries": [to_wire(
                 {**r, "rel_path": ""}, self.indexer.folder_label(r["folder_id"])) for r in rows]}
+        elif path.startswith("/mesh/library/entry/"):
+            key = path.removeprefix("/mesh/library/entry/")
+            if params.get("revalidate") != "1":
+                return 400, {"error": "revalidate=1 required"}, {}
+            result = self.indexer.revalidate(key)
+            if result is None:
+                return 404, {"error": "entry unavailable"}, {}
+            size, _folder_id = result
+            status, payload = 200, {"ok": True, "size": size}
         else:
             return 404, {"error": "not found"}, {}
         return status, payload, {}

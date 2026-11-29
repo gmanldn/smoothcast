@@ -433,6 +433,30 @@ def managed_target() -> tuple[Path, Path] | None:
         return None
 
 
+def systemd_service_cgroup(pid: int) -> str | None:
+    """Identify an enclosing service, excluding the user manager itself."""
+    if not sys.platform.startswith("linux"):
+        return None
+    for line in Path(f"/proc/{pid}/cgroup").read_text().splitlines():
+        hierarchy, _, group = line.partition("::")
+        if hierarchy == "0":
+            for part in reversed(group.split("/")):
+                if part.endswith(".service") and not part.startswith("user@"):
+                    return group
+    return None
+
+
+def desktop_command(command: list[str]) -> list[str]:
+    """Keep playback workers out of a supervising user service's kill group."""
+    try:
+        group = systemd_service_cgroup(os.getpid())
+    except OSError:
+        return command
+    if group and group.startswith("/user.slice/") and shutil.which("systemd-run"):
+        return ["systemd-run", "--user", "--scope", "--quiet", "--", *command]
+    return command
+
+
 def run_managed(root: Path, command: list[str], env: dict[str, str]) -> int:
     """Start the activated generation and confirm its exact commit.
 
@@ -587,7 +611,7 @@ def main(argv: list[str] | None = None, *, prechecked: bool = False) -> int:
     # GTK's process cwd is intentionally ROOT; preserve the caller's media
     # paths before os.chdir/Windows subprocess cwd changes that reference.
     media_args = media_arguments_from_caller(args, Path.cwd())
-    command = [str(installed), str(app), *media_args]
+    command = desktop_command([str(installed), str(app), *media_args])
     try:
         env = runtime_environment()
         if target is not None:

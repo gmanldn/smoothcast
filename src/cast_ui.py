@@ -23,12 +23,15 @@ import action_state
 import async_jobs
 import buffer_health
 import stream_health
+import stream_health_view
+import server as hls_server
 import notifications
 import state_labels
 import playback_state
 import progress_model
 
 import ui_theme
+import ui_tokens
 
 import version
 
@@ -225,7 +228,8 @@ class UiMixin(PanelMixin, BookmarkUiMixin):
         card.add_css_class("card")
         card.add_css_class("hero-card")
         top_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-        eyebrow = Gtk.Label(label="NOW PLAYING", xalign=0.0, hexpand=True)
+        eyebrow = Gtk.Label(label=ui_tokens.ROOM_GLANCE_LABELS["now_playing"].upper(),
+                            xalign=0.0, hexpand=True)
         eyebrow.add_css_class("eyebrow")
         self.state_chip = Gtk.Label(label="Ready")
         self.state_chip.add_css_class("chip")
@@ -236,12 +240,42 @@ class UiMixin(PanelMixin, BookmarkUiMixin):
         self.np_title = Gtk.Label(label="Ready to cast", xalign=0.0, hexpand=True, ellipsize=3)
         self.np_title.add_css_class("hero-title")
         body.append(self.np_title)
+        self.recovery_banner = Gtk.Label(xalign=0.0, wrap=True, visible=False)
+        self.recovery_banner.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        self.recovery_banner.set_accessible_role(Gtk.AccessibleRole.STATUS)
+        body.append(self.recovery_banner)
         self.np_meta = Gtk.Label(label="Open a video and send it to your TV", xalign=0.0, wrap=True)
         self.np_meta.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
         self.np_meta.set_max_width_chars(72)
         self.np_meta.add_css_class("dim-label")
         self.np_meta.add_css_class("hero-subtitle")
         body.append(self.np_meta)
+        room_glance = Gtk.FlowBox()
+        room_glance.set_selection_mode(Gtk.SelectionMode.NONE)
+        room_glance.set_homogeneous(True)
+        room_glance.set_min_children_per_line(1)
+        room_glance.set_max_children_per_line(3)
+        room_glance.set_column_spacing(ui_tokens.SPACING["sm"])
+        room_glance.set_row_spacing(ui_tokens.SPACING["sm"])
+        room_glance.add_css_class("room-glance-grid")
+        self.room_glance_values = {}
+        for field in ui_tokens.ROOM_GLANCE_FIELDS:
+            if field["gtk_slot"] != "summary":
+                continue
+            tile = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
+                           spacing=ui_tokens.SPACING["xs"])
+            tile.add_css_class("room-glance-tile")
+            tile.set_hexpand(True)
+            caption = Gtk.Label(label=field["label"], xalign=0.0)
+            caption.add_css_class("room-glance-label")
+            value = Gtk.Label(label=field["gtk_initial"], xalign=0.0, wrap=True)
+            value.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+            value.add_css_class("room-glance-value")
+            tile.append(caption)
+            tile.append(value)
+            room_glance.append(tile)
+            self.room_glance_values[field["key"]] = value
+        body.append(room_glance)
         # Preview screen above the scrubbing bar.
         self.preview = PreviewScreen()
         self.preview_picture = Gtk.Picture()
@@ -834,20 +868,23 @@ class UiMixin(PanelMixin, BookmarkUiMixin):
         self.detail_labels: dict[str, Gtk.Label] = {}
         rows = [
             ("state", "State"), ("mode", "Mode"), ("encoder", "Encoder"),
-            ("position", "Position"), ("buffer", "Buffer health"), ("segments", "Segments"), ("health", "Receiver (measured)"),
+            ("position", "Position"), ("buffer", "Buffer health"),
+            ("segments", "Encoder segments"), ("throughput", "HTTP throughput"),
+            ("hls_latency", "HLS response time"), ("decoder", "Receiver decoder"),
+            ("served_segments", "Segments served"), ("recoveries", "Recoveries"),
             ("resolution", "Video"), ("audio", "Audio"),
             ("subs", "Subtitles"), ("file", "File"), ("url", "Stream URL"),
         ]
         row_index = 0
         for index, (key, label) in enumerate(rows):
-            if index in (0, 6):
+            if index in (0, 11):
                 if index:
                     sep = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
                     sep.add_css_class("mini-divider")
                     grid.attach(sep, 0, row_index, 3, 1)
                     row_index += 1
                 heading = Gtk.Label(
-                    label="PLAYBACK & ENCODER" if index == 0 else "MEDIA & OUTPUT",
+                    label="PLAYBACK & STREAM HEALTH" if index == 0 else "MEDIA & OUTPUT",
                     xalign=0.0,
                 )
                 heading.add_css_class("detail-section")
@@ -896,24 +933,19 @@ class UiMixin(PanelMixin, BookmarkUiMixin):
         return card
 
 
-    def _measured_health_text(self, session, seg_count: int) -> str:
-        """Only what was observed: the receiver's reported state and our restarts."""
+    def _measured_health_snapshot(self, session) -> dict:
+        """Keep receiver state separate from HLS server measurements."""
         if session is None:
             self._stream_health.decoder_state("unknown")
-            return "—"
-        health = self._stream_health
-        state = (self.device_state or "").lower()
-        health.decoder_state({"playing": "playing", "paused": "paused", "buffering": "buffering",
-                              "idle": "idle", "error": "error"}.get(state, "unknown"))
+        else:
+            state = (self.device_state or "").lower()
+            self._stream_health.decoder_state({"playing": "playing", "paused": "paused", "buffering": "buffering",
+                                               "idle": "idle", "error": "error"}.get(state, "unknown"))
         restarts = getattr(self._stream_watchdog, "restarts", 0)
         while self._health_restarts < restarts:
-            health.recovered("encoder restart")
+            self._stream_health.recovered("encoder restart")
             self._health_restarts += 1
-        snap = health.snapshot()
-        text = f"{snap['decoder']}"
-        if snap["recoveries"]:
-            text += f" · {snap['recoveries']} recover{'y' if snap['recoveries'] == 1 else 'ies'}"
-        return text
+        return self._stream_health.snapshot()
 
     def _build_mesh_heartbeat_card(self) -> Gtk.Box:
         import mesh_heartbeat_ui
@@ -1244,7 +1276,8 @@ class UiMixin(PanelMixin, BookmarkUiMixin):
         else:
             self._buffer_health.clear()
         self.buffer_graph.set_health(self._buffer_health)
-        health_text = self._measured_health_text(session, seg_count)
+        health = dict(stream_health_view.rows(
+            hls_server.stream_health_snapshot(), self._measured_health_snapshot(session)))
         subtitle_text = "—"
         if session and session.state:
             if session.state.embedded_subtitle_index >= 0:
@@ -1287,7 +1320,11 @@ class UiMixin(PanelMixin, BookmarkUiMixin):
             "position": position_text,
             "buffer": buffer_text,
             "segments": segments_text,
-            "health": health_text,
+            "throughput": health["Throughput"],
+            "hls_latency": health["HLS latency"],
+            "decoder": health["Decoder"],
+            "served_segments": health["Segments"],
+            "recoveries": health["Recoveries"],
             "resolution": media_text,
             "audio": audio_text,
             "subs": subtitle_text,
@@ -1335,6 +1372,33 @@ class UiMixin(PanelMixin, BookmarkUiMixin):
             self.np_title.set_tooltip_text(str(media.path))
         if self.np_meta.get_text() != text:
             self.np_meta.set_text(text)
+
+
+    def _sync_room_glance(self) -> None:
+        """Keep the target, next item and room presence visible on the player card."""
+        values = getattr(self, "room_glance_values", None)
+        if not isinstance(values, dict):
+            return
+        device = str((getattr(self, "cfg", {}) or {}).get("device") or "").strip()
+        target = device or "No screen selected"
+        queue = list(getattr(self, "queue", ()) or ())
+        current = getattr(self, "now_playing", None)
+        if current in queue:
+            queue = queue[queue.index(current) + 1:]
+        if queue:
+            next_title = pretty_title(pathlib.Path(queue[0]))
+            if len(queue) > 1:
+                next_title += f" · +{len(queue) - 1} more"
+        else:
+            next_title = "Nothing waiting"
+        guests = tuple(getattr(self, "portal_guest_online_names", ()) or ())
+        people = "Just you" if not guests else "You, " + ", ".join(guests[:2])
+        if len(guests) > 2:
+            people += f" +{len(guests) - 2} more"
+        for key, text in (("target", target), ("next", next_title), ("people", people)):
+            label = values.get(key)
+            if label is not None and label.get_text() != text:
+                label.set_text(text)
 
 
     def _update_header_subtitle(self) -> None:
@@ -1388,6 +1452,7 @@ class UiMixin(PanelMixin, BookmarkUiMixin):
         # current/queued state without an O(n) rebuild on every status refresh.
         if hasattr(self, "queue_list"):
             queue_accessibility.sync_rows(self, Gtk)
+        self._sync_room_glance()
         online = self.device_state != "OFFLINE"
         playing = self.device_state in {"PLAYING", "BUFFERING"}
         paused = self.device_state == "PAUSED"

@@ -79,9 +79,66 @@ def test_home_pane_surfaces_device_queue_and_people():
     page = _page()
     for element in ("receiver", "title", "queue", "queueCount", "homePeople"):
         assert element in page.ids, f"home pane must show {element}"
+    assert page.tags["glance"] == "div"
+    assert page.tags["glanceQueue"] == "a"
+    assert 'id="glanceQueue" href="#queuePanel" aria-label="Open Up Next queue"' in portal._HTML
+    assert "renderGlanceQueue(s.queue);" in portal._HTML
+    assert 'function renderGlanceQueue(items){' in portal._HTML
     # The dedicated panes keep their own ids.
     for element in ("queue", "people", "playback"):
         assert element in page.ids
+
+
+def test_home_glance_names_the_next_queue_item_and_waiting_count():
+    if not shutil.which("node"):
+        pytest.skip("Node.js needed for live Home queue summary check")
+    html = portal._HTML
+    start = html.index("function renderGlanceQueue(items){")
+    end = html.index("\nlet hostSettingsLoaded", start)
+    function = html[start:end]
+    harness = r"""
+const link={textContent:"",attrs:{},setAttribute(k,v){this.attrs[k]=v}};
+const $=id=>id==="glanceQueue"?link:null;
+const check=(ok,message)=>{if(!ok)throw Error(message)};
+"""
+    checks = r"""
+renderGlanceQueue([]);
+check(link.textContent==="Nothing waiting","empty queue is clear");
+check(link.attrs["aria-label"]==="Up Next is empty. Open queue","empty queue has a clear accessible name");
+renderGlanceQueue([{title:"  Quiet Film  "},{title:"Second"},{title:"Third"}]);
+check(link.textContent==="Quiet Film · +2 more","next item and count are summarized");
+check(link.attrs["aria-label"]==="Up Next: Quiet Film, 2 more waiting. Open queue","queue link explains its action");
+"""
+    subprocess.run(["node", "-"], input=harness + function + checks,
+                   text=True, check=True, timeout=10)
+
+
+def test_home_glance_names_online_people_and_omits_offline_guests():
+    if not shutil.which("node"):
+        pytest.skip("Node.js needed for live Home people summary check")
+    html = portal._HTML
+    start = html.index("function renderGlance(room){")
+    end = html.index("\nfunction renderGlanceQueue", start)
+    function = html[start:end]
+    harness = r"""
+const elements={glanceTitle:{textContent:""},glanceWhere:{textContent:""},glanceWho:{textContent:""},title:{textContent:"Movie"},receiver:{textContent:"Playing on: Lounge TV"}};
+const $=id=>elements[id]||null;
+const check=(ok,message)=>{if(!ok)throw Error(message)};
+"""
+    checks = r"""
+renderGlance({me:{id:"me"},participants:[
+  {id:"me",name:"Ari",online:true},{id:"sam",name:"Sam",online:true},
+  {id:"jo",name:"Jo",online:true},{id:"alex",name:"Alex",online:false},
+  {id:"lee",name:"Lee",online:true}
+]});
+check(elements.glanceTitle.textContent==="Movie","current title is shown");
+check(elements.glanceWhere.textContent==="Lounge TV","selected target is shown");
+check(elements.glanceWho.textContent==="You, Sam, Jo +1 more","online people are named and offline people omitted");
+renderGlance({me:{id:"me"},participants:[{id:"me",name:"Ari",online:true}]});
+check(elements.glanceWho.textContent==="Just you","empty room is clear");
+"""
+    subprocess.run(["node", "-"], input=harness + function + checks,
+                   text=True, check=True, timeout=10)
 
 
 def test_home_embeds_the_cast_entry_and_drops_the_old_welcome_block():

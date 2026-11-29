@@ -1,6 +1,7 @@
 """Screen registry: ownership, fencing, expiry, routing and auto-advance."""
 from __future__ import annotations
 
+from collections import deque
 from pathlib import Path
 import sys
 import threading
@@ -137,12 +138,209 @@ def test_orders_are_sequenced_and_replayed_after_a_missed_poll(registry):
     assert registry.poll(screen.id, "k1", 4)["orders"] == []
 
 
+def _seeks(registry, screen, count, first=1):
+    for n in range(count):
+        registry.command(screen.id, "seek", value=first + n)
+
+
+def test_poll_without_a_gap_delivers_exactly_the_newer_orders(registry):
+    screen = make(registry)
+    play(registry, screen, item="aaa")
+    _seeks(registry, screen, 5)
+    got = registry.poll(screen.id, "k1", 2)
+    assert [o["seq"] for o in got["orders"]] == [3, 4, 5, 6]
+    assert "resync" not in got
+    # The boundary is not a gap: the oldest retained order directly follows the cursor.
+    for _ in range(screens.MAX_PENDING_ORDERS):
+        registry.command(screen.id, "seek", value=1)
+    oldest = screen.orders[0]["seq"]
+    assert "resync" not in registry.poll(screen.id, "k1", oldest - 1)
+    assert "resync" in registry.poll(screen.id, "k1", oldest - 2)
+
+
+def test_a_cursor_behind_evicted_orders_resyncs_to_the_current_film(registry):
+    screen = make(registry)
+    play(registry, screen, item="aaa")
+    cursor = screen.seq                           # the browser last applied Play(A)
+    _seeks(registry, screen, screens.MAX_PENDING_ORDERS)      # evicts A's own order
+    play(registry, screen, item="bbb")
+    registry.report(screen.id, "k1", {"state": "playing", "position": 77.0,
+                                      "play_seq": screen.play_seq})
+    registry.command(screen.id, "pause")
+    got = registry.poll(screen.id, "k1", cursor, wait=5.0)
+    assert got["resync"] == {"from": screen.play_seq - 1}
+    kinds = [(o["kind"], o.get("item")) for o in got["orders"]]
+    assert kinds == [("play", "bbb"), ("pause", None)]        # nothing aimed at A
+    assert got["orders"][0]["start"] == 77.0                  # host's last evidence
+    assert got["seq"] == screen.seq
+    # Applying the resync from its own origin leaves no further gap.
+    assert "resync" not in registry.poll(screen.id, "k1", got["resync"]["from"])
+
+
+def test_resync_survives_the_anchor_itself_being_evicted(registry):
+    screen = make(registry)
+    play(registry, screen, item="bbb")
+    anchor_seq = screen.play_seq
+    _seeks(registry, screen, screens.MAX_PENDING_ORDERS + 4)
+    assert screen.orders[0]["seq"] > anchor_seq
+    got = registry.poll(screen.id, "k1", 0)
+    assert got["resync"] == {"from": anchor_seq - 1}
+    assert got["orders"][0]["kind"] == "play" and got["orders"][0]["item"] == "bbb"
+    assert [o["seq"] for o in got["orders"][1:]] == [o["seq"] for o in screen.orders]
+
+
+def test_resync_after_a_stop_tells_the_screen_to_stop(registry):
+    screen = make(registry)
+    play(registry, screen, item="aaa")
+    _seeks(registry, screen, 3)
+    registry.command(screen.id, "stop")
+    for value in range(screens.MAX_PENDING_ORDERS):
+        registry.command(screen.id, "volume", value=value)
+    got = registry.poll(screen.id, "k1", 1)
+    assert got["orders"][0]["kind"] == "stop"
+    assert all(o["kind"] in {"stop", "volume"} for o in got["orders"])
+
+
+def test_resync_without_any_play_or_stop_replays_only_what_is_retained(registry):
+    screen = make(registry)
+    for value in range(screens.MAX_PENDING_ORDERS + 3):
+        registry.command(screen.id, "volume", value=value % 100)
+    got = registry.poll(screen.id, "k1", 0)
+    oldest = screen.orders[0]["seq"]
+    assert got["resync"] == {"from": oldest - 1}
+    assert [o["seq"] for o in got["orders"]] == [o["seq"] for o in screen.orders]
+
+
+def _applied(registry, screen, seq, **extra):
+    """The browser reports that it applied order *seq* (what the page does)."""
+    return registry.report(screen.id, "k1", {
+        "state": "playing", "play_seq": screen.play_seq, "ack": seq, **extra})
+
+
+def test_reclaim_replays_what_happened_while_the_page_was_away(registry):
+    screen = make(registry)
+    play(registry, screen, item="aaa")
+    _applied(registry, screen, 1, position=33.0)
+    # The page disconnects; the room moves on to B before the same session returns.
+    play(registry, screen, item="bbb")
+    again = make(registry)
+    assert again.id == screen.id
+    got = registry.poll(screen.id, "k1", again.seq)
+    assert got["resync"] == {"from": screen.play_seq - 1}
+    assert [(o["kind"], o["item"]) for o in got["orders"]] == [("play", "bbb")]
+
+
+def test_reclaim_after_a_pause_rebuilds_the_film_then_pauses_it(registry):
+    screen = make(registry)
+    play(registry, screen, item="aaa")
+    _applied(registry, screen, 1, position=33.0)
+    registry.command(screen.id, "pause")
+    make(registry)
+    got = registry.poll(screen.id, "k1", screen.seq)
+    assert [o["kind"] for o in got["orders"]] == ["play", "pause"]
+    assert got["orders"][0]["item"] == "aaa" and got["orders"][0]["start"] == 33.0
+
+
+def test_a_fresh_page_cannot_overwrite_host_state_before_it_applies_the_resume(registry):
+    screen = make(registry)
+    play(registry, screen, item="aaa")
+    _applied(registry, screen, 1, position=33.0)
+    make(registry)
+    before = registry.snapshot()[0]
+    # The new document has nothing loaded yet; its heartbeat reports an empty player
+    # against the host's current generation, and must not wipe the film or position.
+    registry.report(screen.id, "k1", {"state": "idle", "position": 0,
+                                      "play_seq": screen.play_seq, "ack": 0})
+    after = registry.snapshot()[0]
+    for field in ("state", "position", "item", "duration", "volume"):
+        assert after[field] == before[field]
+    assert registry.poll(screen.id, "k1", screen.seq)["resync"]["from"] == 0
+    # Once it applies the replayed play, its evidence counts again and the replay stops.
+    _applied(registry, screen, screen.play_seq, position=33.0)
+    assert registry.snapshot()[0]["state"] == "playing"
+    assert "resync" not in registry.poll(screen.id, "k1", screen.seq)
+
+
+def test_a_lost_resume_response_is_offered_again_until_acknowledged(registry):
+    screen = make(registry)
+    play(registry, screen, item="aaa")
+    _applied(registry, screen, 1)
+    make(registry)
+    first = registry.poll(screen.id, "k1", screen.seq)
+    second = registry.poll(screen.id, "k1", screen.seq)     # the answer never arrived
+    assert first["resync"] == second["resync"] and first["orders"] == second["orders"]
+
+
+def test_first_registration_and_expired_replacement_do_not_resume(registry, clock):
+    screen = make(registry)
+    assert "resync" not in registry.poll(screen.id, "k1", screen.seq)
+    play(registry, screen, item="aaa")
+    _applied(registry, screen, 1)
+    clock.now += screens.SCREEN_TTL + 1
+    fresh = make(registry)                      # the old record expired: a new screen
+    assert fresh.id != screen.id
+    assert "resync" not in registry.poll(fresh.id, "k1", fresh.seq)
+
+
+def test_reclaim_with_nothing_ever_ordered_has_nothing_to_replay(registry):
+    screen = make(registry)
+    again = make(registry)
+    assert again.id == screen.id
+    assert "resync" not in registry.poll(screen.id, "k1", again.seq)
+
+
 def test_identical_command_id_is_an_idempotent_retry(registry):
     screen = make(registry)
     first = play(registry, screen, command_id="c-1")
     second = play(registry, screen, command_id="c-1")
     assert first == second
     assert len(registry.poll(screen.id, "k1", 0)["orders"]) == 1
+
+
+def _state(registry, screen):
+    row = registry.snapshot()[0]
+    return (row["state"], row["item"], screen.seq, len(screen.orders))
+
+
+def test_a_reused_command_id_with_a_different_intent_is_a_conflict(registry):
+    screen = make(registry)
+    first = play(registry, screen, item="aaa", command_id="X")
+    assert play(registry, screen, item="aaa", command_id="X") == first
+    # Display metadata is not intent: a retry that renames the film still replays.
+    renamed = registry.command(screen.id, "play", item="aaa", title="Renamed",
+                               duration=61.0, suffix=".mp4", command_id="X")
+    assert renamed == first
+    assert len(screen.orders) == 1
+    settled = _state(registry, screen)
+
+    def conflicts(action, **kw):
+        with pytest.raises(screens.ScreenError) as info:
+            registry.command(screen.id, action, command_id="X", **kw)
+        assert info.value.status == 409
+        assert _state(registry, screen) == settled
+
+    conflicts("stop")
+    conflicts("play", item="bbb", title="Film", duration=60.0, suffix=".mp4")
+    conflicts("play", item="aaa", title="Film", duration=60.0, suffix=".mp4", start=30.0)
+    conflicts("play", item="aaa", title="Film", duration=60.0, suffix=".mp4", follow=True)
+    conflicts("pause")
+    # The original receipt is still replayable afterwards.
+    assert play(registry, screen, item="aaa", command_id="X") == first
+
+
+def test_a_reused_seek_or_volume_id_with_a_changed_value_is_a_conflict(registry):
+    screen = make(registry)
+    play(registry, screen, item="aaa")
+    seek = registry.command(screen.id, "seek", value=40, command_id="S")
+    assert registry.command(screen.id, "seek", value=40.0, command_id="S") == seek
+    volume = registry.command(screen.id, "volume", value=30, command_id="V")
+    settled = _state(registry, screen)
+    for action, value, cid in (("seek", 90, "S"), ("volume", 31, "V"), ("seek", 40, "V")):
+        with pytest.raises(screens.ScreenError) as info:
+            registry.command(screen.id, action, value=value, command_id=cid)
+        assert info.value.status == 409
+        assert _state(registry, screen) == settled
+    assert registry.command(screen.id, "volume", value=30, command_id="V") == volume
 
 
 @pytest.mark.parametrize("kwargs", [
@@ -182,9 +380,45 @@ def test_a_late_report_cannot_overwrite_a_newer_play(registry):
     screen = make(registry)
     play(registry, screen, item="one")
     play(registry, screen, item="two")
-    registry.report(screen.id, "k1", {"state": "ended", "play_seq": 1})
-    assert registry.snapshot()[0]["state"] == "loading"
-    assert registry.snapshot()[0]["item"] == "two"
+    before = registry.snapshot()[0]
+    registry.report(screen.id, "k1", {
+        "state": "error", "play_seq": 1, "position": 51,
+        "duration": 999, "volume": 7, "error": "old film failed",
+    })
+    after = registry.snapshot()[0]
+    for field in ("state", "position", "duration", "volume", "error", "item"):
+        assert after[field] == before[field]
+
+
+def test_missing_or_invalid_generation_is_ignored_after_play_and_stop(registry, clock):
+    screen = make(registry)
+    play(registry, screen, item="one")
+    play(registry, screen, item="two")
+    before = registry.snapshot()[0]
+    last_seen = screen.last_seen
+    last_seen = screen.last_seen
+    clock.now += 5
+    registry.report(screen.id, "k1", {
+        "state": "error", "position": 41, "duration": 500,
+        "volume": 2, "error": "ambiguous report",
+    })
+    after = registry.snapshot()[0]
+    for field in ("state", "position", "duration", "volume", "error", "item"):
+        assert after[field] == before[field]
+    assert screen.last_seen > last_seen
+
+    registry.command(screen.id, "stop")
+    stopped = registry.snapshot()[0]
+    registry.report(screen.id, "k1", {
+        "state": "error", "play_seq": 2, "position": 8,
+        "duration": 100, "volume": 3, "error": "before stop",
+    })
+    assert registry.snapshot()[0]["state"] == stopped["state"]
+    registry.report(screen.id, "k1", {
+        "state": "error", "play_seq": 3, "position": 8,
+        "duration": 100, "volume": 3, "error": "after stop",
+    })
+    assert registry.snapshot()[0]["state"] == "error"
 
 
 def test_report_validation(registry):
@@ -303,6 +537,68 @@ def test_long_poll_returns_empty_at_the_deadline_and_close_wakes_pollers():
     registry.close()
     thread.join(2)
     assert results == [404]
+
+
+def test_reports_do_not_wake_unrelated_screen_polls():
+    registry = screens.ScreenRegistry()
+    room = [make(registry, key=f"owner-{i}") for i in range(8)]
+    play(registry, room[1])
+    parked = [threading.Event() for _ in room]
+    finished = [threading.Event() for _ in room]
+    unrelated_recheck = threading.Event()
+    outcomes = {}
+
+    class ObservedOrders(deque):
+        def __init__(self, orders, index):
+            super().__init__(orders, maxlen=orders.maxlen)
+            self.index = index
+
+        def __iter__(self):
+            if threading.current_thread().name == f"screen-poll-{self.index}":
+                if self.index and parked[self.index].is_set():
+                    unrelated_recheck.set()
+                parked[self.index].set()
+            return super().__iter__()
+
+    def poll(index, screen):
+        try:
+            outcomes[index] = registry.poll(screen.id, screen.owner_key, screen.seq, wait=8)
+        except screens.ScreenError as exc:
+            outcomes[index] = exc.status
+        finally:
+            finished[index].set()
+
+    for index, screen in enumerate(room):
+        screen.orders = ObservedOrders(screen.orders, index)
+    threads = [threading.Thread(target=poll, args=(i, screen), name=f"screen-poll-{i}")
+               for i, screen in enumerate(room)]
+    for thread in threads:
+        thread.start()
+    try:
+        assert all(event.wait(2) for event in parked)
+        for position in range(30):
+            registry.report(room[0].id, room[0].owner_key, {"state": "playing", "position": position})
+        # Also cross the former 500 ms unconditional wake interval.
+        assert not unrelated_recheck.wait(0.65)
+        assert not any(event.is_set() for event in finished)
+
+        registry.command(room[1].id, "pause")
+        assert finished[1].wait(1)
+        assert outcomes[1]["orders"][0]["kind"] == "pause"
+
+        assert registry.remove(room[2].id, room[2].owner_key)
+        assert finished[2].wait(1)
+        assert outcomes[2] == 404
+        assert registry.drop_owner_keys({room[3].owner_key}) == 1
+        assert finished[3].wait(1)
+        assert outcomes[3] == 404
+        assert not any(finished[i].is_set() for i in [0, 4, 5, 6, 7])
+    finally:
+        registry.close()
+        for thread in threads:
+            thread.join(2)
+    assert all(not thread.is_alive() for thread in threads)
+    assert all(outcomes[i] == 404 for i in [0, 4, 5, 6, 7])
 
 
 def test_hundreds_of_concurrent_commands_keep_sequence_unique(registry):

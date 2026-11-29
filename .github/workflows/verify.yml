@@ -1,7 +1,7 @@
 name: Verify SmoothCast
 
-# CI is an opt-in diagnostic tool. Frequent agent pushes to develop
-# are never blocked by tests or used to promote main.
+# CI is an opt-in diagnostic tool. Ticket PR merges do not wait on tests,
+# and CI is never used to promote main.
 on:
   workflow_dispatch:
 

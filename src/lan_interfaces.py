@@ -10,7 +10,26 @@ import ipaddress
 import socket
 from collections.abc import Mapping
 
+import network_scoring
+
 psutil = _UNSET = object()   # imported on first use: ~25 ms we keep off the startup path (#463)
+
+
+SETTING = "network_interface"
+
+
+def configured_interface(path=None) -> str | None:
+    """Adapter name the user pinned in config.json, or None; never raises (#210)."""
+    import json
+    try:
+        if path is None:
+            import paths
+            path = paths.config_dir() / "config.json"
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RuntimeError):
+        return None
+    value = raw.get(SETTING) if isinstance(raw, dict) else None
+    return value.strip() if isinstance(value, str) and 0 < len(value.strip()) <= 64 else None
 
 
 def _load_psutil():
@@ -22,12 +41,6 @@ def _load_psutil():
             module = None
         psutil = module
     return psutil
-
-
-_VIRTUAL_PREFIXES = (
-    "docker", "veth", "br-", "virbr", "vmnet", "vbox", "tailscale",
-    "tun", "tap", "utun", "wg", "zt", "lo",
-)
 
 
 def _private_address(text: object) -> ipaddress.IPv4Address | None:
@@ -57,7 +70,7 @@ def _netmask_match(
 
 def select_private_lan_ip(
     receiver: str | None = None, *, interface_addrs=None,
-    interface_stats=None, hostname_lookup=None,
+    interface_stats=None, hostname_lookup=None, preferred_interface: str | None = None,
 ) -> str | None:
     """Prefer a live receiver-subnet interface, then a non-virtual private IP.
 
@@ -69,6 +82,8 @@ def select_private_lan_ip(
     except ipaddress.AddressValueError:
         target = None
     if interface_addrs is None or interface_stats is None:
+        if preferred_interface is None:  # only on real enumeration; tests inject
+            preferred_interface = configured_interface()
         ps = _load_psutil()
         if interface_addrs is None:
             interface_addrs = ps.net_if_addrs if ps else lambda: {}
@@ -87,12 +102,11 @@ def select_private_lan_ip(
     if not isinstance(states, Mapping):
         states = {}
 
-    candidates: list[tuple[tuple[int, int, int, int], str]] = []
+    candidates: list[tuple[int, network_scoring.Candidate]] = []
     for name, addresses in interfaces.items():
         state = states.get(name)
         if state is not None and not getattr(state, "isup", False):
             continue
-        physical = not str(name).lower().startswith(_VIRTUAL_PREFIXES)
         for record in addresses:
             if getattr(record, "family", None) != socket.AF_INET:
                 continue
@@ -100,12 +114,15 @@ def select_private_lan_ip(
             if ip is None:
                 continue
             prefix = _netmask_match(ip, getattr(record, "netmask", None), target)
-            # A matching receiver network always wins over the default route,
-            # then prefer real interfaces over VPN/virtual adapters.
-            score = (int(prefix >= 0), prefix, int(physical), -int(ip))
-            candidates.append((score, str(ip)))
+            candidates.append((prefix, network_scoring.Candidate(str(name), str(ip))))
     if candidates:
-        return max(candidates, key=lambda entry: entry[0])[1]
+        # Preserve receiver-subnet precedence, then use the shared interface
+        # scorer so VPN and virtual adapters lose ties even when their names
+        # are outside the older prefix list.
+        best_prefix = max(prefix for prefix, _candidate in candidates)
+        pool = [candidate for prefix, candidate in candidates if prefix == best_prefix]
+        selected = network_scoring.best(pool, preferred=preferred_interface)
+        return selected.address if selected is not None else None
 
     # Last resort if psutil is unavailable or the OS interface call failed:
     # host DNS can expose multiple addresses but cannot prove subnet masks.

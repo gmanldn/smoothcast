@@ -10,7 +10,7 @@ from pathlib import Path
 import textwrap
 import unittest
 
-from gui_source import main_window_methods
+from gui_source import legacy_self, main_window_methods
 import settings
 import streamer
 
@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CAST_AV = ROOT / "src" / "cast_av.py"
 CAST_UI = ROOT / "src" / "cast_ui.py"
 CAST_SESSION = ROOT / "src" / "cast_session.py"
+CAST_WIDGETS = ROOT / "src" / "cast_widgets.py"
 
 
 def method_source(source: str, name: str) -> str:
@@ -40,6 +41,13 @@ def extracted(*names, streamer_module=streamer):
 
 
 class LocalPreviewMeterTests(unittest.TestCase):
+    def test_native_meter_names_the_gain_strip_compressor(self):
+        source = CAST_WIDGETS.read_text(encoding="utf-8")
+        meter = source[source.index("class LevelMeter("):]
+        self.assertIn('cr.show_text("COMPRESSOR")', meter)
+        self.assertNotIn('cr.show_text("PUMP")', meter)
+        self.assertIn("_LABEL_W = 88.0", meter)
+
     def test_meter_follows_the_local_preview_position(self):
         methods = extracted("_meter_position")
 
@@ -92,7 +100,7 @@ class LocalPreviewMeterTests(unittest.TestCase):
         self.assertNotIn("dB", hint)
 
     def test_preview_playback_starts_and_stops_the_meter(self):
-        source = CAST_AV.read_text(encoding="utf-8")
+        source = legacy_self(CAST_AV.read_text(encoding="utf-8"))
         toggle = method_source(source, "_toggle_local_preview")
         self.assertIn("self._start_local_meter(", toggle)
         self.assertIn("self._stop_local_meter()", toggle)
@@ -104,7 +112,7 @@ class LocalPreviewMeterTests(unittest.TestCase):
         self.assertIn("self._meter_position()", tick)
 
     def test_local_meter_never_clears_a_cast_meter(self):
-        stop = method_source(CAST_AV.read_text(encoding="utf-8"), "_stop_local_meter")
+        stop = method_source(legacy_self(CAST_AV.read_text(encoding="utf-8")), "_stop_local_meter")
         self.assertIn("if self._local_video_path is None:", stop)
 
 

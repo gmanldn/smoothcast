@@ -59,6 +59,7 @@ class MeshLoop:
         self._thread: threading.Thread | None = None
         self._scope: task_runtime.Scope | None = None
         self._running = False
+        self._closed = False
         self.errors = 0
 
     # -- Clock port ----------------------------------------------------------
@@ -71,6 +72,9 @@ class MeshLoop:
     def call_later(self, delay: float, callback: Callable[[], None]) -> _Timer:
         timer = _Timer()
         with self._lock:
+            if self._closed:
+                timer.cancel()
+                return timer
             heapq.heappush(self._heap, (time.monotonic() + max(0.0, delay),
                                         next(self._counter), timer, callback))
         self._wake()
@@ -93,17 +97,30 @@ class MeshLoop:
 
     # -- lifecycle ---------------------------------------------------------------
     def start(self) -> None:
-        if self._thread is not None:
-            return
-        self._running = True
-        runtime = task_runtime.shared()
-        self._scope = runtime.scope()
-        self._thread = runtime.spawn_daemon(self._name, self._scope, lambda _scope: self._run(), thread_name=self._name)
+        with self._lock:
+            if self._closed:
+                raise RuntimeError("Mesh loop is closed; create a new generation")
+            if self._thread is not None:
+                return
+            self._running = True
+            runtime = task_runtime.shared()
+            self._scope = runtime.scope()
+            self._thread = runtime.spawn_daemon(self._name, self._scope, lambda _scope: self._run(), thread_name=self._name)
+            if self._thread is None:
+                self._running = False
+                raise RuntimeError("Mesh task runtime is unavailable")
 
     def stop(self, timeout: float = 3.0) -> None:
-        """Stop the thread and release the wake pipe. Idempotent."""
-        thread, self._thread = self._thread, None
-        self._running = False
+        """Fence this generation, discard queued work and release the wake pipe."""
+        with self._lock:
+            if self._closed:
+                return
+            self._closed = True
+            self._running = False
+            thread = self._thread
+            for _, _, timer, _ in self._heap:
+                timer.cancel()
+            self._heap.clear()
         if self._scope is not None:
             self._scope.cancel()
         if thread is not None:
@@ -141,6 +158,8 @@ class MeshLoop:
                     return
                 continue
             for key, _mask in events:
+                if not self._running:
+                    return
                 if key.data is None:
                     try:
                         self._wake_r.recv(4096)
@@ -149,12 +168,12 @@ class MeshLoop:
                     continue
                 self._guard(key.data)
             now = time.monotonic()
-            while True:
+            while self._running:
                 with self._lock:
                     if not self._heap or self._heap[0][0] > now:
                         break
                     _when, _n, timer, callback = heapq.heappop(self._heap)
-                if not timer.cancelled:
+                if self._running and not timer.cancelled:
                     self._guard(callback)
 
     def _guard(self, callback: Callable[[], None]) -> None:

@@ -28,16 +28,11 @@ import responsive_layout
 import smoothcast_assets
 import text_fit
 import version
+import ui_tokens
 from cast_widgets import APP_NAME
 
 # (key, title, icon). Alt+<position> jumps to a tab.
-PANEL_TABS: tuple[tuple[str, str, str], ...] = (
-    ("queue", "Queue", "view-list-symbolic"),
-    ("devices", "Devices", "video-display-symbolic"),
-    ("room", "Room", "network-workgroup-symbolic"),
-    ("settings", "Settings", "preferences-system-symbolic"),
-    ("info", "Info", "dialog-information-symbolic"),
-)
+PANEL_TABS = ui_tokens.gtk_panel_tabs()
 
 
 # Gap between transport buttons on one row; wrapped rows pack a little tighter.
@@ -68,8 +63,10 @@ class PanelMixin:
         identity_badge = Gtk.Label(label=version.identity_label())
         identity_badge.add_css_class("dim-label")
         identity_badge.add_css_class("caption")
-        identity_badge.set_ellipsize(Pango.EllipsizeMode.END)
-        identity_badge.set_max_width_chars(48)
+        # Never ellipsize: the date and two-word name sit at the END of the label and must stay
+        # visible whatever the PATCH digits or codename length; wrap instead (#623).
+        identity_badge.set_wrap(True)
+        identity_badge.set_max_width_chars(32)
         identity_badge.set_tooltip_text(version.identity_label())
         identity_badge.update_property(
             [Gtk.AccessibleProperty.LABEL],
@@ -149,6 +146,7 @@ class PanelMixin:
         devices = [self._build_device_card(), self._build_network_activity_card()]
         room = [self._build_portal_card()]
         settings = [self._build_settings_card()]
+        self.left_column.prepend(self.subtitles_button)
         console = self._build_console_card()
         details = self._build_details_card()
         heartbeat = self._build_mesh_heartbeat_card()

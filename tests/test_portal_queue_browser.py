@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import os
+import math
+import threading
 import time
 
 import pytest
@@ -85,8 +87,11 @@ class _RealQueueRig(PortalRig):
             self.calls.append((action, payload))
             if action == "status":
                 rows = host._portal_queue_status()
-                return {"title": "", "state": "STOPPED", "queue": rows,
-                        "queue_total": len(host.queue), "queue_revision": host._portal_queue_revision}
+                revision = host._portal_observe_queue()
+                playing = bool(host.now_playing)
+                return {"title": "Current film" if playing else "",
+                        "state": "PLAYING" if playing else "STOPPED", "queue": rows,
+                        "queue_total": len(host.queue), "queue_revision": revision}
             return host._portal_queue_action(action, payload)
 
         self.queue = []
@@ -96,10 +101,12 @@ class _RealQueueRig(PortalRig):
                                                uploads=None, clock=time.monotonic)
         self.server.pin_required = False
         # The desktop publishes a snapshot that SSE watches; mirror that seam.
-        self.server.status_peek = lambda: (host._portal_queue_revision if hasattr(host, "_portal_queue_revision") else 0,
-                                           {"queue": host._portal_queue_status(), "queue_total": len(host.queue),
-                                            "queue_revision": getattr(host, "_portal_queue_revision", 0),
-                                            "state": "STOPPED"})
+        def status_peek():
+            revision = host._portal_observe_queue()
+            return revision, {"queue": host._portal_queue_status(), "queue_total": len(host.queue),
+                              "queue_revision": revision, "state": "STOPPED"}
+
+        self.server.status_peek = status_peek
         self.port = self.server.server_address[1]
         threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.02},
                          daemon=True).start()
@@ -140,6 +147,166 @@ def test_two_browsers_see_each_others_moves_and_stale_move_recovers():
             assert time.monotonic() - started < 1.0, "owner budget is 0.5s p95; 1s guards flakes"
             assert after_ben != before and after_ben == titles(ann), (before, after_ben, titles(ann))
             assert not errors, errors
+        finally:
+            browser.close()
+
+
+@pytest.mark.skipif(not OPT_IN, reason="explicit opt-in: installed Playwright Chromium")
+def test_three_browsers_announce_and_converge_on_move_while_playing():
+    from playwright.sync_api import sync_playwright
+
+    rig = _RealQueueRig([f"/private/song{i}.mp3" for i in range(5)])
+    rig.host_obj.now_playing = "/private/current-film.mkv"
+    entered, release = threading.Event(), threading.Event()
+    original_action = rig.host_obj._portal_queue_action
+
+    def delayed_move(action, payload):
+        if action == "queue_move":
+            entered.set()
+            if not release.wait(3):
+                raise RuntimeError("test did not release the queue move")
+        return original_action(action, payload)
+
+    rig.host_obj._portal_queue_action = delayed_move
+    origin = f"http://{rig.host}"
+
+    def titles(page):
+        return page.evaluate("[...document.querySelectorAll('#queue .queue-item')].map(e=>e.querySelector('.queue-title,strong,span').textContent.trim())")
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+        pages = []
+        try:
+            for name in ("Ann", "Ben", "Cal"):
+                page = browser.new_page(viewport={"width": 390, "height": 800}, service_workers="block")
+                page.goto(origin + "/", wait_until="domcontentloaded")
+                page.locator("#name").fill(name)
+                page.locator("#loginForm button").click()
+                page.locator("#queue .queue-item").nth(4).wait_for()
+                pages.append(page)
+            ann, ben, cal = pages
+            previous = titles(ben)
+            moved_title = ann.locator("#queue .queue-item").nth(1).locator("strong").inner_text()
+            ann.locator("#queue .queue-item").nth(1).get_by_role(
+                "button", name="later in Up Next").first.click()
+            assert entered.wait(2), "the move request did not reach the room handler"
+            feedback = ann.locator("#queueFeedback")
+            assert feedback.get_attribute("role") == "status"
+            assert feedback.get_attribute("aria-live") == "polite"
+            assert f"Moving {moved_title} from position 2 of 5 to position 3" in feedback.text_content()
+            assert "Waiting for the room to accept the move" in feedback.text_content()
+            release.set()
+            feedback.filter(
+                has_text=f"{moved_title} moved to position 3 of 5").wait_for(timeout=5000)
+            for page in (ben, cal):
+                page.wait_for_function(
+                    "(before) => JSON.stringify([...document.querySelectorAll('#queue .queue-item')].map(e=>e.querySelector('.queue-title,strong,span').textContent.trim())) !== JSON.stringify(before)",
+                    arg=previous, timeout=5000,
+                )
+            # The dedicated 20-move test below owns latency budgets. Keep this
+            # case focused on accepted feedback, all-client convergence and
+            # playback preservation so browser startup load cannot flake it.
+            assert titles(ann) == titles(ben) == titles(cal)
+            assert rig.host_obj.now_playing == "/private/current-film.mkv"
+            assert all(page.locator("#queueFeedback").get_attribute("role") == "status"
+                       and page.locator("#queueFeedback").get_attribute("aria-live") == "polite"
+                       for page in pages)
+            assert "Position 3 of 5" in ann.locator("#queue .queue-item").nth(2).inner_text()
+        finally:
+            release.set()
+            browser.close()
+
+
+@pytest.mark.skipif(not OPT_IN, reason="explicit opt-in: installed Playwright Chromium")
+def test_three_browser_queue_ack_and_revision_visibility_p95():
+    """Measure local move acknowledgement separately from the other clients' SSE update."""
+    from playwright.sync_api import sync_playwright
+
+    rig = _RealQueueRig([f"/private/song{i}.mp3" for i in range(5)])
+    origin = f"http://{rig.host}"
+
+    def titles(page):
+        return page.evaluate("[...document.querySelectorAll('#queue .queue-item')].map(e=>e.querySelector('.queue-title,strong,span').textContent.trim())")
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+        pages = []
+        try:
+            for name in ("Ann", "Ben", "Cal"):
+                page = browser.new_page(viewport={"width": 390, "height": 800}, service_workers="block")
+                page.goto(origin + "/", wait_until="domcontentloaded")
+                page.locator("#name").fill(name)
+                page.locator("#loginForm button").click()
+                page.locator("#queue .queue-item").nth(4).wait_for()
+                pages.append(page)
+            ann, ben, cal = pages
+            ann.evaluate("""() => {
+                window.__queueAckTitle = null;
+                window.__queueAckAt = null;
+                new MutationObserver(() => {
+                    const title = window.__queueAckTitle;
+                    if (title && window.__queueAckAt === null) {
+                        const text = document.getElementById('queueFeedback').textContent;
+                        if (text.includes('Move accepted; waiting for the updated Up Next order.') ||
+                            text.includes(title + ' moved to position 2'))
+                            window.__queueAckAt = Date.now();
+                    }
+                }).observe(document.getElementById('queueFeedback'),
+                           {childList: true, characterData: true, subtree: true});
+            }""")
+            for page in pages:
+                page.evaluate("""() => {
+                    window.__queueRevisionAt = null;
+                    new MutationObserver(() => {
+                        if (window.__queueRevisionAt === null) {
+                            const rows = [...document.querySelectorAll('#queue .queue-item')]
+                                .map(e => e.querySelector('.queue-title,strong,span').textContent.trim());
+                            if (JSON.stringify(rows) !== window.__queueBefore)
+                                window.__queueRevisionAt = Date.now();
+                        }
+                    }).observe(document.getElementById('queue'),
+                               {childList: true, characterData: true, subtree: true});
+                }""")
+            local_ack_ms = []
+            all_client_ms = []
+            for _ in range(20):
+                previous = titles(ann)
+                assert previous == titles(ben) == titles(cal)
+                moved = previous[0]
+                for page in pages:
+                    page.evaluate("""rows => {
+                        window.__queueBefore = JSON.stringify(rows);
+                        window.__queueRevisionAt = null;
+                    }""", previous)
+                ann.evaluate("""title => {
+                    window.__queueAckTitle = title;
+                    window.__queueAckAt = null;
+                    window.__queueActionStarted = Date.now();
+                    const button = document.querySelector(
+                        '#queue .queue-item [data-queue-action="move-later"]');
+                    if (!button) throw Error('the first queue item has no move-later button');
+                    button.click();
+                }""", moved)
+                ann.wait_for_function(
+                    "title => document.getElementById('queueFeedback').textContent.includes(title + ' moved to position 2')",
+                    arg=moved, timeout=5000)
+                expected = [previous[1], previous[0], *previous[2:]]
+                for page in (ben, cal):
+                    page.wait_for_function(
+                        "before => JSON.stringify([...document.querySelectorAll('#queue .queue-item')].map(e=>e.querySelector('.queue-title,strong,span').textContent.trim())) !== JSON.stringify(before)",
+                        arg=previous, timeout=5000)
+                assert titles(ann) == titles(ben) == titles(cal) == expected
+                samples = [page.evaluate("window.__queueRevisionAt") for page in pages]
+                ack_at, start_at = ann.evaluate("[window.__queueAckAt, window.__queueActionStarted]")
+                assert ack_at is not None and all(value is not None for value in samples)
+                local_ack_ms.append(ack_at - start_at)
+                all_client_ms.append(max(samples) - start_at)
+            assert len(local_ack_ms) == len(all_client_ms) == 20
+            local_p95 = sorted(local_ack_ms)[math.ceil(.95 * len(local_ack_ms)) - 1]
+            all_client_p95 = sorted(all_client_ms)[math.ceil(.95 * len(all_client_ms)) - 1]
+            print(f"#324 queue p95: local ack={local_p95:.1f} ms; all-client revision={all_client_p95:.1f} ms")
+            assert local_p95 <= 150, f"local move acknowledgement p95 {local_p95:.1f} ms exceeds 150 ms"
+            assert all_client_p95 <= 500, f"three-client revision visibility p95 {all_client_p95:.1f} ms exceeds 500 ms"
         finally:
             browser.close()
 
@@ -186,17 +353,32 @@ def test_stale_move_is_rejected_explained_and_the_list_catches_up():
             page.locator("#name").fill("Ben")
             page.locator("#loginForm button").click()
             page.locator("#queue .queue-item").nth(3).wait_for()
+            stale_revision = page.evaluate("queueRevision")
+            stale_item_id = page.locator("#queue .queue-item").nth(1).get_attribute("data-queue-id")
             live["on"] = False
+            page.evaluate("roomEvents.stop()")
             page.wait_for_timeout(500)
             host = rig.host_obj  # another participant reorders: Ben's revision is now stale
             host.queue.insert(0, host.queue.pop(3))
-            host._portal_observe_queue()
-            page.locator("#queue .queue-item").nth(1).get_by_role("button", name="later in Up Next").first.click()
+            current_revision = host._portal_observe_queue()
+            assert current_revision > stale_revision
+            # Force the command to carry the captured revision even if an already-open
+            # event stream delivered the concurrent change before it was stopped.
+            page.evaluate("""({revision,id}) => {
+                queueRevision=revision;
+                const row=[...document.querySelectorAll('#queue .queue-item')]
+                    .find(item=>item.dataset.queueId===id);
+                if(!row) throw Error('the stale queue item disappeared before the edit');
+                row.querySelector('[data-queue-action="move-later"]').click();
+            }""", {"revision": stale_revision, "id": stale_item_id})
             page.locator("#queueFeedback").filter(has_text="not applied").wait_for(timeout=5000)
             assert "Up Next changed" in page.locator("#queueFeedback").text_content()
-            assert [p for a, p in rig.calls if a == "queue_move"], "client never sent the stale move"
+            moves = [p for a, p in rig.calls if a == "queue_move"]
+            assert moves and moves[-1]["queue_revision"] == stale_revision, (
+                "client never sent the captured stale revision")
             assert host.queue[0].endswith("song3.mp3") and host.queue[1].endswith("song0.mp3")  # not corrupted
             live["on"] = True
+            page.evaluate("roomEvents.start()")
             page.wait_for_function(
                 "() => document.querySelector('#queue .queue-item').textContent.includes('song3')", timeout=8000)
         finally:

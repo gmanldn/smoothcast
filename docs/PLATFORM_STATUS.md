@@ -24,3 +24,39 @@ The matrix above records runner-level evidence only. Add dated rows with the
 OS version, architecture, SmoothCast commit, named receiver and per-scenario
 results after a native qualification run. Keep receiver protocol compatibility
 in [Device compatibility](DEVICE_COMPATIBILITY.md).
+
+## Windows MSI evidence (#535)
+
+What the packaging workflow is wired to check, and what stays unverified. The
+authored jobs have **not** yet been recorded green for a pinned workflow run;
+add a dated row with the run link when they are.
+
+| Check | Where | Status |
+|---|---|---|
+| Payload manifest, WiX compile, MSI SHA-256 | `windows-2025` builder (`build_windows_msi.py`) | wired; run link pending |
+| Install, repair, uninstall of the exact MSI, headless `SmoothCastCLI` probes | `windows-msi-install` (`smoke_windows_msi.py`) | wired; run link pending |
+| A to B upgrade, downgrade rejection, settings bytes unchanged | `windows-msi-upgrade` (`msi_upgrade_matrix.py`) | wired; run link pending |
+| Exit `3010`/`1641` | `msi_install_contract.py` | treated as not qualified, never plain success |
+| Pristine machine with no Python, MSYS2 or FFmpeg | hosted runner, sanitised PATH | **not claimed**; needs a VM |
+| Forced rollback, interrupted install | none | UNVERIFIED |
+| GUI launch, Cast discovery, HLS reachability, local preview, firewall prompt | none | UNVERIFIED (#209) |
+
+A headless MSI CI pass is not native GUI or receiver evidence.
+
+## Hardware encoder port evidence (#703)
+
+Backends live in `src/hw_port.py`; `select()` degrades to the next ranked
+backend and records the skip reason. Evidence is unit-level (injected probes,
+`tests/test_hw_port.py`); native-device results are UNVERIFIED until a dated
+row is added.
+
+| Backend | Platforms gated in code | Probe | Unit evidence | Native device |
+|---|---|---|---|---|
+| VAAPI | Linux only | probed `/dev/dri/renderD*` nodes | yes | UNVERIFIED |
+| NVENC | any (ffmpeg must list `h264_nvenc`) | `ffmpeg -encoders` | yes | UNVERIFIED |
+| QSV | not macOS | `ffmpeg -encoders` | yes | UNVERIFIED |
+| VideoToolbox | macOS only | `ffmpeg -encoders` | yes | UNVERIFIED |
+| Software | all | none (final fallback) | yes | n/a |
+
+`src/streamer.py` still uses its fixed VAAPI path; moving it onto `select()`
+is the open slice.

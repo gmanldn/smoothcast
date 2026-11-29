@@ -64,7 +64,7 @@ GUI_MODULES = (
 )
 
 # Mixin classes that contribute MainWindow methods.
-MIXIN_CLASSES = ("UiMixin", "PanelMixin", "BookmarkUiMixin", "SettingsCardMixin", "QueueMixin", "QueueRowMixin", "PlaylistMixin", "AbRepeatUiMixin", "SessionMixin", "AvMixin", "SubtitleFileMixin", "LifecycleMixin", "LifecycleActionsMixin", "UiTimerMixin", "FindMixin", "RoomCheckpointUiMixin", "PortalUploadRecoveryMixin", "PortalMixin", "PortalRoomMixin", "PortalHostMixin", "PortalQueueMixin", "SubtitleMixin", "AudioSyncMixin", "RetryMixin", "DeviceDiscoveryMixin", "RemoteUrlCastMixin")
+MIXIN_CLASSES = ("UiMixin", "PanelMixin", "BookmarkUiMixin", "SettingsCardMixin", "SettingsCardController", "PortalHostController", "PortalController", "UiTimerController", "PortalQueueController", "LifecycleController", "AvController", "QueueController", "PlaylistController", "QueueRowController", "QueuePrewarmController", "MusicImportController", "DeviceDiscoveryController", "LifecycleActionsController", "QueueMixin", "QueueRowMixin", "PlaylistMixin", "AbRepeatUiMixin", "SessionMixin", "AvMixin", "SubtitleFileMixin", "LifecycleMixin", "LifecycleActionsMixin", "UiTimerMixin", "FindMixin", "RoomCheckpointUiMixin", "PortalUploadRecoveryMixin", "PortalMixin", "PortalRoomMixin", "PortalHostMixin", "PortalQueueMixin", "SubtitleMixin", "AudioSyncMixin", "RetryMixin", "DeviceDiscoveryMixin", "RemoteUrlCastMixin")
 
 
 def gui_paths() -> tuple[Path, ...]:
@@ -109,6 +109,8 @@ def _cached_main_window_method_nodes():
             for method in node.body:
                 if isinstance(method, (ast.FunctionDef, ast.AsyncFunctionDef)):
                     segment = "".join(lines[method.lineno - 1:method.end_lineno])
+                    # Controller methods read ``w = self.w``; exec'd test hosts have no ``.w``.
+                    segment = segment.replace("        w = self.w\n", '        w = getattr(self, "w", self)\n')
                     methods.append((source, method, segment))
     return tuple(methods)
 
@@ -128,6 +130,17 @@ def _cached_main_window_source() -> str:
 
 def main_window_tree() -> ast.Module:
     return ast.parse(main_window_source())
+
+
+def legacy_self(source: str) -> str:
+    """Rewrite controller ``w``-style source back to ``self`` for text assertions."""
+    import re
+    source = source.replace('        w = getattr(self, "w", self)\n', "").replace("        w = self.w\n", "")
+    return re.sub(r"(?<![\w.])w\.", "self.", source)
+
+
+def main_window_methods_legacy() -> dict[str, str]:
+    return {k: legacy_self(v) for k, v in main_window_methods().items()}
 
 
 def main_window_methods() -> dict[str, str]:
@@ -158,11 +171,15 @@ def handler_globals() -> dict:
     in one place. ``CONFIG_DIR`` is always a fresh temp directory so a test can
     never read or write a real SmoothCast config.
     """
+    from concurrent.futures import ThreadPoolExecutor
+
     import capability_gate
     import fingerprint
     import low_end_policy
     import picture_adjustments
     import receiver_memory
+    import room_events
+    import secrets
     import settings
     from queue_component import QueueComponent
 
@@ -171,10 +188,13 @@ def handler_globals() -> dict:
     return {
         "capability_gate": capability_gate,
         "fingerprint": fingerprint,
+        "room_events": room_events,
+        "secrets": secrets,
         "low_end_policy": low_end_policy,
         "picture_adjustments": picture_adjustments,
         "receiver_memory": receiver_memory,
         "settings": settings,
         "QueueComponent": QueueComponent,
+        "ThreadPoolExecutor": ThreadPoolExecutor,
         "CONFIG_DIR": config_dir,
     }
