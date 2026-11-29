@@ -803,3 +803,126 @@ def test_handoff_does_not_quit_when_rollback_snapshot_fails(monkeypatch, tmp_pat
         install=lambda *a: st["events"].append("install"),
         launch_app=lambda _i: st["events"].append("launch"), log=lambda _m: None)
     assert st["events"] == [] and st["intent"] == [] and st["pids"] == [111]
+
+
+def test_validate_staged_requires_known_revision_and_forward_ancestry(tmp_path, monkeypatch):
+    installed = "b" * 40
+    checks = []
+    monkeypatch.setattr(A, "_verify_stage", lambda stage, tip, run: checks.append((stage, tip)))
+    monkeypatch.setattr(A, "is_forward", lambda *a, **kw: False)
+    assert not A.validate_staged(tmp_path, TIP, None)
+    assert not checks
+    assert not A.validate_staged(tmp_path, TIP, installed)
+    assert checks == [(tmp_path, TIP)]
+    monkeypatch.setattr(A, "is_forward", lambda *a, **kw: True)
+    assert A.validate_staged(tmp_path, TIP, installed)
+
+
+def test_apply_refuses_changed_stage_before_waiting(tmp_path):
+    ev = []
+    assert not A.apply_staged(tmp_path / "app", TIP, wait_pid=42,
+                              stage_root=_stage_dir(tmp_path), probe_fn=lambda _: True,
+                              validate_fn=lambda *_: False,
+                              alive=lambda _: ev.append("wait") or False,
+                              install=lambda *_: ev.append("install"),
+                              launch_app=lambda _: ev.append("launch"))
+    assert not ev
+
+
+def test_update_lock_is_distinct_from_copy_lock_and_released(tmp_path):
+    import install_location
+    import pytest
+    root = tmp_path / "app"
+    with install_location.update_lock(root):
+        with pytest.raises(install_location.InstallBusy):
+            with install_location.update_lock(root):
+                pass
+        with install_location._transaction_lock(root):
+            pass
+    with install_location.update_lock(root):
+        pass
+
+
+def test_helper_acknowledges_only_after_preflight(tmp_path):
+    ev = []
+    assert not A.apply_staged(tmp_path / "app", TIP, wait_pid=42,
+                              stage_root=_stage_dir(tmp_path),
+                              probe_fn=lambda _: True, validate_fn=lambda *_: False,
+                              ready=lambda: ev.append("ready"),
+                              alive=lambda _: ev.append("wait") or False)
+    assert not ev
+
+
+def test_helper_acknowledges_before_waiting(tmp_path):
+    ev = []
+    assert A.apply_staged(tmp_path / "app", TIP, wait_pid=42,
+                          stage_root=_stage_dir(tmp_path), probe_fn=lambda _: True,
+                          ready=lambda: ev.append("ready"),
+                          alive=lambda _: ev.append("wait") or False,
+                          install=lambda *_: ev.append("install") or True,
+                          launch_app=lambda _: ev.append("launch"))
+    assert ev == ["ready", "wait", "install", "launch"]
+
+
+def test_cycle_rechecks_activity_after_verdict_and_final_validation(tmp_path):
+    import pytest
+    for slow_check in ("verdict", "validation"):
+        for activity in ({"playback": True}, {"transfers": True}, {"primaries": 2}):
+            state = dict(running_commit="b" * 40, primaries=1, playback=False,
+                         handoff_ok=False, transfers=False)
+
+            def check(which):
+                if slow_check == which:
+                    state.update(activity)
+                return True
+
+            assert A.run_once(
+                tmp_path, stage_root=tmp_path / "stage", facts=lambda _: state.copy(),
+                flip=lambda *_: pytest.fail("unsafe flip"),
+                apply=lambda *_: pytest.fail("unsafe install"),
+                tip_fn=lambda: TIP, stage_fn=lambda root, tip: root / tip[:12],
+                verdict_fn=lambda _: check("verdict"), probe_fn=lambda _: True,
+                validate_fn=lambda *_: check("validation"), log=lambda _: None) == "wait"
+
+
+def test_failed_candidate_spawn_recovers_previous_sources(tmp_path, monkeypatch):
+    import types
+    previous = "b" * 40
+    installed = _install_tree(tmp_path / "app", previous)
+    snapshot = A.snapshot_install(installed, tmp_path / "cache")
+    (installed / "src" / ".smoothcast-build").write_text(TIP + "\n", encoding="ascii")
+    (installed / "src" / "app.py").write_text("new\n", encoding="utf-8")
+    monkeypatch.setitem(sys.modules, "launch", types.SimpleNamespace(gui_instances=lambda **_: []))
+    monkeypatch.setattr(A, "target_name", lambda: "linux")
+    calls = []
+
+    def spawn(root):
+        calls.append(root)
+        if len(calls) == 1:
+            raise OSError("spawn failed")
+
+    monkeypatch.setattr(A, "relaunch", spawn)
+    monkeypatch.setattr(A, "await_live_build", lambda _root, sha, **_: sha == previous)
+    assert not A._launch_after_install(installed, TIP, previous, snapshot, True, None)
+    assert calls == [installed, installed]
+    assert (installed / "src" / "app.py").read_text(encoding="utf-8") == "old\n"
+    assert A._snapshot_revision(installed) == previous
+
+
+def test_failed_rollback_spawn_reports_failure_without_raising(tmp_path, monkeypatch):
+    import types
+    previous = "b" * 40
+    installed = _install_tree(tmp_path / "app", previous)
+    snapshot = A.snapshot_install(installed, tmp_path / "cache")
+    (installed / "src" / ".smoothcast-build").write_text(TIP + "\n", encoding="ascii")
+    monkeypatch.setitem(sys.modules, "launch", types.SimpleNamespace(gui_instances=lambda **_: []))
+    monkeypatch.setattr(A, "await_live_build", lambda *a, **kw: False)
+
+    def fail(_root):
+        raise OSError("spawn failed")
+
+    monkeypatch.setattr(A, "relaunch", fail)
+    messages = []
+    assert not A._verify_or_rollback(installed, TIP, previous, snapshot, log=messages.append)
+    assert A._snapshot_revision(installed) == previous
+    assert any("relaunch failed" in message for message in messages)

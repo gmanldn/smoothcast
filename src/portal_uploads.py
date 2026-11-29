@@ -36,9 +36,12 @@ MAX_AUDIO_DURATION_SECONDS = 24 * 60 * 60
 MAX_ACTIVE_UPLOADS = 3
 MIN_FREE_BYTES = 512 * 1024 * 1024
 PARTIAL_TTL_SECONDS = 24 * 60 * 60
-# Finished uploads neither written nor read (cast) for two weeks are reclaimed
-# at start-up; without this the private upload folder grows without bound.
+# Finished uploads neither written nor read (cast) for two weeks are stale and
+# reclaimed; without this the private upload folder grows without bound.
 COMPLETED_TTL_SECONDS = 14 * 24 * 60 * 60
+# Long-running hosts never restart, so the TTL is evaluated while serving rather
+# than only at start-up. Checking hourly bounds work while expiring promptly.
+SWEEP_INTERVAL_SECONDS = 60 * 60
 _UPLOAD_STEM = re.compile(r"[A-Za-z0-9_-]{32}")
 _UPLOAD_META_SUFFIX = ".upload.json"
 _UPLOAD_META_VERSION = 1
@@ -294,9 +297,27 @@ class UploadManager:
         # has chosen but not yet reserved, so the whole batch is visible.
         self._announced: dict[str, tuple[float, list[dict]]] = {}
         self._lock = threading.RLock()
-        self._remove_expired_partials()
-        self._remove_stale_completed()
+        self._last_sweep = 0.0
+        self.sweep_stale(force=True)
         self._recover_uploads()
+
+    def sweep_stale(self, *, force: bool = False) -> None:
+        """Reclaim finished uploads unused for two weeks and abandoned partials.
+
+        A portal host can run for weeks, so the TTL is re-evaluated while it
+        serves instead of only at start-up. ``force`` bypasses the hourly limit.
+        """
+        now = self._clock()
+        if not force and now - self._last_sweep < SWEEP_INTERVAL_SECONDS:
+            return
+        if not self._lock.acquire(blocking=False):
+            return  # an upload holds the lock; retry on a later request
+        try:
+            self._last_sweep = now
+            self._remove_expired_partials()
+            self._remove_stale_completed()
+        finally:
+            self._lock.release()
 
     def _metadata_path(self, upload_id: str) -> Path:
         return self.root / f"{upload_id}{_UPLOAD_META_SUFFIX}"

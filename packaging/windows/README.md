@@ -26,6 +26,9 @@ Rules this package keeps (checked by `tests/test_windows_msi_authoring.py` and
 - `UpgradeCode` is permanent. Component ids and GUIDs come from each file's path
   (`uuid5`), so an unchanged path keeps the same component across releases.
 - A new release must have a new `ProductVersion`; never ship two payloads under one.
+- The builder decompiles the finished MSI and compares the complete target path
+  list below `INSTALLFOLDER` with the verified manifest, alongside the file
+  count, product identity, version and source revision.
 
 ## Upgrade, repair and uninstall (design contract, #532)
 
@@ -58,7 +61,13 @@ in #535 records results.
   context and is not an upgrade of this one.
 
 The build script is the only supported builder; it never signs or publishes.
-Still separate: signing (#536), upgrade, repair and uninstall testing on Windows
-(#532, #535, #537), and the FFmpeg payload and notices (#529). The MSI is an
-unsigned test artefact until real Windows CI and signed release qualification
-record otherwise.
+The Windows lifecycle job reads the manifest from the checksummed frozen
+payload archive, then compares every installed file path, size and SHA-256
+after both install and repair. Portable tests cover this comparison; the exact
+MSI still needs a fresh Windows workflow run for evidence. A hosted CI pass
+does not prove installation as a fresh standard non-admin user without UAC;
+that remains separate from the installer's `perUser` authoring and needs an
+explicit standard-user run. Signing (#536), repair and uninstall testing on
+Windows (#532, #535, #537), and FFmpeg payload provenance and notices (#529)
+remain separate release gates. The MSI is an unsigned test artefact until
+signed release qualification records otherwise.

@@ -700,6 +700,12 @@ class _Handler(BaseHTTPRequestHandler):
         return True
 
     def handle_one_request(self) -> None:
+        uploads = getattr(self.server, "uploads", None)
+        if uploads is not None:
+            try:
+                uploads.sweep_stale()
+            except Exception:  # noqa: BLE001 - retention never blocks a request
+                pass
         t0 = time.monotonic()
         try:
             super().handle_one_request()

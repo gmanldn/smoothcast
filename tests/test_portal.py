@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from http.client import HTTPConnection
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -2099,3 +2100,23 @@ assert.equal($("elapsed").textContent,"15");
 """
     subprocess.run(["node", "-"], input=harness + paint + status + scenario,
                    text=True, check=True, timeout=10)
+
+
+def test_request_reclaims_stale_uploads_for_a_long_running_host(tmp_path):
+    day = 24 * 3600
+    now = [time.time()]
+    uploads = portal.portal_uploads.UploadManager(tmp_path, clock=lambda: now[0],
+                                                  disk_usage=lambda _path: None)
+    rig = PortalRig(uploads=uploads)
+    try:
+        stale = tmp_path / ("Z" * 32 + ".mkv")
+        stale.write_bytes(b"x")
+        stamp = now[0] - 20 * day
+        os.utime(stale, (stamp, stamp))
+        assert stale.exists()
+        now[0] += portal.portal_uploads.SWEEP_INTERVAL_SECONDS + 1
+        status, _body, _headers = rig.request("GET", "/")
+        assert status == 200
+        assert not stale.exists()
+    finally:
+        rig.close()

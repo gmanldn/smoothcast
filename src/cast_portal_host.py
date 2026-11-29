@@ -95,12 +95,19 @@ class PortalHostController:
                 auto_update = None
             if auto_update is not None:
                 import update_installed
+                import install_location
+                stage_root = paths.cache_dir() / "staged-develop"
                 server.update_runner = w.update_runner = update_installed.InstalledRunner(
-                    root, stage_root=paths.cache_dir() / "staged-develop",
-                    installed_rev=lambda _root: version.RUNNING_REVISION, latest=auto_update.latest_tip,
+                    root, stage_root=stage_root,
+                    installed_rev=lambda _root: version.RUNNING_REVISION,
+                    latest=lambda: auto_update.latest_qualified_tip(stage_root, version.RUNNING_REVISION),
                     stage=auto_update.stage_candidate, busy=busy, intent=intent, quit_app=quit_app,
+                    transaction=lambda: install_location.update_lock(root),
                     preserve=lambda: auto_update.qualified_handoff(root),
                     qualified=auto_update.qualified_regression,
+                    preflight=lambda tip: (
+                        auto_update.validate_staged(stage_root / tip[:12], tip, version.RUNNING_REVISION)
+                        and auto_update.health_probe(stage_root / tip[:12], installed=root)),
                     spawn_apply=lambda tip, pid: update_installed.spawn_apply(root, tip, pid))
                 return
         repo, bounce = root, None

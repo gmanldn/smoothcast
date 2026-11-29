@@ -17,6 +17,15 @@ A provisional entry describes the current publication before its own SHA exists;
 - ⬜ **22:43:04 · Maintenance** — chore(version): PATCH for issue #623 \[sc-auto-patch\] · [`588a00a4c09e`](https://github.com/gmanldn/smoothcast/commit/588a00a4c09e9462278e89363aaa198643e18812)
 
 - 🟪 **22:43:03 · Tests** — test: protect complete build identity displays (Refs #623) · [`96df74dcde84`](https://github.com/gmanldn/smoothcast/commit/96df74dcde84d3773b4ddec9b63c42aea67ae1c3)
+<!-- sc-changelog-through: 4a7ea6a1d51e60c7f4cb24244ac838aa1fde5a8b -->
+
+## 2026-11-28 · UTC
+
+- ⬜ **22:41:18 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **22:41:18 · Maintenance** — chore(version): PATCH for issue #531 \[sc-auto-patch\] · [`4a7ea6a1d51e`](https://github.com/gmanldn/smoothcast/commit/4a7ea6a1d51e60c7f4cb24244ac838aa1fde5a8b)
+
+- 🟥 **22:41:18 · Fix** — fix: verify Windows MSI payload paths and installed bytes (Refs #531) · [`d34c47f67c92`](https://github.com/gmanldn/smoothcast/commit/d34c47f67c92a742918812a0918a43ddee6b21f8)
 <!-- sc-changelog-through: 7dccc78dbe9ad961e035474ea1b4491373fd77a6 -->
 
 ## 2026-11-28 · UTC

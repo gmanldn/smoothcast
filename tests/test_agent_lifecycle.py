@@ -132,7 +132,7 @@ def test_start_creates_distinct_agent_ids_and_scoped_briefs(monkeypatch, tmp_pat
         ids.append((admin / "sc-agent-id").read_text().strip())
         packet = (admin / "sc-agent-brief.md").read_text()
         assert "Ticket for both" in packet
-        assert "Context route:" in packet
+        assert "Topic route" in packet
         assert "src/cli.py" in packet
         assert ".kilo/skills/ponytail/SKILL.md" in packet
         assert ".kilo/skills/caveman/SKILL.md" in packet

@@ -376,7 +376,7 @@ def decide_flip(*, installed: bool, enabled: bool, running_commit: str | None, s
 
 def run_once(installed: Path, *, stage_root: Path, facts, flip, apply, enabled: bool = True,
              tip_fn=latest_tip, stage_fn=stage_candidate, verdict_fn=None,
-             probe_fn=health_probe, log=print) -> str:
+             probe_fn=health_probe, validate_fn=None, log=print) -> str:
     """Check, stage and (only when the gate allows) switch. Returns the action taken.
 
     ``facts(installed)`` -> dict(running_commit, primaries, playback, handoff_ok, transfers);
@@ -411,18 +411,22 @@ def run_once(installed: Path, *, stage_root: Path, facts, flip, apply, enabled: 
     if not healthy:
         log("SmoothCast update: staged build failed the GUI-free health probe; current build kept.")
         return "wait"
-    # Staging can take minutes. Never use the pre-download playback, transfer
-    # or singleton snapshot to authorise stopping the current primary.
-    try:
-        f = facts(Path(installed))
-    except Exception as exc:  # noqa: BLE001 - unknown live state must defer activation
-        log(f"SmoothCast update: staged; live safety check failed ({type(exc).__name__}).")
-        return "wait"
     try:
         qualified = bool(verdict_fn(tip)) if verdict_fn is not None else False
     except Exception:  # noqa: BLE001 - an unavailable verdict must defer activation
         qualified = False
     record_verdict(Path(stage_root), tip, qualified)
+    if qualified and validate_fn is not None:
+        if not validate_fn(stage, tip):
+            log("SmoothCast update: staged revision or forward ancestry could not be verified; current build kept.")
+            return "wait"
+    # Network verdict and Git validation can also take time. Sample live state
+    # only after all potentially slow checks, immediately before the gate.
+    try:
+        f = facts(Path(installed))
+    except Exception as exc:  # noqa: BLE001 - unknown live state must defer activation
+        log(f"SmoothCast update: staged; live safety check failed ({type(exc).__name__}).")
+        return "wait"
     action, message = decide_flip(
         installed=True, enabled=enabled, staged_commit=tip, running_commit=f.get("running_commit"),
         primaries=f.get("primaries", 1), playback=bool(f.get("playback", True)),
@@ -533,6 +537,17 @@ def is_forward(stage: Path, installed_rev: str | None, tip: str, run=subprocess.
             capture_output=True, timeout=15, check=True)
         return True
     except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def validate_staged(stage: Path, tip: str, installed_rev: str | None, *, run=subprocess.run) -> bool:
+    """Re-prove the exact clean staged revision and forward ancestry before any quit."""
+    if not _SHA.fullmatch(tip or "") or not _SHA.fullmatch(installed_rev or ""):
+        return False
+    try:
+        _verify_stage(Path(stage), tip, run)
+        return is_forward(Path(stage), installed_rev, tip, run=run)
+    except (StageError, OSError, subprocess.SubprocessError):
         return False
 
 
@@ -661,9 +676,28 @@ def _verify_or_rollback(installed: Path, tip: str, previous: str | None, snapsho
     if previous and snapshot is not None:
         log(f"SmoothCast update: {tip[:12]} did not confirm; rolling back to {previous[:12]}.")
         if restore_install(installed, snapshot, previous, log=log):
-            relaunch(installed)
+            try:
+                relaunch(installed)
+            except OSError as exc:
+                log(f"SmoothCast update: previous sources restored, but relaunch failed ({type(exc).__name__}).")
+                return False
             await_live_build(installed, previous, log=log)
     return False
+
+
+def _launch_after_install(installed: Path, tip: str, previous: str | None,
+                          snapshot: Path | None, ok: bool, launch_app, *, log=print) -> bool:
+    """Recover even when spawning the new control plane itself fails."""
+    try:
+        (launch_app or relaunch)(installed)
+    except OSError as exc:
+        log(f"SmoothCast update: could not launch the control plane ({type(exc).__name__}).")
+        if launch_app is None and target_name() == "linux" and ok:
+            return _verify_or_rollback(installed, tip, previous, snapshot, log=log)
+        return False
+    if ok and launch_app is None and target_name() == "linux":
+        return _verify_or_rollback(installed, tip, previous, snapshot, log=log)
+    return ok
 
 
 def relaunch(installed: Path) -> None:
@@ -767,10 +801,7 @@ def handoff_and_install(installed: Path, stage: Path, tip: str, *, log=print, ti
     ok = (install or install_build)(installed, stage, tip)
     if not ok:
         log("SmoothCast update: could not verify the new build; restarting the previous one.")
-    (launch_app or relaunch)(installed)
-    if ok and launch_app is None and target_name() == "linux":
-        return _verify_or_rollback(Path(installed), tip, previous, snapshot, log=log)
-    return ok
+    return _launch_after_install(Path(installed), tip, previous, snapshot, ok, launch_app, log=log)
 
 
 # ---- systemd user timer ---------------------------------------------------------------------
@@ -832,7 +863,8 @@ def pid_alive(pid: int) -> bool:
 
 def apply_staged(installed: Path, tip: str, *, wait_pid: int | None = None, stage_root: Path | None = None,
                  wait_s: float = 45.0, alive=pid_alive, sleep=time.sleep, install=None,
-                 launch_app=None, verdict_fn=None, probe_fn=health_probe, log=print) -> bool:
+                 launch_app=None, verdict_fn=None, probe_fn=health_probe, validate_fn=None,
+                 ready=None, log=print) -> bool:
     """Detached helper: wait for the GUI that asked, install the staged build, relaunch. Never kills anything.
 
     A failed install still relaunches the previous build (the installer rolls itself back).
@@ -863,6 +895,21 @@ def apply_staged(installed: Path, tip: str, *, wait_pid: int | None = None, stag
     if not healthy:
         log("SmoothCast update: staged build failed the GUI-free health probe; nothing changed.")
         return False
+    if validate_fn is not None and not validate_fn(stage, tip):
+        log("SmoothCast update: staged revision or forward ancestry could not be verified; nothing changed.")
+        return False
+    import checkout_refresh
+    import paths
+    previous = checkout_refresh.installed_revision(Path(installed))
+    snapshot = snapshot_install(Path(installed), paths.cache_dir(), log=log) if previous else None
+    if previous and snapshot is None:
+        log("SmoothCast update: rollback copy unavailable; current build kept.")
+        return False
+    if ready is not None:
+        try:
+            ready()
+        except OSError:
+            return False
     if wait_pid:
         deadline = time.monotonic() + wait_s
         while alive(wait_pid):
@@ -870,17 +917,10 @@ def apply_staged(installed: Path, tip: str, *, wait_pid: int | None = None, stag
                 log("SmoothCast update: the running node did not exit; it is untouched.")
                 return False
             sleep(0.1)
-    import checkout_refresh
-    import paths
-    previous = checkout_refresh.installed_revision(Path(installed))
-    snapshot = snapshot_install(Path(installed), paths.cache_dir(), log=log) if previous else None
     ok = (install or install_build)(installed, stage, tip)
     if not ok:
         log("SmoothCast update: could not verify the new build; restarting the previous one.")
-    (launch_app or relaunch)(installed)
-    if ok and launch_app is None and target_name() == "linux":
-        return _verify_or_rollback(Path(installed), tip, previous, snapshot, log=log)
-    return ok
+    return _launch_after_install(Path(installed), tip, previous, snapshot, ok, launch_app, log=log)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -890,6 +930,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--run", action="store_true", help="one check/stage/switch cycle")
     parser.add_argument("--apply", metavar="SHA", help="install this staged build (detached helper)")
     parser.add_argument("--wait-pid", type=int, help="wait for this GUI process to exit first")
+    parser.add_argument("--ready-fd", type=int, help=argparse.SUPPRESS)
     parser.add_argument("--install-timer", action="store_true", help="enable the 10-minute systemd user timer")
     parser.add_argument("--installed", default=str(Path(__file__).resolve().parents[1]))
     args = parser.parse_args(argv)
@@ -901,22 +942,45 @@ def main(argv: list[str] | None = None) -> int:
         for path in install_timer(installed):
             print(f"SmoothCast update: wrote {path}")
         return 0
-    if args.apply:
-        return 0 if apply_staged(installed, args.apply, wait_pid=args.wait_pid,
-                                 verdict_fn=qualified_regression,
-                                 probe_fn=lambda stage: health_probe(stage, installed=installed)) else 1
-    if args.run:
-        _paths(installed)
-        import paths
-        import checkout_refresh
-        stage_root = paths.cache_dir() / "staged-develop"
-        run_once(installed, stage_root=stage_root, facts=gather_facts,
-                 tip_fn=lambda: latest_qualified_tip(stage_root, checkout_refresh.installed_revision(installed)),
-                 flip=lambda s, t: handoff_and_install(installed, s, t),
-                 apply=lambda s, t: install_build(installed, s, t), enabled=setting_enabled(installed),
-                 verdict_fn=qualified_regression,
-                 probe_fn=lambda stage: health_probe(stage, installed=installed))
-        return 0
+    if args.run or args.apply:
+        import install_location
+
+        def signal_ready():
+            # A private inherited pipe acknowledges lock ownership and preflight.
+            # No marker file or PID-only readiness guess.
+            try:
+                os.write(args.ready_fd, b"R")
+            finally:
+                os.close(args.ready_fd)
+
+        try:
+            with install_location.update_lock(installed):
+                if args.apply:
+                    _paths(installed)
+                    import checkout_refresh
+                    return 0 if apply_staged(installed, args.apply, wait_pid=args.wait_pid,
+                                             ready=signal_ready if args.ready_fd is not None else None,
+                                             verdict_fn=qualified_regression,
+                                             probe_fn=lambda stage: health_probe(stage, installed=installed),
+                                             validate_fn=lambda stage, tip: validate_staged(
+                                                 stage, tip, checkout_refresh.installed_revision(installed))) else 1
+                if args.run:
+                    _paths(installed)
+                    import paths
+                    import checkout_refresh
+                    stage_root = paths.cache_dir() / "staged-develop"
+                    run_once(installed, stage_root=stage_root, facts=gather_facts,
+                             tip_fn=lambda: latest_qualified_tip(stage_root, checkout_refresh.installed_revision(installed)),
+                             flip=lambda s, t: handoff_and_install(installed, s, t),
+                             apply=lambda s, t: install_build(installed, s, t), enabled=setting_enabled(installed),
+                             verdict_fn=qualified_regression,
+                             probe_fn=lambda stage: health_probe(stage, installed=installed),
+                             validate_fn=lambda stage, tip: validate_staged(
+                                 stage, tip, checkout_refresh.installed_revision(installed)))
+                    return 0
+        except OSError as exc:
+            print(f"SmoothCast update: transaction unavailable ({exc}); current build kept.")
+            return 1 if args.apply else 0
     parser.print_help()
     return 0
 

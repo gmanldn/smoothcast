@@ -1,4 +1,4 @@
-"""Finished portal uploads unused for two weeks are reclaimed at start-up."""
+"""Finished portal uploads unused for two weeks are reclaimed at start-up and while serving."""
 import os
 import time
 
@@ -33,3 +33,43 @@ def test_recently_read_upload_is_kept(tmp_path):
     os.utime(path, (time.time(), old))  # read yesterday, written a month ago
     portal_uploads.UploadManager(tmp_path, disk_usage=lambda p: None)
     assert path.exists()
+
+
+def _manager(root, now):
+    return portal_uploads.UploadManager(root, clock=lambda: now[0], disk_usage=lambda p: None)
+
+
+def test_long_running_host_reclaims_uploads_that_age_out_after_startup(tmp_path):
+    day = 24 * 3600
+    now = [time.time()]
+    manager = _manager(tmp_path, now)
+    stale = tmp_path / ("D" * 32 + ".mkv")
+    _touch(stale, 20 * day)
+    assert stale.exists()
+    now[0] += portal_uploads.SWEEP_INTERVAL_SECONDS + 1
+    manager.sweep_stale()
+    assert not stale.exists()
+
+
+def test_periodic_sweep_is_limited_to_once_per_interval(tmp_path):
+    day = 24 * 3600
+    now = [time.time()]
+    manager = _manager(tmp_path, now)
+    fresh_stale = tmp_path / ("E" * 32 + ".mkv")
+    _touch(fresh_stale, 20 * day)
+    manager.sweep_stale()  # still inside the interval opened at start-up
+    assert fresh_stale.exists()
+    now[0] += portal_uploads.SWEEP_INTERVAL_SECONDS + 1
+    manager.sweep_stale()
+    assert not fresh_stale.exists()
+
+
+def test_recent_upload_survives_periodic_sweep(tmp_path):
+    day = 24 * 3600
+    now = [time.time()]
+    manager = _manager(tmp_path, now)
+    recent = tmp_path / ("F" * 32 + ".mp4")
+    _touch(recent, 2 * day)
+    now[0] += portal_uploads.SWEEP_INTERVAL_SECONDS + 1
+    manager.sweep_stale()
+    assert recent.exists()
