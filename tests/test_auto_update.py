@@ -718,3 +718,27 @@ def test_cycle_does_not_flip_if_another_update_finished_during_download(tmp_path
         tip_fn=lambda: TIP, stage_fn=stage, probe_fn=lambda _stage: True,
         log=lambda _: None) == "none"
 
+
+
+def test_timer_health_probe_uses_installed_venv_when_stage_has_none(tmp_path, monkeypatch):
+    import managed_probe
+    stage = tmp_path / "stage"
+    (stage / "src").mkdir(parents=True)
+    (stage / "src" / "cast_control.py").write_text("pass\n", encoding="utf-8")
+    installed = tmp_path / "installed"
+    runtime = installed / ".venv" / "bin" / "python"
+    runtime.parent.mkdir(parents=True)
+    runtime.touch()
+    seen = []
+
+    def probe(candidate, *, fallback_python=None):
+        seen.append((candidate, fallback_python))
+        return fallback_python == runtime
+
+    monkeypatch.setattr(managed_probe, "default_probe", probe)
+    assert A.health_probe(stage, installed=installed,
+                          run=lambda *a, **k: subprocess.CompletedProcess(a, 0))
+    assert seen == [(stage, runtime)]
+    runtime.unlink()
+    assert not A.health_probe(stage, installed=installed,
+                              run=lambda *a, **k: subprocess.CompletedProcess(a, 0))
