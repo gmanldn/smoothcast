@@ -153,8 +153,14 @@ class PortalRoomController:
         if isinstance(state, dict):
             import stream_health
 
-            # Tiny bounded file written by the HLS server process (#49).
-            measured = stream_health.read_snapshot(paths.cache_dir())
+            # Cross-process telemetry is advisory; disk I/O must not delay
+            # the GTK status/seek tick or incoming web control commands.
+            from cast_widgets import Async
+
+            reader = getattr(w, "_portal_health_reader", None)
+            if reader is None:
+                reader = w._portal_health_reader = stream_health.SnapshotReader()
+            measured = reader.get(paths.cache_dir, Async.run)
             if measured is not None:
                 state["stream_health"] = measured
             chapters = getattr(getattr(w, "media", None), "chapters", ()) or ()
