@@ -17,7 +17,7 @@ name the tracking issue.
 | Picture and video adjustments | `src/preferences_picture_ui.py` | none | gap (#635) |
 | Audio tracks, delay and volume | `src/cast_control.py::_adjust_audio_delay` | `#volume` | partial (#635) |
 | Chapters | `src/cast_ui.py::_build_chapters_menu` | `#chapterJump` | present |
-| Queue / Up Next | `src/cast_queue.py::queue_list` | `#queuePanel` `#queue` | present |
+| Queue / Up Next | `src/cast_ui.py::queue_list` | `#queuePanel` `#queue` | present |
 | Local preview | `src/cast_ui.py::PreviewScreen()` | none | gap (#635) |
 | Host settings and display name | `src/preferences_ui.py` | `#advancedPanel` | partial (#635) |
 | Find and link acquisition | `src/link_acquisition.py` | `#findPanel` | present |
