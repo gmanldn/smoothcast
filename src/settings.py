@@ -13,9 +13,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 import math
 
-import accent as accent_presets
-import density as density_presets
-
 UPDATE_CHANNELS = ("develop", "main")
 COLOR_SCHEMES = ("default", "force-light", "prefer-dark")
 
@@ -34,13 +31,19 @@ def _port(cfg: dict, key: str, default: int = 0) -> int:
 
 @dataclass(frozen=True)
 class AppearanceSettings:
-    accent: str = accent_presets.DEFAULT_ID
-    density: str = density_presets.DEFAULT_ID
+    # accent.py and density.py own the preset ids but belong to the ui layer, so this
+    # core module imports them lazily rather than at import time (ARCH-02, #690). The
+    # defaults below mirror accent.DEFAULT_ID and density.DEFAULT_ID; the equality
+    # checks in tests/test_settings_audio_playback.py keep the two in step.
+    accent: str = "default"
+    density: str = "comfortable"
     auto_theme: bool = False
     color_scheme: str = "prefer-dark"
 
     @classmethod
     def from_config(cls, cfg: dict) -> "AppearanceSettings":
+        import accent as accent_presets
+        import density as density_presets
         return cls(accent=accent_presets.normalize(cfg.get("accent")),
                    density=density_presets.normalize(cfg.get("density")),
                    auto_theme=_flag(cfg, "auto_theme", False),
