@@ -19,10 +19,12 @@ from pathlib import Path
 
 class InstalledRunner:
     def __init__(self, root, *, stage_root, installed_rev, latest, stage, spawn_apply, busy=lambda: False,
-                 preserve=lambda: False, intent=None, quit_app=lambda: None, channel: str = "develop") -> None:
+                 preserve=lambda: False, intent=None, quit_app=lambda: None, channel: str = "develop",
+                 qualified=lambda _sha: True) -> None:
         self.root, self.stage_root, self.channel = Path(root), Path(stage_root), channel
         self._rev, self._latest, self._stage = installed_rev, latest, stage
         self._spawn, self._busy, self._preserve = spawn_apply, busy, preserve
+        self._intent, self._quit, self._qualified = intent, quit_app, qualified
         self._intent, self._quit = intent, quit_app
         self._lock = threading.Lock()
         self.state, self.message, self.behind, self.tip = "idle", "Not checked yet.", 0, None
@@ -61,12 +63,21 @@ class InstalledRunner:
         except Exception as exc:  # noqa: BLE001 - any staging failure leaves the install untouched
             self._set("failed", f"A newer build exists but could not be prepared: {exc}", 0)
             return self.snapshot()
+        try:
+            qualified = bool(self._qualified(tip))
+        except Exception:  # noqa: BLE001 - an unavailable verdict must not advertise a ready update
+            qualified = False
+        if not qualified:
+            self._set("waiting", "A newer build is downloaded; waiting for its safety check.", 1, tip)
+            return self.snapshot()
         self._set("available", "A newer build is downloaded and ready; installing takes a moment.", 1, tip)
         return self.snapshot()
 
     def apply(self, *, confirmed: bool = False) -> dict:
         with self._lock:
             if self.state != "available" or not self.tip:
+                if self.state == "waiting":
+                    return {"ok": False, "message": "The update is waiting for its safety check."}
                 return {"ok": False, "message": "No update is ready. Check for updates first."}
             tip = self.tip
             keep = False

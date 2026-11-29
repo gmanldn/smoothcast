@@ -30,10 +30,50 @@ QUIET_S = 120.0          # an upload/transfer file touched this recently means "
 KEEP_STAGED = 2
 _SHA = re.compile(r"[0-9a-f]{40}")
 _TRANSFER_GLOBS = ("*.partial", ".*.upload.tmp")
+REGRESSION_WORKFLOW = "develop-regressions.yml"
+API_ROOT = "https://api.github.com/repos/gmanldn/smoothcast"
+VERDICT_TIMEOUT = 8.0
+MAX_VERDICT_BYTES = 65536
+MAX_VERDICT_RUNS = 20
+MAX_CANDIDATE_HISTORY = 100
+MAX_RECENT_GREEN_RUNS = 8
 
 
 class StageError(RuntimeError):
     pass
+
+
+def _stage_state(stage_root: Path) -> dict:
+    import json
+    try:
+        value = json.loads((Path(stage_root) / "staged.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _write_stage_state(stage_root: Path, state: dict) -> None:
+    """Best-effort owner-only display metadata; never an activation credential."""
+    import json
+    path = Path(stage_root) / "staged.json"
+    tmp = path.with_name(path.name + ".tmp")
+    try:
+        Path(stage_root).mkdir(parents=True, exist_ok=True)
+        tmp.write_text(json.dumps(state, sort_keys=True) + "\n", encoding="utf-8")
+        if os.name != "nt":
+            os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
+def record_verdict(stage_root: Path, sha: str, qualified: bool, *, now: float | None = None) -> None:
+    """Remember the last verdict for the current stage so Preferences can stay honest offline."""
+    state = _stage_state(stage_root)
+    if state.get("commit") != sha:
+        return
+    state.update({"qualified": bool(qualified), "checked_at": int(time.time() if now is None else now)})
+    _write_stage_state(stage_root, state)
 
 
 def next_delay(failures: int = 0, rng=random.random) -> float:
@@ -61,6 +101,140 @@ def latest_tip(*, origin: str = ORIGIN, run=subprocess.run) -> str | None:
     return tip if sep and ref == BRANCH and _SHA.fullmatch(tip) else None
 
 
+def _verdict_payload(url: str) -> object:
+    """One bounded anonymous GET of the public Actions API; never sends credentials."""
+    import json
+    import urllib.request
+    request = urllib.request.Request(url, headers={
+        "Accept": "application/vnd.github+json",
+        "User-Agent": "smoothcast-updater",
+        "X-GitHub-Api-Version": "2022-11-28",
+    })
+    with urllib.request.urlopen(request, timeout=VERDICT_TIMEOUT) as response:
+        if getattr(response, "status", 200) != 200:
+            raise ValueError("verdict endpoint refused the request")
+        raw = response.read(MAX_VERDICT_BYTES + 1)
+    if len(raw) > MAX_VERDICT_BYTES:
+        raise ValueError("verdict response is too large")
+    return json.loads(raw.decode("utf-8"))
+
+
+def qualified_regression(sha: str, *, fetch=_verdict_payload) -> bool:
+    """True only when every run for this exact SHA completed green.
+
+    The push-triggered regression gate produces the verdict. Pending, failed,
+    cancelled, missing, offline, rate-limited or malformed results never qualify
+    a build, so automatic activation stays deferred instead of guessing.
+    """
+    if not _SHA.fullmatch(sha or ""):
+        return False
+    url = (f"{API_ROOT}/actions/workflows/{REGRESSION_WORKFLOW}/runs"
+           f"?head_sha={sha}&per_page={MAX_VERDICT_RUNS}")
+    try:
+        payload = fetch(url)
+    except Exception:  # noqa: BLE001 - an unavailable verdict never qualifies
+        return False
+    runs = payload.get("workflow_runs") if isinstance(payload, dict) else None
+    if not isinstance(runs, list) or not 0 < len(runs) <= MAX_VERDICT_RUNS:
+        return False
+    exact = [run for run in runs if isinstance(run, dict) and run.get("head_sha") == sha]
+    return bool(exact) and all(
+        run.get("status") == "completed" and run.get("conclusion") == "success"
+        for run in exact)
+
+
+def _first_parent_history(repo: Path, ref: str, run=subprocess.run) -> list[str]:
+    """Bound the release lineage; never select a side-branch commit."""
+    raw = _git("rev-list", "--first-parent", f"--max-count={MAX_CANDIDATE_HISTORY}",
+               ref, cwd=repo, timeout=15.0, run=run)
+    commits = raw.splitlines()
+    if not commits or len(commits) > MAX_CANDIDATE_HISTORY or any(
+            not _SHA.fullmatch(commit) for commit in commits):
+        raise StageError("could not prove develop release history")
+    return commits
+
+
+def latest_qualified_tip(stage_root: Path, installed_rev: str | None, *,
+                         tip_fn=latest_tip, verdict_fn=qualified_regression,
+                         fetch=_verdict_payload, run=subprocess.run) -> str | None:
+    """Prefer a newer green release even while the moving branch tip is pending.
+
+    The recent-success API is only a hint. Git first-parent history determines
+    ordering and membership; the exact-SHA verdict is independently rechecked.
+    If no older candidate is proven, retain the existing tip/wait behavior.
+    """
+    tip = tip_fn()
+    if not tip or tip == installed_rev or not _SHA.fullmatch(installed_rev or ""):
+        return tip
+    if verdict_fn(tip):
+        return tip
+    try:
+        url = (f"{API_ROOT}/actions/workflows/{REGRESSION_WORKFLOW}/runs"
+               f"?branch=develop&status=success&per_page={MAX_RECENT_GREEN_RUNS}")
+        payload = fetch(url)
+        runs = payload.get("workflow_runs") if isinstance(payload, dict) else None
+        if not isinstance(runs, list) or len(runs) > MAX_RECENT_GREEN_RUNS:
+            return tip
+        green = {item["head_sha"] for item in runs if isinstance(item, dict)
+                 and isinstance(item.get("head_sha"), str) and _SHA.fullmatch(item["head_sha"])
+                 and item.get("status") == "completed" and item.get("conclusion") == "success"}
+        if not green:
+            return tip
+        Path(stage_root).mkdir(parents=True, exist_ok=True)
+        cache = _sync_cache(Path(stage_root), ORIGIN, run)
+        history = _first_parent_history(cache, BRANCH, run)
+        # Require the selected tip to still be on the fetched branch and
+        # inspect only revisions at or before that snapshot.
+        if tip not in history:
+            return tip
+        for candidate in history[history.index(tip):]:
+            if candidate == installed_rev:
+                break
+            if candidate in green and is_forward(cache, installed_rev, candidate, run=run):
+                if verdict_fn(candidate):
+                    return candidate
+    except (OSError, ValueError, StageError, subprocess.SubprocessError):
+        pass
+    return tip
+
+
+_SYNTAX_CHECK = (
+    "import ast,pathlib;"
+    "paths=[*pathlib.Path('src').rglob('*.py'),*pathlib.Path('setup').rglob('*.py')];"
+    "[ast.parse(p.read_text(encoding='utf-8')) for p in paths];"
+    "ast.parse(pathlib.Path('sc.py').read_text(encoding='utf-8'))")
+
+
+def health_probe(stage: Path, *, installed: Path | None = None, env_ok=None, run=subprocess.run) -> bool:
+    """GUI-free pre-activation check: every staged source parses and the runtime is usable.
+
+    Parsing catches a candidate that could never start without executing it or
+    writing bytecode into the verified checkout. ``managed_probe`` then checks the
+    interpreter, GTK/cast imports and media tools. Anything unverifiable is False.
+    """
+    import sys
+    stage = Path(stage)
+    if not (stage / "src" / "cast_control.py").is_file():
+        return False
+    try:
+        done = run([sys.executable, "-c", _SYNTAX_CHECK], cwd=str(stage),
+                   capture_output=True, timeout=120, check=False)
+        if done.returncode != 0:
+            return False
+        if env_ok is None:
+            import managed_probe
+            # The systemd timer may run under system Python, which has no
+            # SmoothCast dependencies. A source stage has no venv yet; check
+            # it against the existing installed runtime, without changing it.
+            root = Path(installed) if installed is not None else Path(__file__).resolve().parents[1]
+            runtime = next((root / part for part in managed_probe.VENV_PYTHONS
+                            if (root / part).is_file()), None)
+            env_ok = lambda candidate: managed_probe.default_probe(candidate, fallback_python=runtime)
+        return bool(env_ok(stage))
+    except Exception:  # noqa: BLE001 - an unverifiable stage must never be activated
+        return False
+
+
 def stage_candidate(stage_root: Path, tip: str, *, origin: str = ORIGIN, run=subprocess.run) -> Path:
     """Clone develop at exactly ``tip`` into ``stage_root/<sha12>`` (reused when already staged).
 
@@ -69,33 +243,56 @@ def stage_candidate(stage_root: Path, tip: str, *, origin: str = ORIGIN, run=sub
     if origin != ORIGIN or not _SHA.fullmatch(tip or ""):
         raise StageError("candidate is not an exact commit from the official origin")
     final = Path(stage_root) / tip[:12]
-    try:
-        if final.is_dir() and _git("rev-parse", "HEAD", cwd=final, timeout=10.0, run=run) == tip:
-            return final
-    except (OSError, subprocess.SubprocessError):
-        shutil.rmtree(final, ignore_errors=True)
+    if final.exists() or final.is_symlink():
+        # Never remove a stage another installer may already be reading.
+        # A reused checkout must still match the pinned revision and be clean.
+        _verify_stage(final, tip, run)
+        return final
     Path(stage_root).mkdir(parents=True, exist_ok=True)
     scratch = Path(tempfile.mkdtemp(prefix=".stage-", dir=stage_root))
     try:
         cache = _sync_cache(Path(stage_root), origin, run)
-        if _git("rev-parse", "refs/heads/develop", cwd=cache, timeout=10.0, run=run) != tip:
-            raise StageError("develop advanced during download; will retry next cycle")
+        if tip not in _first_parent_history(cache, BRANCH, run):
+            raise StageError("candidate is not on recent develop release history")
         work = scratch / "src"
-        _git("clone", "--quiet", "--shared", "--branch", "develop", str(cache), str(work),
+        # A normal local clone owns its object references. Unlike --shared,
+        # deleting/rebuilding the download cache cannot invalidate this stage.
+        _git("clone", "--quiet", "--branch", "develop", str(cache), str(work),
              timeout=120.0, run=run)
-        if _git("rev-parse", "HEAD", cwd=work, timeout=10.0, run=run) != tip:
-            raise StageError("develop advanced during download; will retry next cycle")
+        if tip not in _first_parent_history(work, BRANCH, run):
+            raise StageError("candidate is not on cloned develop release history")
         _verify_signature_if_present(work, tip, run)
         _git("-c", "core.hooksPath=/dev/null", "reset", "--hard", tip, cwd=work, timeout=60.0, run=run)
-        if final.exists():
-            shutil.rmtree(final, ignore_errors=True)
-        os.replace(work, final)
+        _verify_stage(work, tip, run)
+        if final.exists() or final.is_symlink():
+            _verify_stage(final, tip, run)
+        else:
+            os.replace(work, final)
     except (OSError, subprocess.SubprocessError) as exc:
         raise StageError(f"staging failed: {type(exc).__name__}") from exc
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
+    state = _stage_state(stage_root)
+    if state.get("commit") != tip:
+        state = {"commit": tip, "staged_at": int(time.time())}
+    _write_stage_state(stage_root, state)
     prune(stage_root)
     return final
+
+
+def _verify_stage(work: Path, tip: str, run) -> None:
+    """Recheck a staged checkout before reuse; never execute its bootstrap to verify it."""
+    try:
+        if work.is_symlink() or not work.is_dir():
+            raise StageError("staged path is not a private checkout directory")
+        if _git("rev-parse", "HEAD", cwd=work, timeout=10.0, run=run) != tip:
+            raise StageError("staged revision does not match pinned candidate")
+        if _git("status", "--porcelain", "--untracked-files=all", cwd=work,
+                timeout=30.0, run=run):
+            raise StageError("staged checkout has local changes; refusing activation")
+        _verify_signature_if_present(work, tip, run)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise StageError("staged checkout could not be verified") from exc
 
 
 def _sync_cache(stage_root: Path, origin: str, run) -> Path:
@@ -151,7 +348,7 @@ def transfers_busy(roots, *, now: float | None = None, quiet_s: float = QUIET_S)
 
 def decide_flip(*, installed: bool, enabled: bool, running_commit: str | None, staged_commit: str | None,
                 primaries: int, playback: bool, handoff_ok: bool,
-                transfers: bool | None) -> tuple[str, str]:
+                transfers: bool | None, qualified: bool = False) -> tuple[str, str]:
     """Pure gate: (action, message). Actions: none | wait | start | flip. Unknown facts fail closed."""
     if not installed:
         return "none", "Not an installed build; it updates through its checkout."
@@ -161,6 +358,8 @@ def decide_flip(*, installed: bool, enabled: bool, running_commit: str | None, s
         return "none", "No newer build is staged."
     if staged_commit == running_commit:
         return "none", "Already running the staged build."
+    if not qualified:
+        return "wait", "Update staged; exact-SHA regression verdict is not green yet."
     if transfers is not False:
         return "wait", "Update staged; waiting for uploads or mesh transfers to finish."
     if primaries == 0:
@@ -176,10 +375,13 @@ def decide_flip(*, installed: bool, enabled: bool, running_commit: str | None, s
 # ---- one automatic cycle -------------------------------------------------------------------
 
 def run_once(installed: Path, *, stage_root: Path, facts, flip, apply, enabled: bool = True,
-             tip_fn=latest_tip, stage_fn=stage_candidate, log=print) -> str:
+             tip_fn=latest_tip, stage_fn=stage_candidate, verdict_fn=None,
+             probe_fn=health_probe, log=print) -> str:
     """Check, stage and (only when the gate allows) switch. Returns the action taken.
 
     ``facts(installed)`` -> dict(running_commit, primaries, playback, handoff_ok, transfers);
+    ``verdict_fn(sha)`` -> True only for an exact-SHA green regression verdict;
+    ``probe_fn(stage)`` -> True only when the staged tree and runtime pass the GUI-free probe;
     ``flip(stage, tip)`` hands the running primary off and installs; ``apply(stage, tip)`` installs
     when nothing is running. Every failure is a quiet "none": the running node is never touched.
     """
@@ -202,10 +404,30 @@ def run_once(installed: Path, *, stage_root: Path, facts, flip, apply, enabled: 
     except StageError as exc:
         log(f"SmoothCast update: {exc}")
         return "none"
+    try:
+        healthy = bool(probe_fn(stage))
+    except Exception:  # noqa: BLE001 - an unverifiable stage must not be activated
+        healthy = False
+    if not healthy:
+        log("SmoothCast update: staged build failed the GUI-free health probe; current build kept.")
+        return "wait"
+    # Staging can take minutes. Never use the pre-download playback, transfer
+    # or singleton snapshot to authorise stopping the current primary.
+    try:
+        f = facts(Path(installed))
+    except Exception as exc:  # noqa: BLE001 - unknown live state must defer activation
+        log(f"SmoothCast update: staged; live safety check failed ({type(exc).__name__}).")
+        return "wait"
+    try:
+        qualified = bool(verdict_fn(tip)) if verdict_fn is not None else False
+    except Exception:  # noqa: BLE001 - an unavailable verdict must defer activation
+        qualified = False
+    record_verdict(Path(stage_root), tip, qualified)
     action, message = decide_flip(
         installed=True, enabled=enabled, staged_commit=tip, running_commit=f.get("running_commit"),
         primaries=f.get("primaries", 1), playback=bool(f.get("playback", True)),
-        handoff_ok=bool(f.get("handoff_ok", False)), transfers=f.get("transfers"))
+        handoff_ok=bool(f.get("handoff_ok", False)), transfers=f.get("transfers"),
+        qualified=qualified)
     log(f"SmoothCast update: {message}")
     if action == "flip":
         return "flip" if flip(stage, tip) else "wait"
@@ -338,6 +560,112 @@ def install_build(installed: Path, stage: Path, tip: str, *, run=subprocess.run,
     return done.returncode == 0 and checkout_refresh.installed_revision(Path(installed)) == tip
 
 
+_ROLLBACK_SKIP = {".git", ".venv", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache",
+                  ".tox", "build", "dist", ".coverage", ".DS_Store"}
+
+
+def _rollback_ignore(_directory, names):
+    return {name for name in names if name in _ROLLBACK_SKIP or name.endswith(".pyc")}
+
+
+def _snapshot_revision(path: Path) -> str | None:
+    try:
+        lines = (Path(path) / "src" / ".smoothcast-build").read_text(encoding="ascii").splitlines()
+    except (OSError, UnicodeError):
+        return None
+    value = lines[0].strip().lower() if lines else ""
+    return value if _SHA.fullmatch(value) else None
+
+
+def _prune_snapshots(root: Path, *, keep: int = 2) -> None:
+    try:
+        entries = sorted((p for p in root.iterdir() if p.is_dir() and not p.is_symlink()),
+                         key=lambda p: p.stat().st_mtime, reverse=True)
+    except OSError:
+        return
+    for stale in entries[keep:]:
+        import shutil
+        shutil.rmtree(stale, ignore_errors=True)
+
+
+def snapshot_install(installed: Path, cache_root: Path, *, log=print) -> Path | None:
+    """Copy the current app-managed sources for rollback. Never touches .venv or user data."""
+    _paths(installed)
+    import checkout_refresh
+    import install_location
+    import shutil
+    import tempfile
+    installed = Path(installed)
+    previous = checkout_refresh.installed_revision(installed)
+    if previous is None:
+        return None
+    root = Path(cache_root) / "rollback"
+    destination = root / previous
+    if _snapshot_revision(destination) == previous:
+        return destination
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+        temporary = Path(tempfile.mkdtemp(prefix=".snapshot-", dir=root))
+    except OSError as exc:
+        log(f"SmoothCast update: could not prepare a rollback copy ({type(exc).__name__}).")
+        return None
+    try:
+        for name in install_location.APP_DIRS + install_location.APP_FILES:
+            source = installed / name
+            if source.is_dir() and not source.is_symlink():
+                shutil.copytree(source, temporary / name, symlinks=False, ignore=_rollback_ignore)
+            elif source.is_file() and not source.is_symlink():
+                shutil.copy2(source, temporary / name)
+        if _snapshot_revision(temporary) != previous:
+            raise OSError("rollback copy does not prove the running revision")
+        if destination.exists() or destination.is_symlink():
+            shutil.rmtree(temporary, ignore_errors=True)
+            return destination if _snapshot_revision(destination) == previous else None
+        temporary.rename(destination)
+        _prune_snapshots(root)
+        return destination
+    except (OSError, shutil.Error) as exc:
+        shutil.rmtree(temporary, ignore_errors=True)
+        log(f"SmoothCast update: rollback copy failed ({type(exc).__name__}).")
+        return None
+
+
+def restore_install(installed: Path, snapshot: Path, previous: str, *, log=print) -> bool:
+    """Restore the pre-update sources from the snapshot and re-prove the exact revision."""
+    _paths(installed)
+    import checkout_refresh
+    import install_location
+    installed, snapshot = Path(installed), Path(snapshot)
+    if _snapshot_revision(snapshot) != previous:
+        log("SmoothCast update: rollback copy does not match the previous build; not restored.")
+        return False
+    try:
+        marker = (snapshot / "src" / ".smoothcast-build").read_text(encoding="ascii")
+        with install_location.installed_sources(snapshot, installed):
+            (installed / "src" / ".smoothcast-build").write_text(marker, encoding="ascii")
+    except (OSError, ValueError) as exc:
+        log(f"SmoothCast update: could not restore the previous sources ({type(exc).__name__}).")
+        return False
+    return checkout_refresh.installed_revision(installed) == previous
+
+
+def _verify_or_rollback(installed: Path, tip: str, previous: str | None, snapshot: Path | None, *,
+                        log=print) -> bool:
+    if await_live_build(installed, tip, log=log):
+        return True
+    import launch
+    if launch.gui_instances(all_installations=True):
+        # Never replace sources underneath a live process; it may still confirm late.
+        log("SmoothCast update: a running node has not confirmed; leaving sources untouched.")
+        return False
+    if previous and snapshot is not None:
+        log(f"SmoothCast update: {tip[:12]} did not confirm; rolling back to {previous[:12]}.")
+        if restore_install(installed, snapshot, previous, log=log):
+            relaunch(installed)
+            await_live_build(installed, previous, log=log)
+    return False
+
+
 def relaunch(installed: Path) -> None:
     import sys
     detach = ({"creationflags": 0x00000008 | 0x00000200} if os.name == "nt" else {"start_new_session": True})
@@ -399,6 +727,7 @@ def handoff_and_install(installed: Path, stage: Path, tip: str, *, log=print, ti
     If it does not hand off, nothing is changed. If the install fails, the previous build is relaunched.
     """
     _paths(installed)
+    import checkout_refresh
     import launch
     import paths
     import restart_intent
@@ -406,9 +735,15 @@ def handoff_and_install(installed: Path, stage: Path, tip: str, *, log=print, ti
     if len(pids) != 1 or pids != launch.gui_instances(target=installed / "src" / "cast_control.py"):
         return False
     cache = paths.cache_dir()
+    previous = checkout_refresh.installed_revision(Path(installed))
+    snapshot = snapshot_install(Path(installed), cache, log=log) if previous else None
+    if previous and snapshot is None:
+        log("SmoothCast update: rollback copy unavailable; leaving the running node untouched.")
+        return False
     restart_intent.write(cache, pids[0])
     if quit_app is None:
-        quit_app = lambda: request_primary_quit(pids[0])
+        def quit_app():
+            return request_primary_quit(pids[0])
     gone = False
     try:
         if not quit_app():
@@ -434,7 +769,7 @@ def handoff_and_install(installed: Path, stage: Path, tip: str, *, log=print, ti
         log("SmoothCast update: could not verify the new build; restarting the previous one.")
     (launch_app or relaunch)(installed)
     if ok and launch_app is None and target_name() == "linux":
-        return await_live_build(installed, tip, log=log)
+        return _verify_or_rollback(Path(installed), tip, previous, snapshot, log=log)
     return ok
 
 
@@ -445,7 +780,7 @@ def unit_files(installed: Path, python: str) -> dict[str, str]:
     service = (
         "[Unit]\nDescription=SmoothCast self-update check (stage, then switch only when safe)\n\n"
         f"[Service]\nType=oneshot\nExecStart={python} {runner} --run\n"
-        "KillMode=process\nNice=10\nIOSchedulingClass=idle\nTimeoutStartSec=900\n")
+        "KillMode=process\nNice=10\nIOSchedulingClass=idle\nTimeoutStartSec=3600\n")
     timer = (
         "[Unit]\nDescription=Check for a newer SmoothCast develop build every 10 minutes\n\n"
         "[Timer]\nOnBootSec=2min\nOnUnitActiveSec=10min\nRandomizedDelaySec=60\nPersistent=false\n\n"
@@ -497,7 +832,7 @@ def pid_alive(pid: int) -> bool:
 
 def apply_staged(installed: Path, tip: str, *, wait_pid: int | None = None, stage_root: Path | None = None,
                  wait_s: float = 45.0, alive=pid_alive, sleep=time.sleep, install=None,
-                 launch_app=None, log=print) -> bool:
+                 launch_app=None, verdict_fn=None, probe_fn=health_probe, log=print) -> bool:
     """Detached helper: wait for the GUI that asked, install the staged build, relaunch. Never kills anything.
 
     A failed install still relaunches the previous build (the installer rolls itself back).
@@ -509,8 +844,24 @@ def apply_staged(installed: Path, tip: str, *, wait_pid: int | None = None, stag
         import paths
         stage_root = paths.cache_dir() / "staged-develop"
     stage = Path(stage_root) / tip[:12]
+    if verdict_fn is not None:
+        try:
+            qualified = bool(verdict_fn(tip))
+        except Exception:  # noqa: BLE001 - an unavailable verdict must not install
+            qualified = False
+        record_verdict(Path(stage_root), tip, qualified)
+        if not qualified:
+            log("SmoothCast update: exact-SHA regression verdict is not green; nothing changed.")
+            return False
     if not stage.is_dir():
         log("SmoothCast update: the staged build is missing; nothing changed.")
+        return False
+    try:
+        healthy = bool(probe_fn(stage))
+    except Exception:  # noqa: BLE001 - an unverifiable stage must not be installed
+        healthy = False
+    if not healthy:
+        log("SmoothCast update: staged build failed the GUI-free health probe; nothing changed.")
         return False
     if wait_pid:
         deadline = time.monotonic() + wait_s
@@ -519,12 +870,16 @@ def apply_staged(installed: Path, tip: str, *, wait_pid: int | None = None, stag
                 log("SmoothCast update: the running node did not exit; it is untouched.")
                 return False
             sleep(0.1)
+    import checkout_refresh
+    import paths
+    previous = checkout_refresh.installed_revision(Path(installed))
+    snapshot = snapshot_install(Path(installed), paths.cache_dir(), log=log) if previous else None
     ok = (install or install_build)(installed, stage, tip)
     if not ok:
         log("SmoothCast update: could not verify the new build; restarting the previous one.")
     (launch_app or relaunch)(installed)
     if ok and launch_app is None and target_name() == "linux":
-        return await_live_build(installed, tip, log=log)
+        return _verify_or_rollback(Path(installed), tip, previous, snapshot, log=log)
     return ok
 
 
@@ -547,13 +902,20 @@ def main(argv: list[str] | None = None) -> int:
             print(f"SmoothCast update: wrote {path}")
         return 0
     if args.apply:
-        return 0 if apply_staged(installed, args.apply, wait_pid=args.wait_pid) else 1
+        return 0 if apply_staged(installed, args.apply, wait_pid=args.wait_pid,
+                                 verdict_fn=qualified_regression,
+                                 probe_fn=lambda stage: health_probe(stage, installed=installed)) else 1
     if args.run:
         _paths(installed)
         import paths
-        run_once(installed, stage_root=paths.cache_dir() / "staged-develop", facts=gather_facts,
+        import checkout_refresh
+        stage_root = paths.cache_dir() / "staged-develop"
+        run_once(installed, stage_root=stage_root, facts=gather_facts,
+                 tip_fn=lambda: latest_qualified_tip(stage_root, checkout_refresh.installed_revision(installed)),
                  flip=lambda s, t: handoff_and_install(installed, s, t),
-                 apply=lambda s, t: install_build(installed, s, t), enabled=setting_enabled(installed))
+                 apply=lambda s, t: install_build(installed, s, t), enabled=setting_enabled(installed),
+                 verdict_fn=qualified_regression,
+                 probe_fn=lambda stage: health_probe(stage, installed=installed))
         return 0
     parser.print_help()
     return 0

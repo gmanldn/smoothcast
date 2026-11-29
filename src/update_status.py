@@ -41,6 +41,8 @@ class UpdateFacts:
     playing: bool = False
     fault: str | None = None
     staged_commit: str | None = None      # independently verified staged generation
+    pinned: bool = False                  # flat install staging the pinned exact develop SHA
+    qualified: bool | None = None         # last exact-SHA verdict for a pinned stage
 
 
 @dataclass(frozen=True)
@@ -142,7 +144,9 @@ def describe(f: UpdateFacts) -> UpdateStatus:
     if f.phase == "checking":
         return make("checking", "Checking for updates…", "This does not interrupt playback.", "cancel")
     # A relaxed read-only check policy never authorises an unsigned activation.
-    untrusted = (f.require_signature or f.phase == "staged") and f.candidate and f.candidate_signed is not True
+    # A pinned flat stage is trusted by its exact SHA, not by a commit signature.
+    untrusted = ((not f.pinned) and (f.require_signature or f.phase == "staged")
+                 and f.candidate and f.candidate_signed is not True)
     if untrusted and (f.phase != "idle" or f.candidate_signed is False):
         if f.candidate_signed is False:
             return make("untrusted", "Update not trusted", FAULTS["bad_signature"], "check_now")
@@ -161,6 +165,16 @@ def describe(f: UpdateFacts) -> UpdateStatus:
         if staged_id == running_id:
             return make("current", "SmoothCast is running the staged build",
                         f"The running build is {short(running_id)}.", "check_now")
+        if f.pinned and f.qualified is not True:
+            detail = (
+                "The new build is downloaded but its exact-build checks have not passed. "
+                "SmoothCast keeps the current version until they do."
+                if f.qualified is False else
+                "The new build is downloaded; its exact-build checks have not finished. "
+                "SmoothCast keeps the current version until they do."
+            )
+            return make("waiting_checks", "Update staged, waiting for its safety check",
+                        detail, "check_now")
         if f.playing:
             return make("awaiting_idle", "Update staged, waiting for playback to end",
                         "It is downloaded and verified but not running. SmoothCast will not restart during "

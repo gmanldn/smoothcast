@@ -1,7 +1,6 @@
 """Front-page "Update and restart" button for the desktop window (#711).
 
-Hidden until the shared ``UpdateRunner`` (attached by the portal host) has found a
-newer commit on the configured channel. Checks run off the GTK thread at most
+Always accessible when the shared ``UpdateRunner`` is attached by the portal host. Checks run off the GTK thread at most
 every ten minutes; the click asks first when something is playing.
 """
 from __future__ import annotations
@@ -16,19 +15,21 @@ CHECK_EVERY_S = 600.0
 
 def should_check(state: str, last_check: float, now: float) -> bool:
     """Only an idle or settled runner is re-checked, and not more often than the interval."""
-    return state in ("idle", "current", "blocked", "failed", "available") and now - last_check >= CHECK_EVERY_S
+    return state in ("idle", "current", "blocked", "failed", "available", "waiting") and now - last_check >= CHECK_EVERY_S
 
 
 def label_for(state: str) -> str | None:
-    return {"available": "Update and restart", "blocked": "Update unavailable", "updating": "Updating…",
-            "restarting": "Restarting…", "failed": "Update failed"}.get(state)
+    return {"available": "Update and restart", "blocked": "Retry update check", "updating": "Updating…",
+            "restarting": "Restarting…", "failed": "Retry update check", "checking": "Checking…",
+            "waiting": "Check update status"}.get(state, "Check for updates")
 
 
 class UpdateButton:
     def __init__(self, window: object) -> None:
         self._window = window
-        self._last = 0.0
-        self.button = Gtk.Button(label="Update and restart", visible=False)
+        self._last = float("-inf")
+        self._pending = False
+        self.button = Gtk.Button(label="Check for updates", visible=True)
         self.button.add_css_class("suggested-action")
         self.button.set_tooltip_text("Pull the latest SmoothCast and restart it")
         self.button.connect("clicked", self._clicked)
@@ -40,7 +41,7 @@ class UpdateButton:
             return
         snap = runner.snapshot()
         now = time.monotonic()
-        if should_check(snap["state"], self._last, now):
+        if not self._pending and should_check(snap["state"], self._last, now):
             self._last = now
             rt = task_runtime.shared()
             rt.submit("network", rt.scope(deadline=60.0), lambda _s: runner.check())
@@ -48,16 +49,35 @@ class UpdateButton:
         self.button.set_visible(text is not None)
         if text:
             self.button.set_label(text)
-            self.button.set_sensitive(snap["state"] == "available")
+            self.button.set_sensitive(not self._pending and snap["state"] not in ("checking", "updating", "restarting"))
             self.button.set_tooltip_text(snap["message"])
 
     def _clicked(self, *_args) -> None:
         runner = getattr(self._window, "update_runner", None)
-        if runner is None:
+        if runner is None or self._pending:
+            return
+        state = runner.snapshot()["state"]
+        if state in ("checking", "updating", "restarting"):
             return
         self.button.set_sensitive(False)
+        if state == "available":
+            self._apply(runner, False)
+            return
+        self._pending = True
+        self._last = time.monotonic()
+        self.button.set_label("Checking…")
+        rt = task_runtime.shared()
+        def complete(_result, error):
+            GLib.idle_add(self._check_done, error)
+        if rt.submit("network", rt.scope(deadline=60.0), lambda _s: runner.check(), complete) is None:
+            self._check_done(True)
 
-        self._apply(runner, False)
+    def _check_done(self, error) -> bool:
+        self._pending = False
+        self.refresh()
+        if error:
+            self.button.set_tooltip_text("Update check failed. Please retry.")
+        return False
 
     def _apply(self, runner, confirmed: bool) -> None:
         rt = task_runtime.shared()
