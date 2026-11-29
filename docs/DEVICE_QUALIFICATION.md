@@ -31,6 +31,24 @@ volume, subtitles, speed, track changes, end of media, and queue advance.
 Records are saved atomically under `data/devices/<id>.yaml`; an existing record
 is preserved unless `--overwrite` is supplied. Avoid names, notes, or other
 details that identify a household, network address, media title, or local file.
+
+Generate synthetic, offline qualification fixtures with FFmpeg. The generator
+uses only `lavfi` sources, writes to the directory you choose, reports codecs
+that are unavailable, and never contacts a receiver:
+
+```sh
+python3 scripts/generate_test_media.py /tmp/smoothcast-device-media
+```
+
+The default pack includes H.264 1080p/4K, HEVC, 10-bit and interlaced video,
+VP9/AV1 when their encoders are installed, AAC/AC-3/E-AC-3/Opus/FLAC audio,
+multi-audio, sidecar and embedded text subtitles, a ten-minute pause/resume
+clip, and an end-of-media clip. `--duration` and `--long-duration` bound fixture
+length; `--dry-run` reports available outputs without writing files. Missing
+encoders are listed as skips, so install the corresponding FFmpeg build before
+claiming that codec was generated or tested. Bitmap subtitle tracks are not
+generated yet; record that scenario as `not_tested` until a fixture is available.
+
 Then check and regenerate the compatibility page:
 
 ```sh
