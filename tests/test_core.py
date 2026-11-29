@@ -235,6 +235,26 @@ class StreamerTests(unittest.TestCase):
             self.assertEqual(streamer.find_subtitles(Path(tmp) / "nonexistent.mkv"), None)
             self.assertEqual(streamer.find_subtitles(video), found)
 
+    def test_subtitle_discovery_only_stats_matching_names_and_stays_fresh(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            video = directory / "Film.mkv"
+            preferred = directory / "Film.en.srt"
+            preferred.write_bytes(b"subtitles")
+            unrelated = [directory / f"Other{i}.srt" for i in range(2000)]
+            unrelated += [directory / "Film2.srt", directory / "Film.mp4"]
+            original_is_file = Path.is_file
+            with mock.patch.object(Path, "iterdir", return_value=iter(unrelated + [preferred])) as scan, \
+                 mock.patch.object(Path, "is_file", autospec=True,
+                                   side_effect=original_is_file) as stat_file:
+                self.assertEqual(streamer.find_subtitles(video), preferred.resolve())
+                scan.assert_called_once_with()
+                stat_file.assert_called_once_with(preferred)
+
+            exact = directory / "Film.srt"
+            exact.write_bytes(b"new subtitles")
+            self.assertEqual(streamer.find_subtitles(video), exact.resolve())
+
     def test_pid_alive(self):
         self.assertFalse(streamer.pid_alive(None))
         self.assertFalse(streamer.pid_alive(0))

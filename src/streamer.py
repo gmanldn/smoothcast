@@ -1185,15 +1185,15 @@ def find_subtitles(path: pathlib.Path) -> pathlib.Path | None:
     """
     stem = path.stem.casefold()
     try:
-        entries = list(path.parent.iterdir())
+        candidates = [
+            entry for entry in path.parent.iterdir()
+            if entry.suffix.lower() in SUBTITLE_EXTS
+            and (entry.stem.casefold() == stem
+                 or entry.stem.casefold().startswith(stem + "."))
+            and entry.is_file()
+        ]
     except OSError:
         return None
-    candidates = [
-        entry for entry in entries if entry.is_file()
-        and entry.suffix.lower() in SUBTITLE_EXTS
-        and (entry.stem.casefold() == stem
-             or entry.stem.casefold().startswith(stem + "."))
-    ]
     if not candidates:
         return None
     candidates.sort(key=lambda entry: (
