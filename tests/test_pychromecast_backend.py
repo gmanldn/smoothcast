@@ -1007,3 +1007,54 @@ def test_volume_falls_back_to_receiver_without_stream_volume():
     backend.scan(timeout=0)
     backend.command("Living Room", "volume", "40")
     assert cast.volume_calls and cast.volume_calls[0][0] == 0.4
+
+
+def test_cold_status_refresh_coalesces_per_receiver_and_retries_after_failure():
+    """#787: one stalled receiver must not hold other status routes hostage."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    a = FakeCast()
+    b = FakeCast(name="Kitchen", host="192.168.1.26")
+    backend, _ = discovered_backend([a, b])
+    backend.scan(timeout=0)
+    a.media_controller.calls.clear()
+    b.media_controller.calls.clear()
+    a.receiver_calls.clear()
+    b.receiver_calls.clear()
+    entered = threading.Event()
+    release = threading.Event()
+
+    def failing_refresh():
+        a.receiver_calls.append("update_status")
+        entered.set()
+        assert release.wait(5), "test failed to release receiver A"
+        raise OSError("simulated receiver refresh failure")
+
+    a.socket_client.receiver_controller.update_status = failing_refresh
+    try:
+        with ThreadPoolExecutor(max_workers=7) as pool:
+            first = pool.submit(backend._refresh_status, str(a.uuid))
+            try:
+                assert entered.wait(2)
+                duplicates = [pool.submit(backend._refresh_status, str(a.uuid))
+                              for _ in range(5)]
+                independent = pool.submit(backend._refresh_status, str(b.uuid))
+                for duplicate in duplicates:
+                    duplicate.result(timeout=2)
+                independent.result(timeout=2)
+                assert a.receiver_calls == ["update_status"]
+                assert b.receiver_calls == ["update_status"]
+                assert b.media_controller.calls == [("update_status",)]
+                assert not first.done()
+            finally:
+                release.set()
+            first.result(timeout=2)
+
+        # A failure must retire the in-flight marker, allowing a real retry.
+        a.socket_client.receiver_controller.update_status = (
+            lambda: a.receiver_calls.append("retry"))
+        backend._refresh_status(str(a.uuid))
+        assert a.receiver_calls == ["update_status", "retry"]
+        assert a.media_controller.calls == [("update_status",), ("update_status",)]
+    finally:
+        backend.close()
