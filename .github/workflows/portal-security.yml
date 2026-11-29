@@ -47,9 +47,14 @@ on:
       - 'tests/test_portal_commands.py'
       - 'tests/test_portal_uploads.py'
       - 'tests/test_portal_screens_http.py'
+      - 'pyproject.toml'
+      - 'setup.py'
       - '.github/workflows/portal-security.yml'
   pull_request:
     branches: [develop]
+    paths-ignore:
+      - '**/*.md'
+      - 'LICENSE'
   workflow_dispatch:
 
 permissions:
@@ -70,9 +75,13 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13'
+          cache: pip
+          cache-dependency-path: pyproject.toml
       - name: Install the application and test dependencies
         run: python -m pip install -e '.[dev]'
       - name: Test loopback room authentication, revocation and uploads
@@ -133,6 +142,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Install GTK and private virtual-display dependencies
         run: |
           sudo apt-get update
