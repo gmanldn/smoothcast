@@ -676,9 +676,28 @@ def _verify_or_rollback(installed: Path, tip: str, previous: str | None, snapsho
     if previous and snapshot is not None:
         log(f"SmoothCast update: {tip[:12]} did not confirm; rolling back to {previous[:12]}.")
         if restore_install(installed, snapshot, previous, log=log):
-            relaunch(installed)
+            try:
+                relaunch(installed)
+            except OSError as exc:
+                log(f"SmoothCast update: previous sources restored, but relaunch failed ({type(exc).__name__}).")
+                return False
             await_live_build(installed, previous, log=log)
     return False
+
+
+def _launch_after_install(installed: Path, tip: str, previous: str | None,
+                          snapshot: Path | None, ok: bool, launch_app, *, log=print) -> bool:
+    """Recover even when spawning the new control plane itself fails."""
+    try:
+        (launch_app or relaunch)(installed)
+    except OSError as exc:
+        log(f"SmoothCast update: could not launch the control plane ({type(exc).__name__}).")
+        if launch_app is None and target_name() == "linux" and ok:
+            return _verify_or_rollback(installed, tip, previous, snapshot, log=log)
+        return False
+    if ok and launch_app is None and target_name() == "linux":
+        return _verify_or_rollback(installed, tip, previous, snapshot, log=log)
+    return ok
 
 
 def relaunch(installed: Path) -> None:
@@ -782,10 +801,7 @@ def handoff_and_install(installed: Path, stage: Path, tip: str, *, log=print, ti
     ok = (install or install_build)(installed, stage, tip)
     if not ok:
         log("SmoothCast update: could not verify the new build; restarting the previous one.")
-    (launch_app or relaunch)(installed)
-    if ok and launch_app is None and target_name() == "linux":
-        return _verify_or_rollback(Path(installed), tip, previous, snapshot, log=log)
-    return ok
+    return _launch_after_install(Path(installed), tip, previous, snapshot, ok, launch_app, log=log)
 
 
 # ---- systemd user timer ---------------------------------------------------------------------
@@ -904,10 +920,7 @@ def apply_staged(installed: Path, tip: str, *, wait_pid: int | None = None, stag
     ok = (install or install_build)(installed, stage, tip)
     if not ok:
         log("SmoothCast update: could not verify the new build; restarting the previous one.")
-    (launch_app or relaunch)(installed)
-    if ok and launch_app is None and target_name() == "linux":
-        return _verify_or_rollback(Path(installed), tip, previous, snapshot, log=log)
-    return ok
+    return _launch_after_install(Path(installed), tip, previous, snapshot, ok, launch_app, log=log)
 
 
 def main(argv: list[str] | None = None) -> int:
