@@ -312,3 +312,58 @@ def test_unknown_length_external_stream_shows_a_moving_marker_not_a_made_up_leng
     widgets = open("src/cast_widgets.py").read()
     assert "unknown_length" in widgets and "self.position % 60.0" in widgets
     assert "unknown_length=" in open("src/cast_session.py").read()
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
+def test_playhead_reuses_pending_tick_and_avoids_unchanged_writes():
+    source = portal._HTML
+    start = source.index("function projectPosition(")
+    end = source.index("let queueRenderKey=", start)
+    harness = r"""
+const assert=require("node:assert/strict");
+let now=0,nextId=0,scheduled=0,cancelled=0,writes=0;
+const timers=new Map(),editingControls=new Set();
+const document={hidden:false};
+let csrf="token",stalePage=false;
+const performance={now:()=>now};
+const clock=pos=>String(Math.floor(pos));
+function setTimeout(fn,delay){assert.equal(delay,200);const id=++nextId;timers.set(id,fn);scheduled++;return id}
+function clearTimeout(id){timers.delete(id);cancelled++}
+const nodes={};
+const $=id=>nodes[id]??=(new Proxy({value:0,textContent:"",hasAttribute:()=>true},
+  {set(target,key,value){writes++;target[key]=value;return true}}));
+function tick(){const [id,fn]=timers.entries().next().value;timers.delete(id);fn()}
+"""
+    scenario = r"""
+const state={state:"PLAYING",position:10,duration:100,rate:1};
+trackPlayhead(state);
+assert.equal(scheduled,1);
+const first=playheadTimer;
+writes=0;
+for(let i=0;i<20;i++)trackPlayhead(state);
+assert.equal(writes,0,"identical snapshots must not mutate the displayed values");
+assert.equal(scheduled,1);assert.equal(cancelled,0);assert.equal(playheadTimer,first);
+now=100;trackPlayhead({...state,position:10.1});
+now=400;tick();
+assert.equal(scheduled,2);assert.equal(timers.size,1);
+assert.ok(Math.abs($("progress").value-10.4)<1e-9);
+editingControls.add("seek");
+$("seek").value=75;$("elapsed").textContent="75";
+now=500;trackPlayhead({...state,position:10.5});
+assert.equal($("seek").value,75);assert.equal($("elapsed").textContent,"75");
+editingControls.clear();
+trackPlayhead({...state,state:"PAUSED",position:12});
+assert.equal(timers.size,0);assert.equal(cancelled,1);
+assert.equal($("seek").value,12);
+trackPlayhead({...state,position:100});
+assert.equal(timers.size,0);
+trackPlayhead({...state,position:20});
+assert.equal(timers.size,1);
+document.hidden=true;trackPlayhead(state);
+assert.equal(timers.size,0);
+document.hidden=false;
+trackPlayhead(state);assert.equal(timers.size,1);
+csrf="";trackPlayhead(state);assert.equal(timers.size,0);
+"""
+    subprocess.run(["node", "-"], input=harness + source[start:end] + scenario,
+                   check=True, text=True, timeout=8)
