@@ -15,6 +15,22 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import portal_uploads
 
 
+@pytest.fixture(autouse=True)
+def _isolate_growing_http():
+    """Keep growing_http's process-global slots independent per test.
+
+    UploadManager.close() intentionally retains partials owned by a progressive
+    cast, so early-cast registrations survive in the shared module by design.
+    Because that table is bounded, one test's leftovers would otherwise decline
+    the next test's early cast.
+    """
+    import growing_http
+    with growing_http._lock:
+        growing_http._ARRIVING.clear()
+        growing_http._INPUT_URLS.clear()
+    yield
+
+
 def manager(tmp_path, *, free=10 * 1024**3, early_cast_min_bytes=portal_uploads.EARLY_CAST_MIN_BYTES):
     return portal_uploads.UploadManager(
         tmp_path / "uploads",
