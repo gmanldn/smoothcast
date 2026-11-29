@@ -409,6 +409,15 @@ class DlnaSOAPTests(unittest.TestCase):
         self.assertEqual(connect.call_count, 2)
         self.assertEqual(first.request.call_args, second.request.call_args)
 
+    def test_stop_is_sent_once_when_the_transport_times_out(self):
+        conn = mock.MagicMock()
+        conn.request.side_effect = TimeoutError("response timed out")
+        with mock.patch.object(dlna, "HTTPConnection", return_value=conn) as connect:
+            with self.assertRaisesRegex(dlna.DlnaError, "Stop failed"):
+                dlna.stop(self.renderer)
+        connect.assert_called_once()
+        conn.request.assert_called_once()
+
     def test_set_uri_is_not_retried_after_transport_timeout(self):
         conn = mock.MagicMock()
         conn.request.side_effect = TimeoutError("response timed out")
