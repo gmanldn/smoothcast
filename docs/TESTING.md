@@ -3,11 +3,13 @@
 ## Optional manual validation
 
 Ticket code is integrated through automatically completed PRs targeting
-`develop`; agents do not push directly to it. Tests are not a PR merge
-prerequisite, and the `Verify SmoothCast` workflow is
-launched by `workflow_dispatch` rather than on each push. This optimises
-commit throughput but increases the risk of regressions; an untested commit
-must be labelled **unverified** rather than green.
+`develop`; agents do not push directly to it. The push-triggered `Develop
+regression gate` runs the exact-SHA Linux, macOS and Windows test matrix plus
+Windows artifact qualification. Its `Exact-SHA regression verdict` job is the
+authoritative software gate; optional local tests do not replace it. The
+separate `Verify SmoothCast` workflow is manually dispatched and diagnostic.
+An untested, pending or failed commit must be labelled **unverified** or
+**failed**, never green. See [exact-head regression diagnostic](CI_HEAD_VERDICT.md).
 
 When validation is requested, use targeted headless checks first:
 

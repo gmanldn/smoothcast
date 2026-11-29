@@ -3,8 +3,8 @@
 
     python3 scripts/ci/head_verdict.py [--json] [--head SHA]
 
-Zero exit means current develop passed all observed push workflows, including
-Verify SmoothCast. Pending, deleted, changed and failed heads are never green.
+Zero exit means current develop passed the exact-SHA regression gate and all
+observed push workflows. Manual release and hardware qualification are separate.
 No stored tokens, CI writes, GUI, daemon, or third-party Python dependencies.
 """
 from __future__ import annotations
@@ -17,13 +17,8 @@ import sys
 from typing import Any, Callable
 
 REPOSITORY = "gmanldn/smoothcast"
-VERIFY = "Verify SmoothCast"
-PROMOTION = "Promote verified release to main"
-REQUIRED = frozenset({
-    "Test lane", "Fast syntax", "Ruff lint", "Type check (mypy)",
-    "Dependency audit (pip-audit)", "Mesh protocol safety (headless)",
-    "Startup import budget",
-})
+GATE = "Develop regression gate"
+VERDICT_JOB = "Exact-SHA regression verdict"
 SHA = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
 REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\Z")
 
@@ -91,7 +86,7 @@ def inspect(
     current = _head(read(f"{root}/git/ref/heads/develop"))
     result: dict[str, Any] = {
         "repository": repository, "head": current, "run": None, "url": None,
-        "software": "unknown", "release": "unknown", "verdict": "unknown",
+        "software": "unknown", "release": "not_applicable", "verdict": "unknown",
         "software_qualified": False,
         "checks": {}, "blockers": [],
     }
@@ -110,20 +105,20 @@ def inspect(
         and item.get("head_sha") == current and item.get("event") == "push"
         and item.get("head_branch") in ("develop", None)
     ]
-    verify_runs = [run for run in selected if run.get("name") == VERIFY]
-    if not verify_runs:
-        result["blockers"] = ["no push Verify SmoothCast run at exact develop SHA"]
+    gate_runs = [run for run in selected if run.get("name") == GATE]
+    if not gate_runs:
+        result["blockers"] = ["no push Develop regression gate run at exact develop SHA"]
         return result
-    verify = max(verify_runs, key=_run_number)
-    run_id = _run_number(verify)[0]
+    gate = max(gate_runs, key=_run_number)
+    run_id = _run_number(gate)[0]
     result["run"] = run_id
-    result["url"] = verify.get("html_url") or (
+    result["url"] = gate.get("html_url") or (
         f"https://github.com/{repository}/actions/runs/{run_id}"
     )
     other: dict[str, dict[str, Any]] = {}
     for run in selected:
         name = run.get("name")
-        if not isinstance(name, str) or name == VERIFY:
+        if not isinstance(name, str) or name == GATE:
             continue
         if name not in other or _run_number(run) > _run_number(other[name]):
             other[name] = run
@@ -154,62 +149,39 @@ def inspect(
         by_name[name] = job
     problems = []
     pending = []
-    missing = sorted(REQUIRED - by_name.keys())
-    if missing:
-        pending.extend(f"missing required job: {name}" for name in missing)
-    for name, job in by_name.items():
-        if name == PROMOTION:
-            continue
-        status, conclusion = job.get("status"), job.get("conclusion")
-        if _pending(conclusion, status):
-            pending.append(f"{name}: pending")
-        elif status == "completed" and (
-            conclusion == "success" or
-            (conclusion == "skipped" and name not in REQUIRED)
-        ):
-            continue
-        else:
-            problems.append(f"{name}: {conclusion or status or 'unknown'}")
+    verdict_job = by_name.get(VERDICT_JOB)
+    if verdict_job is None:
+        pending.append(f"missing required job: {VERDICT_JOB}")
+    elif _pending(verdict_job.get("conclusion"), verdict_job.get("status")):
+        pending.append(f"{VERDICT_JOB}: pending")
+    elif verdict_job.get("status") != "completed" or verdict_job.get("conclusion") != "success":
+        problems.append(f"{VERDICT_JOB}: {verdict_job.get('conclusion') or 'unknown'}")
     for name, state in statuses.items():
         if state == "failed":
             problems.append(f"{name}: failed")
         elif state == "pending":
             pending.append(f"{name}: pending")
+    if gate.get("status") == "completed" and gate.get("conclusion") not in ("success", None):
+        problems.append(f"{GATE}: {gate.get('conclusion')}")
+    elif _pending(gate.get("conclusion"), gate.get("status")):
+        pending.append(f"{GATE}: pending")
+    elif gate.get("status") != "completed" or gate.get("conclusion") != "success":
+        problems.append(f"{GATE}: {gate.get('conclusion') or gate.get('status') or 'unknown'}")
     if problems:
         result["software"] = "failed"
     elif pending:
         result["software"] = "pending"
     else:
         result["software"] = "passed"
-    promote = by_name.get(PROMOTION)
-    if promote is None:
-        result["release"] = "pending" if verify.get("status") != "completed" else "unknown"
-    elif _pending(promote.get("conclusion"), promote.get("status")):
-        result["release"] = "pending"
-    elif promote.get("status") == "completed":
-        result["release"] = {
-            "success": "passed", "skipped": "not_required",
-        }.get(promote.get("conclusion"), "blocked")
-    if not problems and not pending and verify.get("status") == "completed" and (
-        verify.get("conclusion") != "success"
-        and result["release"] not in ("blocked",)
-    ):
-        problems.append(f"{VERIFY}: {verify.get('conclusion') or 'unknown'}")
-        result["software"] = "failed"
-    if result["release"] == "blocked":
-        problems.append(f"{PROMOTION}: blocked")
-    if result["release"] == "unknown":
-        pending.append(f"{PROMOTION}: no conclusive job")
-    if verify.get("status") != "completed":
-        pending.append(f"{VERIFY}: not complete")
+    # This report covers software regression only. Publishing and device checks
+    # remain owner-directed and must never be inferred from this gate.
+    result["release"] = "not_applicable"
     result["blockers"] = (problems + pending)[:12]
     if problems:
         result["verdict"] = "failed"
-    elif pending or result["release"] == "pending":
+    elif pending:
         result["verdict"] = "pending"
-    elif result["software"] == "passed" and result["release"] in (
-        "passed", "not_required"
-    ) and verify.get("conclusion") == "success":
+    elif result["software"] == "passed":
         result["verdict"] = "green"
     else:
         result["verdict"] = "unknown"
@@ -220,21 +192,10 @@ def inspect(
     else:
         # A protected-main policy refusal is not a failure of the validated
         # software. Never infer success from a partial run or missing checks.
-        release_only_failure = (
-            verify.get("conclusion") == "failure"
-            and promote is not None
-            and promote.get("status") == "completed"
-            and promote.get("conclusion") == "failure"
-            and result["release"] == "blocked"
-        )
-        fully_verified = (
-            verify.get("conclusion") == "success"
-            and result["release"] in ("passed", "not_required")
-        )
         result["software_qualified"] = bool(
             result["software"] == "passed"
-            and verify.get("status") == "completed"
-            and (fully_verified or release_only_failure)
+            and gate.get("status") == "completed"
+            and gate.get("conclusion") == "success"
         )
     return result
 
@@ -245,7 +206,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--head", help="expected exact develop commit SHA")
     parser.add_argument("--json", action="store_true", help="compact machine output")
     parser.add_argument("--software-only", action="store_true",
-                        help="exit zero for qualified software even if release promotion was blocked")
+                        help="exit zero only when exact-SHA software checks qualify")
     args = parser.parse_args(argv)
     try:
         result = inspect(args.repo, args.head)
