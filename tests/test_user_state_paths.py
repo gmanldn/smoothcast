@@ -51,3 +51,14 @@ def test_install_database_path_comes_from_shared_paths_layer(monkeypatch, tmp_pa
 
     assert install_store.database_path() == target / install_store.DB_NAME
     assert target.is_dir()
+
+
+def test_hls_cache_keeps_existing_root_during_compatibility_window(monkeypatch, tmp_path):
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "custom-cache"))
+    home = tmp_path / "home"
+
+    assert paths.hls_cache_dir(home) == home / ".cache" / paths.APP_DIR
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    assert paths.hls_cache_dir(home) == home / ".cache" / paths.APP_DIR
