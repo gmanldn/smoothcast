@@ -532,3 +532,31 @@ def test_roster_burst_coalesces_and_never_updates_new_generation(tmp_path):
     assert len(updates) == 2
     assert service._screens[0]["name"] == "current"
 
+
+def test_slow_cache_write_does_not_block_mesh_loop_or_overlap_restart(tmp_path, monkeypatch):
+    service = make(tmp_path, "slow-cache")
+    entered, release, progress = threading.Event(), threading.Event(), threading.Event()
+    assert service.start()
+
+    def blocked(_snapshot):
+        entered.set()
+        release.wait(10)
+
+    monkeypatch.setattr(service.cache, "record_view", blocked)
+    try:
+        service._loop.call_soon_threadsafe(service._save_cache)
+        assert entered.wait(2)
+        service._loop.call_soon_threadsafe(progress.set)
+        assert progress.wait(2)
+        assert service.healthy()
+        service.stop()
+        assert service._retired_cache_writer is not None
+        assert not service.start()
+        assert "cache is still stopping" in service.error
+    finally:
+        release.set()
+        service.stop()
+        if service._retired_cache_writer is not None:
+            assert service._retired_cache_writer.stop(timeout=2)
+    assert service.start()
+    service.stop()
