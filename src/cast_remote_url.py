@@ -21,8 +21,8 @@ class RemoteUrlCastMixin:
             return
         try:
             url = url_control.validate_media_url(value)
-        except ValueError:
-            self.toast("Enter a valid HTTP or HTTPS media URL and try again.", error=True)
+        except ValueError as exc:
+            self.toast(str(exc), error=True)
             return
         if self.busy:
             self.toast("Hold on — finishing the last command")
