@@ -57,7 +57,7 @@ class Runtime:
         self._pools = {k: ThreadPoolExecutor(max_workers=n, thread_name_prefix=f"sc-{k}")
                        for k, n in (limits or LIMITS).items()}
         self._scopes: weakref.WeakSet[Scope] = weakref.WeakSet()
-        self._futures: list[Future] = []
+        self._futures: set[Future] = set()
         self._daemons: list[threading.Thread] = []
         self._lock = threading.Lock()
         self._closed = False
@@ -94,8 +94,15 @@ class Runtime:
             if scope not in self._scopes:
                 self._scopes.add(scope)
             future = self._pools[work_class].submit(run)
-            self._futures = [f for f in self._futures if not f.done()] + [future]
+            self._futures.add(future)
+        # A completed future can invoke this callback immediately. Register
+        # outside the lock to avoid re-entering it on the submitting thread.
+        future.add_done_callback(self._forget_future)
         return future
+
+    def _forget_future(self, future: Future) -> None:
+        with self._lock:
+            self._futures.discard(future)
 
     def spawn_daemon(self, name: str, scope: Scope, fn: Callable[[Scope], None], *,
                      thread_name: str | None = None) -> threading.Thread | None:

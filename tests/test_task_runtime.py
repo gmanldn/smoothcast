@@ -186,3 +186,34 @@ def test_shutdown_cancels_scope_retained_by_deferred_delivery():
     assert ref().cancelled
     callbacks.pop()()
     assert got == []
+
+
+def test_completed_futures_retire_without_another_submission():
+    rt = tr.Runtime(limits={"cpu": 1})
+    release = threading.Event()
+    started = threading.Event()
+    try:
+        first = rt.submit("cpu", rt.scope(), lambda s: release.wait(2))
+        second = rt.submit("cpu", rt.scope(), lambda s: (started.set(), release.wait(2)))
+        assert first is not None and second is not None
+        release.set()
+        assert started.wait(2)
+        # The single worker invokes completion callbacks before taking the next job.
+        with rt._lock:
+            assert first not in rt._futures
+        second.result(2)
+        assert rt.shutdown()
+    finally:
+        release.set()
+        rt.shutdown()
+
+
+def test_fast_completion_does_not_deadlock_submission():
+    rt = tr.Runtime(limits={"cpu": 1})
+    try:
+        for _ in range(200):
+            future = rt.submit("cpu", rt.scope(), lambda s: 42)
+            assert future is not None
+            future.result(2)
+    finally:
+        rt.shutdown()
