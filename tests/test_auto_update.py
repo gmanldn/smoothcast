@@ -225,7 +225,7 @@ def _clone_runner(head, sig="N"):
         if "clone" in cmd:
             Path(cmd[-1]).mkdir(parents=True)
             return ""
-        if "rev-parse" in cmd:
+        if "rev-parse" in cmd or "rev-list" in cmd:
             return head
         if "log" in cmd:
             return sig
@@ -742,3 +742,49 @@ def test_timer_health_probe_uses_installed_venv_when_stage_has_none(tmp_path, mo
     runtime.unlink()
     assert not A.health_probe(stage, installed=installed,
                               run=lambda *a, **k: subprocess.CompletedProcess(a, 0))
+
+
+def test_latest_qualified_tip_prefers_newest_green_first_parent(tmp_path, monkeypatch):
+    installed, green, pending, failed, side = ("a" * 40, "b" * 40, "c" * 40, "d" * 40, "e" * 40)
+    monkeypatch.setattr(A, "_sync_cache", lambda *args: tmp_path)
+    monkeypatch.setattr(A, "_first_parent_history",
+                        lambda *args: [failed, pending, green, installed])
+    monkeypatch.setattr(A, "is_forward", lambda *args, **kw: args[1:] == (installed, green))
+    payload = {"workflow_runs": [
+        {"head_sha": sha, "status": "completed", "conclusion": "success"}
+        for sha in (side, green)]}
+    assert A.latest_qualified_tip(tmp_path, installed, tip_fn=lambda: failed,
+                                 verdict_fn=lambda sha: sha == green,
+                                 fetch=lambda _: payload) == green
+    # A historical success hint is not itself a current verdict.
+    assert A.latest_qualified_tip(tmp_path, installed, tip_fn=lambda: failed,
+                                 verdict_fn=lambda _: False,
+                                 fetch=lambda _: payload) == failed
+
+
+def test_latest_qualified_tip_does_not_choose_older_or_divergent_release(tmp_path, monkeypatch):
+    installed, older, tip = "a" * 40, "b" * 40, "c" * 40
+    monkeypatch.setattr(A, "_sync_cache", lambda *args: tmp_path)
+    monkeypatch.setattr(A, "_first_parent_history", lambda *args: [tip, installed, older])
+    payload = {"workflow_runs": [{"head_sha": older, "status": "completed", "conclusion": "success"}]}
+    assert A.latest_qualified_tip(tmp_path, installed, tip_fn=lambda: tip,
+                                 verdict_fn=lambda sha: sha == older,
+                                 fetch=lambda _: payload) == tip
+
+
+def test_stage_can_pin_recent_first_parent_when_develop_advances(tmp_path):
+    newer = "c" * 40
+
+    def out(cmd):
+        if "clone" in cmd:
+            Path(cmd[-1]).mkdir(parents=True)
+        if "rev-list" in cmd:
+            return newer + "\n" + TIP
+        if "rev-parse" in cmd:
+            return TIP
+        if "log" in cmd:
+            return "N"
+        return ""
+
+    path = A.stage_candidate(tmp_path, TIP, run=_fake(out))
+    assert path == tmp_path / TIP[:12]
