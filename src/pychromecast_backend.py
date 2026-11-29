@@ -19,7 +19,8 @@ from urllib.parse import unquote, urlsplit
 
 import errors
 from castctl import (
-    CastError, Device, NO_DEVICE_MESSAGE, ReceiverInfo, log_backend_failure, validate_manual_target,
+    CastError, COMMAND_TIMEOUT_MESSAGE, Device, NO_DEVICE_MESSAGE, ReceiverInfo,
+    log_backend_failure, validate_manual_target,
 )
 
 
@@ -100,7 +101,9 @@ class _CastStatusListener:
                     or self.backend._casts.get(self.identifier) is not self.cast):
                 return
             awaiting_media = self.identifier in self.backend._awaiting_media_status
-        media_status = self.cast.media_controller.status if not awaiting_media else None
+        cast = self.cast
+        assert cast is not None  # a listener only exists for an admitted connection
+        media_status = cast.media_controller.status if not awaiting_media else None
         self.backend._publish(
             self.identifier, self.backend._status_dict(media_status, status),
             connection=self.cast,
@@ -132,6 +135,12 @@ class PyChromecastBackend:
                 raise CastError("PyChromecast is not installed in this environment") from exc
             discover = discover or pychromecast.get_chromecasts
             connect_from_host = connect_from_host or pychromecast.get_chromecast_from_host
+        try:
+            from pychromecast.error import RequestTimeout
+        except ImportError:
+            self._request_timeout_errors: tuple[type[BaseException], ...] = ()
+        else:
+            self._request_timeout_errors = (RequestTimeout,)
 
         self._discover = discover
         self._connect_from_host = connect_from_host
@@ -475,8 +484,11 @@ class PyChromecastBackend:
                 return False, f"Unsupported Google Cast command: {action}"
         except (TypeError, ValueError):
             return _fail("cast.command_invalid")
-        except Exception:  # noqa: BLE001 - receiver command failure is logged and reported as cast.command_failed
+        except Exception as exc:  # noqa: BLE001 - classify receiver transport failures at this boundary
             log_backend_failure("Google Cast receiver command failed", exc_info=True)
+            if self._request_timeout_errors and isinstance(exc, self._request_timeout_errors):
+                errors.record("cast.receiver_offline")
+                return False, COMMAND_TIMEOUT_MESSAGE
             return _fail("cast.command_failed")
         return True, ""
 
@@ -623,6 +635,8 @@ class PyChromecastBackend:
                     or identifier in self._status_refreshing):
                 return
             cast = self._casts.get(identifier)
+            if cast is None:  # a vanished connection has nothing to refresh
+                return
             self._status_refreshing.add(identifier)
         # Never republish controller objects cached before the disconnect:
         # they may describe media that is no longer playing. The fresh replies

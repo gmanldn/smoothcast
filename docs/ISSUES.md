@@ -24,16 +24,16 @@ python3 scripts/agent.py finish --done "what landed" --next "remaining acceptanc
 `ship` pushes only the ticket branch, creates or reuses a PR into `develop`,
 and requests automatic merge. Agents never push ticket code directly to
 `develop`. `--skip-checks` skips optional local tests, **not** claim or version
-integrity checks. Record skipped checks as UNVERIFIED. `ship` allocates PATCH
-and changelog metadata on the ticket branch. PATCH allocation failure alone
-does not block the source PR. Never claim unrun tests passed.
+integrity checks; record skipped checks as UNVERIFIED and never claim unrun
+tests passed.
 
-Each successful shipment receives a PATCH when allocation succeeds. MINOR and
-MAJOR remain owner-directed. The exact development identity is also the Git SHA
-(`smoothcast --build-id`). The legacy `--assign-patch` option is unnecessary.
-`main` remains entirely owner-controlled. A repository ruleset requires PRs
-for `develop` updates. Raw ticket-branch pushes bypass lease and version
-preflight, so use the coordinator.
+PATCH and changelog are allocated only by the dedicated serial release lane;
+ticket PRs never allocate them and the legacy `--assign-patch` option is
+retired. MINOR and MAJOR remain owner-directed. The exact development identity
+is also the Git SHA (`smoothcast --build-id`); `main` remains entirely
+owner-controlled. A repository ruleset requires PRs for `develop` updates, and
+raw ticket-branch pushes bypass lease and version preflight, so use the
+coordinator.
 
 `python3 scripts/ticket_digest.py --next --label agent-ready` is only a read-only
 fallback: it cannot fully detect concurrent structured comment leases.
@@ -41,18 +41,11 @@ The coordinator's current issue labels (`now`, `next`, `later`, `icebox`)
 prioritise finite, unblocked work. `needs-human`, `needs-split` and `epic`
 are not small-agent pickups.
 
-Measured on 18 November 2026 with 113 open issues at that time:
-
-| Query | Bytes |
-| --- | --- |
-| All open metadata (`number,title,labels,assignees,updatedAt,url`) | 36,144 |
-| All open metadata plus bodies | 143,047 |
-| `ticket_digest.py --limit 30` text | about 2,600 |
-| One issue body (`--show N`) | about 1,200 |
-
-These are byte/character counts, **not** provider-billed tokens. The digest
-removes repeated metadata and bodies from agent context; it does not prove a
-financial saving without an A/B usage measurement.
+Measured on 18 November 2026 (113 open issues): all open metadata
+(`number,title,labels,assignees,updatedAt,url`) is about 36 KB, with bodies
+about 143 KB; `ticket_digest.py --limit 30` is about 2.6 KB and one `--show N`
+body about 1.2 KB. These are byte counts, **not** provider-billed tokens; the
+digest does not prove a financial saving without an A/B usage measurement.
 
 ### Query budget
 
@@ -99,6 +92,18 @@ shipped commits before changing code. `ticket_digest.py --next` is a
 read-only metadata fallback: it excludes stale `in-flight`/assignee items,
 so it must **not** be used as the final ownership check. See
 [coordination](COORDINATION.md) and the **Agent brief** (#511).
+
+### Model lane (advisory)
+
+`agent.py next`/`start` print a `lane:` recommendation (`low`, `standard`,
+`high`, `blocked`) from priority, named files, risk vocabulary, lease state and
+recorded failures; it selects no model automatically. Escalate to `high` for
+updater/trust/concurrency/security/release work, plan-first or multi-module
+changes, repeated failures at one acceptance (two by default) or unclear scope;
+unknown risk always escalates. `blocked` means a live lease or open dependency —
+wait or coordinate. Low cost never justifies skipping claims, tests, security or
+release qualification, and no token/cost saving may be claimed before matched
+verified-ticket metrics exist (AGENT-EFF-01).
 
 ## Priorities, classification and status
 

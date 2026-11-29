@@ -376,18 +376,79 @@ def test_unit_files_are_ten_minute_oneshot_that_does_not_kill_children(tmp_path)
     service, timer = units["smoothcast-update.service"], units["smoothcast-update.timer"]
     assert "Type=oneshot" in service and "KillMode=process" in service
     assert "TimeoutStartSec=3600" in service
-    assert f"/usr/bin/python3 {tmp_path}/setup/auto_update.py --run" in service
+    assert f"WorkingDirectory={tmp_path}" in service
+    assert "Environment=PYTHONPATH=setup:src" in service
+    assert f'ExecStart="/usr/bin/python3" "{tmp_path}/setup/auto_update.py" --run' in service
     assert "OnUnitActiveSec=10min" in timer and "WantedBy=timers.target" in timer
+
+
+def test_systemd_path_arguments_escape_unit_syntax():
+    assert A._unit_quote('Smooth Cast % "quoted" \\ path') == (
+        '"Smooth Cast %% \\"quoted\\" \\\\ path"')
+    try:
+        A._unit_quote("bad\npath")
+    except ValueError as exc:
+        assert "control line breaks" in str(exc)
+    else:
+        raise AssertionError("line breaks must not inject systemd unit directives")
+    assert A._unit_path('/tmp/Smooth Cast % "quoted" \\ path') == (
+        r'/tmp/Smooth\x20Cast\x20%%\x20\x22quoted\x22\x20\x5c\x20path')
 
 
 def test_install_timer_writes_units_and_enables_via_systemctl(tmp_path):
     calls = []
-    written = A.install_timer(tmp_path / "app", home=tmp_path / "cfg", python="py",
-                              run=lambda cmd, **kw: calls.append(cmd))
+    def run(cmd, **kw):
+        assert kw["check"] is True and kw["timeout"] == 30
+        calls.append(cmd)
+
+    written = A.install_timer(tmp_path / "app", home=tmp_path / "cfg", python="py", run=run)
     assert sorted(p.name for p in written) == ["smoothcast-update.service", "smoothcast-update.timer"]
     assert all(p.is_file() for p in written)
-    assert ["systemctl", "--user", "enable", "--now", "smoothcast-update.timer"] in calls
+    assert calls == [
+        ["systemctl", "--user", "daemon-reload"],
+        ["systemctl", "--user", "enable", "--now", "smoothcast-update.timer"],
+        ["systemctl", "--user", "is-enabled", "--quiet", "smoothcast-update.timer"],
+        ["systemctl", "--user", "is-active", "--quiet", "smoothcast-update.timer"],
+    ]
     assert not [p for p in (tmp_path / "cfg").rglob("*.tmp")]
+
+
+def test_install_timer_never_reports_success_when_systemd_fails(tmp_path):
+    import pytest
+    for command in ("daemon-reload", "enable", "is-enabled", "is-active"):
+        for error in (subprocess.CalledProcessError(1, command),
+                      subprocess.TimeoutExpired(command, 30), FileNotFoundError()):
+            calls = []
+
+            def run(cmd, **kw):
+                assert kw["check"] is True
+                calls.append(cmd[2])
+                if cmd[2] == command:
+                    raise error
+
+            with pytest.raises(OSError, match=f"systemctl --user {command} failed"):
+                A.install_timer(tmp_path / "app", home=tmp_path / "cfg", python="py", run=run)
+            assert calls[-1] == command
+
+
+def test_install_timer_write_only_does_not_contact_systemd(tmp_path):
+    import pytest
+    written = A.install_timer(tmp_path / "app", home=tmp_path / "cfg", python="py", enable=False,
+                              run=lambda *_a, **_k: pytest.fail("unexpected systemctl"))
+    assert len(written) == 2
+
+
+def test_install_timer_cli_returns_failure_without_traceback(monkeypatch, capsys):
+    monkeypatch.setattr(sys, "platform", "linux")
+
+    def failed(_installed):
+        raise OSError("systemctl --user enable failed (exit 1)")
+
+    monkeypatch.setattr(A, "install_timer", failed)
+    assert A.main(["--install-timer"]) == 1
+    captured = capsys.readouterr()
+    assert "timer not verified" in captured.err
+    assert "enabled and active" not in captured.out
 
 
 def test_main_off_linux_or_without_flags_is_harmless(capsys):
@@ -883,3 +944,398 @@ def test_cycle_rechecks_activity_after_verdict_and_final_validation(tmp_path):
                 tip_fn=lambda: TIP, stage_fn=lambda root, tip: root / tip[:12],
                 verdict_fn=lambda _: check("verdict"), probe_fn=lambda _: True,
                 validate_fn=lambda *_: check("validation"), log=lambda _: None) == "wait"
+
+
+def test_failed_candidate_spawn_recovers_previous_sources(tmp_path, monkeypatch):
+    import types
+    previous = "b" * 40
+    installed = _install_tree(tmp_path / "app", previous)
+    snapshot = A.snapshot_install(installed, tmp_path / "cache")
+    (installed / "src" / ".smoothcast-build").write_text(TIP + "\n", encoding="ascii")
+    (installed / "src" / "app.py").write_text("new\n", encoding="utf-8")
+    monkeypatch.setitem(sys.modules, "launch", types.SimpleNamespace(gui_instances=lambda **_: []))
+    monkeypatch.setattr(A, "target_name", lambda: "linux")
+    calls = []
+
+    def spawn(root):
+        calls.append(root)
+        if len(calls) == 1:
+            raise OSError("spawn failed")
+
+    monkeypatch.setattr(A, "relaunch", spawn)
+    monkeypatch.setattr(A, "await_live_build", lambda _root, sha, **_: sha == previous)
+    assert not A._launch_after_install(installed, TIP, previous, snapshot, True, None)
+    assert calls == [installed, installed]
+    assert (installed / "src" / "app.py").read_text(encoding="utf-8") == "old\n"
+    assert A._snapshot_revision(installed) == previous
+
+
+def test_failed_rollback_spawn_reports_failure_without_raising(tmp_path, monkeypatch):
+    import types
+    previous = "b" * 40
+    installed = _install_tree(tmp_path / "app", previous)
+    snapshot = A.snapshot_install(installed, tmp_path / "cache")
+    (installed / "src" / ".smoothcast-build").write_text(TIP + "\n", encoding="ascii")
+    monkeypatch.setitem(sys.modules, "launch", types.SimpleNamespace(gui_instances=lambda **_: []))
+    monkeypatch.setattr(A, "await_live_build", lambda *a, **kw: False)
+
+    def fail(_root):
+        raise OSError("spawn failed")
+
+    monkeypatch.setattr(A, "relaunch", fail)
+    messages = []
+    assert not A._verify_or_rollback(installed, TIP, previous, snapshot, log=messages.append)
+    assert A._snapshot_revision(installed) == previous
+    assert any("relaunch failed" in message for message in messages)
+
+
+def test_failed_install_restores_sources_before_launch(tmp_path, monkeypatch):
+    import types
+    previous = "b" * 40
+    installed = _install_tree(tmp_path / "app", previous)
+    snapshot = A.snapshot_install(installed, tmp_path / "cache")
+    (installed / "src" / ".smoothcast-build").write_text(TIP + "\n", encoding="ascii")
+    (installed / "src" / "app.py").write_text("partial\n", encoding="utf-8")
+    monkeypatch.setitem(sys.modules, "launch", types.SimpleNamespace(gui_instances=lambda **_: []))
+    calls = []
+
+    def launch(root):
+        calls.append(A._snapshot_revision(root))
+        assert (root / "src" / "app.py").read_text(encoding="utf-8") == "old\n"
+
+    assert not A._launch_after_install(installed, TIP, previous, snapshot, False, launch)
+    assert calls == [previous]
+
+
+def test_failed_install_does_not_launch_if_restoration_fails(tmp_path, monkeypatch):
+    import types
+    monkeypatch.setitem(sys.modules, "launch", types.SimpleNamespace(gui_instances=lambda **_: []))
+    monkeypatch.setattr(A, "restore_install", lambda *a, **kw: False)
+    calls = []
+    assert not A._launch_after_install(tmp_path, TIP, "b" * 40, tmp_path / "snapshot",
+                                       False, calls.append)
+    assert not calls
+
+
+def test_idle_install_failure_restores_without_launch(tmp_path, monkeypatch):
+    import types
+    previous = "b" * 40
+    installed = _install_tree(tmp_path / "app", previous)
+    monkeypatch.setitem(sys.modules, "launch", types.SimpleNamespace(gui_instances=lambda **_: []))
+    monkeypatch.setitem(sys.modules, "paths", types.SimpleNamespace(cache_dir=lambda: tmp_path / "cache"))
+
+    def fail(root, stage, tip, **kw):
+        (root / "src" / "app.py").write_text("partial\n", encoding="utf-8")
+        (root / "src" / ".smoothcast-build").write_text(tip + "\n", encoding="ascii")
+        return False
+
+    monkeypatch.setattr(A, "install_build", fail)
+    assert not A.install_idle(installed, tmp_path / "stage", TIP)
+    assert A._snapshot_revision(installed) == previous
+    assert (installed / "src" / "app.py").read_text(encoding="utf-8") == "old\n"
+
+
+def test_idle_install_defers_if_primary_starts_during_snapshot(tmp_path, monkeypatch):
+    import types
+    import pytest
+    installed = _install_tree(tmp_path / "app", "b" * 40)
+    pids = iter([[], [123]])
+    monkeypatch.setitem(sys.modules, "launch", types.SimpleNamespace(gui_instances=lambda **_: next(pids)))
+    monkeypatch.setitem(sys.modules, "paths", types.SimpleNamespace(cache_dir=lambda: tmp_path / "cache"))
+    monkeypatch.setattr(A, "install_build", lambda *a, **kw: pytest.fail("live primary"))
+    assert not A.install_idle(installed, tmp_path / "stage", TIP)
+
+
+def test_manual_apply_defers_if_replacement_primary_is_running(tmp_path):
+    import pytest
+    assert not A.apply_staged(
+        tmp_path / "app", TIP, wait_pid=42, stage_root=_stage_dir(tmp_path),
+        probe_fn=lambda _: True, alive=lambda _: False, primaries=lambda: [43],
+        install=lambda *_: pytest.fail("must not install under replacement primary"),
+        launch_app=lambda _: pytest.fail("must not launch"))
+
+
+def test_manual_apply_defers_if_process_discovery_fails(tmp_path):
+    import pytest
+
+    def unknown():
+        raise OSError("process discovery failed")
+
+    assert not A.apply_staged(
+        tmp_path / "app", TIP, wait_pid=42, stage_root=_stage_dir(tmp_path),
+        probe_fn=lambda _: True, alive=lambda _: False, primaries=unknown,
+        install=lambda *_: pytest.fail("must not install with unknown process state"),
+        launch_app=lambda _: pytest.fail("must not launch"))
+
+
+# ---- managed generations in the installer path (#581) ---------------------------------------
+
+_ENV = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
+        "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+
+
+def _git(repo, *args):
+    return subprocess.run(["git", "-C", str(repo), "-c", "commit.gpgsign=false", *args],
+                          check=True, capture_output=True, text=True, env=_ENV)
+
+
+def _candidate_repo(tmp_path):
+    repo = tmp_path / "candidate"
+    repo.mkdir()
+    (repo / "src").mkdir()
+    (repo / "src" / "cast_control.py").write_text("# app\n", encoding="utf-8")
+    _git(repo, "init", "-q", "-b", "develop")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "one")
+    return repo, _git(repo, "rev-parse", "HEAD").stdout.strip()
+
+
+def _managed_install(tmp_path):
+    import managed_probe
+    assert managed_probe is not None
+    installed = tmp_path / "installed"
+    installed.mkdir(mode=0o700)
+    runtime = installed / ".venv" / "bin" / "python"
+    runtime.parent.mkdir(parents=True)
+    runtime.write_bytes(b"#!/bin/sh\nexit 0\n")
+    return installed, runtime
+
+
+def _green_probe(monkeypatch):
+    import managed_probe
+    monkeypatch.setattr(managed_probe, "default_probe", lambda _release, **_kw: True)
+
+
+def test_install_generation_stages_and_activates_on_the_shared_runtime(tmp_path, monkeypatch):
+    import managed_activation
+    repo, tip = _candidate_repo(tmp_path)
+    installed, runtime = _managed_install(tmp_path)
+    _green_probe(monkeypatch)
+    assert A.install_generation(installed, repo, tip, log=lambda _m: None)
+    release = installed / "releases" / tip
+    assert (release / "src" / "cast_control.py").is_file()
+    active = managed_activation.read_active(installed)
+    assert active["current"] == tip and active["runtime"]["python"] == str(runtime)
+    assert not (installed / "src").exists()  # the flat tree is never touched
+
+
+def test_install_generation_preserves_flat_install_and_user_state(tmp_path, monkeypatch):
+    import managed_activation
+
+    repo, tip = _candidate_repo(tmp_path)
+    installed, runtime = _managed_install(tmp_path)
+    # Model an existing A installation and user data before staging candidate B.
+    flat_source = installed / "src"
+    flat_source.mkdir()
+    (flat_source / "cast_control.py").write_bytes(b"# running build A\n")
+    (flat_source / ".smoothcast-build").write_text("a" * 40 + "\n", encoding="ascii")
+    user_state = tmp_path / "user-state" / "settings.json"
+    user_state.parent.mkdir()
+    user_state.write_bytes(b'{"volume": 0.4, "queue": ["private"]}\n')
+    flat_before = {path.relative_to(flat_source): path.read_bytes()
+                   for path in flat_source.rglob("*") if path.is_file()}
+    runtime_before = runtime.read_bytes()
+    user_state_before = user_state.read_bytes()
+    _green_probe(monkeypatch)
+
+    assert A.install_generation(installed, repo, tip, log=lambda _m: None)
+
+    release = installed / "releases" / tip
+    assert (release / "src" / "cast_control.py").read_bytes() == b"# app\n"
+    assert (release / "src" / ".smoothcast-build").read_text().splitlines()[0] == tip
+    assert {path.relative_to(flat_source): path.read_bytes()
+            for path in flat_source.rglob("*") if path.is_file()} == flat_before
+    assert runtime.read_bytes() == runtime_before
+    assert user_state.read_bytes() == user_state_before
+    active = managed_activation.read_active(installed)
+    assert active["current"] == tip
+    assert active["runtime"]["python"] == str(runtime)
+
+
+def test_install_generation_is_idempotent_for_the_active_generation(tmp_path, monkeypatch):
+    import managed_activation
+    repo, tip = _candidate_repo(tmp_path)
+    installed, _runtime = _managed_install(tmp_path)
+    _green_probe(monkeypatch)
+    assert A.install_generation(installed, repo, tip, log=lambda _m: None)
+    before = managed_activation.read_active(installed)
+    assert A.install_generation(installed, repo, tip, log=lambda _m: None)
+    assert managed_activation.read_active(installed) == before  # no second switch
+
+
+def test_install_generation_refuses_without_a_runtime(tmp_path):
+    repo, tip = _candidate_repo(tmp_path)
+    installed = tmp_path / "installed"
+    installed.mkdir(mode=0o700)
+    assert not A.install_generation(installed, repo, tip, log=lambda _m: None)
+    assert not (installed / "releases").exists()
+
+
+def test_install_update_uses_the_bootstrap_installer_when_managed_refuses(tmp_path, monkeypatch):
+    import managed_probe
+    repo, tip = _candidate_repo(tmp_path)
+    installed, _runtime = _managed_install(tmp_path)
+    monkeypatch.setattr(managed_probe, "default_probe", lambda _release, **_kw: False)
+    calls = []
+    monkeypatch.setattr(A, "install_build", lambda i, s, t, **kw: calls.append(t) or True)
+    assert A.install_update(installed, repo, tip, log=lambda _m: None)
+    assert calls == [tip]
+    assert not (installed / "active.json").exists()  # the refused switch never happened
+
+
+def test_install_update_falls_back_when_managed_raises(tmp_path, monkeypatch):
+    repo, tip = _candidate_repo(tmp_path)
+    installed, _runtime = _managed_install(tmp_path)
+
+    def boom(*_a, **_kw):
+        raise RuntimeError("managed exploded")
+
+    monkeypatch.setattr(A, "install_generation", boom)
+    calls = []
+    monkeypatch.setattr(A, "install_build", lambda i, s, t, **kw: calls.append(t) or True)
+    assert A.install_update(installed, repo, tip, log=lambda _m: None)
+    assert calls == [tip]
+
+
+def test_install_update_keeps_the_flat_build_when_already_current(tmp_path, monkeypatch):
+    import pytest
+    tip = "a" * 40
+    installed = tmp_path / "installed"
+    (installed / "src").mkdir(parents=True)
+    (installed / "src" / ".smoothcast-build").write_text(tip + "\n", encoding="ascii")
+    monkeypatch.setattr(A, "install_generation",
+                        lambda *a, **kw: pytest.fail("already flat-current"))
+    assert A.install_update(installed, tmp_path / "stage", tip, log=lambda _m: None)
+
+
+def test_managed_running_commit_and_launched_app(tmp_path, monkeypatch):
+    repo, tip = _candidate_repo(tmp_path)
+    installed, runtime = _managed_install(tmp_path)
+    _green_probe(monkeypatch)
+    assert A.managed_running_commit(installed) is None
+    assert A.launched_app(installed) == installed / "src" / "cast_control.py"
+    assert A.install_generation(installed, repo, tip, log=lambda _m: None)
+    assert A.managed_running_commit(installed) == tip
+    assert A.launched_app(installed) == installed / "releases" / tip / "src" / "cast_control.py"
+    runtime.write_bytes(b"#!/bin/sh\n# replaced\n")  # a moved/replaced runtime means the flat tree
+    assert A.managed_running_commit(installed) is None
+    assert A.launched_app(installed) == installed / "src" / "cast_control.py"
+
+
+def test_gather_facts_reports_the_managed_generation_when_idle(tmp_path, monkeypatch):
+    import types
+    repo, tip = _candidate_repo(tmp_path)
+    installed, _runtime = _managed_install(tmp_path)
+    _green_probe(monkeypatch)
+    assert A.install_generation(installed, repo, tip, log=lambda _m: None)
+    monkeypatch.setitem(sys.modules, "launch",
+                        types.SimpleNamespace(gui_instances=lambda **kw: []))
+    monkeypatch.setitem(sys.modules, "paths",
+                        types.SimpleNamespace(cache_dir=lambda: tmp_path / "cache"))
+    monkeypatch.setitem(sys.modules, "portal_uploads",
+                        types.SimpleNamespace(default_upload_root=lambda: tmp_path))
+    monkeypatch.setitem(sys.modules, "checkout_refresh",
+                        types.SimpleNamespace(installed_revision=lambda root: None))
+    facts = A.gather_facts(installed)
+    assert facts["running_commit"] == tip and facts["primaries"] == 0
+
+
+def test_failed_managed_switch_is_rolled_back_explicitly(tmp_path, monkeypatch):
+    import types
+    import managed_activation
+    repo, tip = _candidate_repo(tmp_path)
+    installed, _runtime = _managed_install(tmp_path)
+    _green_probe(monkeypatch)
+    assert A.install_generation(installed, repo, tip, log=lambda _m: None)
+    assert managed_activation.read_active(installed)["current"] == tip
+    events = []
+    monkeypatch.setattr(A, "await_live_build", lambda *a, **kw: False)
+    monkeypatch.setattr(A, "relaunch", lambda i: events.append("relaunch"))
+    monkeypatch.setitem(sys.modules, "launch", types.SimpleNamespace(gui_instances=lambda **kw: []))
+    assert A._verify_or_rollback(installed, tip, previous=None, snapshot=None,
+                                 log=lambda _m: None) is False
+    assert events == ["relaunch"]
+    assert managed_activation.read_active(installed)["current"] is None  # back to the flat install
+    assert managed_activation.pending_transaction(installed) is None
+
+
+def test_rollback_managed_switch_ignores_other_commits(tmp_path, monkeypatch):
+    import managed_activation
+    repo, tip = _candidate_repo(tmp_path)
+    installed, _runtime = _managed_install(tmp_path)
+    _green_probe(monkeypatch)
+    assert A.install_generation(installed, repo, tip, log=lambda _m: None)
+    assert A.rollback_managed_switch(installed, "b" * 40, log=lambda _m: None) is False
+    assert managed_activation.read_active(installed)["current"] == tip
+    assert A.rollback_managed_switch(installed, tip, log=lambda _m: None) is True
+    assert managed_activation.read_active(installed)["current"] is None
+
+
+def test_failed_managed_switch_keeps_state_when_a_node_is_running(tmp_path, monkeypatch):
+    import types
+    import managed_activation
+    repo, tip = _candidate_repo(tmp_path)
+    installed, _runtime = _managed_install(tmp_path)
+    _green_probe(monkeypatch)
+    assert A.install_generation(installed, repo, tip, log=lambda _m: None)
+    monkeypatch.setattr(A, "await_live_build", lambda *a, **kw: False)
+    monkeypatch.setitem(sys.modules, "launch", types.SimpleNamespace(gui_instances=lambda **kw: [123]))
+    assert A._verify_or_rollback(installed, tip, previous=None, snapshot=None,
+                                 log=lambda _m: None) is False
+    assert managed_activation.read_active(installed)["current"] == tip  # may still confirm late
+    assert managed_activation.pending_transaction(installed) is not None
+
+
+def test_defer_managed_switch_requires_the_next_primary_to_acknowledge(tmp_path, monkeypatch):
+    """The installer cannot stand in for the new primary's health receipt."""
+    import managed_activation
+    repo, tip = _candidate_repo(tmp_path)
+    installed, _runtime = _managed_install(tmp_path)
+    _green_probe(monkeypatch)
+    assert A.install_generation(installed, repo, tip, log=lambda _m: None)
+    assert managed_activation.read_active(installed)["current"] == tip
+    assert A.defer_managed_switch(installed, tip, log=lambda _m: None) is True
+    assert managed_activation._load_journal(installed)["state"] == "awaiting_launch"
+
+    # An idle install remains pending, not falsely acknowledged or rolled back.
+    future = time.time() + 10_000
+    assert managed_activation.recover(installed, clock=lambda: future) == "awaiting_launch"
+    assert managed_activation.read_active(installed)["current"] == tip
+
+
+def test_defer_managed_switch_ignores_other_commits(tmp_path, monkeypatch):
+    import managed_activation
+    repo, tip = _candidate_repo(tmp_path)
+    installed, _runtime = _managed_install(tmp_path)
+    _green_probe(monkeypatch)
+    assert A.install_generation(installed, repo, tip, log=lambda _m: None)
+    assert A.defer_managed_switch(installed, "b" * 40, log=lambda _m: None) is False
+    assert managed_activation._load_journal(installed)["state"] == "switched"
+
+
+def test_defer_managed_switch_is_a_noop_without_a_pending_switch(tmp_path):
+    installed = tmp_path / "installed"
+    installed.mkdir()
+    assert A.defer_managed_switch(installed, "a" * 40, log=lambda _m: None) is None
+
+
+def test_idle_install_waits_for_a_primary_before_commit(tmp_path, monkeypatch):
+    import types
+    import managed_activation
+    repo, tip = _candidate_repo(tmp_path)
+    installed, _runtime = _managed_install(tmp_path)
+    _green_probe(monkeypatch)
+    monkeypatch.setitem(sys.modules, "launch", types.SimpleNamespace(gui_instances=lambda **kw: []))
+    monkeypatch.setitem(sys.modules, "paths", types.SimpleNamespace(cache_dir=lambda: tmp_path / "cache"))
+    monkeypatch.setitem(sys.modules, "checkout_refresh",
+                        types.SimpleNamespace(installed_revision=lambda _root: None))
+    assert A.install_idle(installed, repo, tip, log=lambda _m: None) is True
+    assert managed_activation.read_active(installed)["current"] == tip
+    assert managed_activation._load_journal(installed)["state"] == "awaiting_launch"
+    future = time.time() + 10_000
+    assert managed_activation.recover(installed, clock=lambda: future) == "awaiting_launch"
+    journal = managed_activation.pending_transaction(installed)
+    managed_activation.adopt_for_launch(installed, journal["txn"], tip,
+                                        clock=lambda: future)
+    managed_activation.acknowledge(installed, journal["txn"], tip, clock=lambda: future)
+    assert managed_activation.read_active(installed)["current"] == tip

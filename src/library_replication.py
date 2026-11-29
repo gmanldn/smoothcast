@@ -164,11 +164,17 @@ class Replication:
             key = path.removeprefix("/mesh/library/entry/")
             if params.get("revalidate") != "1":
                 return 400, {"error": "revalidate=1 required"}, {}
+            entry = self.indexer.entry(key)
+            if entry is None:
+                return 404, {"error": "entry unavailable"}, {}
             result = self.indexer.revalidate(key)
             if result is None:
-                return 404, {"error": "entry unavailable"}, {}
+                if self.indexer.resolve_path(key) is None:
+                    return 404, {"error": "entry unavailable"}, {}
+                return 409, {"error": "changed"}, {}
             size, _folder_id = result
-            status, payload = 200, {"ok": True, "size": size}
+            status, payload = 200, {"ok": True, "size": size,
+                                    "duration": entry.get("duration")}
         else:
             return 404, {"error": "not found"}, {}
         return status, payload, {}

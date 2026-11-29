@@ -254,7 +254,33 @@ def test_every_route_is_reachable_in_a_small_decision_space():
 
 def test_ladder_steps_are_the_documented_ones():
     assert choose_stream_route(source(), dest(), caps(), meas(), policy()).fallback == (
-        "direct_receiver_range", "mesh_range_relay", "progressive_ingest",
-        "must_complete_upload")
+        "direct_receiver_range", "progressive_ingest", "must_complete_upload")
     assert choose_stream_route(source(online=False), dest(), caps(), meas(),
                                policy()).fallback == ()
+
+
+def test_fallbacks_never_bypass_policy_or_capabilities():
+    d = choose_stream_route(source(), dest(), caps(mesh_relay=False),
+                            meas(), policy(allow_progressive=False))
+    assert d.fallback == ("direct_receiver_range", "must_complete_upload")
+    d = choose_stream_route(source(video_codec="vp9"), dest(can_transcode=False),
+                            caps(), meas(), policy())
+    assert d.route == "transcode_at_source"
+    assert "transcode_at_destination" not in d.fallback
+
+
+def test_explicit_disk_budget_filters_staging_routes():
+    d = choose_stream_route(source(range_supported=False), dest(),
+                            caps(range_supported=False), meas(disk_budget_bytes=1024), policy())
+    assert d.route == "refuse"
+    d = choose_stream_route(source(), dest(), caps(),
+                            meas(disk_budget_bytes=1024), policy())
+    assert d.route == "direct_browser_range"
+    assert d.fallback == ("direct_receiver_range",)
+
+
+def test_unbounded_wire_integers_fail_closed():
+    for src in (source(bitrate_bps=10**400), source(size_bytes=10**400)):
+        assert choose_stream_route(src, dest(), caps(), meas(), policy()).route == "refuse"
+    assert choose_stream_route(source(), dest(), caps(), meas(rtt_ms=10**400),
+                               policy()).route == "refuse"

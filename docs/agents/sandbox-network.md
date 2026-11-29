@@ -19,9 +19,7 @@ The hosted connector transport in `scripts/connector_ship.mjs` that updates
 the `develop` ref directly is retired and deliberately fails closed. Do not
 use its former manifests, PATCH candidates, changelog candidate or `update_ref`
 path to publish ticket code. No connector call may move the `develop` ref for
-an agent. When preparing a ticket branch, PATCH allocation and changelog
-generation belong on that branch. If allocation fails, preserve the valid
-unchanged version and continue the source PR.
+an agent. When preparing a ticket branch, do not allocate PATCH or write the changelog. Release metadata is maintained in its own explicit lane.
 
 ## Native network diagnosis
 
@@ -43,3 +41,16 @@ After an uncertain ticket branch push, rerun `agent.py ship` in the same
 worktree. It checks the issue branch and PR state; it never assumes a push to
 `develop`. Preserve the exact SHA, worktree, branch, PR URL and actual error in
 the handover. Label skipped network-dependent checks UNVERIFIED.
+
+## Private native verification (owner-authorised only)
+
+If native checks are unavailable locally and existing public evidence is
+insufficient, use the owner's separate private runner repository. Read its
+current README and request manifest; submit a PR changing only the manifest
+to an exact reviewed, merged develop SHA and the narrowest appropriate test
+mode. Do not edit workflow code merely to submit a request, duplicate an
+existing request or displace unrelated active work. Inspect the run's jobs
+and SHA-bound JUnit artifact; missing or pending results are UNVERIFIED.
+Use full mode only when focused coverage is insufficient. No public trigger,
+private credentials, real GUI or receiver access; private Linux feedback
+never substitutes for public cross-platform deployment qualification.

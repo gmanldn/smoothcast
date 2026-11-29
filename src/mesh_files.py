@@ -27,6 +27,14 @@ TIMEOUT = 5.0
 HOP_HEADER = "X-SmoothCast-Hop"
 
 
+def _safe_peer_content_type(value: str | None) -> str:
+    """Keep peer media labels away from active document MIME types."""
+    media_type = (value or "").split(";", 1)[0].strip().lower()
+    if re.fullmatch(r"(?:audio|video)/[a-z0-9][a-z0-9.+_-]*", media_type):
+        return media_type
+    return "application/octet-stream"
+
+
 def key_from_path(path: str) -> str | None:
     prefix = "/mesh/file/"
     if not path.startswith(prefix):
@@ -99,8 +107,9 @@ class MeshFiles:
                 return False
             if not identity_body(reply):
                 return False
-            headers = {"Content-Type": reply.getheader("Content-Type") or "application/octet-stream",
-                       "Accept-Ranges": "bytes"}
+            headers = {"Content-Type": _safe_peer_content_type(reply.getheader("Content-Type")),
+                       "Accept-Ranges": "bytes",
+                       "Content-Security-Policy": "default-src 'none'; sandbox"}
             generation = reply.getheader("X-SmoothCast-Generation")
             if generation is not None:
                 # Internal generation only; do not expose origin filesystem identity.

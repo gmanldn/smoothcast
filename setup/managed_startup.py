@@ -36,20 +36,47 @@ def activated(root: Path) -> bool:
 def pending(root: Path) -> tuple[str, str] | None:
     """``(txn, commit)`` of a switched generation still awaiting acknowledgement."""
     journal = ma._load_journal(Path(root))
-    if journal is not None and journal.get("state") == "switched":
+    if journal is not None and journal.get("state") in ("switched", "awaiting_launch"):
         return journal["txn"], journal["to"]
     return None
+
+
+def adopt_pending(root: Path, txn: str, commit: str) -> bool:
+    """Take a fresh lease only for an idle install's next primary launch."""
+    journal = ma._load_journal(Path(root))
+    if journal is None or journal.get("txn") != txn or journal.get("to") != commit:
+        raise ma.ActivationError("No matching generation is awaiting its primary")
+    if journal.get("state") != "awaiting_launch":
+        return False
+    ma.adopt_for_launch(Path(root), txn, commit)
+    return True
+
+
+def rollback_pending(root: Path, txn: str, commit: str) -> bool:
+    """Roll back a candidate that cannot pass launch-time verification."""
+    journal = ma.pending_transaction(Path(root))
+    if journal is None or journal.get("txn") != txn or journal.get("to") != commit:
+        return False
+    ma.rollback(Path(root), txn)
+    return True
 
 
 def active_launch(root: Path) -> tuple[Path, Path] | None:
     """``(python, app)`` for the activated generation, or None for the flat install.
 
     A release is honoured only while it is still hash-verified and passes the
-    GUI-free health probe, so a broken or tampered activation falls back instead
-    of blocking the launcher.
+    GUI-free health probe. The interpreter is the release's own venv when it
+    carries one; otherwise it is the install-owned runtime recorded at
+    activation (``managed_activation.runtime_reference``), refused as soon as
+    that interpreter is moved or replaced. Every failure falls back to the flat
+    install instead of blocking the launcher.
     """
     root = Path(root)
-    commit = ma.read_active(root)["current"]
+    try:
+        active = ma.read_active(root)
+    except ma.ActivationError:
+        return None
+    commit = active["current"]
     if commit is None:
         return None
     try:
@@ -57,12 +84,20 @@ def active_launch(root: Path) -> tuple[Path, Path] | None:
     except ma.ActivationError:
         return None
     release = root / "releases" / commit
-    if managed_probe.default_probe(release) is not True:
+    app = release / managed_probe.APP_ENTRY
+    if not app.is_file():
         return None
     python = next((release / part for part in managed_probe.VENV_PYTHONS
                    if (release / part).is_file()), None)
-    app = release / managed_probe.APP_ENTRY
-    return (python, app) if python is not None and app.is_file() else None
+    if python is None:
+        runtime = active["runtime"]
+        python = (Path(runtime["python"])
+                  if runtime is not None and ma.runtime_matches(root, runtime) else None)
+    if python is None:
+        return None
+    if managed_probe.default_probe(release, fallback_python=python) is not True:
+        return None
+    return (python, app)
 
 
 def notice(root: Path, running_commit: str | None) -> str | None:

@@ -12,6 +12,7 @@ import statistics
 import sys
 import time
 import uuid
+from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -23,6 +24,7 @@ from fakecast import FakeCastReceiver
 from castctl import ReceiverInfo
 from pychromecast_backend import PyChromecastBackend
 import low_end_policy
+import reliability_metrics
 
 SCHEMA = 1
 TOLERANCE = 1.0  # A 100% margin tolerates hosted-runner noise; tune after baselines.
@@ -113,6 +115,42 @@ def measure(iterations: int, *, runner=one_trial, runner_profile=None) -> dict:
         "iterations": iterations,
         "playing_ms": values,
         "median_playing_ms": round(statistics.median(values), 3),
+        "metrics_observer_overhead": observer_overhead(),
+    }
+
+
+def observer_overhead(iterations: int = 50_000, repeats: int = 5) -> dict[str, int | float]:
+    """Measure the in-memory status observer against an equivalent no-op callback.
+
+    This is descriptive only: runner scheduling noise makes a microbenchmark
+    unsuitable as a hard CI gate. The measured callback is the same
+    ``reliability_metrics.observe`` hook used by playback status updates.
+    """
+    if not 1 <= iterations <= 1_000_000 or not 1 <= repeats <= 21:
+        raise ValueError("overhead benchmark bounds exceeded")
+    states = ("PLAYING", "BUFFERING")
+    baseline: list[float] = []
+    observed: list[float] = []
+
+    def run(callback) -> float:
+        started = time.perf_counter_ns()
+        for index in range(iterations):
+            callback(states[index & 1])
+        return (time.perf_counter_ns() - started) / iterations
+
+    for _ in range(repeats):
+        session = reliability_metrics.SessionMetrics("cast")
+        owner = SimpleNamespace(_active_metrics=session)
+        baseline.append(run(lambda _state: None))
+        observed.append(run(lambda state: reliability_metrics.observe(owner, state)))
+    baseline_ns = statistics.median(baseline)
+    observed_ns = statistics.median(observed)
+    return {
+        "iterations_per_sample": iterations,
+        "repeats": repeats,
+        "noop_ns_per_event": round(baseline_ns, 1),
+        "instrumented_ns_per_event": round(observed_ns, 1),
+        "incremental_ns_per_event": round(observed_ns - baseline_ns, 1),
     }
 
 

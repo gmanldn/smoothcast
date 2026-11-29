@@ -3,11 +3,13 @@
 ## Optional manual validation
 
 Ticket code is integrated through automatically completed PRs targeting
-`develop`; agents do not push directly to it. Tests are not a PR merge
-prerequisite, and the `Verify SmoothCast` workflow is
-launched by `workflow_dispatch` rather than on each push. This optimises
-commit throughput but increases the risk of regressions; an untested commit
-must be labelled **unverified** rather than green.
+`develop`; agents do not push directly to it. The push-triggered `Develop
+regression gate` runs the exact-SHA Linux, macOS and Windows test matrix plus
+Windows artifact qualification. Its `Exact-SHA regression verdict` job is the
+authoritative software gate; optional local tests do not replace it. The
+separate `Verify SmoothCast` workflow is manually dispatched and diagnostic.
+An untested, pending or failed commit must be labelled **unverified** or
+**failed**, never green. See [exact-head regression diagnostic](CI_HEAD_VERDICT.md).
 
 When validation is requested, use targeted headless checks first:
 
@@ -125,5 +127,22 @@ print(world.report())                  # p50/p99/max per metric, egress per node
 
 Tests that need a working PyGObject skip, with the reason "requires a working PyGObject (gi)",
 when it cannot load (a headless container or minimal image). `tests/conftest.py` applies this to
-collection errors and failures that are only an unusable `gi` import. When `CI` or
-`GITHUB_ACTIONS` is set the skip is disabled, so a broken GTK install on CI still fails loudly.
+collection errors and failures that are only an unusable `gi` import. Strictness follows what is
+importable rather than the CI flag: where PyGObject loads, the skip is disabled, so a broken GTK
+install still fails loudly. A job that must prove GTK coverage (the gate's GTK lane) asserts the
+import in its own step, so a machine without GTK can never silently report GTK tests as passed.
+
+## Optional isolated public GTK lane
+
+Hosted Linux provisions native GTK. The optional extra full GTK lane is disabled
+by default. Enable it only with a dedicated, disposable, isolated public CI
+worker carrying the `smoothcast-public-isolated` label. Never register a
+private development runner with this public repository, or share its host
+account, credentials, home directory or caches. Event filters alone are not
+a security boundary.
+
+The repository variable `SELFHOSTED_GTK=1` enables the additional lane. Once
+enabled its failure fails the exact-SHA verdict. Public customers do not need
+private infrastructure to build, test or use SmoothCast. Private reviewed
+native verification may provide early feedback but cannot qualify a public
+deployment; the hosted Linux, macOS and Windows verdict remains authoritative.

@@ -37,6 +37,43 @@ def test_check_stages_ahead_so_available_means_ready():
     assert snap["state"] == "available" and snap["can_update"] and ev == [("stage", TIP)]
 
 
+def test_ready_candidate_reports_semver_and_exact_build(tmp_path):
+    candidate = tmp_path / TIP[:12]
+    source = candidate / "src"
+    source.mkdir(parents=True)
+    (source / "version.py").write_text(
+        "MAJOR = 3\nMINOR = 4\nPATCH = 5\n", encoding="utf-8",
+    )
+    runner = U.InstalledRunner(
+        "/app", stage_root=tmp_path, installed_rev=lambda _root: "b" * 40,
+        latest=lambda: TIP, stage=lambda _root, _tip: candidate, spawn_apply=lambda *_: True,
+    )
+
+    snapshot = runner.check()
+
+    assert snapshot["state"] == "available"
+    assert snapshot["target_version"] == f"v3.4.5+g{TIP[:12]}"
+
+
+def test_unqualified_candidate_still_reports_version_but_cannot_apply(tmp_path):
+    candidate = tmp_path / TIP[:12]
+    source = candidate / "src"
+    source.mkdir(parents=True)
+    (source / "version.py").write_text(
+        "MAJOR = 3\nMINOR = 4\nPATCH = 5\n", encoding="utf-8",
+    )
+    runner = U.InstalledRunner(
+        "/app", stage_root=tmp_path, installed_rev=lambda _root: "b" * 40,
+        latest=lambda: TIP, stage=lambda _root, _tip: candidate, spawn_apply=lambda *_: True,
+        qualified=lambda _tip: False,
+    )
+
+    snapshot = runner.check()
+
+    assert snapshot["state"] == "waiting" and not snapshot["can_update"]
+    assert snapshot["target_version"] == f"v3.4.5+g{TIP[:12]}"
+
+
 def test_check_current_offline_and_stage_failure():
     assert make(running=TIP)[0].check()["state"] == "current"
     assert make(latest=None)[0].check()["state"] == "failed"
@@ -114,6 +151,31 @@ def test_apply_spawn_failure_clears_intent_and_does_not_quit():
 
 def test_spawn_apply_needs_the_helper_script(tmp_path):
     assert U.spawn_apply(tmp_path, TIP, 1) is False
+
+
+def test_ready_apply_handle_terminates_and_reaps_cancelled_helper():
+    class Process:
+        def __init__(self):
+            self.events = []
+            self.returncode = None
+
+        def poll(self):
+            return self.returncode
+
+        def terminate(self):
+            self.events.append("terminate")
+            self.returncode = -15
+
+        def wait(self, timeout):
+            self.events.append(("wait", timeout))
+            return self.returncode
+
+        def kill(self):
+            self.events.append("kill")
+
+    process = Process()
+    U.ApplyHandle(process).cancel()
+    assert process.events == ["terminate", ("wait", 5)]
 
 
 def test_concurrent_checks_claim_state_before_discovery():
@@ -214,14 +276,111 @@ def test_spawn_failure_never_writes_restart_intent():
 def test_playback_start_during_helper_readiness_does_not_quit():
     r, ev = make()
     playing = {"active": False}
+    cancelled = []
     r._busy = lambda: playing["active"]
+
+    class Handle:
+        def cancel(self):
+            cancelled.append(True)
 
     def spawn(*_):
         playing["active"] = True
-        return True
+        return Handle()
 
     r._spawn = spawn
     r.check()
     assert not r.apply()["ok"]
     assert ev == [("stage", TIP)]
     assert r.snapshot()["state"] == "available"
+    assert cancelled == [True]
+
+
+def test_failed_playback_intent_cancels_ready_helper():
+    r, ev = make(busy=True, preserve=True, intent_error=True)
+    cancelled = []
+
+    class Handle:
+        def cancel(self):
+            cancelled.append(True)
+
+    r._spawn = lambda *_: Handle()
+    r.check()
+    result = r.apply()
+    assert result["needs_confirmation"] and not any(e[0] == "quit" for e in ev)
+    assert cancelled == [True]
+
+
+def test_helper_start_exception_keeps_gui_running_and_allows_retry():
+    r, ev = make(busy=True, preserve=True)
+    original = r._spawn
+
+    def fail(*_):
+        raise OSError("helper pipe unavailable")
+
+    r._spawn = fail
+    assert r.check()["state"] == "available"
+    assert not r.apply()["ok"]
+    assert r.snapshot()["state"] == "failed"
+    assert ev == [("stage", TIP)]
+    r._spawn = original
+    assert r.check()["state"] == "available"
+    assert r.apply()["ok"]
+    assert [e[0] for e in ev] == ["stage", "stage", "spawn", "intent", "quit"]
+
+
+def test_failed_restart_dispatch_cancels_helper_and_clears_playback_intent():
+    r, ev = make(busy=True, preserve=True)
+
+    class Handle:
+        def cancel(self):
+            ev.append(("cancel",))
+
+    def fail():
+        ev.append(("quit_failed",))
+        raise RuntimeError("shutdown dispatch failed")
+
+    r._spawn = lambda *_: Handle()
+    r._quit = fail
+    r.check()
+    assert not r.apply()["ok"]
+    assert r.snapshot()["state"] == "failed"
+    assert ev == [("stage", TIP), ("intent",), ("quit_failed",), ("cancel",), ("clear",)]
+    r._quit = lambda: ev.append(("quit",))
+    assert r.check()["state"] == "available"
+    assert r.apply()["ok"]
+
+
+def test_failed_idle_restart_dispatch_cancels_helper_without_touching_intent():
+    r, ev = make()
+
+    class Handle:
+        def cancel(self):
+            ev.append(("cancel",))
+
+    def fail():
+        raise RuntimeError("shutdown dispatch failed")
+
+    r._spawn = lambda *_: Handle()
+    r._quit = fail
+    r.check()
+    assert not r.apply()["ok"]
+    assert r.snapshot()["state"] == "failed"
+    assert ev == [("stage", TIP), ("cancel",)]
+
+
+def test_main_channel_never_discovers_or_stages_develop():
+    r, ev = make()
+    r.channel = "main"
+
+    def unexpected(*_):
+        raise AssertionError("develop discovery or lock must not run on main")
+
+    r._latest = unexpected
+    r._transaction = unexpected
+    snap = r.check()
+    assert snap["channel"] == "main"
+    assert snap["state"] == "blocked" and not snap["can_update"]
+    assert r.tip is None and ev == []
+    # Even a stale available state must not start the develop installer.
+    r.state, r.tip = "available", TIP
+    assert not r.apply()["ok"] and ev == []

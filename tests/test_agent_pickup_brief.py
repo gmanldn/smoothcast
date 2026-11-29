@@ -14,8 +14,10 @@ def test_large_issue_pickup_is_one_screen_and_keeps_checklist_and_latest_handove
     body = ("Objective: fix the room.\n" + "Old context.\n" * 5000 +
             "Acceptance: all room commands fenced and civil.\n")
     comments = [
-        {"id": 1, "body": "Progress: legacy work.\nHandover: old next step"},
-        {"id": 2, "body": "Progress: modern fix done.\nHandover: check final receiver path"},
+        {"id": 1, "created_at": "2026-01-01T00:00:00Z",
+         "body": "Progress: legacy work.\nHandover: old next step"},
+        {"id": 2, "created_at": "2026-01-01T00:01:00Z",
+         "body": "Progress: modern fix done.\nHandover: check final receiver path"},
     ]
     packet = agent.issue_context_packet(584, {"title": "Scoped work", "body": body},
                                         comments, "a" * 40)

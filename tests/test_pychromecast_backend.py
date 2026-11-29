@@ -379,6 +379,29 @@ def test_status_commands_and_direct_media_use_the_persistent_cast():
     backend.close()
 
 
+def test_timed_out_cast_load_is_not_reissued():
+    cast = FakeCast()
+    backend, _browser = discovered_backend([cast])
+    backend.scan(timeout=0)
+    url = "http://192.168.1.5/movie-" + "a" * 32 + ".m3u8"
+    load_attempts = []
+
+    def timed_out_load(media_url, content_type, **_options):
+        load_attempts.append((media_url, content_type))
+        raise TimeoutError("receiver acknowledgement timed out")
+
+    cast.media_controller.play_media = timed_out_load
+    backend._request_timeout_errors = (TimeoutError,)
+    try:
+        with mock.patch("pychromecast_backend.log_backend_failure"):
+            assert backend.command("Living Room", "cast", url) == (
+                False, castctl.COMMAND_TIMEOUT_MESSAGE,
+            )
+        assert load_attempts == [(url, "application/vnd.apple.mpegurl")]
+    finally:
+        backend.close()
+
+
 def test_receiver_exception_details_stay_out_of_command_results():
     cast = FakeCast()
     backend, _browser = discovered_backend([cast])
@@ -450,6 +473,61 @@ def test_status_push_reaches_subscriber_and_unsubscribe_stops_delivery():
     assert updates[0]["current_time"] == 15.0
     assert updates[1]["volume_level"] == 0.3
     assert updates[1]["volume_muted"] is True
+    backend.close()
+
+
+def test_unsubscribed_listener_is_skipped_mid_delivery_and_unsubscribe_is_idempotent():
+    cast = FakeCast()
+    backend, _browser = discovered_backend([cast])
+    backend.scan(timeout=0)
+
+    class Consumer:
+        def __init__(self):
+            self.updates = []
+            self.on_update = None
+
+        def __call__(self, status):
+            self.updates.append(status)
+            if self.on_update is not None:
+                self.on_update()
+
+    first, removed = Consumer(), Consumer()
+    stop_first = backend.subscribe("Living Room", first)
+    stop_removed = backend.subscribe("Living Room", removed)
+    assert stop_first is not None and stop_removed is not None
+    first.updates.clear()
+    removed.updates.clear()
+
+    # Choose the first listener from the actual publication snapshot so it
+    # deterministically removes the listener that would otherwise run next.
+    identifier = str(cast.uuid)
+    snapshot = tuple(backend._subscribers[identifier])
+    assert set(snapshot) == {first, removed}
+    publisher, target = snapshot[0], snapshot[1]
+    unsubscribe = {first: stop_first, removed: stop_removed}
+    publisher.on_update = unsubscribe[target]
+    removed_listener = target
+    remaining_listener = publisher
+
+    status = cast.media_controller.status
+    status.current_time = 20.0
+    cast.media_controller.listener.new_media_status(status)
+    assert [item["current_time"] for item in remaining_listener.updates] == [20.0]
+    assert removed_listener.updates == []
+
+    # The still-subscribed consumer gets one copy of the next event.
+    status.current_time = 21.0
+    cast.media_controller.listener.new_media_status(status)
+    assert [item["current_time"] for item in remaining_listener.updates] == [20.0, 21.0]
+    assert removed_listener.updates == []
+
+    unsubscribe[target]()
+    unsubscribe[target]()
+    unsubscribe[remaining_listener]()
+    status.current_time = 22.0
+    cast.media_controller.listener.new_media_status(status)
+    assert [item["current_time"] for item in remaining_listener.updates] == [20.0, 21.0]
+    assert removed_listener.updates == []
     backend.close()
 
 

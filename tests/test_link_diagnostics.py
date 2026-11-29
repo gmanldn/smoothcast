@@ -26,6 +26,27 @@ def test_missing_tools_are_named_with_platform_specific_repair():
     assert "--link-check --setup" in linux["repair"][-1] and "SMOOTHCAST_LINK_SANDBOX" in linux["repair"][-1]
 
 
+def test_unknown_platform_is_explicit_and_never_gets_linux_repair_steps():
+    readiness = _ready(youtube={"enabled_by_owner": True, "missing": [diag.LAUNCHER]})
+    row = _by(diag.rows(readiness, platform="freebsd14"))["youtube"]
+    assert row["status"] == "missing"
+    assert "supported platform" in row["summary"]
+    assert row["repair"] == [diag._LAUNCHER_HELP_OTHER, diag._PLATFORM_HELP,
+                              diag._QUALIFY_STEP]
+
+
+def test_provider_fails_closed_on_unsupported_platform(monkeypatch):
+    provider = acquisition.CommandProvider(("youtube",))
+    provider.tools["youtube"] = "/trusted/yt-dlp"
+    provider.probe = "/trusted/ffprobe"
+    provider.launcher = "/trusted/sandbox"
+    monkeypatch.setattr(provider, "_isolation_verified", lambda kind: True)
+    monkeypatch.setattr(acquisition.sys, "platform", "freebsd14")
+    readiness = provider.readiness()["youtube"]
+    assert not provider.capabilities()["youtube"]
+    assert "supported platform (Linux, macOS or Windows)" in readiness["missing"]
+
+
 def test_off_restart_ready_and_failed_states():
     off = _by(diag.rows(_ready()))["youtube"]
     assert off["status"] == "off"

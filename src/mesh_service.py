@@ -14,6 +14,7 @@ the GTK thread are never affected. GTK-free.
 """
 from __future__ import annotations
 
+from concurrent.futures import Future
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 import json
@@ -43,9 +44,12 @@ import mesh_udp
 import mesh_visibility as mv
 from mesh_rpc import RpcRouter
 from mesh_state import MeshView, Subscription
+import task_runtime
 
 CACHE_SAVE_S = 30.0
 MULTICAST_HINT_S = 12.0
+RECOVERY_MAX_DELAY_S = 30.0
+RECOVERY_STABLE_S = 30.0
 
 
 def config_path() -> Path:
@@ -131,10 +135,20 @@ class MeshService:
         self.config = config
         self._lock = threading.RLock()
         self._input_lock = threading.Lock()
+        self._retired = threading.Event()
+        # Lifecycle work survives generation teardown: recovery and identity
+        # regeneration both stop the old generation before building a new one.
+        self._lifecycle_runtime = task_runtime.Runtime()
+        self._lifecycle_scope = self._lifecycle_runtime.scope()
+        self._recovery_future: Future | None = None
+        self._regen_future: Future | None = None
+        self._recovery_lock = threading.Lock()
+        self._recovery_attempts = 0
+        self._recovery_after = 0.0
         self._pending_clients: tuple | None = None
         self._retired_thread: threading.Thread | None = None
         self._regen_loop: mesh_udp.MeshLoop | None = None
-        self.state = "stopped"          # stopped | running | stopping | disabled | unavailable
+        self.state = "stopped"          # stopped | starting | running | stopping | disabled | unavailable
         self.error = ""
         self.errors = 0
         self.primary_listeners: list = []   # called with each PrimaryChanged (#419)
@@ -144,20 +158,31 @@ class MeshService:
         self._loop: mesh_udp.MeshLoop | None = None
         self.node_id = ""
         self.cache: mesh_cache.MeshCache | None = None
+        self._cache_writer: mesh_cache.CacheWriter | None = None
+        self._retired_cache_writer: mesh_cache.CacheWriter | None = None
+        self._probe_runtime: task_runtime.Runtime | None = None
         self.feed: mesh_clients.MeshFeed | None = None
 
     # -- lifecycle -----------------------------------------------------------------
     def start(self) -> bool:
         with self._lock:
+            if self._retired.is_set():
+                return False
             if self.state == "running":
                 return True
             if self._retired_thread is not None and self._retired_thread.is_alive():
                 self.state, self.error = "unavailable", "Previous mesh generation is still stopping"
                 return False
             self._retired_thread = None
+            if self._retired_cache_writer is not None:
+                if self._retired_cache_writer.thread.is_alive():
+                    self.state, self.error = "unavailable", "Previous mesh cache is still stopping"
+                    return False
+                self._retired_cache_writer = None
             if not self.config.enabled:
                 self.state = "disabled"
                 return False
+            self.state = "starting"
             try:
                 self._build()
             except Exception as exc:               # contain every startup failure  # noqa: BLE001 - contain every startup failure
@@ -165,10 +190,11 @@ class MeshService:
                 self.state, self.error = "unavailable", f"{type(exc).__name__}: {exc}"[:200]
                 return False
             self.state, self.error = "running", ""
-            return True
+            return not self._retired.is_set()
 
     def _build(self) -> None:
         cfg = self.config
+        self._probe_runtime = task_runtime.Runtime()
         identity_path = cfg.state_dir / "mesh_identity.json"
         self.node_id = load_identity(identity_path)
         loop = self._loop = mesh_udp.MeshLoop("smoothcast-mesh", on_error=self._on_error)
@@ -238,6 +264,7 @@ class MeshService:
             prober=cfg.prober or self._thread_prober)
         self.cache = mesh_cache.MeshCache(cfg.cache_path or cfg.state_dir / "mesh_cache.sqlite")
         self.cache.open()
+        self._cache_writer = mesh_cache.CacheWriter(self.cache, self._on_error)
         self.feed = mesh_clients.MeshFeed(self.publisher, primary=lambda: self.roles.primary)
         self.heartbeat = mesh_heartbeat.HeartbeatCoordinator(
             sample=self._heartbeat_sample, on_error=self._on_error)
@@ -247,20 +274,27 @@ class MeshService:
         loop.call_soon_threadsafe(self._start_components)
 
     def _thread_prober(self, item: mv.Discovered, done: Callable[[mv.ProbeResult], None]) -> None:
-        """Run the blocking TCP connect on a short-lived worker; answer on the loop."""
+        """Run a bounded TCP probe in this service generation's task runtime."""
         loop = self._loop
+        runtime = self._probe_runtime
+        if loop is None or runtime is None:
+            return
+        scope = runtime.scope(deadline=mv.PROBE_TIMEOUT_S + 0.5)
 
-        def work() -> None:
+        def work(scope: task_runtime.Scope) -> None:
             result: mv.ProbeResult = (False, None, "no_route")
             try:
                 if item.probe is not None:
                     result = mv.connect_probe(*item.probe)
             except Exception:  # noqa: BLE001 - a failed probe reports no result
                 pass
-            if loop is not None:
-                loop.call_soon_threadsafe(lambda: done(result))
+            if not scope.cancelled and self._loop is loop:
+                def deliver() -> None:
+                    if not scope.cancelled and self._loop is loop and self.state == "running":
+                        done(result)
+                loop.call_soon_threadsafe(deliver)
 
-        threading.Thread(target=work, name="smoothcast-mesh-probe", daemon=True).start()
+        runtime.submit("network", scope, work)
 
     def _probe_round_now(self) -> None:
         """Run a probe round immediately (tests and the Refresh action)."""
@@ -290,6 +324,8 @@ class MeshService:
         with self._lock:
             if self.state in {"stopped", "disabled", "unavailable"}:
                 self.state = "stopped" if self.state == "running" else self.state
+                if self._retired.is_set():
+                    self._lifecycle_runtime.shutdown(budget=0.0)
                 return
             self.state = "stopping"
             loop = self._loop
@@ -318,12 +354,82 @@ class MeshService:
                     finally:
                         done.set()
 
-                loop.call_soon_threadsafe(shutdown)
-                done.wait(3.0)
+                thread = loop._thread
+                if thread is not None and not thread.is_alive():
+                    # The loop has exited: no concurrent callbacks can run.
+                    shutdown()
+                else:
+                    timer = loop.call_later(0.0, shutdown)
+                    if not timer.cancelled:
+                        done.wait(3.0)
             self._teardown()
             self.state = "stopped"
+            if self._retired.is_set():
+                # Retirement may race a recovery task that is calling stop()
+                # itself; zero wait closes the runtime without self-joining.
+                self._lifecycle_runtime.shutdown(budget=0.0)
+
+    def healthy(self) -> bool:
+        """Report actual event-loop progress, not merely a live thread."""
+        loop = self._loop
+        return self.state == "running" and loop is not None and loop.healthy()
+
+    def retire(self) -> None:
+        """Fence the owner synchronously before its asynchronous shutdown."""
+        self._retired.set()
+        self._lifecycle_scope.cancel()
+
+    def request_recovery(self, on_ready: Callable[[], None]) -> bool:
+        """Schedule at most one recovery; never wait on the coordinator thread."""
+        with self._recovery_lock:
+            if self._retired.is_set() or self.state in {"starting", "stopping", "disabled"}:
+                return False
+            if self._recovery_future is not None and not self._recovery_future.done():
+                return False
+            now = time.monotonic()
+            if self.healthy():
+                if now - self.started_at >= RECOVERY_STABLE_S:
+                    self._recovery_attempts = 0
+                    self._recovery_after = 0.0
+                return False
+            if now < self._recovery_after:
+                return False
+            self._recovery_attempts = min(6, self._recovery_attempts + 1)
+            self._recovery_after = now + min(RECOVERY_MAX_DELAY_S, 2 ** (self._recovery_attempts - 1))
+            future = self._lifecycle_runtime.submit(
+                "network", self._lifecycle_scope,
+                lambda _scope: self._recover_worker(on_ready),
+                on_done=lambda _result, error: self._on_error(error) if error else None,
+            )
+            if future is None:
+                return False
+            self._recovery_future = future
+            return True
+
+    def _recover_worker(self, on_ready: Callable[[], None]) -> None:
+        try:
+            with self._lock:
+                if self._retired.is_set() or self.healthy():
+                    return
+                if self.state == "running":
+                    # Preserve the peer's membership during a transient outage.
+                    self.stop(graceful=False)
+                if not self.start():
+                    return
+            if not self._retired.is_set():
+                on_ready()
+        except Exception as exc:  # noqa: BLE001 - recovery failure is observable and retried
+            self._on_error(exc)
+        finally:
+            with self._recovery_lock:
+                # Backoff starts at completion, not at the beginning of a slow stop.
+                self._recovery_after = time.monotonic() + min(
+                    RECOVERY_MAX_DELAY_S, 2 ** max(0, self._recovery_attempts - 1))
 
     def _teardown(self) -> None:
+        probe_runtime, self._probe_runtime = self._probe_runtime, None
+        if probe_runtime is not None and not probe_runtime.shutdown(budget=mv.PROBE_TIMEOUT_S + 0.5):
+            self._on_error(RuntimeError("Mesh probe workers exceeded their shutdown budget"))
         for name in ("_http",):
             obj = getattr(self, name, None)
             if obj is not None:
@@ -337,11 +443,18 @@ class MeshService:
                 udp.close()
             except Exception:  # noqa: BLE001 - teardown closes everything best-effort
                 pass
-        if self.cache is not None:
+        writer, self._cache_writer = self._cache_writer, None
+        if writer is not None:
+            if not writer.stop():
+                self._retired_cache_writer = writer
+                self._on_error(RuntimeError("Mesh cache exceeded its shutdown budget"))
+        elif self.cache is not None:
+            # Startup failed before ownership transferred to the writer.
             try:
                 self.cache.close()
             except Exception:  # noqa: BLE001 - teardown closes everything best-effort
                 pass
+        self.cache = None
         beat = getattr(self, "heartbeat", None)
         if beat is not None:
             try:
@@ -392,11 +505,9 @@ class MeshService:
                 listener(change)
             except Exception:  # noqa: BLE001 - a bad listener must not stop the others; counted
                 self.errors += 1
-        if self.cache is not None and change.new:
-            try:
-                self.cache.set_last_primary(change.new)
-            except Exception:  # noqa: BLE001 - a cache write failure is counted
-                self.errors += 1
+        writer = self._cache_writer
+        if writer is not None and change.new:
+            writer.submit(primary=change.new)
 
     def _regenerate_identity(self) -> None:
         """A clone with an earlier start owns our id: take a fresh one and restart."""
@@ -404,15 +515,22 @@ class MeshService:
         if loop is None or self._regen_loop is loop:
             return
         self._regen_loop = loop
-        threading.Thread(target=lambda: self._regenerate_worker(loop), daemon=True,
-                         name="smoothcast-mesh-regen").start()
+        future = self._lifecycle_runtime.submit(
+            "network", self._lifecycle_scope,
+            lambda _scope: self._regenerate_worker(loop),
+            on_done=lambda _result, error: self._on_error(error) if error else None,
+        )
+        if future is None:
+            self._regen_loop = None
+        else:
+            self._regen_future = future
 
     def _regenerate_worker(self, loop: mesh_udp.MeshLoop) -> None:
         with self._lock:
             try:
                 # A worker queued by an earlier generation may wake after an
                 # explicit stop or restart. It has no authority over the new one.
-                if self._loop is not loop or self.state != "running":
+                if self._retired.is_set() or self._loop is not loop or self.state != "running":
                     return
                 self.stop(graceful=False)
                 try:
@@ -427,13 +545,11 @@ class MeshService:
                     self._regen_loop = None
 
     def _save_cache(self) -> None:
-        if self.cache is None or self._loop is None or self.state != "running":
+        writer, loop = self._cache_writer, self._loop
+        if writer is None or loop is None or self.state != "running":
             return
-        try:
-            self.cache.record_view(self.publisher.view)
-        except Exception:  # noqa: BLE001 - a cache write failure is counted
-            self.errors += 1
-        self._loop.call_later(CACHE_SAVE_S, self._save_cache)
+        writer.submit(view=self.publisher.view)
+        loop.call_later(CACHE_SAVE_S, self._save_cache)
 
     def _observe_source(self) -> list[mv.Discovered]:
         now = self._loop.monotonic() if self._loop is not None else 0.0
@@ -498,7 +614,9 @@ class MeshService:
         return self.cache.load() if self.cache is not None and self.state == "running" else None
 
     def status(self) -> dict[str, Any]:
-        out: dict[str, Any] = {"state": self.state, "error": self.error, "errors": self.errors}
+        out: dict[str, Any] = {"state": self.state, "error": self.error, "errors": self.errors,
+                               "healthy": self.healthy(),
+                               "recovery_attempts": self._recovery_attempts}
         if self.state != "running":
             return out
         view = self.publisher.view

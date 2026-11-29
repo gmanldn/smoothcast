@@ -44,10 +44,10 @@ class StreamerChainTests(unittest.TestCase):
         self.assertEqual(streamer.audio_filters("original", 0.0, "album"),
                          ["loudnorm=I=-18:TP=-1.5:LRA=11"])
 
-    def test_effective_chain_keeps_auto_trim_for_dialogue(self):
-        with mock.patch.object(streamer, "auto_trim_gain", return_value=2.0):
+    def test_effective_chain_preserves_manual_gain_without_auto_trim(self):
+        with mock.patch.object(streamer, "auto_trim_gain", side_effect=AssertionError):
             chain = streamer.effective_chain("film.mkv", "dialogue", 1.0, loudness_mode="programme")
-        self.assertEqual(chain[0], "volume=3dB")
+        self.assertEqual(chain[0], "volume=1dB")
         self.assertEqual(chain[-1], "loudnorm=I=-16:TP=-1.5:LRA=11")
 
     def test_effective_chain_skips_measurement_for_original_unless_enabled(self):

@@ -73,7 +73,13 @@ def make_window(stop_result):
                 jobs.append((work, done, failed)),
         ),
         "idle_slate": SimpleNamespace(arm=lambda _w: None),
-        "playback_state": SimpleNamespace(hls_session_matches=lambda *_args: True),
+        "playback_state": SimpleNamespace(
+            hls_session_matches=lambda *_args: True,
+            direct_session_matches=lambda info, title: bool(
+                isinstance(info, dict) and info.get("title") == title
+                and info.get("player_state") in {"PLAYING", "PAUSED"}
+            ),
+        ),
         "castctl": SimpleNamespace(info=mock.Mock(), stop=mock.Mock(return_value=(True, ""))),
         "dlna": SimpleNamespace(stop=mock.Mock()),
         "save_config": mock.Mock(),
@@ -123,3 +129,30 @@ def test_stop_ui_reports_actual_receiver_acknowledgement(stop_result, expected_t
 
     assert result is stop_result
     window.toast.assert_called_once_with(expected_toast)
+
+
+@pytest.mark.parametrize(("receiver_content_id", "expected_remote_stop"), [
+    ("http://smoothcast/movie.mp4", True),
+    ("https://other-app/movie.mp4", False),
+    ("", False),
+])
+def test_direct_stop_only_targets_the_confirmed_receiver_media(
+    receiver_content_id, expected_remote_stop,
+):
+    window = make_window(True)
+    session = window.session
+    session._smoothcast_direct_content_id = "http://smoothcast/movie.mp4"
+    session.state.title = "Film"
+    window.testing["castctl"].info.return_value = {
+        "content_id": receiver_content_id,
+        "player_state": "PLAYING",
+        "title": "Film",
+    }
+
+    window.stop_stream()
+    work, _done, _failed = window.jobs.pop()
+    work()
+
+    session.stop.assert_called_once_with(
+        "TV", send_stop=expected_remote_stop,
+    )

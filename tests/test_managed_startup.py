@@ -46,7 +46,7 @@ def launcher_files(commit):
             ".venv/bin/python": b"#!/bin/sh\n"}
 
 
-def ok(_path):
+def ok(_path, **_kwargs):
     return True
 
 
@@ -85,7 +85,7 @@ def test_active_launch_honours_verified_generation(root, monkeypatch):
 def test_active_launch_falls_back_when_probe_rejects(root, monkeypatch):
     clock = Clock()
     activate_a(root, clock)
-    monkeypatch.setattr(ms.managed_probe, "default_probe", lambda _path: False)
+    monkeypatch.setattr(ms.managed_probe, "default_probe", lambda _path, **_kwargs: False)
     assert ms.active_launch(root) is None
 
 
@@ -104,6 +104,110 @@ def test_pending_tracks_switched_then_clears_on_ack(root):
     assert ms.pending(root) == (txn, B)
     ma.acknowledge(root, txn, B, clock=clock)
     assert ms.pending(root) is None
+
+
+def test_idle_pending_is_adopted_by_next_primary(root):
+    clock = Clock()
+    activate_a(root, clock)
+    txn = ma.activate(root, B, probe=ok, clock=clock)
+    ma.defer_for_launch(root, txn, B)
+    clock.now += 10_000
+    assert ms.settle(root) == "awaiting_launch"
+    assert ms.pending(root) == (txn, B)
+    assert ms.adopt_pending(root, txn, B) is True
+    ma.acknowledge(root, txn, B, clock=clock)
+    assert ms.pending(root) is None
+
+
+def test_launcher_adopts_and_probes_idle_generation_before_start(root, monkeypatch):
+    import launch
+    clock = Clock()
+    activate_a(root, clock)
+    txn = ma.activate(root, B, probe=ok)
+    ma.defer_for_launch(root, txn, B)
+    clock.now += 10_000
+    monkeypatch.setattr(launch, "ROOT", root)
+    monkeypatch.setattr(ms.managed_probe, "default_probe", ok)
+    target = launch.managed_target()
+    assert target == (root / "releases" / B / ".venv" / "bin" / "python",
+                      root / "releases" / B / "src" / "cast_control.py")
+    assert ma._validated_lease(root)["txn"] == txn
+    assert ma._load_journal(root)["state"] == "awaiting_launch"
+
+
+def test_launcher_honours_live_switch_lease_without_re_adopting(root, monkeypatch):
+    import launch
+    clock = Clock()
+    activate_a(root, clock)
+    txn = ma.activate(root, B, probe=ok)
+    monkeypatch.setattr(launch, "ROOT", root)
+    monkeypatch.setattr(ms.managed_probe, "default_probe", ok)
+    assert launch.managed_target() == (
+        root / "releases" / B / ".venv" / "bin" / "python",
+        root / "releases" / B / "src" / "cast_control.py",
+    )
+    assert ma._load_journal(root)["state"] == "switched"
+    assert ma._validated_lease(root)["txn"] == txn
+
+
+def test_launcher_rolls_back_idle_generation_when_launch_probe_fails(root, monkeypatch):
+    import launch
+    clock = Clock()
+    activate_a(root, clock)
+    txn = ma.activate(root, B, probe=ok, clock=clock)
+    ma.defer_for_launch(root, txn, B)
+    clock.now += 10_000
+    monkeypatch.setattr(launch, "ROOT", root)
+    monkeypatch.setattr(ms.managed_probe, "default_probe", lambda *_a, **_k: False)
+    assert launch.managed_target() is None
+    assert ma.read_active(root)["current"] == A
+    assert ma._load_journal(root)["state"] == "rolled_back"
+
+
+def test_launcher_process_acknowledges_only_the_ready_commit(root, monkeypatch):
+    import launch
+    clock = Clock()
+    activate_a(root, clock)
+    txn = ma.activate(root, B, probe=ok, clock=clock)
+    ma.defer_for_launch(root, txn, B)
+    ma.adopt_for_launch(root, txn, B)
+
+    class Process:
+        def wait(self):
+            return 0
+
+    original_cwd = Path.cwd()
+    def popen(_command, *, cwd, env):
+        assert Path(cwd) == root
+        Path(env[ms.READY_ENV]).write_text(B)
+        return Process()
+
+    monkeypatch.setattr(launch.subprocess, "Popen", popen)
+    try:
+        assert launch.run_managed(root, ["python", "app.py"], {}) == 0
+    finally:
+        os.chdir(original_cwd)
+    assert ma._load_journal(root)["state"] == "acked"
+    assert ma.read_active(root)["current"] == B
+
+
+def test_launcher_start_failure_rolls_back_deferred_generation(root, monkeypatch):
+    import launch
+    clock = Clock()
+    activate_a(root, clock)
+    txn = ma.activate(root, B, probe=ok, clock=clock)
+    ma.defer_for_launch(root, txn, B)
+    ma.adopt_for_launch(root, txn, B)
+    original_cwd = Path.cwd()
+    monkeypatch.setattr(launch.subprocess, "Popen",
+                        lambda *_a, **_k: (_ for _ in ()).throw(OSError("not launchable")))
+    try:
+        with pytest.raises(OSError, match="not launchable"):
+            launch.run_managed(root, ["python", "app.py"], {})
+    finally:
+        os.chdir(original_cwd)
+    assert ma._load_journal(root)["state"] == "rolled_back"
+    assert ma.read_active(root)["current"] == A
 
 
 def test_settle_rolls_back_a_crashed_switch(root):
@@ -147,3 +251,75 @@ def test_await_acknowledgement_times_out_without_a_commit(root, tmp_path):
 def test_staged_generation_reports_its_own_commit(root):
     # The primary proves the commit it loaded from the generation it runs.
     assert version.read_checkout_revision(root / "releases" / A) == A
+
+
+def source_only(commit):
+    return {"src/cast_control.py": f"# {commit[:4]}\n".encode()}
+
+
+@pytest.fixture
+def shared_root(tmp_path):
+    """An install whose generations carry no per-release venv."""
+    install = tmp_path / "shared-install"
+    install.mkdir(mode=0o700)
+    stage(install, A, tmp_path, source_only(A))
+    stage(install, B, tmp_path, source_only(B))
+    return install
+
+
+def runtime_path(root):
+    return root / ".venv" / "bin" / "python"
+
+
+def install_runtime(root):
+    path = runtime_path(root)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"#!/bin/sh\nexit 0\n")
+    return path
+
+
+def test_active_launch_uses_the_recorded_shared_runtime(shared_root, monkeypatch):
+    clock = Clock()
+    runtime = install_runtime(shared_root)
+    txn = ma.activate(shared_root, A, probe=ok, runtime=runtime, clock=clock)
+    ma.acknowledge(shared_root, txn, A, clock=clock)
+    seen = []
+
+    def probe(_release, **kwargs):
+        seen.append(kwargs)
+        return True
+
+    monkeypatch.setattr(ms.managed_probe, "default_probe", probe)
+    assert ms.active_launch(shared_root) == (
+        runtime, shared_root / "releases" / A / "src" / "cast_control.py")
+    assert seen == [{"fallback_python": runtime}]  # probed with exactly that interpreter
+
+
+def test_active_launch_refuses_a_moved_or_replaced_shared_runtime(shared_root, monkeypatch):
+    clock = Clock()
+    runtime = install_runtime(shared_root)
+    txn = ma.activate(shared_root, A, probe=ok, runtime=runtime, clock=clock)
+    ma.acknowledge(shared_root, txn, A, clock=clock)
+    monkeypatch.setattr(ms.managed_probe, "default_probe", ok)
+    runtime.unlink()
+    assert ms.active_launch(shared_root) is None
+    runtime.write_bytes(b"#!/bin/sh\n# a different runtime\n")
+    assert ms.active_launch(shared_root) is None
+
+
+def test_release_venv_still_wins_over_the_recorded_shared_runtime(root, monkeypatch):
+    clock = Clock()
+    runtime = install_runtime(root)
+    txn = ma.activate(root, A, probe=ok, runtime=runtime, clock=clock)
+    ma.acknowledge(root, txn, A, clock=clock)
+    monkeypatch.setattr(ms.managed_probe, "default_probe", ok)
+    assert ms.active_launch(root) == (root / "releases" / A / ".venv" / "bin" / "python",
+                                      root / "releases" / A / "src" / "cast_control.py")
+
+
+def test_activation_without_a_recorded_runtime_stays_flat(shared_root, monkeypatch):
+    clock = Clock()
+    txn = ma.activate(shared_root, A, probe=ok, clock=clock)
+    ma.acknowledge(shared_root, txn, A, clock=clock)
+    monkeypatch.setattr(ms.managed_probe, "default_probe", ok)
+    assert ms.active_launch(shared_root) is None  # never falls back to a guessed runtime

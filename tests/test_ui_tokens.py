@@ -22,6 +22,13 @@ def test_web_root_declares_the_same_scale():
         assert f"--sc-type-{name}:{value}" in portal._HTML
 
 
+def test_gtk_and_web_share_semantic_colour_roles():
+    css = ui_theme.CSS.decode() if isinstance(ui_theme.CSS, bytes) else ui_theme.CSS
+    for name, values in ui_tokens.COLOR.items():
+        assert values["gtk"] in css
+        assert f"--sc-color-{name}:var({values['web']})" in portal._HTML
+
+
 def test_gtk_and_web_consume_shared_component_tokens():
     css = ui_theme.CSS.decode() if isinstance(ui_theme.CSS, bytes) else ui_theme.CSS
     assert f".card {{\n    padding: {ui_tokens.SPACING['xl']}px;\n    border-radius: {ui_tokens.RADIUS['md']}px;" in css

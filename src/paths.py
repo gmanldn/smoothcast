@@ -38,6 +38,17 @@ def cache_dir(home: Path | None = None) -> Path:
     return _env_dir("XDG_CACHE_HOME", home / ".cache") / APP_DIR
 
 
+def hls_cache_dir(home: Path | None = None) -> Path:
+    """Return the existing HLS root until active-stream migration is safe.
+
+    The HLS server and streamer historically used ``~/.cache/cast-control``
+    directly, including on Windows and when ``XDG_CACHE_HOME`` is set. Keep
+    that exact location so a code update cannot strand an in-flight playlist.
+    """
+    home = home or Path.home()
+    return home / ".cache" / APP_DIR
+
+
 def legacy_cache_dir(home: Path | None = None) -> Path:
     """Old ``~/.cache/smoothcast`` location, for lossless one-time migrations."""
     home = home or Path.home()
@@ -57,6 +68,18 @@ def state_dir(home: Path | None = None) -> Path:
     if sys.platform == "win32":
         return _env_dir("APPDATA", home / "AppData" / "Roaming") / APP_DIR
     return _env_dir("XDG_STATE_HOME", home / ".local" / "state") / APP_DIR
+
+
+def install_state_dir(home: Path | None = None) -> Path:
+    """Stable per-install database directory, outside versioned app files.
+
+    Keep macOS' conventional Application Support location while honoring an
+    explicitly configured XDG state root. Other platforms use ``state_dir``.
+    """
+    home = home or Path.home()
+    if sys.platform == "darwin" and not os.environ.get("XDG_STATE_HOME"):
+        return home / "Library" / "Application Support" / APP_DIR
+    return state_dir(home)
 
 
 def runtime_dir(home: Path | None = None) -> Path:

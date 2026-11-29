@@ -54,13 +54,15 @@ def test_suffix_is_task_specific_and_keeps_acceptance_and_handovers():
     assert "issues/101" in suffix_a and "issues/202" in suffix_b
     assert "Acceptance: bounded retry windows." in suffix_b
     assert "src/cast_portal_host.py" in suffix_b
-    handover = [{"id": 7, "body": "Progress: slice done.\nHandover: run focused tests"}]
+    handover = [{"id": 7, "created_at": "2026-01-01T00:00:00Z",
+                 "body": "Progress: slice done.\nHandover: run focused tests"}]
     packet = _packet(101, ISSUE_A, handover)
     assert "Handover: run focused tests" in packet
 
 
 def test_repeated_runs_are_byte_identical():
-    comments = [{"id": 2, "body": "Progress: second"}, {"id": 1, "body": "Progress: first"}]
+    comments = [{"id": 2, "created_at": "2026-01-01T00:01:00Z", "body": "Progress: second"},
+                {"id": 1, "created_at": "2026-01-01T00:00:00Z", "body": "Progress: first"}]
     assert _packet(101, ISSUE_A, comments) == _packet(101, ISSUE_A, comments)
 
 

@@ -89,7 +89,7 @@ class Store:
                             raise
                         time.sleep(0.05)
             else:
-                import fcntl
+                fcntl = __import__("fcntl")
 
                 fcntl.flock(fd, fcntl.LOCK_EX)
                 locked = True
@@ -100,7 +100,7 @@ class Store:
                     os.lseek(fd, 0, os.SEEK_SET)
                     msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
                 else:
-                    import fcntl
+                    fcntl = __import__("fcntl")
 
                     fcntl.flock(fd, fcntl.LOCK_UN)
             os.close(fd)

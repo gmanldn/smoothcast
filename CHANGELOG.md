@@ -8,6 +8,15 @@ Initial history: 300 recent commits plus intervening changes before this file wa
 
 A provisional entry describes the current publication before its own SHA exists; the next refresh replaces it with the actual committed timestamp and link.
 
+<!-- sc-changelog-through: 588a00a4c09e9462278e89363aaa198643e18812 -->
+
+## 2026-11-28 · UTC
+
+- ⬜ **22:43:04 · Maintenance** — chore(changelog): record shipment \[sc-auto-changelog\] <!-- sc-changelog-pending -->
+
+- ⬜ **22:43:04 · Maintenance** — chore(version): PATCH for issue #623 \[sc-auto-patch\] · [`588a00a4c09e`](https://github.com/gmanldn/smoothcast/commit/588a00a4c09e9462278e89363aaa198643e18812)
+
+- 🟪 **22:43:03 · Tests** — test: protect complete build identity displays (Refs #623) · [`96df74dcde84`](https://github.com/gmanldn/smoothcast/commit/96df74dcde84d3773b4ddec9b63c42aea67ae1c3)
 <!-- sc-changelog-through: 4a7ea6a1d51e60c7f4cb24244ac838aa1fde5a8b -->
 
 ## 2026-11-28 · UTC

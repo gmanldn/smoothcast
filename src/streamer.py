@@ -17,6 +17,7 @@ import stat
 import subprocess
 import threading
 import time
+from concurrent.futures import Future, ThreadPoolExecutor
 from collections import OrderedDict
 from collections.abc import Callable
 from urllib.parse import urlsplit
@@ -31,6 +32,7 @@ import cache_policy
 import cache_privacy
 import ffmpeg_compat
 import font_attachments
+import growing_http
 import castctl
 import errors
 import frozen_runtime
@@ -57,7 +59,7 @@ import video_policy
 import aspect_override
 import media_tools
 
-ROOT = pathlib.Path.home() / ".cache/cast-control"
+ROOT = paths.hls_cache_dir()
 SERVER_SCRIPT = pathlib.Path(__file__).resolve().parent / "server.py"
 # Plan (PLAN_FIRST): a `git pull` while a movie plays must not swap the HLS
 # worker under the running parent. Launch the worker from a private snapshot of
@@ -82,10 +84,12 @@ _FFMPEG_LOG_TAIL_BYTES = 64 * 1024  # per retry and saved encode attempt
 _ATTEMPT_LOG = logging.getLogger("smoothcast.attempts")
 PORT = hls_server.PORT  # default; Session picks a free fallback if it is taken
 FALLBACK_PORTS = 32  # PORT .. PORT+31 are scanned for a free port or our own server
+SERVER_PROBE_SECONDS = 0.4
+SERVER_SCAN_SECONDS = 2.0
 HLS_NAME = "movie.m3u8"
 SEGMENT_GLOB = "segment-*.ts"
-HLS_SEGMENT_SECONDS = 4
-HLS_PLAYLIST_SEGMENTS = 12
+HLS_SEGMENT_SECONDS = 2
+HLS_PLAYLIST_SEGMENTS = 24
 # Experimental #246 opt-in. Keep MPEG-TS default until receiver qualification.
 HLS_SEGMENT_TYPE = os.environ.get("SMOOTHCAST_HLS_SEGMENT_TYPE", "mpegts").lower()
 if HLS_SEGMENT_TYPE not in {"mpegts", "fmp4"}:
@@ -212,8 +216,8 @@ AUDIO_FILTERS = {
     # old dynaudnorm chain this adds no multi-second buffering, so audio stays in
     # sync with the video.
     "dialogue": [
-        _multiband(((250, 0.040, 0.60, -26, 2.2, 0.0), (4000, 0.025, 0.30, -24, 2.0, 1.5),
-                    (20000, 0.020, 0.25, -26, 2.0, 0.0))),
+        _multiband(((250, 0.040, 0.60, -20, 2.2, 0.0), (4000, 0.025, 0.30, -18, 2.0, 1.5),
+                    (20000, 0.020, 0.25, -20, 2.0, 0.0))),
         _LIMITER,
     ],
     # Night: stronger compression for late-night, low-volume viewing.
@@ -370,6 +374,9 @@ def rotation_filters(degrees: int) -> list[str]:
 _VOLUME_CACHE: "OrderedDict[tuple, float]" = OrderedDict()
 _VOLUME_CACHE_LIMIT = 64
 _VOLUME_LOCK = threading.Lock()
+_TRIM_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="audio-trim")
+_TRIM_PENDING: OrderedDict[tuple, Future] = OrderedDict()
+_TRIM_PENDING_LOCK = threading.RLock()
 
 
 def _volume_cache_key(path: str, max_seconds: int, track: int,
@@ -438,39 +445,59 @@ def measure_mean_volume(path: str, max_seconds: int = 60,
 
 def auto_trim_gain(path: str, profile: str, audio_track_index: int = 0,
                    downmix: str | None = None) -> float:
-    """Return the dB gain needed so the compressor is always engaging.
+    """Deprecated compatibility shim; compressor profiles do not auto-trim."""
+    return 0.0
 
-    Measures the input's selected audio track and computes a trim that brings
-    it to :data:`_AUTO_TRIM_TARGET_DB`, which sits above the compressor
-    threshold so the compressor always has signal to work with.  Clamped to a
-    sane range; the result can be negative for an over-loud track.  Returns
-    ``0.0`` for the ``original`` profile or when measurement fails.
+
+def _cached_auto_trim_gain(path: str, profile: str, audio_track_index: int = 0,
+                           downmix: str | None = None) -> float:
+    """Use a completed trim measurement or schedule it without delaying playback.
+
+    A late result is stored under the file fingerprint, track and mix that
+    produced it, so it can only affect a later start of that same source.
     """
     if profile == "original":
         return 0.0
-    mean = (measure_mean_volume(path, audio_track_index=audio_track_index,
-                                downmix=downmix) if downmix else
-            measure_mean_volume(path, audio_track_index=audio_track_index))
-    if mean is None:
+    track = (audio_track_index if type(audio_track_index) is int
+             and audio_track_index >= 0 else 0)
+    key = _volume_cache_key(path, 60, track, downmix)
+    if key is None:
         return 0.0
-    lo, hi = _AUTO_TRIM_CLAMP_DB
-    return max(lo, min(hi, _AUTO_TRIM_TARGET_DB - mean))
+    with _VOLUME_LOCK:
+        if key in _VOLUME_CACHE:
+            _VOLUME_CACHE.move_to_end(key)
+            mean = _VOLUME_CACHE[key]
+        else:
+            mean = None
+    if mean is not None:
+        lo, hi = _AUTO_TRIM_CLAMP_DB
+        return max(lo, min(hi, _AUTO_TRIM_TARGET_DB - mean))
+
+    with _TRIM_PENDING_LOCK:
+        if key not in _TRIM_PENDING:
+            # Keep queued work bounded; the active measurement is never cancelled.
+            if len(_TRIM_PENDING) < 4:
+                future = _TRIM_EXECUTOR.submit(
+                    measure_mean_volume, path, 60, track, downmix)
+                _TRIM_PENDING[key] = future
+
+                def finished(_future: Future, cache_key: tuple = key) -> None:
+                    with _TRIM_PENDING_LOCK:
+                        _TRIM_PENDING.pop(cache_key, None)
+
+                future.add_done_callback(finished)
+    return 0.0
 
 
 def effective_chain(path: str, profile: str, manual_gain_db: float = 0.0,
                     audio_track_index: int = 0,
                     loudness_mode: str = loudness.DEFAULT) -> list:
-    """Full ffmpeg ``-af`` chain: auto trim, manual gain, profile and loudness.
+    """Build filters from explicit gain, profile and optional loudness mode.
 
-    The auto-trim drives the signal above the compressor threshold so the
-    compressor is always working; the manual gain adds on top for extra
-    loudness (positive) or attenuation (negative). ``original`` normally has
-    no chain and no measurement, but an explicit loudness choice still applies.
+    Dialogue compression now leaves ordinary programme levels alone; music
+    autogain remains a separate explicit loudness-normalization feature.
     """
-    if profile == "original":
-        return audio_filters(profile, loudness_mode=loudness_mode)
-    trim = auto_trim_gain(path, profile, audio_track_index=audio_track_index)
-    return audio_filters(profile, trim + manual_gain_db, loudness_mode)
+    return audio_filters(profile, manual_gain_db, loudness_mode)
 
 
 class StreamError(RuntimeError):
@@ -1200,19 +1227,36 @@ def _port_open(port: int) -> bool:
         return sock.connect_ex(("127.0.0.1", port)) == 0
 
 
-def _server_probe(port: int = PORT) -> tuple[bool, str | None, int | None]:
+def _server_probe(port: int = PORT, *, deadline: float | None = None
+                  ) -> tuple[bool, str | None, int | None]:
     """Return (healthy, listen address, pid) for the server on our port.
 
     The address and pid come from the health response. A recognised obsolete
     server deliberately reports no compatible bind address, so the next cast
     replaces it only after the usual process ownership checks.
     """
-    connection = HTTPConnection("127.0.0.1", port, timeout=0.4)
+    end = (time.monotonic() + SERVER_PROBE_SECONDS
+           if deadline is None else min(deadline, time.monotonic() + SERVER_PROBE_SECONDS))
+
+    def remaining() -> float:
+        seconds = end - time.monotonic()
+        if seconds <= 0:
+            raise socket.timeout("HLS health probe deadline expired")
+        return seconds
+
+    connection = HTTPConnection("127.0.0.1", port, timeout=remaining())
     try:
+        connection.connect()
+        if connection.sock is not None:
+            connection.sock.settimeout(remaining())
         connection.request("GET", "/_smoothcast/health")
+        if connection.sock is not None:
+            connection.sock.settimeout(remaining())
         response = connection.getresponse()
         if response.status != 200:
             return False, None, None
+        if connection.sock is not None:
+            connection.sock.settimeout(remaining())
         body = response.read(64)
         if body not in (hls_server.HEALTH_BODY, b"SmoothCast HLS server v1\n"):
             return False, None, None
@@ -1377,6 +1421,7 @@ class Session:
         # Private directory holding fonts extracted from the current source's
         # MKV attachments. Removed when the session stops or restarts.
         self._fonts_dir: pathlib.Path | None = None
+        self._growing_input_path: pathlib.Path | None = None
 
     @property
     def mode(self) -> str:
@@ -1477,16 +1522,33 @@ class Session:
             return progress_model.EMPTY
         return progress_model.parse_progress(tail)
 
-    def _count_segments(self, root=None, pattern=None) -> int:
+    def _count_segments(self, root=None, pattern=None, playlist=None) -> int:
         segment_root = ROOT if root is None else root
         segment_pattern = SEGMENT_GLOB if pattern is None else pattern
+        playlist_name = getattr(self, "_playlist_name", HLS_NAME) if playlist is None else playlist
         if not segment_pattern:
             # Older/invalid saved state has no verified HLS generation.
             # Never treat an empty glob as all media or crash background load.
             return 0
+        # Sample only the active HLS playlist. Glob-counting here repeatedly
+        # walks every historical generation in the shared cache directory.
+        # A capped read stays bounded even if a damaged playlist grows huge.
         try:
-            return len(list(segment_root.glob(segment_pattern)))
-        except OSError:
+            if not playlist_name or pathlib.Path(playlist_name).name != playlist_name:
+                return 0
+            segment_regex = re.compile(
+                re.escape(segment_pattern).replace(r"\*", r"[^/]+") + r"\Z"
+            )
+            with open(segment_root / playlist_name, "rb") as handle:
+                payload = handle.read(_PLAYLIST_PREFIX_BYTES)
+            names = payload.decode("utf-8", "replace").splitlines()
+            return sum(
+                1 for name in names
+                if name and not name.startswith("#")
+                and pathlib.Path(name).name == name
+                and segment_regex.fullmatch(name)
+            )
+        except (OSError, re.error, TypeError, ValueError):
             return 0
 
     def _start_sampler(self) -> None:
@@ -1499,9 +1561,10 @@ class Session:
         progress_path = PROGRESS_FILE
         root = ROOT
         pattern = getattr(self, "_segment_pattern", SEGMENT_GLOB)
+        playlist = getattr(self, "_playlist_name", HLS_NAME)
         # Prime synchronously so the first UI tick already has data.
         progress = self._read_progress(progress_path)
-        segments = self._count_segments(root, pattern)
+        segments = self._count_segments(root, pattern, playlist)
         with self._snapshot_lock:
             self._progress_snapshot = progress
             self._segments_snapshot = segments
@@ -1511,7 +1574,7 @@ class Session:
                 progress = self._read_progress(progress_path)
                 if stop.is_set():
                     return
-                segments = self._count_segments(root, pattern)
+                segments = self._count_segments(root, pattern, playlist)
                 with self._snapshot_lock:
                     # A timed-out join does not let this worker publish to
                     # a replacement cast once its disk read returns.
@@ -1567,12 +1630,24 @@ class Session:
             return ""
         return " ".join(line.strip() for line in content[-lines:] if line.strip())
 
+    def stop_owned_hls(self, device: str, url: str) -> None:
+        """Release this exact SmoothCast load with one bounded stop."""
+        try:
+            info = castctl.info(device, timeout=2.0)
+            if playback_state.url_cast_matches(info, url):
+                castctl.command(device, "stop", timeout=2.0)
+        except Exception as exc:  # noqa: BLE001 - best-effort receiver cleanup
+            castctl.log_backend_failure(f"Owned Cast release failed: {exc}")
+
     def stop(self, device: str, *, send_stop: bool = True) -> bool:
         remote_stopped = False
         self._stop_sampler()
         _terminate(self.caster)
         _terminate(self.ffmpeg)
         _terminate(self.server)
+        if self._growing_input_path is not None:
+            growing_http.release_for(self._growing_input_path)
+            self._growing_input_path = None
         if self.state is not None:
             for pid, role, created in (
                 (self.state.server_pid, "server", self.state.server_created_at),
@@ -1630,14 +1705,19 @@ class Session:
             policy = hls_server.make_policy(receiver_ip, extra=(bind_ip,), token=token)
         hls_server.write_policy(ROOT, policy)
         ports = candidate_ports(self.port)
+        scan_deadline = time.monotonic() + SERVER_SCAN_SECONDS
         # Pass 1: reuse (or verifiably replace) a SmoothCast server that is
         # already listening on any candidate port, so a kept-alive server on a
         # fallback port is never orphaned when the preferred port frees up.
         busy = []
         for port in ports:
+            if time.monotonic() >= scan_deadline:
+                raise errors.coded(StreamError(
+                    "HLS server port scan exceeded its startup time budget"),
+                    "network.port_in_use")
             if not _port_open(port):
                 continue
-            healthy, bound, pid = _server_probe(port)
+            healthy, bound, pid = _server_probe(port, deadline=scan_deadline)
             if not healthy:
                 busy.append(port)         # another program owns it: leave it alone
                 continue
@@ -1998,7 +2078,10 @@ class Session:
             args += ffmpeg_compat.initial_burst_args()
         if not audio_only:
             args += self._hwaccel_args(software)
-        args += ["-i", str(media.path)]
+        input_path = growing_http.input_for(media.path)
+        if input_path != str(media.path):
+            self._growing_input_path = media.path
+        args += ["-i", input_path]
         if audio_only:
             args += ["-vn"]
         elif bitmap_track is None:
@@ -2052,7 +2135,7 @@ class Session:
             # Auto-trim the selected soundtrack so the compressor always
             # engages, then apply the user's manual gain on top.  Store the
             # total so the monitor and resume paths use the exact same chain.
-            trim = auto_trim_gain(
+            trim = _cached_auto_trim_gain(
                 str(media.path), audio_profile,
                 audio_track_index=(audio_track.index if audio_track is not None else 0),
                 downmix=downmix,
@@ -2078,6 +2161,10 @@ class Session:
             args += ["-af", ",".join(filters)]
         if not audio_only and media.fps > 30.01:
             args += ["-r", "30"]
+        if not audio_only:
+            # The HLS muxer cuts on keyframes. Without this, a long encoder
+            # GOP can delay the first playable segments well past hls_time.
+            args += ["-force_key_frames", f"expr:gte(t,n_forced*{HLS_SEGMENT_SECONDS})"]
         args += [
             "-c:a", "aac", "-b:a", "192k", "-ac", "2",
             "-f", "hls", "-hls_time", str(HLS_SEGMENT_SECONDS),
@@ -2157,6 +2244,7 @@ class Session:
         else:
             cast_args += ["--no-subs"]
         try:
+            castctl.reset_status_route(device)
             self.caster = subprocess.Popen(
                 castctl.catt_command(cast_args),
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -2168,6 +2256,10 @@ class Session:
             )
         except Exception as exc:  # noqa: BLE001 - record the attempt outcome, then re-raise
             self._end_attempt("failed", f"receiver did not accept the stream: {exc}")
+            if self.caster is not None:
+                _terminate(self.caster)
+                self.caster = None
+                self.stop_owned_hls(device, url)
             raise
         self.state = SessionState(
             file=str(media.path), mode="transcode", offset=max(0.0, offset),
@@ -2420,6 +2512,7 @@ class Session:
             )
             args += ["-s", str(receiver_subs)]
         args.append(str(media.path))
+        castctl.reset_status_route(device)
         self.caster = subprocess.Popen(
             castctl.catt_command(args),
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,

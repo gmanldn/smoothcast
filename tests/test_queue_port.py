@@ -3,6 +3,7 @@ import pytest
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+import room_events
 from room_events import QueuePort, QueueState, QueueStore
 
 
@@ -38,6 +39,9 @@ class FakeQueue:
             self.state.revision += 1
         self._seen[command_id] = changed
         return changed
+
+    def has_command(self, command_id):
+        return command_id in self._seen
 
 
 @pytest.fixture(params=[QueueStore, FakeQueue], ids=["store", "fake"])
@@ -91,3 +95,25 @@ def test_host_selection_adds_through_queue_port():
     assert window._queue_store.state.revision == 1
     assert window._queue_store.log[-1].kind == "added"
     window._rebuild_queue.assert_called_once_with()
+
+
+def test_host_selection_uses_the_room_service_queue_facade():
+    from cast_queue import QueueController
+    from room_service import RoomService
+
+    paths = []
+    store = QueueStore(paths)
+    service = RoomService(queue_store=store)
+    window = SimpleNamespace(
+        queue=paths, selected_index=None, _room_service=service,
+        queue_list=SimpleNamespace(get_row_at_index=lambda _index: None),
+        now_playing=None, busy=True, external=False, session=None,
+        _rebuild_queue=Mock(), _refresh_controls=Mock(),
+    )
+
+    QueueController(window).set_selection("/private/film.mkv")
+
+    assert paths == ["/private/film.mkv"]
+    assert room_events.replay(store.log).items == paths
+    assert service.snapshot()["queue"]["items"][0]["item"] != paths[0]
+    assert service.snapshot()["queue"]["revision"] == 1

@@ -96,19 +96,23 @@ class PortalHostController:
             if auto_update is not None:
                 import update_installed
                 import install_location
+                # A loaded release directory is immutable. The scheduler and
+                # manual update must lock and activate the same installation.
+                install_root = version.installation_root(root)
                 stage_root = paths.cache_dir() / "staged-develop"
                 server.update_runner = w.update_runner = update_installed.InstalledRunner(
-                    root, stage_root=stage_root,
+                    install_root, stage_root=stage_root,
+                    channel=settings.UpdateSettings.from_config(cfg).channel,
                     installed_rev=lambda _root: version.RUNNING_REVISION,
                     latest=lambda: auto_update.latest_qualified_tip(stage_root, version.RUNNING_REVISION),
                     stage=auto_update.stage_candidate, busy=busy, intent=intent, quit_app=quit_app,
-                    transaction=lambda: install_location.update_lock(root),
-                    preserve=lambda: auto_update.qualified_handoff(root),
+                    transaction=lambda: install_location.update_lock(install_root),
+                    preserve=lambda: auto_update.qualified_handoff(install_root),
                     qualified=auto_update.qualified_regression,
                     preflight=lambda tip: (
                         auto_update.validate_staged(stage_root / tip[:12], tip, version.RUNNING_REVISION)
-                        and auto_update.health_probe(stage_root / tip[:12], installed=root)),
-                    spawn_apply=lambda tip, pid: update_installed.spawn_apply(root, tip, pid))
+                        and auto_update.health_probe(stage_root / tip[:12], installed=install_root)),
+                    spawn_apply=lambda tip, pid: update_installed.spawn_apply(install_root, tip, pid))
                 return
         repo, bounce = root, None
 

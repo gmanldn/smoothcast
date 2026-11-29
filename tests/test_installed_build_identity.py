@@ -12,6 +12,7 @@ sys.path.insert(0, str(ROOT / "setup"))
 sys.path.insert(0, str(ROOT / "src"))
 import checkout_refresh
 import install_location
+import commit_identity
 import version
 
 
@@ -26,6 +27,8 @@ class InstalledBuildIdentityTests(unittest.TestCase):
         (self.source / "src").mkdir()
         (self.source / "setup").mkdir()
         (self.source / "src" / "player.py").write_text("old\n")
+        for module in ("version.py", "commit_identity.py"):
+            shutil.copy2(ROOT / "src" / module, self.source / "src" / module)
         (self.source / "setup" / "bootstrap.py").write_text("# bootstrap\n")
         (self.source / "pyproject.toml").write_text('[project]\nname = "smoothcast"\n')
         self.git("init", "-q")
@@ -50,6 +53,16 @@ class InstalledBuildIdentityTests(unittest.TestCase):
             self.assertEqual(version.read_checkout_commit_date(self.target), expected_date)
             self.assertEqual(version.read_checkout_commit_date(self.target, sha),
                              expected_date)
+            code = ("import sys;sys.path.insert(0,'src');import version;"
+                    "print(version.identity_label())")
+            fresh_process = subprocess.run(
+                [sys.executable, "-c", code], cwd=self.target,
+                capture_output=True, text=True, check=True,
+            ).stdout.strip()
+            expected_identity = commit_identity.display_label(
+                version.label(), sha, expected_date,
+            )
+            self.assertEqual(fresh_process, expected_identity)
 
     def test_registered_checkout_matches_installer_provenance(self):
         with install_location.installed_sources(self.source, self.target):
@@ -64,6 +77,15 @@ class InstalledBuildIdentityTests(unittest.TestCase):
         with install_location.installed_sources(self.source, self.target):
             (self.source / "pyproject.toml").write_text('name = "other"')
             self.assertIsNone(version.registered_checkout(self.target))
+
+    def test_generation_app_maps_to_its_installation_root(self):
+        install = Path(self.tmp.name) / "managed"
+        generation = install / "releases" / ("a" * 40)
+        (generation / "src").mkdir(parents=True)
+        (generation / "src" / ".smoothcast-build").write_text("a" * 40 + "\n", encoding="ascii")
+        self.assertEqual(version.installation_root(generation), install)
+        self.assertEqual(version.read_checkout_revision(generation), "a" * 40)
+        self.assertEqual(version.installation_root(self.source), self.source)
 
     def test_dirty_and_untracked_source_do_not_claim_clean_commit(self):
         for path in ("src/player.py", "src/new.py"):

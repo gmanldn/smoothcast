@@ -16,6 +16,7 @@ import pathlib
 import settings
 import sys
 import threading
+import task_runtime
 import accent
 import density
 import sleep_fade
@@ -70,13 +71,14 @@ from room_service import RoomService
 from operation_state import OperationState
 from playback_status_state import PlaybackStatusState
 from device_catalog_state import DeviceCatalogState
+import room_events
 
 
 class MainWindow(UiMixin, SessionMixin, Adw.ApplicationWindow):
     def __init__(self, app) -> None:
         super().__init__(application=app)
         self._queue_component = QueueComponent()
-        self._room_service = RoomService()
+        self._room_service = RoomService(queue_store=room_events.store_for(self))
         self._operation_state = OperationState()
         self._playback_status = PlaybackStatusState()
         self._device_catalog = DeviceCatalogState()
@@ -395,6 +397,8 @@ class CastControlApp(AppLifecycleMixin, jank_ui.JankMonitorMixin,
         self.fatal = False
         self._startup_report: startup_cleanup.CleanupReport | None = None
         self._startup_reported = False
+        self._startup_cleanup_started = False
+        self._startup_cleanup_error: str | None = None
         self._pending_files: list[str] = []
         self._mpris = None
         self._paint_handler: int | None = None
@@ -410,24 +414,6 @@ class CastControlApp(AppLifecycleMixin, jank_ui.JankMonitorMixin,
         if not self.selftest and not demo_mode.active():
             # Demo skips recovery: it scans /proc and could stop the user's real helpers.
             shutdown_plan.begin_ledger()  # previous exit clean? (#465)
-            try:
-                self._startup_report = startup_cleanup.cleanup_before_window(
-                    keep_streaming=bool(load_config().get("keep_streaming", True))
-                    or restart_intent.consume(paths.cache_dir()),   # a bounce handoff (#626)
-                )
-                report = self._startup_report
-                if report.stopped or report.files_removed or report.temp_dirs_removed:
-                    print(
-                        "SmoothCast startup recovery: "
-                        f"stopped {len(report.stopped)} old helper(s); "
-                        f"removed {report.files_removed} stale stream file(s), "
-                        f"{report.temp_dirs_removed} old meter directory/directories"
-                    )
-                for warning in report.errors:
-                    print(f"SmoothCast startup recovery: {warning}", file=sys.stderr)
-            except Exception as exc:  # noqa: BLE001 - a cleanup failure must not prevent opening the application
-                # A cleanup failure must not prevent opening the application.
-                print(f"SmoothCast startup recovery failed: {exc}", file=sys.stderr)
         GLib.set_prgname(APP_ID)
         Gtk.Window.set_default_icon_name(ICON_NAME)
         # The icon must resolve from a built wheel, never depend on an
@@ -612,23 +598,54 @@ class CastControlApp(AppLifecycleMixin, jank_ui.JankMonitorMixin,
         self._publish_activation_ready()
         self._show_stale_runtime_notice(window)
         startup_timeline.mark("presented")
-        if not self._startup_reported:
-            self._startup_reported = True
-            report = self._startup_report
-            if report is not None:
-                if report.stopped:
-                    window.toast(f"Recovered {len(report.stopped)} old SmoothCast helper(s)")
-                if report.stopped or report.files_removed or report.temp_dirs_removed:
-                    window._console(
-                        f"Startup recovery: {len(report.stopped)} old helper(s) stopped, "
-                        f"{report.files_removed} stream file(s) and "
-                        f"{report.temp_dirs_removed} meter directory/directories removed"
-                    )
-                for warning in report.errors:
-                    window._console(f"Startup recovery warning: {warning}")
+        self._start_startup_cleanup(window)
         if self._pending_files:
             window.open_paths(self._pending_files)
             self._pending_files = []
+
+    def _start_startup_cleanup(self, window: MainWindow) -> None:
+        """Recover old helpers after the window is visible; report on GTK idle."""
+        if self.selftest or demo_mode.active() or self._startup_cleanup_started:
+            return
+        self._startup_cleanup_started = True
+
+        def recover() -> None:
+            try:
+                keep_streaming = (bool(load_config().get("keep_streaming", True))
+                                  or restart_intent.consume(paths.cache_dir()))
+                self._startup_report = startup_cleanup.cleanup_before_window(
+                    keep_streaming=keep_streaming,
+                )
+            except Exception as exc:  # noqa: BLE001 - recovery must not prevent app use
+                self._startup_cleanup_error = str(exc)[:200]
+            GLib.idle_add(self._report_startup_cleanup, window)
+
+        threading.Thread(target=recover, name="smoothcast-startup-recovery", daemon=True).start()
+
+    def _report_startup_cleanup(self, window: MainWindow) -> bool:
+        """Project the completed background recovery onto the current window."""
+        if self._startup_reported or window._closing or self.window is not window:
+            return False
+        self._startup_reported = True
+        if self._startup_cleanup_error:
+            message = f"Startup recovery failed: {self._startup_cleanup_error}"
+            print(message, file=sys.stderr)
+            window._console(message)
+            return False
+        report = self._startup_report
+        if report is None:
+            return False
+        if report.stopped:
+            window.toast(f"Recovered {len(report.stopped)} old SmoothCast helper(s)")
+        if report.stopped or report.files_removed or report.temp_dirs_removed:
+            window._console(
+                f"Startup recovery: {len(report.stopped)} old helper(s) stopped, "
+                f"{report.files_removed} stream file(s) and "
+                f"{report.temp_dirs_removed} meter directory/directories removed"
+            )
+        for warning in report.errors:
+            window._console(f"Startup recovery warning: {warning}")
+        return False
     def _watch_first_paint(self, window: MainWindow) -> None:
         clock = window.get_frame_clock()
         if clock is not None and self._paint_handler is None:
@@ -638,8 +655,11 @@ class CastControlApp(AppLifecycleMixin, jank_ui.JankMonitorMixin,
         clock.disconnect(self._paint_handler)
         startup_timeline.mark("first_frame")
         if sys.platform.startswith("linux") and not self.selftest and not demo_mode.active():
+            # A managed generation runs from releases/<sha>; its identity is
+            # bound to the installation, matching how the updater looks it up.
             if not version.publish_live_revision(
-                    paths.cache_dir(), root=pathlib.Path(__file__).resolve().parents[1],
+                    paths.cache_dir(),
+                    root=version.installation_root(pathlib.Path(__file__).resolve().parents[1]),
                     revision=self._run_revision):
                 error_log.log("Could not publish running build identity")
         GLib.idle_add(self._guard_glib(self._after_paint_idle), window)
@@ -859,15 +879,15 @@ def main() -> int:
 
     # The per-install diagnostics database is optional runtime state. Initialize
     # off the GTK thread and keep storage failures from delaying playback/UI.
-    def initialize_install_store() -> None:
+    def initialize_install_store(_scope) -> None:
         try:
             import install_store
             install_store.initialize()
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - the optional install database must never delay playback
             print(f"Install state database unavailable: {exc}", file=sys.stderr)
 
-    threading.Thread(target=initialize_install_store,
-                     name="install-state-init", daemon=True).start()
+    runtime = task_runtime.shared()
+    runtime.submit("disk", runtime.scope(), initialize_install_store)
 
     # GTK startup is never delayed by a network-based git pull.
     # The first visible window schedules a non-blocking update check.

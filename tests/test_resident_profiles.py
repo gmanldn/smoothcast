@@ -16,7 +16,7 @@ def test_crud_persists_and_public_view_hides_pin(tmp_path):
     assert "4821" not in pub and "hash" not in pub and again.public()[1]["has_pin"] and again.public()[1]["kid"]
     assert "4821" not in f.read_text() and json.loads(f.read_text())["version"] == 1
     assert again.rename(b, "Mom") and again.delete(b) and not again.delete(b)
-    assert [p.name for p in tmp_path.iterdir()] == ["residents.json"]
+    assert [p.name for p in tmp_path.iterdir() if p.suffix != ".lock"] == ["residents.json"]
 
 
 def test_pin_rules_verify_and_lockout(tmp_path):

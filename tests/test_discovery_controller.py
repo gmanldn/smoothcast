@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import ast
 import pathlib
+import time
 from types import SimpleNamespace
 
 SRC = pathlib.Path(__file__).parents[1] / "src" / "cast_discovery.py"
@@ -26,7 +27,11 @@ def make(device="TV", renderers=None, watch=False, devices=None, cfg=None):
     )
     fake_dlna = SimpleNamespace(info=lambda r: queries.append(("dlna", r.host)) or {"state": "PLAYING"},
                                 Renderer=object)
+    mutations = set()
+    fake_trace = SimpleNamespace(receiver_mutation_after=lambda target, started:
+                                 target in mutations)
     ns = {"castctl": fake_cast, "dlna": fake_dlna, "Async": FakeAsync,
+          "command_trace": fake_trace, "time": time,
           "GLib": SimpleNamespace(idle_add=None)}
     exec(compile(ast.fix_missing_locations(ast.Module([cls], [])), str(SRC), "exec"), ns)  # noqa: S102
     log = []
@@ -44,6 +49,7 @@ def make(device="TV", renderers=None, watch=False, devices=None, cfg=None):
             observe_receiver_status=lambda target, info: log.append(("room-status", target, info))),
     )
     ctl = ns["DeviceDiscoveryController"](w)
+    ctl._test_mutations = mutations
     for name in ("_device", "_dlna_renderer", "_poll_device", "_device_host",
                  "_volume_control_available", "_poll_failed", "_observe_room_status"):
         setattr(w, name, getattr(ctl, name))
@@ -90,6 +96,16 @@ def test_status_for_current_receiver_is_applied():
     (_, done, _f), = ran
     done({"state": "IDLE"})
     assert ("done", {"state": "IDLE"}) in log
+
+
+def test_inflight_status_after_stop_is_discarded_for_same_receiver():
+    ctl, w, log, ran, _ = make(device="TV")
+    ctl._poll_device()
+    (_, done, _failed), = ran
+    ctl._test_mutations.add("TV")
+    done({"state": "PLAYING"})
+    assert ("done", {"state": "PLAYING"}) not in log
+    assert w.poll_busy is False
 
 
 def test_selected_receiver_observations_feed_the_room_store():

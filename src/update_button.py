@@ -1,7 +1,7 @@
-"""Front-page "Update and restart" button for the desktop window (#711).
+"""Front-page update control for the desktop window (#138).
 
-Always accessible when the shared ``UpdateRunner`` is attached by the portal host. Checks run off the GTK thread at most
-every ten minutes; the click asks first when something is playing.
+Always visible in the app header. Checks run off the GTK thread at most every
+ten minutes; a ready candidate is named before the user confirms Update & Restart.
 """
 from __future__ import annotations
 
@@ -19,9 +19,17 @@ def should_check(state: str, last_check: float, now: float) -> bool:
 
 
 def label_for(state: str) -> str | None:
-    return {"available": "Update and restart", "blocked": "Retry update check", "updating": "Updating…",
+    return {"available": "Update available", "blocked": "Retry update check", "updating": "Updating…",
             "restarting": "Restarting…", "failed": "Retry update check", "checking": "Checking…",
             "waiting": "Check update status"}.get(state, "Check for updates")
+
+
+def available_label(target_version: str | None) -> str:
+    if not target_version:
+        return "Update available"
+    version, marker, revision = target_version.partition("+g")
+    suffix = f" · g{revision[:7]}" if marker and revision else ""
+    return f"Update {version}{suffix}"
 
 
 class UpdateButton:
@@ -29,7 +37,7 @@ class UpdateButton:
         self._window = window
         self._last = float("-inf")
         self._pending = False
-        self.button = Gtk.Button(label="Check for updates", visible=True)
+        self.button = Gtk.Button(label="Checking update service…", visible=True, sensitive=False)
         self.button.add_css_class("suggested-action")
         self.button.set_tooltip_text("Pull the latest SmoothCast and restart it")
         self.button.connect("clicked", self._clicked)
@@ -37,20 +45,34 @@ class UpdateButton:
     def refresh(self) -> None:
         runner = getattr(self._window, "update_runner", None)
         if runner is None:
-            self.button.set_visible(False)
+            self.button.set_visible(True)
+            self.button.set_label("Update unavailable")
+            self.button.set_sensitive(False)
+            self.button.set_tooltip_text("The update service has not started yet. Try again shortly.")
             return
         snap = runner.snapshot()
         now = time.monotonic()
-        if not self._pending and should_check(snap["state"], self._last, now):
-            self._last = now
-            rt = task_runtime.shared()
-            rt.submit("network", rt.scope(deadline=60.0), lambda _s: runner.check())
-        text = label_for(snap["state"])
+        if self._pending:
+            self.button.set_sensitive(False)
+            return
+        if should_check(snap["state"], self._last, now):
+            self._start_check(runner)
+            return
+        state, target_version = snap["state"], snap.get("target_version")
+        if state == "available":
+            text = available_label(target_version)
+        elif state == "waiting" and target_version:
+            text = f"Check status · {available_label(target_version).removeprefix('Update ')}"
+        else:
+            text = label_for(state)
         self.button.set_visible(text is not None)
         if text:
             self.button.set_label(text)
             self.button.set_sensitive(not self._pending and snap["state"] not in ("checking", "updating", "restarting"))
-            self.button.set_tooltip_text(snap["message"])
+            tooltip = snap["message"]
+            if target_version:
+                tooltip = f"{tooltip} Target: {target_version}"
+            self.button.set_tooltip_text(tooltip)
 
     def _clicked(self, *_args) -> None:
         runner = getattr(self._window, "update_runner", None)
@@ -61,15 +83,49 @@ class UpdateButton:
             return
         self.button.set_sensitive(False)
         if state == "available":
-            self._apply(runner, False)
+            self._confirm_update(runner)
             return
+        self._start_check(runner)
+
+    def _confirm_update(self, runner) -> None:
+        snap = runner.snapshot()
+        target = snap.get("target_version") or "the latest verified build"
+        self._pending = True
+        self._last = time.monotonic()
+        self.button.set_label("Reviewing update…")
+        self.button.set_sensitive(False)
+        dialog = Gtk.AlertDialog(
+            message=f"Update SmoothCast to {target}?",
+            detail=f"SmoothCast will apply {target} and restart. The new version appears after it launches.",
+            buttons=["Cancel", "Update & Restart"], cancel_button=0, default_button=0,
+        )
+
+        def answered(dlg, result) -> None:
+            try:
+                choice = dlg.choose_finish(result)
+            except Exception:  # noqa: BLE001 - dismiss safely means Cancel
+                choice = 0
+            if choice == 1:
+                self._apply(runner, False)
+            else:
+                self._pending = False
+                self.refresh()
+
+        dialog.choose(self._window, None, answered)
+
+    def _start_check(self, runner) -> None:
         self._pending = True
         self._last = time.monotonic()
         self.button.set_label("Checking…")
+        self.button.set_sensitive(False)
         rt = task_runtime.shared()
+
         def complete(_result, error):
             GLib.idle_add(self._check_done, error)
-        if rt.submit("network", rt.scope(deadline=60.0), lambda _s: runner.check(), complete) is None:
+
+        # The runner owns bounded I/O; an expiring task scope could suppress
+        # completion after staging took longer than the UI's former deadline.
+        if rt.submit("network", rt.scope(), lambda _s: runner.check(), complete) is None:
             self._check_done(True)
 
     def _check_done(self, error) -> bool:
@@ -80,17 +136,24 @@ class UpdateButton:
         return False
 
     def _apply(self, runner, confirmed: bool) -> None:
+        self._pending = True
+        self._last = time.monotonic()
+        self.button.set_label("Updating…")
+        self.button.set_sensitive(False)
         rt = task_runtime.shared()
         failed = {"ok": False, "message": "The update failed."}
-        if rt.submit("network", rt.scope(deadline=600.0), lambda _s: runner.apply(confirmed=confirmed),
-                     lambda result, error: GLib.idle_add(self._done, failed if error else result)) is None:
-            self.button.set_sensitive(True)
+        if rt.submit("network", rt.scope(), lambda _s: runner.apply(confirmed=confirmed),
+                     lambda result, error: GLib.idle_add(
+                         self._done, failed if error or result is None else result)) is None:
+            self._done(failed)
 
     def _done(self, result: dict) -> bool:
         runner = self._window.update_runner
         if result.get("needs_confirmation"):
-            dialog = Gtk.AlertDialog(message="Update and restart now?", detail=result["message"],
-                                     buttons=["Cancel", "Update anyway"], cancel_button=0, default_button=0)
+            self.button.set_label("Confirm restart…")
+            dialog = Gtk.AlertDialog(message="Update & Restart now?", detail=result["message"],
+                                     buttons=["Cancel", "Update & Restart"], cancel_button=0,
+                                     default_button=0)
 
             def answered(dlg, res) -> None:
                 try:
@@ -100,10 +163,13 @@ class UpdateButton:
                 if choice == 1:
                     self._apply(runner, True)
                 else:
-                    self.button.set_sensitive(True)
+                    self._pending = False
+                    self.refresh()
 
             dialog.choose(self._window, None, answered)
-        elif not result.get("ok"):
-            self.button.set_sensitive(True)
-            self.button.set_tooltip_text(result.get("message", "The update failed."))
+        else:
+            self._pending = False
+            self.refresh()
+            if not result.get("ok"):
+                self.button.set_tooltip_text(result.get("message", "The update failed."))
         return False

@@ -13,6 +13,7 @@ import secrets
 import threading
 
 from growing_file import Cancelled, Stalled, Superseded
+import task_runtime
 
 _RANGE = re.compile(r"bytes=(\d{1,15})-(\d{0,15})\Z")
 CHUNK = 1024 * 1024
@@ -48,14 +49,21 @@ class _Handler(BaseHTTPRequestHandler):
         header = self.headers.get("Range")
         if header:
             m = _RANGE.match(header.strip())
-            if not m or int(m.group(1)) >= total:
+            if not m:
                 self.send_response(416)
                 self.send_header("Content-Range", f"bytes */{total}")
                 self.send_header("Content-Length", "0")
                 self.end_headers()
                 return
             start = int(m.group(1))
-            end = min(total - 1, int(m.group(2))) if m.group(2) else total - 1
+            requested_end = int(m.group(2)) if m.group(2) else total - 1
+            if start >= total or requested_end < start:
+                self.send_response(416)
+                self.send_header("Content-Range", f"bytes */{total}")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            end = min(total - 1, requested_end)
             status = 206
         self.send_response(status)
         self.send_header("Content-Type", "application/octet-stream")
@@ -88,11 +96,21 @@ class GrowingServer(ThreadingHTTPServer):
         super().__init__(("127.0.0.1", 0), _Handler)
         self.sources: dict[str, object] = {}
         self.wait, self.stall = wait, stall
-        self._thread: threading.Thread | None = None
+        self._scope: task_runtime.Scope | None = None
 
     def start(self) -> None:
-        self._thread = threading.Thread(target=self.serve_forever, name="growing-http", daemon=True)
-        self._thread.start()
+        runtime = task_runtime.shared()
+        self._scope = runtime.scope()
+        runtime.spawn_daemon("growing-http", self._scope, self._serve)
+
+    def _serve(self, scope: task_runtime.Scope) -> None:
+        # Poll instead of serve_forever so the runtime owns the loop and can cancel it.
+        self.timeout = 0.25
+        while not scope.cancelled:
+            try:
+                self.handle_request()
+            except OSError:
+                return  # the listening socket closed during shutdown
 
     def add(self, source) -> str:
         """Register *source* (has ``total`` and ``read``); returns its URL."""
@@ -104,7 +122,8 @@ class GrowingServer(ThreadingHTTPServer):
         self.sources.pop(url.rsplit("/", 1)[-1], None)
 
     def close(self) -> None:
-        self.shutdown()
+        if self._scope is not None:
+            self._scope.cancel()
         self.server_close()
 
 
@@ -164,25 +183,63 @@ class PartialFile:
             f.seek(pos)
             return f.read(n)
 
+    def complete(self) -> bool:
+        """Whether the producer has published every byte of this source."""
+        received, _last = self._progress()
+        return received >= self.total
+
 
 _ARRIVING: dict[str, object] = {}
+_INPUT_URLS: dict[str, str] = {}
 _MAX_ARRIVING = 8
 _shared: GrowingServer | None = None
 _lock = threading.Lock()
 
 
-def register(path, source) -> None:
-    """Remember that *path* is still arriving and readable through *source*."""
+def register(path, source) -> bool:
+    """Remember an arriving path, or reject it when all bounded slots are used.
+
+    Never evict a live candidate: its imminent FFmpeg lookup would otherwise
+    fall back to the partial file and mistake a temporary EOF for completion.
+    """
     with _lock:
-        _ARRIVING.pop(str(path), None)
-        _ARRIVING[str(path)] = source
-        while len(_ARRIVING) > _MAX_ARRIVING:
-            _ARRIVING.pop(next(iter(_ARRIVING)))
+        key = str(path)
+        if key in _ARRIVING:
+            if key in _INPUT_URLS and _ARRIVING[key] is not source:
+                return False
+            _ARRIVING[key] = source
+            return True
+        if len(_ARRIVING) >= _MAX_ARRIVING:
+            return False
+        _ARRIVING[key] = source
+        return True
 
 
 def unregister(path) -> None:
     with _lock:
-        _ARRIVING.pop(str(path), None)
+        key = str(path)
+        _ARRIVING.pop(key, None)
+        url = _INPUT_URLS.pop(key, None)
+        if url is not None and _shared is not None:
+            _shared.remove(url)
+
+
+def release_for(path) -> None:
+    """Release the FFmpeg URL; keep an incomplete source available for recovery."""
+    with _lock:
+        key = str(path)
+        source = _ARRIVING.get(key)
+        url = _INPUT_URLS.pop(key, None)
+        if source is not None:
+            finished = getattr(source, "complete", None)
+            if callable(finished):
+                try:
+                    if finished():
+                        _ARRIVING.pop(key, None)
+                except Exception:  # noqa: BLE001 - retain source if completion is unknown
+                    pass
+        if url is not None and _shared is not None:
+            _shared.remove(url)
 
 
 def is_arriving(path) -> bool:
@@ -194,11 +251,17 @@ def input_for(path) -> str:
     """URL ffmpeg should read for *path* while it arrives, else the path itself."""
     global _shared
     with _lock:
-        source = _ARRIVING.get(str(path))
+        key = str(path)
+        source = _ARRIVING.get(key)
         if source is None:
             return str(path)
+        existing = _INPUT_URLS.get(key)
+        if existing is not None:
+            return existing
         if _shared is None:
             _shared = GrowingServer()
             _shared.start()
         server = _shared
-    return server.add(source)
+        url = server.add(source)
+        _INPUT_URLS[key] = url
+        return url

@@ -10,13 +10,21 @@ from __future__ import annotations
 import os
 import pathlib
 import signal
-from typing import TYPE_CHECKING
+from typing import Protocol
 
 import error_banner_ui
 import version
 
-if TYPE_CHECKING:
-    from cast_control import MainWindow
+class _StaleRuntimeWindow(Protocol):
+    """Window capabilities used by the stale-build notice, without importing the app."""
+
+    _closing: bool
+    _installed_version_stale: bool
+    update_notice: str | None
+
+    def _update_header_subtitle(self) -> None: ...
+    def _console(self, message: str) -> None: ...
+    def toast(self, message: str, *, error: bool = False) -> None: ...
 
 
 class AppLifecycleMixin:
@@ -108,7 +116,7 @@ class AppLifecycleMixin:
         return False
 
 
-    def _show_stale_runtime_notice(self, window: MainWindow) -> None:
+    def _show_stale_runtime_notice(self, window: _StaleRuntimeWindow) -> None:
         """Do not misrepresent an updated checkout as a restarted process.
 
         Running Python modules remain from this launch; an on-disk version

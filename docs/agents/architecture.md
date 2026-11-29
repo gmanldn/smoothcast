@@ -21,7 +21,7 @@ Main GTK entry point: `src/cast_control.py`; `MainWindow` inherits:
 | Cards, menus, queue widgets, console, theme, UI controls | `src/cast_ui.py` (`UiMixin`) |
 | Header, player + tabbed side panel, reflow | `src/panel_ui.py` (`PanelMixin`) |
 | Files, queue, device discovery, output selection | `src/cast_queue.py` (`QueueMixin`) |
-| Casting, seeking, transport, sleep/window state | `src/cast_session.py` (`SessionMixin`) |
+| Casting, seeking, transport, sleep/window state | `src/cast_session.py` (`SessionMixin`); frame-step and window controls: `src/cast_session_controls.py` |
 | Per-session direct/remux/transcode plan from receiver capabilities (pure planner; not yet wired into `SessionMixin`) | `src/capability_plan.py` (#11), advisory history in `src/receiver_memory.py` |
 | Recovery options after a failed cast launch/seek/transfer (pure planner; not yet wired into `SessionMixin`) | `src/cast_recovery.py`, toast button in `src/cast_retry_ui.py` (#13, [guide](../CAST_RECOVERY.md)) |
 | Audio, subtitles, volume, local preview, meters | `src/cast_av.py` (`AvMixin`); delay: `src/cast_subtitles.py` |

@@ -5,14 +5,17 @@ from __future__ import annotations
 def managed_facts(app_root) -> tuple[str | None, str | None, str | None]:
     """(active, previous, journal state) of a managed install, else all None.
 
-    Only an app running from ``<install>/releases/<commit>`` is managed; a
-    checkout or any unreadable/corrupt record yields nothing rather than a guess.
+    A generation or a flat installed process awaiting its first managed switch
+    can observe the activation record; checkouts and unreadable records cannot.
     """
     from pathlib import Path
     app = Path(app_root)
-    if app.parent.name != "releases":
+    if app.parent.name == "releases":
+        install = app.parent.parent
+    elif not (app / ".git").exists() and (app / "src" / ".smoothcast-build").is_file():
+        install = app
+    else:
         return None, None, None
-    install = app.parent.parent
     setup = Path(__file__).resolve().parent.parent / "setup"
     try:
         ma = _load_setup_module(setup, "managed_activation", "managed_generations")

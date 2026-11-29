@@ -17,7 +17,7 @@ import commit_identity
 
 MAJOR = 2
 MINOR = 3
-PATCH = 565
+PATCH = 578
 
 __version__ = f"{MAJOR}.{MINOR}.{PATCH}"
 
@@ -167,6 +167,16 @@ def read_checkout_revision(repo: Path) -> str | None:
     return None
 
 
+def installation_root(app_root: Path) -> Path:
+    """The installation a loaded app tree belongs to.
+
+    A managed generation runs from ``<install>/releases/<sha>``; its build
+    identity belongs to the installation, not the generation directory.
+    """
+    app_root = Path(app_root)
+    return app_root.parent.parent if app_root.parent.name == "releases" else app_root
+
+
 def registered_checkout(repo: Path) -> Path | None:
     """Locate an installer-recorded checkout for read-only update notices."""
     marker = repo / "src" / ".smoothcast-source"
@@ -220,14 +230,21 @@ if __name__ == "__main__":
     print(f"SmoothCast {label()}")
 
 
+def _owner_uid() -> int | None:
+    """The process uid where the platform has one, else ``None`` (Windows has no getuid)."""
+    getuid = getattr(os, "getuid", None)
+    return getuid() if getuid is not None else None
+
+
 def _linux_birth(pid: int, proc: Path = Path("/proc")) -> str | None:
     """Boot-scoped process birth token, robust to spaces in the comm field."""
     try:
         entry = proc / str(pid)
-        if entry.stat().st_uid != os.getuid():
+        uid = _owner_uid()
+        if uid is not None and entry.stat().st_uid != uid:
             return None
-        start = (entry / "stat").read_text().rsplit(")", 1)[1].split()[19]
-        boot = (proc / "sys/kernel/random/boot_id").read_text().strip()
+        start = (entry / "stat").read_text(encoding="utf-8").rsplit(")", 1)[1].split()[19]
+        boot = (proc / "sys/kernel/random/boot_id").read_text(encoding="utf-8").strip()
         return f"{boot}:{start}" if boot and start.isdecimal() else None
     except (OSError, ValueError, IndexError, AttributeError):
         return None
@@ -257,7 +274,9 @@ def live_revision(cache: Path, pid: int, root: Path, *, proc: Path = Path("/proc
     if not birth:
         return None
     try:
-        if path.is_symlink() or path.stat().st_uid != os.getuid() or path.stat().st_mode & 0o077:
+        uid = _owner_uid()
+        if (path.is_symlink() or path.stat().st_mode & 0o077
+                or (uid is not None and path.stat().st_uid != uid)):
             return None
         with path.open("rb") as stream:
             data = json.loads(stream.read(4096))

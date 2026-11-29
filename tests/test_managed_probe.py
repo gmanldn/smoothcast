@@ -116,10 +116,18 @@ def test_probe_explicit_installed_fallback_never_overrides_stage_runtime(tmp_pat
     installed_python.parent.mkdir(parents=True)
     installed_python.touch()
     seen = []
-    with mock.patch.object(bootstrap, "check_tools", return_value=[]), \\
-         mock.patch.object(bootstrap, "python_ok", return_value=True), \\
+    with mock.patch.object(bootstrap, "check_tools", return_value=[]), \
+         mock.patch.object(bootstrap, "python_ok", return_value=True), \
          mock.patch.object(bootstrap, "works",
                            side_effect=lambda p, _code, **_: seen.append(Path(p)) or True):
         assert mp.default_probe(gen, fallback_python=installed_python)
     expected = gen / ".venv" / "bin" / "python" if with_venv else installed_python
     assert seen == [expected] * 2
+
+
+def test_install_runtime_locates_the_install_owned_interpreter(tmp_path):
+    assert mp.install_runtime(tmp_path) is None
+    python = tmp_path / ".venv" / "bin" / "python"
+    python.parent.mkdir(parents=True)
+    python.write_bytes(b"")
+    assert mp.install_runtime(tmp_path) == python

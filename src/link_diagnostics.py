@@ -23,6 +23,8 @@ _INSTALL = {
               "aria2c": "run 'winget install aria2.aria2'",
               "ffprobe": "run 'winget install Gyan.FFmpeg' (it provides ffprobe)"},
 }
+_PLATFORM = "supported platform (Linux, macOS or Windows)"
+_PLATFORM_HELP = "link acquisition is not qualified on this operating system; use Linux, macOS or Windows"
 _LAUNCHER_HELP = "run 'smoothcast --link-check --setup' to install and attack-test the bundled bubblewrap launcher (needs the 'bubblewrap' package); it covers YouTube only, because BitTorrent peers cannot be filtered through it, so magnets also need your own torrent-capable launcher in SMOOTHCAST_LINK_SANDBOX that passes 'smoothcast --link-check --qualify'"
 _LAUNCHER_HELP_OTHER = "set SMOOTHCAST_LINK_SANDBOX to an executable launcher that blocks local and private network access and limits files, disk, processes and time; the shipped reference launcher uses bubblewrap and is Linux-only, so this platform needs its own launcher and 'smoothcast --link-check --qualify' must pass before it is trusted"
 _QUALIFY = "qualified isolation (run smoothcast --link-check --qualify)"
@@ -35,7 +37,13 @@ def _launcher_help(system: str) -> str:
 
 def _platform(name: str | None) -> str:
     name = name or sys.platform
-    return "win32" if name.startswith(("win", "cygwin")) else "darwin" if name == "darwin" else "linux"
+    if name.startswith(("win", "cygwin")):
+        return "win32"
+    if name.startswith("darwin"):
+        return "darwin"
+    if name.startswith("linux"):
+        return "linux"
+    return "unsupported"
 
 
 def rows(readiness: dict, *, running: dict | None = None, platform: str | None = None) -> list[dict]:
@@ -45,6 +53,8 @@ def rows(readiness: dict, *, running: dict | None = None, platform: str | None =
     for kind in ("youtube", "magnet"):
         info = readiness.get(kind, {})
         missing = list(info.get("missing", ()))
+        if system == "unsupported" and _PLATFORM not in missing:
+            missing.append(_PLATFORM)
         enabled = bool(info.get("enabled_by_owner"))
         verified = bool(info.get("isolation_verified"))
         live = bool(running and running.get(kind))
@@ -65,7 +75,8 @@ def rows(readiness: dict, *, running: dict | None = None, platform: str | None =
             status = "failed"
             summary = "Enabled but the room could not start the worker (check disk space and storage)."
         steps = [_launcher_help(system) if name == LAUNCHER else _QUALIFY_STEP if name == _QUALIFY
-                 else _INSTALL[system].get(name, "install " + name) for name in missing]
+                 else _PLATFORM_HELP if name == _PLATFORM else
+                 _INSTALL.get(system, {}).get(name, "install " + name) for name in missing]
         if enabled and not verified and _QUALIFY not in missing:
             steps.append(_QUALIFY_STEP)
         out.append({"kind": kind, "label": LABELS[kind], "status": status,

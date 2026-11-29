@@ -10,8 +10,8 @@ guest/client names, addresses, shared-source summaries. Peers keep only a name,
 version and capability names; targets keep identity, name, model, formats and
 reliability counters.
 
-Calls are synchronous and lock-protected: run them on a worker (``async_jobs``),
-never on the GTK thread. GTK-free. Design: docs/MESH_DESIGN.md.
+Calls are synchronous and lock-protected: run them on ``task_runtime``, never on
+the GTK thread. GTK-free. Design: docs/MESH_DESIGN.md.
 """
 from __future__ import annotations
 
@@ -309,6 +309,80 @@ class MeshCache:
     def known_target_ids(self) -> set[str]:
         with self._lock:
             return {r[0] for r in self._conn().execute("SELECT target_id FROM targets")}
+
+
+class CacheWriter:
+    """One generation-owned writer, with at most one pending view and primary.
+
+    The mesh loop only publishes immutable snapshots. A slow disk never holds
+    its event-loop thread; obsolete queued snapshots are replaced, not stacked.
+    Closing discards pending advisory metadata and the worker owns final close.
+    """
+
+    def __init__(self, cache: MeshCache, on_error: Callable[[BaseException], None]) -> None:
+        self._cache = cache
+        self._on_error = on_error
+        self._condition = threading.Condition()
+        self._view: MeshView | None = None
+        self._primary: str | None = None
+        self._closed = False
+        import task_runtime
+        runtime = task_runtime.shared()
+        self._scope = runtime.scope()
+        thread = runtime.spawn_daemon(
+            "mesh-cache-writer", self._scope, self._run,
+            thread_name="smoothcast-mesh-cache")
+        if thread is None:
+            self._scope.cancel()
+            raise RuntimeError("mesh cache writer runtime is unavailable")
+        self.thread: threading.Thread = thread
+
+    def submit(self, *, view: MeshView | None = None, primary: str | None = None) -> None:
+        with self._condition:
+            if self._closed:
+                return
+            if view is not None:
+                self._view = view
+            if primary is not None:
+                self._primary = primary
+            self._condition.notify()
+
+    def stop(self, timeout: float = 0.2) -> bool:
+        self._scope.cancel()
+        with self._condition:
+            self._closed = True
+            self._view = None
+            self._primary = None
+            self._condition.notify()
+        self.thread.join(timeout)
+        return not self.thread.is_alive()
+
+    def _run(self, scope) -> None:
+        try:
+            while not scope.cancelled:
+                with self._condition:
+                    self._condition.wait_for(
+                        lambda: (self._closed or scope.cancelled or self._view is not None
+                                 or self._primary is not None), timeout=0.1)
+                    if self._closed or scope.cancelled:
+                        return
+                    view, primary = self._view, self._primary
+                    self._view = self._primary = None
+                if view is not None:
+                    self._write(lambda: self._cache.record_view(view))
+                if primary is not None:
+                    with self._condition:
+                        if self._closed:
+                            continue
+                    self._write(lambda: self._cache.set_last_primary(primary))
+        finally:
+            self._write(self._cache.close)
+
+    def _write(self, operation: Callable[[], None]) -> None:
+        try:
+            operation()
+        except Exception as exc:  # noqa: BLE001 - cache is advisory, failure must not kill networking
+            self._on_error(exc)
 
 
 def cached_records(cache: CachedMesh, live_ids: set[str]) -> list[mm.NodeRecord]:

@@ -51,6 +51,7 @@ def start(window: object, address: str) -> None:
         window._mesh_discovery = adapter             # type: ignore[attr-defined]
         window._mesh_scan_sig = None                 # type: ignore[attr-defined]
         service = mesh_service.MeshService(config)
+        service.state = "starting"
         window._mesh_remote = remote                 # type: ignore[attr-defined]
         if remote is not None and jobs is not None and settings.get("remote_acquisition"):
             # Mesh workers become one more provider for the room's own LinkJobs.
@@ -66,7 +67,8 @@ def start(window: object, address: str) -> None:
             window._mesh_entry_owned = False      # type: ignore[attr-defined]
         window._entry_name = entry                # type: ignore[attr-defined]
         service.primary_listeners.append(
-            lambda change: entry.apply(change.new == service.node_id))
+            lambda change: entry.apply(change.new == service.node_id)
+            if getattr(window, "_mesh", None) is service else None)
         window._mesh = service                       # type: ignore[attr-defined]
         window._mesh_sig = None                      # type: ignore[attr-defined]
 
@@ -77,19 +79,37 @@ def start(window: object, address: str) -> None:
                     remote.reconcile()  # stop-or-confirm workers a previous run may have left running
                 except Exception:  # noqa: BLE001 - best-effort reconcile of leftover workers
                     pass
-            if started and portal is not None:
-                try:
-                    # A delayed startup must not attach a replaced mesh service.
-                    if getattr(window, "_mesh", None) is service:
-                        portal.server.mesh_feed = service.feed
-                        portal.server.mesh_heartbeat = service.heartbeat_snapshot
-                        portal.server.mesh_acquisition_activity = service.acquisition_activity
-                except Exception:  # noqa: BLE001 - wiring the portal feed is optional
-                    pass
+            if started:
+                _attach_feed(window, service, portal)
 
         threading.Thread(target=run, name="smoothcast-mesh-start", daemon=True).start()
     except Exception:  # noqa: BLE001 - mesh start must never break the app
         return
+
+
+def _attach_feed(window: object, service: mesh_service.MeshService, portal: object) -> None:
+    """Rebind only the current owner's portal after starting a new generation."""
+    if (getattr(window, "_mesh", None) is not service
+            or getattr(window, "_portal", None) is not portal
+            or getattr(window, "_closing", False)):
+        return
+    window._mesh_sig = None  # type: ignore[attr-defined]
+    if portal is not None:
+        server = portal.server  # type: ignore[attr-defined]
+        server.mesh_feed = service.feed
+        server.mesh_heartbeat = service.heartbeat_snapshot
+        server.mesh_acquisition_activity = service.acquisition_activity
+        # If stop won the race, remove only our own stale feed.
+        if getattr(window, "_mesh", None) is not service and server.mesh_feed is service.feed:
+            server.mesh_feed = server.mesh_heartbeat = server.mesh_acquisition_activity = None
+
+
+def recover(window: object, service: mesh_service.MeshService) -> bool:
+    """Reuse the service owner; do not replace the portal, receiver or playback."""
+    if getattr(window, "_mesh", None) is not service or getattr(window, "_closing", False):
+        return False
+    portal = getattr(window, "_portal", None)
+    return service.request_recovery(lambda: _attach_feed(window, service, portal))
 
 
 ACQUISITION_KEYS = {"remote_acquisition": "mesh_remote_acquisition",
@@ -150,6 +170,8 @@ def stop(window: object, *, graceful: bool | None = None) -> None:
             graceful = True
     try:
         service = getattr(window, "_mesh", None)
+        if service is not None:
+            service.retire()
         window._mesh = None                          # type: ignore[attr-defined]
         remote = getattr(window, "_mesh_remote", None)
         window._mesh_remote = None                   # type: ignore[attr-defined]

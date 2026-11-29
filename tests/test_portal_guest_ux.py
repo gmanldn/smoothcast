@@ -13,6 +13,7 @@ class RoomHTML(HTMLParser):
         self.elements = []
         self.ids = []
         self.anchors = []
+        self.text = []
 
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
@@ -21,6 +22,10 @@ class RoomHTML(HTMLParser):
             self.ids.append(a["id"])
         if tag == "a" and a.get("href", "").startswith("#"):
             self.anchors.append(a["href"][1:])
+
+    def handle_data(self, data):
+        if data.strip():
+            self.text.append(data.strip())
 
 
 def room_html():
@@ -39,11 +44,11 @@ def test_guest_navigation_has_unique_ids_and_real_targets():
 
 def test_join_explains_shared_controls_and_optional_house_pin():
     page = room_html()
-    text = portal._HTML
-    assert 'id="joinTitle">Join the house' in text
-    assert "You only need a House PIN if one has been set" in text
-    assert "Everyone who joins can control playback" in text
-    assert "No app, account or cloud" in text
+    visible_text = " ".join(page.text)
+    assert "Join the house" in visible_text
+    assert "You only need a House PIN if one has been set" in visible_text
+    assert "Everyone who joins can control playback" in visible_text
+    assert "No app, account or cloud" in visible_text
     fields = {a["id"]: a for tag, a in page.elements if tag == "input" and "id" in a}
     assert fields["name"]["aria-describedby"] == "nameHint"
     assert fields["pin"]["aria-describedby"] == "pinHint"
@@ -60,7 +65,7 @@ def test_room_actions_have_touch_help_and_keep_existing_js_contract():
     assert 'id="uploadQueue" type="checkbox" checked' in text
     assert 'id="seek" type="range"' in text
     assert 'id="volume" type="range"' in text
-    assert 'button.title=labels[i]' in text
+    assert 'set(button,"title",labels[i])' in text
     actions = {a["data-action"] for tag, a in page.elements if "data-action" in a}
     assert {"play_pause", "stop", "previous", "next"} == actions
     for required in ("people", "peers", "networkActivityRows", "activity", "findChips",
@@ -99,11 +104,15 @@ def test_portal_stays_local_and_unprivileged():
 
 
 def test_upload_picker_has_actionable_disabled_state():
-    """No file selected must not offer a button that silently does nothing."""
-    text = portal._HTML
-    assert 'id="uploadSelectionHint"' in text
-    assert 'aria-describedby="uploadSelectionHint" disabled' in text
-    assert '$("uploadButton").disabled=uploading||!file||!!invalid;' in text
+    """The initially disabled upload action has an accessible, useful explanation."""
+    page = room_html()
+    by_id = {attrs["id"]: (tag, attrs) for tag, attrs in page.elements if "id" in attrs}
+    button_tag, button = by_id["uploadButton"]
+    hint_tag, hint = by_id["uploadSelectionHint"]
+    assert button_tag == "button" and "disabled" in button
+    assert hint_tag == "p" and hint.get("class") == "field-hint"
+    assert button.get("aria-describedby") == hint["id"]
+    assert "Choose files" in " ".join(page.text)
 
 
 def test_upload_button_state_transitions_in_headless_browser_js():
@@ -399,6 +408,7 @@ const assert=require("node:assert/strict");
 let labels=[];
 const button={
   textContent:"Play / pause",title:"",
+  getAttribute(key){assert.equal(key,"aria-label");return this.ariaLabel},
   setAttribute(key,value){assert.equal(key,"aria-label");this.ariaLabel=value;labels.push(value)}
 };
 const document={querySelector(selector){
@@ -418,7 +428,7 @@ assert.match(button.title,/Resume playback.*for everyone/);
 renderPlaybackToggle("IDLE");
 assert.equal(button.textContent,"Play / pause");
 assert.match(button.ariaLabel,/Toggle playback/);
-assert.equal(labels.length,4);
+assert.equal(labels.length,3,"buffering and playing share the same label; do not rewrite it");
 """
     subprocess.run(["node", "-"], input=harness + controls + checks,
                    check=True, text=True, timeout=10)
@@ -1033,3 +1043,209 @@ def test_empty_states_tell_new_guests_what_to_do_next():
         assert f'"{state}"' in hide_rule
     assert "No other SmoothCast computers found on this network yet." in source
     assert "Nearby-computer discovery is unavailable on this network. This room still works." in source
+
+
+
+def test_home_workspace_preserves_all_media_actions_and_queue():
+    """One responsive workspace, no duplicated media controllers."""
+    page = room_html()
+    classes = {attrs.get("class") for _, attrs in page.elements}
+    assert {"home-workspace", "home-player-column"} <= classes
+    assert {"uploadCastNow", "homeChooseScreen", "quickQueueUpload", "subtitlesOpen",
+            "homeUpload", "homeYoutube", "homeMagnet", "homeFind", "queuePanel",
+            "linkAcquisition", "uploadCard", "queueIncomingPanel", "playback"} <= set(page.ids)
+    assert len(page.ids) == len(set(page.ids))
+    assert set(page.anchors) <= set(page.ids)
+
+
+def test_glance_queue_uses_authoritative_total_and_skips_unchanged_writes():
+    import shutil
+    import subprocess
+    import pytest
+
+    if not shutil.which("node"):
+        pytest.skip("Node.js required for glance regression")
+    script = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
+    start = script.index("function renderGlanceQueue(")
+    end = script.index("let hostSettingsLoaded", start)
+    harness = r"""
+const assert=require("node:assert/strict");
+let text="",label="",writes=0;
+const link={
+  get textContent(){return text},
+  set textContent(v){text=v;writes++},
+  getAttribute(k){assert.equal(k,"aria-label");return label},
+  setAttribute(k,v){assert.equal(k,"aria-label");label=v;writes++}
+};
+const $=id=>id==="glanceQueue"?link:null;
+"""
+    checks = r"""
+renderGlanceQueue([{title:"Film A"},{title:"Film B"}],101);
+assert.equal(text,"Film A · +100 more");
+assert.match(label,/100 more waiting/);
+assert.equal(writes,2);
+renderGlanceQueue([{title:"Film A"},{title:"Film B"}],101);
+assert.equal(writes,2,"unchanged snapshot must not cause DOM writes");
+renderGlanceQueue([{title:"Film B"}],1);
+assert.equal(text,"Film B");assert.equal(writes,4);
+renderGlanceQueue([],0);
+assert.equal(text,"Nothing waiting");assert.equal(writes,6);
+"""
+    subprocess.run(["node", "-"], input=harness + script[start:end] + checks,
+                   check=True, text=True, timeout=10)
+
+
+def test_network_activity_updates_only_changed_visible_fields():
+    """Read-only receiver rows need no private network identifiers or DOM rebuild."""
+    import shutil
+    import subprocess
+    import pytest
+
+    if not shutil.which("node"):
+        pytest.skip("Node.js required for network activity regression")
+    source = portal._HTML
+    start = source.index("let networkActivityKey=null;")
+    end = source.index("function renderSharedQueue(s)", start)
+    harness = r"""
+const assert=require("node:assert/strict");
+let writes=0,created=0,structural=0;
+class Element {
+  constructor(tag){this.tagName=tag;this.children=[];this.parent=null;this._text="";created++}
+  get textContent(){return this._text}
+  set textContent(value){this._text=value;writes++}
+  get lastElementChild(){return this.children.at(-1)}
+  append(...nodes){for(const node of nodes){node.parent=this;this.children.push(node);structural++}}
+  replaceChildren(...nodes){this.children=[];structural++;this.append(...nodes)}
+  replaceWith(node){const parent=this.parent;parent.children[parent.children.indexOf(this)]=node;node.parent=parent;structural++}
+  remove(){this.parent.children.splice(this.parent.children.indexOf(this),1);structural++}
+}
+const list=new Element("ul"),summary=new Element("p");
+const $=id=>id==="networkActivityRows"?list:summary;
+const document={createElement:tag=>new Element(tag)};
+const clock=x=>String(Math.floor(x));
+"""
+    scenario = r"""
+const streams=Array.from({length:32},(_,i)=>({title:"Film "+i,receiver:"Screen "+i,
+  protocol:"Google Cast",state:"PLAYING",position:10.1,duration:100,is_local:i===0}));
+renderNetworkActivity(streams);
+assert.equal(list.children.length,32);
+assert.equal(summary.textContent,"32 active streams on reachable receivers");
+const original=list.children.slice();
+writes=created=structural=0;
+renderNetworkActivity(streams.map(s=>({...s,position:10.9})));
+assert.equal(writes,0);assert.equal(created,0);assert.equal(structural,0);
+renderNetworkActivity(streams.map((s,i)=>i===12?{...s,position:11.2}:s));
+assert.equal(writes,1);assert.equal(created,0);assert.equal(structural,0);
+assert.equal(list.children[12].children[2].textContent,"Screen 12 · Google Cast · PLAYING · 11 / 100");
+assert.deepEqual(list.children,original);
+renderNetworkActivity([streams[1],{...streams[0],state:"PAUSED",position:null}]);
+assert.equal(list.children.length,2);
+assert.equal(list.children[0].children[0].textContent,"Film 1");
+assert.equal(list.children[1].children[2].textContent,"Screen 0 · Google Cast · PAUSED · This SmoothCast");
+renderNetworkActivity([]);
+assert.equal(list.children.length,1);
+assert.match(list.children[0].textContent,/Unreachable receivers are omitted/);
+renderNetworkActivity([streams[0]]);
+assert.equal(list.children.length,1);
+assert.equal(list.children[0].children[0].textContent,"Film 0");
+assert.equal(summary.textContent,"1 active stream on reachable receivers");
+"""
+    subprocess.run(["node", "-"], input=harness + source[start:end] + scenario,
+                   check=True, text=True, timeout=10)
+
+
+def test_room_activity_does_not_rewrite_unchanged_timestamps():
+    import shutil
+    import subprocess
+    import pytest
+
+    if not shutil.which("node"):
+        pytest.skip("Node.js required for room activity regression")
+    source = portal._HTML
+    start = source.index("function renderRoom(room){")
+    end = source.index('$("activityFilter").addEventListener', start)
+    harness = r"""
+const assert=require("node:assert/strict");
+let writes=0,relative="just now",lastRoom=null,participantRenderKey=null;
+const activityLines=new Map(),window={};
+class Node {
+  constructor(){this.children=[];this.dataset={};this._text="";this._title=""}
+  get textContent(){return this._text}
+  set textContent(v){writes++;this._text=v}
+  get title(){return this._title}
+  set title(v){writes++;this._title=v}
+  get firstChild(){return this.children[0]}
+  append(...nodes){this.children.push(...nodes)}
+  replaceChildren(){this.children=[]}
+  insertBefore(node,before){this.children.splice(before?this.children.indexOf(before):this.children.length,0,node)}
+}
+const nodes={people:new Node(),activity:new Node(),activityFilter:{value:"all"},activityEmpty:{}};
+const $=id=>nodes[id];
+const document={createElement:()=>new Node()};
+const renderRoomIdentity=()=>{},renderGlance=()=>{},renderHomePeople=()=>{};
+const activityMatches=()=>true,describe=()=>"Guest joined",ago=()=>relative;
+"""
+    scenario = r"""
+const room={participants:[],activity:[{seq:1,at:1000}]};
+renderRoom(room);
+const line=nodes.activity.children[0],time=line.firstChild;
+assert.equal(time.textContent,"just now");
+writes=0;
+renderRoom(room);
+assert.equal(writes,0);
+relative="1 min ago";
+renderRoom(room);
+assert.equal(writes,1);assert.equal(time.textContent,"1 min ago");
+assert.equal(nodes.activity.children[0],line);
+"""
+    subprocess.run(["node", "-"], input=harness + source[start:end] + scenario,
+                   check=True, text=True, timeout=10)
+
+
+def test_focused_chapter_picker_rejects_stale_session_choices():
+    import shutil
+    import subprocess
+    import pytest
+
+    if not shutil.which("node"):
+        pytest.skip("Node.js required for chapter regression")
+    source = portal._HTML
+    start = source.index("function renderChapters(state){")
+    end = source.index("for(const [id,action] of extraTransportControls)", start)
+    harness = r"""
+const assert=require("node:assert/strict");
+let writes=0,created=0,handler,shortcutState,busy=false,stalePage=false,csrf="token";
+const extraTransportClient="client";let extraTransportSequence=0;
+const calls=[],act=(...args)=>calls.push(args);
+const document={activeElement:null,createElement:()=>{created++;return {}}};
+const row={hidden:true};
+const pick={dataset:{},options:[],disabled:true,selectedIndex:-1,
+  set textContent(v){this.options=[];writes++},
+  append(o){this.options.push(o)},
+  get value(){return this.options[this.selectedIndex]?.value??""},
+  addEventListener(type,fn){handler=fn}};
+const $=id=>id==="chapterRow"?row:pick;
+const clock=String,shortcutCommand=(action,state)=>state.active&&state.can_seek&&!state.busy;
+"""
+    scenario = r"""
+const a={active:true,can_seek:true,session_id:"a".repeat(32),revision:1,position:10,
+ chapters:[{start:0,title:"Intro"},{start:20,title:"Part two"}]};
+shortcutState=a;renderChapters(a);
+assert.equal(created,2);assert.equal(pick.selectedIndex,0);assert.equal(pick.disabled,false);
+document.activeElement=pick;pick.selectedIndex=1;
+created=writes=0;renderChapters({...a,position:2});
+assert.equal(pick.selectedIndex,1);assert.equal(created,0);assert.equal(writes,0);
+handler();assert.equal(calls.length,1);assert.equal(calls[0][2].payload.value,20);
+const b={...a,session_id:"b".repeat(32),revision:2,chapters:[{start:0,title:"New intro"},{start:90,title:"New part"}]};
+shortcutState=b;handler();assert.equal(calls.length,1,"stale selection must not seek the new session");
+renderChapters(b);
+assert.equal(pick.options[1].value,"90");assert.equal(pick.selectedIndex,0);
+pick.selectedIndex=1;handler();assert.equal(calls.length,2);assert.equal(calls[1][2].payload.value,90);
+assert.equal(calls[1][2].expected_session_id,b.session_id);
+shortcutState={...b,busy:true};renderChapters(shortcutState);assert.equal(pick.disabled,true);
+handler();assert.equal(calls.length,2);
+shortcutState={...b,active:false};renderChapters(shortcutState);
+assert.equal(row.hidden,true);assert.equal(pick.options.length,0);handler();assert.equal(calls.length,2);
+"""
+    subprocess.run(["node", "-"], input=harness + source[start:end] + scenario,
+                   check=True, text=True, timeout=10)

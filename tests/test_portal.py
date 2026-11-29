@@ -130,12 +130,15 @@ def test_up_next_render_preserves_focus_and_labels_queue_actions():
     script = source[source.index("let queueRenderKey=null,queuePressed="):source.index("let statusRequest=null")]
     harness = r"""
 const assert = require("node:assert/strict");
+let textWrites=0,attributeWrites=0,replacements=0;
 class Element {
+  get textContent(){return this._text||""}
+  set textContent(value){textWrites++;this._text=value}
   constructor(tag){this.tagName=tag;this.children=[];this.dataset={};this.attributes={};this.listeners={};this.parentElement=null;this.className="";this.textContent="";this.classList={add:name=>{this.className+=(this.className?" ":"")+name}}}
   append(...items){for(const item of items){if(item.parentElement){const siblings=item.parentElement.children;const i=siblings.indexOf(item);if(i>=0)siblings.splice(i,1)}item.parentElement=this;this.children.push(item)}}
-  replaceChildren(...items){this.children=[];this.append(...items)}
+  replaceChildren(...items){replacements++;this.children=[];this.append(...items)}
   addEventListener(name,handler){this.listeners[name]=handler}
-  setAttribute(name,value){this.attributes[name]=String(value)}
+  setAttribute(name,value){attributeWrites++;this.attributes[name]=String(value)}
   getAttribute(name){return this.attributes[name]??null}
   closest(selector){const field=selector==="[data-queue-id]"?"queueId":selector==="[data-queue-action]"?"queueAction":null;if(!field)return null;for(let node=this;node;node=node.parentElement)if(node.dataset[field])return node;return null}
   contains(node){for(let current=node;current;current=current.parentElement)if(current===this)return true;return false}
@@ -161,22 +164,36 @@ assert.equal(buttons[2].disabled,true,"the first item cannot move earlier");
 assert.equal(buttons[3].disabled,false,"the first item can move later");
 queue.listeners.click({target:buttons[3]});
 assert.deepEqual(calls[0], ["queue_move",undefined,{id:"a",position:1}]);
-const betaRow=queue.children[1], betaNext=betaRow.children[1].children[4];
-betaNext.focus();
+const betaRow=queue.children[1], betaPlay=betaRow.children[1].children[1];
+betaPlay.focus();
 renderQueue(initial.map(item=>({...item})));
 assert.equal(queue.children[0],originalRow,"unchanged polling must retain the existing DOM row");
 renderQueue([initial[1],initial[0]]);
-const reorderedBetaNext=queue.children[0].children[1].children.find(button=>button.dataset.queueAction==="next");
-assert.equal(document.activeElement,reorderedBetaNext,"reordering must restore focus to the same item and action");
-assert.equal(reorderedBetaNext,betaNext,"reordering must not replace a pressed control");
-queue.listeners.pointerdown({target:reorderedBetaNext});
+const reorderedBetaPlay=queue.children[0].children[1].children.find(button=>button.dataset.queueAction==="play");
+assert.equal(document.activeElement,reorderedBetaPlay,"reordering must restore focus to the same item and action");
+assert.equal(reorderedBetaPlay,betaPlay,"reordering must not replace a pressed control");
+queue.listeners.pointerdown({target:reorderedBetaPlay});
 renderQueue([initial[0]]);
 assert.equal(queue.children[0].dataset.queueId,"b","a pressed row stays until click");
-queue.listeners.click({target:reorderedBetaNext});
-assert.deepEqual(calls.at(-1),["queue_next",undefined,{id:"b"}],"pressed button acts on original item");
+queue.listeners.click({target:reorderedBetaPlay});
+assert.deepEqual(calls.at(-1),["queue_play",undefined,{id:"b"}],"pressed button acts on original item");
 releaseQueuePointer();
 assert.equal(queue.children[0].dataset.queueId,"a");
 assert.equal(document.activeElement,queue,"when the focused row disappears, focus returns to the queue");
+const large=Array.from({length:101},(_,i)=>({id:"item-"+i,title:"Film "+i,votes:0}));
+renderQueue(large);
+const retained=queue.children.slice(), showMore=queue.children[100];
+const focusedButton=queue.children[5].children[1].children[4];
+focusedButton.focus();
+textWrites=attributeWrites=replacements=0;
+renderQueue(large.map((item,i)=>i===42?{...item,votes:1}:item));
+assert.equal(textWrites,1,"a single remote vote changes one visible text field");
+assert.equal(attributeWrites,0,"unchanged accessibility attributes must not be rewritten");
+assert.equal(replacements,0,"metadata changes must not detach any queue row");
+assert.deepEqual(queue.children,retained);
+assert.equal(queue.children[100],showMore,"pagination control identity is stable");
+assert.equal(document.activeElement,focusedButton);
+assert.match(queue.children[42].children[0].children[1].textContent,/1 vote/);
 """
     subprocess.run(["node", "-"], input=harness + script + scenario,
                    text=True, check=True, timeout=10)
@@ -378,14 +395,14 @@ def test_dashboard_html_is_local_and_contains_no_pin_or_status_data(rig):
     assert 'inputmode="numeric"' in page
     assert 'pattern="[0-9]{6}"' in page
     assert page.index('div id="dashboard" hidden') < page.index('id="networkActivity"')
-    assert 'li.children[0].children[0].textContent=itemTitle' in page
+    assert 'set(li.children[0].children[0],"textContent",itemTitle)' in page
     assert 'detail.textContent=' in page
     assert 'id="musicAutogain"' in page
     assert 'id="name"' in page and 'id="people"' in page and 'id="activity"' in page
     assert 'id="peers"' in page and "renderPeers(s.peers" in page
     assert 'id="queue" aria-label="Shared Up Next queue" tabindex="-1"' in page
     assert "function renderQueue(items,revision=queueRevision)" in page and "renderQueue(s.queue,revision)" in page
-    assert 'button.setAttribute("aria-label",labels[i])' in page
+    assert 'attr(button,"aria-label",labels[i])' in page
     assert ".slice(0,6)" in page
     assert "queue_vote" in page and "queue_play" in page
     assert 'id="clearQueue"' in page and "act(\"queue_clear\")" in page
@@ -483,6 +500,74 @@ def test_restarted_room_can_publish_recovered_queue_but_rejects_old_cookie(tmp_p
         ]
     finally:
         new_room.close()
+
+
+def test_restarted_portal_rebinds_and_resumes_only_the_durable_upload_prefix(
+        tmp_path, monkeypatch):
+    import portal_uploads
+
+    monkeypatch.setattr(portal_uploads, "CHECKPOINT_BYTES", 3)
+    upload_root = tmp_path / "uploads"
+    first_uploads = portal_uploads.UploadManager(upload_root, clock=lambda: 1000.0)
+    first = PortalRig(uploads=first_uploads, clock=lambda: 1000.0)
+    old_cookie = ""
+    upload_id = ""
+    try:
+        status, session, old_cookie = login(first, name="Sam")
+        assert status == 200
+        origin = f"http://{first.host}"
+        status, raw, _ = first.request(
+            "POST", "/api/uploads", {"name": "film.mkv", "size": 6},
+            cookie=old_cookie, csrf=session["csrf"], origin=origin)
+        assert status == 201
+        upload_id = decode(raw)["id"]
+        status, raw, _ = first.request(
+            "PUT", f"/api/uploads/{upload_id}", b"abc", cookie=old_cookie,
+            csrf=session["csrf"], origin=origin,
+            extra_headers={"Content-Range": "bytes 0-2/6"},
+            content_type="application/octet-stream")
+        assert status == 200
+        assert decode(raw)["committed"] == 3
+    finally:
+        first.close()
+
+    recovered_uploads = portal_uploads.UploadManager(upload_root, clock=lambda: 1001.0)
+    recovered = PortalRig(uploads=recovered_uploads, clock=lambda: 1001.0)
+    try:
+        origin = f"http://{recovered.host}"
+        status, raw, headers = recovered.request(
+            "POST", "/api/login", {"pin": PIN, "name": "Sam"},
+            cookie=old_cookie, origin=origin)
+        assert status == 200
+        session = decode(raw)
+        new_cookie = headers["Set-Cookie"].split(";", 1)[0]
+        assert new_cookie != old_cookie
+
+        status, raw, _ = recovered.request(
+            "GET", f"/api/uploads/{upload_id}", cookie=new_cookie)
+        assert status == 200
+        assert (decode(raw)["received"], decode(raw)["committed"]) == (3, 3)
+
+        status, raw, _ = recovered.request(
+            "PUT", f"/api/uploads/{upload_id}", b"def", cookie=new_cookie,
+            csrf=session["csrf"], origin=origin,
+            extra_headers={"Content-Range": "bytes 3-5/6"},
+            content_type="application/octet-stream")
+        assert status == 200
+        media = SimpleNamespace(
+            has_video=True, audio_streams=[], is_audio_only=False, duration=1.0,
+        )
+        with mock.patch("streamer.ffprobe", return_value=media):
+            status, raw, _ = recovered.request(
+                "POST", f"/api/uploads/{upload_id}/complete", {}, cookie=new_cookie,
+                csrf=session["csrf"], origin=origin)
+        assert status == 202
+        assert recovered.calls[-1][0] == "queue_add"
+        assert Path(recovered.calls[-1][1]["path"]).read_bytes() == b"abcdef"
+    finally:
+        recovered.close()
+        recovered_uploads.close()
+        first_uploads.close()
 
 
 def test_session_recovery_checks_host_and_origin(rig):
@@ -2062,7 +2147,7 @@ def test_seek_preview_timestamp_survives_playhead_and_room_updates():
                     source.index("let homePeopleKey=null;")]
     harness = r"""
 const nodes=new Map();
-const $=id=>{if(!nodes.has(id))nodes.set(id,{value:0,textContent:""});return nodes.get(id)};
+const $=id=>{if(!nodes.has(id))nodes.set(id,{value:0,textContent:"",dataset:{},scrollTop:0,clientHeight:0,scrollHeight:0,replaceChildren:()=>{}});return nodes.get(id)};
 const editingControls=new Set();
 const clock=String,performance={now:()=>0};
 const projectPosition=s=>s.position;
@@ -2071,7 +2156,7 @@ let shortcutState,queueRevision,busy=false,statusFailures=0;
 const document={querySelectorAll:()=>[]},window={};
 const matchingBuild=()=>true,acceptRoomSnapshot=()=>true;
 const noop=()=>{};
-const applyAccentPreset=noop,renderPlaybackToggle=noop,monitorText=noop,playbackFeedback=noop,
+const applyAccentPreset=noop,renderPlaybackToggle=noop,monitorText=(id,value)=>{$(id).textContent=String(value)},playbackFeedback=noop,
 mediaKindLabel=noop,syncMediaSession=noop,trackPlayhead=noop,renderQueueDestination=noop,
 renderQueue=noop,renderHomeQueue=noop,renderRoomTransfers=noop,renderLibraryCopies=noop,
 renderLinkJobs=noop,renderRoom=noop,renderPeers=noop,renderNetworkActivity=noop,
@@ -2086,12 +2171,17 @@ paintPlayhead();
 assert.equal($("progress").value,10,"real progress must advance");
 assert.equal($("seek").value,65);
 assert.equal($("elapsed").textContent,"65","timer overwrote drag preview");
-applyStatus({state:{position:12,duration:100,can_seek:true}});
+applyStatus({state:{position:12,duration:100,can_seek:true,active:true,title:"Film A",receiver:"Lounge TV",media_kind:"video"}});
+assert.equal($("title").textContent,"Film A");
+assert.equal($("glanceTitle").textContent,"Film A");
+assert.equal($("glanceWhere").textContent,"Lounge TV");
 assert.equal($("progress").value,12);
 assert.equal($("seek").value,65);
 assert.equal($("elapsed").textContent,"65","snapshot overwrote drag preview");
 editingControls.delete("seek");
 applyStatus({state:{position:14,duration:100,can_seek:true}});
+assert.equal($("glanceTitle").textContent,"Nothing playing");
+assert.equal($("glanceWhere").textContent,"No TV or speaker yet");
 assert.equal($("seek").value,14);
 assert.equal($("elapsed").textContent,"14");
 playhead.s.position=15;paintPlayhead();

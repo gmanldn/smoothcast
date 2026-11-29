@@ -1,6 +1,8 @@
 name: Develop regression gate
 
 # Lazy scheduling: do not block a coherent push; qualify only tested SHAs.
+# Owner policy (29 Nov 2026): only MINOR/MAJOR bumps run the full cross-platform
+# gate; PATCH-class pushes qualify instantly through the same verdict check.
 on:
   push:
     branches: [develop]
@@ -8,17 +10,84 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 env:
   SMOOTHCAST_TEST_CONTEXT: '1'
+  PIP_DISABLE_PIP_VERSION_CHECK: '1'
 
+# Preserve a running full qualification; superseded pending builds remain unqualified.
 concurrency:
-  group: smoothcast-develop-regression-${{ github.sha }}
+  group: smoothcast-develop-regression-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
+  # Cheap every-push job: keeps the version-history guard always on and decides
+  # whether this push is a MINOR/MAJOR release that needs the full gate.
+  classify:
+    name: Classify release bump
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      class: ${{ steps.classify.outputs.class }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: ${{ github.sha }}
+      - name: Classify MINOR/MAJOR versus PATCH-class push
+        id: classify
+        shell: bash
+        env:
+          BASE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
+            BASE="$(git rev-parse HEAD^)"
+          fi
+          python3 scripts/ci/release_class.py --before "$BASE" --after "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+      - name: Check version history across coalesced shipments
+        shell: bash
+        env:
+          BASE: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
+            BASE="$(git rev-parse HEAD^)"
+          fi
+          git merge-base --is-ancestor "$BASE" "$GITHUB_SHA"
+          # Pending pushes may be superseded before testing. Check cumulatively
+          # from the pre-coalescing anchor unless a newer green ancestor proves
+          # the earlier range. API failure falls back to the anchor, never BASE.
+          if [ "$GITHUB_REF" = refs/heads/develop ]; then
+            anchor=67bb787939004f1151d7da46d6e7e13e4f68cb0b
+            git merge-base --is-ancestor "$anchor" "$GITHUB_SHA"
+            checked="$anchor"
+            candidates="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/develop-regressions.yml/runs?branch=develop&event=push&status=success&per_page=20" --jq '.workflow_runs[] | select(.status == "completed" and .conclusion == "success" and .event == "push" and .head_branch == "develop") | .head_sha' || true)"
+            while IFS= read -r candidate; do
+              if [[ "$candidate" =~ ^[0-9a-f]{40}$ ]] && [ "$candidate" != "$GITHUB_SHA" ] &&
+                 git merge-base --is-ancestor "$anchor" "$candidate" &&
+                 git merge-base --is-ancestor "$candidate" "$GITHUB_SHA"; then
+                checked="$candidate"
+                break
+              fi
+            done <<< "$candidates"
+            # Also preserve coverage of the immediate push if it starts earlier.
+            if git merge-base --is-ancestor "$checked" "$BASE"; then
+              BASE="$checked"
+            elif ! git merge-base --is-ancestor "$BASE" "$checked"; then
+              BASE="$(git merge-base "$BASE" "$checked")"
+            fi
+          fi
+          echo "Version history checked from $BASE" >> "$GITHUB_STEP_SUMMARY"
+          python scripts/ci/check_version_history.py --before "$BASE" --after "$GITHUB_SHA"
+
   portable:
     name: Regression suite (${{ matrix.os }})
+    needs: classify
+    if: needs.classify.outputs.class == 'minor_major'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 35
     strategy:
@@ -28,27 +97,35 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           fetch-depth: 0
           ref: ${{ github.sha }}
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: runner.os != 'Linux'
         with:
           python-version: '3.13'
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Provision real GTK bindings for the Linux regression interpreter
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Ubuntu's python3-gi is built for its system Python, not the
+          # actions/setup-python 3.13 ABI. Use a private venv with system
+          # packages rather than copying gi or skipping failing imports.
+          /usr/bin/python3 scripts/ci/install_gtk_import_deps.py
+          sudo apt-get install -y -qq --no-install-recommends python3-venv
+          /usr/bin/python3 -m venv --system-site-packages "$RUNNER_TEMP/gtk-regressions"
+          "$RUNNER_TEMP/gtk-regressions/bin/python" -c "import gi; gi.require_version('Gtk', '4.0'); gi.require_version('Adw', '1'); from gi.repository import Gtk, Adw; print('GTK import preflight passed')"
+          echo "$RUNNER_TEMP/gtk-regressions/bin" >> "$GITHUB_PATH"
+          echo "Linux native regression interpreter: $(/usr/bin/python3 --version)" >> "$GITHUB_STEP_SUMMARY"
       - name: Sanity-check exact checkout and complete running identity
         shell: bash
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           python -c 'import os,sys,subprocess; sys.path.insert(0,"src"); import version,commit_identity; sha=os.environ["GITHUB_SHA"]; stamp=subprocess.check_output(["git","show","-s","--format=%cI",sha],text=True).strip(); date=stamp[:10]+" "+stamp[11:13]+stamp[14:16]; assert version.RUNNING_REVISION==sha; assert version.RUNNING_COMMIT_DATE==date; assert version.identity_label()==f"{version.label()} - {date} - {commit_identity.codename(sha)}"; assert commit_identity.codename(sha)'
           echo "Tested commit: $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
-      - name: Check every version transition in the shipment
-        if: runner.os == 'Linux'
-        shell: bash
-        env:
-          BASE: ${{ github.event.before }}
-        run: |
-          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
-            BASE="$(git rev-parse HEAD^)"
-          fi
-          python scripts/ci/check_version_history.py --before "$BASE" --after "$GITHUB_SHA"
       - name: Install the application and declared test dependencies
         # Use the same dependency contract as the portal security job.
         # Explicit setuptools is needed by isolated setup.py metadata tests.
@@ -58,7 +135,7 @@ jobs:
           python -m compileall -q src scripts setup tests
           python -m py_compile sc.py smoothcast
       - name: Run full portable regression suite
-        run: python -m pytest -q tests -p no:cacheprovider --tb=short -n auto --junitxml=regression-results.xml
+        run: python -m pytest -q tests -p no:cacheprovider --tb=short --durations=25 -n auto --junitxml=regression-results.xml
       - name: Preserve per-platform test evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -68,17 +145,105 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  # Optional extra native coverage on a dedicated isolated public-CI worker.
+  # Never register a private development runner or reuse its service account,
+  # credentials, home or caches here. Event filters are not an isolation boundary.
+  # Hosted Linux already provisions GTK; this lane is off unless explicitly enabled.
+  selfhosted:
+    name: Regression suite (isolated GTK)
+    needs: classify
+    if: >-
+      needs.classify.outputs.class == 'minor_major' &&
+      vars.SELFHOSTED_GTK == '1' && github.repository == 'gmanldn/smoothcast' &&
+      github.ref == 'refs/heads/develop' &&
+      github.event_name != 'pull_request' && github.event_name != 'pull_request_target'
+    runs-on: [self-hosted, linux, x64, smoothcast-public-isolated]
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: ${{ github.sha }}
+      - name: Prove this lane really has GTK (its whole reason to exist)
+        run: |
+          python3 -c "import gi; gi.require_version('Gtk', '4.0'); gi.require_version('Adw', '1'); from gi.repository import Gtk, Adw; print('GTK import preflight passed')"
+      - name: Sanity-check exact checkout and complete running identity
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 -c 'import os,sys,subprocess; sys.path.insert(0,"src"); import version,commit_identity; sha=os.environ["GITHUB_SHA"]; stamp=subprocess.check_output(["git","show","-s","--format=%cI",sha],text=True).strip(); date=stamp[:10]+" "+stamp[11:13]+stamp[14:16]; assert version.RUNNING_REVISION==sha; assert version.RUNNING_COMMIT_DATE==date; assert version.identity_label()==f"{version.label()} - {date} - {commit_identity.codename(sha)}"; assert commit_identity.codename(sha)'
+          echo "Tested commit: $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+      - name: Check every version transition in the shipment
+        shell: bash
+        env:
+          BASE: ${{ github.event.before }}
+        run: |
+          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
+            BASE="$(git rev-parse HEAD^)"
+          fi
+          python3 scripts/ci/check_version_history.py --before "$BASE" --after "$GITHUB_SHA"
+      - name: Create an isolated interpreter that still sees the system GTK
+        # Ubuntu's python3-gi is built for the system Python, so a venv with system
+        # packages keeps the real Gtk/Adw typelibs without touching system site-packages.
+        run: |
+          python3 -m venv --system-site-packages "$RUNNER_TEMP/gtk"
+          "$RUNNER_TEMP/gtk/bin/python" -m pip install --quiet --upgrade pip
+          "$RUNNER_TEMP/gtk/bin/python" -m pip install --quiet 'setuptools>=77' wheel 'pytest>=8,<10' 'pytest-xdist>=3,<4' 'hypothesis>=6,<7' -e '.[dev]'
+          echo "$RUNNER_TEMP/gtk/bin" >> "$GITHUB_PATH"
+      - name: Compile application and launchers
+        run: |
+          python -m compileall -q src scripts setup tests
+          python -m py_compile sc.py smoothcast
+      - name: Run the complete regression suite on real GTK
+        run: nice -n 15 python -m pytest -q tests -p no:cacheprovider --tb=short --durations=25 -n 2 --junitxml=regression-results.xml
+      - name: Preserve runner test evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: regressions-${{ github.sha }}-isolated-gtk
+          path: regression-results.xml
+          if-no-files-found: error
+          retention-days: 30
+
+  windows-artifact:
+    name: Windows artifact qualification (native and Wine)
+    needs: classify
+    if: needs.classify.outputs.class == 'minor_major'
+    uses: ./.github/workflows/package.yml
+    with:
+      windows_only: true
+
   verdict:
     name: Exact-SHA regression verdict
-    needs: [portable]
+    needs: [classify, portable, selfhosted, windows-artifact]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Require every platform to pass
+      - name: Require every platform only for MINOR/MAJOR releases
         env:
-          RESULT: ${{ needs.portable.result }}
+          CLASSIFY: ${{ needs.classify.result }}
+          CLASS: ${{ needs.classify.outputs.class }}
+          PORTABLE: ${{ needs.portable.result }}
+          SELFHOSTED: ${{ needs.selfhosted.result }}
+          WINDOWS_ARTIFACT: ${{ needs.windows-artifact.result }}
         run: |
           echo "Commit: $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
-          echo "Linux/macOS/Windows: $RESULT" >> "$GITHUB_STEP_SUMMARY"
-          test "$RESULT" = success
+          # A failed classifier fails closed: never treat an unreadable range as a free pass.
+          test "$CLASSIFY" = success
+          echo "Release class: $CLASS" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$CLASS" != "minor_major" ]; then
+            echo "PATCH-class push: full regression gate not required (owner policy 29 Nov 2026)." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "Hosted Linux/macOS/Windows: $PORTABLE" >> "$GITHUB_STEP_SUMMARY"
+          echo "Optional isolated GTK lane: $SELFHOSTED" >> "$GITHUB_STEP_SUMMARY"
+          echo "Windows artifact (native + Wine): $WINDOWS_ARTIFACT" >> "$GITHUB_STEP_SUMMARY"
+          test "$PORTABLE" = success
+          test "$WINDOWS_ARTIFACT" = success
+          case "$SELFHOSTED" in
+            success) ;;
+            skipped) echo "GTK lane skipped: optional isolated public-CI worker not enabled." >> "$GITHUB_STEP_SUMMARY" ;;
+            *) exit 1 ;;
+          esac

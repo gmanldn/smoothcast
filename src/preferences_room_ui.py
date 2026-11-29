@@ -14,13 +14,14 @@ from gi.repository import Adw, Gtk
 import join_slate_ui
 from cast_widgets import save_config
 from portal_room import clean_room_name
+from settings import RoomSettings
 
 
 class RoomPreferencesMixin:
     def _build_room_preferences(self, playback) -> None:
         room = self._group(playback, "Playback", "Shared room")
         self.room_name_row = Adw.EntryRow(title="Room name", show_apply_button=True)
-        self._saved_room_name = clean_room_name(self.owner.cfg.get("room_name"))
+        self._saved_room_name = clean_room_name(RoomSettings.from_config(self.owner.cfg).name)
         self.room_name_row.set_text(self._saved_room_name)
         self.room_name_row.connect("apply", self._apply_room_name)
         room.add(self.room_name_row)
@@ -53,7 +54,7 @@ class RoomPreferencesMixin:
         name = clean_room_name(row.get_text())
         row.set_text(name)
         self._saved_room_name = name
-        if self.owner.cfg.get("room_name") != name:
+        if RoomSettings.from_config(self.owner.cfg).name != name:
             self.owner.cfg["room_name"] = name
             save_config(self.owner.cfg)
             self.owner._publish_portal_status()

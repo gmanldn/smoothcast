@@ -1,6 +1,6 @@
 """Ratchet (ARCH-02, #690): no new ``sys.path`` mutation in src/ or setup/.
 
-Each hack hides a layering violation. The allowlist holds today's three and may only shrink.
+Each hack hides a layering violation. The allowlist holds today's two and may only shrink.
 """
 from __future__ import annotations
 

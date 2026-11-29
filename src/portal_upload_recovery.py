@@ -1,4 +1,4 @@
-"""Recover room uploads whose optional early Cast could not start."""
+"""Track room uploads whose early Cast could not start."""
 from __future__ import annotations
 
 import time
@@ -24,7 +24,7 @@ class PortalUploadRecoveryController:
         self._glib = glib
 
     def reconcile(self) -> None:
-        """Drop early casts that never started so the finished file still casts."""
+        """Retire failed early casts while preserving their one-load receipt."""
         w = self.w
         casting = getattr(w, "_portal_cast_uploads", None)
         if not casting:
@@ -38,20 +38,12 @@ class PortalUploadRecoveryController:
         if not stale:
             return
         uploads = getattr(getattr(w, "_portal", None), "uploads", None)
-        accepted = getattr(w, "_portal_accepted_uploads", None)
         for upload_id in stale:
-            path = casting.pop(upload_id, (None, 0.0))[0]
-            if accepted is not None:
-                accepted.discard(upload_id)
-            if uploads is None or path is None:
-                continue
-            uploads.mark_early_cast(upload_id, accepted=False)
-            status = uploads.by_id(upload_id)
-            retried = getattr(w, "_portal_cast_retried", None)
-            if (status and status.get("complete") and retried is not None
-                    and upload_id not in retried):
-                retried.add(upload_id)
-                (self._glib or _glib()).idle_add(self.retry, upload_id, path)
+            casting.pop(upload_id, None)
+            # Keep the submission receipt. Finalizing the transfer can still
+            # dispatch this ID, and the room must treat it as the same request.
+            if uploads is not None:
+                uploads.mark_early_cast(upload_id, accepted=False)
 
     def retry(self, upload_id: str, path: str) -> bool:
         w = self.w

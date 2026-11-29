@@ -8,6 +8,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+import time
 
 
 @dataclass(frozen=True)
@@ -36,6 +37,59 @@ def cached_media(cache: Mapping[str, tuple], path: str | Path) -> object | None:
     if fingerprint is None or entry[0] != fingerprint:
         return None
     return entry[1]
+
+
+class DisplayMediaReader:
+    """Bounded asynchronous revalidation for presentation, never cast authority.
+
+    Only one batch (at most 100 entries) can be pending. The GUI may show
+    recently verified tags while the next check is pending; expired/replaced
+    entries fall back to names. Playback still calls media_for_cast.
+    """
+
+    def __init__(self, submit: Callable, *, clock: Callable[[], float] = time.monotonic):
+        self._submit = submit
+        self._clock = clock
+        self._pending: object | None = None
+        self._next = 0.0
+        self._expires = 0.0
+        self._verified: dict[str, tuple] = {}
+
+    def get(self, cache: Mapping[str, tuple], paths: Iterable[str]) -> dict[str, object]:
+        now = self._clock()
+        candidates = {}
+        for path in paths:
+            if len(candidates) >= 100:
+                break
+            entry = cache.get(path)
+            if isinstance(entry, tuple) and len(entry) == 2 and all(x is not None for x in entry):
+                candidates[path] = entry
+        if not candidates:
+            self._verified.clear()
+            return {}
+        if self._pending is None and now >= self._next:
+            token = self._pending = object()
+            self._next = now + 1.0
+
+            def work():
+                return {path: entry for path, entry in candidates.items()
+                        if cached_media(candidates, path) is not None}
+
+            def done(verified):
+                if self._pending is token:
+                    self._pending = None
+                    self._verified = verified
+                    self._expires = now + 3.0
+
+            def failed(_message):
+                done({})
+
+            if self._submit(work, done=done, failed=failed, domain="background") is False:
+                failed("queue busy")
+        if now >= self._expires:
+            return {}
+        return {path: entry[1] for path, entry in candidates.items()
+                if self._verified.get(path) is entry}
 
 
 def media_title(path: str | Path, media: object | None = None,

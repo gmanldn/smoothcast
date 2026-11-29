@@ -121,7 +121,8 @@ def test_real_window_timer_callbacks_under_fake_glib_clock():
             self.ms = end
             return count
 
-    names = ("_set_ui_timer", "_sync_ui_timers", "_ui_playing",
+    names = ("_on_mapping_change", "_queue_reflow", "_flush_reflow",
+             "_set_ui_timer", "_sync_ui_timers", "_ui_playing",
              "_scheduled_sleep_tick", "_scheduled_fade_tick", "_stop_ui_timers",
              "_hidden_watchdog_tick", "_resume_seek_tick", "_cancel_seek_resume")
     sources = main_window_methods()
@@ -147,11 +148,11 @@ def test_real_window_timer_callbacks_under_fake_glib_clock():
     window.cfg = {"sleep_timer_deadline": 0, "sleep_fade_seconds": 30}
     window._sleep_fader = SimpleNamespace(phase=None)
     window.monitor = None
-    window.session = None
+    window.session = object()
     window.external = False
     window._url_cast_url = None
     window._cast_starting = False
-    window.device_state = "IDLE"
+    window.device_state = "PLAYING"
     window._local_stream = lambda: None
     mapped = [False]
     focused = [False]
@@ -171,42 +172,61 @@ def test_real_window_timer_callbacks_under_fake_glib_clock():
     window.app = SimpleNamespace(_mpris=object(), _mpris_tick=count("mpris"))
     window._portal = object()
     window._refresh_portal_activity = count("room")
-    window._sleep_tick = lambda: True
+    window._refresh_responsive_layout = lambda: None
+    sleep_calls = []
+
+    def sleep_tick():
+        sleep_calls.append(clock.ms)
+        window.cfg["sleep_timer_deadline"] = 0
+
+    window._sleep_tick = sleep_tick
     window._sleep_fade_tick = lambda: True
-    window._sync_ui_timers()
-    window._sync_portal_activity_timer()
+    window._on_mapping_change()
     # Account for the app's periodic room-discovery, network and theme sources.
     for interval in (15_000, 15_000, 600_000):
         clock.timeout_add(interval, lambda: True)
-    assert clock.run(60_000) == 16
-    assert counts == {"seek": 0, "meter": 0, "poll": 2, "mpris": 2, "room": 4}
+    assert clock.run(60_000) == 87
+    assert counts == {"seek": 0, "meter": 0, "poll": 15, "mpris": 60, "room": 4}
 
     mapped[0] = True
     focused[0] = True
-    window.session = object()
-    window.device_state = "PLAYING"
     window.monitor = object()
-    window._sync_ui_timers()
+    window._on_mapping_change()
+    seek_timer = window._timer_ids["seek"]
+    seek_resume = window._seek_idle_source
+    window._on_mapping_change()
+    assert window._timer_ids["seek"] == seek_timer
+    assert window._seek_idle_source == seek_resume
+    assert len(window._timer_ids) == len(set(window._timer_ids.values()))
+    clock.run(0)
+    assert counts["seek"] == 1 and counts["meter"] == 0
     clock.run(2_000)
     assert counts["seek"] == 5 and counts["meter"] == 20
-    assert counts["mpris"] == 4
+    assert counts["mpris"] == 62
     old = counts.copy()
 
     mapped[0] = False
-    window._sync_ui_timers()
-    clock.run(2_000)
+    window._on_mapping_change()
+    assert "seek" not in window._timer_ids and "meter" not in window._timer_ids
+    window.cfg["sleep_timer_deadline"] = 1.0
+    window._on_mapping_change()
+    sleep_source = window._timer_ids["sleep"]
+    assert clock.jobs[sleep_source][0] == 5000
+    clock.run(60_000)
     assert counts["seek"] == old["seek"] and counts["meter"] == old["meter"]
+    assert len(sleep_calls) == 1 and sleep_source not in clock.jobs
+    assert "sleep" not in window._timer_ids
     # Mapping queues an immediate seek update. An unmap before idle dispatch cancels it.
     mapped[0] = True
-    window._sync_ui_timers()
+    window._on_mapping_change()
     assert window._seek_idle_source in clock.jobs
     mapped[0] = False
-    window._sync_ui_timers()
+    window._on_mapping_change()
     clock.run(0)
     assert counts["seek"] == old["seek"]
 
     mapped[0] = True
-    window._sync_ui_timers()
+    window._on_mapping_change()
     pending_seek = window._seek_idle_source
     assert pending_seek in clock.jobs
     window._stop_ui_timers()

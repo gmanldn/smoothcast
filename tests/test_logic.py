@@ -152,11 +152,13 @@ def test_audio_filters_original():
     assert streamer.audio_filters("original", 10.0) == []
 
 
-def test_audio_filters_dialogue_no_gain():
-    assert streamer.audio_filters("dialogue") == [
-        "acompressor=threshold=0.125:ratio=2:attack=25:release=450:knee=4:makeup=1.25",
-        "alimiter=limit=0.95:attack=5:release=80",
-    ]
+def test_audio_filters_dialogue_uses_peak_focused_thresholds():
+    filters = streamer.audio_filters("dialogue")
+    assert filters == streamer.AUDIO_FILTERS["dialogue"]
+    assert "-20/-20" in filters[0]
+    assert "-18/-16.5" in filters[0]
+    assert "-24/" not in filters[0] and "-26/" not in filters[0]
+
 
 
 def test_audio_filters_dialogue_with_gain():
@@ -197,14 +199,13 @@ def test_effective_chain_original_is_empty(monkeypatch):
     assert streamer.effective_chain("any/file.mp4", "original") == []
 
 
-def test_effective_chain_applies_trim_plus_manual(monkeypatch):
+def test_effective_chain_does_not_normalize_programme_mean(monkeypatch):
     monkeypatch.setattr(
         streamer, "measure_mean_volume",
-        lambda path, max_seconds=60, audio_track_index=0: -30.0,
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("must not measure")),
     )
-    # target -16, mean -30 -> trim = 14, manual 0 -> effective 14
     result = streamer.effective_chain("any/file.mp4", "dialogue", manual_gain_db=0.0)
-    assert result[0] == "volume=14dB"
+    assert result == streamer.AUDIO_FILTERS["dialogue"]
 
 
 # ── streamer.audio_filters / selected-track trim (SC-066 #75) ─────────────
@@ -229,33 +230,21 @@ def test_measure_mean_volume_uses_selected_audio_track(monkeypatch):
     assert "0:a:0?" not in seen["args"]
 
 
-def test_auto_trim_measures_the_selected_track(monkeypatch):
-    seen = {}
-
-    def fake_measure(path, max_seconds=60, audio_track_index=0):
-        seen["track"] = audio_track_index
-        return -28.0
-
-    monkeypatch.setattr(streamer, "measure_mean_volume", fake_measure)
-    # target -16, mean -28 -> trim = 12
-    assert streamer.auto_trim_gain("movie.mkv", "dialogue", audio_track_index=2) == 12.0
-    assert seen["track"] == 2
-
-
-def test_effective_chain_threads_track_and_applies_attenuation(monkeypatch):
-    seen = {}
-
-    def fake_measure(path, max_seconds=60, audio_track_index=0):
-        seen["track"] = audio_track_index
-        return -10.0  # loud selected track -> negative trim
-
-    monkeypatch.setattr(streamer, "measure_mean_volume", fake_measure)
-    chain = streamer.effective_chain(
-        "movie.mkv", "dialogue", manual_gain_db=0.0, audio_track_index=1,
+def test_auto_trim_is_disabled_for_compressor_profiles(monkeypatch):
+    monkeypatch.setattr(
+        streamer, "measure_mean_volume",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("must not measure")),
     )
-    # target -16, mean -10 -> trim = -6 within the clamp
-    assert chain[0] == "volume=-6dB"
-    assert seen["track"] == 1
+    assert streamer.auto_trim_gain("movie.mkv", "dialogue", audio_track_index=2) == 0.0
+
+
+def test_effective_chain_preserves_manual_gain_without_analysis(monkeypatch):
+    monkeypatch.setattr(
+        streamer, "measure_mean_volume",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("must not measure")),
+    )
+    chain = streamer.effective_chain("movie.mkv", "dialogue", manual_gain_db=-3.0)
+    assert chain[0] == "volume=-3dB"
 
 
 # ── PositionTracker ────────────────────────────────────────────────────────

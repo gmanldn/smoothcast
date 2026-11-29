@@ -22,6 +22,7 @@ import shutil
 import signal
 import stat
 import subprocess
+import sys
 import tempfile
 import threading
 import unicodedata
@@ -594,29 +595,50 @@ class CommandProvider:
         self.archive_curl = shutil.which("curl")
         self.kinds = frozenset(kinds)
 
-    def _isolation_verified(self) -> bool:
-        """A passing ``--link-check --qualify`` for this exact launcher file (#588)."""
+    def _isolation_verified(self, kind: str) -> bool:
+        """A passing isolation check for this launcher and the current worker tools."""
         try:
             import link_sandbox_probe
-            return bool(self.launcher) and link_sandbox_probe.is_verified(self.launcher)
+            engine = self.tools.get(kind)
+            required = {"ffprobe": self.probe}
+            if kind == "youtube":
+                required["yt-dlp"] = engine
+            elif kind == "magnet":
+                required["aria2c"] = engine
+                required["curl"] = self.archive_curl
+            return (bool(self.launcher) and all(required.values())
+                    and link_sandbox_probe.is_verified(self.launcher, required))
         except Exception:  # noqa: BLE001 - an unverifiable sandbox counts as not verified
             return False
 
+    @staticmethod
+    def _platform_supported() -> bool:
+        """Only advertise acquisition where the supported install paths exist."""
+        return sys.platform.startswith(("linux", "darwin", "win32", "cygwin"))
+
     def readiness(self) -> dict:
         """Cheap local prerequisites only; never runs programs or contacts a source."""
-        return {kind: {
-            "enabled_by_owner": kind in self.kinds,
-            "engine_present": bool(self.tools[kind]),
-            "probe_present": bool(self.probe),
-            "launcher_configured": bool(self.launcher),
-            "isolation_verified": self._isolation_verified(),
-            "missing": [name for name, present in (
+        readiness = {}
+        for kind in ("youtube", "magnet"):
+            verified = self._isolation_verified(kind)
+            requirements = [
                 ("yt-dlp" if kind == "youtube" else "aria2c", self.tools[kind]),
-                ("ffprobe", self.probe), ("owner-configured isolation launcher", self.launcher),
+                ("ffprobe", self.probe),
+                ("curl", self.archive_curl if kind == "magnet" else True),
+                ("owner-configured isolation launcher", self.launcher),
                 ("qualified isolation (run smoothcast --link-check --qualify)",
-                 not self.launcher or self._isolation_verified()),
-            ) if not present],
-        } for kind in ("youtube", "magnet")}
+                 not self.launcher or verified),
+                ("supported platform (Linux, macOS or Windows)", self._platform_supported()),
+            ]
+            readiness[kind] = {
+                "enabled_by_owner": kind in self.kinds,
+                "engine_present": bool(self.tools[kind]),
+                "probe_present": bool(self.probe),
+                "launcher_configured": bool(self.launcher),
+                "isolation_verified": verified,
+                "missing": [name for name, present in requirements if not present],
+            }
+        return readiness
 
     def capabilities(self) -> dict:
         return {kind: row["enabled_by_owner"] and not row["missing"]
@@ -1304,7 +1326,7 @@ def diagnostics_main(argv=None) -> int:
     parser.add_argument("--qualify", action="store_true",
                         help="Attack-test the configured launcher (IPv4/IPv6 loopback, LAN, "
                              "cloud metadata, home, leftover processes); saves the result for "
-                             "this exact launcher file")
+                             "this launcher and its working engine files")
     parser.add_argument("--setup", action="store_true",
                         help="Install the reference launcher wrapper (Linux + bubblewrap) "
                              "and attack-test it; never enables a provider by itself")
@@ -1322,7 +1344,8 @@ def diagnostics_main(argv=None) -> int:
     for name, executable, flag in (
             ("yt-dlp", provider.tools["youtube"], "--version"),
             ("aria2c", provider.tools["magnet"], "--version"),
-            ("ffprobe", provider.probe, "-version")):
+            ("ffprobe", provider.probe, "-version"),
+            ("curl", provider.archive_curl, "--version")):
         if executable is None:
             tools[name] = "missing"
             continue
@@ -1340,33 +1363,56 @@ def diagnostics_main(argv=None) -> int:
     # everything, or refuses an engine (the reference launcher refuses aria2c),
     # would pass an isolation-only probe yet could never download.
     engines = {}
+    observed_engines = {}
+    import link_sandbox_probe
     if provider.launcher:
-        for name, executable in (("yt-dlp", provider.tools["youtube"]),
-                                 ("aria2c", provider.tools["magnet"])):
+        for name, executable, flag in (
+                ("yt-dlp", provider.tools["youtube"], "--version"),
+                ("aria2c", provider.tools["magnet"], "--version"),
+                ("ffprobe", provider.probe, "-version"),
+                ("curl", provider.archive_curl, "--version")):
             if executable is None:
                 engines[name] = "missing"
                 continue
+            before = link_sandbox_probe._identity(executable)
             try:
-                result = subprocess.run([provider.launcher, executable, "--version"],
+                result = subprocess.run([provider.launcher, executable, flag],
                                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                         stderr=subprocess.DEVNULL, timeout=10, check=False)
-                engines[name] = "executable" if result.returncode == 0 else "launcher_refused"
+                after = link_sandbox_probe._identity(executable)
+                if result.returncode == 0 and before is not None and before == after:
+                    engines[name] = "executable"
+                    observed_engines[name] = before
+                elif result.returncode == 0:
+                    engines[name] = "changed_during_probe"
+                else:
+                    engines[name] = "launcher_refused"
             except subprocess.TimeoutExpired:
                 engines[name] = "probe_timed_out"
             except OSError:
                 engines[name] = "probe_failed"
     qualification = None
+    qualification_saved = False
     if args.qualify:
-        import link_sandbox_probe
         qualification = link_sandbox_probe.qualify(provider.launcher)
         if provider.launcher:
-            link_sandbox_probe.save(provider.launcher, qualification)
+            engine_paths = {name: executable for name, executable in
+                            (("yt-dlp", provider.tools["youtube"]),
+                             ("aria2c", provider.tools["magnet"]),
+                             ("ffprobe", provider.probe),
+                             ("curl", provider.archive_curl))
+                            if executable and engines.get(name) == "executable"}
+            qualification_saved = link_sandbox_probe.save(
+                provider.launcher, qualification, engine_paths,
+                {name: observed_engines[name] for name in engine_paths})
     report = {
         **({"setup_launcher": setup_note} if setup_note else {}),
         "tools": tools,
         "launcher_configured": bool(provider.launcher),
         **({"engines_via_launcher": engines} if provider.launcher else {}),
-        "isolation_verified": bool(qualification.verified) if qualification else provider._isolation_verified(),
+        "isolation_verified": bool(qualification.verified) if qualification else any(
+            provider._isolation_verified(kind) for kind in ("youtube", "magnet")),
+        **({"qualification_saved": qualification_saved} if args.qualify else {}),
         **({"isolation_checks": qualification.checks, "isolation_detail": qualification.detail}
            if qualification else {}),
         "javascript_runtime_present": {
@@ -1382,6 +1428,8 @@ def diagnostics_main(argv=None) -> int:
     }
     print(json.dumps(report, indent=2, sort_keys=True))
     if qualification is not None and not qualification.verified:
+        return 1
+    if args.qualify and provider.launcher and not qualification_saved:
         return 1
     return 0 if ready and (args.tools_only or provider.launcher) else 1
 

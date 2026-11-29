@@ -33,7 +33,7 @@ class OwnerCIPolicyTests(unittest.TestCase):
         text = workflow("develop-regressions.yml")
         self.assertIn("    branches: [develop]", triggers(text))
         self.assertIn("ref: ${{ github.sha }}", text)
-        self.assertIn("group: smoothcast-develop-regression-${{ github.sha }}", text)
+        self.assertIn("group: smoothcast-develop-regression-${{ github.ref }}", text)
         self.assertIn("cancel-in-progress: false", text)
         self.assertIn("os: [ubuntu-24.04, macos-15, windows-2025]", text)
         self.assertIn("fail-fast: false", text)
@@ -42,11 +42,80 @@ class OwnerCIPolicyTests(unittest.TestCase):
         self.assertIn("version.RUNNING_COMMIT_DATE==date", text)
         self.assertIn("version.RUNNING_REVISION==sha", text)
         self.assertIn("check_version_history.py", text)
+        self.assertNotIn("group: smoothcast-develop-regression-${{ github.sha }}", text)
+        self.assertIn("git merge-base --is-ancestor \"$anchor\" \"$candidate\"", text)
+        self.assertIn("git merge-base --is-ancestor \"$candidate\" \"$GITHUB_SHA\"", text)
+        self.assertIn('checked="$anchor"', text)
+        self.assertIn('test "$WINDOWS_ARTIFACT" = success', text)
         self.assertIn("if: always()", text)
-        self.assertIn('test "$RESULT" = success', text)
+        self.assertIn('test "$PORTABLE" = success', text)
+        self.assertIn("needs: [classify, portable, selfhosted, windows-artifact]", text)
+        # Owner policy (29 Nov 2026): only MINOR/MAJOR bumps run the full gate;
+        # PATCH-class pushes qualify instantly, and a failed classifier fails closed.
+        self.assertIn("scripts/ci/release_class.py", text)
+        self.assertIn("needs.classify.outputs.class == 'minor_major'", text)
+        self.assertIn("PATCH-class push", text)
+        self.assertIn('test "$CLASSIFY" = success', text)
         self.assertIn("contents: read", text)
         self.assertNotIn("continue-on-error", text)
         self.assertNotIn("promote_release.py", text)
+
+    def test_selfhosted_gtk_lane_is_private_and_fails_closed(self):
+        text = workflow("develop-regressions.yml")
+        lane = text.split("\n  selfhosted:\n", 1)[1].split("\n  verdict:\n", 1)[0]
+        # The owner's private runner serves a public repository: never on a pull request.
+        self.assertIn("github.repository == 'gmanldn/smoothcast'", lane)
+        self.assertIn("github.event_name != 'pull_request'", lane)
+        self.assertIn("github.event_name != 'pull_request_target'", lane)
+        self.assertIn("runs-on: [self-hosted, linux, x64, smoothcast-public-isolated]", lane)
+        # GTK coverage is proven, not assumed, and a real failure can never be excused.
+        self.assertIn("from gi.repository import Gtk, Adw", lane)
+        self.assertIn("--system-site-packages", lane)
+        verdict = text.split("\n  verdict:\n", 1)[1]
+        self.assertIn('case "$SELFHOSTED" in', verdict)
+        self.assertIn("success)", verdict)
+        self.assertIn("skipped)", verdict)
+        self.assertNotIn("continue-on-error", text)
+
+    def test_regression_workflow_profiles_tests_and_limits_private_runner_load(self):
+        text = workflow("develop-regressions.yml")
+        hosted, private = text.split("\n  selfhosted:\n", 1)
+        lane = private.split("\n  verdict:\n", 1)[0]
+        self.assertIn("persist-credentials: false", hosted)
+        self.assertIn("persist-credentials: false", lane)
+        self.assertNotIn("smoothcast-ci]", lane)
+        self.assertIn("cache: pip", hosted)
+        self.assertIn("cache-dependency-path: pyproject.toml", hosted)
+        self.assertIn("if: runner.os != 'Linux'", hosted)
+        self.assertIn("--durations=25 -n auto", hosted)
+        self.assertIn("github.ref == 'refs/heads/develop'", lane)
+        self.assertIn("nice -n 15 python -m pytest", lane)
+        self.assertIn("--durations=25 -n 2", lane)
+        self.assertNotIn("-n auto", lane)
+
+    def test_fast_public_checks_cache_dependencies_and_ignore_prose_only(self):
+        portal = workflow("portal-security.yml")
+        agent = workflow("agent-control-plane.yml")
+        for text in (portal, agent):
+            self.assertIn("cache: pip", text)
+            self.assertIn("persist-credentials: false", text)
+        self.assertIn("paths-ignore:", triggers(portal))
+        self.assertIn("'**/*.md'", triggers(portal))
+        self.assertIn("'pyproject.toml'", triggers(portal))
+
+    def test_coordinator_ci_ignores_prose_but_covers_closure_evidence(self):
+        source = workflow("agent-control-plane.yml")
+        events = triggers(source)
+        for prose in ("AGENTS.md", "docs/COORDINATION.md", "docs/ISSUES.md",
+                      "docs/agents/workflow.md", "docs/agents/testing.md"):
+            self.assertNotIn(prose, events)
+        for path in ("scripts/agent.py", "scripts/agent_network.py",
+                     "scripts/ticket_digest.py", "scripts/ci/closure_evidence.py",
+                     "tests/test_closure_evidence.py"):
+            self.assertIn(path, events)
+        suite = source.split("- name: Regression tests", 1)[1]
+        self.assertIn("tests/test_closure_evidence.py", suite)
+        self.assertIn("tests/test_agent_lifecycle.py", suite)
 
     def test_manual_patch_verify_covers_canonical_launcher_and_windows_setup(self):
         text = workflow("verify.yml")
@@ -60,13 +129,16 @@ class OwnerCIPolicyTests(unittest.TestCase):
         self.assertIn("test_block_gui_launch.py", setup)
         self.assertIn("test_checkout_refresh.py", setup)
 
-    def test_native_packages_are_never_built_for_develop_pushes(self):
+    def test_native_packages_build_only_for_packaging_changes_on_develop(self):
         text = triggers(workflow("package.yml"))
         self.assertIn("  workflow_dispatch:", text)
         self.assertIn("  push:", text)
-        self.assertIn("    tags: ['v*']", text)
-        self.assertNotIn("    branches:", text)
         self.assertNotIn("  pull_request:", text)
+        self.assertIn("  workflow_call:", text)
+        self.assertIn("branches: [develop]", text)
+        self.assertIn("paths:", text)
+        release = triggers(workflow("package-release.yml"))
+        self.assertIn("    tags: ['v*']", release)
 
     def test_weekly_codeql_is_not_per_commit(self):
         text = triggers(workflow("codeql.yml"))

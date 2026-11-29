@@ -15,6 +15,7 @@ import playback_state
 import cast_targets
 import reliability_metrics
 import errors
+import command_trace
 from async_jobs import UserFacingError
 from cast_widgets import save_config, fmt_time, Async
 
@@ -206,8 +207,14 @@ class DeviceDiscoveryController:
             w._poll_done(None)
             return True
         w.poll_busy = True
+        poll_started = time.monotonic()
 
         def completed(info):
+            # A read already in flight when Stop/Play/Pause began is stale,
+            # even when the selected receiver name has not changed.
+            if command_trace.receiver_mutation_after(device, poll_started):
+                w.poll_busy = False
+                return
             # A late response belongs only to the receiver it queried.
             if device != w._device():
                 w.poll_busy = False

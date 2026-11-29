@@ -15,6 +15,7 @@ import re
 import shutil
 import stat
 import tempfile
+import unicodedata
 
 MAX_FILES = 100_000
 MAX_FILE_BYTES = 1 << 30
@@ -47,6 +48,11 @@ def _safe_name(name: object) -> str:
         raise StageError("Invalid manifest path")
     if any(c in name for c in ("\\", ":", "\x00")):
         raise StageError("Non-portable manifest path")
+    # APFS/HFS+ may treat canonically equivalent Unicode spellings as one
+    # filename. Enforce the archive reader's portable NFC rule here too, since
+    # callers can supply manifests to this staging primitive directly.
+    if unicodedata.normalize("NFC", name) != name:
+        raise StageError("Manifest path is not NFC-normalised")
     path = PurePosixPath(name)
     if (path.is_absolute() or not path.parts or any(p in ("", ".", "..") for p in name.split("/"))
             or "/".join(path.parts) != name):

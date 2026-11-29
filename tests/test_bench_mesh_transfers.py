@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 import sys
 
+from scripts.ci import bench_mesh_transfers as bench
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -26,3 +27,57 @@ def test_disk_backed_scenario_measures_flush_and_cleans_upload(tmp_path):
     assert run["measurements"]["durable_bytes"] == 64 * 1024**2
     assert run["measurements"]["files_after_cleanup"] == 0
     assert run["invariants"] == []
+
+
+def test_integrity_count_includes_every_concurrent_client():
+    expected = b"same payload"
+    results = [expected, expected, b"wrong payload"]
+    # `_corrupt_bytes` reports changed bytes per client, so each corrupted
+    # client must be counted once rather than summing its byte magnitude.
+    assert sum(bench._corrupt_bytes(result, expected) > 0 for result in results) == 1
+
+
+def test_baseline_key_requires_same_size_and_full_configuration():
+    first = {"scenario": "guests-playing", "size_bytes": 2048,
+             "configuration": {"seed": 573, "clients": 4, "rtt_ms": 1,
+                               "bandwidth_mbps": 10, "drop_first_upload": False}}
+    other_size = {**first, "size_bytes": 4096}
+    other_rtt = {**first, "configuration": {**first["configuration"], "rtt_ms": 10}}
+    legacy = {"scenario": "guests-playing", "size_bytes": 2048}
+    assert bench._baseline_key(first) != bench._baseline_key(other_size)
+    assert bench._baseline_key(first) != bench._baseline_key(other_rtt)
+    assert bench._baseline_key(legacy) is None
+    active = {**first, "scenario": "active-hls-upload",
+              "configuration": {**first["configuration"], "player_buffer_s": 2.0,
+                                 "inject_player_stall_ms": 0.0}}
+    other_buffer = {**active, "configuration": {**active["configuration"],
+                                                 "player_buffer_s": 1.0}}
+    assert bench._baseline_key(active) != bench._baseline_key(other_buffer)
+
+
+def test_active_hls_upload_exercises_production_handlers_without_starvation(tmp_path):
+    source = tmp_path / "seeded.bin"
+    bench.generate_payload(source, 64 * 1024, 573)
+    result = bench.run_scenario(
+        "active-hls-upload", source, 3, 0, 0, False, tmp_path / "work", 573)
+
+    assert result["summary"]["corrupt_bytes"] == 0
+    assert result["summary"]["stalls"] == 0
+    assert result["measurements"]["upload_clients"] == 3
+    assert result["measurements"]["segments_read"] == bench.HLS_SEGMENT_COUNT
+    assert result["measurements"]["time_to_first_segment_s"] is not None
+    assert result["measurements"]["two_segment_prebuffer_s"] is not None
+    assert result["measurements"]["files_after_cleanup"] == 0
+    assert "no decoder or receiver ran" in " ".join(result["measurement_limits"])
+
+
+def test_active_hls_upload_detects_an_injected_stall(tmp_path):
+    source = tmp_path / "seeded.bin"
+    bench.generate_payload(source, 64 * 1024, 574)
+    result = bench.run_scenario(
+        "active-hls-upload", source, 1, 0, 0, False, tmp_path / "work", 574,
+        player_buffer_s=0.01, inject_player_stall_ms=30)
+
+    assert result["summary"]["stalls"] > 0
+    assert result["measurements"]["simulated_stall_seconds"] > 0
+    assert any("active playback stalled" in item for item in result["invariants"])

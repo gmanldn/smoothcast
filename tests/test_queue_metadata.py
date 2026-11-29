@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 import pathlib
+import secrets
 import tempfile
 import threading
 import textwrap
@@ -15,6 +16,8 @@ from unittest import mock
 
 from gui_source import handler_globals, main_window_methods
 import queue_metadata
+import room_events
+import room_service
 
 
 class MainThreadDict(dict):
@@ -58,6 +61,11 @@ def window(*, durations=None, probe=None):
     class Window(namespace["Extracted"]):
         def __init__(self):
             self.queue = []
+            self._room_service = room_service.RoomService(
+                queue_store=room_events.QueueStore(self.queue))
+            self._submit_queue = lambda kind, *args, expected_revision=None: \
+                self._room_service.submit_queue(
+                    secrets.token_hex(8), kind, *args, expected_revision=expected_revision)
             self.queue_durations = MainThreadDict(durations or {})
             self.queue_durations.owner_thread = threading.get_ident()
             self.now_playing = "current-film"

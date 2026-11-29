@@ -21,8 +21,8 @@ CSS = """
 .card {
     padding: 18px;
     border-radius: 16px;
-    background-color: @card_bg_color;
-    color: @card_fg_color;
+    background-color: SC_COLOR(surface);
+    color: SC_COLOR(text);
     border: 1px solid alpha(@card_fg_color, 0.12);
 }
 .card.hero-card {
@@ -34,7 +34,7 @@ CSS = """
     font-weight: 700;
 }
 .eyebrow {
-    color: @accent_color;
+    color: SC_COLOR(accent);
     font-size: 0.8em;
     font-weight: 800;
     letter-spacing: 1px;
@@ -53,7 +53,7 @@ CSS = """
     background-color: alpha(@card_fg_color, 0.035);
 }
 .room-glance-label {
-    color: @accent_color;
+    color: SC_COLOR(accent);
     font-size: 0.8em;
     font-weight: 700;
 }
@@ -82,7 +82,7 @@ CSS = """
 }
 .chip.playing, .device-badge.online { color: @success_color; background-color: alpha(@success_color, 0.16); }
 .chip.paused, .chip.buffering { color: @warning_color; background-color: alpha(@warning_color, 0.16); }
-.chip.error, .chip.offline, .device-badge.offline { color: @error_color; background-color: alpha(@error_color, 0.16); }
+.chip.error, .chip.offline, .device-badge.offline { color: SC_COLOR(danger); background-color: alpha(@error_color, 0.16); }
 
 /* ---- Transport and actions ---------------------------------------------- */
 button.big-play, button.primary-action {

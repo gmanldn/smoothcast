@@ -55,3 +55,47 @@ def test_transcode_silent_startup_budget_is_extended_for_embedded_subtitles(
 
     wait.assert_called_once_with(expected_timeout)
     assert raised.value.code == "ffmpeg.encoder_stalled"
+
+
+@pytest.mark.parametrize("content_id, expected", [
+    ("http://host/owned.m3u8", True),
+    ("http://host/other.m3u8", False),
+    (None, False),
+])
+def test_failed_hls_release_sends_at_most_one_owned_stop(monkeypatch, content_id, expected):
+    url = "http://host/owned.m3u8"
+    info = mock.Mock(return_value={"player_state": "BUFFERING", "content_id": content_id})
+    stop = mock.Mock(return_value=(False, "Timed out"))
+    monkeypatch.setattr(streamer.castctl, "info", info)
+    monkeypatch.setattr(streamer.castctl, "command", stop)
+
+    streamer.Session().stop_owned_hls("TV", url)
+
+    info.assert_called_once_with("TV", timeout=2.0)
+    if expected:
+        stop.assert_called_once_with("TV", "stop", timeout=2.0)
+    else:
+        stop.assert_not_called()
+
+
+def test_stale_status_does_not_repeat_route_reset(monkeypatch):
+    clock = mock.Mock()
+    time = 0.0
+
+    def sleep(delay):
+        nonlocal time
+        time += delay
+
+    clock.monotonic.side_effect = lambda: time
+    clock.sleep.side_effect = sleep
+    reset = mock.Mock()
+    monkeypatch.setattr(streamer, "time", clock)
+    monkeypatch.setattr(streamer.castctl, "supports_push_status", lambda: False)
+    monkeypatch.setattr(streamer.castctl, "info", lambda *a, **kw: {"app_id": "stale"})
+    monkeypatch.setattr(streamer.castctl, "reset_status_route", reset)
+
+    with pytest.raises(streamer.StreamPreparationError) as raised:
+        streamer.Session()._await_receiver("TV", lambda status: False, timeout=20)
+
+    assert raised.value.code == "cast.status_unavailable"
+    reset.assert_not_called()

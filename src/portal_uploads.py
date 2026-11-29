@@ -65,6 +65,7 @@ _INDEXED_SUFFIXES = frozenset({".mp4", ".m4v", ".mov"})
 _MP4_SCAN_LIMIT = 64 * 1024 * 1024
 _CONTENT_RANGE = re.compile(r"bytes ([0-9]{1,13})-([0-9]{1,13})/([0-9]{1,13})\Z")
 _UPLOAD_ID = re.compile(r"[A-Za-z0-9_-]{32}\Z")
+_SESSION_OWNER_TOKEN = re.compile(r"[A-Za-z0-9_-]{43}\Z")
 
 
 @dataclass
@@ -213,7 +214,13 @@ class UploadError(ValueError):
 
 def default_upload_root() -> Path:
     cache = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
-    return Path(cache) / paths.APP_DIR / "portal-uploads"
+    default = Path(cache) / paths.APP_DIR / "portal-uploads"
+    # Resolve the choice when a new UploadManager is created. Existing
+    # managers keep their root, so in-flight uploads and growing-file readers
+    # remain attached to the directory they started in.
+    import storage_folder
+    selected = storage_folder.configured(Path(__file__).resolve().parents[1])
+    return selected / "portal-uploads" if selected is not None else default
 
 
 def _safe_name(value: object) -> tuple[str, str, bool]:
@@ -255,6 +262,7 @@ class _Upload:
     keep_partial: bool = False
     queue_only: bool = False
     audio_only: bool = False
+    recovered: bool = False
     cast_target: str | None = None
     batch_index: int = 0
     batch_total: int = 0
@@ -435,6 +443,7 @@ class UploadManager:
                     created_at=float(created_at), last_at=float(last_at), last_progress=float(last_at),
                     received=committed,
                     committed=committed, queue_only=True, audio_only=audio_only,
+                    recovered=True,
                     last_checkpoint=float(last_at),
                     batch_index=(data.get("batch_index") if type(data.get("batch_index")) is int else 0),
                     batch_total=(data.get("batch_total") if type(data.get("batch_total")) is int else 0),
@@ -596,9 +605,48 @@ class UploadManager:
         with self._lock:
             upload = self._uploads.get(upload_id)
         owner_key = hashlib.sha256(owner.encode("utf-8")).hexdigest()
-        if upload is None or not hmac.compare_digest(upload.owner, owner_key):
+        if upload is None:
             raise UploadError(404, "Upload not found. Choose the file again.", code="upload.not_found")
+        with upload.lock:
+            if upload.cancelled or not hmac.compare_digest(upload.owner, owner_key):
+                raise UploadError(404, "Upload not found. Choose the file again.", code="upload.not_found")
         return upload
+
+    def rebind_recovered_owner(self, previous_token: str, new_token: str) -> int:
+        """Transfer durable resumable uploads after a fresh, successful room login.
+
+        Possession of the browser's previous high-entropy HttpOnly token proves
+        the persisted owner identity. Only recovered queue-only uploads are
+        eligible; active casts and expired/cancelled records are never rebound.
+        Each owner change is fsynced before it becomes visible in memory.
+        """
+        if (not isinstance(previous_token, str) or not _SESSION_OWNER_TOKEN.fullmatch(previous_token)
+                or not isinstance(new_token, str) or not _SESSION_OWNER_TOKEN.fullmatch(new_token)
+                or hmac.compare_digest(previous_token, new_token)):
+            return 0
+        previous_key = hashlib.sha256(previous_token.encode("utf-8")).hexdigest()
+        new_key = hashlib.sha256(new_token.encode("utf-8")).hexdigest()
+        now = self._clock()
+        with self._lock:
+            uploads = tuple(self._uploads.values())
+        rebound = 0
+        for upload in uploads:
+            with upload.lock:
+                if (upload.cancelled or not upload.recovered or not upload.queue_only
+                        or upload.complete_path is not None
+                        or upload.last_at > now or now - upload.last_at > PARTIAL_TTL_SECONDS
+                        or not hmac.compare_digest(upload.owner, previous_key)):
+                    continue
+                old_owner = upload.owner
+                upload.owner = new_key
+                try:
+                    self._write_metadata(upload)
+                except OSError:
+                    upload.owner = old_owner
+                    continue
+                upload.recovered = False
+                rebound += 1
+        return rebound
 
     def is_queue_only(self, owner: str, upload_id: str) -> bool:
         """Whether this upload was created with early casting disabled."""
@@ -630,6 +678,7 @@ class UploadManager:
                 raise UploadError(404, "Upload not found. Choose the file again.", code="upload.not_found")
             return {"id": upload.upload_id, "name": upload.name, "size": upload.size,
                     "received": upload.received, "committed": upload.committed,
+                    "chunk_size": CHUNK_SIZE,
                     "complete": upload.complete_path is not None and upload.directory_synced,
                     "queue_only": upload.queue_only,
                     "ready_to_cast": upload.early_cast in {"requested", "active"},
@@ -905,12 +954,17 @@ class UploadManager:
         if not ready:
             upload.early_cast = "declined"
             return False
-        upload.early_cast = "requested"
-        upload.keep_partial = True
-        growing_http.register(upload.partial_path, growing_http.PartialFile(
+        source = growing_http.PartialFile(
             upload.partial_path, upload.size,
             lambda: (upload.received, upload.last_progress),
-            lambda: upload.cancelled, changed=upload.progress_changed, clock=self._clock))
+            lambda: upload.cancelled, changed=upload.progress_changed, clock=self._clock)
+        if not growing_http.register(upload.partial_path, source):
+            # Keep the normal completed-upload path when bounded streaming
+            # capacity is exhausted; never cast the raw partial file.
+            upload.early_cast = "declined"
+            return False
+        upload.early_cast = "requested"
+        upload.keep_partial = True
         return True
 
     def finalize(self, owner: str, upload_id: str, *,

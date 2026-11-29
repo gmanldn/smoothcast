@@ -11,11 +11,14 @@ import hashlib
 import json
 import store
 import re
+import threading
+import math
 from pathlib import Path
 
 VERSION = 1
 SETTING = "Join other SmoothCast computers automatically"
 MAX_NODES = 500
+MAX_CONFLICTS_PER_NODE = 16
 _ID = re.compile(r"[A-Za-z0-9:_\-.]{4,80}\Z")
 _FP = re.compile(r"[0-9a-fA-F:]{16,128}\Z")
 
@@ -28,25 +31,43 @@ class Known:
     def __init__(self, path: Path | None = None, clock=None) -> None:
         import time
         self.path, self.clock = (Path(path) if path else None), clock or time.time
+        self._lock = threading.RLock()
         self.nodes: dict[str, dict] = {}
         self.conflicts: dict[str, dict] = {}              # node_id -> {fps:{fp:name}, since}
         if self.path:
             try:
                 d = json.loads(self.path.read_text("utf-8"))
                 if d.get("version") == VERSION and isinstance(d.get("nodes"), dict):
-                    self.nodes = {k: v for k, v in d["nodes"].items() if isinstance(v, dict) and "fp" in v}
+                    for k, v in d["nodes"].items():
+                        if len(self.nodes) >= MAX_NODES:
+                            break
+                        if not isinstance(k, str) or not _ID.fullmatch(k) or not isinstance(v, dict):
+                            continue
+                        fp, seen, name = v.get("fp"), v.get("first_seen"), v.get("name")
+                        if (not isinstance(fp, str) or not _FP.fullmatch(fp)
+                                or type(seen) not in (int, float) or not math.isfinite(seen)
+                                or not isinstance(name, str)):
+                            continue
+                        self.nodes[k] = {"fp": fp.lower(), "first_seen": seen, "name": name[:60]}
             except (OSError, ValueError, AttributeError):
                 pass
 
     def observe(self, node_id: str, fp: str, name: str = "", compatible: bool = True, auto_join: bool = True) -> dict:
         """-> {action: join|pending|identity_changed|reject, node_id (effective id), message?}."""
+        with self._lock:
+            return self._observe(node_id, fp, name, compatible, auto_join)
+
+    def _observe(self, node_id, fp, name, compatible, auto_join) -> dict:
         if not (isinstance(node_id, str) and _ID.match(node_id) and isinstance(fp, str) and _FP.match(fp)):
             return {"action": "reject", "node_id": node_id, "message": ""}
         fp = fp.lower()
+        if not isinstance(name, str):
+            name = ""
         known = self.nodes.get(node_id)
         if known and known["fp"] != fp:
             c = self.conflicts.setdefault(node_id, {"fps": {}, "since": self.clock()})
-            c["fps"][fp] = (name or node_id)[:60]
+            if fp in c["fps"] or len(c["fps"]) < MAX_CONFLICTS_PER_NODE:
+                c["fps"][fp] = (name or node_id)[:60]
             return {"action": "identity_changed", "node_id": self.quarantine_id(node_id, fp), "message": conflict_message(known.get("name") or name or node_id)}
         if not compatible:
             return {"action": "reject", "node_id": node_id, "message": ""}
@@ -65,6 +86,12 @@ class Known:
         return f"{node_id}~{hashlib.sha256(fp.encode()).hexdigest()[:8]}"
 
     def accept(self, node_id: str, fp: str) -> bool:
+        with self._lock:
+            return self._accept(node_id, fp)
+
+    def _accept(self, node_id, fp) -> bool:
+        if not isinstance(node_id, str) or not isinstance(fp, str):
+            return False
         c = self.conflicts.get(node_id)
         if not c or fp.lower() not in c["fps"]:
             return False
@@ -75,7 +102,8 @@ class Known:
 
     def health_rows(self) -> list[dict]:
         """Rows for the house-health view (#386)."""
-        return [{"node": n, "status": "amber", "reasons": [conflict_message((self.nodes.get(n) or {}).get("name") or n)],
+        with self._lock:
+            return [{"node": n, "status": "amber", "reasons": [conflict_message((self.nodes.get(n) or {}).get("name") or n)],
                  "identities": len(c["fps"]) + 1} for n, c in sorted(self.conflicts.items())]
 
     def _save(self) -> None:

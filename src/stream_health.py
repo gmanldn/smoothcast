@@ -93,13 +93,61 @@ def write_snapshot(directory, snapshot: dict, *, now: float | None = None) -> No
         pass
 
 
-def read_snapshot(directory, *, now: float | None = None) -> dict | None:
-    """Fresh published snapshot, or None when missing, corrupt or stale."""
+def _read_sample(directory, *, now: float | None = None) -> tuple[dict | None, float]:
+    """Return a fresh sample and remaining lifetime (seconds), never unbounded input."""
     try:
         with open(os.path.join(os.fspath(directory), SNAPSHOT_NAME), encoding="utf-8") as handle:
-            data = json.load(handle)
+            raw = handle.read(65_537)
+        if len(raw) > 65_536:
+            return None, 0.0
+        data = json.loads(raw)
         age = (time.time() if now is None else now) - float(data["at"])
         snap = data["snapshot"]
-    except (OSError, ValueError, KeyError, TypeError):
-        return None
-    return snap if isinstance(snap, dict) and 0 <= age <= SNAPSHOT_MAX_AGE else None
+    except (OSError, ValueError, KeyError, TypeError, RecursionError, OverflowError):
+        return None, 0.0
+    if isinstance(snap, dict) and 0 <= age <= SNAPSHOT_MAX_AGE:
+        return snap, SNAPSHOT_MAX_AGE - age
+    return None, 0.0
+
+
+def read_snapshot(directory, *, now: float | None = None) -> dict | None:
+    """Fresh published snapshot, or None when missing, corrupt or stale."""
+    return _read_sample(directory, now=now)[0]
+
+
+class SnapshotReader:
+    """Main-context cache: one off-thread read at a time, at most once per second.
+
+    Submit uses the existing bounded worker domain with main-context delivery.
+    Failed, expired and late samples are never presented as current.
+    """
+
+    def __init__(self, *, clock=time.monotonic):
+        self._clock = clock
+        self._pending: object | None = None
+        self._next = 0.0
+        self._sample: dict | None = None
+        self._expires = 0.0
+
+    def get(self, directory, submit) -> dict | None:
+        now = self._clock()
+        if self._pending is None and now >= self._next:
+            token = self._pending = object()
+            self._next = now + 1.0
+
+            def work():
+                # Count queue delay and disk time against the freshness budget.
+                sample, remaining = _read_sample(directory())
+                return sample, now + remaining
+
+            def done(result):
+                if self._pending is token:
+                    self._pending = None
+                    self._sample, self._expires = result
+
+            def failed(_message):
+                done((None, 0.0))
+
+            if submit(work, done=done, failed=failed, domain="background") is False:
+                failed("queue full")
+        return self._sample if now < self._expires else None

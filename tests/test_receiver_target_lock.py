@@ -200,7 +200,7 @@ def test_failed_scan_retains_last_known_receivers():
     assert w.scan_busy is False
 
 
-def test_explicit_cast_can_retry_offline_receiver_but_requires_selection():
+def test_explicit_cast_retries_offline_receiver_and_is_always_an_entry_point():
     import ast
 
     source = textwrap.dedent(main_window_methods()["_refresh_controls"])
@@ -208,13 +208,18 @@ def test_explicit_cast_can_retry_offline_receiver_but_requires_selection():
                 if isinstance(node, ast.Call) and
                 ast.unparse(node.func) == "self.cast_button.set_sensitive")
     expression = compile(ast.Expression(call.args[0]), "<cast-sensitivity>", "eval")
-    for target, ready, busy, expected in (
-        ("Living Room TV", True, False, True),
-        ("Living Room TV", True, True, False),
-        ("", True, False, False),
-        ("Living Room TV", False, False, False),
+    # Cast stays an entry point: an explicit attempt may wake an offline
+    # receiver, and cast_selected opens the picker with no selection, so only
+    # a busy command gates the button (#900).
+    for target, ready, online, busy, expected in (
+        ("Living Room TV", True, False, False, True),
+        ("Living Room TV", True, False, True, False),
+        ("", True, False, False, True),
+        ("Living Room TV", False, False, False, True),
+        ("", False, False, False, True),
+        ("", False, True, True, False),
     ):
         self = SimpleNamespace(_device=lambda: target)
         assert eval(expression, {"self": self, "ready_to_cast": ready,
-                                 "online": False, "busy": busy}) is expected
+                                 "online": online, "busy": busy}) is expected
 

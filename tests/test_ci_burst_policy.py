@@ -56,15 +56,27 @@ class BurstCiWorkflowTests(unittest.TestCase):
                 self.assertIsNotNone(match, "Missing explicit concurrency contract")
                 value, cancel = match.group(1), match.group(2)
                 self.assertIn("github.ref", value)
-                self.assertNotIn("github.sha", value)
+                if filename == "package.yml":
+                    # #978/#981: the reusable Windows-only lane is keyed by the
+                    # exact SHA so every full-regression SHA keeps its own native
+                    # MSI + Wine build instead of being coalesced into another
+                    # push. The extra CI cost is intentional; standalone builds
+                    # stay one group per ref.
+                    self.assertRegex(
+                        value,
+                        r"\$\{\{ inputs\.windows_only && github\.sha \|\| "
+                        r"'standalone' \}\}$",
+                    )
+                else:
+                    self.assertNotIn("github.sha", value)
                 self.assertNotIn(value, seen, "different workflows must not cancel each other")
                 seen.add(value)
                 # Only the cheap, risk-scoped portal check may drop a superseded run;
                 # full verification, scans and packaging always finish.
                 self.assertEqual(cancel, "true" if filename == "portal-security.yml" else "false")
 
-    def test_only_the_portal_security_check_reacts_to_branch_pushes_and_prs(self):
-        for filename in ("verify.yml", "codeql.yml", "package.yml"):
+    def test_portable_and_security_workflows_keep_their_branch_triggers(self):
+        for filename in ("verify.yml", "codeql.yml"):
             with self.subTest(workflow=filename):
                 self.assertEqual(event(workflow(filename), "pull_request"), "")
                 self.assertNotIn("branches:", event(workflow(filename), "push"))
@@ -73,7 +85,20 @@ class BurstCiWorkflowTests(unittest.TestCase):
         self.assertIn("branches: [develop]", event(portal, "pull_request"))
         self.assertNotIn("branches: [main", portal)
 
-    def test_verify_is_manual_codeql_is_weekly_and_packaging_builds_release_tags(self):
+    def test_package_workflow_is_path_scoped_and_tag_builds_reuse_it(self):
+        package = workflow("package.yml")
+        push = event(package, "push")
+        self.assertIn("branches: [develop]", push)
+        self.assertIn("paths:", push)
+        for path in (".github/workflows/package.yml", "packaging/**",
+                     "scripts/build_windows_msi.py", "scripts/ci/smoke_windows_msi.py"):
+            self.assertIn(f"'{path}'", push)
+        self.assertEqual(event(package, "pull_request"), "")
+        release = workflow("package-release.yml")
+        self.assertIn("tags: ['v*']", event(release, "push"))
+        self.assertIn("uses: ./.github/workflows/package.yml", release)
+
+    def test_verify_is_manual_codeql_is_weekly_and_package_is_explicit_or_scoped(self):
         self.assertEqual(events(workflow("verify.yml")).strip(), "workflow_dispatch:")
         codeql = workflow("codeql.yml")
         self.assertIn("workflow_dispatch:", events(codeql))
@@ -81,7 +106,9 @@ class BurstCiWorkflowTests(unittest.TestCase):
         self.assertEqual(event(codeql, "push"), "")
         package = workflow("package.yml")
         self.assertIn("workflow_dispatch:", events(package))
-        self.assertIn("tags: ['v*']", event(package, "push"))
+        self.assertIn("workflow_call:", events(package))
+        self.assertIn("branches: [develop]", event(package, "push"))
+        self.assertIn("tags: ['v*']", event(workflow("package-release.yml"), "push"))
 
     def test_portal_security_push_filter_is_risk_scoped_and_matches_nothing_cosmetic(self):
         push = event(workflow("portal-security.yml"), "push")

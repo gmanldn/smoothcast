@@ -92,15 +92,14 @@ def _valid_date(value: str) -> bool:
 
 def display_label(version_label: str, revision: str | None,
                   commit_date: str | None) -> str:
-    """Version label plus proven commit date and codename; omit unknown parts."""
+    """Version, proven commit datetime and codename; mark unknown provenance explicitly."""
     word = codename(revision)
     if word is None:
-        return version_label
-    parts = [version_label]
-    if commit_date and _valid_date(commit_date):
-        parts.append(commit_date)
-    parts.append(word)
-    return " - ".join(parts)
+        return f"{version_label} - Unknown - Unknown"
+    if not (isinstance(commit_date, str) and len(commit_date) == 15
+            and _valid_date(commit_date)):
+        return f"{version_label} - Unknown - {word}"
+    return f"{version_label} - {commit_date} - {word}"
 
 
 def _read_small(path: Path, size: int = _MARKER_LIMIT) -> str | None:

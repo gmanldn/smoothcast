@@ -82,14 +82,21 @@ class RemoteAcquisition:
 
     # -- MeshConfig hooks ---------------------------------------------------------
     def attach(self, bridge: bridge_mod.AcquisitionBridge) -> None:
-        self.bridge = bridge
         bridge.search_provider = self.local_provider
+        if self.host is not None and self.ledger is not None:
+            # In-process transport recovery is not a cold process restart.
+            # Keep active callers on the same ledger/collector and redirect
+            # subsequent RPCs to the new bridge rather than reload stale state.
+            bridge.host = self.host
+            self.bridge = bridge
+            return
+        self.bridge = bridge
         try:
             self.ledger = self.store.load() or core.AssignmentLedger()
         except core.LedgerError:
             self.ledger = None  # damaged: never guess which node may still be downloading
             return
-        self.host = wire.HostCoordinator(self.ledger, bridge.send)
+        self.host = wire.HostCoordinator(self.ledger, lambda node, message: self._bridge().send(node, message))
         bridge.host = self.host
         self.collector = transfer.TransferHost(
             self.host, self.state_dir / "incoming", self._address,

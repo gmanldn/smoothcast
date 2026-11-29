@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import ast
 from datetime import datetime, timedelta, timezone
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -30,7 +31,7 @@ import uuid
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import agent_network  # noqa: E402
 import ticket_digest as td  # noqa: E402
-from ci import ship_patch, changelog  # noqa: E402
+from ci import ship_patch, changelog, closure_evidence  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO = "gmanldn/smoothcast"
@@ -135,9 +136,8 @@ def active_claims(events: list[dict], now: datetime) -> list[dict]:
     return [e for e in live.values() if e["at"] + timedelta(minutes=e["ttl"]) > now]
 
 
-# The release lane (#700): ship itself advances src/version.py (automatic +1 PATCH per
-# shipment), guarded by the version-history check and non-force push. A feature lease on it
-# must never block, or be blocked by, an unrelated shipment.
+# Version number allocation is isolated from ordinary ticket shipments (#873).
+# Source identity remains independently guarded by the version-history check.
 RELEASE_LANE = {"src/version.py"}
 
 
@@ -179,6 +179,9 @@ def score(issue: dict, files: set[str], hot: set[str], me_claim: bool, slices: i
     if "agent-ready" in labels:
         total += 60
         why.append("agent-ready")
+    if "awaiting-verification" in labels:
+        total -= 80
+        why.append("queued for test-evidence review")
     if slices:
         total += 25
         why.append(f"{slices} slice(s) done: finish it")
@@ -198,6 +201,64 @@ def score(issue: dict, files: set[str], hot: set[str], me_claim: bool, slices: i
         total += 1000
         why.append("your claim")
     return total, why
+
+
+# Ticket routing lane (#858): an advisory, deterministic classification of how
+# much reasoning a ticket needs. It selects no model, makes no purchase and
+# switches nothing automatically; model price never overrides safety. Cheap
+# lanes apply only to clear, bounded, low-risk work.
+_HIGH_RISK = re.compile(
+    r"(?i)\b(rollback|trust|credential|security|concurren\w*|migration|updater|"
+    r"update|activation|ownership|atomic|lock|transaction|recovery|installer|"
+    r"release|qualification|signing|handoff|fence|race)\b")
+_PROD_PREFIXES = ("src/", "setup/", "scripts/")
+
+
+def model_lane(issue: dict, files: set[str], *, failures: int = 0,
+               live_lease: bool = False, blocked: tuple[int, ...] = ()
+               ) -> tuple[str, list[str]]:
+    """Recommend low/standard/high/blocked for a ticket, with reasons.
+
+    Deterministic from ticket metadata alone. Unknown or ambiguous scope
+    escalates rather than guessing a cheap model; repeated failures at the same
+    acceptance escalate with a durable handover instead of a retry loop. A live
+    lease or an open dependency is ``blocked`` (advisory: wait or coordinate).
+    """
+    labels = set(issue.get("labels") or [])
+    prod = {f for f in files if f.startswith(_PROD_PREFIXES)}
+    if live_lease:
+        return "blocked", ["a live lease is held: do not duplicate; wait or coordinate"]
+    if blocked:
+        return "blocked", ["depends on open " + ", ".join(f"#{b}" for b in blocked)]
+    text = f"{issue.get('title', '')}\n{issue.get('body', '')}"
+    risk = []
+    if _HIGH_RISK.search(text):
+        risk.append("risk vocabulary (updater/trust/concurrency/security/release)")
+    if prod & PLAN_FIRST:
+        risk.append("plan-first module")
+    if len(prod) >= 3:
+        risk.append(f"{len(prod)} production modules (multi-module)")
+    if failures >= 2:
+        risk.append(f"{failures} failed attempts at the same acceptance: hand over, do not retry")
+    if not files and not prod:
+        risk.append("scope/acceptance unclear: read the issue before choosing a model")
+    if risk:
+        return "high", risk
+    if files and all(f.startswith("docs/") for f in files):
+        return "low", ["documentation-only change"]
+    if len(prod) <= 1 and issue.get("priority") in {"P2", "P3"}:
+        return "low", ["single production file, low priority, bounded"]
+    if len(prod) <= 1 and "agent-ready" in labels and issue.get("priority") != "P0":
+        return "low", ["single production file with an agent-ready brief"]
+    if issue.get("priority") == "P0":
+        return "standard", ["P0: not routed to the cheapest lane without a plan"]
+    return "standard", ["ordinary bounded change; verify before claiming low cost"]
+
+
+def lane_line(issue: dict, files: set[str], **kwargs) -> str:
+    lane, reasons = model_lane(issue, files, **kwargs)
+    return f"lane: {lane} — {', '.join(reasons)}"
+
 
 
 def tests_for(changed: list[str], tests: dict[str, str]) -> list[str]:
@@ -225,6 +286,11 @@ def tests_for(changed: list[str], tests: dict[str, str]) -> list[str]:
 def gh(*args: str) -> object:
     out = td._run_gh(["api", *args])
     return json.loads(out) if out.strip() else None
+
+
+def gh_cli(*args: str) -> subprocess.CompletedProcess:
+    """One stubbable seam for `gh` CLI calls (ticket PRs); tests replace it offline."""
+    return subprocess.run(["gh", *args], cwd=ROOT, capture_output=True, text=True)
 
 
 def agent_id() -> str:
@@ -363,6 +429,95 @@ def shipment_receipts(body: str) -> set[str]:
         r"(?m)^<!-- sc-(?:ship v1|finish v1 issue=\d+) sha=([0-9a-f]{40}) -->\s*$", body))
 
 
+# --- Resume handover (#857): compact, backward-compatible, staleness-aware ---
+# progress, ship and finish already post Progress/Handover/Commit/Verification/
+# Files lines, so a successor can rebuild an exact next step from the latest
+# durable comment without a new marker, cache or memory service. Legacy
+# free-text comments parse the same way.
+_RESUME_LINE = re.compile(
+    r"^\s*(Implementation|Progress|Handover|Remaining|Commit|Verification|Files|Blocker|Test):\s*(.+)$",
+    re.IGNORECASE)
+_SHA40 = re.compile(r"[0-9a-f]{40}")
+_RESUME_FIELD_BYTES = 400
+
+
+def latest_handover(comments: list[dict]) -> dict:
+    """Latest durable resume record, or {} when no progress-bearing comment exists."""
+    ordered = sorted((c for c in comments if isinstance(c, dict)),
+                     key=lambda c: int(c.get("id") or 0))
+    record: dict = {}
+    for comment in ordered:
+        body = str(comment.get("body") or "")
+        found: dict = {}
+        for line in body.splitlines():
+            match = _RESUME_LINE.match(line)
+            if match:
+                label = match.group(1).lower()
+                found[label] = " ".join(match.group(2).split())[:_RESUME_FIELD_BYTES]
+        if found.get("progress") or found.get("handover") or found.get("implementation"):
+            record = {"comment": comment.get("id"), **found}
+    return record
+
+
+def _integrated_on_develop(sha: str) -> bool:
+    if not _SHA40.fullmatch(sha):
+        return False
+    return subprocess.run(["git", "merge-base", "--is-ancestor", sha, "origin/develop"],
+                          cwd=ROOT, capture_output=True).returncode == 0
+
+
+def resume_state(number: int, comments: list[dict], develop_head: str, *,
+                 integrated=_integrated_on_develop) -> str:
+    """Compact, unambiguous successor brief that never shows stale work as green.
+
+    Reads only the latest durable comment; full evidence stays on the issue
+    page. A recorded SHA that is not on develop invalidates any prior test
+    result, so the successor re-runs rather than trusting it. A live lease is
+    reported so no successor duplicates or steals in-flight work.
+    """
+    record = latest_handover(comments)
+    live = [c for c in active_claims(parse_events(comments), utcnow()) if c["issue"] == number]
+    lines = ["Resume (compact; full evidence on the issue page):"]
+    if live:
+        holder = max(live, key=lambda c: c["id"])
+        expiry = (holder["at"] + timedelta(minutes=holder["ttl"])).strftime("%H:%MZ")
+        lines.append(f"  lease: HELD by {holder['agent']} (expires {expiry}); "
+                     "do not duplicate — wait, coordinate, or pick another ticket")
+    else:
+        lines.append("  lease: free (claim it before editing)")
+    if not record:
+        lines.append("  no durable handover; read the issue and latest commits before acting")
+        lines.append("  next: inspect the issue and `git log origin/develop` for this ticket")
+        return "\n".join(lines)
+    if record.get("progress") or record.get("implementation"):
+        lines.append("  landed: " + (record.get("progress") or record.get("implementation")))
+    if record.get("handover"):
+        lines.append("  next: " + record["handover"])
+    if record.get("files"):
+        lines.append("  files: " + record["files"])
+    if record.get("test"):
+        lines.append("  test: " + record["test"])
+    if record.get("blocker"):
+        lines.append("  blocker: " + record["blocker"])
+    sha = ""
+    match = _SHA40.search(record.get("commit", ""))
+    if match:
+        sha = match.group(0)
+    if sha and (integrated(sha) or sha == develop_head):
+        lines.append(f"  evidence SHA {sha[:12]} is on develop")
+    elif sha:
+        lines.append(f"  evidence SHA {sha[:12]} is NOT on develop: prior TEST EVIDENCE IS "
+                     "STALE — re-read changed files and re-run before claiming green")
+    else:
+        lines.append("  no integrated SHA recorded: treat prior results as stale")
+    if record.get("verification"):
+        lines.append("  last verification: " + record["verification"])
+    if record.get("remaining"):
+        lines.append("  remaining: " + record["remaining"])
+    return "\n".join(lines)
+
+
+
 def all_open_issue_pool(tiers: set[str], max_pages: int = 20) -> tuple[dict, set[int]]:
     """One paginated issue snapshot for both work selection and dependencies.
 
@@ -434,6 +589,7 @@ def cmd_next(a: argparse.Namespace) -> int:
         slices, progress, handover = summarize_history(comments)
         total, why = score(issue, files, hot, any(c["issue"] == n and c["agent"] == me for c in claims), slices, wait)
         print(f"#{n:<4} {total:>4}  {td.display_title(issue['title'])[:70]}\n       {', '.join(why)}"
+              f"\n       {lane_line(issue, files, blocked=wait)}"
               f"\n       files: {', '.join(sorted(files)[:4]) or '(none named; read the brief)'}")
         if progress:
             print(f"       last progress: {progress}")
@@ -538,7 +694,8 @@ def issue_context_packet(number: int, issue: dict, comments: list[dict], base: s
         "Additional context: python3 scripts/agent_context.py list; read source\n"
         "ranges directly; never load the entire archive.\n\n"
         f"## Acceptance and background\n{body[:30000]}\n\n"
-        f"## Recent durable handovers (oldest to newest; verify source)\n{latest}\n"
+        f"## Recent durable handovers (oldest to newest; verify source)\n{latest}\n\n"
+        f"## Resume state\n{resume_state(number, comments, base)}\n"
     )
     sizes = (f"\nBrief sizes: policy={len(prefix.encode('utf-8'))} bytes, "
              f"issue={len(suffix.encode('utf-8'))} bytes (bytes, not tokens).\n")
@@ -661,7 +818,9 @@ def cmd_start(a: argparse.Namespace) -> int:
             os.environ.pop("SC_AGENT", None)
         else:
             os.environ["SC_AGENT"] = previous
+    lane_files = predicted_files(issue.get("body") or "") | {f for f in chosen_files.split(",") if f}
     print(f"READY issue #{number}: {issue.get('title', '')}")
+    print(f"  {lane_line(issue, lane_files)}")
     print(f"  worktree: {target}")
     print(f"  context: {brief} (read the issue and latest handover)")
     print(f"  cd {__import__('shlex').quote(str(target))}")
@@ -1046,6 +1205,93 @@ def failing_ids(output: str) -> list[str]:
     return sorted(ids)
 
 
+# Bounded output (#856): a finished checker may emit megabytes that a single
+# failure would otherwise copy into the agent's context. Keep the head and tail
+# visible, count what was omitted, and retain the whole thing in a private log.
+LOG_DIR = "sc-agent-logs"
+_BOUNDED_BYTES = 4000
+_ERROR_LINE = re.compile(r"(?i)(traceback|error|exception|failed|failure|assert|fatal|refused)")
+_PYTEST_TALLY = re.compile(r"(\d+)\s+(passed|failed|errors?|skipped|xfailed|xpassed)")
+_TOKENISH = re.compile(r"(?i)(gh[posru]_|github_pat_)[A-Za-z0-9_]{8,}")
+_BEARER = re.compile(r"(?i)(bearer\s+)[A-Za-z0-9._\-]{12,}")
+_KEYVAL = re.compile(r"(?i)((?:password|passwd|token|secret|api[_-]?key)\s*[=:]\s*)\S+")
+
+
+def redact(text: str) -> str:
+    """Mask high-confidence secrets in a *shared* report; the log keeps all."""
+    text = _TOKENISH.sub("[redacted-token]", text)
+    text = _BEARER.sub(r"\1[redacted]", text)
+    return _KEYVAL.sub(r"\1[redacted]", text)
+
+
+def _byte_chunk(text: str, budget: int, *, tail: bool) -> str:
+    raw = text.encode("utf-8", "replace")
+    chunk = raw[-budget:] if tail else raw[:budget]
+    return chunk.decode("utf-8", "ignore")
+
+
+def private_log_path(kind: str, content: str, *, git_dir: Path | None = None) -> Path | None:
+    """Persist full command output privately, keyed by content identity.
+
+    Logs live in ``<git dir>/sc-agent-logs/`` beside the ticket worktree: never
+    committed, and safe to delete at any time (delete the directory, or the
+    worktree, to clear them). Identical output reuses one file, so a repeated
+    failure never piles up duplicates. Returns ``None`` when no log can be
+    written; a missing log must never fail a validation step.
+    """
+    digest = hashlib.sha256(content.encode("utf-8", "replace")).hexdigest()[:16]
+    try:
+        if git_dir is None:
+            git_dir = Path(git("rev-parse", "--absolute-git-dir").strip())
+        folder = git_dir / LOG_DIR
+        folder.mkdir(mode=0o700, exist_ok=True)
+        path = folder / f"{kind}-{digest}.log"
+        if not path.exists():
+            tmp = folder / f".{kind}-{digest}.tmp"
+            tmp.write_text(content, encoding="utf-8")
+            tmp.replace(path)
+        return path
+    except (OSError, SystemExit, ValueError):
+        return None
+
+
+def summarize_output(stdout: str, stderr: str, returncode: int, *,
+                     label: str, log_path: Path | None = None,
+                     budget: int = _BOUNDED_BYTES) -> str:
+    """Bounded, secret-safe report of a finished command.
+
+    Reports the label, exit status, pytest tallies, failing node ids, exact
+    error-looking lines, output size and the private log path. Success prints
+    only concise evidence. A failure is never hidden: the head and tail stay
+    visible with an explicit omitted-byte count, and the full output is
+    retrievable from the private log. stderr is merged so its meaning is kept.
+    """
+    combined = f"{stdout or ''}{stderr or ''}"
+    total = len(combined.encode("utf-8", "replace"))
+    tally = ", ".join(f"{n} {kind}" for n, kind in _PYTEST_TALLY.findall(stdout or ""))
+    lines = [f"{label}: exit {returncode}" + (f" ({tally})" if tally else "")]
+    ids = failing_ids(stdout or "")
+    if ids:
+        lines.append("  failing: " + ", ".join(ids)[:600])
+    if returncode == 0:
+        lines.append(f"  ok; {total} bytes output")
+    else:
+        for raw in [ln for ln in combined.splitlines() if _ERROR_LINE.search(ln)][:10]:
+            lines.append("  ! " + redact(raw)[:400])
+        if total <= budget:
+            lines.append(redact(combined))
+        else:
+            head = _byte_chunk(combined, budget // 3, tail=False)
+            tail = _byte_chunk(combined, budget - budget // 3, tail=True)
+            omitted = total - len(head.encode()) - len(tail.encode())
+            lines.append(redact(head))
+            lines.append(f"… {omitted} bytes omitted; head+tail of {total}; bounded to {budget}B")
+            lines.append(redact(tail))
+    if log_path is not None:
+        lines.append(f"  full log: {log_path}")
+    return "\n".join(line for line in lines if line)
+
+
 def unquarantined(ids: list[str]) -> list[str]:
     """Failing ids with no live entry in tests/quarantine.json (#700): red nobody owns."""
     import datetime
@@ -1173,7 +1419,7 @@ def shipment_verification(skip_checks: bool, checks_run: list[str],
     detail = ("not run (unverified)" if skip_checks else
               (", ".join(sorted(set(checks_run))) or "no affected tests selected"))
     if unverified_checks:
-        detail += "; unverified tools: " + ", ".join(sorted(set(unverified_checks)))
+        detail += "; unresolved checks: " + ", ".join(sorted(set(unverified_checks)))
     return detail
 
 
@@ -1266,9 +1512,8 @@ def complete_ticket_pr(task: dict, sha: str, verification: str) -> tuple[bool, s
     issue, branch = task["issue"], task.get("branch")
     if not isinstance(branch, str) or not branch.startswith(f"sc/issue-{issue}-"):
         return False, "private worktree has no valid ticket branch; refusing develop publication"
-    listed = subprocess.run(["gh", "pr", "list", "--repo", REPO, "--head", branch,
-                             "--state", "open", "--json", "number,url"],
-                            cwd=ROOT, capture_output=True, text=True)
+    listed = gh_cli("pr", "list", "--repo", REPO, "--head", branch,
+                    "--base", "develop", "--state", "open", "--json", "number,url")
     if listed.returncode:
         return False, "cannot inspect existing ticket PR: " + (listed.stderr or listed.stdout).strip()[:300]
     try:
@@ -1280,14 +1525,12 @@ def complete_ticket_pr(task: dict, sha: str, verification: str) -> tuple[bool, s
         body = (f"Refs #{issue}\n\nTicket branch: `{branch}`\n"
                 f"Source SHA: `{sha}`\nVerification: {verification}\n\n"
                 "This PR is automatically merged into `develop` when GitHub accepts it. "
-                "PATCH and changelog are included when allocation succeeds; a PATCH allocation failure never blocks source integration.")
-        created = subprocess.run(["gh", "pr", "create", "--repo", REPO, "--base", "develop",
-                                  "--head", branch, "--title", subject[:240], "--body", body],
-                                 cwd=ROOT, capture_output=True, text=True)
+                "Release metadata is maintained separately; ticket integration does not allocate PATCH or regenerate the journal.")
+        created = gh_cli("pr", "create", "--repo", REPO, "--base", "develop",
+                         "--head", branch, "--title", subject[:240], "--body", body)
         if created.returncode:
-            listed = subprocess.run(["gh", "pr", "list", "--repo", REPO, "--head", branch,
-                                     "--state", "open", "--json", "number,url"],
-                                    cwd=ROOT, capture_output=True, text=True)
+            listed = gh_cli("pr", "list", "--repo", REPO, "--head", branch,
+                            "--base", "develop", "--state", "open", "--json", "number,url")
             try:
                 prs = json.loads(listed.stdout) if listed.returncode == 0 else []
             except ValueError:
@@ -1300,9 +1543,8 @@ def complete_ticket_pr(task: dict, sha: str, verification: str) -> tuple[bool, s
             if suffix.isdigit():
                 prs = [{"number": int(suffix), "url": url}]
             else:
-                listed = subprocess.run(["gh", "pr", "list", "--repo", REPO, "--head", branch,
-                                         "--state", "open", "--json", "number,url"],
-                                        cwd=ROOT, capture_output=True, text=True)
+                listed = gh_cli("pr", "list", "--repo", REPO, "--head", branch,
+                                "--base", "develop", "--state", "open", "--json", "number,url")
                 try:
                     prs = json.loads(listed.stdout) if listed.returncode == 0 else []
                 except ValueError:
@@ -1310,12 +1552,21 @@ def complete_ticket_pr(task: dict, sha: str, verification: str) -> tuple[bool, s
     if not prs or type(prs[0].get("number")) is not int:
         return False, "ticket PR was not confirmed; branch and worktree preserved"
     pr = prs[0]["number"]
-    merged = subprocess.run(["gh", "pr", "merge", str(pr), "--repo", REPO,
-                             "--merge", "--auto", "--delete-branch"],
-                            cwd=ROOT, capture_output=True, text=True)
-    view = subprocess.run(["gh", "pr", "view", str(pr), "--repo", REPO,
-                           "--json", "state,mergedAt,url"],
-                          cwd=ROOT, capture_output=True, text=True)
+    # A branch name alone does not authorise merging a PR into another ref.
+    target = gh_cli("pr", "view", str(pr), "--repo", REPO,
+                    "--json", "baseRefName,headRefName,headRefOid,state")
+    try:
+        meta = json.loads(target.stdout) if not target.returncode else {}
+    except ValueError:
+        meta = {}
+    if (not isinstance(meta, dict) or meta.get("baseRefName") != "develop"
+            or meta.get("headRefName") != branch or meta.get("headRefOid") != sha
+            or meta.get("state") not in {"OPEN", "MERGED"}):
+        return False, f"PR #{pr} target/head changed or unavailable; preserving worktree"
+    merged = gh_cli("pr", "merge", str(pr), "--repo", REPO,
+                    "--merge", "--auto", "--match-head-commit", sha, "--delete-branch")
+    view = gh_cli("pr", "view", str(pr), "--repo", REPO,
+                  "--json", "state,mergedAt,url")
     if view.returncode:
         return False, f"PR #{pr} exists; merge state unavailable; retry from this worktree"
     try:
@@ -1326,18 +1577,25 @@ def complete_ticket_pr(task: dict, sha: str, verification: str) -> tuple[bool, s
         # Development qualification is asynchronous. The repository ruleset
         # allows the repo owner to complete this PR immediately; it still
         # rejects direct ref updates to develop.
-        merged = subprocess.run(["gh", "pr", "merge", str(pr), "--repo", REPO,
-                                 "--merge", "--admin", "--delete-branch"],
-                                cwd=ROOT, capture_output=True, text=True)
-        view = subprocess.run(["gh", "pr", "view", str(pr), "--repo", REPO,
-                               "--json", "state,mergedAt,url"],
-                              cwd=ROOT, capture_output=True, text=True)
+        merged = gh_cli("pr", "merge", str(pr), "--repo", REPO,
+                        "--merge", "--admin", "--match-head-commit", sha, "--delete-branch")
+        view = gh_cli("pr", "view", str(pr), "--repo", REPO,
+                      "--json", "state,mergedAt,url")
         if view.returncode == 0:
             try:
                 state = json.loads(view.stdout)
             except ValueError:
                 return False, f"PR #{pr} merge state response invalid"
     if state.get("mergedAt") or state.get("state") == "MERGED":
+        try:
+            git("fetch", "-q", "origin", "develop")
+        except SystemExit:
+            return False, f"PR #{pr} reports merged; develop fetch unavailable"
+        integrated = subprocess.run(
+            ["git", "merge-base", "--is-ancestor", sha, "origin/develop"],
+            cwd=ROOT, capture_output=True)
+        if integrated.returncode:
+            return False, f"PR #{pr} reports merged; source ancestry unconfirmed"
         return True, f"PR #{pr} merged into develop"
     detail = (merged.stderr or merged.stdout).strip()[:240]
     return False, f"PR #{pr} is open with auto-merge requested; {detail or state.get('url', '')}"
@@ -1494,16 +1752,6 @@ def cmd_ship(a: argparse.Namespace) -> int:
             if not ensure_live_task_claim(task):
                 print("worktree preserved; review current claims before shipping")
                 return 3
-        # A contested push may have left our own unpublished version commit.
-        # Remove ONLY that verified generated commit before rebasing the code.
-        if task is not None:
-            try:
-                changelog.recover(ROOT, remote_before)
-                ship_patch.recover_private_patch(ROOT, remote_before)
-            except (ship_patch.PatchAllocationError, changelog.ChangelogError) as exc:
-                print(f"GENERATED METADATA RECOVERY REFUSED: {exc}")
-                return 6
-        before = git("rev-parse", "HEAD").strip()
         branch = task.get("branch") if task else None
         if not task or not isinstance(branch, str) or not branch.startswith(f"sc/issue-{task['issue']}-"):
             print("ticket branch missing; refusing direct develop publication")
@@ -1525,6 +1773,19 @@ def cmd_ship(a: argparse.Namespace) -> int:
                               cwd=ROOT, capture_output=True).returncode:
                 print("remote ticket branch has commits absent from this worktree; refusing overwrite")
                 return 5
+        # Check the existing remote branch against the original local history
+        # BEFORE dropping obsolete generated commits. The exact remote SHA
+        # remains the force-with-lease fence for publishing our rewritten branch.
+        # A contested push may have left our own unpublished version commit.
+        # Remove ONLY that verified generated commit before rebasing the code.
+        if task is not None:
+            try:
+                changelog.recover(ROOT, remote_before)
+                ship_patch.recover_private_patch(ROOT, remote_before)
+            except (ship_patch.PatchAllocationError, changelog.ChangelogError) as exc:
+                print(f"GENERATED METADATA RECOVERY REFUSED: {exc}")
+                return 6
+        before = git("rev-parse", "HEAD").strip()
         r = subprocess.run(["git", "-c", "rebase.autoStash=false", "rebase", "origin/develop"],
                            cwd=ROOT, capture_output=True, text=True)
         if r.returncode:
@@ -1538,24 +1799,22 @@ def cmd_ship(a: argparse.Namespace) -> int:
             return 0
         if task is not None and not ensure_task_scope(task, changed):
             return 3
-        # Version and changelog commits belong to this isolated ticket branch.
-        # Failure to allocate PATCH never prevents valid source integration.
-        if task is not None:
+        # Ticket integration never writes shared release metadata (#873).
+        # Legacy generated tail commits were recovered above; refuse anything
+        # else rather than silently resolving or discarding an owner's edit.
+        if "CHANGELOG.md" in changed:
+            print("RELEASE METADATA REFUSED: regenerate the journal outside ticket PRs.")
+            return 6
+        if "src/version.py" in changed:
             try:
-                if ship_patch.assign_private_patch(ROOT, remote_before, task["issue"]):
-                    changed = sorted(set(changed) | {ship_patch.VERSION_PATH})
+                old = ship_patch.parsed(git("show", remote_before + ":src/version.py"))
+                new = ship_patch.parsed(git("show", "HEAD:src/version.py"))
             except ship_patch.PatchAllocationError as exc:
-                if git("status", "--porcelain", "--untracked-files=no").strip():
-                    print(f"PATCH allocation left tracked changes; preserve work: {exc}")
-                    return 6
-                print(f"PATCH deferred: {exc}; publishing source with unchanged valid version")
-        if task is not None:
-            try:
-                current_base = git("rev-parse", "origin/develop").strip()
-                if changelog.refresh(ROOT, current_base):
-                    changed = sorted(set(changed) | {"CHANGELOG.md"})
-            except changelog.ChangelogError as exc:
-                print(f"CHANGELOG DEFERRED: {exc}; publishing source without the generated log")
+                print(f"VERSION INTEGRITY FAILED: {exc}")
+                return 6
+            if old != new:
+                print("RELEASE METADATA REFUSED: allocate SemVer in the explicit release lane.")
+                return 6
         rebased = git("rev-parse", "HEAD").strip() != before
         # Mandatory even with --skip-checks: a concurrent agent must never
         # regress, skip or silently overwrite a canonical version increment.
@@ -1567,8 +1826,11 @@ def cmd_ship(a: argparse.Namespace) -> int:
             cwd=ROOT, capture_output=True, text=True,
         )
         if version_guard.returncode:
+            log = private_log_path("version-guard", version_guard.stdout + version_guard.stderr)
             print("VERSION INTEGRITY FAILED; not opening or merging the ticket PR.")
-            print((version_guard.stdout + version_guard.stderr)[-1500:])
+            print(summarize_output(version_guard.stdout, version_guard.stderr,
+                                   version_guard.returncode, label="version-guard",
+                                   log_path=log))
             return abandon_generated(remote_before, 6)
         recheck = True
         if checked_base:  # a contended push: re-test only if the newcomers touched our files
@@ -1594,20 +1856,23 @@ def cmd_ship(a: argparse.Namespace) -> int:
                     mine = (set(ids) - failing_on_develop(ids)
                             if ids and label.startswith("pytest") else set(ids or ["?"]))
                     if mine:
-                        print((res.stdout + res.stderr)[-1800:])
+                        log = private_log_path("check-" + re.sub(r"\W+", "-", label),
+                                               res.stdout + res.stderr)
+                        print(summarize_output(res.stdout, res.stderr, res.returncode,
+                                               label=label, log_path=log))
                         print(f"  YOUR failures: {', '.join(sorted(mine))[:400]}")
                         return abandon_generated(remote_before, 1)
                     orphan = unquarantined(ids)
                     if orphan:
-                        # Known-red nobody owns trains agents to ignore red (#700): stop here.
                         print(f"  NOT yours, but UNOWNED: {len(orphan)} test(s) already fail on "
-                              f"origin/develop with no live entry in tests/quarantine.json: "
-                              f"{', '.join(orphan)[:300]}")
-                        print("  Fix them, or add an entry (owner, ticket, expires) so the red has "
-                              "an answerable owner, then rerun ship; your commit is preserved.")
-                        return abandon_generated(remote_before, 1)
-                    print(f"  NOT yours: {len(ids)} quarantined test(s) fail on "
-                          f"origin/develop; pushing: {', '.join(ids)[:300]}")
+                              f"origin/develop: {', '.join(orphan)[:300]}")
+                        print("  Integrating unrelated work; record baseline red for triage. "
+                              "No deployment or acceptance qualification is implied.")
+                    else:
+                        print(f"  NOT yours: {len(ids)} quarantined test(s) fail on "
+                              f"origin/develop; integrating: {', '.join(ids)[:300]}")
+                    unverified_checks.append(
+                        label + " (baseline red: " + ", ".join(sorted(set(ids)))[:400] + ")")
                 else:
                     checks_run.append(label)
             checked_base = git("rev-parse", "origin/develop").strip()
@@ -1779,6 +2044,17 @@ def cmd_finish(a: argparse.Namespace) -> int:
     if not a.done.strip() or not a.next.strip():
         print("--done and --next must record actual outcome and remaining work")
         return 2
+    defer = getattr(a, "defer_close", False)
+    if defer and (not a.checklist.strip() or not a.tests.strip()
+                  or a.next.strip().lower() not in {"none", "complete", "no remaining work"}):
+        print("deferred closure requires --checklist, --tests, and --next none")
+        return 2
+    if defer:
+        try:
+            closure_evidence.selectors(a.tests)
+        except closure_evidence.EvidenceError as exc:
+            print(f"invalid required tests: {exc}")
+            return 2
     if a.close and (not a.verification.strip()
                     or "unverified" in a.verification.lower()
                     or "not run" in a.verification.lower()
@@ -1831,27 +2107,206 @@ def cmd_finish(a: argparse.Namespace) -> int:
     marker = f"<!-- sc-finish v1 issue={number} sha={latest} -->"
     # A partial handover at the same SHA is not final acceptance evidence.
     close_marker = f"<!-- sc-close v1 issue={number} sha={latest} -->"
-    receipt = close_marker if a.close else marker
+    deferred = ""
+    if defer:
+        issue = load_issue(number)
+        deferred = (f"<!-- sc-await-tests v1 issue={number} sha={latest} "
+                    f"acceptance={acceptance_digest(issue)} -->")
+    receipt = close_marker if a.close else deferred or marker
     comments = issue_comments(number)
     if not isinstance(comments, list):
         raise td.DigestError("cannot verify prior handovers; refusing duplicate")
-    if not any(receipt in str(c.get("body") or "") for c in comments):
+    already_recorded = (deferred_candidate(number, comments) if defer else None)
+    exists = (bool(already_recorded and receipt in already_recorded[2]) if defer else
+              any(receipt in str(c.get("body") or "") for c in comments))
+    if not exists:
         body = (f"Progress: {a.done.strip()}\n"
                 f"Handover: {a.next.strip()}\n"
                 f"Commit: {latest}\n"
                 f"Verification: {a.verification.strip() or 'not run (unverified)'}\n"
                 f"Checklist: {a.checklist.strip() or 'not supplied'}\n"
-                f"{marker}" + (f"\n{close_marker}" if a.close else ""))
+                f"{marker}" + (f"\n{close_marker}" if a.close else "") +
+                (f"\nRequired tests: {a.tests.strip()}\n{deferred}" if defer else ""))
         posted = gh("-X", "POST", f"repos/{REPO}/issues/{number}/comments",
                     "-f", f"body={body}")
         if not isinstance(posted, dict) or not isinstance(posted.get("id"), int):
             raise td.DigestError("GitHub did not confirm finish handover")
+    if defer:
+        # The receipt remains authoritative even if advisory metadata fails.
+        try:
+            gh("-X", "POST", f"repos/{REPO}/issues/{number}/labels",
+               "-f", "labels[]=awaiting-verification")
+        except td.DigestError as exc:
+            print(f"deferred receipt recorded; queue label unavailable: {exc}")
     if a.close:
         close_issue(number)
         print(f"closed #{number} with recorded acceptance evidence at {latest[:12]}")
     release(number, "durable finish handover recorded.")
     print(f"finished #{number} at {latest[:12]}; claim released")
     return 0
+
+
+_AWAIT_TESTS = re.compile(
+    r"(?m)^<!-- sc-await-tests v1 issue=(\d+) sha=([0-9a-f]{40}) "
+    r"acceptance=([0-9a-f]{64}) -->$")
+
+
+def acceptance_digest(issue: dict) -> str:
+    """Invalidate queued closure when the issue's acceptance text changes."""
+    text = str(issue.get("title") or "") + "\n" + str(issue.get("body") or "")
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def deferred_candidate(number: int, comments: list[dict]):
+    """Only owner-authored, unsuperseded requests qualify for review."""
+    for comment in sorted(comments, key=lambda c: c.get("id", 0), reverse=True):
+        body = str(comment.get("body") or "")
+        if _MARK.search(body) and body.startswith(("Claim:", "Released:")):
+            continue
+        match = _AWAIT_TESTS.search(body)
+        if (match and int(match[1]) == number
+                and comment.get("author_association") == "OWNER"
+                and re.search(r"(?m)^Required tests: \S", body)):
+            return match[2], match[3], body
+        # Any later substantive comment may change acceptance or report a bug.
+        return None
+    return None
+
+
+def regression_run(sha: str) -> str | None:
+    """Read the public full regression gate; focused private runs do not qualify."""
+    payload = gh(f"repos/{REPO}/actions/workflows/develop-regressions.yml/runs"
+                 f"?head_sha={sha}&branch=develop&event=push&per_page=50")
+    runs = payload.get("workflow_runs") if isinstance(payload, dict) else None
+    if (not isinstance(runs, list) or not runs or len(runs) > 50
+            or payload.get("total_count") != len(runs)):
+        return None
+    if not all(isinstance(run, dict) and run.get("head_sha") == sha
+               and run.get("head_branch") == "develop" and run.get("event") == "push"
+               and run.get("status") == "completed" and run.get("conclusion") == "success"
+               and type(run.get("id")) is int for run in runs):
+        return None
+    return f"https://github.com/{REPO}/actions/runs/{max(run['id'] for run in runs)}"
+
+
+def _closure_ready(number: int, tested: str, *, own_claim: bool = False):
+    issue = load_issue(number)
+    if issue.get("state", "open").lower() != "open":
+        return None
+    comments = issue_comments(number)
+    candidate = deferred_candidate(number, comments)
+    if candidate is None:
+        return None
+    source, digest, body = candidate
+    live = active_claims(parse_events(comments), utcnow())
+    if any(c["issue"] == number and (not own_claim or c["agent"] != agent_id()) for c in live):
+        return None
+    if acceptance_digest(issue) != digest or ticket_commits(number)[:1] != [source]:
+        return None
+    if not _ancestor(source, tested) or not _ancestor(tested, "origin/develop"):
+        return None
+    return source, body
+
+
+def _ancestor(older: str, newer: str) -> bool:
+    return subprocess.run(["git", "merge-base", "--is-ancestor", older, newer],
+                          cwd=ROOT, capture_output=True).returncode == 0
+
+
+def cmd_reconcile(a: argparse.Namespace) -> int:
+    """Bounded lazy review; closing requires a separate explicit test attestation."""
+    if a.close and (len(a.numbers) != 1 or not a.verification.strip()
+                    or any(word in a.verification.lower() for word in ("unverified", "not run", "pending"))):
+        print("reconcile --close requires exactly one issue and actual --verification results")
+        return 2
+    git("fetch", "-q", "origin", "develop")
+    tested = a.tested_sha or git("rev-parse", "origin/develop").strip()
+    if not _SHA40.fullmatch(tested) or not _ancestor(tested, "origin/develop"):
+        print("tested SHA must be a full integrated develop commit")
+        return 2
+    numbers = list(dict.fromkeys(a.numbers))
+    if not numbers:
+        rows = gh(f"repos/{REPO}/issues?state=open&labels=awaiting-verification"
+                  "&per_page=100&sort=updated&direction=asc")
+        if not isinstance(rows, list):
+            raise td.DigestError("cannot read deferred closure queue")
+        numbers = [row["number"] for row in rows if isinstance(row, dict)
+                   and "pull_request" not in row and type(row.get("number")) is int]
+        # Also recover recent receipts whose advisory label write failed.
+        recent = {int(m[1]) for c in recent_comments()
+                  for m in _AWAIT_TESTS.finditer(str(c.get("body") or ""))
+                  if c.get("author_association") == "OWNER"}
+        numbers = list(dict.fromkeys(numbers + sorted(recent)))
+    if not numbers:
+        print("No deferred closure requests found; specify issue numbers for older unlabelled receipts.")
+        return 0
+    run = regression_run(tested)
+    if not run and not a.tested_sha:
+        # A busy trunk advances faster than CI. A green ancestor is valid
+        # for closure only if it includes the latest implementation of that
+        # ticket. Never use this as a deployment verdict for a newer head.
+        payload = gh(f"repos/{REPO}/actions/workflows/develop-regressions.yml/runs"
+                     "?branch=develop&event=push&status=success&per_page=10")
+        recent = payload.get("workflow_runs") if isinstance(payload, dict) else None
+        for row in recent or []:
+            sha = row.get("head_sha") if isinstance(row, dict) else None
+            if not isinstance(sha, str) or not _SHA40.fullmatch(sha):
+                continue
+            if _ancestor(sha, "origin/develop") and (url := regression_run(sha)):
+                tested, run = sha, url
+                break
+    reports = None
+    report_error = None
+    for number in numbers[:max(1, min(a.limit, 30))]:
+        ready = _closure_ready(number, tested) if run else None
+        if not ready:
+            print(f"#{number}: WAIT — missing green CI, stale receipt, or active claim")
+            continue
+        source, body = ready
+        print(f"#{number}: REVIEW required tests at {tested[:12]} ({run})")
+        required = next(line.removeprefix("Required tests: ") for line in body.splitlines()
+                        if line.startswith("Required tests: "))
+        print(f"Required tests: {required}")
+        evidence = ""
+        if a.close or getattr(a, "check_tests", False):
+            try:
+                if report_error:
+                    raise closure_evidence.EvidenceError(report_error)
+                if reports is None:
+                    try:
+                        reports = closure_evidence.fetch_reports(REPO, tested, int(run.rsplit("/", 1)[-1]))
+                    except closure_evidence.EvidenceError as exc:
+                        report_error = str(exc)
+                        raise
+                evidence = closure_evidence.check(reports, required)
+            except closure_evidence.EvidenceError as exc:
+                print(f"#{number}: WAIT — {exc}")
+                continue
+            print(f"#{number}: JUnit verified — {evidence}")
+        if not a.close:
+            continue
+        # Reuse the normal claim protocol before changing an issue. No source
+        # files are owned or modified during reconciliation.
+        if cmd_claim(argparse.Namespace(number=number, files=",", ttl=30)):
+            return 3
+        try:
+            git("fetch", "-q", "origin", "develop")
+            if _closure_ready(number, tested, own_claim=True) != ready or regression_run(tested) != run:
+                print("closure evidence changed; retry review")
+                return 3
+            marker = f"<!-- sc-close v1 issue={number} sha={source} -->"
+            posted = gh("-X", "POST", f"repos/{REPO}/issues/{number}/comments", "-f",
+                        f"body=Deferred acceptance reviewed at {tested}.\n"
+                        f"Verification: {a.verification.strip()}\n"
+                        f"JUnit: {evidence}\nCI: {run}\n{marker}")
+            if not isinstance(posted, dict) or type(posted.get("id")) is not int:
+                raise td.DigestError("GitHub did not confirm closure evidence")
+            close_issue(number)
+            print(f"closed #{number} with reviewed exact-SHA test evidence")
+        finally:
+            release(number, "deferred closure review complete.")
+        return 0
+    return 3 if a.close else 0
 
 
 def _worktree_issue(path: Path) -> int | None:
@@ -1977,7 +2432,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--files", default="", help="explicit named paths to stage, including newly created files")
     s.add_argument("--next", default="", help="durable next action after PR integration")
     s.add_argument("--assign-patch", action="store_true",
-                   help="compatibility flag; PATCH is allocated automatically on the ticket branch")
+                   help="deprecated compatibility flag; ticket shipping never allocates PATCH")
     s.add_argument("--skip-checks", action="store_true",
                    help="publish the ticket branch without optional checks (UNVERIFIED)")
     s.set_defaults(fn=cmd_ship)
@@ -1994,8 +2449,21 @@ def build_parser() -> argparse.ArgumentParser:
     finish.add_argument("--next", required=True, help="precise remaining work; 'none' if complete")
     finish.add_argument("--verification", default="", help="actual checks and outcomes")
     finish.add_argument("--checklist", default="", help="acceptance criteria satisfied")
-    finish.add_argument("--close", action="store_true", help="close only with full explicit evidence")
+    closure = finish.add_mutually_exclusive_group()
+    closure.add_argument("--close", action="store_true", help="close only with full explicit evidence")
+    closure.add_argument("--defer-close", action="store_true",
+                         help="all implementation done; queue review after automated tests")
+    finish.add_argument("--tests", default="", help="required regression paths/node IDs for deferred closure")
     finish.set_defaults(fn=cmd_finish)
+    reconcile = sub.add_parser("reconcile", help="review deferred closure candidates against exact-SHA CI")
+    reconcile.add_argument("numbers", nargs="*", type=int, help="explicit issues; default recent queue")
+    reconcile.add_argument("--limit", type=int, default=10, help="maximum candidates per sweep (1-30)")
+    reconcile.add_argument("--tested-sha", default="", help="exact tested develop SHA; default current")
+    reconcile.add_argument("--check-tests", action="store_true",
+                           help="download exact-run JUnit once and check named cases for the sweep")
+    reconcile.add_argument("--close", action="store_true", help="close one reviewed candidate after evidence")
+    reconcile.add_argument("--verification", default="", help="actual required test results, including skips")
+    reconcile.set_defaults(fn=cmd_reconcile)
     sub.add_parser("prune", help="remove merged, clean agent worktrees; keep unmerged, dirty or leased ones"
                    ).set_defaults(fn=cmd_prune)
     return p

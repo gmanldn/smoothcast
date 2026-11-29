@@ -18,6 +18,7 @@ import dlna
 import hdr_tonemap
 import idle_slate
 import playback_state
+import castctl
 import queue_metadata
 import reliability_metrics
 import streamer
@@ -319,6 +320,10 @@ def test_stop_during_new_session_start_stops_owned_receiver(monkeypatch):
             "Async": SimpleNamespace(run=run), "dlna": dlna,
             "streamer": streamer, "audio_delay": audio_delay,
             "subtitle_delay": subtitle_delay, "subtitle_style": subtitle_style,
+            "playback_state": SimpleNamespace(
+                hls_session_matches=lambda *_args: True,
+                start_offset=lambda requested, _saved=None: requested,
+            ),
             "pretty_title": lambda _path: "New Film", "DEFAULTS": {"audio_gain": 0.0},
         },
     )
@@ -331,6 +336,8 @@ def test_stop_during_new_session_start_stops_owned_receiver(monkeypatch):
     previous.stop = mock.Mock(side_effect=lambda *_a, **_k: stopped.update(value=True))
     previous.mode = "transcode"
     previous.active = lambda: not stopped["value"]
+    previous.state.stream_url = "http://192.168.1.41:8000/movie.m3u8"
+    previous.stop_owned_hls = mock.Mock()
     monkeypatch.setattr(streamer, "ffprobe", lambda _path, **_kwargs: SimpleNamespace(direct_ok=False))
     monkeypatch.setattr(streamer, "require_compatible_ffmpeg", lambda: None)
     stop_calls = []
@@ -340,6 +347,13 @@ def test_stop_during_new_session_start_stops_owned_receiver(monkeypatch):
         state = None
 
         def start_transcode(self, *_args, **_kwargs):
+            self.state = SimpleNamespace(
+                stream_url="http://192.168.1.41:8000/new.m3u8", title="New Film",
+            )
+            monkeypatch.setattr(castctl, "info", lambda *_a, **_k: {
+                "content_id": "http://192.168.1.41:8000/new.m3u8",
+                "player_state": "PLAYING", "title": "New Film",
+            })
             w.stop_stream()
 
         def stop(self, _device, *, send_stop=True):
@@ -394,4 +408,39 @@ def test_automatic_subtitle_scan_is_deferred_until_cast_worker(monkeypatch):
         work()
     w._resolve_subs.assert_not_called()
     previous.stop.assert_not_called()
+
+
+def test_late_cast_failure_cannot_clear_newer_attempt_controls():
+    import audio_delay
+    import subtitle_delay
+
+    submitted = []
+
+    def run(work, *, done, failed, domain):
+        submitted.append((work, done, failed, domain))
+
+    w, _previous = window(subs="auto", dependencies={
+        "Async": SimpleNamespace(run=run), "streamer": streamer,
+        "subtitle_style": subtitle_style, "subtitle_delay": subtitle_delay,
+        "audio_delay": audio_delay,
+    })
+    w.cfg.update(direct=True, audio="original")
+    assert w._cast_path(pathlib.Path("/new-film.mp4"), 0.0) is None
+    _work, _done, failed, domain = submitted.pop()
+    assert domain == "cast_start"
+    w._refresh_controls.reset_mock()
+    old_cancel = w._dlna_cancel
+
+    # Model a Stop followed by another playback operation taking control.
+    w._playback_attempt = object()
+    w._dlna_cancel = threading.Event()
+    w.busy = True
+    feedback = w._cast_feedback
+    failed("late failure from prior cast")
+
+    assert w.busy is True
+    assert w._dlna_cancel is not old_cancel
+    assert w._cast_feedback is feedback
+    w._cast_failed.assert_not_called()
+    w._refresh_controls.assert_not_called()
 

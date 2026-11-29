@@ -134,3 +134,62 @@ def test_queue_acceptance_does_not_acknowledge_missing_item():
     host._enqueue = lambda paths: None
     with pytest.raises(portal.PortalRequestError, match="could not accept"):
         host._portal_queue_action("queue_add", {"name": "Rejected.mp4"})
+
+
+def test_installed_queue_projection_returns_immediately_without_file_stat(tmp_path, monkeypatch):
+    from cast_portal_queue import PortalQueueController
+    import queue_metadata
+
+    path = tmp_path / "film.mp4"
+    path.write_bytes(b"media")
+    host = Host()
+    key = str(path)
+    host.queue.append(key)
+    host._media_cache = {key: (queue_metadata.file_fingerprint(path),
+                               SimpleNamespace(title="Verified title", has_video=True, duration=12))}
+    jobs = []
+
+    def submit(work, **kwargs):
+        jobs.append((work, kwargs))
+        return True
+
+    controller = PortalQueueController(host, metadata_submit=submit)
+    real = queue_metadata.file_fingerprint
+    monkeypatch.setattr(queue_metadata, "file_fingerprint",
+                        lambda _path: (_ for _ in ()).throw(AssertionError("GTK file stat")))
+    for _ in range(30):
+        assert controller._portal_queue_status()[0]["title"] == "film.mp4"
+    assert len(jobs) == 1
+    monkeypatch.setattr(queue_metadata, "file_fingerprint", real)
+    work, cb = jobs.pop()
+    cb["done"](work())
+    monkeypatch.setattr(queue_metadata, "file_fingerprint",
+                        lambda _path: (_ for _ in ()).throw(AssertionError("GTK file stat")))
+    row = controller._portal_queue_status()[0]
+    assert row["title"] == "Verified title" and row["duration"] == 12
+
+
+def test_queue_identity_cache_is_bounded_and_preserves_hash(monkeypatch):
+    import hashlib
+    import cast_portal_queue as q
+
+    q.portal_queue_id.cache_clear()
+    original = hashlib.sha256
+    calls = []
+    expected = original(b"/private/film.mkv").hexdigest()[:12]
+
+    def count(data):
+        calls.append(data)
+        return original(data)
+
+    monkeypatch.setattr(q.hashlib, "sha256", count)
+    try:
+        for _ in range(100):
+            assert q.portal_queue_id("/private/film.mkv") == expected
+        assert len(calls) == 1
+        for i in range(2200):
+            q.portal_queue_id(f"/private/{i}.mkv")
+        assert q.portal_queue_id.cache_info().currsize <= 2048
+        assert q.portal_queue_id("/private/film.mkv") == expected
+    finally:
+        q.portal_queue_id.cache_clear()

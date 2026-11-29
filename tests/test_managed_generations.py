@@ -1,6 +1,7 @@
 """Offline source generation staging never mutates a running installation."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -8,6 +9,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+from threading import Barrier
 
 import pytest
 
@@ -52,6 +54,39 @@ def test_stages_immutable_generation_without_touching_active_install(tmp_path):
     assert (root / "current").read_text() == "old-verified-generation"
 
 
+def test_concurrent_staging_of_same_commit_publishes_only_one_generation(
+        tmp_path, monkeypatch):
+    source, root, files = sample(tmp_path)
+    barrier = Barrier(2)
+    copy_one = mg._copy_one
+
+    def synchronized_copy(*args):
+        copy_one(*args)
+        barrier.wait(timeout=5)
+
+    monkeypatch.setattr(mg, "_copy_one", synchronized_copy)
+
+    def stage():
+        try:
+            return mg.stage_local_snapshot(root, source, COMMIT, files)
+        except Exception as exc:  # one racing publisher must fail closed
+            return exc
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        outcomes = list(pool.map(lambda _index: stage(), range(2)))
+
+    published = [outcome for outcome in outcomes if isinstance(outcome, Path)]
+    rejected = [outcome for outcome in outcomes if isinstance(outcome, Exception)]
+    assert published == [root / "releases" / COMMIT]
+    assert len(rejected) == 1
+    assert (published[0] / "src" / "entry.py").read_bytes() == (
+        source / "src" / "entry.py"
+    ).read_bytes()
+    assert (root / "current").read_text() == "old-verified-generation"
+    assert (root / "previous").read_text() == "previous-verified-generation"
+    assert list((root / "releases").iterdir()) == [published[0]]
+
+
 def test_rejects_candidate_supplied_build_marker(tmp_path):
     source, root, files = sample(tmp_path)
     data = b"forged\n"
@@ -73,6 +108,18 @@ def test_rejects_unsafe_manifest_paths_before_creating_release(tmp_path, name):
         mg.stage_local_snapshot(root, source, COMMIT, files)
     assert not (root / "releases" / COMMIT).exists()
     assert (root / "current").read_text() == "old-verified-generation"
+
+
+def test_rejects_non_nfc_unicode_from_direct_manifest_before_staging(tmp_path):
+    source, root, files = sample(tmp_path)
+    files["src/cafe\u0301.py"] = next(iter(files.values()))
+
+    with pytest.raises(mg.StageError, match="not NFC-normalised"):
+        mg.stage_local_snapshot(root, source, COMMIT, files)
+
+    assert (root / "current").read_text() == "old-verified-generation"
+    assert (root / "previous").read_text() == "previous-verified-generation"
+    assert not (root / "releases").exists()
 
 
 def test_rejects_case_collisions_and_invalid_digest(tmp_path):
@@ -103,6 +150,24 @@ def test_staging_refuses_symlink_without_copying_private_target(tmp_path):
         mg.stage_local_snapshot(root, source, COMMIT, files)
     assert victim.read_text() == "secret"
     assert not (root / "releases" / COMMIT).exists()
+
+
+def test_staging_refuses_hard_link_without_copying_private_target(tmp_path):
+    source, root, files = sample(tmp_path)
+    victim = tmp_path / "private"
+    victim.write_text("private content")
+    target = source / "src/entry.py"
+    target.unlink()
+    try:
+        os.link(victim, target)
+    except (OSError, NotImplementedError):
+        pytest.skip("hard-link creation is unavailable")
+
+    with pytest.raises(mg.StageError, match="hard link|ordinary private file"):
+        mg.stage_local_snapshot(root, source, COMMIT, files)
+    assert victim.read_text() == "private content"
+    assert not (root / "releases" / COMMIT).exists()
+    assert not list((root / "releases").glob(".staging-*"))
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows junction regression")

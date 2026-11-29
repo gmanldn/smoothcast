@@ -86,15 +86,24 @@ generation and never runs pip, GTK or candidate code.
 `setup/managed_activation.py` is the **offline activation state machine** (#581).
 `activate()` re-hashes a staged `releases/<sha>` (dirty, extra, missing or linked
 files refuse), runs a caller-supplied GUI-free health probe, then replaces ONE
-owner-only file, `active.json` (`current`/`previous`/`seq`), via temp + fsync +
-`os.replace` + directory fsync. Release trees are never renamed or deleted. A
-journal (`planned -> probed -> switched -> acked`, or `rolled_back`/`aborted`)
-and an exclusive, expiring per-install lease (hard-link acquire; liveness is by
-expiry, never PID; another user's lease fails closed) make `recover()` replay
-idempotently after a crash at any step. The new primary must `acknowledge()` its
-exact commit before the lease expires; a wrong commit, late acknowledgement or
-explicit `rollback()` restores the previous reference. `staged_notice()` gives
-the "staged, not yet running" text. It signals no process and starts nothing.
+owner-only file, `active.json` (`current`/`previous`/`seq`/`runtime`), via
+temp + fsync + `os.replace` + directory fsync. Release trees are never renamed or
+deleted. A journal (`planned -> probed -> switched -> acked`, or
+`rolled_back`/`aborted`) and an exclusive, expiring per-install lease (hard-link
+acquire; liveness is by expiry, never PID; another user's lease fails closed)
+make `recover()` replay idempotently after a crash at any step. The new primary
+must `acknowledge()` its exact commit before the lease expires; a wrong commit,
+late acknowledgement or explicit `rollback()` restores the previous reference
+(including its recorded runtime). `staged_notice()` gives the "staged, not yet
+running" text. It signals no process and starts nothing.
+
+An idle installer cannot claim that a new primary is healthy. It records
+`awaiting_launch` after the hash and GUI-free probe pass, then releases its
+lease. On the next launch, the launcher re-hashes and probes the generation,
+acquires a fresh bounded lease, starts that exact commit and acknowledges only
+the primary's readiness receipt. A failed probe or process start rolls back;
+crashes before the next launch preserve the pending generation without
+pretending it was acknowledged.
 `setup/managed_startup.py` is the **launch-time half** (#581): the launcher
 `settle()`s an interrupted transaction, runs the hash-verified, probe-healthy
 `releases/<sha>` instead of the flat tree, and `acknowledge()`s the switch once
@@ -105,11 +114,33 @@ launch that keeps working. No zero-downtime claim is made until a real stream
 survives an update end to end, and native launcher/MSI evidence remains
 #581/#533.
 
-**This does NOT yet fetch or authenticate manifests, construct a complete
-independent native GTK/Python environment, atomically activate a generation,
-or roll back a failed new primary.** Never call it automatically on an untrusted
-Git checkout or present the staged directory as ready to launch. Those
-remaining security and operational gates are tracked in #580–#582.
+**Shared runtime (deliberate decision, #581).** A staged generation does not
+build its own pip environment. It runs on its own venv when one is present in
+the release, and otherwise on the installation's single runtime venv, which
+`managed_activation.runtime_reference()` validates, fingerprints and records at
+activation (`managed_probe.install_runtime()` locates it). The launch-time half
+re-verifies that exact interpreter and probes the release with it; a moved or
+replaced Python/GTK installation refuses the generation and falls back to the
+flat build instead of silently using a different runtime. Re-activating the
+current commit is refused unless a newly verified runtime is being recorded.
+This is the deliberate shared-runtime decision the #581 handover asked for; a
+per-generation native environment remains out of scope.
+
+**The installed updater now installs managed generations (managed-first,
+#581).** `setup/auto_update.py:install_update()` exports the qualified staged
+commit through the archive gate, stages `releases/<sha>` (free-space gated),
+and activates it on the recorded shared runtime; the bootstrap installer stays
+the compatibility path for candidates the install-owned runtime cannot run yet
+(for example a build that adds a dependency), so update liveness never depends
+on a runtime upgrade. `managed_running_commit()` / `launched_app()` map the
+installation's identity to the generation the launcher will actually run, and
+`version.installation_root()` binds a generation primary's first-paint receipt
+to its installation, so the updater and the UI can verify the live build.
+A rollout is still **not** claimed: when a managed switch is not confirmed,
+`rollback_managed_switch()` (the updater still holds the activation lease)
+rolls it back explicitly and relaunches the fallback build; a crashed updater
+is still covered by the next launch's settle via the journal. Native
+launcher/MSI evidence remains tracked in #580–#582/#533.
 
 ### P0 channel policy (#579, slice A)
 

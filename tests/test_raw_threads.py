@@ -24,7 +24,6 @@ ALLOWED = {
     "mesh_acquisition_executor.py": 1,
     "mesh_acquisition_transfer.py": 1,
     "mesh_http.py": 1,
-    "mesh_service.py": 2,
     "portal.py": 1,
     "server.py": 3,
     "shutdown_plan.py": 1,

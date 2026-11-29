@@ -30,6 +30,7 @@ class InstalledRunner:
         self._transaction = transaction
         self._lock = threading.Lock()
         self.state, self.message, self.behind, self.tip = "idle", "Not checked yet.", 0, None
+        self.target_version: str | None = None
 
     def snapshot(self) -> dict:
         with self._lock:
@@ -37,11 +38,14 @@ class InstalledRunner:
 
     def _snap(self) -> dict:
         return {"state": self.state, "message": self.message, "behind": self.behind,
-                "channel": self.channel, "can_update": self.state == "available"}
+                "channel": self.channel, "can_update": self.state == "available",
+                "target_version": self.target_version}
 
-    def _set(self, state: str, message: str, behind: int | None = None, tip: str | None = None) -> None:
+    def _set(self, state: str, message: str, behind: int | None = None, tip: str | None = None,
+             target_version: str | None = None) -> None:
         with self._lock:
             self.state, self.message = state, message
+            self.target_version = target_version
             if behind is not None:
                 self.behind = behind
             if tip is not None or state != "available":
@@ -51,7 +55,14 @@ class InstalledRunner:
         with self._lock:
             if self.state in ("checking", "updating", "restarting"):
                 return self._snap()
+            if self.channel != "develop":
+                self.state, self.message = "blocked", (
+                    "Installed updates on this channel use the release installer. "
+                    "No develop update was downloaded.")
+                self.behind, self.tip, self.target_version = 0, None, None
+                return self._snap()
             self.state, self.message, self.behind, self.tip = "checking", "Checking for updates…", 0, None
+            self.target_version = None
         try:
             with self._transaction():
                 return self._check_owned()
@@ -73,22 +84,34 @@ class InstalledRunner:
             self._set("current", "SmoothCast is up to date.", 0)
             return self.snapshot()
         try:
-            self._stage(self.stage_root, tip)
+            staged = self._stage(self.stage_root, tip)
         except Exception as exc:  # noqa: BLE001 - any staging failure leaves the install untouched
             self._set("failed", f"A newer build exists but could not be prepared: {exc}", 0)
             return self.snapshot()
+        target_version = None
+        try:
+            import version
+            semantic = version.read_checkout_version(Path(staged) / "src" / "version.py")
+            if semantic:
+                target_version = f"v{semantic}+g{tip[:12]}"
+        except (ImportError, OSError, TypeError, ValueError):
+            target_version = None
         try:
             qualified = bool(self._qualified(tip))
         except Exception:  # noqa: BLE001 - an unavailable verdict must not advertise a ready update
             qualified = False
         if not qualified:
-            self._set("waiting", "A newer build is downloaded; waiting for its safety check.", 1, tip)
+            self._set("waiting", "A newer build is downloaded; waiting for its safety check.",
+                      1, tip, target_version)
             return self.snapshot()
-        self._set("available", "A newer build is downloaded and ready; installing takes a moment.", 1, tip)
+        self._set("available", "A newer build is downloaded and ready; installing takes a moment.",
+                  1, tip, target_version)
         return self.snapshot()
 
     def apply(self, *, confirmed: bool = False) -> dict:
         with self._lock:
+            if self.channel != "develop":
+                return {"ok": False, "message": "This channel updates through its release installer."}
             if self.state != "available" or not self.tip:
                 if self.state == "waiting":
                     return {"ok": False, "message": "The update is waiting for its safety check."}
@@ -126,14 +149,21 @@ class InstalledRunner:
             keep = False
         # The helper must own the cross-process lock and pass its own checks
         # before we write a restart intent or request GUI shutdown.
-        if not self._spawn(tip, os.getpid()):
+        try:
+            spawned = self._spawn(tip, os.getpid())
+        except Exception:  # noqa: BLE001 - helper startup failure must allow retry
+            spawned = False
+        if not spawned:
             self._set("failed", "The update could not be started. Nothing was changed.", 0)
             return {"ok": False, "message": self.message}
         # A stream may start while the helper is acquiring its lock/probing.
         if self._busy():
             keep = bool(self._intent) and bool(self._preserve())
             if not keep and not confirmed:
-                self._set("available", "Playback started; retry when idle.", 1, tip)
+                cancelled = _cancel_apply(spawned)
+                message = ("Playback started; retry when idle." if cancelled else
+                           "Playback started; the update helper is stopping. Retry shortly.")
+                self._set("available", message, 1, tip)
                 return {"ok": False, "message": self.message}
         else:
             keep = False
@@ -141,17 +171,62 @@ class InstalledRunner:
             try:
                 self._intent[0]()
             except Exception:  # noqa: BLE001 - leave GUI running; helper times out
-                self._set("available", "Could not preserve playback; retry when idle.", tip=tip)
+                cancelled = _cancel_apply(spawned)
+                message = ("Could not preserve playback; retry when idle." if cancelled else
+                           "Could not preserve playback; the update helper is stopping. Retry shortly.")
+                self._set("available", message, tip=tip)
                 return {"ok": False, "needs_confirmation": True,
                         "message": "Playback could not be kept through the update. Update anyway?"}
         self._set("restarting", "Installing. Restarting controls; playback continues…" if keep
                   else "Installing. Restarting SmoothCast…", 0)
-        self._quit()
+        try:
+            self._quit()
+        except Exception:  # noqa: BLE001 - failed shutdown must not leave an armed installer
+            cancelled = _cancel_apply(spawned)
+            cleared = True
+            if keep:
+                try:
+                    self._intent[1]()
+                except Exception:  # noqa: BLE001 - report failed cleanup rather than claim success
+                    cleared = False
+            message = ("Could not restart SmoothCast. Check again to retry." if cancelled and cleared else
+                       "Could not restart SmoothCast or finish update cleanup. Check again before restarting.")
+            self._set("failed", message, 0)
+            return {"ok": False, "message": message}
         return {"ok": True, "message": self.message}
 
 
-def spawn_apply(root: Path, tip: str, pid: int) -> bool:
-    """Start the detached helper in the installed copy; it waits for ``pid`` to exit before touching files."""
+def _cancel_apply(handle) -> bool:
+    """Release a ready helper when this GUI decides to remain open."""
+    cancel = getattr(handle, "cancel", None)
+    if not callable(cancel):
+        return True  # legacy injected spawn fakes do not own a real child
+    try:
+        cancel()
+    except Exception:  # noqa: BLE001 - cancellation failure must not close the current GUI
+        return False
+    return True
+
+
+class ApplyHandle:
+    """Own the detached helper until the GUI either quits or cancels it."""
+
+    def __init__(self, process) -> None:
+        self.process = process
+
+    def cancel(self) -> None:
+        if self.process.poll() is not None:
+            return
+        self.process.terminate()
+        try:
+            self.process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            self.process.kill()
+            self.process.wait(timeout=5)
+
+
+def spawn_apply(root: Path, tip: str, pid: int) -> bool | ApplyHandle:
+    """Start the detached helper and return its cancellable handle after readiness."""
     script = Path(root) / "setup" / "auto_update.py"
     if not script.is_file():
         return False
@@ -159,6 +234,7 @@ def spawn_apply(root: Path, tip: str, pid: int) -> bool:
         return False  # installed updater CLI is Linux-only
     import select
     reader, writer = os.pipe()
+    child = None
     try:
         try:
             child = subprocess.Popen(
@@ -169,8 +245,14 @@ def spawn_apply(root: Path, tip: str, pid: int) -> bool:
         finally:
             os.close(writer)
         readable, _, _ = select.select([reader], [], [], 180.0)
-        return bool(readable and os.read(reader, 1) == b"R" and child.poll() is None)
+        if readable and os.read(reader, 1) == b"R" and child.poll() is None:
+            return ApplyHandle(child)
+        if child is not None:
+            _cancel_apply(ApplyHandle(child))
+        return False
     except OSError:
+        if child is not None:
+            _cancel_apply(ApplyHandle(child))
         return False
     finally:
         os.close(reader)

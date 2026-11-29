@@ -4,6 +4,9 @@ from __future__ import annotations
 from html.parser import HTMLParser
 import sys
 from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import portal
@@ -69,3 +72,31 @@ def test_existing_upload_and_cast_flow_untouched():
     assert 'id="uploadQueue" type="checkbox" checked' in html
     assert 'id="uploadButton"' in html
     assert "cast_upload" in html or "/api/upload" in html
+
+
+
+@pytest.mark.parametrize("host, state, manual, info, allowed", [
+    ("192.168.1.4", "UNKNOWN", False, None, True),
+    (None, "UNKNOWN", False, None, False),
+    ("192.168.1.4", "OFFLINE", False, None, False),
+    ("192.168.1.4", "UNKNOWN", True, None, False),
+    ("192.168.1.4", "IDLE", True, {"player_state": "IDLE"}, True),
+])
+def test_web_cast_confirmation_needs_a_valid_route(host, state, manual, info, allowed):
+    from cast_portal_room import PortalRoomController
+
+    receiver = host if manual else "Living Room TV"
+    window = SimpleNamespace(
+        _device=lambda: receiver, _device_host=lambda name: host, device_info=info,
+        device_state=state, cfg={"cast_targets": [host] if manual else []},
+        session=None, external=False, busy=False,
+    )
+    controller = PortalRoomController(window, glib=SimpleNamespace(), save=lambda _cfg: None)
+    if allowed:
+        result = controller._portal_upload_target()
+        assert result["receiver"] == receiver
+        assert len(result["target_id"]) == 64
+        assert result["active"] is False
+    else:
+        with pytest.raises(portal.PortalRequestError, match="No reachable room receiver"):
+            controller._portal_upload_target()

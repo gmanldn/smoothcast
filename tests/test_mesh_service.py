@@ -146,6 +146,7 @@ def test_two_services_find_each_other_sync_targets_and_see_departures(pair):
 def test_diagnostics_are_redacted_and_report_health(pair):
     a, b, _ = pair
     assert wait_for(lambda: len(a.view.nodes) == 2)
+    assert a.healthy() and b.healthy()
     diag = a.diagnostics()
     text = json.dumps(diag)
     assert a.node_id not in text and b.node_id not in text and "alpha" not in text
@@ -155,6 +156,44 @@ def test_diagnostics_are_redacted_and_report_health(pair):
     assert diag["beacon"]["received"] > 0 and diag["replication"]["syncs"] >= 1
     assert "smoothcast-mesh" in diag["threads"]
     assert any(t.startswith("smoothcast-mesh") for t in diag["threads"])
+
+
+def test_health_probe_detects_an_exited_mesh_loop_without_changing_state(pair):
+    from types import SimpleNamespace
+
+    a, _b, _ = pair
+    loop, thread = a._loop, a._loop._thread
+    try:
+        loop._thread = SimpleNamespace(is_alive=lambda: False)
+        assert not a.healthy()
+        assert a.status()["state"] == "running"
+        assert a.status()["healthy"] is False
+    finally:
+        loop._thread = thread
+
+
+def test_service_health_reports_live_but_stalled_loop(pair):
+    import threading
+
+    a, _b, _ = pair
+    entered, release = threading.Event(), threading.Event()
+    loop = a._loop
+
+    def blocked():
+        entered.set()
+        release.wait(5)
+
+    loop.call_soon_threadsafe(blocked)
+    try:
+        assert entered.wait(2)
+        # Advance the progress age without a five-second test sleep.
+        loop._last_progress -= 10
+        assert loop._thread.is_alive()
+        assert not a.healthy()
+        assert a.status()["healthy"] is False
+    finally:
+        release.set()
+    assert wait_for(a.healthy)
 
 
 def test_a_lonely_node_hints_that_multicast_may_be_blocked(tmp_path, monkeypatch):
@@ -192,6 +231,24 @@ def test_repeated_start_stop_leaks_no_threads_or_sockets(tmp_path):
         s.stop()
     assert wait_for(lambda: mesh_threads() == baseline_threads)
     assert fds() <= baseline_fds + 2
+
+
+def test_mesh_probe_uses_generation_runtime_and_delivers_on_loop(tmp_path, monkeypatch):
+    service = make(tmp_path, "probe-runtime")
+    assert service.start()
+    runtime = service._probe_runtime
+    assert runtime is not None
+    result = (True, 7, "")
+    delivered, called = [], threading.Event()
+    monkeypatch.setattr(svc.mv, "connect_probe", lambda *_: result)
+    service._thread_prober(
+        mv.Discovered("probe", "cast", "Probe", time.monotonic(), probe=(LOOP, 8009)),
+        lambda value: (delivered.append(value), called.set()))
+    assert called.wait(2.0)
+    service.stop()
+    assert service._probe_runtime is None
+    assert runtime.shutdown(budget=0.1)
+    assert delivered == [result]
 
 
 def test_startup_failures_are_contained(tmp_path):
@@ -493,3 +550,99 @@ def test_roster_burst_coalesces_and_never_updates_new_generation(tmp_path):
     assert len(updates) == 2
     assert service._screens[0]["name"] == "current"
 
+
+def test_slow_cache_write_does_not_block_mesh_loop_or_overlap_restart(tmp_path, monkeypatch):
+    service = make(tmp_path, "slow-cache")
+    entered, release, progress = threading.Event(), threading.Event(), threading.Event()
+    assert service.start()
+
+    def blocked(_snapshot):
+        entered.set()
+        release.wait(10)
+
+    monkeypatch.setattr(service.cache, "record_view", blocked)
+    try:
+        service._loop.call_soon_threadsafe(service._save_cache)
+        assert entered.wait(2)
+        service._loop.call_soon_threadsafe(progress.set)
+        assert progress.wait(2)
+        assert service.healthy()
+        service.stop()
+        assert service._retired_cache_writer is not None
+        assert not service.start()
+        assert "cache is still stopping" in service.error
+    finally:
+        release.set()
+        service.stop()
+        if service._retired_cache_writer is not None:
+            assert service._retired_cache_writer.stop(timeout=2)
+    assert service.start()
+    service.stop()
+
+
+def test_exited_loop_recovers_same_owner_and_rebinds_portal(tmp_path):
+    import cast_mesh
+
+    service = make(tmp_path, "recovery")
+    window = FakeWindow()
+    window._mesh = service
+    window.session = object()
+    session = window.session
+    assert service.start()
+    identity, old_loop, old_feed = service.node_id, service._loop, service.feed
+    try:
+        old_loop.stop()
+        assert not service.healthy()
+        assert cast_mesh.recover(window, service)
+        assert wait_for(lambda: service.healthy() and service.feed is not old_feed
+                        and window._portal.server.mesh_feed is service.feed)
+        assert service.node_id == identity and service._loop is not old_loop
+        assert window._mesh is service and window.session is session
+        assert not cast_mesh.recover(window, service)
+    finally:
+        service.retire()
+        if service._recovery_future is not None:
+            service._recovery_future.result(timeout=8)
+        service.stop()
+        window._portal.server.mesh_feed = None
+
+
+def test_recovery_is_single_flight_and_retirement_fences_late_start(tmp_path, monkeypatch):
+    service = make(tmp_path, "recover-fence")
+    entered, release = threading.Event(), threading.Event()
+    ready = []
+
+    def build():
+        entered.set()
+        release.wait(5)
+
+    monkeypatch.setattr(service, "_build", build)
+    try:
+        assert service.request_recovery(lambda: ready.append(True))
+        assert entered.wait(2)
+        for _ in range(100):
+            assert not service.request_recovery(lambda: ready.append(False))
+        service.retire()
+    finally:
+        release.set()
+        service._recovery_future.result(timeout=5)
+    assert service._recovery_future.done()
+    assert not ready
+    assert not service.start()
+    assert not service.request_recovery(lambda: ready.append(False))
+    service.stop()
+
+
+def test_failed_recovery_observes_backoff(tmp_path, monkeypatch):
+    service = make(tmp_path, "backoff")
+    now = [100.0]
+    monkeypatch.setattr(svc.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(service, "start", lambda: False)
+    assert service.request_recovery(lambda: pytest.fail("not recovered"))
+    service._recovery_future.result(timeout=2)
+    assert service._recovery_after == 101
+    assert not service.request_recovery(lambda: pytest.fail("too soon"))
+    now[0] = 101
+    assert service.request_recovery(lambda: pytest.fail("not recovered"))
+    service._recovery_future.result(timeout=2)
+    assert service._recovery_after == 103

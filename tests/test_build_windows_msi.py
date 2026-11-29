@@ -144,6 +144,16 @@ class PayloadTests(unittest.TestCase):
 
 
 class WixTests(unittest.TestCase):
+    def test_corrupt_msi_negative_check_clears_only_the_expected_native_exit(self):
+        workflow = (ROOT / ".github" / "workflows" / "package.yml").read_text(encoding="utf-8")
+        step = workflow.split("- name: Prove corrupted MSI is rejected", 1)[1].split(
+            "      - name:", 1
+        )[0]
+        self.assertIn("$preflightExit = $LASTEXITCODE", step)
+        self.assertIn("$preflightExit -eq 0", step)
+        self.assertIn("$evidence.steps.preflight -ne 'fail'", step)
+        self.assertIn("$global:LASTEXITCODE = 0", step)
+
     def test_product_embeds_the_verified_source_revision(self):
         product = (ROOT / "packaging" / "windows" / "Product.wxs").read_text(encoding="utf-8")
         self.assertIn('Id="SMOOTHCAST_SOURCE_REVISION" Value="$(SourceRevision)"', product)

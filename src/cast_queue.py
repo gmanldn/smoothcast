@@ -22,8 +22,10 @@ import playlist_control
 import room_events
 import secrets
 import queue_metadata
+import queue_splice
 from queue_component import QueueComponent
 import room_checkpoint
+from queue_row_ui import QueueItem
 
 from cast_widgets import ROOM_CHECKPOINT_FILE, save_config, fmt_time, Async
 
@@ -33,6 +35,17 @@ class QueueController:
 
     def __init__(self, window) -> None:
         self.w = window
+
+    def _submit_queue(self, kind: str, *args, expected_revision: int | None = None):
+        """Use the room facade when installed; retain the GTK-free fallback for isolated hosts."""
+        w = self.w
+        service = getattr(w, "_room_service", None)
+        submit = getattr(service, "submit_queue", None)
+        command_id = secrets.token_hex(8)
+        if callable(submit):
+            return submit(command_id, kind, *args, expected_revision=expected_revision)
+        return room_events.store_for(w).submit(
+            command_id, kind, *args, expected_revision=expected_revision)
 
     def add_files(self) -> None:
         w = self.w
@@ -132,7 +145,7 @@ class QueueController:
     def set_selection(self, path: str) -> None:
         w = self.w
         if path not in w.queue:
-            events = room_events.store_for(w).submit(secrets.token_hex(8), "add", [path])
+            events = self._submit_queue("add", [path])
             added = any(path in event.data for event in events)
             if added:
                 record = getattr(w, "_portal_record_contribution", None)
@@ -141,9 +154,7 @@ class QueueController:
                 w._rebuild_queue()
         index = w.queue.index(path)
         w.selected_index = index
-        row = w.queue_list.get_row_at_index(index)
-        if row is not None:
-            w.queue_list.select_row(row)
+        w._select_queue_path(path)
         display = (getattr(w, "_portal_queue_display_names", None) or {}).get(path)
         if w.now_playing is None and not w.busy and not w.external and w.session is None:
             w.np_title.set_text(queue_metadata.display_title(path, w._media_cache, display))
@@ -247,21 +258,24 @@ class QueueController:
         w._refresh_controls()
 
 
-    def clear_queue(self) -> None:
+    def clear_queue(self, *, expected_revision: int | None = None) -> bool:
         w = self.w
+        events = self._submit_queue("clear", expected_revision=expected_revision)
+        if expected_revision is not None and w.queue and not events:
+            return False
         w._cancel_queue_prewarm()
-        room_events.store_for(w).submit(secrets.token_hex(8), "clear")
         w.selected_index = None
         w._retire_unqueued_preview()
         w._rebuild_queue()
         w.toast("Queue cleared")
+        return True
 
 
     def _enqueue(self, paths: list[str]) -> None:
         w = self.w
         added = 0
         before = set(w.queue)
-        events = room_events.store_for(w).submit(secrets.token_hex(8), "add", paths)
+        events = self._submit_queue("add", paths)
         for path in [p for e in events for p in e.data if p not in before]:
             record = getattr(w, "_portal_record_contribution", None)
             if callable(record):
@@ -291,11 +305,13 @@ class QueueController:
             Async.run(probe, done=done, domain="media", valid=lambda: not w._closing)
 
 
-    def _remove_queue(self, index: int) -> None:
+    def _remove_queue(self, index: int, *, expected_revision: int | None = None) -> None:
         w = self.w
         removed = w.queue[index] if 0 <= index < len(w.queue) else None
         if removed is not None:
-            room_events.store_for(w).submit(secrets.token_hex(8), "remove", index)
+            events = self._submit_queue("remove", index, expected_revision=expected_revision)
+            if expected_revision is not None and not events:
+                return False
             w.selected_index = playlist_control.selection_after_remove(
                 w.selected_index, index, len(w.queue))
             if removed == w.now_playing and not (
@@ -305,6 +321,8 @@ class QueueController:
             w._retire_unqueued_preview()
             w._rebuild_queue()
             w._prewarm_queue_media()
+            return True
+        return False
 
 
     def _rebuild_queue(self) -> None:
@@ -312,22 +330,35 @@ class QueueController:
         prune = getattr(w, "_portal_prune_queue_provenance", None)
         if callable(prune):
             prune()
-        # GTK emits row-selected(None) while clearing; preserve the source
-        # row index so a rebuild does not change the file selected for casting.
         selected = (
             w.queue[w.selected_index]
             if w.selected_index is not None and 0 <= w.selected_index < len(w.queue)
             else None
         )
-        while w.queue_list.get_row_at_index(0) is not None:
-            w.queue_list.remove(w.queue_list.get_row_at_index(0))
-        for index, path in enumerate(w.queue):
-            w.queue_list.append(w._queue_row(index, path))
+        old_items = [w.queue_store.get_item(i) for i in range(w.queue_store.get_n_items())]
+        old_paths = [item.path for item in old_items]
+        existing = w._queue_items_by_path
+        new_paths = set(w.queue)
+        w._queue_model_updating = True
+        for position, removed, added in queue_splice.splice_ops(old_paths, w.queue):
+            removed_items = [w.queue_store.get_item(position + i) for i in range(removed)]
+            for item in removed_items:
+                if item.path not in new_paths:
+                    existing.pop(item.path, None)
+            items = []
+            for path in added:
+                item = existing.get(path)
+                if item is None:
+                    item = QueueItem(path=path, current=path == w.now_playing)
+                    existing[path] = item
+                items.append(item)
+            w.queue_store.splice(position, removed, items)
         w.selected_index = w.queue.index(selected) if selected in w.queue else None
+        w._queue_model_updating = False
         if w.selected_index is not None:
-            row = w.queue_list.get_row_at_index(w.selected_index)
-            if row is not None and w._queue_row_matches(row):
-                w.queue_list.select_row(row)
+            w._select_queue_path(selected)
+        else:
+            w.queue_selection.set_selected(Gtk.INVALID_LIST_POSITION)
         w._refresh_queue_visibility()
         w._refresh_controls()
         w._save_room_checkpoint()
@@ -363,11 +394,7 @@ class QueueController:
         query = w.queue_search.get_text()
         # Use the same rendered rows and predicate as GTK's filter. No
         # metadata re-probe or filesystem access on each keystroke.
-        visible = [
-            path for index, path in enumerate(w.queue)
-            if (row := w.queue_list.get_row_at_index(index)) is not None
-            and w._queue_row_matches(row)
-        ] if query.strip() else w.queue
+        visible = [path for path in w.queue if w._queue_row_matches(path)] if query.strip() else w.queue
         has_queue = bool(w.queue)
         w.queue_search.set_visible(has_queue)
         w.queue_empty.set_visible(not has_queue)
@@ -387,7 +414,7 @@ class QueueController:
 
     def _on_queue_search(self, _entry) -> None:
         w = self.w
-        w.queue_list.invalidate_filter()
+        w.queue_filter.changed(Gtk.FilterChange.DIFFERENT)
         w._refresh_queue_visibility()
 
 
@@ -395,7 +422,7 @@ class QueueController:
         w = self.w
         if row is None and w.queue_search.get_text().strip():
             return  # A hidden row must not change playback selection.
-        selected_path = getattr(row, "source_path", None) if row is not None else None
+        selected_path = getattr(row, "path", None) if row is not None else None
         w.selected_index = (
             w.queue.index(selected_path) if selected_path in w.queue else None
         )
@@ -417,9 +444,31 @@ class QueueController:
                 GLib.idle_add(select_if_current)
 
 
-    def _on_queue_activated(self, _list, row) -> None:
+    def _on_queue_selection_changed(self, selection, _position, _n_items) -> None:
         w = self.w
-        path = getattr(row, "source_path", None) if row is not None else None
+        if not getattr(w, "_queue_model_updating", False):
+            w._on_queue_selected(selection, selection.get_selected_item())
+
+
+    def _select_queue_path(self, path: str | None) -> None:
+        w = self.w
+        if path is None:
+            w.queue_selection.set_selected(Gtk.INVALID_LIST_POSITION)
+            return
+        visible_position = 0
+        for candidate in w.queue:
+            if w._queue_row_matches(candidate):
+                if candidate == path:
+                    w.queue_selection.set_selected(visible_position)
+                    return
+                visible_position += 1
+        w.queue_selection.set_selected(Gtk.INVALID_LIST_POSITION)
+
+
+    def _on_queue_activated(self, _list, position) -> None:
+        w = self.w
+        item = w.queue_filter_model.get_item(position)
+        path = getattr(item, "path", None) if item is not None else None
         if path in w.queue:
             # GTK filtering can change visual row positions. Cast by stable
             # file identity, never by a potentially filtered row index.
@@ -459,4 +508,4 @@ class QueueController:
         return controller
 
 
-QUEUE_CONTROLLER_METHODS = ('add_files', '_files_chosen', '_file_chosen', 'open_paths', 'open_video', 'open_recent', '_add_recent', '_clear_recents', 'set_selection', 'clear_queue', '_enqueue', '_remove_queue', '_rebuild_queue', '_save_room_checkpoint', '_refresh_queue_visibility', '_on_queue_search', '_on_queue_selected', '_on_queue_activated', '_retire_unqueued_preview')
+QUEUE_CONTROLLER_METHODS = ('add_files', '_files_chosen', '_file_chosen', 'open_paths', 'open_video', 'open_recent', '_add_recent', '_clear_recents', 'set_selection', 'clear_queue', '_enqueue', '_remove_queue', '_rebuild_queue', '_save_room_checkpoint', '_refresh_queue_visibility', '_on_queue_search', '_on_queue_selected', '_on_queue_selection_changed', '_select_queue_path', '_on_queue_activated', '_retire_unqueued_preview')

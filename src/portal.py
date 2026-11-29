@@ -69,6 +69,7 @@ LOCKOUT_SECONDS = 60
 REQUEST_TIMEOUT = 5
 UPLOAD_CHUNK_TIMEOUT = 30  # Larger chunks from slower Wi-Fi clients.
 EVENT_STREAMS_TOTAL = 64
+MAX_HTTP_CONNECTIONS = 64
 EVENT_STREAMS_PER_PARTICIPANT = 4
 EVENT_POLL_SECONDS = 0.25
 EVENT_PING_SECONDS = 15.0
@@ -197,7 +198,7 @@ class _PortalHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
     block_on_close = False
     allow_reuse_address = True
-    request_queue_size = 64
+    request_queue_size = MAX_HTTP_CONNECTIONS
 
     def __init__(self, address, pin: str, dispatch: Callable, *, clock=time.monotonic,
                  pin_required: bool = True,
@@ -208,6 +209,9 @@ class _PortalHTTPServer(ThreadingHTTPServer):
                  fence: portal_commands.CommandFence | None = None,
                  peer_directory: peer_discovery.PeerDirectory | None = None,
                  room: portal_room.PortalRoom | None = None) -> None:
+        # Bound accepted sockets before ThreadingHTTPServer allocates a worker,
+        # including clients that stall while sending request headers.
+        self._connection_slots = threading.BoundedSemaphore(MAX_HTTP_CONNECTIONS)
         super().__init__(address, _Handler)
         self.pin = pin
         self.dispatch = dispatch
@@ -256,6 +260,22 @@ class _PortalHTTPServer(ThreadingHTTPServer):
         if hostname:
             self._allowed_hosts.update({f"{hostname}.local:{port}", f"{hostname}.local"})
         self._allowed_hosts.update({f"{lan_guard.ENTRY_NAME}:{port}", lan_guard.ENTRY_NAME})
+
+    def process_request(self, request, client_address):
+        if not self._connection_slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:  # noqa: BLE001 - release admission if worker creation fails
+            self._connection_slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._connection_slots.release()
 
     def _apply_default_command(self, envelope: portal_commands.MutationEnvelope):
         """Apply a command when the caller did not supply a GTK dispatcher."""
@@ -1232,6 +1252,10 @@ class _Handler(BaseHTTPRequestHandler):
             return self._exception_error(exc)
         if not isinstance(result, dict):
             return self._error(503, "Host appearance settings are unavailable")
+        uploads = getattr(self.server, "uploads", None)
+        upload_root = getattr(uploads, "root", None)
+        if upload_root is not None:
+            result = {**result, "storage_folder": str(upload_root)}
         return self._send(200, {"ok": True, "settings": result})
 
     _ROUTED_GET = {
@@ -1424,6 +1448,7 @@ class _Handler(BaseHTTPRequestHandler):
             if not isinstance(name, str):
                 return self._error(400, "Your name must be text")
             token = self._cookie_token()
+            previous_token = token
             resumed = self.server.resume_session(token)
             try:
                 if resumed is not None:
@@ -1431,6 +1456,11 @@ class _Handler(BaseHTTPRequestHandler):
                     assert token is not None
                 else:
                     token, csrf, participant = self.server.login(client, pin, name)
+                    # The old browser cookie proves ownership of queue-only
+                    # checkpoints after a process restart, but only after this
+                    # request has successfully authenticated a fresh session.
+                    if previous_token and self.server.uploads is not None:
+                        self.server.uploads.rebind_recovered_owner(previous_token, token)
             except (portal_room.RoomError, PortalRequestError) as exc:
                 return self._exception_error(exc)
             cookie = (f"sc_portal_session={token}; Path=/; HttpOnly; SameSite=Strict; "
@@ -2010,8 +2040,8 @@ main{max-width:1120px;padding:clamp(12px,3vw,28px)}
 .steps strong{display:block;margin-bottom:4px;color:var(--text)}
 .field-hint,.section-desc{font-size:.88rem;line-height:1.5;color:var(--muted);margin:0 0 12px}
 .field-hint{margin:6px 0}
-#activityLog{list-style:none;margin:6px 0;padding:6px 10px;max-height:7.5em;overflow-y:auto;font:12px/1.5 ui-monospace,monospace;border:1px solid rgba(128,128,128,.35);border-radius:8px}#activityLog:empty{display:none}#activityLog li[data-level="warn"]{color:#8a5a00}#activityLog li[data-level="error"]{color:#b3261e}#activityLog li[data-level="ok"]{color:#1b7a3a}#recoveryBanner{margin:8px 0;padding:10px 12px;border-radius:10px;border:1px solid currentColor;font-weight:600}
-#recoveryBanner[data-level="warn"]{color:#8a5a00}#recoveryBanner[data-level="info"]{color:#0b5cad}#recoveryBanner[data-level="error"]{color:#b00020}
+#activityLog{list-style:none;margin:6px 0;padding:6px 10px;max-height:7.5em;overflow-y:auto;font:12px/1.5 ui-monospace,monospace;border:1px solid rgba(128,128,128,.35);border-radius:8px}#activityLog:empty{display:none}#activityLog li[data-level="warn"]{color:var(--warn)}#activityLog li[data-level="error"]{color:var(--danger)}#activityLog li[data-level="ok"]{color:var(--ok)}#recoveryBanner{margin:8px 0;padding:10px 12px;border-radius:10px;border:1px solid currentColor;font-weight:600}
+#recoveryBanner[data-level="warn"]{color:var(--warn)}#recoveryBanner[data-level="info"]{color:var(--info)}#recoveryBanner[data-level="error"]{color:var(--danger)}
 #dashboard{display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
 #dashboard>section,#dashboard>details,#dashboard>.welcome,#dashboard>p{margin:0;min-width:0}
 #dashboard>nav,#dashboard>.welcome,#dashboard>#errorDash,#dashboard>#advancedPanel,#dashboard>#castEntry,#dashboard>#screensPanel,#dashboard>#meshPanel{grid-column:1/-1}
@@ -2317,6 +2347,30 @@ body:has(#dashboard:not([hidden])[data-room-blade]:not([data-room-blade="homePan
 .glance-tile{background:var(--card);border:1px solid var(--line);border-radius:var(--sc-radius-md);padding:var(--sc-space-md);min-width:0}
 .glance-label{display:block;color:var(--accent);font-size:.75rem;font-weight:800;letter-spacing:1px;text-transform:uppercase;margin-bottom:4px}
 .glance-tile strong{display:block;font-size:1.05rem;overflow-wrap:anywhere}
+#homePanel .glance{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-bottom:10px}
+#homePanel .glance-tile{padding:10px 12px}
+#homePanel .glance-label{letter-spacing:.04em;margin-bottom:2px}
+#homePanel .glance-tile strong,#homePanel .glance-tile a{font-size:.92rem;overflow-wrap:anywhere}
+.home-workspace,.home-player-column{display:grid;gap:10px;min-width:0;align-content:start}
+.home-workspace>section,.home-player-column>section{min-width:0;margin:0;box-shadow:none}
+#homePanel #quickCastCard,#homePanel #playback{margin:0;padding:14px}
+#homePanel #playback{background-image:none}
+#homePanel #playback .actions button{min-height:44px}
+#homePanel #queuePanel{padding:14px}
+#homePanel .home-actions{grid-template-columns:repeat(2,minmax(0,1fr));margin:0;gap:6px}
+#homePanel .home-action{overflow-wrap:anywhere}
+#homePanel #queuePanel .contribute{padding:10px;margin-bottom:10px}
+#homePanel #queuePanel .queue-add-links{grid-template-columns:repeat(auto-fit,minmax(min(100%,100px),1fr));margin-top:6px;gap:6px}
+#homePanel #queuePanel .queue-add-links a{padding:8px;min-height:44px}
+#homePanel #queuePanel .queue-add-links span{font-size:.75rem}
+#homePanel #queuePanel .section-desc{margin-bottom:6px}
+body:has(#dashboard:not([hidden])) #roomInvite{padding:10px 14px;margin-bottom:6px;gap:12px;box-shadow:none}
+body:has(#dashboard:not([hidden])) #roomInvite .invite-qr img{width:96px;height:96px;padding:6px}
+body:has(#dashboard:not([hidden])) #roomInvite .room-link{margin-top:6px}
+body:has(#dashboard:not([hidden])) #roomInvite .invite-how{font-size:.85rem}
+@media(min-width:820px){#homePanel .glance{grid-template-columns:repeat(4,minmax(0,1fr))}
+.home-workspace{grid-template-columns:minmax(0,5fr) minmax(0,6fr);align-items:start}}
+@media(max-width:360px){#homePanel .home-actions{grid-template-columns:minmax(0,1fr)}}
 </style></head><body><noscript><p style="margin:0;padding:14px 16px;text-align:center;font:16px/1.4 system-ui,sans-serif">SmoothCast needs JavaScript to work. Turn it on in your browser settings, then reload this page.</p></noscript><header class="app-bar" id="appBar"><a class="home-btn" id="homeButton" href="#roomTop" title="Back to the top of the room"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M12 3.2 2.6 11a1 1 0 0 0 1.3 1.5l.8-.7V20a1 1 0 0 0 1 1h4.3v-5.5h4v5.5h4.3a1 1 0 0 0 1-1v-8.2l.8.7a1 1 0 1 0 1.3-1.5z"/></svg><span>Home</span></a><div class="brand"><a class="site-mark" id="homeLogo" href="#roomTop" aria-label="SmoothCast home" title="SmoothCast home">S</a><h1>SmoothCast</h1><span class="sc-version" id="scVersion" aria-label="Host version __SC_VERSION__">__SC_VERSION__</span><!--SC_DEMO--></div><button type="button" class="update-btn" id="updateBtn" hidden></button><a class="bar-now" id="barNow" href="#playback" hidden><span class="bar-dot" aria-hidden="true"></span><span class="bar-now-text"><span class="bar-now-label">Now playing</span> <span id="barNowTitle"></span></span></a></header><main><p class="site-intro" id="roomTop" tabindex="-1">Watch, listen and build the queue together, on your own Wi-Fi.</p>
 <div id="updateNotice" role="alert" hidden><strong>SmoothCast was updated</strong><p>Reload to reconnect safely.</p><button id="reloadNow" type="button">Reload page</button></div>
 <section id="login" aria-labelledby="joinTitle"><p class="eyebrow">Welcome to the shared room</p><h2 id="joinTitle">Join the house</h2>
@@ -2336,7 +2390,6 @@ body:has(#dashboard:not([hidden])[data-room-blade]:not([data-room-blade="homePan
 <section id="homePanel" aria-labelledby="homeHeading">
 <div class="room-heading"><div class="home-room-title"><h2 id="homeHeading" tabindex="-1">Your room</h2><a id="roomRenameLink" href="#roomNameForm" hidden>Rename</a></div><span class="home-lead"><span id="joinedAs" aria-live="polite"></span> · <a href="#nameForm">Change my display name</a></span></div>
 __SC_ROOM_GLANCE__
-<div class="actions"><button id="subtitlesOpen" type="button" class="primary-action">Subtitles</button></div>
 <dialog id="subtitlesDialog" aria-labelledby="subtitlesHeading">
 <h2 id="subtitlesHeading">Subtitles</h2>
 <div class="actions"><button id="subtitlesToggle" type="button" disabled>Toggle captions</button></div>
@@ -2345,8 +2398,9 @@ __SC_ROOM_GLANCE__
 <p id="subtitleFeedback" role="status"></p>
 <form method="dialog"><button type="submit" class="secondary">Done</button></form>
 </dialog>
+<div class="home-workspace"><div class="home-player-column">
 <section id="quickCastCard" aria-labelledby="quickCastHeading">
-<h2 id="quickCastHeading">Start playing</h2>
+<h2 id="quickCastHeading">Cast or add media</h2>
 <div class="actions"><button id="uploadCastNow" class="primary-action" type="button" aria-describedby="quickCastStatus">Choose a file to cast</button><a href="#screensPanel" id="homeChooseScreen">Choose a TV or speaker</a><a href="#uploadCard" id="quickQueueUpload">Add media to Up Next</a></div>
 <p id="quickCastStatus" class="field-hint" role="status" aria-live="polite">Choose a file first. SmoothCast asks you to confirm a screen before sending it.</p>
 </section>
@@ -2358,7 +2412,7 @@ __SC_ROOM_GLANCE__
 <label for="seek">Playback position</label><p id="seekHelp" class="field-hint">Seeking needs a connected TV or speaker and a known length.</p>
 <input id="seek" type="range" min="0" max="1" value="0" aria-describedby="seekHelp" title="Seek within the current film or track" disabled>
 <div class="actions"><button data-action="play_pause" title="Play or pause for everyone watching this TV or speaker">Play / pause</button><button class="secondary" data-action="stop" title="Stop playing on the TV or speaker">Stop</button><button class="secondary" data-action="previous" title="Go to the previous item for everyone">Previous</button><button class="secondary" data-action="next" title="Skip to the next item for everyone">Next</button></div>
-<div id="chapterRow" hidden><label for="chapterJump">Chapter</label><select id="chapterJump" disabled title="Jump to a chapter of the current film"></select></div><div class="actions" role="group" aria-label="Fine playback controls"><button id="seekBackTen" type="button" class="secondary" disabled aria-label="Seek back 10 seconds">−10 s</button><button id="seekForwardTen" type="button" class="secondary" disabled aria-label="Seek forward 10 seconds">+10 s</button><button id="toggleMute" type="button" class="secondary" disabled>Toggle mute</button></div>
+<div id="chapterRow" hidden><label for="chapterJump">Chapter</label><select id="chapterJump" disabled title="Jump to a chapter of the current film"></select></div><div id="audioTrackRow" hidden><label for="audioTrackJump">Soundtrack</label><select id="audioTrackJump" disabled title="Change the soundtrack on the current TV or speaker"></select></div><div class="actions" role="group" aria-label="Fine playback controls"><button id="seekBackTen" type="button" class="secondary" disabled aria-label="Seek back 10 seconds">−10 s</button><button id="seekForwardTen" type="button" class="secondary" disabled aria-label="Seek forward 10 seconds">+10 s</button><button id="toggleMute" type="button" class="secondary" disabled>Toggle mute</button><button id="subtitlesOpen" type="button" class="secondary">Subtitles</button></div>
 <label for="volume">TV or speaker volume</label><span class="field-hint" id="volumeHelp" hidden>Changes the volume on the TV or speaker, not this device.</span>
 <input id="volume" type="range" min="0" max="100" value="0" aria-describedby="volumeHelp" title="Change the TV or speaker volume" disabled><p id="volumeText" class="muted">—</p>
 <details class="help"><summary>Explain playback controls</summary><div class="help-body"><p><strong>Play / pause</strong> resumes or pauses the TV or speaker. <strong>Stop</strong> ends its current playback. <strong>Previous</strong> and <strong>Next</strong> change what everybody hears or sees.</p><p><strong>Seek</strong> changes the current position without changing the shared queue. If a control is dimmed, the TV or speaker is not ready or cannot do that.</p></div></details>
@@ -2368,7 +2422,7 @@ __SC_ROOM_GLANCE__
 <a class="home-action" id="homeYoutube" href="#queuePanel" data-home-link="youtube" title="Open the add-link box to paste a YouTube video URL"><span class="home-icon" aria-hidden="true">▶</span><strong>Cast a YouTube link</strong><span>Paste a YouTube video URL</span></a>
 <a class="home-action" id="homeMagnet" href="#queuePanel" data-home-link="magnet" title="Open the add-link box to paste a magnet link"><span class="home-icon" aria-hidden="true">🧲</span><strong>Cast a magnet link</strong><span>Paste a torrent magnet link</span></a>
 <a class="home-action" id="homeFind" href="#findPanel" title="Search the house libraries and YouTube"><span class="home-icon" aria-hidden="true">🔍</span><strong>Find something</strong><span>Search the house and YouTube</span></a>
-</div>
+</div></div>
 <section id="queuePanel" aria-labelledby="queueHeading"><div class="room-heading"><h2 id="queueHeading" tabindex="-1">Shared Up Next</h2><span id="queueCount" class="muted"></span></div>
 <div class="quick-links"><a href="#meshPanel" id="queueMeshLink" hidden>Mesh targets</a></div>
 <div class="contribute" aria-labelledby="contributeHeading"><h3 id="contributeHeading">Add something to play</h3><p class="field-hint">Choose a file, paste a link or find media. Up Next keeps current playback uninterrupted.</p><div class="queue-add-links"><a href="#uploadCard" id="openUploadEntry"><strong>Choose files</strong><span>From your phone or computer</span></a><a href="#linkAcquisition" id="openLinkAcquisition"><strong>Paste a video link</strong><span>YouTube or magnet</span></a><a href="#findPanel" id="openFindEntry"><strong>Find media</strong><span>Shared libraries and YouTube</span></a></div></div>
@@ -2428,7 +2482,7 @@ __SC_ROOM_GLANCE__
 <section id="linkJobPanel" aria-labelledby="linkJobsHeading" hidden><h4 id="linkJobsHeading">Downloads</h4><ul id="linkJobs" aria-label="Room downloads"></ul></section>
 </details>
 <details class="help"><summary>What do the queue buttons mean?</summary><div class="help-body"><p><strong>Vote</strong> shows you want this item played; it does not automatically reorder the queue. <strong>Play now</strong> starts the item on the TV or speaker; <strong>Next</strong> moves it to be played after the current item.</p><p><strong>↑ / ↓</strong> move a waiting item earlier or later. <strong>×</strong> removes it from Up Next. <strong>Clear Up Next</strong> empties waiting items without stopping the currently playing item.</p><p>If someone else edits the queue at the same time, SmoothCast refreshes before letting you retry.</p></div></details>
-</section>
+</section></div>
 <div class="home-grid">
 <details class="home-card"><summary>In the room</summary><div id="homePeople" class="participants"></div><div class="quick-links"><a href="#peoplePanel">See everyone</a></div></details>
 </div>
@@ -2460,7 +2514,7 @@ __SC_ROOM_GLANCE__
 <div id="people" class="participants"></div>
 <details class="help"><summary>Who can see my name and actions?</summary><div class="help-body"><p>Your display name and activity such as joining, voting and queue changes can be seen by people in this shared room. Only you can change your display name.</p></div></details>
 </section>
-<section id="advancedPanel" aria-labelledby="roomSettingsHeading"><h2 id="roomSettingsHeading" tabindex="-1">Settings</h2><p>Change your room name and audio normalisation here. Lock-screen controls and keeping this display awake affect only this browser. Playback, sound, appearance, updates and library preferences are managed on the computer running SmoothCast.</p><ul class="settings-scope-list" aria-label="Settings and where they apply"><li><strong>Your profile:</strong> your display name in this room.</li><li><strong>This browser:</strong> lock-screen controls and keeping this display awake.</li><li><strong>Everyone in this room:</strong> audio normalisation.</li><li><strong>Room host only:</strong> rename the shared room from the host computer.</li></ul><p>Desktop Preferences covers:</p><div class="preference-catalog">__SC_SETTINGS_CATALOG__</div>
+<section id="advancedPanel" aria-labelledby="roomSettingsHeading"><h2 id="roomSettingsHeading" tabindex="-1">Settings</h2><p>Change your room name and audio normalisation here. Lock-screen controls and keeping this display awake affect only this browser. Playback, sound, appearance, updates and library preferences are managed on the computer running SmoothCast.</p><ul class="settings-scope-list" aria-label="Settings and where they apply"><li><strong>Your profile:</strong> your display name in this room.</li><li><strong>This browser:</strong> lock-screen controls and keeping this display awake.</li><li><strong>Everyone in this room:</strong> audio normalisation.</li><li><strong>Room host only:</strong> rename the shared room from the host computer.</li></ul><section id="hostStorageReadout" aria-labelledby="hostStorageHeading" hidden><h3 id="hostStorageHeading">Upload storage on this computer</h3><p>New room uploads are saved in <code id="hostStoragePath"></code>.</p></section><p>Desktop Preferences covers:</p><div class="preference-catalog">__SC_SETTINGS_CATALOG__</div>
 <div class="advanced-grid">
 <section aria-labelledby="profileHeading"><h3 id="profileHeading">Your profile</h3><p class="field-hint">Your display name is shown to people in this room. Changing it does not change the room name.</p><form id="nameForm"><label for="displayName">Your display name</label><div class="actions"><input id="displayName" maxlength="40" autocomplete="nickname" aria-describedby="profileStatus" required><button id="saveDisplayName" class="secondary" type="submit">Update name</button></div><p id="profileStatus" class="field-hint" role="status" aria-live="polite"></p></form></section>
 <section aria-labelledby="phoneHeading"><h3 id="phoneHeading">This browser only</h3>
@@ -2664,8 +2718,16 @@ function schedulePlayhead(){
   if(duration>0&&paintedAt>=duration)return;
   playheadTimer=setTimeout(()=>{playheadTimer=null;if(document.hidden||!csrf||stalePage)return;paintPlayhead();schedulePlayhead()},200);
 }
-function trackPlayhead(s){stopPlayhead();playhead={s,age:Number(s.snapshot_age_ms)||0,at:performance.now()};paintedAt=-1;paintPlayhead();schedulePlayhead()}
-function paintPlayhead(){if(!playhead)return;const pos=projectPosition(playhead.s,playhead.age,performance.now()-playhead.at);const dur=Number(playhead.s.duration)||0;if(Math.abs(pos-paintedAt)<0.2&&!(dur>0&&pos>=dur&&paintedAt<dur))return;paintedAt=pos;if(dur>0||playhead.s.state!=="PLAYING")$("progress").value=Math.min(pos,dur||pos);if(!editingControls.has("seek")){$("elapsed").textContent=clock(pos);$("seek").value=Math.min(pos,dur||pos)}}
+function trackPlayhead(s){
+  // Refresh the authoritative anchor, not the timer. Frequent SSE snapshots
+  // must not continually postpone the next local projection tick.
+  playhead={s,age:Number(s.snapshot_age_ms)||0,at:performance.now()};
+  paintedAt=-1;paintPlayhead();
+  const duration=Number(s.duration)||0;
+  if(s.state!=="PLAYING"||document.hidden||!csrf||stalePage||(duration>0&&paintedAt>=duration))stopPlayhead();
+  else schedulePlayhead();
+}
+function paintPlayhead(){if(!playhead)return;const pos=projectPosition(playhead.s,playhead.age,performance.now()-playhead.at);const dur=Number(playhead.s.duration)||0;if(Math.abs(pos-paintedAt)<0.2&&!(dur>0&&pos>=dur&&paintedAt<dur))return;paintedAt=pos;const value=Math.min(pos,dur||pos),pr=$("progress");if(dur>0||playhead.s.state!=="PLAYING"){if(pr.value!==value||pr.hasAttribute?.("value")===false)pr.value=value}if(!editingControls.has("seek")){const elapsed=$("elapsed"),seek=$("seek"),label=clock(pos);if(elapsed.textContent!==label)elapsed.textContent=label;if(Number(seek.value)!==value)$("seek").value=value}}
 let queueRenderKey=null,queuePressed=false,deferredQueue=null,queueState=[],queueLimit=100;
 let pendingQueueAnnouncement=null;
 const queueElement=$("queue");
@@ -2673,7 +2735,7 @@ function announceQueueMove(){
   const pending=pendingQueueAnnouncement;
   if(!pending||!pending.accepted||!pending.updated)return;
   const position=queueState.findIndex(item=>String(item.id)===pending.id);
-  if(position<0)return;
+  if(position<0||position===pending.position)return;
   $("queueFeedback").textContent=pending.title+" moved to position "+(position+1)+
     " of "+queueState.length+" in Up Next.";
   pendingQueueAnnouncement=null;
@@ -2691,7 +2753,12 @@ function queueAction(button){
   if(moving){
     const position=button.dataset.queueAction==="next"?0:
       Math.max(0,Math.min(queueState.length-1,index+(button.dataset.queueAction==="move-earlier"?-1:1)));
-    pendingQueueAnnouncement={id,title:item.title||"Selected item",revision:queueRevision,
+    if(position===index){
+      if(feedback)feedback.textContent=(item.title||"Selected item")+
+        (button.dataset.queueAction==="next"?" is already first in Up Next.":" is already in that position.");
+      return;
+    }
+    pendingQueueAnnouncement={id,title:item.title||"Selected item",position:index,revision:queueRevision,
       accepted:false,updated:false};
     if(feedback)feedback.textContent="Moving "+pendingQueueAnnouncement.title+" from position "+
       (index+1)+" of "+queueState.length+" to position "+(position+1)+". Waiting for the room to accept the move.";
@@ -2728,8 +2795,11 @@ function renderQueue(items,revision=queueRevision){
   if(queuePressed){deferredQueue={rows,revision};return}
   queueRevision=revision;
   queueState=rows;
-  if(pendingQueueAnnouncement&&revision>pendingQueueAnnouncement.revision)
-    pendingQueueAnnouncement.updated=true;
+  if(pendingQueueAnnouncement&&revision>pendingQueueAnnouncement.revision){
+    const position=rows.findIndex(item=>String(item.id)===pendingQueueAnnouncement.id);
+    if(position>=0&&position!==pendingQueueAnnouncement.position)
+      pendingQueueAnnouncement.updated=true;
+  }
   const key=queueLimit+JSON.stringify(rows.map(item=>[
     item.id,item.title,item.duration,item.votes,item.voted,item.contributor,item.source_kind,item.media_kind,
   ]));
@@ -2742,6 +2812,8 @@ function renderQueue(items,revision=queueRevision){
   const oldRows=new Map(Array.from(queue.children)
     .filter(row=>row.dataset?.queueId).map(row=>[row.dataset.queueId,row]));
   const nodes=[];
+  const set=(node,key,value)=>{if(node[key]!==value)node[key]=value};
+  const attr=(node,key,value)=>{if(node.getAttribute(key)!==value)node.setAttribute(key,value)};
   if(!rows.length){
     const empty=document.createElement("li");
     empty.className="empty";
@@ -2768,15 +2840,15 @@ function renderQueue(items,revision=queueRevision){
       }
       li.append(text,actions);
     }
-    li.setAttribute("aria-posinset",String(index+1));
-    li.setAttribute("aria-setsize",String(rows.length));
-    li.children[0].children[0].textContent=itemTitle;
-    li.children[0].children[1].textContent="Position "+(index+1)+" of "+rows.length+" · "+(item.votes?"▲ "+item.votes+" vote"+(item.votes===1?"":"s"):"No votes")
+    attr(li,"aria-posinset",String(index+1));
+    attr(li,"aria-setsize",String(rows.length));
+    set(li.children[0].children[0],"textContent",itemTitle);
+    set(li.children[0].children[1],"textContent","Position "+(index+1)+" of "+rows.length+" · "+(item.votes?"▲ "+item.votes+" vote"+(item.votes===1?"":"s"):"No votes")
       +(mediaKindLabel(item.media_kind)?" · "+mediaKindLabel(item.media_kind):"")
       +(item.duration?" · "+clock(item.duration):"")
       +" · "+(item.contributor?"Added by "+item.contributor:"Contributor not recorded")
-      +({upload:" · File upload",library:" · Shared library",link:" · Link download",local:" · Local media"}[item.source_kind]||"");
-    li.children[0].children[2].textContent=index===0?"Up next":"Queued";
+      +({upload:" · File upload",library:" · Shared library",link:" · Link download",local:" · Local media"}[item.source_kind]||""));
+    set(li.children[0].children[2],"textContent",index===0?"Up next":"Queued");
     const buttons=li.children[1].children;
     const labels=[
       (item.voted?"Remove vote for":"Vote for")+" "+itemTitle,
@@ -2788,35 +2860,41 @@ function renderQueue(items,revision=queueRevision){
     ];
     const captions=[item.voted?"Voted":"Vote","Play now","↑ Earlier","↓ Later","Play next","Remove"];
     Array.from(buttons).forEach((button,i)=>{
-      button.textContent=captions[i];
-      button.setAttribute("aria-label",labels[i]);
-      button.title=labels[i];
-      button.className="tiny"+(i===0?" vote"+(item.voted?" on":""):"")
-        +([2,3,4,5].includes(i)?" secondary":"");
-      button.disabled=(i===2&&index===0)||(i===3&&index===rows.length-1);
+      set(button,"textContent",captions[i]);
+      attr(button,"aria-label",labels[i]);
+      set(button,"title",labels[i]);
+      set(button,"className","tiny"+(i===0?" vote"+(item.voted?" on":""):"")
+        +([2,3,4,5].includes(i)?" secondary":""));
+      set(button,"disabled",(i===2&&index===0)||(i===3&&index===rows.length-1)||(i===4&&index===0));
     });
     nodes.push(li);
   });
   if(rows.length>queueLimit){
-    const more=document.createElement("li"),button=document.createElement("button");
-    more.className="queue-more";
-    button.type="button";
-    button.className="secondary";
-    button.dataset.queueMore="1";
-    button.textContent="Show "+Math.min(100,rows.length-queueLimit)+" more of "+(rows.length-queueLimit)+" remaining";
-    button.addEventListener("click",()=>{
+    let more=Array.from(queue.children).find(row=>row.className==="queue-more");
+    if(!more){
+      more=document.createElement("li");
+      more.className="queue-more";
+      const button=document.createElement("button");
+      button.type="button";
+      button.className="secondary";
+      button.dataset.queueMore="1";
+      button.addEventListener("click",()=>{
       queueLimit+=100;
       queueRenderKey=null;
       renderQueue(queueState,queueRevision);
       queueElement.querySelectorAll("[data-queue-id]")[queueLimit-100]?.querySelector("button")?.focus();
       $("queueFeedback").textContent="Showing "+Math.min(queueLimit,queueState.length)+" of "+queueState.length+" Up Next items.";
-    });
-    more.append(button);
+      });
+      more.append(button);
+    }
+    set(more.children[0],"textContent","Show "+Math.min(100,rows.length-queueLimit)+" more of "+(rows.length-queueLimit)+" remaining");
     nodes.push(more);
   }
-  queue.replaceChildren(...nodes);
+  // A vote or metadata change must not detach every queue row.
+  const structural=queue.children.length!==nodes.length||nodes.some((node,i)=>queue.children[i]!==node);
+  if(structural)queue.replaceChildren(...nodes);
   paintIncoming();
-  if(focusTarget){
+  if(structural&&focusTarget){
     const row=nodes.find(item=>item.dataset?.queueId===focusTarget.id);
     const target=row&&Array.from(row.children[1].children)
       .find(item=>item.dataset.queueAction===focusTarget.action);
@@ -2900,8 +2978,8 @@ function renderPlaybackToggle(state){
   if(!button)return;
   const [label,description]=playbackToggleCopy(state);
   if(button.textContent!==label)button.textContent=label;
-  button.title=description;
-  button.setAttribute("aria-label",description);
+  if(button.title!==description)button.title=description;
+  if(button.getAttribute("aria-label")!==description)button.setAttribute("aria-label",description);
 }
 function showJoinedRoom(){
   const entering=$("dashboard").hidden;
@@ -3208,24 +3286,58 @@ function renderQueueDestination(state){
   const target=state.receiver||"No casting target selected";
   const playing=playbackFeedback(state)||(state.state_label||"Playback state unavailable")+(state.active&&state.title?" · "+state.title:"");
   const liveTarget=$("liveRoomTarget"),livePlayback=$("liveRoomPlayback");
-  if(liveTarget)liveTarget.textContent=target;
-  if(livePlayback)livePlayback.textContent=playing;
+  if(liveTarget&&liveTarget.textContent!==target)liveTarget.textContent=target;
+  if(livePlayback&&livePlayback.textContent!==playing)livePlayback.textContent=playing;
   // The mesh panel owns visibility. Never infer remote readiness from room selection.
   if(mesh){const details=$("meshDetails");mesh.hidden=!details||details.hidden;}
 }
 let networkActivityKey=null;
 function renderNetworkActivity(entries){
   const streams=Array.isArray(entries)?entries:[],activityRows=$("networkActivityRows");
-  const signature=JSON.stringify(streams.map(item=>[item.title,item.receiver,item.protocol,item.state,item.position,item.duration,item.is_local]));
-  if(signature===networkActivityKey)return;networkActivityKey=signature;
-  activityRows.replaceChildren();$("networkActivitySummary").textContent=streams.length?`${streams.length} active stream${streams.length===1?"":"s"} on reachable receivers`:"Nothing is playing on other TVs or speakers";if(!streams.length){const li=document.createElement("li");li.textContent="When someone starts casting on this network, it appears here. Unreachable receivers are omitted.";activityRows.append(li)}else for(const item of streams){const li=document.createElement("li"),title=document.createElement("strong"),detail=document.createElement("span");title.textContent=item.title||"Media title unavailable";detail.className="muted";const timing=item.position==null?"":` · ${clock(item.position)}${item.duration==null?"":` / ${clock(item.duration)}`}`;detail.textContent=`${item.receiver||"Unknown receiver"} · ${item.protocol||"Receiver"} · ${item.state||"ACTIVE"}${timing}${item.is_local?" · This SmoothCast":""}`;li.replaceChildren(title,document.createElement("br"),detail);activityRows.append(li)}
+  // Compare the displayed projection, not fractional receiver timestamps.
+  // This list is read-only and privacy-trimmed: row slots need no LAN identity.
+  const projected=streams.map(item=>{
+    const timing=item.position==null?"":` · ${clock(item.position)}${item.duration==null?"":` / ${clock(item.duration)}`}`;
+    return [item.title||"Media title unavailable",`${item.receiver||"Unknown receiver"} · ${item.protocol||"Receiver"} · ${item.state||"ACTIVE"}${timing}${item.is_local?" · This SmoothCast":""}`];
+  });
+  const signature=JSON.stringify(projected);
+  if(signature===networkActivityKey)return;
+  networkActivityKey=signature;
+  const summary=$("networkActivitySummary");
+  const message=streams.length?`${streams.length} active stream${streams.length===1?"":"s"} on reachable receivers`:"Nothing is playing on other TVs or speakers";
+  if(summary.textContent!==message)summary.textContent=message;
+  if(!projected.length){
+    const li=document.createElement("li");
+    li.textContent="When someone starts casting on this network, it appears here. Unreachable receivers are omitted.";
+    activityRows.replaceChildren(li);
+    return;
+  }
+  projected.forEach(([title,detail],index)=>{
+    let li=activityRows.children[index];
+    if(!li||li.children.length!==3){
+      li=document.createElement("li");
+      const heading=document.createElement("strong"),description=document.createElement("span");
+      description.className="muted";
+      li.append(heading,document.createElement("br"),description);
+      const previous=activityRows.children[index];
+      if(previous)previous.replaceWith(li);
+      else activityRows.append(li);
+    }
+    if(li.children[0].textContent!==title)li.children[0].textContent=title;
+    if(li.children[2].textContent!==detail)li.children[2].textContent=detail;
+  });
+  while(activityRows.children.length>projected.length)activityRows.lastElementChild.remove();
 }
 function renderSharedQueue(s){
   const revision=Number.isSafeInteger(s.queue_revision)?s.queue_revision:0;
   renderQueue(s.queue,revision);
   const qTotal=Number.isSafeInteger(s.queue_total)&&s.queue&&s.queue_total>s.queue.length?s.queue_total:0;
-  $("queueCount").textContent=s.queue&&s.queue.length?(qTotal?`${s.queue.length} of ${qTotal} shown`:`${s.queue.length} waiting`):"";$("clearQueue").disabled=!s.queue||!s.queue.length;
-  renderGlanceQueue(s.queue);
+  const count=$("queueCount"),clear=$("clearQueue");
+  const text=s.queue&&s.queue.length?(qTotal?`${s.queue.length} of ${qTotal} shown`:`${s.queue.length} waiting`):"";
+  if(count.textContent!==text)count.textContent=text;
+  const empty=!s.queue||!s.queue.length;
+  if(clear.disabled!==empty)clear.disabled=empty;
+  renderGlanceQueue(s.queue,qTotal||undefined);
 }
 function applyStatus(d){
   if(!matchingBuild(d))return false;
@@ -3251,13 +3363,36 @@ function applyStatus(d){
     {const al=$("activityLog"),a=Array.isArray(s.activity)?s.activity:[],sig=a.map(x=>x.seq+":"+x.text).join("|");if(al&&al.dataset.sig!==sig){al.dataset.sig=sig;const stick=al.scrollTop+al.clientHeight>=al.scrollHeight-4;al.replaceChildren(...a.map(x=>{const li=document.createElement("li");li.dataset.level=x.level;li.textContent=new Date(x.at*1000).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit",second:"2-digit"})+"  "+x.text;return li}));if(stick)al.scrollTop=al.scrollHeight}}
     {const rb=$("recoveryBanner"),r=s.recovery;if(rb){const on=!!(r&&r.show);rb.hidden=!on;rb.dataset.level=on?r.level:"";rb.textContent=on?r.title+" — "+r.detail:""}}
     monitorText("state",playbackFeedback(s)||(!s.active&&s.preparing?"Preparing playback":s.state_label||"State unavailable"));
-    monitorText("title",s.active?(s.title||"Media title unavailable"):s.preparing?"Preparing playback…":"Nothing playing");
+    const titleCopy=s.active?(s.title||"Media title unavailable"):s.preparing?"Preparing playback…":"Nothing playing";
+    monitorText("title",titleCopy);monitorText("glanceTitle",titleCopy);
     {const h=$("idleHint");if(h)h.hidden=!!(s.active||s.preparing)||["OFFLINE","ERROR","UNKNOWN","EXTERNAL"].includes(String(s.state||"").toUpperCase())}
     {const d=$("nowDetails"),parts=[];if(s.active&&typeof s.media_details==="string"&&s.media_details)parts.push(s.media_details);if(s.active&&typeof s.media_size==="string"&&s.media_size)parts.push(s.media_size);const t=parts.join(" · ");if(d){d.textContent=t;d.hidden=!t}}
-    monitorText("receiver","Playing on: "+(s.receiver||"—")+(s.active&&mediaKindLabel(s.media_kind)?" · "+mediaKindLabel(s.media_kind):""));
+    const receiverCopy=(s.receiver||"—")+(s.active&&mediaKindLabel(s.media_kind)?" · "+mediaKindLabel(s.media_kind):"");
+    monitorText("receiver","Playing on: "+receiverCopy);
+    monitorText("glanceWhere",s.receiver?receiverCopy:"No TV or speaker yet");
     // Optional lock-screen integration must not prevent core room controls.
     try{syncMediaSession(s)}catch(_){}monitorText("transferRoomState",(s.receiver||"No TV or speaker chosen")+" · "+(s.state_label||"State unavailable"));
-const duration=Number(s.duration)||0,position=Number(s.position)||0;$("progress").max=duration||1;$("progress").value=Math.min(position,duration||position);if(!editingControls.has("seek")){$("seek").max=duration||1;$("seek").value=Math.min(position,duration||position);$("seek").disabled=!s.can_seek||!duration;$("elapsed").textContent=clock(position);}$("duration").textContent=typeof s.length_label==="string"&&s.length_label?s.length_label:(duration>0?clock(duration):(s.active?"length not reported":"—"));{const pr=$("progress");if(s.active&&!(duration>0)&&s.state==="PLAYING")pr.removeAttribute("value");}trackPlayhead(s);if(!editingControls.has("volume")){$("volume").disabled=s.volume==null;$("volume").value=s.volume||0;$("volumeText").textContent=s.volume==null?"Volume unavailable":`${s.volume}%`;}
+    const duration=Number(s.duration)||0,position=projectPosition(s,Number(s.snapshot_age_ms)||0,0);
+    const pr=$("progress"),seek=$("seek"),elapsed=$("elapsed"),durationText=$("duration");
+    const max=duration||1,value=Math.min(position,duration||position);
+    if(pr.max!==max)pr.max=max;
+    if(s.active&&!(duration>0)&&s.state==="PLAYING"){if(pr.hasAttribute?.("value")!==false)pr.removeAttribute("value");}
+    else if(pr.value!==value||pr.hasAttribute?.("value")===false)pr.value=value;
+    if(!editingControls.has("seek")){
+      if(Number(seek.max)!==max)seek.max=max;
+      if(Number(seek.value)!==value)seek.value=value;
+      if(seek.disabled!==(!s.can_seek||!duration))seek.disabled=!s.can_seek||!duration;
+      const label=clock(position);if(elapsed.textContent!==label)elapsed.textContent=label;
+    }
+    const length=typeof s.length_label==="string"&&s.length_label?s.length_label:(duration>0?clock(duration):(s.active?"length not reported":"—"));
+    if(durationText.textContent!==length)durationText.textContent=length;
+    trackPlayhead(s);
+    if(!editingControls.has("volume")){
+      const volume=$("volume"),volumeText=$("volumeText"),value=s.volume||0,label=s.volume==null?"Volume unavailable":`${s.volume}%`;
+      if(volume.disabled!==(s.volume==null))volume.disabled=s.volume==null;
+      if(Number(volume.value)!==value)volume.value=value;
+      if(volumeText.textContent!==label)volumeText.textContent=label;
+    }
 $("musicAutogain").checked=!!s.music_autogain;
 renderQueueDestination(s);
 window.scRenderScreens&&window.scRenderScreens(s);
@@ -3310,10 +3445,7 @@ const activityLines=new Map();
 let lastRoom=null,participantRenderKey=null;
 function renderGlance(room){
   const set=(id,text)=>{const el=$(id);if(el&&el.textContent!==text)el.textContent=text};
-  const title=$("title"),receiver=$("receiver");
-  set("glanceTitle",title&&title.textContent.trim()||"Nothing playing");
-  const where=(receiver&&receiver.textContent||"").replace(/^Playing on:\s*/,"").trim();
-  set("glanceWhere",where&&where!=="—"?where:"No TV or speaker yet");
+  // Playback glance is committed with the authoritative playback snapshot below.
   const people=Array.isArray(room&&room.participants)?room.participants:[];
   const me=room&&room.me&&room.me.id;
   const names=people.filter(p=>p.online&&p.id!==me).map(p=>typeof p.name==="string"?p.name.trim():"").filter(Boolean);
@@ -3321,12 +3453,15 @@ function renderGlance(room){
   if(names.length>2)who+=` +${names.length-2} more`;
   set("glanceWho",who);
 }
-function renderGlanceQueue(items){
+function renderGlanceQueue(items,total){
   const link=$("glanceQueue");if(!link)return;
   const rows=Array.isArray(items)?items:[],first=rows[0];
   const title=first&&typeof first.title==="string"&&first.title.trim()?first.title.trim():"Media";
-  link.textContent=rows.length?(title+(rows.length>1?` · +${rows.length-1} more`:"")):"Nothing waiting";
-  link.setAttribute("aria-label",rows.length?`Up Next: ${title}${rows.length>1?`, ${rows.length-1} more waiting`:""}. Open queue`:"Up Next is empty. Open queue");
+  const more=Math.max(0,(Number.isSafeInteger(total)?Math.max(total,rows.length):rows.length)-1);
+  const text=rows.length?(title+(more?` · +${more} more`:"")):"Nothing waiting";
+  const label=rows.length?`Up Next: ${title}${more?`, ${more} more waiting`:""}. Open queue`:"Up Next is empty. Open queue";
+  if(link.textContent!==text)link.textContent=text;
+  if(link.getAttribute("aria-label")!==label)link.setAttribute("aria-label",label);
 }
 let hostSettingsLoaded=false,hostSettingsLoading=false;
 function renderHostSettings(values){
@@ -3345,9 +3480,15 @@ async function loadHostSettings(){
     const response=await fetch("/api/settings",{credentials:"same-origin",cache:"no-store",headers:clientHeaders});
     const data=await response.json();
     if(!response.ok)throw Error(data.error||"Host settings are unavailable");
-    renderHostSettings(data.settings);$("hostSettingsControls").hidden=false;
-    $("hostSettingsStatus").textContent="Saved on this computer. Changes apply to its interface immediately.";
-  }catch(_){$("hostSettingsControls").hidden=true}
+    renderHostSettings(data.settings);
+    const controls=$("hostSettingsControls"),status=$("hostSettingsStatus");
+    if(controls)controls.hidden=false;
+    if(status)status.textContent="Saved on this computer. Changes apply to its interface immediately.";
+    const storage=$("hostStorageReadout"),path=$("hostStoragePath");
+    if(storage&&path&&typeof data.settings.storage_folder==="string"){
+      path.textContent=data.settings.storage_folder;storage.hidden=false;
+    }
+  }catch(_){const controls=$("hostSettingsControls");if(controls)controls.hidden=true}
   finally{hostSettingsLoaded=true;hostSettingsLoading=false}
 }
 async function saveHostSetting(key,input){
@@ -3379,7 +3520,7 @@ function renderRoomIdentity(room){
 }
 function renderRoom(room){lastRoom=room;renderRoomIdentity(room);renderGlance(room);if(window.updateTick)window.updateTick();renderHomePeople(room);const people=$("people");const participants=Array.isArray(room?.participants)?room.participants:[];
 const signature=JSON.stringify([room?.me?.id,participants.map(person=>[person.id,person.name,person.color,person.online])]);
-if(signature!==participantRenderKey){participantRenderKey=signature;people.replaceChildren();for(const person of participants){const chip=document.createElement("span");chip.className="person"+(person.online?"":" offline");const avatar=document.createElement("span");avatar.className="avatar";avatar.style.background=person.color;avatar.textContent=initials(person.name);const name=document.createElement("span");name.textContent=person.name+(room.me&&room.me.id===person.id?" (you)":"");chip.append(avatar,name);people.append(chip)}}const activity=$("activity");if(room&&room.activity){const filter=$("activityFilter").value,events=[...room.activity].filter(e=>activityMatches(e,filter)).slice(-12);$("activityEmpty").hidden=events.length>0||!room.activity.length;const keep=new Set(events.map(e=>e.seq));for(const [seq,line] of activityLines)if(!keep.has(seq)){line.remove();activityLines.delete(seq)}for(const event of events){let line=activityLines.get(event.seq);if(!line){line=document.createElement("div");line.className="ev";const time=document.createElement("time"),text=document.createElement("span");text.textContent=describe(event);line.append(time,text);activityLines.set(event.seq,line)}const time=line.firstChild;time.textContent=ago(event.at);time.title=new Date(event.at*1000).toLocaleString()}[...events].reverse().forEach((event,index)=>{const line=activityLines.get(event.seq);if(activity.children[index]!==line)activity.insertBefore(line,activity.children[index]||null)})}}
+if(signature!==participantRenderKey){participantRenderKey=signature;people.replaceChildren();for(const person of participants){const chip=document.createElement("span");chip.className="person"+(person.online?"":" offline");const avatar=document.createElement("span");avatar.className="avatar";avatar.style.background=person.color;avatar.textContent=initials(person.name);const name=document.createElement("span");name.textContent=person.name+(room.me&&room.me.id===person.id?" (you)":"");chip.append(avatar,name);people.append(chip)}}const activity=$("activity");if(room&&room.activity){const filter=$("activityFilter").value,events=[...room.activity].filter(e=>activityMatches(e,filter)).slice(-12);$("activityEmpty").hidden=events.length>0||!room.activity.length;const keep=new Set(events.map(e=>e.seq));for(const [seq,line] of activityLines)if(!keep.has(seq)){line.remove();activityLines.delete(seq)}for(const event of events){let line=activityLines.get(event.seq);if(!line){line=document.createElement("div");line.className="ev";const time=document.createElement("time"),text=document.createElement("span");text.textContent=describe(event);line.append(time,text);activityLines.set(event.seq,line)}const time=line.firstChild,label=ago(event.at);if(time.textContent!==label)time.textContent=label;if(time.dataset.at!==String(event.at)){time.dataset.at=String(event.at);time.title=new Date(event.at*1000).toLocaleString()}}[...events].reverse().forEach((event,index)=>{const line=activityLines.get(event.seq);if(activity.children[index]!==line)activity.insertBefore(line,activity.children[index]||null)})}}
 $("activityFilter").addEventListener("change",()=>{if(lastRoom)renderRoom(lastRoom)});
 function renderPeers(peers,available){
   const list=$("peers");
@@ -3479,31 +3620,77 @@ function extraTransportEnvelope(action,state,seek,volume){
 const extraTransportControls=[["seekBackTen","seek_back"],["seekForwardTen","seek_forward"],["toggleMute","mute"]];
 function renderExtraTransport(state){
   renderChapters(state);
+  renderAudioTracks(state);
   const valid=state&&typeof state.session_id==="string"&&/^[a-f0-9]{32}$/.test(state.session_id)&&
     Number.isSafeInteger(state.revision)&&state.revision>=0;
   for(const [id,action] of extraTransportControls){
-    const button=$(id);if(button)button.disabled=!valid||!shortcutCommand(action,state,0,0);
+    const button=$(id),disabled=!valid||!shortcutCommand(action,state,0,0);
+    if(button&&button.disabled!==disabled)button.disabled=disabled;
   }
 }
 function renderChapters(state){
   const row=$("chapterRow"),pick=$("chapterJump");if(!row||!pick)return;
   const list=state&&state.active&&state.can_seek&&Array.isArray(state.chapters)?state.chapters.filter(c=>c&&Number.isFinite(c.start)&&c.start>=0):[];
-  row.hidden=!list.length;if(!list.length)return;
-  if(pick===document.activeElement&&pick.options.length===list.length)return;
-  const sig=JSON.stringify(list);
-  if(pick.dataset.sig!==sig){
+  const valid=typeof state?.session_id==="string"&&/^[a-f0-9]{32}$/.test(state.session_id)&&
+    Number.isSafeInteger(state.revision)&&state.revision>=0;
+  const hidden=!list.length,disabled=hidden||!valid||!shortcutCommand("seek_forward",state,0,0);
+  if(row.hidden!==hidden)row.hidden=hidden;
+  if(pick.disabled!==disabled)pick.disabled=disabled;
+  // A focused select may retain the user's selection only for the same
+  // session and the same actual chapter choices, not merely the same count.
+  const sig=JSON.stringify([state?.session_id||"",list.map(c=>[c.start,c.title||"Chapter"])]);
+  const changed=pick.dataset.sig!==sig;
+  if(changed){
     pick.dataset.sig=sig;pick.textContent="";
     list.forEach((c,i)=>{const o=document.createElement("option");o.value=String(c.start);o.textContent=(i+1)+". "+(c.title||"Chapter")+" · "+clock(c.start);pick.append(o)});
   }
-  const pos=Number(state.position)||0;let at=0;list.forEach((c,i)=>{if(c.start<=pos+0.5)at=i});pick.selectedIndex=at;
-  pick.disabled=!shortcutCommand("seek_forward",state,0,0);
+  if(hidden||(!changed&&pick===document.activeElement))return;
+  const pos=Number(state.position)||0;let at=0;list.forEach((c,i)=>{if(c.start<=pos+0.5)at=i});
+  if(pick.selectedIndex!==at)pick.selectedIndex=at;
+}
+function renderAudioTracks(state){
+  const row=$("audioTrackRow"),pick=$("audioTrackJump");if(!row||!pick)return;
+  const tracks=state&&Array.isArray(state.audio_tracks)?state.audio_tracks.filter(t=>
+    t&&Number.isSafeInteger(t.index)&&t.index>=0&&t.index<=4096&&typeof t.label==="string"):[];
+  const valid=typeof state?.session_id==="string"&&/^[a-f0-9]{32}$/.test(state.session_id)&&
+    Number.isSafeInteger(state.revision)&&state.revision>=0;
+  const hidden=!tracks.length,disabled=hidden||!valid||!state.can_select_audio_track||state.busy;
+  if(row.hidden!==hidden)row.hidden=hidden;
+  if(pick.disabled!==disabled)pick.disabled=disabled;
+  const sig=JSON.stringify([state?.session_id||"",tracks.map(t=>[t.index,t.label])]);
+  const changed=pick.dataset.sig!==sig;
+  if(changed){
+    pick.dataset.sig=sig;pick.textContent="";
+    const automatic=document.createElement("option");automatic.value="-1";automatic.textContent="Auto (file default)";pick.append(automatic);
+    tracks.forEach(track=>{const option=document.createElement("option");option.value=String(track.index);option.textContent=track.label;pick.append(option)});
+  }
+  if(hidden||(!changed&&pick===document.activeElement))return;
+  const selected=Number.isSafeInteger(state.selected_audio_track)?state.selected_audio_track:-1;
+  const next=Array.from(pick.options).findIndex(option=>Number(option.value)===selected);
+  if(next>=0&&pick.selectedIndex!==next)pick.selectedIndex=next;
 }
 $("chapterJump")?.addEventListener("change",()=>{
   const pick=$("chapterJump"),state=shortcutState;
   if(busy||stalePage||!csrf||!state||!pick||pick.disabled||typeof state.session_id!=="string"||!Number.isSafeInteger(state.revision))return;
-  const start=Number(pick.value);if(!Number.isFinite(start)||start<0)return;
+  const start=Number(pick.value);if(!Number.isFinite(start)||start<0||!state.active||!state.can_seek||
+    !Array.isArray(state.chapters)||!state.chapters.some(c=>c&&c.start===start))return;
+  const signature=JSON.stringify([state.session_id,state.chapters.filter(c=>c&&Number.isFinite(c.start)&&c.start>=0).map(c=>[c.start,c.title||"Chapter"])]);
+  if(pick.dataset.sig!==signature)return;
   void act("seek",undefined,{client_id:extraTransportClient,command_id:"control-"+(++extraTransportSequence),
     expected_session_id:state.session_id,expected_revision:state.revision,payload:{value:start}});
+});
+$("audioTrackJump")?.addEventListener("change",()=>{
+  const pick=$("audioTrackJump"),state=shortcutState;
+  if(busy||stalePage||!csrf||!state||!pick||pick.disabled||!state.can_select_audio_track||
+    typeof state.session_id!=="string"||!Number.isSafeInteger(state.revision))return;
+  const value=Number(pick.value);
+  if(!Number.isSafeInteger(value)||value < -1 || value > 4096)return;
+  const tracks=Array.isArray(state.audio_tracks)?state.audio_tracks:[];
+  if(value!==-1&&!tracks.some(track=>track&&track.index===value))return;
+  const signature=JSON.stringify([state.session_id,tracks.filter(t=>t&&Number.isSafeInteger(t.index)&&t.index>=0&&t.index<=4096&&typeof t.label==="string").map(t=>[t.index,t.label])]);
+  if(pick.dataset.sig!==signature)return;
+  void act("audio_track",undefined,{client_id:extraTransportClient,command_id:"control-"+(++extraTransportSequence),
+    expected_session_id:state.session_id,expected_revision:state.revision,payload:{value}});
 });
 for(const [id,action] of extraTransportControls){
   $(id)?.addEventListener("click",()=>{
@@ -4023,6 +4210,35 @@ function transferView(phase,received=0,total=0,note="",queueOnly=$("uploadQueue"
   }
 }
 const MAX_UPLOAD_CHUNK_BYTES=8*1024*1024;
+const MIN_UPLOAD_CHUNK_BYTES=256*1024;
+const DEFAULT_UPLOAD_CHUNK_BYTES=1024*1024;
+const UPLOAD_CHUNK_TARGET_MS=750;
+function uploadDeviceChunkLimit(serverLimit=MAX_UPLOAD_CHUNK_BYTES,deviceMemory){
+  if(!validUploadChunkSize(serverLimit))serverLimit=MAX_UPLOAD_CHUNK_BYTES;
+  const memory=arguments.length>1?deviceMemory:
+    (typeof navigator!=="undefined"?navigator.deviceMemory:undefined);
+  const memoryLimit=Number.isFinite(memory)&&memory>0
+    ?Math.floor(memory*1024*1024):DEFAULT_UPLOAD_CHUNK_BYTES;
+  const limit=Math.min(MAX_UPLOAD_CHUNK_BYTES,serverLimit);
+  return Math.max(Math.min(MIN_UPLOAD_CHUNK_BYTES,limit),Math.min(limit,memoryLimit));
+}
+function initialUploadChunkSize(serverLimit=MAX_UPLOAD_CHUNK_BYTES,preferred=DEFAULT_UPLOAD_CHUNK_BYTES){
+  const limit=uploadDeviceChunkLimit(serverLimit);
+  const minimum=Math.min(MIN_UPLOAD_CHUNK_BYTES,limit);
+  const start=validUploadChunkSize(preferred)?preferred:DEFAULT_UPLOAD_CHUNK_BYTES;
+  return Math.max(minimum,Math.min(limit,start));
+}
+function nextUploadChunkSize(current,bytes,elapsedMs,serverLimit=MAX_UPLOAD_CHUNK_BYTES,deviceMemory){
+  const limit=uploadDeviceChunkLimit(serverLimit,deviceMemory);
+  const minimum=Math.min(MIN_UPLOAD_CHUNK_BYTES,limit);
+  if(!validUploadChunkSize(current)||!Number.isFinite(bytes)||bytes<=0||
+    !Number.isFinite(elapsedMs)||elapsedMs<=0)return Math.max(minimum,
+      Math.min(limit,validUploadChunkSize(current)?current:DEFAULT_UPLOAD_CHUNK_BYTES));
+  const target=Math.round((bytes/elapsedMs*UPLOAD_CHUNK_TARGET_MS)/(64*1024))*64*1024;
+  const lower=Math.max(minimum,Math.floor(current/2));
+  const upper=Math.min(limit,Math.ceil(current*1.5));
+  return Math.max(lower,Math.min(upper,Math.max(minimum,Math.min(limit,target))));
+}
 function validUploadChunkSize(size){
   return Number.isSafeInteger(size)&&size>0&&size<=MAX_UPLOAD_CHUNK_BYTES;
 }
@@ -4062,7 +4278,9 @@ async function restoreUpload(){
           showError("uploadStatus","Saved upload progress is invalid. Reload to check it again.");
           return;
         }
-        pendingUpload={...record,received:state.received,queueOnly:state.queue_only??record.queueOnly};
+        const serverLimit=validUploadChunkSize(state.chunk_size)?state.chunk_size:MAX_UPLOAD_CHUNK_BYTES;
+        pendingUpload={...record,chunkSize:initialUploadChunkSize(serverLimit,record.chunkSize),
+          received:state.received,queueOnly:state.queue_only??record.queueOnly};
         monitorText("transferFileName",record.name);
         monitorText("transferDelivery",pendingUpload.queueOnly?"Up Next requested":"Play now requested");
         transferEvent("Interrupted upload found; choose the original file to resume");
@@ -4235,14 +4453,15 @@ $("uploadButton").addEventListener("click",async()=>{
         transferView("prepare",0,file.size,"File "+(batchIndex+1)+" of "+batchFiles.length,queueOnly);
         showError("uploadStatus",`Preparing ${batchIndex+1}/${batchFiles.length}: ${file.name}…`);
         state=await uploadRequest("POST","/api/uploads",JSON.stringify({name:file.name,size:file.size,queue:queueOnly,cast_target:queueOnly?null:batchCastTarget,batch_index:batchIndex+1,batch_total:batchFiles.length}),json);
-        const {id,chunk_size:chunkSize}=state;
-        if(typeof id!=="string"||!/^[A-Za-z0-9_-]{32}$/.test(id)||!validUploadChunkSize(chunkSize))
+        const {id,chunk_size:serverLimit}=state;
+        if(typeof id!=="string"||!/^[A-Za-z0-9_-]{32}$/.test(id)||!validUploadChunkSize(serverLimit))
           throw Error("Upload setup returned invalid transfer parameters. Reload and retry.");
         if(state.queue_only===true&&!queueOnly){
           queueOnly=true;
           transferEvent("Another upload has the Play now lane; this file will join Up Next");
           monitorText("transferDelivery","Up Next — another upload has priority");
         }
+        const chunkSize=initialUploadChunkSize(serverLimit);
         pendingUpload={id,chunkSize,name:file.name,size:file.size,lastModified:file.lastModified,queueOnly,started:Date.now(),received:0};
         updateUploadControls();
         monitorText("transferOperation","Reading local file fingerprint");
@@ -4251,7 +4470,10 @@ $("uploadButton").addEventListener("click",async()=>{
         transferEvent("Host reserved storage; chunk size "+fileUnits(chunkSize));
       }
       if(state.queue_only===true){queueOnly=true;pendingUpload.queueOnly=true;}
-      const {id,chunkSize}=pendingUpload,path="/api/uploads/"+id;
+      const {id}=pendingUpload,path="/api/uploads/"+id;
+      const serverLimit=validUploadChunkSize(state.chunk_size)?state.chunk_size:MAX_UPLOAD_CHUNK_BYTES;
+      let chunkSize=initialUploadChunkSize(serverLimit,pendingUpload.chunkSize);
+      pendingUpload.chunkSize=chunkSize;
       if(!validUploadChunkSize(chunkSize)||!validUploadProgress(state.received,file.size))
         throw Error("Upload progress is invalid. Reload and choose the file again.");
       casting=!!state.ready_to_cast;
@@ -4260,10 +4482,13 @@ $("uploadButton").addEventListener("click",async()=>{
       pendingUpload.received=state.received;
       let milestone=Math.floor(state.received*4/file.size);
       while(state.received<file.size&&!cancelUpload){
-        const end=Math.min(state.received+chunkSize,file.size);
-        state=await sendChunk(path,file,state.received,end);
+        const offset=state.received,end=Math.min(offset+chunkSize,file.size),started=performance.now();
+        state=await sendChunk(path,file,offset,end);
+        const elapsed=Math.max(1,performance.now()-started);
         if(!validUploadProgress(state.received,file.size)||state.received!==end)
           throw Error("The SmoothCast computer reported an unexpected position. Resume to check where the upload got to.");
+        chunkSize=nextUploadChunkSize(chunkSize,end-offset,elapsed,serverLimit);
+        pendingUpload.chunkSize=chunkSize;
         pendingUpload.received=state.received;
         transferView("transfer",state.received,file.size,"",queueOnly);
         if(state.ready_to_cast&&!casting){

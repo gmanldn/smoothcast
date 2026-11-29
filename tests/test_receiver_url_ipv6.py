@@ -79,3 +79,18 @@ def test_classify_topology_cases():
     assert c(source="192.168.1.9", receiver="192.168.1.50", tcp_ok=True, discovered=False)[0] == "mdns_blocked"
     assert c(source="192.168.1.9", **base) == ("ok", "")
     assert c(source="10.0.0.9", receiver="192.168.1.50", tcp_ok=True, discovered=True)[0] == "ok"   # routed fine
+
+
+def test_classify_topology_uses_family_appropriate_subnet_and_rejects_family_mismatch():
+    import network_routes as nr
+    c = nr.classify_topology
+    assert c(source="fd00:1::2", receiver="fd00:1::9", tcp_ok=False,
+             discovered=None)[0] == "client_isolation"
+    assert c(source="fd00:1::2", receiver="fd00:2::9", tcp_ok=False,
+             discovered=None)[0] == "other_subnet"
+    assert c(source="192.168.1.25", receiver="fd00:1::9", tcp_ok=False,
+             discovered=None)[0] == "other_subnet"
+    assert c(source="fd00:1::2", receiver="not-an-address", tcp_ok=False,
+             discovered=None)[0] == "other_subnet"
+    assert c(source="192.168.1.25", receiver="192.168.1.41", tcp_ok=False,
+             discovered=None, netmask_bits=33)[0] == "other_subnet"

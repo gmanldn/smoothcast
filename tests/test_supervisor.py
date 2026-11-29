@@ -50,11 +50,24 @@ def test_unhealthy_service_restarts_after_backoff():
     s.start("mesh")
     assert s.tick()["mesh"] == sv.FAILED
     assert fake.starts == 1
+    assert fake.stops == 1                 # retire the failed instance before retry
     s.tick()
     assert fake.starts == 1            # backoff not elapsed
     now[0] = 5.0
     s.tick()
     assert fake.starts == 2            # restarted
+
+
+def test_unhealthy_service_that_cannot_stop_is_not_duplicated():
+    fake = Fake(healthy=False, hang=True)
+    s = sv.Supervisor(backoff_base=0.0, backoff_cap=0.0)
+    s.add("portal", fake, hard=0.05)
+    assert s.start("portal") == sv.RUNNING
+    assert s.tick()["portal"] == sv.STUCK
+    assert fake.stops == 1
+    s.tick()
+    assert fake.starts == 1                 # stuck instance is never started twice
+    fake.release.set()
 
 
 def test_start_failure_is_contained_and_restarts_are_capped():

@@ -229,7 +229,8 @@ def health_probe(stage: Path, *, installed: Path | None = None, env_ok=None, run
             root = Path(installed) if installed is not None else Path(__file__).resolve().parents[1]
             runtime = next((root / part for part in managed_probe.VENV_PYTHONS
                             if (root / part).is_file()), None)
-            env_ok = lambda candidate: managed_probe.default_probe(candidate, fallback_python=runtime)
+            def env_ok(candidate):
+                return managed_probe.default_probe(candidate, fallback_python=runtime)
         return bool(env_ok(stage))
     except Exception:  # noqa: BLE001 - an unverifiable stage must never be activated
         return False
@@ -446,17 +447,8 @@ SETTING = "auto_update_installed"      # config.json; requires explicit user con
 UNIT = "smoothcast-update"
 
 
-def _paths(installed: Path) -> None:
-    import sys
-    for sub in ("setup", "src"):
-        entry = str(Path(installed) / sub)
-        if entry not in sys.path:
-            sys.path.insert(0, entry)
-
-
 def setting_enabled(installed: Path) -> bool:
     import json
-    _paths(installed)
     try:
         import paths
         cfg = json.loads((paths.config_dir() / "config.json").read_text(encoding="utf-8"))
@@ -469,7 +461,6 @@ def setting_enabled(installed: Path) -> bool:
 def qualified_handoff(installed: Path) -> bool:
     """A saved direct cast, or an HLS cast whose server/encoder run outside the primary's service cgroup."""
     import json
-    _paths(installed)
     try:
         import paths
         state = json.loads((paths.cache_dir() / "session.json").read_text(encoding="utf-8"))
@@ -487,7 +478,6 @@ def qualified_handoff(installed: Path) -> bool:
 
 
 def gather_facts(installed: Path) -> dict:
-    _paths(installed)
     out = {"running_commit": None, "primaries": 1, "playback": True, "handoff_ok": False, "transfers": None}
     try:
         import checkout_refresh
@@ -495,11 +485,11 @@ def gather_facts(installed: Path) -> dict:
         import paths
         import version
         pids = launch.gui_instances(all_installations=True)
-        selected = launch.gui_instances(target=installed / "src" / "cast_control.py")
+        selected = launch.gui_instances(target=launched_app(installed))
         out["primaries"] = len(pids)
         # On-disk provenance is not the identity of imported Python code.
         if not pids:
-            out["running_commit"] = checkout_refresh.installed_revision(installed)
+            out["running_commit"] = managed_running_commit(installed) or checkout_refresh.installed_revision(installed)
         elif len(pids) == 1 and pids == selected:
             out["running_commit"] = version.live_revision(paths.cache_dir(), pids[0], installed)
         else:
@@ -551,9 +541,148 @@ def validate_staged(stage: Path, tip: str, installed_rev: str | None, *, run=sub
         return False
 
 
+def managed_running_commit(installed: Path) -> str | None:
+    """The commit the launcher will run from an activated generation, else None.
+
+    Cheap, probe-free view of ``active.json``: the release must still verify and
+    the recorded runtime must still match, mirroring the launcher's own gates
+    without running the GUI-free probe on every fact gathering.
+    """
+    try:
+        import managed_activation
+        import managed_startup
+        installed = Path(installed)
+        if not managed_startup.activated(installed):
+            return None
+        active = managed_activation.read_active(installed)
+        commit, runtime = active["current"], active["runtime"]
+        if commit is None:
+            return None
+        managed_activation.verify_release(installed, commit)
+        if runtime is not None and not managed_activation.runtime_matches(installed, runtime):
+            return None
+        return commit
+    except Exception:  # noqa: BLE001 - unreadable managed state means the flat tree
+        return None
+
+
+def launched_app(installed: Path) -> Path:
+    """The ``cast_control.py`` the launcher will run: the activated generation or the flat tree."""
+    commit = managed_running_commit(installed)
+    if commit is not None:
+        return Path(installed) / "releases" / commit / "src" / "cast_control.py"
+    return Path(installed) / "src" / "cast_control.py"
+
+
+def install_generation(installed: Path, stage: Path, tip: str, *, log=print) -> bool:
+    """Stage the candidate as a managed generation and activate it on the shared runtime.
+
+    Only ``active.json`` changes: the flat tree, user data and the running
+    primary are untouched, and the journal rolls the switch back if the
+    relaunched primary never acknowledges. Returns True once the switch is in
+    place (new or already-current); False means the caller should keep the
+    current build (``install_update`` then uses the bootstrap installer).
+    """
+    import managed_activation
+    import managed_generations
+    import managed_probe
+    import managed_source
+    import tempfile
+    installed = Path(installed)
+    runtime = managed_probe.install_runtime(installed)
+    if runtime is None:
+        log("SmoothCast update: no install-owned runtime; managed activation unavailable.")
+        return False
+    release = installed / "releases" / tip
+    if release.is_dir():
+        try:  # re-activation after a runtime repair, or a pending acknowledgement
+            active = managed_activation.read_active(installed)
+            if (active["current"] == tip and active["runtime"] is not None
+                    and managed_activation.runtime_matches(installed, active["runtime"])):
+                return True
+        except managed_activation.ActivationError:
+            return False
+    else:
+        try:
+            stamp = managed_source.commit_display_date(Path(stage), tip)
+            if stamp is None:
+                raise managed_source.SourceError("candidate commit date could not be verified")
+            with tempfile.TemporaryDirectory(prefix="smoothcast-generation-") as scratch:
+                entries = managed_source.export_manifest(Path(stage), tip, Path(scratch))
+                managed_source.require_free_space(installed, entries)
+                managed_generations.stage_local_snapshot(
+                    installed, Path(scratch) / "tree", tip, entries, commit_date=stamp)
+        except (managed_source.SourceError, managed_generations.StageError, OSError) as exc:
+            log(f"SmoothCast update: could not stage the managed generation ({exc}).")
+            return False
+    try:
+        managed_activation.activate(
+            installed, tip,
+            probe=lambda release: managed_probe.default_probe(release, fallback_python=runtime),
+            runtime=runtime)
+    except managed_activation.ActivationError as exc:
+        log(f"SmoothCast update: managed activation refused ({exc}).")
+        return False
+    log(f"SmoothCast update: {tip[:12]} staged and activated as a managed generation.")
+    return True
+
+
+def rollback_managed_switch(installed: Path, tip: str, *, log=print) -> bool:
+    """Explicitly roll back a switched managed generation whose primary never confirmed.
+
+    The updater that activated ``tip`` still holds the activation lease, so the
+    rollback happens now instead of waiting for the next launch to settle it.
+    Returns True only when this call rolled the switch back.
+    """
+    try:
+        import managed_activation
+        journal = managed_activation.pending_transaction(installed)
+        if journal is None or journal.get("to") != tip:
+            return False
+        managed_activation.rollback(installed, journal["txn"])
+        return True
+    except managed_activation.ActivationError as exc:
+        log(f"SmoothCast update: managed rollback deferred ({exc}).")
+        return False
+
+
+def defer_managed_switch(installed: Path, tip: str, *, log=print) -> bool | None:
+    """Defer an idle managed switch until its exact new primary acknowledges."""
+    try:
+        import managed_activation
+        journal = managed_activation.pending_transaction(installed)
+        if journal is None:
+            return None  # compatibility installation was updated in place
+        if journal.get("to") != tip:
+            return False
+        managed_activation.defer_for_launch(installed, journal["txn"], tip)
+        return True
+    except managed_activation.ActivationError as exc:
+        log(f"SmoothCast update: managed launch acknowledgement deferred ({exc}).")
+        return False
+
+
+def install_update(installed: Path, stage: Path, tip: str, *, log=print) -> bool:
+    """Install a qualified candidate: managed generation when compatible, else bootstrap copy.
+
+    The managed path (#579/#581) never mutates the flat tree; the bootstrap
+    installer remains the compatibility path for candidates the install-owned
+    runtime cannot run yet, such as a build that adds a dependency.
+    """
+    import checkout_refresh
+    if checkout_refresh.installed_revision(Path(installed)) == tip:
+        return install_build(installed, stage, tip, log=log)
+    try:
+        if install_generation(installed, stage, tip, log=log):
+            return True
+    except Exception as exc:  # noqa: BLE001 - managed refusal must never break flat installs
+        log("SmoothCast update: managed activation failed safely "
+            f"({type(exc).__name__}); using the bootstrap installer.")
+    return install_build(installed, stage, tip, log=log)
+
+
 def install_build(installed: Path, stage: Path, tip: str, *, run=subprocess.run, log=print) -> bool:
     """Install the staged build with the platform's own bootstrap (primary not running). True when verified."""
-    _paths(installed)
     import checkout_refresh
     target = target_name()
     if target is None:
@@ -605,7 +734,6 @@ def _prune_snapshots(root: Path, *, keep: int = 2) -> None:
 
 def snapshot_install(installed: Path, cache_root: Path, *, log=print) -> Path | None:
     """Copy the current app-managed sources for rollback. Never touches .venv or user data."""
-    _paths(installed)
     import checkout_refresh
     import install_location
     import shutil
@@ -647,7 +775,6 @@ def snapshot_install(installed: Path, cache_root: Path, *, log=print) -> Path | 
 
 def restore_install(installed: Path, snapshot: Path, previous: str, *, log=print) -> bool:
     """Restore the pre-update sources from the snapshot and re-prove the exact revision."""
-    _paths(installed)
     import checkout_refresh
     import install_location
     installed, snapshot = Path(installed), Path(snapshot)
@@ -673,12 +800,78 @@ def _verify_or_rollback(installed: Path, tip: str, previous: str | None, snapsho
         # Never replace sources underneath a live process; it may still confirm late.
         log("SmoothCast update: a running node has not confirmed; leaving sources untouched.")
         return False
+    if rollback_managed_switch(installed, tip, log=log):
+        # The switch (and its lease) belong to this updater: undo it now instead
+        # of leaving the journal for the next launch to settle.
+        log(f"SmoothCast update: {tip[:12]} did not confirm; managed switch rolled back.")
+        fallback = managed_running_commit(installed) or previous
+        try:
+            relaunch(installed)
+        except OSError as exc:
+            log(f"SmoothCast update: previous build selected, but relaunch failed ({type(exc).__name__}).")
+            return False
+        if fallback:
+            await_live_build(installed, fallback, log=log)
+        return False
     if previous and snapshot is not None:
         log(f"SmoothCast update: {tip[:12]} did not confirm; rolling back to {previous[:12]}.")
         if restore_install(installed, snapshot, previous, log=log):
-            relaunch(installed)
+            try:
+                relaunch(installed)
+            except OSError as exc:
+                log(f"SmoothCast update: previous sources restored, but relaunch failed ({type(exc).__name__}).")
+                return False
             await_live_build(installed, previous, log=log)
     return False
+
+
+def install_idle(installed: Path, stage: Path, tip: str, *, log=print) -> bool:
+    """Update a closed application without launching it; restore on failure."""
+    import checkout_refresh
+    import launch
+    import paths
+    if launch.gui_instances(all_installations=True):
+        return False
+    previous = checkout_refresh.installed_revision(installed)
+    snapshot = snapshot_install(installed, paths.cache_dir(), log=log) if previous else None
+    if previous and snapshot is None:
+        log("SmoothCast update: rollback copy unavailable; idle installation deferred.")
+        return False
+    if launch.gui_instances(all_installations=True):
+        return False
+    if install_update(installed, stage, tip, log=log):
+        deferred = defer_managed_switch(installed, tip, log=log)
+        if deferred is None or deferred:
+            return True
+        rollback_managed_switch(installed, tip, log=log)
+    if previous and snapshot is not None and not launch.gui_instances(all_installations=True):
+        if not restore_install(installed, snapshot, previous, log=log):
+            log("SmoothCast update: idle installation rollback failed.")
+    return False
+
+
+def _launch_after_install(installed: Path, tip: str, previous: str | None,
+                          snapshot: Path | None, ok: bool, launch_app, *, log=print) -> bool:
+    """Recover even when installation or spawning the control plane fails."""
+    if not ok and previous and snapshot is not None:
+        import launch
+        if launch.gui_instances(all_installations=True):
+            log("SmoothCast update: a node is running; refusing failed-install restoration.")
+            return False
+        # A nonzero bootstrap exit does not prove that the old sources survived.
+        if not restore_install(installed, snapshot, previous, log=log):
+            log("SmoothCast update: failed installation could not be restored; refusing to launch.")
+            return False
+    try:
+        (launch_app or relaunch)(installed)
+    except OSError as exc:
+        log(f"SmoothCast update: could not launch the control plane ({type(exc).__name__}).")
+        if launch_app is None and target_name() == "linux" and ok:
+            return _verify_or_rollback(installed, tip, previous, snapshot, log=log)
+        return False
+    if ok and launch_app is None and target_name() == "linux":
+        return _verify_or_rollback(installed, tip, previous, snapshot, log=log)
+    return ok
 
 
 def relaunch(installed: Path) -> None:
@@ -722,9 +915,10 @@ def await_live_build(installed: Path, tip: str, *, timeout: float = 60.0,
     import paths
     import version
     deadline = time.monotonic() + timeout
+    target = launched_app(installed)  # resolved once: the launcher already chose this build
     while True:
         pids = launch.gui_instances(all_installations=True)
-        selected = launch.gui_instances(target=installed / "src" / "cast_control.py")
+        selected = launch.gui_instances(target=target)
         if len(pids) == 1 and pids == selected:
             if version.live_revision(paths.cache_dir(), pids[0], installed) == tip:
                 log(f"SmoothCast update: running build {tip[:12]} acknowledged first paint.")
@@ -741,7 +935,6 @@ def handoff_and_install(installed: Path, stage: Path, tip: str, *, log=print, ti
 
     If it does not hand off, nothing is changed. If the install fails, the previous build is relaunched.
     """
-    _paths(installed)
     import checkout_refresh
     import launch
     import paths
@@ -779,22 +972,24 @@ def handoff_and_install(installed: Path, stage: Path, tip: str, *, log=print, ti
         restart_intent.clear(cache)        # the old primary keeps running, untouched
         log("SmoothCast update: the running node did not hand off; it is untouched.")
         return False
-    ok = (install or install_build)(installed, stage, tip)
+    ok = (install or install_update)(installed, stage, tip)
     if not ok:
         log("SmoothCast update: could not verify the new build; restarting the previous one.")
-    (launch_app or relaunch)(installed)
-    if ok and launch_app is None and target_name() == "linux":
-        return _verify_or_rollback(Path(installed), tip, previous, snapshot, log=log)
-    return ok
+    return _launch_after_install(Path(installed), tip, previous, snapshot, ok, launch_app, log=log)
 
 
 # ---- systemd user timer ---------------------------------------------------------------------
 
 def unit_files(installed: Path, python: str) -> dict[str, str]:
-    runner = Path(installed) / "setup" / "auto_update.py"
+    installed = Path(installed).resolve()
+    runner = installed / "setup" / "auto_update.py"
+    # Anchor runtime imports to this checkout through the service environment.
+    # Do not restore the removed sys.path mutation inside setup code.
     service = (
         "[Unit]\nDescription=SmoothCast self-update check (stage, then switch only when safe)\n\n"
-        f"[Service]\nType=oneshot\nExecStart={python} {runner} --run\n"
+        f"[Service]\nType=oneshot\nWorkingDirectory={_unit_path(installed)}\n"
+        "Environment=PYTHONPATH=setup:src\n"
+        f"ExecStart={_unit_quote(python)} {_unit_quote(runner)} --run\n"
         "KillMode=process\nNice=10\nIOSchedulingClass=idle\nTimeoutStartSec=3600\n")
     timer = (
         "[Unit]\nDescription=Check for a newer SmoothCast develop build every 10 minutes\n\n"
@@ -803,9 +998,26 @@ def unit_files(installed: Path, python: str) -> dict[str, str]:
     return {f"{UNIT}.service": service, f"{UNIT}.timer": timer}
 
 
+def _unit_quote(value: str | Path) -> str:
+    """Quote a systemd argument and prevent specifier expansion in paths."""
+    value = str(value)
+    if any(char in value for char in "\0\r\n"):
+        raise ValueError("systemd unit arguments cannot contain control line breaks")
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%") + '"'
+
+
+def _unit_path(value: str | Path) -> str:
+    """Encode a systemd path value; quotes are not delimiters for this setting."""
+    value = str(value)
+    if any(char in value for char in "\0\r\n"):
+        raise ValueError("systemd unit paths cannot contain control line breaks")
+    return (value.replace("\\", r"\x5c").replace('"', r"\x22")
+            .replace(" ", r"\x20").replace("\t", r"\x09").replace("%", "%%"))
+
+
 def install_timer(installed: Path, *, home: Path | None = None, python: str | None = None,
                   enable=True, run=subprocess.run) -> list[Path]:
-    """Write the user units and enable the timer. Linux/systemd only; returns the files written."""
+    """Write user units and verify scheduling; raise OSError if systemd cannot activate them."""
     import sys
     base = Path(home) if home else Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
     unit_dir = base / "systemd" / "user"
@@ -819,11 +1031,16 @@ def install_timer(installed: Path, *, home: Path | None = None, python: str | No
         written.append(target)
     if enable:
         for cmd in (["systemctl", "--user", "daemon-reload"],
-                    ["systemctl", "--user", "enable", "--now", f"{UNIT}.timer"]):
+                    ["systemctl", "--user", "enable", "--now", f"{UNIT}.timer"],
+                    ["systemctl", "--user", "is-enabled", "--quiet", f"{UNIT}.timer"],
+                    ["systemctl", "--user", "is-active", "--quiet", f"{UNIT}.timer"]):
             try:
-                run(cmd, capture_output=True, timeout=30, check=False)
-            except (OSError, subprocess.SubprocessError):
-                break
+                run(cmd, capture_output=True, timeout=30, check=True)
+            except (OSError, subprocess.SubprocessError) as exc:
+                # Units may exist on disk without a usable user manager. Never
+                # let bootstrap advertise scheduling success in that case.
+                status = f"exit {exc.returncode}" if isinstance(exc, subprocess.CalledProcessError) else type(exc).__name__
+                raise OSError(f"systemctl --user {cmd[2]} failed ({status})") from exc
     return written
 
 
@@ -848,14 +1065,13 @@ def pid_alive(pid: int) -> bool:
 def apply_staged(installed: Path, tip: str, *, wait_pid: int | None = None, stage_root: Path | None = None,
                  wait_s: float = 45.0, alive=pid_alive, sleep=time.sleep, install=None,
                  launch_app=None, verdict_fn=None, probe_fn=health_probe, validate_fn=None,
-                 ready=None, log=print) -> bool:
+                 ready=None, primaries=None, log=print) -> bool:
     """Detached helper: wait for the GUI that asked, install the staged build, relaunch. Never kills anything.
 
     A failed install still relaunches the previous build (the installer rolls itself back).
     """
     if not _SHA.fullmatch(tip or ""):
         return False
-    _paths(installed)
     if stage_root is None:
         import paths
         stage_root = paths.cache_dir() / "staged-develop"
@@ -901,13 +1117,18 @@ def apply_staged(installed: Path, tip: str, *, wait_pid: int | None = None, stag
                 log("SmoothCast update: the running node did not exit; it is untouched.")
                 return False
             sleep(0.1)
-    ok = (install or install_build)(installed, stage, tip)
+    if primaries is not None:
+        try:
+            clear = not primaries()
+        except Exception:  # noqa: BLE001 - unknown process state must defer installation
+            clear = False
+        if not clear:
+            log("SmoothCast update: another primary is running or process state is unknown; installation deferred.")
+            return False
+    ok = (install or install_update)(installed, stage, tip)
     if not ok:
         log("SmoothCast update: could not verify the new build; restarting the previous one.")
-    (launch_app or relaunch)(installed)
-    if ok and launch_app is None and target_name() == "linux":
-        return _verify_or_rollback(Path(installed), tip, previous, snapshot, log=log)
-    return ok
+    return _launch_after_install(Path(installed), tip, previous, snapshot, ok, launch_app, log=log)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -926,8 +1147,14 @@ def main(argv: list[str] | None = None) -> int:
         print("SmoothCast update: automatic updates are Linux-only for now (UNVERIFIED elsewhere).")
         return 0
     if args.install_timer:
-        for path in install_timer(installed):
+        try:
+            written = install_timer(installed)
+        except OSError as exc:
+            print(f"SmoothCast update: timer not verified ({exc}).", file=sys.stderr)
+            return 1
+        for path in written:
             print(f"SmoothCast update: wrote {path}")
+        print("SmoothCast update: timer enabled and active; automatic installation requires consent.")
         return 0
     if args.run or args.apply:
         import install_location
@@ -943,23 +1170,23 @@ def main(argv: list[str] | None = None) -> int:
         try:
             with install_location.update_lock(installed):
                 if args.apply:
-                    _paths(installed)
                     import checkout_refresh
+                    import launch
                     return 0 if apply_staged(installed, args.apply, wait_pid=args.wait_pid,
                                              ready=signal_ready if args.ready_fd is not None else None,
+                                             primaries=lambda: launch.gui_instances(all_installations=True),
                                              verdict_fn=qualified_regression,
                                              probe_fn=lambda stage: health_probe(stage, installed=installed),
                                              validate_fn=lambda stage, tip: validate_staged(
                                                  stage, tip, checkout_refresh.installed_revision(installed))) else 1
                 if args.run:
-                    _paths(installed)
                     import paths
                     import checkout_refresh
                     stage_root = paths.cache_dir() / "staged-develop"
                     run_once(installed, stage_root=stage_root, facts=gather_facts,
                              tip_fn=lambda: latest_qualified_tip(stage_root, checkout_refresh.installed_revision(installed)),
                              flip=lambda s, t: handoff_and_install(installed, s, t),
-                             apply=lambda s, t: install_build(installed, s, t), enabled=setting_enabled(installed),
+                             apply=lambda s, t: install_idle(installed, s, t), enabled=setting_enabled(installed),
                              verdict_fn=qualified_regression,
                              probe_fn=lambda stage: health_probe(stage, installed=installed),
                              validate_fn=lambda stage, tip: validate_staged(

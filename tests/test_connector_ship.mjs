@@ -12,7 +12,7 @@ const row=(id,issue,body)=>({id,issue_url:"https://api.github.com/repos/gmanldn/
   body,created_at:"2026-11-24T06:55:00Z",updated_at:"2026-11-24T06:55:00Z"});
 const mine=row(1,598,"<!-- sc-claim v1 agent=test ttl=30 files=src/foo.py -->");
 test("valid plan and scoped live lease",()=>{validate(p);leaseCheck([mine],p,now)});
-test("no version writes or path traversal",()=>{for(const path of ["src/version.py","src/../foo.py",".git/config"])assert.throws(()=>validate({...p,changes:[{...p.changes[0],path}]}))});
+test("no version writes or path traversal",()=>{for(const path of ["src/version.py","CHANGELOG.md","src/../foo.py",".git/config"])assert.throws(()=>validate({...p,changes:[{...p.changes[0],path}]}))});
 test("no duplicate paths",()=>assert.throws(()=>validate({...p,changes:[...p.changes,...p.changes]})));
 test("no absent or expired lease",()=>{assert.throws(()=>leaseCheck([],p,now));assert.throws(()=>leaseCheck([mine],p,now+3600000))});
 test("release wins in comment ID order",()=>assert.throws(()=>leaseCheck([row(2,598,"<!-- sc-release v1 agent=test -->"),mine],p,now)));
@@ -56,7 +56,6 @@ test("invalid ID and oversized page fail closed",async()=>{
 function transport({changelog=false}={}){
   const previousAnchor=id("8"), previousCommitDate="2026-11-24T06:58:00Z";
   const baseLog="# Changelog\n\n<!-- sc-changelog-through: "+previousAnchor+" -->\n";
-  let candidateLog;
   const baseTree=id("c"), newTree=id("d"), candidate=id("e"), newBlob=id("f");
   const comments=[mine], counters={trees:0,commits:0,updates:0};
   const state={head:p.base,parents:[{sha:p.base}],message:"fix (Refs #598)",updateMode:"ok",hidePending:false,raceAfterPending:false};
@@ -75,32 +74,22 @@ function transport({changelog=false}={}){
       if(path==="/git/trees/"+baseTree+"?recursive=1")
         return {sha:baseTree,truncated:false,tree:[leaf("src/version.py",baseBlob),
           ...(changelog?[leaf("CHANGELOG.md",blobSha(baseLog))]:[])]};
-      if(path==="/git/trees/"+newTree+"?recursive=1")return {sha:newTree,truncated:false,tree:[leaf("src/version.py",newVersionBlob),leaf("src/foo.py","f"),
-        ...(changelog?[leaf("CHANGELOG.md",blobSha(candidateLog))]:[])]};
+      if(path==="/git/trees/"+newTree+"?recursive=1")return {sha:newTree,truncated:false,tree:[leaf("src/version.py",baseBlob),leaf("src/foo.py","f"),
+        ...(changelog?[leaf("CHANGELOG.md",blobSha(baseLog))]:[])]};
       if(path.startsWith("/compare/"+candidate+"..."))return {status:"behind",behind_by:1};
       throw Error("unexpected GET "+path);
     },
     file:async(ref,path)=>{
       if(changelog&&path==="CHANGELOG.md"){
-        const content=ref===candidate?candidateLog:baseLog;
+        const content=baseLog;
         return {sha:blobSha(content),content};
       }
-      if(path==="src/version.py"){if(ref===candidate)return {sha:newVersionBlob,content:VERSION39};assert.equal(ref,p.base);return {sha:baseBlob,content:VERSION38}}
+      if(path==="src/version.py"){if(ref===candidate)return {sha:baseBlob,content:VERSION38};assert.equal(ref,p.base);return {sha:baseBlob,content:VERSION38}}
       assert.equal(ref,candidate);assert.equal(path,"src/foo.py");return {sha:newBlob,content:p.changes[0].content}
     },
     tree:async(base,changes)=>{
       assert.equal(base,baseTree);
-      const expected=[{path:"src/foo.py",mode:"100644",type:"blob",content:"pass\n"},
-        {path:"src/version.py",mode:"100644",type:"blob",content:VERSION39}];
-      if(changelog){
-        const log=changes.find(change=>change.path==="CHANGELOG.md");
-        candidateLog=log.content;
-        assert.ok(candidateLog.includes("sc-changelog-through: "+p.base));
-        assert.ok(candidateLog.includes("fix: concurrent change"));
-        assert.ok(candidateLog.includes("/commit/"+p.base));
-        assert.ok(candidateLog.includes("fix (Refs #598) <!-- sc-changelog-pending -->"));
-        expected.push({path:"CHANGELOG.md",mode:"100644",type:"blob",content:candidateLog});
-      }
+      const expected=[{path:"src/foo.py",mode:"100644",type:"blob",content:"pass\n"}];
       assert.deepEqual(changes,expected);
       counters.trees++;
       return newTree;
@@ -133,7 +122,7 @@ test("prepare and ship verify candidate, persist receipt, and replay without dup
   await ship(t.api,p,c);
   assert.deepEqual(t.counters,{trees:1,commits:1,updates:1});
   assert.equal(t.comments.length,3);
-  assert.match(t.comments.at(-1).body,/Version: 2\.0\.39 \(incremented\)/);
+  assert.match(t.comments.at(-1).body,/Version: 2\.0\.38 \(unchanged; release lane only\)/);
 });
 test("stale base prevents immutable object creation",async()=>{
   const t=transport();t.state.head=id("9");

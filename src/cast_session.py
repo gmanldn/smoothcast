@@ -2,7 +2,6 @@
 """Cast sessions, transport, seeking and window modes."""
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
 
 import gi
 
@@ -12,19 +11,16 @@ gi.require_version("Adw", "1")
 from gi.repository import GLib
 import pathlib
 
-from async_jobs import UserFacingError
 from cast_ab_repeat_ui import AbRepeatUiMixin
+from cast_path import CastPathMixin
 from cast_remote_url import RemoteUrlCastMixin
-from utils import pretty_title
-import threading
+from cast_session_controls import SessionControlsMixin
 
 import time
 
-import capability_gate
 import cast_recovery
 import castctl
 import command_trace
-import errors
 
 import dlna
 
@@ -40,30 +36,23 @@ import subtitle_restart
 import playback_state
 import settings
 
-import watch_history
 
 import progress_model
 
-import direct_probe
-import receiver_memory
 
 import stream_watchdog
 
 import hls_pause_recovery
-import fingerprint
-import hdr_tonemap
 import picture_adjustments
 
-import preflight
-import queue_metadata
 import reliability_metrics
 
 import cast_failure_code
 
-from cast_widgets import CONFIG_DIR, save_config, fmt_time, Async
+from cast_widgets import save_config, fmt_time, Async
 
 
-class SessionMixin(AbRepeatUiMixin, RemoteUrlCastMixin):
+class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteUrlCastMixin):
     def cast_selected(self) -> None:
         path = None
         if self.selected_index is not None and self.selected_index < len(self.queue):
@@ -83,380 +72,9 @@ class SessionMixin(AbRepeatUiMixin, RemoteUrlCastMixin):
         self._cast_path(pathlib.Path(path), start_at)
 
 
-    def _cast_path(self, path: pathlib.Path, offset: float | None = None) -> str | None:
-        """Submit cast preparation; return a safe reason for immediate rejection.
-
-        None means the background preparation was submitted, not that the
-        receiver is playing. Desktop callers already receive toast feedback.
-        """
-        # None resumes; zero rewinds.
-        offset = playback_state.start_offset(
-            offset, watch_history.saved_position(
-                self.cfg, path, fingerprint.KEYS.get(path)))
-        if self.busy:
-            reason = "Hold on — finishing the last command"
-            self.toast(reason)
-            return reason
-        if not self._device().strip():
-            reason = "Choose a room receiver before casting"
-            self.toast(reason, error=True)
-            return reason
-        self._last_cast_path = path  # for the failure toast's one-click retry
-        if str(path) == self._local_video_path and self.session is None:
-            stream = self._local_stream()
-            if stream is not None and stream.is_prepared():
-                offset = max(0.0, stream.get_timestamp() / 1_000_000)
-        self._unload_local_video()
-        self.local_playback.stop()
-        self._preview_generation += 1
-        self._preview_pending = None
-        self._preview_position = offset
-        self.busy = True
-        self._finished_handled = False
-        device = self._device()
-        self._cast_feedback = {"receiver": device, "state": "preparing",
-                               "message": "Preparing media and connecting to the room receiver."}
-        renderer = self._dlna_renderer(device)
-        reliability_metrics.start_attempt(self, "dlna" if renderer is not None else "cast")
-        cancel = threading.Event()
-        self._dlna_cancel = cancel
-        if renderer is not None:
-            self.np_meta.set_text(
-                "Preparing DLNA MP4 (may require a full-film conversion). Press Stop to cancel."
-            )
-            self._console(f"DLNA handoff to {renderer.name}: preparing compatible MP4")
-        # Publish cancellability for Cast as well as DLNA before worker submission.
-        self._refresh_controls()
-        if device.startswith("DLNA · ") and renderer is None:
-            reason = "DLNA receiver is not currently discovered; scan your network again"
-            self._cast_preflight_failed(reason)
-            return reason
-        device_ip = self._device_host(device)
-        cfg = dict(self.cfg)  # Background task must use a consistent snapshot.
-        typed = settings.Settings.from_config(cfg)
-        previous = self.session
-        prewarmed_entry = getattr(self, "_media_cache", {}).get(str(path))
-        display_name = getattr(self, "_portal_queue_display_names", {}).get(str(path))
-        subs_mode = cfg["subs"]
-        # Keep immediate validation of an explicitly selected subtitle, but
-        # defer automatic directory scanning to the cast worker.
-        picked_subs_path = self._resolve_subs(path) if subs_mode == "pick" else None
-        if subs_mode == "pick" and picked_subs_path is None:
-            reason = "Selected subtitle file is missing or unsupported; choose a valid .srt"
-            self._cast_preflight_failed(reason)
-            return reason
-        delay = subtitle_delay.get(cfg, path)
-        adelay = audio_delay.get(cfg, path)
-        preset = subtitle_style.from_config(cfg)
-        speed = typed.playback.speed
-        rotation = streamer.normalize_rotation(cfg.get("rotation", 0))
-        aspect_mode = cfg.get("aspect_override", "original")
-        saved_audio = cfg.get("audio_track_by_file")
-        requested_audio = (saved_audio.get(str(path), -1)
-                           if isinstance(saved_audio, dict) else -1)
-        audio_track = requested_audio if type(requested_audio) is int and requested_audio >= 0 else -1
-        learned = receiver_memory.ReceiverMemory(CONFIG_DIR / receiver_memory.STATE_NAME)
-        picture_config = picture_adjustments.for_path(cfg, path)
-        use_direct = (
-            bool(cfg["direct"]) and cfg["audio"] == "original"
-            and speed == 1.0 and rotation == 0 and audio_track < 0 and not adelay
-            and not picture_adjustments.active(picture_config)
-            and not getattr(self, "_portal_early", False)
-            and not getattr(self, "_force_transcode_once", False)
-        )
-        self._force_transcode_once = False  # one-shot override from the retry button
-        self._attempt_mode = "direct" if use_direct else "transcode"
-        if not getattr(self, "_retry_in_flight", False):
-            self._cast_tried = []  # a fresh user-initiated cast starts a new attempt history
-        self._retry_in_flight = False
-        def work():
-            if cancel.is_set():
-                raise streamer.StreamError("Cast cancelled before receiver handoff")
-            # These bounded, read-only checks do not depend on one another.
-            # Collect in their former order so simultaneous failures keep a
-            # predictable user-facing cause.
-            with ThreadPoolExecutor(max_workers=3, thread_name_prefix="cast-preflight") as workers:
-                subs_future = workers.submit(
-                    self._resolve_subs, path, config=cfg,
-                ) if subs_mode == "auto" else None
-                media_future = workers.submit(
-                    queue_metadata.media_for_cast, prewarmed_entry, path,
-                    lambda source: streamer.ffprobe(source, cancel=cancel),
-                )
-                ffmpeg_future = workers.submit(streamer.require_compatible_ffmpeg)
-                try:
-                    subs_path = subs_future.result() if subs_future is not None else picked_subs_path
-                    media, prewarm_fingerprint = media_future.result()
-                    ffmpeg_future.result()
-                except Exception:  # noqa: BLE001 - cancel the sibling checks, then re-raise
-                    for future in (subs_future, media_future, ffmpeg_future):
-                        if future is not None:
-                            future.cancel()
-                    raise
-            if cancel.is_set():
-                raise streamer.StreamError("Cast cancelled before receiver handoff")
-            burn = subs_path is not None and (
-                bool(cfg["burn_subs"]) or subs_path.suffix.lower() not in streamer.CAST_SUBTITLE_EXTS
-                or delay != 0 or preset != subtitle_style.DEFAULT
-            )
-            # Reject an FFmpeg without HDR filters before stopping an owned cast.
-            try:
-                hdr_tonemap.require_available(media)
-            except hdr_tonemap.TonemapUnavailable as exc:
-                raise errors.coded(streamer.StreamError(str(exc)), exc.code) from exc
-            effective_subs_path, effective_burn = streamer.audio_cast_options(
-                media, subs_mode, subs_path, burn, dlna=renderer is not None)
-            if audio_track >= 0 and streamer.preferred_audio_track(media, audio_track) is None:
-                raise UserFacingError(
-                    "The selected audio track is no longer in this film. Choose Auto or another track.",
-                    code="media.audio_track_missing",
-                )
-            music_enabled = streamer.schedule_music_analysis(
-                path, media, audio_track, self, cfg)
-            embedded = None
-            if subs_mode == "embedded" or (subs_mode == "auto" and subs_path is None):
-                saved = cfg.get("subtitle_track_by_file") or {}
-                requested = saved.get(str(path), -1) if isinstance(saved, dict) and subs_mode == "embedded" else -1
-                embedded = streamer.preferred_embedded_subtitle(media, requested)
-                if subs_mode == "embedded" and embedded is None:
-                    raise UserFacingError(
-                        "The selected subtitle track is unavailable. Choose another track or turn subtitles off.",
-                        code="subtitle.unavailable",
-                    )
-            if path.suffix.lower() == ".mkv":
-                # Report caption/decoder failures before touching the receiver.
-                fingerprint = preflight.fingerprint(
-                    path, audio_track_index=audio_track, subs_file=effective_subs_path,
-                    burn_subs=effective_burn,
-                    embedded_subtitle_index=embedded.index if embedded else None,
-                )
-                if fingerprint not in self._preflight_ok:
-                    preflight.check_media(
-                        media, audio_track_index=audio_track,
-                        subs_file=effective_subs_path, burn_subs=effective_burn,
-                        embedded_subtitle_index=embedded.index if embedded else None,
-                    )
-                    if len(self._preflight_ok) >= 256:
-                        self._preflight_ok.clear()
-                    self._preflight_ok.add(fingerprint)
-            if renderer is not None:
-                if speed != 1.0 or rotation != 0:
-                    raise UserFacingError(
-                        "This receiver needs normal speed and unrotated video. Reset those settings and try again.",
-                        code="cast.settings_unsupported",
-                    )
-                try:
-                    media_type = dlna.negotiate_media_type(renderer)
-                except dlna.DlnaError as exc:
-                    raise UserFacingError(
-                        "The receiver advertises no supported MP4 or MPEG-TS format. Choose another receiver.",
-                        code="cast.no_supported_format",
-                    ) from exc
-                if cancel.is_set():
-                    raise dlna.DlnaError("DLNA preparation cancelled")
-            if self._closing:
-                raise streamer.StreamError("Cast cancelled because SmoothCast is closing")
-            if cancel.is_set():
-                raise streamer.StreamError("Cast cancelled before replacing current playback")
-            if (prewarm_fingerprint is not None and
-                    queue_metadata.file_fingerprint(path) != prewarm_fingerprint):
-                raise UserFacingError("The queued film changed. Try casting it again.", code="media.changed")
-            if previous is not None:
-                previous.stop(device, send_stop=previous.mode == "dlna")
-            if cancel.is_set():
-                raise streamer.StreamError("Cast cancelled before receiver handoff")
-            if self._closing:
-                raise streamer.StreamError("Cast cancelled because SmoothCast is closing")
-            session = dlna.Session() if renderer is not None else streamer.Session()
-            title = queue_metadata.media_title(path, media, display_name, fallback=pretty_title(path))
-
-            def stop_if_cancelled_after_start():
-                if cancel.is_set():
-                    session.stop(device, send_stop=True)
-                    raise streamer.StreamError("Cast cancelled during receiver handoff")
-
-            try:
-                if renderer is not None:
-                    audio_choice = streamer.preferred_audio_track(media, audio_track)
-                    session.start(
-                        media, renderer=renderer,
-                        local_ip=streamer.host_ip(renderer.host),
-                        offset=offset, title=title, subtitle_file=subs_path,
-                        embedded_subtitle_index=embedded.index if embedded else None,
-                        audio_track=audio_choice.index if audio_choice else 0,
-                        subtitle_delay_ms=delay, audio_delay_ms=adelay,
-                        cancel=cancel, audio_profile=cfg["audio"], media_type=media_type,
-                        **({"aspect_mode": aspect_mode} if aspect_mode != "original" else {}),
-                    )
-                    stop_if_cancelled_after_start()
-                    return session, media
-                receiver_key = codec_key = ""
-                if renderer is None:
-                    try:
-                        receiver_key = receiver_memory.receiver_key(
-                            uuid=str(cfg.get("device_uuid") or ""), host=device_ip, port=8009)
-                        codec_key = receiver_memory.media_signature(
-                            media, container=path.suffix.lower().lstrip("."),
-                            subtitle_kind=("sidecar" if effective_subs_path else
-                                           "embedded" if embedded else "none"))
-                    except ValueError:
-                        # No stable identity or codec: keep the normal direct decision, and
-                        # drop the half-built key so nothing is recorded under it later.
-                        receiver_key = codec_key = ""
-                gate_ok, _gate_note = capability_gate.direct_allowed(
-                    media, path.suffix, next((d.model for d in getattr(self, "devices", ()) if d.name == device), ""))
-                direct_eligible = (
-                    use_direct and media.direct_ok and not burn and gate_ok
-                    and embedded is None and not music_enabled
-                    and (aspect_mode == "original" or getattr(media, "is_audio_only", False)))
-                if receiver_memory.should_try_direct(
-                        direct_eligible, learned, receiver_key, codec_key):
-                    try:
-                        session.start_direct(
-                            media, device=device, subs_file=subs_path,
-                            subs_disabled=(subs_mode == "off"), title=title,
-                            offset=offset,
-                        )
-                        outcome = direct_probe.verify_direct_start(device, title)
-                        if outcome == "rejected":
-                            if receiver_key:
-                                learned.record(receiver_key, codec_key, "direct", False)
-                            raise streamer.StreamError("Receiver stayed idle after direct cast; trying HLS")
-                    except streamer.StreamError as exc:
-                        # Another media format cannot fix a receiver that never
-                        # returned status. Avoid a second long, doomed handoff.
-                        if getattr(exc, "code", None) == "cast.receiver_offline":
-                            raise
-                        # The failed direct attempt can leave a catt subprocess.
-                        session.stop(device, send_stop=False)
-                        session = streamer.Session()
-                    else:
-                        stop_if_cancelled_after_start()
-                        if outcome == "accepted" and receiver_key:
-                            learned.record(receiver_key, codec_key, "direct", True)
-                        return session, media
-                session.start_transcode(
-                    media, offset, device=device,
-                    quality=low_end_policy.effective_quality(cfg, media),
-                    audio_profile=cfg["audio"], subs_file=effective_subs_path,
-                    burn_subs=effective_burn, title=title,
-                    audio_gain_db=typed.audio.gain,
-                    audio_loudness=typed.audio.loudness,
-                    device_ip=device_ip,
-                    speed=speed,
-                    rotation=rotation,
-                    **({"aspect_mode": aspect_mode} if aspect_mode != "original" else {}),
-                    embedded_subtitle_index=embedded.index if embedded is not None else None,
-                    audio_track_index=audio_track,
-                    subtitle_delay_ms=delay, subtitle_preset=preset,
-                    audio_delay_ms=adelay,
-                    music_autogain=music_enabled,
-                    picture_config=picture_config,
-                )
-                # start_transcode returned only after verifying our HLS URL on
-                # the receiver; a successful FFmpeg/catt launch alone is not proof.
-                stop_if_cancelled_after_start()
-                if receiver_key:
-                    learned.record(receiver_key, codec_key, "hls", True)
-                return session, media
-            except Exception:
-                # Preserve the startup failure; cleanup must not replace it.
-                try:
-                    session.stop(device, send_stop=False)
-                except Exception:  # noqa: BLE001 - cleanup cannot mask startup failure
-                    pass
-                raise
-
-        def done(result):
-            session, media = result
-            self._cast_feedback = {"receiver": device, "state": "confirmed",
-                                   "message": "Receiver confirmed playback."}
-            self._cast_starting = False
-            self._dlna_cancel = None
-            if self._closing:
-                self.session = session
-                reliability_metrics.accept_attempt(self, session, Async.run)
-                reliability_metrics.finish_active(self, "interrupted", Async.run)
-                self.busy = False
-                self._finish_delayed_close()
-                return
-            reliability_metrics.accept_attempt(self, session, Async.run)
-            if (getattr(self, "_preview_path", None) != str(path)
-                    and hasattr(self, "_reset_ab_repeat")):
-                self._reset_ab_repeat()
-            self.session = session
-            self.media = media
-            self._update_embedded_choices(media)
-            self._update_audio_choices(media)
-            self.now_playing = str(path)
-            self.menu_button.set_menu_model(self._build_menu())
-            if str(path) in self.queue:
-                self.selected_index = self.queue.index(str(path))
-            self._finished_handled = False
-            self.busy = False
-            started = session.state.offset if session.state else offset
-            if session.mode == "transcode":
-                profile = cfg["audio"]
-                gain = session.state.audio_gain_db if session.state else 0.0
-                chain, hint = streamer.monitor_summary(
-                    profile, gain, streamer.state_loudness(session.state))
-            else:
-                chain = []
-                hint = ("DLNA progressive MP4"
-                        if session.mode == "dlna" else "Original audio (direct play)")
-                hint = streamer.music_hint_not_applied(hint, media, cfg)
-            self._start_monitor(media.path, started, chain)
-            self._set_levels_hint(hint)
-            self.tracker.start(
-                started, media.duration, True,
-                rate=session.state.speed if session.state else 1.0,
-            )
-            self._add_recent(str(path))
-            self._note_device_used()
-            self._record_watch("start")
-            self._set_now_playing_labels(media, session)
-            # Keep the confirmed receiver title on every playback surface.
-            title = self.np_title.get_text()
-            # Refresh preview metadata.
-            if self.preview is not None and media:
-                info = streamer.media_summary(media)
-                if media.size_label:
-                    info += f" · {media.size_label}"
-                self.preview.set_video(title, info)
-            self.toast(f"Casting {title} to {device}")
-            self._console(f"Casting {title} to {device} ({session.mode})")
-            self._rebuild_queue()
-            self._refresh_controls()
-            self._poll_device()
-
-        def failed(message):
-            self._cast_feedback = {
-                "receiver": device, "state": "cancelled" if cancel.is_set() else "failed",
-                "message": "Playback preparation cancelled." if cancel.is_set() else message,
-            }
-            self._cast_starting = False
-            self._dlna_cancel = None
-            reliability_metrics.fail_attempt(self, Async.run)
-            if self._closing:
-                self.busy = False
-                self._finish_delayed_close()
-                return
-            # Preserve the prior session on preflight failure.
-            if previous is not None and previous is self.session and previous.active():
-                self.busy = False
-                self.toast(f"Cast not started: {message}", error=True)
-                self._console(f"Preflight/cast preparation failed: {message}")
-                self._refresh_controls()
-            else:
-                self._cast_failed(message)
-
-        self._cast_starting = True
-        Async.run(work, done=done, failed=failed, domain="cast_start")
-        return None
-
-
     @command_trace.traced("desktop", "stop")
     def stop_stream(self) -> None:
+        self._playback_attempt = object()
         if hasattr(self, "_reset_ab_repeat"):
             self._reset_ab_repeat()
         pos = self.tracker.value()
@@ -499,6 +117,22 @@ class SessionMixin(AbRepeatUiMixin, RemoteUrlCastMixin):
                         observed = None
                     send_stop = playback_state.hls_session_matches(
                         observed, state.stream_url, state.title,
+                    )
+                elif state is not None and state.mode == "direct":
+                    # Direct Casts have no managed URL; use the exact content
+                    # id confirmed when playback started. Missing status or
+                    # identity means local cleanup only.
+                    try:
+                        observed = castctl.info(device, timeout=2)
+                    except (OSError, ValueError, TypeError, TimeoutError):
+                        observed = None
+                    content_id = str((observed or {}).get("content_id") or "").strip()
+                    owned_content_id = str(getattr(
+                        session, "_smoothcast_direct_content_id", "",
+                    ) or "").strip()
+                    send_stop = bool(
+                        owned_content_id and content_id == owned_content_id
+                        and playback_state.direct_session_matches(observed, state.title)
                     )
                 return bool(session.stop(device, send_stop=send_stop))
             if renderer is not None:
@@ -699,19 +333,25 @@ class SessionMixin(AbRepeatUiMixin, RemoteUrlCastMixin):
 
     def _defer_seek(self, target: float) -> None:
         self._deferred_seek = max(0.0, target)
+        self._deferred_seek_attempt = getattr(self, "_playback_attempt", None)
         self._deferred_seek_ticks = 0
         if not getattr(self, "_deferred_seek_timer", 0):
             self._deferred_seek_timer = GLib.timeout_add(100, self._retry_deferred_seek)
 
     def _retry_deferred_seek(self) -> bool:
         target = getattr(self, "_deferred_seek", None)
+        attempt = getattr(self, "_deferred_seek_attempt", None)
         self._deferred_seek_ticks = getattr(self, "_deferred_seek_ticks", 0) + 1
-        if target is not None and self.busy and self._deferred_seek_ticks < 150 \
-                and not getattr(self, "_closing", False):
+        current_attempt = getattr(self, "_playback_attempt", None)
+        if (target is not None and attempt is current_attempt and self.busy
+                and self._deferred_seek_ticks < 150
+                and not getattr(self, "_closing", False)):
             return True  # still finishing the previous command (about 15 s at most)
         self._deferred_seek = None
+        self._deferred_seek_attempt = None
         self._deferred_seek_timer = 0
-        if target is not None and not self.busy and not getattr(self, "_closing", False):
+        if (target is not None and attempt is current_attempt and not self.busy
+                and not getattr(self, "_closing", False)):
             self.seek_to(target)
         return False
 
@@ -823,30 +463,6 @@ class SessionMixin(AbRepeatUiMixin, RemoteUrlCastMixin):
         Async.run(work, done=done, failed=failed, domain="media")
 
 
-    def _skip_back1(self) -> None:
-        self._frame_step(-1)
-
-
-    def _skip_back10(self) -> None:
-        self._skip(-10)
-
-
-    def _skip_back30(self) -> None:
-        self._skip(-30)
-
-
-    def _skip_forward1(self) -> None:
-        self._frame_step(1)
-
-
-    def _skip_forward10(self) -> None:
-        self._skip(10)
-
-
-    def _skip_forward30(self) -> None:
-        self._skip(30)
-
-
     def on_next(self) -> None:
         if self.now_playing in self.queue:
             index = self.queue.index(self.now_playing)
@@ -897,6 +513,7 @@ class SessionMixin(AbRepeatUiMixin, RemoteUrlCastMixin):
 
 
     def _on_finished(self) -> None:
+        self._playback_attempt = object()
         if hasattr(self, "_reset_ab_repeat"):
             self._reset_ab_repeat()
         reliability_metrics.finish_active(self, "completed", Async.run)
@@ -1018,19 +635,25 @@ class SessionMixin(AbRepeatUiMixin, RemoteUrlCastMixin):
                 self._reset_ab_repeat()
         if not getattr(self.seekbar, "scrubbing", False):
             if position is not None:
-                self.elapsed_label.set_text(fmt_time(position))
+                elapsed = fmt_time(position)
+                if self.elapsed_label.get_text() != elapsed:
+                    self.elapsed_label.set_text(elapsed)
                 if self.external:
-                    self.remaining_label.set_text(
-                        playback_state.external_length_label(self.device_info))
+                    remaining = playback_state.external_length_label(self.device_info)
                 elif duration:
-                    self.remaining_label.set_text(f"-{fmt_time(duration - position)}")
+                    remaining = f"-{fmt_time(duration - position)}"
                 else:
-                    self.remaining_label.set_text("--:--")
+                    remaining = "--:--"
+                if self.remaining_label.get_text() != remaining:
+                    self.remaining_label.set_text(remaining)
             else:
-                self.elapsed_label.set_text("--:--")
-                self.remaining_label.set_text(
-                    playback_state.external_length_label(self.device_info)
-                    if self.external else "--:--")
+                elapsed = "--:--"
+                remaining = (playback_state.external_length_label(self.device_info)
+                             if self.external else "--:--")
+                if self.elapsed_label.get_text() != elapsed:
+                    self.elapsed_label.set_text(elapsed)
+                if self.remaining_label.get_text() != remaining:
+                    self.remaining_label.set_text(remaining)
         self._update_transport_icon()
         self._update_details(snapshot)
         self._publish_portal_status()
@@ -1122,6 +745,10 @@ class SessionMixin(AbRepeatUiMixin, RemoteUrlCastMixin):
                 self._poll_device()
                 return
             # Expose controls only after receiver identity is confirmed.
+            if session.mode == "direct":
+                content_id = str((info or {}).get("content_id") or "").strip()
+                if content_id:
+                    session._smoothcast_direct_content_id = content_id
             self.session = session
             self.external = False
             self.now_playing = state.file
@@ -1175,38 +802,8 @@ class SessionMixin(AbRepeatUiMixin, RemoteUrlCastMixin):
 
 
 
-    def _toggle_fullscreen(self) -> None:
-        self._remember_normal_geometry()
-        # Gtk4 exposes fullscreen()/unfullscreen(), not set_fullscreen().
-        if self.is_fullscreen():
-            self.unfullscreen()
-        else:
-            self.fullscreen()
-
-
-    def _toggle_theater(self) -> None:
-        self._remember_normal_geometry()
-        if self.is_maximized():
-            self.unmaximize()
-        else:
-            self.maximize()
-        self.toast("Theater mode " + ("on" if self.is_maximized() else "off"))
-
-
-    def _toggle_auto_shutdown(self) -> None:
-        self.cfg["auto_shutdown"] = not self.cfg.get("auto_shutdown", False)
-        save_config(self.cfg)
-        self.toast("Auto-shutdown " + ("on" if self.cfg["auto_shutdown"] else "off"))
-
-
-    def _toggle_auto_theme(self) -> None:
-        self.cfg["auto_theme"] = not self.cfg.get("auto_theme", False)
-        save_config(self.cfg)
-        self._apply_color_scheme()
-        self.toast("Auto theme " + ("on" if self.cfg["auto_theme"] else "off"))
-
-
     def _cast_failed(self, message: str) -> None:
+        self._playback_attempt = object()
         # Observe before the tracker is cleared; never alters the failure path.
         self._recovery_plan = cast_recovery.plan_for_window(self, message)
         try:  # remember this failed (receiver, mode) so the planner never re-offers it

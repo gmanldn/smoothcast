@@ -33,6 +33,20 @@ def test_symlink_escape_is_refused(tmp_path):
         ms.upload_source(root, "link.mp4")
 
 
+def test_symlinked_parent_inside_root_is_refused(tmp_path):
+    root = tmp_path / "library"
+    real = root / "real"
+    real.mkdir(parents=True)
+    media = real / "film.mp4"
+    media.write_bytes(b"x")
+    try:
+        os.symlink(real, root / "alias", target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("directory symlinks are unavailable")
+    with pytest.raises(ms.SourceError):
+        ms.resolve_under(root, root / "alias" / media.name)
+
+
 def test_directories_and_missing_files_are_refused(tmp_path):
     (tmp_path / "d").mkdir()
     for name in ("d", "nope.mp4"):
@@ -51,6 +65,7 @@ def test_missing_root_is_503_and_library_not_found_is_404(tmp_path):
 
 def test_library_file_inside_any_root_resolves(tmp_path):
     a, b = tmp_path / "a", tmp_path / "b"
-    a.mkdir(); b.mkdir()
+    a.mkdir()
+    b.mkdir()
     (b / "f.mkv").write_bytes(b"x")
     assert ms.library_source([a, b], b / "f.mkv") == (b / "f.mkv").resolve()

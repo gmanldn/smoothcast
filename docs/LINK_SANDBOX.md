@@ -26,21 +26,27 @@ namespaces cannot hide or fake it). Nothing external is contacted. Results:
 | `process_tree_terminated` | no probe descendant survived |
 
 The saved verdict (`~/.config/cast-control/link-qualification.json`) is bound
-to the launcher's path, size, modification time and SHA-256 digest: edit the
-launcher and it must be re-qualified, even if its size and mtime are preserved.
+to the launcher's path, size, modification time and SHA-256 digest, plus the
+same identity details for each installed engine that successfully ran through
+it. Replacing or editing a launcher or a required engine invalidates that
+provider's qualification, even if size and mtime are preserved. A failed or
+refused engine is not recorded as working, so it cannot be advertised as
+available.
 On a system without a host process inventory, process-tree termination is
 skipped rather than claimed verified. `--qualify` exits non-zero unless every check passes.
 
-When a launcher is configured, `--link-check` also runs each installed engine
-(`yt-dlp --version`, `aria2c --version`) **through** it and reports
-`engines_via_launcher`. This catches a launcher that passes an isolation-only
-probe but blocks or refuses the engine itself — for example the reference
-launcher below refuses `aria2c`, so magnets cannot be acquired through it.
+When a launcher is configured, `--link-check` also runs each installed worker
+(`yt-dlp --version`, `aria2c --version`, `ffprobe -version` and `curl --version`)
+**through** it and reports `engines_via_launcher`. This catches a launcher that
+passes an isolation-only probe but blocks or refuses a required tool — for
+example the reference launcher below refuses `aria2c`, so magnets cannot be
+acquired through it. The check runs only version commands; it does not download
+media or contact a source.
 
-Default behaviour is unchanged (an owner-configured launcher still enables a
-provider). To make qualification mandatory, set
-`SMOOTHCAST_LINK_REQUIRE_QUALIFIED=1`: providers then advertise only for a
-launcher with a current passing verdict.
+Qualification is mandatory for every launcher. Configuring an executable alone
+never enables a provider: its current file identity and the current identities
+of that provider's required worker tools must have a passing saved verdict.
+`SMOOTHCAST_LINK_REQUIRE_QUALIFIED` is obsolete and has no effect.
 
 ## One-step setup (Linux)
 
@@ -96,3 +102,26 @@ address and a home canary, but not arbitrary private/link-local IPv6 ranges,
 rebinding or redirects (`tests/test_link_egress.py` does, for the reference
 proxy), nor disk quotas. A launcher that denies *all* network passes the probe
 but cannot download.
+
+## Owner-opt-in live fixture regression
+
+Routine tests never contact a media provider. To exercise real yt-dlp and/or
+aria2c against a tiny, legally authorised fixture, first install and qualify
+the exact owner sandbox and engines with `smoothcast --link-check --qualify`.
+Then set `SMOOTHCAST_LINK_LIVE_FIXTURES=1`, plus one or both pairs:
+
+- `SMOOTHCAST_LINK_FIXTURE_YOUTUBE_URL` and
+  `SMOOTHCAST_LINK_FIXTURE_YOUTUBE_SHA256`
+- `SMOOTHCAST_LINK_FIXTURE_MAGNET_URL` and
+  `SMOOTHCAST_LINK_FIXTURE_MAGNET_SHA256`
+
+Run `python3 -m pytest -q tests/test_link_acquisition_live.py`. Each expected
+digest is the SHA-256 of the selected payload. The test uses the application's
+qualified `CommandProvider`, its normal metadata and piece-integrity checks,
+and a temporary staging directory. Missing fixture settings skip that fixture;
+an explicitly configured fixture with missing worker capability fails with
+actionable readiness details. This command can contact the supplied source and
+download media, so use only a small fixture whose distribution is authorised.
+Cancellation, malformed metadata/path, quotas, unavailable peers, worker
+failure and cleanup stay covered by offline deterministic tests; this optional
+download does not replace those regressions or platform qualification.

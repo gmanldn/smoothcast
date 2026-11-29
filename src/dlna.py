@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from http.client import HTTPConnection, HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import ipaddress
+import logging
 from pathlib import Path
 import re
 import secrets
@@ -43,7 +44,9 @@ import media_tools
 SSDP_ADDRESS = ("239.255.255.250", 1900)
 DEVICE_TYPE = "urn:schemas-upnp-org:device:MediaRenderer:1"
 SERVICE_PREFIX = "urn:schemas-upnp-org:service:"
-IDEMPOTENT_SOAP_ACTIONS = {"Play", "Pause", "Stop", "Seek", "SetVolume", "SetMute"}
+# Never replay a Stop after a timeout: the renderer may have applied it while
+# its acknowledgement was lost. Other listed actions are safe to retry once.
+IDEMPOTENT_SOAP_ACTIONS = {"Play", "Pause", "Seek", "SetVolume", "SetMute"}
 MAX_DESCRIPTION = 512 * 1024
 MAX_SOAP_RESPONSE = 128 * 1024
 SOAP_TIMEOUT_S = 5.0
@@ -302,13 +305,21 @@ def _collect_responsive_renderers(completed: Iterable[Future[Renderer | None]]) 
     """
     devices: list[Renderer] = []
     seen: set[tuple[str, str]] = set()
+    failed = 0
     for future in completed:
-        # Network and protocol failures are converted to DlnaError by inspect().
-        # An unexpected worker bug must reach the caller's failure boundary.
-        item = future.result()
+        try:
+            item = future.result()
+        except Exception:  # noqa: BLE001 - one broken LAN responder must not abort the sweep
+            # Never surface the exception: its message may carry untrusted
+            # responder URLs, titles or tokens. Only the count is logged.
+            failed += 1
+            continue
         if item is not None and (item.host, item.transport_url) not in seen:
             devices.append(item)
             seen.add((item.host, item.transport_url))
+    if failed:
+        logging.getLogger(__name__).warning(
+            "DLNA discovery ignored %d failed renderer inspections", failed)
     return sorted(devices, key=lambda x: (x.name.casefold(), x.host))
 
 
@@ -536,6 +547,7 @@ def _traced_mutation(renderer: Renderer, action: str, params: dict[str, str],
                      *, rendering: bool = False) -> None:
     """Record SOAP command ACK/failure; verify playback only on a later status read."""
     command_trace.clear_receiver_expectation(renderer.key)
+    command_trace.begin_receiver_mutation(renderer.key)
     command_trace.stage("receiver_call")
     try:
         _soap(renderer, action, params, rendering=rendering)

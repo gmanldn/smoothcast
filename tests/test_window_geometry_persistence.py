@@ -37,11 +37,11 @@ def test_ui_uses_allocation_not_default_size_when_persisting():
     from gui_source import legacy_self
     ui = (ROOT / "src" / "cast_ui.py").read_text(encoding="utf-8")
     lifecycle = legacy_self((ROOT / "src" / "cast_lifecycle.py").read_text(encoding="utf-8"))
-    session = (ROOT / "src" / "cast_session.py").read_text(encoding="utf-8")
+    controls = (ROOT / "src" / "cast_session_controls.py").read_text(encoding="utf-8")
     assert "self.get_width(), self.get_height(), self._last_normal_size" in ui
     assert "width, height = self._last_normal_size" in lifecycle
     assert "width, height = self.get_default_size()" not in lifecycle
-    assert session.count("self._remember_normal_geometry()") >= 2
+    assert controls.count("self._remember_normal_geometry()") >= 2
     assert "self.move(" not in lifecycle and "self.move(" not in ui
 
 

@@ -66,7 +66,7 @@ def score_interfaces(names: list[str], route_iface: str | None = None) -> list[t
 
 def classify_topology(*, source: str | None, receiver: str, tcp_ok: bool | None,
                       discovered: bool | None, route_iface: str | None = None,
-                      netmask_bits: int = 24) -> tuple[str, str]:
+                      netmask_bits: int | None = None) -> tuple[str, str]:
     """Name the likely network problem as (code, plain advice). Pure (#210).
 
     ``tcp_ok``/``discovered`` are None when untested. Codes: ok, no_route, vpn_route,
@@ -77,9 +77,20 @@ def classify_topology(*, source: str | None, receiver: str, tcp_ok: bool | None,
     if route_iface and _VPN_INTERFACE.match(route_iface):
         return "vpn_route", "Traffic to the TV goes through a VPN. Enable local network access or split tunnel."
     try:
-        same = ipaddress.ip_address(receiver) in ipaddress.ip_network(f"{source}/{netmask_bits}", strict=False)
+        source_ip = ipaddress.ip_address(source)
+        receiver_ip = ipaddress.ip_address(receiver)
+        prefix = netmask_bits if netmask_bits is not None else (
+            24 if source_ip.version == 4 else 64
+        )
+        max_prefix = source_ip.max_prefixlen
+        if not 0 <= prefix <= max_prefix:
+            raise ValueError("invalid prefix length")
+        same = (
+            source_ip.version == receiver_ip.version
+            and receiver_ip in ipaddress.ip_network(f"{source_ip}/{prefix}", strict=False)
+        )
     except ValueError:
-        same = True
+        same = False
     if not same and tcp_ok is not True:
         return "other_subnet", "The TV is on a different network or VLAN; put both on one network or enter its address manually."
     if tcp_ok is False:

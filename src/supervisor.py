@@ -89,6 +89,18 @@ class Supervisor:
                     ok = False
                     entry.last_error = str(exc)[:200]
                 if not ok:
+                    # Retire the failed instance before a later restart. Some
+                    # services (including PortalService) keep their instance
+                    # until stop() clears it; starting first could therefore
+                    # report a restart while still holding the dead service.
+                    finished, error = bounded(
+                        entry.service.stop, entry.hard, name=f"stop-unhealthy-{name}")
+                    if not finished or error is not None:
+                        entry.state = STUCK
+                        detail = (f"stop timed out after {entry.hard:g}s" if not finished
+                                  else f"stop failed: {type(error).__name__}")
+                        entry.last_error = detail[:200]
+                        continue
                     self._fail(entry, entry.last_error or "health probe failed")
             elif (entry.state == FAILED and entry.restarts < entry.max_restarts
                   and self.clock() >= entry.next_retry):
