@@ -13,6 +13,7 @@ import secrets
 import threading
 
 from growing_file import Cancelled, Stalled, Superseded
+import task_runtime
 
 _RANGE = re.compile(r"bytes=(\d{1,15})-(\d{0,15})\Z")
 CHUNK = 1024 * 1024
@@ -88,11 +89,21 @@ class GrowingServer(ThreadingHTTPServer):
         super().__init__(("127.0.0.1", 0), _Handler)
         self.sources: dict[str, object] = {}
         self.wait, self.stall = wait, stall
-        self._thread: threading.Thread | None = None
+        self._scope: task_runtime.Scope | None = None
 
     def start(self) -> None:
-        self._thread = threading.Thread(target=self.serve_forever, name="growing-http", daemon=True)
-        self._thread.start()
+        runtime = task_runtime.shared()
+        self._scope = runtime.scope()
+        runtime.spawn_daemon("growing-http", self._scope, self._serve)
+
+    def _serve(self, scope: task_runtime.Scope) -> None:
+        # Poll instead of serve_forever so the runtime owns the loop and can cancel it.
+        self.timeout = 0.25
+        while not scope.cancelled:
+            try:
+                self.handle_request()
+            except OSError:
+                return  # the listening socket closed during shutdown
 
     def add(self, source) -> str:
         """Register *source* (has ``total`` and ``read``); returns its URL."""
@@ -104,7 +115,8 @@ class GrowingServer(ThreadingHTTPServer):
         self.sources.pop(url.rsplit("/", 1)[-1], None)
 
     def close(self) -> None:
-        self.shutdown()
+        if self._scope is not None:
+            self._scope.cancel()
         self.server_close()
 
 

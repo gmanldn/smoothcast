@@ -16,6 +16,7 @@ import pathlib
 import settings
 import sys
 import threading
+import task_runtime
 import accent
 import density
 import sleep_fade
@@ -863,15 +864,15 @@ def main() -> int:
 
     # The per-install diagnostics database is optional runtime state. Initialize
     # off the GTK thread and keep storage failures from delaying playback/UI.
-    def initialize_install_store() -> None:
+    def initialize_install_store(_scope) -> None:
         try:
             import install_store
             install_store.initialize()
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - the optional install database must never delay playback
             print(f"Install state database unavailable: {exc}", file=sys.stderr)
 
-    threading.Thread(target=initialize_install_store,
-                     name="install-state-init", daemon=True).start()
+    runtime = task_runtime.shared()
+    runtime.submit("disk", runtime.scope(), initialize_install_store)
 
     # GTK startup is never delayed by a network-based git pull.
     # The first visible window schedules a non-blocking update check.

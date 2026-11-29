@@ -7,6 +7,8 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Adw, Gtk
 import castctl
+import errors
+import failure_boundary
 import gui_link_add
 import playback_state
 import url_control
@@ -22,7 +24,10 @@ class RemoteUrlCastMixin:
         try:
             url = url_control.validate_media_url(value)
         except ValueError as exc:
-            self.toast(str(exc), error=True)
+            # The catalogue is the sole authority for public copy (#265): show its
+            # reviewed message, keep the validator's detail for the log.
+            failure = failure_boundary.describe(errors.coded(exc, "media.url_invalid"))
+            self.toast(failure.message, error=True)
             return
         if self.busy:
             self.toast("Hold on — finishing the last command")
