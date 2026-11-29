@@ -543,3 +543,17 @@ def test_malformed_runtime_reference_fails_closed(root):
          "runtime": {"python": "/usr/bin/python3", "fingerprint": "nope"}}))
     with pytest.raises(ma.ActivationError, match="runtime reference"):
         ma.read_active(root)
+
+
+def test_pending_transaction_exposes_only_open_work(root):
+    clock = Clock()
+    assert ma.pending_transaction(root) is None
+    txn = ma.activate(root, A, probe=ok, clock=clock)
+    pending = ma.pending_transaction(root)
+    assert pending is not None and pending["txn"] == txn
+    assert pending["state"] == "switched" and pending["to"] == A
+    ma.acknowledge(root, txn, A, clock=clock)
+    assert ma.pending_transaction(root) is None
+    (root / ma.JOURNAL).write_text("{")
+    with pytest.raises(ma.ActivationError):
+        ma.pending_transaction(root)

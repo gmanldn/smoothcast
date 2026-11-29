@@ -1144,3 +1144,49 @@ def test_gather_facts_reports_the_managed_generation_when_idle(tmp_path, monkeyp
                         types.SimpleNamespace(installed_revision=lambda root: None))
     facts = A.gather_facts(installed)
     assert facts["running_commit"] == tip and facts["primaries"] == 0
+
+
+def test_failed_managed_switch_is_rolled_back_explicitly(tmp_path, monkeypatch):
+    import types
+    import managed_activation
+    repo, tip = _candidate_repo(tmp_path)
+    installed, _runtime = _managed_install(tmp_path)
+    _green_probe(monkeypatch)
+    assert A.install_generation(installed, repo, tip, log=lambda _m: None)
+    assert managed_activation.read_active(installed)["current"] == tip
+    events = []
+    monkeypatch.setattr(A, "await_live_build", lambda *a, **kw: False)
+    monkeypatch.setattr(A, "relaunch", lambda i: events.append("relaunch"))
+    monkeypatch.setitem(sys.modules, "launch", types.SimpleNamespace(gui_instances=lambda **kw: []))
+    assert A._verify_or_rollback(installed, tip, previous=None, snapshot=None,
+                                 log=lambda _m: None) is False
+    assert events == ["relaunch"]
+    assert managed_activation.read_active(installed)["current"] is None  # back to the flat install
+    assert managed_activation.pending_transaction(installed) is None
+
+
+def test_rollback_managed_switch_ignores_other_commits(tmp_path, monkeypatch):
+    import managed_activation
+    repo, tip = _candidate_repo(tmp_path)
+    installed, _runtime = _managed_install(tmp_path)
+    _green_probe(monkeypatch)
+    assert A.install_generation(installed, repo, tip, log=lambda _m: None)
+    assert A.rollback_managed_switch(installed, "b" * 40, log=lambda _m: None) is False
+    assert managed_activation.read_active(installed)["current"] == tip
+    assert A.rollback_managed_switch(installed, tip, log=lambda _m: None) is True
+    assert managed_activation.read_active(installed)["current"] is None
+
+
+def test_failed_managed_switch_keeps_state_when_a_node_is_running(tmp_path, monkeypatch):
+    import types
+    import managed_activation
+    repo, tip = _candidate_repo(tmp_path)
+    installed, _runtime = _managed_install(tmp_path)
+    _green_probe(monkeypatch)
+    assert A.install_generation(installed, repo, tip, log=lambda _m: None)
+    monkeypatch.setattr(A, "await_live_build", lambda *a, **kw: False)
+    monkeypatch.setitem(sys.modules, "launch", types.SimpleNamespace(gui_instances=lambda **kw: [123]))
+    assert A._verify_or_rollback(installed, tip, previous=None, snapshot=None,
+                                 log=lambda _m: None) is False
+    assert managed_activation.read_active(installed)["current"] == tip  # may still confirm late
+    assert managed_activation.pending_transaction(installed) is not None
