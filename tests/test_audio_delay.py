@@ -314,7 +314,8 @@ def test_restart_passes_the_saved_delay_to_the_new_encode():
 # --- wiring ---------------------------------------------------------------------------------------
 
 def test_cast_path_forces_a_transcode_and_passes_the_delay_to_every_encoder():
-    text = (ROOT / "src" / "cast_session.py").read_text(encoding="utf-8")
+    text = "".join((ROOT / "src" / name).read_text(encoding="utf-8")
+                   for name in ("cast_session.py", "cast_path.py"))
     assert "adelay = audio_delay.get(cfg, path)" in text and "and not adelay" in text
     assert text.count("audio_delay_ms=adelay") == 2                          # DLNA start and HLS transcode
     assert "audio_delay_ms=audio_delay.get(self.cfg, file_path)" in text    # restarts

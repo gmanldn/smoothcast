@@ -83,6 +83,7 @@ py-modules = [
     "cast_lifecycle",
     "cast_lifecycle_actions",
     "cast_mesh",
+    "cast_path",
     "cast_portal",
     "cast_portal_host",
     "cast_portal_queue",

@@ -74,7 +74,8 @@ class CastSessionWiringTests(unittest.TestCase):
     """cast_session imports GTK, so check its source like other GUI modules."""
 
     def test_a_preset_forces_burn_in_and_reaches_every_transcode_start(self):
-        source = (Path(__file__).resolve().parents[1] / "src/cast_session.py").read_text()
+        source = "".join((Path(__file__).resolve().parents[1] / "src" / name).read_text()
+                         for name in ("cast_session.py", "cast_path.py"))
         # A receiver-side sidecar cannot be restyled, so a preset burns in.
         self.assertIn("or delay != 0 or preset != subtitle_style.DEFAULT", source)
         self.assertIn("subtitle_preset=preset", source)                       # first cast

@@ -244,7 +244,8 @@ def test_work_domains_are_inherited_by_real_gui_adapter_without_importing_gtk():
     widget_source = (root / "src" / "cast_widgets.py").read_text("utf-8")
     queue_source = "".join((root / "src" / name).read_text("utf-8")
                            for name in ("cast_queue.py", "cast_discovery.py"))
-    session_source = (root / "src" / "cast_session.py").read_text("utf-8")
+    session_source = "".join((root / "src" / name).read_text("utf-8")
+                             for name in ("cast_session.py", "cast_path.py"))
     assert "async_jobs.WorkDomains(" in widget_source
     assert "GLib.idle_add, on_error=error_log.log" in widget_source
     assert 'domain="media"' in queue_source

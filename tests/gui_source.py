@@ -44,6 +44,7 @@ GUI_MODULES = (
     "playlist_ui.py",
     "cast_ab_repeat_ui.py",
     "cast_session.py",
+    "cast_path.py",
     "cast_session_controls.py",
     "cast_remote_url.py",
     "cast_retry_ui.py",
@@ -65,7 +66,7 @@ GUI_MODULES = (
 )
 
 # Mixin classes that contribute MainWindow methods.
-MIXIN_CLASSES = ("UiMixin", "PanelMixin", "BookmarkUiMixin", "SettingsCardMixin", "SettingsCardController", "PortalHostController", "PortalController", "UiTimerController", "PortalQueueController", "LifecycleController", "AvController", "QueueController", "PlaylistController", "QueueRowController", "QueuePrewarmController", "MusicImportController", "DeviceDiscoveryController", "LifecycleActionsController", "QueueMixin", "QueueRowMixin", "PlaylistMixin", "AbRepeatUiMixin", "SessionMixin", "SessionControlsMixin", "AvMixin", "SubtitleFileMixin", "LifecycleMixin", "LifecycleActionsMixin", "UiTimerMixin", "FindMixin", "RoomCheckpointUiMixin", "PortalUploadRecoveryMixin", "PortalMixin", "PortalRoomMixin", "PortalHostMixin", "PortalQueueMixin", "SubtitleMixin", "AudioSyncMixin", "RetryMixin", "DeviceDiscoveryMixin", "RemoteUrlCastMixin")
+MIXIN_CLASSES = ("UiMixin", "PanelMixin", "BookmarkUiMixin", "SettingsCardMixin", "SettingsCardController", "PortalHostController", "PortalController", "UiTimerController", "PortalQueueController", "LifecycleController", "AvController", "QueueController", "PlaylistController", "QueueRowController", "QueuePrewarmController", "MusicImportController", "DeviceDiscoveryController", "LifecycleActionsController", "QueueMixin", "QueueRowMixin", "PlaylistMixin", "AbRepeatUiMixin", "CastPathMixin", "SessionMixin", "SessionControlsMixin", "AvMixin", "SubtitleFileMixin", "LifecycleMixin", "LifecycleActionsMixin", "UiTimerMixin", "FindMixin", "RoomCheckpointUiMixin", "PortalUploadRecoveryMixin", "PortalMixin", "PortalRoomMixin", "PortalHostMixin", "PortalQueueMixin", "SubtitleMixin", "AudioSyncMixin", "RetryMixin", "DeviceDiscoveryMixin", "RemoteUrlCastMixin")
 
 
 def gui_paths() -> tuple[Path, ...]:
