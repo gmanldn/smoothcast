@@ -10,17 +10,20 @@ Do not use the user's live X11/Wayland display or desktop DBus (D-Bus).
 Each behavioural change needs a linked regression assertion, ideally red before
 the fix and green after. Run available headless checks before a PR; otherwise
 record UNVERIFIED. Ticket PRs may merge without remote CI or native hardware,
-but merge is not release qualification. PATCH and changelog travel in the ticket
-branch when allocation succeeds; allocation failure does not block integration.
+but merge is not release qualification. PATCH and changelog are handled only by the dedicated serial release lane.
 `develop-regressions.yml` runs the complete portable suite on Linux, macOS and
 Windows for each pushed head without coalescing. Each platform publishes
 SHA-bound JUnit results and all three must pass. GTK tests run where PyGObject
 loads (the Linux job provisions it) and skip with a reason where it cannot, so a
-missing GTK is never a product failure. The owner's `gmini` runner adds a GTK
-lane under `SELFHOSTED_GTK=1` that must also pass. Version transitions and
+missing GTK is never a product failure. An optional isolated public-CI worker adds a GTK
+lane under `SELFHOSTED_GTK=1` that must also pass. Never register a private
+development runner in this public repository; reviewed private verification
+is diagnostic only and cannot qualify deployment. Version transitions and
 running identity are sanity checked; intermediate commits in a multi-commit push
 are not individually qualified. Manual Verify, native packaging, real-device
 qualification and owner-only main integration remain separate.
+
+Use the [lazy closure queue](workflow.md#lazy-test-to-close-reconciliation) for fully implemented tickets awaiting only automated verification. Review the required JUnit cases before closing; CI green alone is not an acceptance checklist.
 
 Link the issue, changed paths, regression tests, actual commands and results to
 the exact SHA in the durable handover. Missing, skipped, pending, stale or failed

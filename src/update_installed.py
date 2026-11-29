@@ -51,6 +51,12 @@ class InstalledRunner:
         with self._lock:
             if self.state in ("checking", "updating", "restarting"):
                 return self._snap()
+            if self.channel != "develop":
+                self.state, self.message = "blocked", (
+                    "Installed updates on this channel use the release installer. "
+                    "No develop update was downloaded.")
+                self.behind, self.tip = 0, None
+                return self._snap()
             self.state, self.message, self.behind, self.tip = "checking", "Checking for updates…", 0, None
         try:
             with self._transaction():
@@ -89,6 +95,8 @@ class InstalledRunner:
 
     def apply(self, *, confirmed: bool = False) -> dict:
         with self._lock:
+            if self.channel != "develop":
+                return {"ok": False, "message": "This channel updates through its release installer."}
             if self.state != "available" or not self.tip:
                 if self.state == "waiting":
                     return {"ok": False, "message": "The update is waiting for its safety check."}
@@ -156,7 +164,20 @@ class InstalledRunner:
                         "message": "Playback could not be kept through the update. Update anyway?"}
         self._set("restarting", "Installing. Restarting controls; playback continues…" if keep
                   else "Installing. Restarting SmoothCast…", 0)
-        self._quit()
+        try:
+            self._quit()
+        except Exception:  # noqa: BLE001 - failed shutdown must not leave an armed installer
+            cancelled = _cancel_apply(spawned)
+            cleared = True
+            if keep:
+                try:
+                    self._intent[1]()
+                except Exception:  # noqa: BLE001 - report failed cleanup rather than claim success
+                    cleared = False
+            message = ("Could not restart SmoothCast. Check again to retry." if cancelled and cleared else
+                       "Could not restart SmoothCast or finish update cleanup. Check again before restarting.")
+            self._set("failed", message, 0)
+            return {"ok": False, "message": message}
         return {"ok": True, "message": self.message}
 
 

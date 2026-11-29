@@ -207,3 +207,70 @@ def test_stop_fences_pending_callbacks_even_if_one_is_in_flight():
         release.set()
         loop.stop()
 
+
+def test_loop_health_detects_blocked_callback_and_recovers(loop):
+    entered, release, recovered = threading.Event(), threading.Event(), threading.Event()
+
+    def blocked():
+        entered.set()
+        release.wait(5)
+
+    loop.call_soon_threadsafe(blocked)
+    try:
+        assert entered.wait(2)
+        assert loop._thread.is_alive()
+        assert wait_for(lambda: not loop.healthy(max_stall_s=0.02), 2)
+        loop.call_soon_threadsafe(recovered.set)
+    finally:
+        release.set()
+    assert recovered.wait(2)
+    assert loop.healthy()
+
+
+def test_due_timer_burst_yields_to_socket_readers():
+    loop = mesh_udp.MeshLoop("smoothcast-mesh-fairness-test")
+    reader, writer = socket.socketpair()
+    observed, processed = [], []
+    done = threading.Event()
+
+    def first():
+        writer.sendall(b"x")
+        processed.append(0)
+
+    def read():
+        reader.recv(1)
+        observed.append(len(processed))
+
+    try:
+        loop.add_reader(reader, read)
+        loop.call_soon_threadsafe(first)
+        for i in range(1, mesh_udp.MAX_TIMERS_PER_TURN * 3):
+            loop.call_soon_threadsafe(lambda i=i: processed.append(i))
+        loop.call_soon_threadsafe(done.set)
+        loop.start()
+        assert done.wait(5)
+        assert observed and 0 < observed[0] <= mesh_udp.MAX_TIMERS_PER_TURN
+        assert processed == list(range(mesh_udp.MAX_TIMERS_PER_TURN * 3))
+    finally:
+        loop.stop()
+        reader.close()
+        writer.close()
+
+
+def test_broken_selector_exits_once_and_rejects_new_work(monkeypatch):
+    errors = []
+    loop = mesh_udp.MeshLoop("smoothcast-mesh-selector-test", on_error=errors.append)
+
+    def broken(_timeout):
+        raise OSError("selector failed")
+
+    monkeypatch.setattr(loop._selector, "select", broken)
+    try:
+        loop.start()
+        assert wait_for(lambda: not loop._thread.is_alive())
+        assert not loop.healthy()
+        assert loop.errors == 1
+        assert len(errors) == 1
+        assert loop.call_later(0, lambda: pytest.fail("dead loop accepted work")).cancelled
+    finally:
+        loop.stop()

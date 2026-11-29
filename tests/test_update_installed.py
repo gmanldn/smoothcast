@@ -289,3 +289,61 @@ def test_helper_start_exception_keeps_gui_running_and_allows_retry():
     assert r.check()["state"] == "available"
     assert r.apply()["ok"]
     assert [e[0] for e in ev] == ["stage", "stage", "spawn", "intent", "quit"]
+
+
+def test_failed_restart_dispatch_cancels_helper_and_clears_playback_intent():
+    r, ev = make(busy=True, preserve=True)
+
+    class Handle:
+        def cancel(self):
+            ev.append(("cancel",))
+
+    def fail():
+        ev.append(("quit_failed",))
+        raise RuntimeError("shutdown dispatch failed")
+
+    r._spawn = lambda *_: Handle()
+    r._quit = fail
+    r.check()
+    assert not r.apply()["ok"]
+    assert r.snapshot()["state"] == "failed"
+    assert ev == [("stage", TIP), ("intent",), ("quit_failed",), ("cancel",), ("clear",)]
+    r._quit = lambda: ev.append(("quit",))
+    assert r.check()["state"] == "available"
+    assert r.apply()["ok"]
+
+
+def test_failed_idle_restart_dispatch_cancels_helper_without_touching_intent():
+    r, ev = make()
+
+    class Handle:
+        def cancel(self):
+            ev.append(("cancel",))
+
+    def fail():
+        raise RuntimeError("shutdown dispatch failed")
+
+    r._spawn = lambda *_: Handle()
+    r._quit = fail
+    r.check()
+    assert not r.apply()["ok"]
+    assert r.snapshot()["state"] == "failed"
+    assert ev == [("stage", TIP), ("cancel",)]
+
+
+def test_main_channel_never_discovers_or_stages_develop():
+    r, ev = make()
+    r.channel = "main"
+
+    def unexpected(*_):
+        raise AssertionError("develop discovery or lock must not run on main")
+
+    r._latest = unexpected
+    r._transaction = unexpected
+    snap = r.check()
+    assert snap["channel"] == "main"
+    assert snap["state"] == "blocked" and not snap["can_update"]
+    assert r.tip is None and ev == []
+    # Even a stale available state must not start the develop installer.
+    r.state, r.tip = "available", TIP
+    assert not r.apply()["ok"] and ev == []

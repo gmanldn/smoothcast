@@ -2062,7 +2062,7 @@ def test_seek_preview_timestamp_survives_playhead_and_room_updates():
                     source.index("let homePeopleKey=null;")]
     harness = r"""
 const nodes=new Map();
-const $=id=>{if(!nodes.has(id))nodes.set(id,{value:0,textContent:""});return nodes.get(id)};
+const $=id=>{if(!nodes.has(id))nodes.set(id,{value:0,textContent:"",dataset:{},scrollTop:0,clientHeight:0,scrollHeight:0,replaceChildren:()=>{}});return nodes.get(id)};
 const editingControls=new Set();
 const clock=String,performance={now:()=>0};
 const projectPosition=s=>s.position;

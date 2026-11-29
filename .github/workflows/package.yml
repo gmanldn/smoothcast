@@ -5,6 +5,11 @@ name: Package SmoothCast
 on:
   workflow_dispatch:
   workflow_call:
+    inputs:
+      windows_only:
+        description: Run only Windows packaging and lifecycle qualification
+        type: boolean
+        default: false
   push:
     branches: [develop]
     paths:
@@ -18,6 +23,8 @@ on:
       - 'scripts/ci/check_version_history.py'
       - 'scripts/ci/msi_*.py'
       - 'scripts/ci/smoke_windows_msi.py'
+      - 'scripts/ci/smoke_wine_msi.py'
+      - 'tests/test_smoke_wine_msi.py'
       - 'scripts/ci/verify_frozen_artifact.py'
       - 'scripts/ci/verify_windows_payload.py'
       - 'scripts/ci/windows_payload.py'
@@ -31,7 +38,7 @@ permissions:
 
 # Coalesce manual requests per ref, retain tag-specific release builds.
 concurrency:
-  group: smoothcast-package-${{ github.event_name }}-${{ github.ref }}
+  group: smoothcast-package-${{ github.event_name }}-${{ github.ref }}-${{ inputs.windows_only && github.sha || 'standalone' }}
   cancel-in-progress: false
 
 # Never start the actual GUI or contact a receiver during artifact checks.
@@ -40,6 +47,7 @@ env:
 
 jobs:
   linux:
+    if: ${{ !inputs.windows_only }}
     name: PyInstaller / Linux
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -65,6 +73,7 @@ jobs:
           if-no-files-found: error
 
   macos:
+    if: ${{ !inputs.windows_only }}
     name: PyInstaller / macOS
     runs-on: macos-15
     timeout-minutes: 45
@@ -282,3 +291,39 @@ jobs:
             dist/windows-msi-upgrade-results.json
             dist/msi-upgrade-logs/
           if-no-files-found: warn
+
+  windows-wine:
+    name: Windows MSI / Wine lifecycle (hosted Linux)
+    needs: windows
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: smoothcast-windows
+          path: candidate
+      - name: Verify exact checkout and test harness
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 -m unittest discover -s tests -p 'test_smoke_wine_msi.py' -v
+      - name: Provision Wine and isolated virtual display
+        run: |
+          sudo dpkg --add-architecture i386
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends wine wine64 wine32:i386 xvfb xauth
+      - name: Run actual Windows MSI and installed CLI under Wine
+        run: |
+          xvfb-run -a python3 scripts/ci/smoke_wine_msi.py --candidate-dir candidate --report dist/wine-msi-results.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: wine-msi-evidence-${{ github.sha }}
+          path: |
+            dist/wine-msi-results.json
+            dist/wine-*.log
+          if-no-files-found: error
+          retention-days: 30

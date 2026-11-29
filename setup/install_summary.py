@@ -6,43 +6,55 @@ app's dependencies) and never raises, so reporting cannot turn a good install in
 """
 from __future__ import annotations
 
-import importlib.util
+import json
+import subprocess
 import sys
 from pathlib import Path
 
 UNKNOWN = "unknown"
 
 
-def _load(name: str, path: Path):
-    """Load a module from an explicit file path without mutating ``sys.path``."""
-    spec = importlib.util.spec_from_file_location(name, path)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module
-    spec.loader.exec_module(module)
-    return module
+# Resolve modules in the installed tree in a fresh interpreter. Do not replace
+# the caller's cached modules or modify its import search path.
+_IDENTITY_PROBE = """
+import json
+from pathlib import Path
+import sys
+import commit_identity
+import version
+root = Path(sys.argv[1])
+revision = version.read_checkout_revision(root)
+print(json.dumps({
+    "version": version.label(),
+    "commit": revision[:12] if revision else "unknown",
+    "name": commit_identity.codename(revision) or "unknown",
+    "commit_date": (commit_identity.read_checkout_commit_date(root, revision)
+                    if revision else None) or "unknown",
+}))
+"""
 
 
 def facts(root: Path) -> dict[str, str]:
     """Version, latest commit date, codename and short commit for the install at ``root``."""
     out = {"location": str(root), "version": UNKNOWN, "commit_date": UNKNOWN,
            "name": UNKNOWN, "commit": UNKNOWN}
-    src = Path(root) / "src"
-    stale = {name: sys.modules.pop(name) for name in ("version", "commit_identity") if name in sys.modules}
-    try:  # fresh load per root: a cached module from another checkout would mislabel this one
-        commit_identity = _load("commit_identity", src / "commit_identity.py")
-        version = _load("version", src / "version.py")
-        out["version"] = version.label()
-        revision = version.read_checkout_revision(Path(root))
-        if revision:
-            out["commit"] = revision[:12]
-            out["name"] = commit_identity.codename(revision) or UNKNOWN
-            out["commit_date"] = commit_identity.read_checkout_commit_date(Path(root), revision) or UNKNOWN
+    try:
+        resolved = Path(root).resolve()
+        # -E ignores Python environment overrides, -s excludes user site
+        # packages, and -B keeps the installed checkout read-only.
+        done = subprocess.run(
+            [sys.executable, "-E", "-s", "-B", "-c", _IDENTITY_PROBE, str(resolved)],
+            cwd=resolved / "src", stdin=subprocess.DEVNULL,
+            capture_output=True, text=True, encoding="utf-8", timeout=15, check=True,
+        )
+        result = json.loads(done.stdout)
+        if isinstance(result, dict):
+            for key in ("version", "commit_date", "name", "commit"):
+                value = result.get(key)
+                if isinstance(value, str) and value:
+                    out[key] = value
     except Exception:  # noqa: BLE001 - a report must never fail the install
         pass
-    finally:
-        for name in ("version", "commit_identity"):
-            sys.modules.pop(name, None)
-        sys.modules.update(stale)
     return out
 
 
