@@ -35,6 +35,7 @@ owner-controlled.
 ## Versions and changelog
 
 Canonical SemVer changes only in a dedicated release PR, not in ticket PRs.
+The canonical version is recorded in [`src/version.py`](../../src/version.py).
 Ordinary `ship` never allocates PATCH or regenerates `CHANGELOG.md`.
 The legacy flag `--assign-patch` has no effect. A release writer must base
 the next PATCH on the latest integrated version and merge one release PR at

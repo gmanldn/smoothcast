@@ -92,6 +92,7 @@ py-modules = [
     "cast_remote_url",
     "cast_retry_ui",
     "cast_session",
+    "cast_session_controls",
     "cast_settings",
     "cast_subtitle_files",
     "cast_subtitles",
