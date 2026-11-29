@@ -17,7 +17,7 @@ and whether the browser itself can play the file. A codec the receiver can
 decode is useless if the bytes cannot reach it without a re-encode.
 
 Route / fallback table (chosen when the row's condition holds; the ladder is
-tried in order on failure)::
+filtered to currently eligible steps and tried in order on failure)::
 
     condition                                   route                    fallback
     ------------------------------------------  -----------------------  -------------------------------------------
@@ -55,6 +55,7 @@ Route = Literal[
 ]
 
 MAX_TRACKS = 64
+MAX_WIRE_INTEGER = 2**63 - 1
 MAX_BUFFER_S = 3600.0
 # Conservative cold-start defaults: assume a modest LAN link until a measurement
 # (marked warm) says better.
@@ -154,7 +155,7 @@ def _decision(route: Route, *reasons: str, buffer_bytes: int = 0) -> Decision:
 def _valid_tracks(codecs: object) -> bool:
     if not isinstance(codecs, frozenset) or len(codecs) > MAX_TRACKS:
         return False
-    return all(isinstance(c, str) and c for c in codecs)
+    return all(isinstance(c, str) and 0 < len(c) <= 128 for c in codecs)
 
 
 def _valid(source: object, destination: object, capabilities: object,
@@ -181,7 +182,7 @@ def _valid(source: object, destination: object, capabilities: object,
     for count in (source.size_bytes, source.bitrate_bps, measurements.source_throughput_bps,
                   measurements.target_throughput_bps, measurements.rtt_ms,
                   measurements.transcode_throughput_bps, measurements.disk_budget_bytes):
-        if type(count) is not int or count < 0:
+        if type(count) is not int or not 0 <= count <= MAX_WIRE_INTEGER:
             return False
     for cpu in (measurements.transcode_cpu_occupancy, policy.max_transcode_cpu):
         if isinstance(cpu, bool) or not isinstance(cpu, (int, float)) or not 0.0 <= cpu <= 1.0:
@@ -242,6 +243,7 @@ def _can_transcode(destination: Destination, capabilities: Capabilities,
                    source: Source, measurements: Measurements, policy: Policy) -> bool:
     return (policy.allow_transcode
             and capabilities.can_transcode
+            and source.bitrate_bps > 0
             and measurements.transcode_cpu_occupancy <= policy.max_transcode_cpu
             and measurements.transcode_throughput_bps >= source.bitrate_bps)
 
@@ -270,27 +272,43 @@ def choose_stream_route(source: Source, destination: Destination,
         reasons.append("resume_unsupported")
     buffer_bytes = _required_buffer(source, measurements, policy)
 
-    if _playable(source, capabilities):
-        range_ok = source.range_supported and capabilities.range_supported
+    playable = _playable(source, capabilities)
+    # A zero disk budget means unmeasured, not known exhausted. A positive
+    # budget is an explicit bound on paths that need a local staged copy.
+    budget = measurements.disk_budget_bytes
+    complete_fits = not budget or (source.size_bytes > 0 and source.size_bytes <= budget)
+    progressive_fits = not budget or buffer_bytes <= budget
+    range_ok = source.range_supported and capabilities.range_supported
+    eligible: list[Route] = []
+    if playable:
         if range_ok and destination.browser_direct_allowed and capabilities.mse_supported:
-            return _decision("direct_browser_range", *reasons, "range_no_reencode",
-                             buffer_bytes=buffer_bytes)
+            eligible.append("direct_browser_range")
         if range_ok:
-            return _decision("direct_receiver_range", *reasons, "range_no_reencode",
-                             buffer_bytes=buffer_bytes)
+            eligible.append("direct_receiver_range")
         if capabilities.mesh_relay:
-            return _decision("mesh_range_relay", *reasons, "mesh_relay_no_reencode",
-                             buffer_bytes=buffer_bytes)
-        if _progressive_safe(source, policy):
-            return _decision("progressive_ingest", *reasons, "no_range_progressive",
-                             buffer_bytes=buffer_bytes)
-        return _decision("must_complete_upload", *reasons, "no_range_no_progressive",
-                         buffer_bytes=buffer_bytes)
-    if _can_transcode(destination, capabilities, source, measurements, policy):
+            eligible.append("mesh_range_relay")
+        if _progressive_safe(source, policy) and progressive_fits:
+            eligible.append("progressive_ingest")
+    elif _can_transcode(destination, capabilities, source, measurements, policy):
         if destination.can_transcode:
-            return _decision("transcode_at_destination", *reasons, "reencode_remote",
-                             buffer_bytes=buffer_bytes)
-        return _decision("transcode_at_source", *reasons, "reencode_local",
-                         buffer_bytes=buffer_bytes)
-    return _decision("must_complete_upload", *reasons, "codec_unsupported",
-                     buffer_bytes=buffer_bytes)
+            eligible.append("transcode_at_destination")
+        else:
+            eligible.append("transcode_at_source")
+    if complete_fits:
+        eligible.append("must_complete_upload")
+    if not eligible:
+        return _decision("refuse", *reasons, "no_feasible_route")
+    route = eligible[0]
+    reason = {
+        "direct_browser_range": "range_no_reencode",
+        "direct_receiver_range": "range_no_reencode",
+        "mesh_range_relay": "mesh_relay_no_reencode",
+        "progressive_ingest": "no_range_progressive",
+        "transcode_at_destination": "reencode_remote",
+        "transcode_at_source": "reencode_local",
+        "must_complete_upload": "no_range_no_progressive" if playable else "codec_unsupported",
+    }[route]
+    # The static ladder describes ordering, not authorization. Never advertise
+    # an ineligible fallback; the owner must replan if observations change.
+    fallback = tuple(step for step in _FALLBACK[route] if step in eligible)
+    return Decision(route, (*reasons, reason), buffer_bytes, fallback)
