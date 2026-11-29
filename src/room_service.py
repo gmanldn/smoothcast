@@ -5,6 +5,7 @@ Thread-safe behind one lock; payload fields are type- and length-checked before 
 """
 from __future__ import annotations
 
+import hashlib
 import math
 import secrets
 import threading
@@ -50,9 +51,13 @@ def _position(payload: dict) -> float | None:
 
 
 class RoomService:
-    def __init__(self) -> None:
+    def __init__(self, *, queue_store=None) -> None:
         self._lock = threading.Lock()
-        self.queue = rs.RoomStore()
+        # The desktop injects its live-list QueueStore so GTK and portal
+        # commands share the same queue events and revision. Standalone users
+        # retain the pure RoomStore backend for model-level tests and tools.
+        self._queue_backend = queue_store
+        self.queue = queue_store if queue_store is not None else rs.RoomStore()
         self.playback = rp.PlaybackStore()
         self._poller_receiver: str | None = None
         self._poller_unsubscribe: Callable[[], None] | None = None
@@ -222,14 +227,65 @@ class RoomService:
             return self._reject("bad_payload")
         with self._lock:
             if kind in QUEUE_KINDS:
-                result = self.queue.submit(rs.Command(kind, key, item, title, index, base))
-                revision = self.queue.revision
+                if self._queue_backend is not None:
+                    result = self._live_queue_command(kind, key, item, title, index, base)
+                else:
+                    result = self.queue.submit(rs.Command(kind, key, item, title, index, base))
+                revision = (self._queue_backend.state.revision if self._queue_backend is not None
+                            else self.queue.revision)
             elif kind in PLAYBACK_KINDS:
                 result = self._playback(kind, key, owner, receiver, item, position, base)
                 revision = self.playback.state.revision
             else:
                 return self._reject("unknown_kind")
         return {"ok": result.ok, "reason": result.reason, "duplicate": result.duplicate, "revision": revision}
+
+    def submit_queue(self, command_id: str, kind: str, *args,
+                     expected_revision: int | None = None) -> tuple:
+        """Submit a GTK queue command through the room facade's shared event store."""
+        if self._queue_backend is None:
+            raise RuntimeError("RoomService has no live desktop queue backend")
+        with self._lock:
+            return self._queue_backend.submit(
+                command_id, kind, *args, expected_revision=expected_revision)
+
+    def _live_queue_command(self, kind: str, key: str, item: str, title: str,
+                            index: int, base: int | None):
+        """Translate the JSON queue command to the app's shared path-list store."""
+        queue = self._queue_backend
+        items = queue.state.items
+        duplicate = queue.has_command(key)
+        if duplicate:
+            return types.SimpleNamespace(ok=True, reason="duplicate", duplicate=True)
+        if base is not None and base != queue.state.revision:
+            return types.SimpleNamespace(ok=False, reason="stale_revision", duplicate=False)
+        if kind == "add":
+            if not item:
+                return types.SimpleNamespace(ok=False, reason="missing_item", duplicate=False)
+            if item in items:
+                queue.submit(key, "add", [item], expected_revision=base)
+                return types.SimpleNamespace(ok=False, reason="duplicate_item", duplicate=False)
+            events = queue.submit(key, "add", [item], expected_revision=base)
+            ok, reason = bool(events), ""
+        elif kind == "remove":
+            if item not in items:
+                queue.submit(key, "remove", -1, expected_revision=base)
+                return types.SimpleNamespace(ok=False, reason="unknown_item", duplicate=False)
+            events = queue.submit(key, "remove", items.index(item), expected_revision=base)
+            ok, reason = bool(events), ""
+        elif kind == "move":
+            if item not in items:
+                queue.submit(key, "move", -1, index, expected_revision=base)
+                return types.SimpleNamespace(ok=False, reason="unknown_item", duplicate=False)
+            if not 0 <= index < len(items):
+                queue.submit(key, "move", items.index(item), index, expected_revision=base)
+                return types.SimpleNamespace(ok=False, reason="bad_index", duplicate=False)
+            events = queue.submit(key, "move", items.index(item), index, expected_revision=base)
+            ok, reason = True, ""
+        else:  # clear is a valid no-op when the shared queue is already empty.
+            events = queue.submit(key, "clear", expected_revision=base)
+            ok, reason = True, ""
+        return types.SimpleNamespace(ok=ok, reason=reason, duplicate=False)
 
     def _playback(self, kind: str, key: str, owner: str, receiver: str, item: str,
                   position: float | None, base: int | None):
@@ -250,8 +306,19 @@ class RoomService:
     def snapshot(self) -> dict:
         with self._lock:
             state = self.playback.state
+            if self._queue_backend is not None:
+                self._queue_backend.sync(self._queue_backend.state.items)
+                queue_revision = self._queue_backend.state.revision
+                # The shared desktop queue stores host paths; snapshots expose
+                # only stable opaque IDs so a later adapter cannot leak them.
+                queue_items = [{"item": hashlib.sha256(item.encode("utf-8")).hexdigest()[:12],
+                                "title": ""}
+                               for item in self._queue_backend.state.items]
+            else:
+                queue_revision = self.queue.revision
+                queue_items = [{"item": i, "title": t} for i, t in self.queue.queue]
             return {
-                "queue": {"revision": self.queue.revision, "items": [{"item": i, "title": t} for i, t in self.queue.queue]},
+                "queue": {"revision": queue_revision, "items": queue_items},
                 "playback": {"revision": state.revision, "owner": state.owner,
                              "status": state.status, "item": state.media,
                              "position": state.position, "poller": state.poller},

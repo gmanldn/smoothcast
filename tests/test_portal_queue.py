@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import secrets
 import sys
 from types import SimpleNamespace
 
@@ -9,24 +10,38 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import portal
+import room_events
+import room_service
 from cast_portal_queue import PortalQueueMixin, portal_queue_id
 
 
 class QueueHost(PortalQueueMixin):
-    def __init__(self):
+    def __init__(self, *, with_room_service=False):
         self.queue = ["/private/one.mkv", "/private/two.mkv"]
         self.queue_durations = {}
         self.now_playing = "/private/one.mkv"
         self.session = object()
         self.busy = False
         self.selected_index = 0
+        if with_room_service:
+            self._room_service = room_service.RoomService(
+                queue_store=room_events.QueueStore(self.queue))
 
-    def clear_queue(self):
-        self.queue.clear()
+    def clear_queue(self, *, expected_revision=None):
+        service = getattr(self, "_room_service", None)
+        if service is not None:
+            service.submit_queue(secrets.token_hex(8), "clear", expected_revision=expected_revision)
+        else:
+            self.queue.clear()
         self.selected_index = None
 
-    def _remove_queue(self, index):
-        self.queue.pop(index)
+    def _remove_queue(self, index, *, expected_revision=None):
+        service = getattr(self, "_room_service", None)
+        if service is not None:
+            service.submit_queue(secrets.token_hex(8), "remove", index,
+                                 expected_revision=expected_revision)
+        else:
+            self.queue.pop(index)
 
     def _rebuild_queue(self):
         pass
@@ -167,6 +182,40 @@ def test_queue_next_rejects_stale_revision():
             "id": portal_queue_id(before[1]),
             "queue_revision": host._portal_queue_revision - 1})
     assert error.value.status == 409 and host.queue == before
+
+
+def test_portal_reorder_uses_the_same_room_queue_store_as_desktop():
+    host = QueueHost(with_room_service=True)
+    service = host._room_service
+    host.queue.append("/private/three.mkv")
+    revision = host._portal_observe_queue()
+    target = host.queue[2]
+
+    assert host._portal_queue_action("queue_next", {
+        "id": portal_queue_id(target), "queue_revision": revision,
+    }) == "Queued next."
+
+    assert host.queue == ["/private/one.mkv", target, "/private/two.mkv"]
+    assert service.queue.state.revision == revision + 1
+    assert room_events.replay(service.queue.log).items == host.queue
+    assert "/private" not in str(service.snapshot())
+
+
+@pytest.mark.parametrize("action", ("queue_remove", "queue_clear"))
+def test_portal_remove_and_clear_use_shared_room_queue_commands(action):
+    host = QueueHost(with_room_service=True)
+    service = host._room_service
+    revision = host._portal_observe_queue()
+    session = host.session
+    payload = {"queue_revision": revision}
+    if action == "queue_remove":
+        payload["id"] = portal_queue_id(host.queue[1])
+
+    host._portal_queue_action(action, payload)
+
+    assert host.session is session
+    assert room_events.replay(service.queue.log).items == host.queue
+    assert service.queue.state.revision == revision + 1
 
 
 @pytest.mark.parametrize("target,expected", [

@@ -88,6 +88,11 @@ def test_business_state_does_not_grow_past_audit():
     assert len(BUSINESS_STATE) <= 19, "business state on the window must shrink, not grow"
 
 
+def test_main_window_room_service_wraps_the_live_queue_event_store():
+    source = SRC.read_text(encoding="utf-8")
+    assert "RoomService(queue_store=room_events.store_for(self))" in source
+
+
 def test_queue_properties_forward_legacy_callers_to_the_component():
     source = SRC.read_text(encoding="utf-8")
     tree = ast.parse(source)
