@@ -1309,23 +1309,28 @@ class _Handler(BaseHTTPRequestHandler):
         if not self._safe_origin(required=True):
             return self._error(403, guest_messages.WRONG_ORIGIN)
         path = self._path()
-        if (path in {"/api/login", "/api/action", "/api/profile", "/api/room/rename", "/api/settings", "/api/link-jobs", "/api/link-jobs/cancel",
-                     "/api/link-jobs/retry", "/api/search/youtube", "/api/search/magnets"}
+        route = portal_routing.match("POST", path)
+        if route is None:
+            return self._error(404, "Not found")
+        handler_name = route.handler
+        if (handler_name in {"login", "action", "profile", "room_rename", "settings_update",
+                             "link_jobs", "link_jobs_cancel", "link_jobs_retry",
+                             "search_youtube", "search_magnets"}
                 or path.startswith("/api/uploads")) and not self._client_compatible():
             return
-        if (path in {"/api/action", "/api/profile", "/api/room/rename", "/api/settings", "/api/link-jobs", "/api/link-jobs/cancel",
-                     "/api/link-jobs/retry", "/api/search/youtube", "/api/search/magnets"}
+        if (handler_name in {"action", "profile", "room_rename", "settings_update", "link_jobs",
+                             "link_jobs_cancel", "link_jobs_retry", "search_youtube", "search_magnets"}
                 or path.startswith("/api/uploads")):
             if not self._authorized(path, "POST", csrf=True):
                 return
             if self._throttle(
                     "upload" if path.startswith("/api/uploads") else "mutation"):
                 return
-        if portal_update_http.route(self, "POST", path):
+        if handler_name == "update_apply" and portal_update_http.route(self, "POST", path):
             return
-        if portal_screens_http.route(self, "POST", path):
+        if handler_name in {"screen_create", "screen_command"} and portal_screens_http.route(self, "POST", path):
             return  # parses its own body; must run before the generic parse
-        if path == "/api/uploads/target":
+        if handler_name == "upload_target":
             if not self._authorized("/api/uploads/target", "POST", csrf=True):
                 return
             try:
@@ -1336,7 +1341,7 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"ok": True, **target})
             except PortalRequestError as exc:
                 return self._exception_error(exc)
-        if path == "/api/uploads/announce":
+        if handler_name == "upload_announce":
             if not self._authorized("/api/uploads/announce", "POST", csrf=True):
                 return
             try:
@@ -1347,7 +1352,7 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"ok": True, "announced": count})
             except (PortalRequestError, portal_uploads.UploadError) as exc:
                 return self._exception_error(exc)
-        if path == "/api/uploads":
+        if handler_name == "upload":
             if not self._authorized("/api/uploads", "POST", csrf=True):
                 return
             try:
@@ -1382,7 +1387,7 @@ class _Handler(BaseHTTPRequestHandler):
             except OSError as exc:
                 return self._upload_storage_error(exc, "prepare")
             return self._send(201, {"ok": True, **created})
-        upload_id = self._upload_complete_route(path)
+        upload_id = self._upload_complete_route(path) if handler_name == "upload_complete" else None
         if upload_id:
             if not self._authorized(path, "POST", csrf=True):
                 return
@@ -1439,7 +1444,7 @@ class _Handler(BaseHTTPRequestHandler):
             body = self._body()
         except PortalRequestError as exc:
             return self._exception_error(exc)
-        if path == "/api/login":
+        if handler_name == "login":
             pin = body.get("pin")
             if not isinstance(pin, str):
                 pin = ""
@@ -1472,7 +1477,7 @@ class _Handler(BaseHTTPRequestHandler):
                          "can_rename": self.server.session_is_host(token)},
                 "build": page_build(), "client_schema": CLIENT_SCHEMA,
             }, cookie=cookie)
-        if path == "/api/room/rename":
+        if handler_name == "room_rename":
             name = body.get("name")
             if not isinstance(name, str) or len(name) > portal_room.MAX_NAME:
                 return self._error(400, "Room name must be 40 characters or fewer")
@@ -1491,7 +1496,7 @@ class _Handler(BaseHTTPRequestHandler):
             room = self.server.room.snapshot(participant_id)
             room["can_rename"] = True
             return self._send(200, {"ok": True, "room": room})
-        if path == "/api/settings":
+        if handler_name == "settings_update":
             try:
                 key, value = settings_catalog.validate_host_setting(
                     body.get("key"), body.get("value"))
@@ -1508,7 +1513,7 @@ class _Handler(BaseHTTPRequestHandler):
             if not isinstance(values, dict):
                 return self._error(503, "Host appearance setting could not be saved")
             return self._send(200, {"ok": True, "settings": values})
-        if path == "/api/search/magnets":
+        if handler_name == "search_magnets":
             if not self._authorized("/api/search/magnets", "POST", csrf=True):
                 return
             jobs = self.server.link_jobs
@@ -1519,7 +1524,7 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"results": jobs.search_magnets(owner, body.get("q"))})
             except link_acquisition.LinkError as exc:
                 return self._error(exc.status, exc.message)
-        if path == "/api/search/youtube":
+        if handler_name == "search_youtube":
             if not self._authorized("/api/search/youtube", "POST", csrf=True):
                 return
             jobs = self.server.link_jobs
@@ -1530,7 +1535,7 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"results": jobs.search_youtube(owner, body.get("q"))})
             except link_acquisition.LinkError as exc:
                 return self._error(exc.status, exc.message)
-        if path in {"/api/link-jobs", "/api/link-jobs/cancel", "/api/link-jobs/retry"}:
+        if handler_name in {"link_jobs", "link_jobs_cancel", "link_jobs_retry"}:
             if not self._authorized(path, "POST", csrf=True):
                 return
             jobs = self.server.link_jobs
@@ -1538,10 +1543,10 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._error(503, guest_messages.LINK_DOWNLOADS_OFF)
             owner = self.server._session_key(self._cookie_token() or "")
             try:
-                if path.endswith("/cancel"):
+                if handler_name == "link_jobs_cancel":
                     jobs.cancel(owner, body.get("id"))
                     return self._send(202, {"ok": True, "message": "Cancellation requested"})
-                if path.endswith("/retry"):
+                if handler_name == "link_jobs_retry":
                     job_id = jobs.retry(owner, body.get("id"))
                     return self._send(202, {"ok": True, "id": job_id,
                                             "message": "Retry accepted; Up Next updates when the media is ready"})
@@ -1552,7 +1557,7 @@ class _Handler(BaseHTTPRequestHandler):
                                         "message": "Download accepted; Up Next updates when the media is ready"})
             except link_acquisition.LinkError as exc:
                 return self._error(exc.status, exc.message)
-        if path == "/api/profile":
+        if handler_name == "profile":
             if not self._authorized("/api/profile", "POST", csrf=True):
                 return
             name = body.get("name")
@@ -1567,7 +1572,7 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._exception_error(exc)
             return self._send(200, {"ok": True,
                                     "participant": participant.public(self.server.clock())})
-        if path == "/api/action":
+        if handler_name == "action":
             if not self._authorized("/api/action", "POST", csrf=True):
                 return
             action = body.get("action")
@@ -1731,13 +1736,17 @@ class _Handler(BaseHTTPRequestHandler):
         return accepted
 
     def do_PUT(self) -> None:  # noqa: N802
-        if self._path().startswith("/api/uploads") and not self._client_compatible():
+        path = self._path()
+        route = portal_routing.match("PUT", path)
+        if route is None:
+            return self._error(404, "Not found")
+        if route.handler == "upload_chunk" and not self._client_compatible():
             return
-        if not self._authorized(self._path(), "PUT", csrf=True):
+        if not self._authorized(path, "PUT", csrf=route.csrf):
             return
-        if self._throttle("upload"):
+        if route.throttle and self._throttle(route.throttle):
             return
-        upload_id = self._upload_route(self._path())
+        upload_id = self._upload_route(path) if route.handler == "upload_chunk" else None
         if not upload_id:
             return self._error(404, "Not found")
         if self.headers.get("Transfer-Encoding"):
@@ -1773,15 +1782,19 @@ class _Handler(BaseHTTPRequestHandler):
             self.connection.settimeout(REQUEST_TIMEOUT)
 
     def do_DELETE(self) -> None:  # noqa: N802
-        if self._path().startswith("/api/uploads") and not self._client_compatible():
+        path = self._path()
+        route = portal_routing.match("DELETE", path)
+        if route is None:
+            return self._error(404, "Not found")
+        if route.handler == "upload_cancel" and not self._client_compatible():
             return
-        if portal_screens_http.route(self, "DELETE", self._path()):
+        if route.handler == "screen_delete" and portal_screens_http.route(self, "DELETE", path):
             return
-        if not self._authorized(self._path(), "DELETE", csrf=True):
+        if not self._authorized(path, "DELETE", csrf=route.csrf):
             return
-        if self._throttle("upload"):
+        if route.throttle and self._throttle(route.throttle):
             return
-        upload_id = self._upload_route(self._path())
+        upload_id = self._upload_route(path) if route.handler == "upload_cancel" else None
         if not upload_id:
             return self._error(404, "Not found")
         if self.server.uploads is None:
