@@ -112,6 +112,55 @@ class FfprobeErrorTests(unittest.TestCase):
         self.assertIn("timed out", str(caught.exception))
         self.assertLess(time.monotonic() - started, 3)
 
+    def test_cancellation_at_probe_completion_discards_metadata(self):
+        cancel = threading.Event()
+        proc = mock.Mock(returncode=0)
+
+        def complete(**kwargs):
+            cancel.set()
+            return "{}", ""
+
+        proc.communicate.side_effect = complete
+        with mock.patch.object(streamer.subprocess, "Popen", return_value=proc):
+            with self.assertRaisesRegex(streamer.StreamError, "prewarm cancelled"):
+                streamer.ffprobe(MEDIA, cancel=cancel)
+        proc.communicate.assert_called_once()
+        proc.terminate.assert_not_called()
+        proc.kill.assert_not_called()
+
+    def test_cancelled_probe_escalates_and_reaps_before_next_probe(self):
+        for needs_kill in (False, True):
+            with self.subTest(needs_kill=needs_kill):
+                cancel = threading.Event()
+                proc = mock.Mock(returncode=0)
+
+                def block(**kwargs):
+                    cancel.set()
+                    raise subprocess.TimeoutExpired("ffprobe", 0.1)
+
+                calls = []
+
+                def communicate(**kwargs):
+                    calls.append(kwargs)
+                    if len(calls) == 1:
+                        return block(**kwargs)
+                    if needs_kill and len(calls) == 2:
+                        raise subprocess.TimeoutExpired("ffprobe", 1)
+                    return "", ""
+
+                proc.communicate.side_effect = communicate
+                next_proc = mock.Mock(returncode=0)
+                next_proc.communicate.return_value = ("{}", "")
+                with mock.patch.object(streamer.subprocess, "Popen",
+                                       side_effect=[proc, next_proc]):
+                    with self.assertRaisesRegex(streamer.StreamError, "prewarm cancelled"):
+                        streamer._ffprobe_cancellable(["ffprobe"], cancel)
+                    result = streamer._ffprobe_cancellable(["ffprobe"], threading.Event())
+                proc.terminate.assert_called_once()
+                self.assertEqual(proc.kill.call_count, int(needs_kill))
+                self.assertEqual(len(calls), 3 if needs_kill else 2)
+                self.assertEqual(result.stdout, "{}")
+
     def test_cover_art_only_file_still_reports_its_own_error(self):
         payload = json.dumps({
             "format": {"duration": "0"},
