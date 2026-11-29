@@ -140,6 +140,9 @@ def github_pr(monkeypatch, repo: Path, remote: Path) -> dict:
             return subprocess.CompletedProcess(argv, 0, url + "\n", "")
         if argv[:2] == ["pr", "merge"]:
             number = int(argv[2])
+            assert "--match-head-commit" in argv
+            expected = argv[argv.index("--match-head-commit") + 1]
+            assert expected == run(remote, "rev-parse", "refs/heads/" + state["prs"][number]["branch"])
             if state["prs"][number]["state"] != "MERGED":
                 integrate(state["prs"][number]["branch"])
                 state["prs"][number]["state"] = "MERGED"
@@ -1190,3 +1193,26 @@ def test_reconcile_closes_only_after_review_and_recheck(monkeypatch):
                         lambda *a, **kw: None if kw.get("own_claim") else ready)
     assert agent.cmd_reconcile(args) == 3
     assert calls == ["claim", "release"]
+
+
+def test_proven_unowned_baseline_red_does_not_block_integration(monkeypatch, tmp_path):
+    remote, _first, worker = seed_git(tmp_path)
+    monkeypatch.setattr(agent, "ROOT", worker)
+    task = ticket(worker)
+    monkeypatch.setattr(agent, "private_task", lambda: task)
+    monkeypatch.setattr(agent, "gh", lambda *args: {"state": "open"})
+    monkeypatch.setattr(agent, "ensure_live_task_claim", lambda task: True)
+    monkeypatch.setattr(agent, "persist_private_task", lambda task: True)
+    handovers = []
+    monkeypatch.setattr(agent, "publish_ship_handover", lambda *args: handovers.append(args) or True)
+    github_pr(monkeypatch, worker, remote)
+    node = "tests/test_x.py::test_existing"
+    monkeypatch.setattr(agent, "plan_checks", lambda *args: [("pytest (1 files)", ["pytest"])])
+    monkeypatch.setattr(agent, "run_headless_check", lambda *args: (
+        subprocess.CompletedProcess(["pytest"], 1, stdout=f"FAILED {node}\n", stderr=""), ""))
+    monkeypatch.setattr(agent, "failing_on_develop", lambda ids: {node})
+    monkeypatch.setattr(agent, "unquarantined", lambda ids: ids)
+    commit(worker, "feature.txt", "independent improvement\n")
+    assert agent.cmd_ship(agent.build_parser().parse_args(["ship", "--next", "review"])) == 0
+    assert run(worker, "show", "origin/develop:feature.txt") == "independent improvement"
+    assert "baseline red" in handovers[-1][3] and node in handovers[-1][3]
