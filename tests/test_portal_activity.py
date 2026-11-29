@@ -163,7 +163,7 @@ def test_early_dispatch_tracks_the_cast_and_dedupes_finalize(tmp_path):
     assert window.casts == [(str(partial), 0)]
 
 
-def test_reconcile_recovers_a_completed_upload_whose_early_cast_never_started(tmp_path):
+def test_failed_early_cast_is_not_resubmitted_on_finalize(tmp_path):
     window, uploads, idle = _build_window(tmp_path)
     created = uploads.create("owner", "film.mkv", 4)
     upload_id = created["id"]
@@ -175,16 +175,12 @@ def test_reconcile_recovers_a_completed_upload_whose_early_cast_never_started(tm
     window._portal_cast_uploads[upload_id] = (str(path), time.monotonic() - 60)
     window._reconcile_portal_casts()
     assert upload_id not in window._portal_cast_uploads
-    assert upload_id not in window._portal_accepted_uploads
-    assert upload_id in window._portal_cast_retried
-    assert any(fn == window._retry_portal_cast for fn, _args in idle)
-    # The retry casts the finished file and is tracked again.
-    window.casts.clear()
-    window.early_flags.clear()
-    window._retry_portal_cast(upload_id, str(path))
+    assert upload_id in window._portal_accepted_uploads
+    assert idle == []
+    window._portal_handle("cast_upload", {"path": str(path), "name": "film.mkv",
+                                          "upload_id": upload_id, "early": False})
     assert window.casts == [(str(path), 0)]
-    assert window.early_flags == [False]  # the finished file may direct-cast
-    assert upload_id in window._portal_cast_uploads
+    assert window.early_flags == [True]
 
 
 def test_reconcile_keeps_a_playing_early_cast(tmp_path):
