@@ -323,7 +323,8 @@ def _download(url: str, destination: Path, *, range_header: str | None = None) -
 
 
 def run_scenario(name: str, data_path: Path, clients: int, rtt_ms: float,
-                 bandwidth_mbps: float, drop_first: bool, work_dir: Path) -> dict:
+                 bandwidth_mbps: float, drop_first: bool, work_dir: Path,
+                 seed: int) -> dict:
     size = data_path.stat().st_size
     if name == "disk-backed-upload":
         return _disk_backed_upload(data_path)
@@ -333,7 +334,7 @@ def run_scenario(name: str, data_path: Path, clients: int, rtt_ms: float,
     destination, dest_thread, dest_url = server(
         rtt_ms, bandwidth_mbps, work_dir / "destination.bin", int(drop_first))
     latencies, delivered = [], []
-    received_payloads: list[tuple[Path, int | None, int]] = []
+    received_payloads: list[tuple[Path, int, int | None]] = []
     started = time.perf_counter()
     cpu_before, _ = _usage()
     first_byte = None
@@ -344,7 +345,7 @@ def run_scenario(name: str, data_path: Path, clients: int, rtt_ms: float,
             begin = time.perf_counter()
             shutil.copyfile(data_path, target)
             latencies.append((time.perf_counter() - begin) * 1000)
-            received_payloads = [(target, None, size)]
+            received_payloads = [(target, 0, None)]
             delivered = [target.stat().st_size]
         else:
             upload_url = dest_url if name == "relay-browser" else origin_url
@@ -361,12 +362,23 @@ def run_scenario(name: str, data_path: Path, clients: int, rtt_ms: float,
             latencies.append((time.perf_counter() - begin) * 1000)
 
             if name == "node-range-receiver":
-                target = work_dir / "range.bin"
-                first_byte, latency = _download(
-                    origin_url, target, range_header=f"bytes=0-{min(size, CHUNK) - 1}")
-                latencies.append(latency)
-                received_payloads = [(target, 0, min(size, CHUNK))]
-                delivered = [target.stat().st_size]
+                length = min(size, CHUNK)
+                sequential = list(range(0, size, length))[:4]
+                rng = random.Random(seed)
+                random_offsets = ([rng.randrange(0, size - length + 1)
+                                   for _ in range(4)] if size > length else [])
+                offsets = list(dict.fromkeys((*sequential, *random_offsets)))
+                for index, offset in enumerate(offsets):
+                    target = work_dir / f"range-{index}.bin"
+                    first, latency = _download(
+                        origin_url, target,
+                        range_header=f"bytes={offset}-{min(size, offset + length) - 1}")
+                    if first_byte is None:
+                        first_byte = first
+                    latencies.append(latency)
+                    request_length = min(length, size - offset)
+                    received_payloads.append((target, offset, request_length))
+                    delivered.append(target.stat().st_size)
             elif name in {"guests-playing", "progressive-playing"}:
                 def fetch(index: int):
                     target = work_dir / f"guest-{index}.bin"
@@ -375,7 +387,7 @@ def run_scenario(name: str, data_path: Path, clients: int, rtt_ms: float,
 
                 with ThreadPoolExecutor(max_workers=clients) as pool:
                     results = list(pool.map(fetch, range(clients)))
-                received_payloads = [(path, None, size) for path, _first, _latency in results]
+                received_payloads = [(path, 0, None) for path, _first, _latency in results]
                 first_byte = min(result[1] for result in results)
                 latencies.extend(result[2] for result in results)
                 delivered = [path.stat().st_size for path, _first, _latency in results]
@@ -384,7 +396,7 @@ def run_scenario(name: str, data_path: Path, clients: int, rtt_ms: float,
                 download_url = dest_url if name == "relay-browser" else origin_url
                 first_byte, latency = _download(download_url, target)
                 latencies.append(latency)
-                received_payloads = [(target, None, size)]
+                received_payloads = [(target, 0, None)]
                 delivered = [target.stat().st_size]
         corrupt = sum(_file_corrupt_bytes(path, data_path, start=start, length=length)
                       for path, start, length in received_payloads)
@@ -453,7 +465,7 @@ def main() -> int:
                 run = run_scenario(
                     scenario, source, args.clients, args.rtt_ms,
                     args.bandwidth_mbps, args.drop_first_upload,
-                    root / f"{size_name}-{scenario}",
+                    root / f"{size_name}-{scenario}", args.seed,
                 )
                 run["size_label"] = size_name
                 run["size_bytes"] = size
