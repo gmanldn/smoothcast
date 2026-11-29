@@ -18,7 +18,11 @@ owner-controlled.
    `python3 scripts/agent.py ship --message "fix: concrete outcome (Refs #N)"`.
    **Lazy, risk-weighted CI**: optional checks may be skipped when they delay a
    coherent slice; report those checks as UNVERIFIED. Correctness, safety and
-   mandatory integrity checks remain required.
+   mandatory integrity checks remain required. A failing check prints a bounded
+   summary (exit status, pytest tally, failing node ids, exact error lines,
+   omitted-byte count); the full **unredacted** output stays private in
+   `<git dir>/sc-agent-logs/`, which you may delete to clear — it is never
+   committed, and identical output reuses one file.
 3. `ship` pushes only the issue branch, creates or reuses its PR, and requests
    automatic merge into `develop`. It never pushes `develop`. GitHub merges the
    PR when repository merge rules permit; if checks or a conflict prevent

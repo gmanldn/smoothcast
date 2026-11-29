@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import ast
 from datetime import datetime, timedelta, timezone
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -1045,6 +1046,93 @@ def failing_ids(output: str) -> list[str]:
     return sorted(ids)
 
 
+# Bounded output (#856): a finished checker may emit megabytes that a single
+# failure would otherwise copy into the agent's context. Keep the head and tail
+# visible, count what was omitted, and retain the whole thing in a private log.
+LOG_DIR = "sc-agent-logs"
+_BOUNDED_BYTES = 4000
+_ERROR_LINE = re.compile(r"(?i)(traceback|error|exception|failed|failure|assert|fatal|refused)")
+_PYTEST_TALLY = re.compile(r"(\d+)\s+(passed|failed|errors?|skipped|xfailed|xpassed)")
+_TOKENISH = re.compile(r"(?i)(gh[posru]_|github_pat_)[A-Za-z0-9_]{8,}")
+_BEARER = re.compile(r"(?i)(bearer\s+)[A-Za-z0-9._\-]{12,}")
+_KEYVAL = re.compile(r"(?i)((?:password|passwd|token|secret|api[_-]?key)\s*[=:]\s*)\S+")
+
+
+def redact(text: str) -> str:
+    """Mask high-confidence secrets in a *shared* report; the log keeps all."""
+    text = _TOKENISH.sub("[redacted-token]", text)
+    text = _BEARER.sub(r"\1[redacted]", text)
+    return _KEYVAL.sub(r"\1[redacted]", text)
+
+
+def _byte_chunk(text: str, budget: int, *, tail: bool) -> str:
+    raw = text.encode("utf-8", "replace")
+    chunk = raw[-budget:] if tail else raw[:budget]
+    return chunk.decode("utf-8", "ignore")
+
+
+def private_log_path(kind: str, content: str, *, git_dir: Path | None = None) -> Path | None:
+    """Persist full command output privately, keyed by content identity.
+
+    Logs live in ``<git dir>/sc-agent-logs/`` beside the ticket worktree: never
+    committed, and safe to delete at any time (delete the directory, or the
+    worktree, to clear them). Identical output reuses one file, so a repeated
+    failure never piles up duplicates. Returns ``None`` when no log can be
+    written; a missing log must never fail a validation step.
+    """
+    digest = hashlib.sha256(content.encode("utf-8", "replace")).hexdigest()[:16]
+    try:
+        if git_dir is None:
+            git_dir = Path(git("rev-parse", "--absolute-git-dir").strip())
+        folder = git_dir / LOG_DIR
+        folder.mkdir(mode=0o700, exist_ok=True)
+        path = folder / f"{kind}-{digest}.log"
+        if not path.exists():
+            tmp = folder / f".{kind}-{digest}.tmp"
+            tmp.write_text(content, encoding="utf-8")
+            tmp.replace(path)
+        return path
+    except (OSError, SystemExit, ValueError):
+        return None
+
+
+def summarize_output(stdout: str, stderr: str, returncode: int, *,
+                     label: str, log_path: Path | None = None,
+                     budget: int = _BOUNDED_BYTES) -> str:
+    """Bounded, secret-safe report of a finished command.
+
+    Reports the label, exit status, pytest tallies, failing node ids, exact
+    error-looking lines, output size and the private log path. Success prints
+    only concise evidence. A failure is never hidden: the head and tail stay
+    visible with an explicit omitted-byte count, and the full output is
+    retrievable from the private log. stderr is merged so its meaning is kept.
+    """
+    combined = f"{stdout or ''}{stderr or ''}"
+    total = len(combined.encode("utf-8", "replace"))
+    tally = ", ".join(f"{n} {kind}" for n, kind in _PYTEST_TALLY.findall(stdout or ""))
+    lines = [f"{label}: exit {returncode}" + (f" ({tally})" if tally else "")]
+    ids = failing_ids(stdout or "")
+    if ids:
+        lines.append("  failing: " + ", ".join(ids)[:600])
+    if returncode == 0:
+        lines.append(f"  ok; {total} bytes output")
+    else:
+        for raw in [ln for ln in combined.splitlines() if _ERROR_LINE.search(ln)][:10]:
+            lines.append("  ! " + redact(raw)[:400])
+        if total <= budget:
+            lines.append(redact(combined))
+        else:
+            head = _byte_chunk(combined, budget // 3, tail=False)
+            tail = _byte_chunk(combined, budget - budget // 3, tail=True)
+            omitted = total - len(head.encode()) - len(tail.encode())
+            lines.append(redact(head))
+            lines.append(f"… {omitted} bytes omitted; head+tail of {total}; bounded to {budget}B")
+            lines.append(redact(tail))
+    if log_path is not None:
+        lines.append(f"  full log: {log_path}")
+    return "\n".join(line for line in lines if line)
+
+
 def unquarantined(ids: list[str]) -> list[str]:
     """Failing ids with no live entry in tests/quarantine.json (#700): red nobody owns."""
     import datetime
@@ -1564,8 +1652,11 @@ def cmd_ship(a: argparse.Namespace) -> int:
             cwd=ROOT, capture_output=True, text=True,
         )
         if version_guard.returncode:
+            log = private_log_path("version-guard", version_guard.stdout + version_guard.stderr)
             print("VERSION INTEGRITY FAILED; not opening or merging the ticket PR.")
-            print((version_guard.stdout + version_guard.stderr)[-1500:])
+            print(summarize_output(version_guard.stdout, version_guard.stderr,
+                                   version_guard.returncode, label="version-guard",
+                                   log_path=log))
             return abandon_generated(remote_before, 6)
         recheck = True
         if checked_base:  # a contended push: re-test only if the newcomers touched our files
@@ -1591,7 +1682,10 @@ def cmd_ship(a: argparse.Namespace) -> int:
                     mine = (set(ids) - failing_on_develop(ids)
                             if ids and label.startswith("pytest") else set(ids or ["?"]))
                     if mine:
-                        print((res.stdout + res.stderr)[-1800:])
+                        log = private_log_path("check-" + re.sub(r"\W+", "-", label),
+                                               res.stdout + res.stderr)
+                        print(summarize_output(res.stdout, res.stderr, res.returncode,
+                                               label=label, log_path=log))
                         print(f"  YOUR failures: {', '.join(sorted(mine))[:400]}")
                         return abandon_generated(remote_before, 1)
                     orphan = unquarantined(ids)
