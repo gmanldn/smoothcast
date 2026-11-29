@@ -303,6 +303,14 @@ class RoomService:
         held = kind == "claim" and store.state.owner not in (None, owner)
         return types.SimpleNamespace(ok=False, reason="receiver_busy" if held else "rejected", duplicate=duplicate)
 
+    def queue_revision(self) -> int:
+        """Read the queue fence without projecting or hashing every media path."""
+        with self._lock:
+            if self._queue_backend is not None:
+                self._queue_backend.sync(self._queue_backend.state.items)
+                return self._queue_backend.state.revision
+            return self.queue.revision
+
     def snapshot(self) -> dict:
         with self._lock:
             state = self.playback.state
