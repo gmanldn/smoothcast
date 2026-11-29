@@ -145,6 +145,71 @@ def test_health_probe_requires_parseable_sources_and_usable_runtime(tmp_path):
     assert not A.health_probe(stage, env_ok=lambda _p: True, run=run)
 
 
+def _install_tree(root, rev):
+    (root / "src").mkdir(parents=True)
+    (root / "setup").mkdir()
+    (root / "src" / ".smoothcast-build").write_text(rev + "\n2026-01-01 1200\n", encoding="ascii")
+    (root / "src" / "app.py").write_text("old\n", encoding="utf-8")
+    (root / "setup" / "bootstrap.py").write_text("", encoding="utf-8")
+    (root / "pyproject.toml").write_text('[project]\nname = "smoothcast"\n', encoding="utf-8")
+    (root / "sc.py").write_text("old\n", encoding="utf-8")
+    return root
+
+
+def test_snapshot_and_restore_reprove_the_previous_revision(tmp_path):
+    previous = "b" * 40
+    installed = _install_tree(tmp_path / "app", previous)
+    snapshot = A.snapshot_install(installed, tmp_path / "cache", log=lambda _m: None)
+    assert snapshot == tmp_path / "cache" / "rollback" / previous
+    assert A.snapshot_install(installed, tmp_path / "cache", log=lambda _m: None) == snapshot
+    (installed / "src" / ".smoothcast-build").write_text(TIP + "\n", encoding="ascii")
+    (installed / "src" / "app.py").write_text("new\n", encoding="utf-8")
+    assert A.restore_install(installed, snapshot, previous, log=lambda _m: None)
+    assert (installed / "src" / ".smoothcast-build").read_text(encoding="ascii").splitlines()[0] == previous
+    assert (installed / "src" / "app.py").read_text(encoding="utf-8") == "old\n"
+
+
+def test_snapshot_requires_a_proven_revision(tmp_path):
+    (tmp_path / "app" / "src").mkdir(parents=True)
+    assert A.snapshot_install(tmp_path / "app", tmp_path / "cache", log=lambda _m: None) is None
+
+
+def test_unconfirmed_activation_restores_the_previous_sources(tmp_path, monkeypatch):
+    import types
+    previous = "b" * 40
+    installed = _install_tree(tmp_path / "app", previous)
+    snapshot = A.snapshot_install(installed, tmp_path / "cache", log=lambda _m: None)
+    (installed / "src" / ".smoothcast-build").write_text(TIP + "\n", encoding="ascii")
+    (installed / "src" / "app.py").write_text("new\n", encoding="utf-8")
+    results = iter([False, True])
+    calls = []
+    fake_launch = types.ModuleType("launch")
+    fake_launch.gui_instances = lambda **_k: []
+    monkeypatch.setitem(sys.modules, "launch", fake_launch)
+    monkeypatch.setattr(A, "await_live_build", lambda *_a, **_k: next(results))
+    monkeypatch.setattr(A, "relaunch", lambda target: calls.append(target))
+    assert A._verify_or_rollback(installed, TIP, previous, snapshot, log=lambda _m: None) is False
+    assert calls == [installed]
+    assert (installed / "src" / ".smoothcast-build").read_text(encoding="ascii").splitlines()[0] == previous
+    assert (installed / "src" / "app.py").read_text(encoding="utf-8") == "old\n"
+
+
+def test_unconfirmed_activation_is_not_restored_under_a_live_process(tmp_path, monkeypatch):
+    import pytest
+    import types
+    previous = "b" * 40
+    installed = _install_tree(tmp_path / "app", previous)
+    snapshot = A.snapshot_install(installed, tmp_path / "cache", log=lambda _m: None)
+    (installed / "src" / ".smoothcast-build").write_text(TIP + "\n", encoding="ascii")
+    fake_launch = types.ModuleType("launch")
+    fake_launch.gui_instances = lambda **_k: [123]
+    monkeypatch.setitem(sys.modules, "launch", fake_launch)
+    monkeypatch.setattr(A, "await_live_build", lambda *_a, **_k: False)
+    monkeypatch.setattr(A, "relaunch", lambda _target: pytest.fail("must not relaunch"))
+    assert A._verify_or_rollback(installed, TIP, previous, snapshot, log=lambda _m: None) is False
+    assert (installed / "src" / ".smoothcast-build").read_text(encoding="ascii").splitlines()[0] == TIP
+
+
 def test_stage_candidate_refuses_foreign_origin_and_bad_sha(tmp_path):
     for origin, tip in (("https://evil.example/x.git", TIP), (A.ORIGIN, "xyz")):
         try:
