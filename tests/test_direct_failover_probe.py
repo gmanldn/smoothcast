@@ -103,7 +103,7 @@ def test_network_errors_leave_direct_cast_uncertain_instead_of_overwriting():
             )
 
 
-def cast_worker(status="rejected", *, path="/film.mp4", cfg_extra=None):
+def cast_worker(status="rejected", *, path="/film.mp4", cfg_extra=None, offset=0, model="", fps=24):
     source = main_window_methods()["_cast_path"]
     code = "class Handlers:\n" + textwrap.indent(textwrap.dedent(source), "    ")
     jobs = []
@@ -120,7 +120,8 @@ def cast_worker(status="rejected", *, path="/film.mp4", cfg_extra=None):
         schedule_music_analysis=lambda *_args: False,
         music_hint_not_applied=lambda hint, *_args: hint,
         ffprobe=mock.Mock(
-            return_value=SimpleNamespace(path=Path("/film.mp4"), direct_ok=True)
+            return_value=SimpleNamespace(path=Path("/film.mp4"), direct_ok=True,
+                                         width=1920, height=1080, fps=fps)
         ),
     )
     probe = mock.Mock(return_value=status)
@@ -178,34 +179,49 @@ def cast_worker(status="rejected", *, path="/film.mp4", cfg_extra=None):
             self.local_playback = SimpleNamespace(stop=lambda: None)
             self._unload_local_video = lambda: None
             self._refresh_controls = lambda: None
+            self.devices = [SimpleNamespace(name="TV A", model=model)]
             self._device = lambda: "TV A"
             self._dlna_renderer = lambda device: None
             self._device_host = lambda device: "192.168.1.10"
             self._resolve_subs = lambda path: Path("/captions.srt")
             self.toast = mock.Mock()
     w = Window()
-    w._cast_path(Path(path), 41.25)
+    w._cast_path(Path(path), offset)
     assert len(jobs) == 1
     return jobs[0][0], first, second, probe, fake_streamer
 
 
-def test_repeated_idle_falls_back_to_hls_preserving_position_and_srt():
+def test_direct_rejection_ends_attempt_without_hls_load():
     work, first, second, probe, fake = cast_worker(status="rejected")
-    second.start_transcode.return_value = None
-    selected, media = work()
-    assert selected is second
+    with pytest.raises(streamer.StreamError, match="Receiver stayed idle"):
+        work()
     first.start_direct.assert_called_once()
-    first_kwargs = first.start_direct.call_args.kwargs
-    assert first_kwargs["offset"] == 41.25
-    assert first_kwargs["subs_file"] == Path("/captions.srt")
     first.stop.assert_called_once_with("TV A", send_stop=False)
-    second.start_transcode.assert_called_once()
-    new_args = second.start_transcode.call_args
+    first.start_transcode.assert_not_called()
+    second.start_transcode.assert_not_called()
+    probe.assert_called_once_with("TV A", "film")
+
+
+def test_nonzero_resume_selects_hls_before_issuing_load():
+    work, first, _, probe, _ = cast_worker(status="accepted", offset=41.25)
+    selected, _ = work()
+    assert selected is first
+    first.start_direct.assert_not_called()
+    first.start_transcode.assert_called_once()
+    new_args = first.start_transcode.call_args
     assert new_args.args[1] == 41.25
     assert new_args.kwargs["subs_file"] == Path("/captions.srt")
     assert new_args.kwargs["audio_track_index"] == -1
     assert new_args.kwargs["device"] == "TV A"
-    probe.assert_called_once_with("TV A", "film")
+    probe.assert_not_called()
+
+
+@pytest.mark.parametrize("fps, direct", [(30, True), (60, False)])
+def test_plain_chromecast_uses_legacy_1080p_frame_rate_limit(fps, direct):
+    work, session, _, _, _ = cast_worker(status="accepted", model="Chromecast", fps=fps)
+    work()
+    assert session.start_direct.called == direct
+    assert session.start_transcode.called != direct
 
 
 def test_receiver_acceptance_or_unknown_status_keeps_direct_cast():
