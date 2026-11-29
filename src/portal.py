@@ -2688,8 +2688,16 @@ function schedulePlayhead(){
   if(duration>0&&paintedAt>=duration)return;
   playheadTimer=setTimeout(()=>{playheadTimer=null;if(document.hidden||!csrf||stalePage)return;paintPlayhead();schedulePlayhead()},200);
 }
-function trackPlayhead(s){stopPlayhead();playhead={s,age:Number(s.snapshot_age_ms)||0,at:performance.now()};paintedAt=-1;paintPlayhead();schedulePlayhead()}
-function paintPlayhead(){if(!playhead)return;const pos=projectPosition(playhead.s,playhead.age,performance.now()-playhead.at);const dur=Number(playhead.s.duration)||0;if(Math.abs(pos-paintedAt)<0.2&&!(dur>0&&pos>=dur&&paintedAt<dur))return;paintedAt=pos;if(dur>0||playhead.s.state!=="PLAYING")$("progress").value=Math.min(pos,dur||pos);if(!editingControls.has("seek")){$("elapsed").textContent=clock(pos);$("seek").value=Math.min(pos,dur||pos)}}
+function trackPlayhead(s){
+  // Refresh the authoritative anchor, not the timer. Frequent SSE snapshots
+  // must not continually postpone the next local projection tick.
+  playhead={s,age:Number(s.snapshot_age_ms)||0,at:performance.now()};
+  paintedAt=-1;paintPlayhead();
+  const duration=Number(s.duration)||0;
+  if(s.state!=="PLAYING"||document.hidden||!csrf||stalePage||(duration>0&&paintedAt>=duration))stopPlayhead();
+  else schedulePlayhead();
+}
+function paintPlayhead(){if(!playhead)return;const pos=projectPosition(playhead.s,playhead.age,performance.now()-playhead.at);const dur=Number(playhead.s.duration)||0;if(Math.abs(pos-paintedAt)<0.2&&!(dur>0&&pos>=dur&&paintedAt<dur))return;paintedAt=pos;const value=Math.min(pos,dur||pos),pr=$("progress");if(dur>0||playhead.s.state!=="PLAYING"){if(pr.value!==value||pr.hasAttribute?.("value")===false)pr.value=value}if(!editingControls.has("seek")){const elapsed=$("elapsed"),seek=$("seek"),label=clock(pos);if(elapsed.textContent!==label)elapsed.textContent=label;if(Number(seek.value)!==value)$("seek").value=value}}
 let queueRenderKey=null,queuePressed=false,deferredQueue=null,queueState=[],queueLimit=100;
 let pendingQueueAnnouncement=null;
 const queueElement=$("queue");
@@ -3296,7 +3304,27 @@ function applyStatus(d){
     monitorText("glanceWhere",s.receiver?receiverCopy:"No TV or speaker yet");
     // Optional lock-screen integration must not prevent core room controls.
     try{syncMediaSession(s)}catch(_){}monitorText("transferRoomState",(s.receiver||"No TV or speaker chosen")+" · "+(s.state_label||"State unavailable"));
-const duration=Number(s.duration)||0,position=Number(s.position)||0;$("progress").max=duration||1;$("progress").value=Math.min(position,duration||position);if(!editingControls.has("seek")){$("seek").max=duration||1;$("seek").value=Math.min(position,duration||position);$("seek").disabled=!s.can_seek||!duration;$("elapsed").textContent=clock(position);}$("duration").textContent=typeof s.length_label==="string"&&s.length_label?s.length_label:(duration>0?clock(duration):(s.active?"length not reported":"—"));{const pr=$("progress");if(s.active&&!(duration>0)&&s.state==="PLAYING")pr.removeAttribute("value");}trackPlayhead(s);if(!editingControls.has("volume")){$("volume").disabled=s.volume==null;$("volume").value=s.volume||0;$("volumeText").textContent=s.volume==null?"Volume unavailable":`${s.volume}%`;}
+    const duration=Number(s.duration)||0,position=projectPosition(s,Number(s.snapshot_age_ms)||0,0);
+    const pr=$("progress"),seek=$("seek"),elapsed=$("elapsed"),durationText=$("duration");
+    const max=duration||1,value=Math.min(position,duration||position);
+    if(pr.max!==max)pr.max=max;
+    if(s.active&&!(duration>0)&&s.state==="PLAYING"){if(pr.hasAttribute?.("value")!==false)pr.removeAttribute("value");}
+    else if(pr.value!==value||pr.hasAttribute?.("value")===false)pr.value=value;
+    if(!editingControls.has("seek")){
+      if(Number(seek.max)!==max)seek.max=max;
+      if(Number(seek.value)!==value)seek.value=value;
+      if(seek.disabled!==(!s.can_seek||!duration))seek.disabled=!s.can_seek||!duration;
+      const label=clock(position);if(elapsed.textContent!==label)elapsed.textContent=label;
+    }
+    const length=typeof s.length_label==="string"&&s.length_label?s.length_label:(duration>0?clock(duration):(s.active?"length not reported":"—"));
+    if(durationText.textContent!==length)durationText.textContent=length;
+    trackPlayhead(s);
+    if(!editingControls.has("volume")){
+      const volume=$("volume"),volumeText=$("volumeText"),value=s.volume||0,label=s.volume==null?"Volume unavailable":`${s.volume}%`;
+      if(volume.disabled!==(s.volume==null))volume.disabled=s.volume==null;
+      if(Number(volume.value)!==value)volume.value=value;
+      if(volumeText.textContent!==label)volumeText.textContent=label;
+    }
 $("musicAutogain").checked=!!s.music_autogain;
 renderQueueDestination(s);
 window.scRenderScreens&&window.scRenderScreens(s);
