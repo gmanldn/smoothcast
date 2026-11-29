@@ -3579,26 +3579,37 @@ function renderExtraTransport(state){
   const valid=state&&typeof state.session_id==="string"&&/^[a-f0-9]{32}$/.test(state.session_id)&&
     Number.isSafeInteger(state.revision)&&state.revision>=0;
   for(const [id,action] of extraTransportControls){
-    const button=$(id);if(button)button.disabled=!valid||!shortcutCommand(action,state,0,0);
+    const button=$(id),disabled=!valid||!shortcutCommand(action,state,0,0);
+    if(button&&button.disabled!==disabled)button.disabled=disabled;
   }
 }
 function renderChapters(state){
   const row=$("chapterRow"),pick=$("chapterJump");if(!row||!pick)return;
   const list=state&&state.active&&state.can_seek&&Array.isArray(state.chapters)?state.chapters.filter(c=>c&&Number.isFinite(c.start)&&c.start>=0):[];
-  row.hidden=!list.length;if(!list.length)return;
-  if(pick===document.activeElement&&pick.options.length===list.length)return;
-  const sig=JSON.stringify(list);
-  if(pick.dataset.sig!==sig){
+  const valid=typeof state?.session_id==="string"&&/^[a-f0-9]{32}$/.test(state.session_id)&&
+    Number.isSafeInteger(state.revision)&&state.revision>=0;
+  const hidden=!list.length,disabled=hidden||!valid||!shortcutCommand("seek_forward",state,0,0);
+  if(row.hidden!==hidden)row.hidden=hidden;
+  if(pick.disabled!==disabled)pick.disabled=disabled;
+  // A focused select may retain the user's selection only for the same
+  // session and the same actual chapter choices, not merely the same count.
+  const sig=JSON.stringify([state?.session_id||"",list.map(c=>[c.start,c.title||"Chapter"])]);
+  const changed=pick.dataset.sig!==sig;
+  if(changed){
     pick.dataset.sig=sig;pick.textContent="";
     list.forEach((c,i)=>{const o=document.createElement("option");o.value=String(c.start);o.textContent=(i+1)+". "+(c.title||"Chapter")+" · "+clock(c.start);pick.append(o)});
   }
-  const pos=Number(state.position)||0;let at=0;list.forEach((c,i)=>{if(c.start<=pos+0.5)at=i});pick.selectedIndex=at;
-  pick.disabled=!shortcutCommand("seek_forward",state,0,0);
+  if(hidden||(!changed&&pick===document.activeElement))return;
+  const pos=Number(state.position)||0;let at=0;list.forEach((c,i)=>{if(c.start<=pos+0.5)at=i});
+  if(pick.selectedIndex!==at)pick.selectedIndex=at;
 }
 $("chapterJump")?.addEventListener("change",()=>{
   const pick=$("chapterJump"),state=shortcutState;
   if(busy||stalePage||!csrf||!state||!pick||pick.disabled||typeof state.session_id!=="string"||!Number.isSafeInteger(state.revision))return;
-  const start=Number(pick.value);if(!Number.isFinite(start)||start<0)return;
+  const start=Number(pick.value);if(!Number.isFinite(start)||start<0||!state.active||!state.can_seek||
+    !Array.isArray(state.chapters)||!state.chapters.some(c=>c&&c.start===start))return;
+  const signature=JSON.stringify([state.session_id,state.chapters.filter(c=>c&&Number.isFinite(c.start)&&c.start>=0).map(c=>[c.start,c.title||"Chapter"])]);
+  if(pick.dataset.sig!==signature)return;
   void act("seek",undefined,{client_id:extraTransportClient,command_id:"control-"+(++extraTransportSequence),
     expected_session_id:state.session_id,expected_revision:state.revision,payload:{value:start}});
 });
