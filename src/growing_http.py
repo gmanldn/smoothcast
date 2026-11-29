@@ -17,6 +17,8 @@ import task_runtime
 
 _RANGE = re.compile(r"bytes=(\d{1,15})-(\d{0,15})\Z")
 CHUNK = 1024 * 1024
+READ_WAIT_SECONDS = 20.0
+MAX_READERS = 8
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -96,11 +98,29 @@ class _Handler(BaseHTTPRequestHandler):
 class GrowingServer(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, *, wait: float = 10.0, stall: float = 30.0) -> None:
+    def __init__(self, *, wait: float = READ_WAIT_SECONDS, stall: float = 30.0) -> None:
         super().__init__(("127.0.0.1", 0), _Handler)
         self.sources: dict[str, object] = {}
         self.wait, self.stall = wait, stall
         self._scope: task_runtime.Scope | None = None
+        self._readers = threading.BoundedSemaphore(MAX_READERS)
+
+    def process_request(self, request, client_address) -> None:
+        if not self._readers.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            request.settimeout(self.wait)
+            super().process_request(request, client_address)
+        except BaseException:
+            self._readers.release()
+            raise
+
+    def process_request_thread(self, request, client_address) -> None:
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._readers.release()
 
     def start(self) -> None:
         runtime = task_runtime.shared()
