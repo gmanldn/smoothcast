@@ -107,5 +107,36 @@ class SubtitleWorkflowTests(unittest.TestCase):
                     streamer.Session()._stage_subs(path / "invalid.exe")
 
 
+    def test_warm_srt_stage_skips_write_but_repairs_changed_or_incomplete_output(self):
+        import subtitle_encoding
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)
+            source = path / "film.srt"
+            first = "1\n00:00:00,000 --> 00:00:01,000\nHello"
+            second = first.replace("Hello", "World")
+            source.write_text(first, encoding="utf-8")
+            with mock.patch.object(streamer, "ROOT", path), \
+                 mock.patch.object(subtitle_encoding.os, "replace",
+                                   wraps=subtitle_encoding.os.replace) as replace:
+                session = streamer.Session()
+                staged = session._stage_subs(source)
+                self.assertEqual(staged.read_text(encoding="utf-8"), first)
+                replace.reset_mock()
+                self.assertEqual(session._stage_subs(source), staged)
+                replace.assert_not_called()
+
+                source.write_text(second, encoding="utf-8")
+                session._stage_subs(source)
+                replace.assert_called_once()
+                self.assertEqual(staged.read_text(encoding="utf-8"), second)
+
+                staged.write_bytes(b"partial")
+                replace.reset_mock()
+                session._stage_subs(source)
+                replace.assert_called_once()
+                self.assertEqual(staged.read_text(encoding="utf-8"), second)
+
+
 if __name__ == "__main__":
     unittest.main()
