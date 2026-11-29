@@ -42,10 +42,14 @@ class PortalQueueController:
     def _portal_observe_queue(self) -> int:
         """Return the main-thread queue revision, advancing on any ordered change."""
         w = self.w
-        item_ids = tuple(portal_queue_id(path) for path in w.queue)
-        w._portal_queue_snapshot, w._portal_queue_revision = QueueComponent.advance_revision(
-            getattr(w, "_portal_queue_snapshot", None),
-            getattr(w, "_portal_queue_revision", 0), item_ids)
+        service = getattr(w, "_room_service", None)
+        if service is not None:
+            revision = service.snapshot()["queue"]["revision"]
+            w._portal_queue_revision = revision  # legacy diagnostics readers share the store revision
+            return revision
+        # Headless compatibility hosts may not install MainWindow's facade.
+        store = store_for(w)
+        w._portal_queue_revision = store.state.revision
         return w._portal_queue_revision
 
     def _portal_prune_queue_provenance(self) -> None:
@@ -270,8 +274,12 @@ class PortalQueueController:
         if operation == "media_path":
             return w._portal_media_info(payload)
         if operation == "queue_clear":
-            w._portal_check_queue_revision(payload)
-            w.clear_queue()
+            revision = w._portal_check_queue_revision(payload)
+            if getattr(w, "_room_service", None) is not None:
+                if w.clear_queue(expected_revision=revision) is False:
+                    raise portal.PortalRequestError(409, "Up Next changed; refresh before editing")
+            else:
+                w.clear_queue()
             w._portal_observe_queue()
             return "Up Next cleared. Current playback is unchanged."
         if operation == "queue_add":
@@ -286,12 +294,17 @@ class PortalQueueController:
                 raise portal.PortalRequestError(503, "The room could not accept this media. Retry shortly.")
             return "Added to the queue."
         if operation == "queue_remove":
-            w._portal_check_queue_revision(payload)
-            w._remove_queue(w._portal_queue_index(payload.get("id")))
+            revision = w._portal_check_queue_revision(payload)
+            index = w._portal_queue_index(payload.get("id"))
+            if getattr(w, "_room_service", None) is not None:
+                if w._remove_queue(index, expected_revision=revision) is False:
+                    raise portal.PortalRequestError(409, "Up Next changed; refresh before editing")
+            else:
+                w._remove_queue(index)
             w._portal_observe_queue()
             return "Removed from the queue."
         if operation in {"queue_move", "queue_next"}:
-            w._portal_check_queue_revision(payload)
+            revision = w._portal_check_queue_revision(payload)
             item_id, position = payload.get("id"), payload.get("position")
             index = w._portal_queue_index(item_id)
             if operation == "queue_next":
@@ -305,10 +318,20 @@ class PortalQueueController:
                     position = 0
             if type(position) is not int or not 0 <= position < len(w.queue):
                 raise portal.PortalRequestError(400, "Queue position is outside the queue")
-            store = store_for(w)
             selected = getattr(w, "selected_index", None)
             selected_path = w.queue[selected] if selected is not None and 0 <= selected < len(w.queue) else None
-            store.submit(secrets.token_hex(8), "move", index, position)
+            service = getattr(w, "_room_service", None)
+            if service is not None:
+                result = service.command({
+                    "kind": "move", "key": secrets.token_hex(8),
+                    "item": w.queue[index], "index": position,
+                    "base_revision": revision,
+                })
+                if not result["ok"]:
+                    code = 409 if result["reason"] == "stale_revision" else 400
+                    raise portal.PortalRequestError(code, "Up Next changed; refresh before editing")
+            else:
+                store_for(w).submit(secrets.token_hex(8), "move", index, position)
             w.selected_index = w.queue.index(selected_path) if selected_path in w.queue else None
             w._rebuild_queue()
             w._portal_observe_queue()
@@ -344,12 +367,13 @@ class PortalQueueController:
             return "Playback command sent; the dashboard will refresh with receiver state."
         return None
 
-    def _portal_check_queue_revision(self, payload: dict) -> None:
+    def _portal_check_queue_revision(self, payload: dict) -> int:
         w = self.w
         current = w._portal_observe_queue()
         expected = payload.get("queue_revision")
         if type(expected) is not int or expected != current:
             raise portal.PortalRequestError(409, "Up Next changed; refresh before editing")
+        return current
 
     @classmethod
     def install(cls, window) -> "PortalQueueController":
