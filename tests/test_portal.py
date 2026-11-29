@@ -502,6 +502,74 @@ def test_restarted_room_can_publish_recovered_queue_but_rejects_old_cookie(tmp_p
         new_room.close()
 
 
+def test_restarted_portal_rebinds_and_resumes_only_the_durable_upload_prefix(
+        tmp_path, monkeypatch):
+    import portal_uploads
+
+    monkeypatch.setattr(portal_uploads, "CHECKPOINT_BYTES", 3)
+    upload_root = tmp_path / "uploads"
+    first_uploads = portal_uploads.UploadManager(upload_root, clock=lambda: 1000.0)
+    first = PortalRig(uploads=first_uploads, clock=lambda: 1000.0)
+    old_cookie = ""
+    upload_id = ""
+    try:
+        status, session, old_cookie = login(first, name="Sam")
+        assert status == 200
+        origin = f"http://{first.host}"
+        status, raw, _ = first.request(
+            "POST", "/api/uploads", {"name": "film.mkv", "size": 6},
+            cookie=old_cookie, csrf=session["csrf"], origin=origin)
+        assert status == 201
+        upload_id = decode(raw)["id"]
+        status, raw, _ = first.request(
+            "PUT", f"/api/uploads/{upload_id}", b"abc", cookie=old_cookie,
+            csrf=session["csrf"], origin=origin,
+            extra_headers={"Content-Range": "bytes 0-2/6"},
+            content_type="application/octet-stream")
+        assert status == 200
+        assert decode(raw)["committed"] == 3
+    finally:
+        first.close()
+
+    recovered_uploads = portal_uploads.UploadManager(upload_root, clock=lambda: 1001.0)
+    recovered = PortalRig(uploads=recovered_uploads, clock=lambda: 1001.0)
+    try:
+        origin = f"http://{recovered.host}"
+        status, raw, headers = recovered.request(
+            "POST", "/api/login", {"pin": PIN, "name": "Sam"},
+            cookie=old_cookie, origin=origin)
+        assert status == 200
+        session = decode(raw)
+        new_cookie = headers["Set-Cookie"].split(";", 1)[0]
+        assert new_cookie != old_cookie
+
+        status, raw, _ = recovered.request(
+            "GET", f"/api/uploads/{upload_id}", cookie=new_cookie)
+        assert status == 200
+        assert (decode(raw)["received"], decode(raw)["committed"]) == (3, 3)
+
+        status, raw, _ = recovered.request(
+            "PUT", f"/api/uploads/{upload_id}", b"def", cookie=new_cookie,
+            csrf=session["csrf"], origin=origin,
+            extra_headers={"Content-Range": "bytes 3-5/6"},
+            content_type="application/octet-stream")
+        assert status == 200
+        media = SimpleNamespace(
+            has_video=True, audio_streams=[], is_audio_only=False, duration=1.0,
+        )
+        with mock.patch("streamer.ffprobe", return_value=media):
+            status, raw, _ = recovered.request(
+                "POST", f"/api/uploads/{upload_id}/complete", {}, cookie=new_cookie,
+                csrf=session["csrf"], origin=origin)
+        assert status == 202
+        assert recovered.calls[-1][0] == "queue_add"
+        assert Path(recovered.calls[-1][1]["path"]).read_bytes() == b"abcdef"
+    finally:
+        recovered.close()
+        recovered_uploads.close()
+        first_uploads.close()
+
+
 def test_session_recovery_checks_host_and_origin(rig):
     _status, _data, cookie = login(rig, name="Sam")
     assert rig.request("GET", "/api/session", cookie=cookie,
