@@ -375,6 +375,7 @@ def test_unit_files_are_ten_minute_oneshot_that_does_not_kill_children(tmp_path)
     units = A.unit_files(tmp_path, "/usr/bin/python3")
     service, timer = units["smoothcast-update.service"], units["smoothcast-update.timer"]
     assert "Type=oneshot" in service and "KillMode=process" in service
+    assert "TimeoutStartSec=3600" in service
     assert f"/usr/bin/python3 {tmp_path}/setup/auto_update.py --run" in service
     assert "OnUnitActiveSec=10min" in timer and "WantedBy=timers.target" in timer
 
@@ -788,3 +789,17 @@ def test_stage_can_pin_recent_first_parent_when_develop_advances(tmp_path):
 
     path = A.stage_candidate(tmp_path, TIP, run=_fake(out))
     assert path == tmp_path / TIP[:12]
+
+
+def test_handoff_does_not_quit_when_rollback_snapshot_fails(monkeypatch, tmp_path):
+    import types
+    st = _fake_world(monkeypatch, tmp_path, [111])
+    monkeypatch.setitem(sys.modules, "checkout_refresh", types.SimpleNamespace(
+        installed_revision=lambda _root: "b" * 40))
+    monkeypatch.setattr(A, "snapshot_install", lambda *a, **kw: None)
+    assert not A.handoff_and_install(
+        tmp_path, tmp_path / "s", TIP,
+        quit_app=lambda: st["events"].append("quit"),
+        install=lambda *a: st["events"].append("install"),
+        launch_app=lambda _i: st["events"].append("launch"), log=lambda _m: None)
+    assert st["events"] == [] and st["intent"] == [] and st["pids"] == [111]
