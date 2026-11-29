@@ -179,6 +179,9 @@ def score(issue: dict, files: set[str], hot: set[str], me_claim: bool, slices: i
     if "agent-ready" in labels:
         total += 60
         why.append("agent-ready")
+    if "awaiting-verification" in labels:
+        total -= 80
+        why.append("queued for test-evidence review")
     if slices:
         total += 25
         why.append(f"{slices} slice(s) done: finish it")
@@ -2099,6 +2102,14 @@ def cmd_finish(a: argparse.Namespace) -> int:
                     "-f", f"body={body}")
         if not isinstance(posted, dict) or not isinstance(posted.get("id"), int):
             raise td.DigestError("GitHub did not confirm finish handover")
+    if defer:
+        # GitHub creates a missing label through the issue-label endpoint.
+        # The receipt remains authoritative even if advisory metadata fails.
+        try:
+            gh("-X", "POST", f"repos/{REPO}/issues/{number}/labels",
+               "-f", "labels[]=awaiting-verification")
+        except td.DigestError as exc:
+            print(f"deferred receipt recorded; queue label unavailable: {exc}")
     if a.close:
         close_issue(number)
         print(f"closed #{number} with recorded acceptance evidence at {latest[:12]}")
@@ -2187,9 +2198,17 @@ def cmd_reconcile(a: argparse.Namespace) -> int:
         return 2
     numbers = list(dict.fromkeys(a.numbers))
     if not numbers:
-        numbers = sorted({int(m[1]) for c in recent_comments()
-                          for m in _AWAIT_TESTS.finditer(str(c.get("body") or ""))
-                          if c.get("author_association") == "OWNER"})
+        rows = gh(f"repos/{REPO}/issues?state=open&labels=awaiting-verification"
+                  "&per_page=100&sort=updated&direction=asc")
+        if not isinstance(rows, list):
+            raise td.DigestError("cannot read deferred closure queue")
+        numbers = [row["number"] for row in rows if isinstance(row, dict)
+                   and "pull_request" not in row and type(row.get("number")) is int]
+        # Also recover recent receipts whose advisory label write failed.
+        recent = {int(m[1]) for c in recent_comments()
+                  for m in _AWAIT_TESTS.finditer(str(c.get("body") or ""))
+                  if c.get("author_association") == "OWNER"}
+        numbers = list(dict.fromkeys(numbers + sorted(recent)))
     run = regression_run(tested)
     for number in numbers[:max(1, min(a.limit, 30))]:
         ready = _closure_ready(number, tested) if run else None
@@ -2222,7 +2241,7 @@ def cmd_reconcile(a: argparse.Namespace) -> int:
             release(number, "deferred closure review complete.")
         return 0
     if not numbers:
-        print("No recent deferred closure requests; specify issue numbers for older receipts.")
+        print("No deferred closure requests found; specify issue numbers for older unlabelled receipts.")
     return 3 if a.close else 0
 
 
