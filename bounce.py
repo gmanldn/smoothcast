@@ -14,6 +14,7 @@ separate, qualified step that this tool does not fake.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -21,7 +22,7 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parent
-CHANNEL = "develop"
+DEFAULT_CHANNEL = "develop"
 FETCH_TIMEOUT = 30.0
 
 
@@ -37,6 +38,19 @@ def _git(*args: str, timeout: float = 15.0) -> subprocess.CompletedProcess | Non
 def _out(*args: str) -> str | None:
     done = _git(*args)
     return done.stdout.strip() if done is not None and done.returncode == 0 else None
+
+
+def _configured_channel() -> str:
+    """Read the validated update channel from the user's canonical config."""
+    sys.path.insert(0, str(ROOT / "src"))
+    try:
+        import paths
+        import settings
+
+        config = json.loads((paths.config_dir() / "config.json").read_text(encoding="utf-8"))
+        return settings.UpdateSettings.from_config(config).channel
+    except (OSError, ValueError, TypeError, AttributeError):
+        return DEFAULT_CHANNEL
 
 
 def decide(*, head: str | None, target: str | None, dirty: bool | None,
@@ -254,8 +268,8 @@ def _activate_handoff_target(installed: Path, target: str, runtime: Path) -> boo
         return False
 
 
-def _run_handoff(target: str) -> tuple[str, Path | None]:
-    """Serialize staging, cooperative handoff and reference switch per install."""
+def _run_managed_update(target: str, *, handoff: bool) -> tuple[str, Path | None]:
+    """Stage and activate a trusted generation under the per-install update lock."""
     sys.path.insert(0, str(ROOT / "setup"))
     try:
         import install_location
@@ -269,23 +283,35 @@ def _run_handoff(target: str) -> tuple[str, Path | None]:
             return "preflight_failed", None
         installed = Path(installed).resolve()
         with install_location.update_lock(installed):
+            if not handoff and (_running() or _saved_playback()):
+                print("SmoothCast became active; update deferred.")
+                return "busy", installed
             runtime = managed_probe.install_runtime(installed)
             if runtime is None:
-                print("No install-owned runtime is available for a safe live handoff.")
+                print("No install-owned runtime is available for a safe managed update.")
                 return "preflight_failed", installed
             if not _stage_handoff_target(installed, target, runtime):
                 return "preflight_failed", installed
             print(f"Prepared {target[:12]}; the active generation is unchanged.")
-            print("Preserving playback…")
-            if not _handoff_quit():
-                print("The running SmoothCast did not hand off; it and its playback are untouched.")
-                return "handoff_failed", installed
+            if handoff:
+                print("Preserving playback…")
+                if not _handoff_quit():
+                    print("The running SmoothCast did not hand off; it and its playback are untouched.")
+                    return "handoff_failed", installed
+            elif _running() or _saved_playback():
+                print("SmoothCast became active during staging; update deferred.")
+                return "busy", installed
             if not _activate_handoff_target(installed, target, runtime):
                 return "activation_failed", installed
         return "activated", installed
     except Exception as exc:  # noqa: BLE001 - lock and install uncertainty fail closed
         print(f"Could not prepare the managed handoff ({type(exc).__name__}); playback is untouched.")
         return "preflight_failed", None
+
+
+def _run_handoff(target: str) -> tuple[str, Path | None]:
+    """Compatibility wrapper for the qualified live playback path."""
+    return _run_managed_update(target, handoff=True)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -296,13 +322,14 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     print("Checking latest build…")
+    channel = _configured_channel()
     if not args.local:
-        fetched = _git("fetch", "--quiet", "origin", CHANNEL, timeout=FETCH_TIMEOUT)
+        fetched = _git("fetch", "--quiet", "origin", channel, timeout=FETCH_TIMEOUT)
         if fetched is None or fetched.returncode != 0:
             print("Could not reach the update source; your current SmoothCast is untouched.")
             return 1
     head = _out("rev-parse", "HEAD")
-    target = head if args.local else _out("rev-parse", f"origin/{CHANNEL}")
+    target = head if args.local else _out("rev-parse", f"origin/{channel}")
     # Refuse ordinary untracked local files too: a fast-forward must not make
     # them look disposable or overwrite a pathname the user has not committed.
     status = _git("status", "--porcelain")
@@ -339,13 +366,13 @@ def main(argv: list[str] | None = None) -> int:
         print("SmoothCast is starting; it will re-adopt the playing stream.")
         return 0
     if action == "update":
-        merged = _git("merge", "--ff-only", "--quiet", target or "", timeout=60.0)
-        if merged is None or merged.returncode != 0:
-            print("Could not apply the update cleanly; nothing was changed.")
+        state, _installed = _run_managed_update(target or "", handoff=False)
+        if state != "activated":
+            print("Requested build not activated; existing playback is untouched.")
             return 1
-        print(f"Prepared {(target or '')[:12]}.")
+        print(f"Activated {(target or '')[:12]}; the checkout was not changed.")
     try:
-        if _running() or _saved_playback() or not _prepare_install(target or ""):
+        if action != "update" and (_running() or _saved_playback() or not _prepare_install(target or "")):
             print("Requested build not started; existing playback is untouched.")
             return 1
         print("Restarting controls…")
