@@ -1104,6 +1104,39 @@ def test_install_generation_stages_and_activates_on_the_shared_runtime(tmp_path,
     assert not (installed / "src").exists()  # the flat tree is never touched
 
 
+def test_install_generation_preserves_flat_install_and_user_state(tmp_path, monkeypatch):
+    import managed_activation
+
+    repo, tip = _candidate_repo(tmp_path)
+    installed, runtime = _managed_install(tmp_path)
+    # Model an existing A installation and user data before staging candidate B.
+    flat_source = installed / "src"
+    flat_source.mkdir()
+    (flat_source / "cast_control.py").write_bytes(b"# running build A\n")
+    (flat_source / ".smoothcast-build").write_text("a" * 40 + "\n", encoding="ascii")
+    user_state = tmp_path / "user-state" / "settings.json"
+    user_state.parent.mkdir()
+    user_state.write_bytes(b'{"volume": 0.4, "queue": ["private"]}\n')
+    flat_before = {path.relative_to(flat_source): path.read_bytes()
+                   for path in flat_source.rglob("*") if path.is_file()}
+    runtime_before = runtime.read_bytes()
+    user_state_before = user_state.read_bytes()
+    _green_probe(monkeypatch)
+
+    assert A.install_generation(installed, repo, tip, log=lambda _m: None)
+
+    release = installed / "releases" / tip
+    assert (release / "src" / "cast_control.py").read_bytes() == b"# app\n"
+    assert (release / "src" / ".smoothcast-build").read_text().splitlines()[0] == tip
+    assert {path.relative_to(flat_source): path.read_bytes()
+            for path in flat_source.rglob("*") if path.is_file()} == flat_before
+    assert runtime.read_bytes() == runtime_before
+    assert user_state.read_bytes() == user_state_before
+    active = managed_activation.read_active(installed)
+    assert active["current"] == tip
+    assert active["runtime"]["python"] == str(runtime)
+
+
 def test_install_generation_is_idempotent_for_the_active_generation(tmp_path, monkeypatch):
     import managed_activation
     repo, tip = _candidate_repo(tmp_path)
