@@ -10,12 +10,15 @@ to it (no network calls, GUI startup or repository-wide reads):
 python3 scripts/agent_context.py route src/cast_av.py subtitles
 python3 scripts/agent_context.py list
 python3 scripts/agent_context.py read architecture
+python3 scripts/agent_context.py symbols cast_queue
 ```
 
 `route` returns a small guide recommendation; `read` opens one topic and
 refuses to print an oversized document rather than truncating important
-instructions. Do not feed the complete historical archive back into every
-session. [Handbook index](README.md) is the fallback for ambiguous tasks.
+instructions. `symbols` ranks tracked Python definitions with approximate call
+hints, bounded by `--max-bytes` (bytes, not tokens). Do not feed the complete
+historical archive back into every session. [Handbook index](README.md) is the
+fallback for ambiguous tasks.
 
 ## Bundled skills — Caveman and Ponytail
 
@@ -74,11 +77,11 @@ telemetry or token accounting. Do not install those from this repository.
 aggregates explicitly supplied redacted JSONL usage records offline (full
 schema in the script docstring). `input_tokens` is the provider-billed input
 total including any cache categories; cache and reasoning fields are
-informational subsets, never added again, so nothing is double counted.
+informational subsets, never added again (no double counting).
 Missing values report as unavailable (`null` with a count), never zero;
-malformed, negative, non-finite, duplicate or unknown-field records exit 2
-with the line number. KPI: total billed tokens across **all** attempts /
-unique `completed` tickets; failed and abandoned attempts stay in spend.
+invalid records exit 2 with the line number. KPI: total billed tokens across
+**all** attempts / unique `completed` tickets; failed and abandoned attempts
+stay in spend.
 A/B protocol: pair issues of similar acceptance size, same model and
 verification gates; report sample size, median, distribution and costs per
 currency. Initial targets (not claims): -50% billed tokens/ticket, -65%
@@ -94,8 +97,8 @@ telemetry. Keep desktop tests headless per [testing](testing.md).
 Gloaguen et al., ["Evaluating AGENTS.md"](https://arxiv.org/abs/2602.11988),
 found repository context files added over 20% inference cost without raising
 task success; repository overviews did not help, non-standard practices did.
-So the root files hold commands, hard rules and pointers only, and code
-structure stays in the handbook, read on demand.
+So roots hold commands, hard rules and pointers; structure lives in the
+handbook, read on demand.
 
 ## Sources (retrieved 18 and 19 November 2026)
 
@@ -103,7 +106,7 @@ structure stays in the handbook, read on demand.
   [efficient sessions](https://claude.com/resources/articles/maximizing-the-value-of-your-claude-code-sessions):
   load order, quiet output, context checks, prompt-cache stability.
 - [Anthropic: agent configuration](https://claude.com/resources/articles/steering-claude-code-skills-hooks-rules-subagents-and-more):
-  always-on guidance vs on-demand skills and subprocesses.
+  always-on vs on-demand guidance.
 - [agents.md](https://agents.md): tool-neutral format, nearest-file precedence.
 - [HumanLayer: a good CLAUDE.md](https://www.humanlayer.dev/blog/writing-a-good-claude-md):
   progressive disclosure, no linter rules.
@@ -116,9 +119,9 @@ structure stays in the handbook, read on demand.
 ## GitHub CLI in Claude Code web sessions
 
 There `gh issue list|view|edit|create` use GraphQL and fail with HTTP 403;
-`scripts/ticket_digest.py` falls back to REST on that error. The repository must also be attached with
-push access (otherwise REST returns 403 "access ... not enabled"). Use REST,
-and keep field lists short:
+`scripts/ticket_digest.py` falls back to REST on that error. The repository must
+also be attached with push access (otherwise REST returns 403). Use REST with
+short field lists:
 
 ```sh
 R=repos/gmanldn/smoothcast
@@ -128,8 +131,7 @@ gh api -X POST "$R/issues/N/assignees" -f "assignees[]=$(gh api user --jq .login
 gh api -X POST "$R/issues/N/comments" -f body='Claim: <agent>; scope: <files>'
 ```
 
-`gh auth status` can report an invalid token while `gh api` works; trust
-`gh api user`. Use `--paginate` for more than 100 issues.
+`gh api user` over a stale `gh auth status`. Use `--paginate` for more than 100 issues.
 
 ## Complexity budget (#516)
 

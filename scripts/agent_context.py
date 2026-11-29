@@ -6,13 +6,18 @@ Usage:
     python3 scripts/agent_context.py skills
     python3 scripts/agent_context.py route src/cast_av.py subtitles
     python3 scripts/agent_context.py read architecture
+    python3 scripts/agent_context.py symbols cast_queue --max-bytes 6000
 
 The default output is a short navigation hint, not the entire handbook.
 Read an individual guide only when needed. Never silently truncate a guide.
+`symbols` ranks tracked Python definitions for targeted navigation; its
+references are best-effort and its output is bounded in UTF-8 bytes, so the
+source remains authoritative and no complete call graph is claimed.
 """
 from __future__ import annotations
 
 import argparse
+import ast
 import re
 from pathlib import Path
 import sys
@@ -134,6 +139,245 @@ def related_invariants(words: list[str]) -> str:
             + " (docs/INVARIANTS.md)." if identifiers else "")
 
 
+SYMBOL_ROOTS = ("src", "setup", "scripts")
+SYMBOL_EXCLUDED_DIRS = frozenset({
+    "__pycache__", ".git", ".venv", "venv", "node_modules", "build", "dist",
+    ".mypy_cache", ".pytest_cache", ".ruff_cache", "vendor",
+})
+SYMBOL_MAX_FILE_BYTES = 1_000_000
+SYMBOL_MAX_CALLS = 8
+SYMBOL_DEFAULT_BYTES = 6000
+SYMBOL_MIN_BYTES = 200
+
+
+def _dotted(node: ast.AST) -> str:
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        return f"{_dotted(node.value)}.{node.attr}"
+    if isinstance(node, ast.Subscript):
+        return _dotted(node.value)
+    if isinstance(node, ast.Call):
+        return _dotted(node.func)
+    return "?"
+
+
+def _signature(node: ast.AST) -> str:
+    """One concise definition line; the source remains the exact authority."""
+    if isinstance(node, ast.ClassDef):
+        bases = ", ".join(_dotted(base) for base in node.bases[:3])
+        text = f"class {node.name}({bases})" if bases else f"class {node.name}"
+    else:
+        parts = [arg.arg for arg in (*node.args.posonlyargs, *node.args.args)]
+        if node.args.vararg:
+            parts.append("*" + node.args.vararg.arg)
+        elif node.args.kwonlyargs:
+            parts.append("*")
+        parts.extend(arg.arg for arg in node.args.kwonlyargs)
+        if node.args.kwarg:
+            parts.append("**" + node.args.kwarg.arg)
+        prefix = "async def" if isinstance(node, ast.AsyncFunctionDef) else "def"
+        text = f"{prefix} {node.name}({', '.join(parts)})"
+    return text[:120] + ("..." if len(text) > 120 else "")
+
+
+def _calls(node: ast.AST) -> list[str]:
+    """Best-effort call targets in one definition, never a full call graph.
+
+    Nested definitions are pruned so a large class stays linear instead of
+    walking every method once per enclosing symbol.
+    """
+    names = set()
+
+    def visit(current: ast.AST) -> None:
+        for child in ast.iter_child_nodes(current):
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                continue
+            if isinstance(child, ast.Call):
+                target = child.func
+                if isinstance(target, ast.Name):
+                    names.add(target.id)
+                elif isinstance(target, ast.Attribute):
+                    names.add(target.attr)
+            visit(child)
+
+    visit(node)
+    return sorted(names)[:SYMBOL_MAX_CALLS]
+
+
+def _collect_symbols(node: ast.AST, prefix: str, path: str, out: list[dict],
+                     *, with_calls: bool) -> None:
+    """Record classes, functions and nested definitions with stable names."""
+    for child in getattr(node, "body", []):
+        if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            symbol = f"{prefix}{child.name}"
+            out.append({
+                "path": path,
+                "symbol": symbol,
+                "kind": "class" if isinstance(child, ast.ClassDef) else "def",
+                "start": child.lineno,
+                "end": child.end_lineno or child.lineno,
+                "signature": _signature(child),
+                "calls": ([] if isinstance(child, ast.ClassDef) or not with_calls
+                          else _calls(child)),
+            })
+            _collect_symbols(child, symbol + ".", path, out, with_calls=with_calls)
+
+
+def _symbol_entries(tree: ast.AST, path: str, *, with_calls: bool) -> list[dict]:
+    entries: list[dict] = []
+    _collect_symbols(tree, "", path, entries, with_calls=with_calls)
+    return entries
+
+
+def _symbols_of_file(source: str, path: str, *, with_calls: bool) -> list[dict]:
+    """Parse one file into entries; calls are opt-in to keep the index linear."""
+    return _symbol_entries(ast.parse(source, filename=path), path, with_calls=with_calls)
+
+
+def _calls_for(entry: dict, root: Path) -> list[str]:
+    """Lazily resolve call hints for one displayed match, never a full graph."""
+    try:
+        source = (root / entry["path"]).read_text(encoding="utf-8")
+        entries = _symbols_of_file(source, entry["path"], with_calls=True)
+    except (OSError, SyntaxError, UnicodeError, ValueError):
+        return []
+    for candidate in entries:
+        if candidate["symbol"] == entry["symbol"] and candidate["start"] == entry["start"]:
+            return candidate["calls"]
+    return []
+
+
+def _top_imports(tree: ast.Module) -> list[str]:
+    names: list[str] = []
+    for node in tree.body:
+        if isinstance(node, ast.Import):
+            names.extend(alias.name.rsplit(".", 1)[-1] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            names.extend(alias.asname or alias.name for alias in node.names)
+    return sorted(set(names))
+
+
+def _symbol_files(root: Path) -> list[Path]:
+    """Tracked-style Python files under the source roots, symlinks excluded."""
+    resolved = root.resolve()
+    found: dict[str, Path] = {}
+    for base in SYMBOL_ROOTS:
+        folder = root / base
+        if not folder.is_dir():
+            continue
+        for path in folder.rglob("*.py"):
+            relative = path.relative_to(root)
+            if any(part in SYMBOL_EXCLUDED_DIRS or part.startswith(".") for part in relative.parts):
+                continue
+            if path.is_symlink():
+                continue
+            try:
+                if not path.resolve().is_relative_to(resolved):
+                    continue
+            except OSError:
+                continue
+            found[str(relative)] = path
+    return [found[key] for key in sorted(found)]
+
+
+def build_symbol_index(root: Path | None = None) -> dict:
+    """Parse the source roots into a deterministic symbol index.
+
+    Built fresh on every call: no cache can serve stale line numbers after an
+    edit or delete. Unreadable, oversize and syntactically broken files are
+    skipped and counted rather than guessed at.
+    """
+    root = root or ROOT
+    entries: list[dict] = []
+    imports: dict[str, list[str]] = {}
+    skipped = 0
+    for path in _symbol_files(root):
+        relative = str(path.relative_to(root))
+        try:
+            if path.stat().st_size > SYMBOL_MAX_FILE_BYTES:
+                skipped += 1
+                continue
+            source = path.read_text(encoding="utf-8")
+            tree = ast.parse(source, filename=relative)
+        except (OSError, SyntaxError, UnicodeError, ValueError):
+            skipped += 1
+            continue
+        imports[relative] = _top_imports(tree)
+        entries.extend(_symbol_entries(tree, relative, with_calls=False))
+    entries.sort(key=lambda entry: (entry["path"], entry["start"], entry["symbol"]))
+    return {"entries": entries, "imports": imports, "skipped": skipped, "root": root}
+
+
+def _query_bounds(query: str, max_bytes: int) -> str:
+    needle = query.strip()
+    if not needle:
+        raise ValueError("symbol query must not be empty")
+    if max_bytes < SYMBOL_MIN_BYTES:
+        raise ValueError(f"max-bytes must be at least {SYMBOL_MIN_BYTES}")
+    return needle
+
+
+def symbols_report(query: str, root: Path | None = None,
+                   max_bytes: int = SYMBOL_DEFAULT_BYTES) -> str:
+    """Validate first, then index and render; malformed queries never scan."""
+    needle = _query_bounds(query, max_bytes)
+    return render_symbols(search_symbols(needle, build_symbol_index(root), max_bytes))
+
+
+def search_symbols(query: str, index: dict, max_bytes: int = SYMBOL_DEFAULT_BYTES) -> dict:
+    """Rank exact symbols first, then paths, then import proximity."""
+    needle = _query_bounds(query, max_bytes).lower()
+    ranked = []
+    for entry in index["entries"]:
+        symbol = entry["symbol"].lower()
+        if symbol == needle:
+            score = 0
+        elif symbol.rsplit(".", 1)[-1] == needle:
+            score = 1
+        elif needle in symbol:
+            score = 2
+        elif needle in entry["path"].lower():
+            score = 3
+        elif any(needle in name.lower()
+                 for name in index["imports"].get(entry["path"], [])):
+            score = 4
+        else:
+            continue
+        ranked.append((score, entry))
+    ranked.sort(key=lambda item: (item[0], item[1]["path"], item[1]["start"]))
+    return {"query": query, "total": len(ranked), "ranked": ranked,
+            "skipped": index["skipped"], "max_bytes": max_bytes, "index": index}
+
+
+def _symbol_line(entry: dict, root: Path) -> str:
+    calls = _calls_for(entry, root) if entry["kind"] == "def" else []
+    return (f"{entry['path']}:{entry['start']}-{entry['end']}  "
+            f"{entry['kind']} {entry['symbol']}  {entry['signature']}"
+            + (f"  calls: {', '.join(calls)}" if calls else ""))
+
+
+def render_symbols(result: dict) -> str:
+    """Bounded UTF-8 bytes; every omitted match is counted, never hidden."""
+    head = (f"# symbols {result['query']!r}: {result['total']} match(es); "
+            "references are approximate, source is authoritative")
+    root = result["index"]["root"]
+    lines = [_symbol_line(entry, root) for _score, entry in result["ranked"]]
+    while True:
+        shown = len(lines)
+        omitted = result["total"] - shown
+        foot = (f"# omitted {omitted} of {result['total']}; inspect exact source with "
+                f"rg -n {result['query']!r} <path> or read the listed line ranges")
+        if result["skipped"]:
+            foot += f"; {result['skipped']} file(s) unindexed"
+        body = "\n".join([head, *lines, foot]) + "\n"
+        if len(body.encode("utf-8")) <= result["max_bytes"]:
+            return body
+        if not lines:
+            return body.encode("utf-8")[:result["max_bytes"]].decode("utf-8", "ignore")
+        lines.pop()
+
+
 def route_hint(words: list[str]) -> str:
     matches = route(words)
     if not matches:
@@ -161,6 +405,10 @@ def main(argv: list[str] | None = None) -> int:
     lookup.add_argument("query", nargs="+", help="Paths or task keywords")
     read = sub.add_parser("read", help="Print one guide, never all docs")
     read.add_argument("topic", choices=sorted(TOPICS))
+    symbols = sub.add_parser("symbols", help="Rank tracked Python symbols for targeted navigation")
+    symbols.add_argument("query", help="Symbol, method, path fragment or called name")
+    symbols.add_argument("--max-bytes", type=int, default=SYMBOL_DEFAULT_BYTES,
+                         help="UTF-8 byte budget for the whole report (not tokens)")
     args = parser.parse_args(argv)
 
     if args.command == "list":
@@ -171,6 +419,12 @@ def main(argv: list[str] | None = None) -> int:
         output = route_hint(args.query)
         if len(output) > MAX_HINT_CHARS:
             print("Navigation hint too long; narrow your search.", file=sys.stderr)
+            return 2
+    elif args.command == "symbols":
+        try:
+            output = symbols_report(args.query, max_bytes=args.max_bytes)
+        except ValueError as exc:
+            print(f"symbols: {exc}", file=sys.stderr)
             return 2
     else:
         path = guide(args.topic)
