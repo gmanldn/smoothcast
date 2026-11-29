@@ -376,8 +376,23 @@ def test_unit_files_are_ten_minute_oneshot_that_does_not_kill_children(tmp_path)
     service, timer = units["smoothcast-update.service"], units["smoothcast-update.timer"]
     assert "Type=oneshot" in service and "KillMode=process" in service
     assert "TimeoutStartSec=3600" in service
-    assert f"/usr/bin/python3 {tmp_path}/setup/auto_update.py --run" in service
+    assert f"WorkingDirectory={tmp_path}" in service
+    assert "Environment=PYTHONPATH=setup:src" in service
+    assert f'ExecStart="/usr/bin/python3" "{tmp_path}/setup/auto_update.py" --run' in service
     assert "OnUnitActiveSec=10min" in timer and "WantedBy=timers.target" in timer
+
+
+def test_systemd_path_arguments_escape_unit_syntax():
+    assert A._unit_quote('Smooth Cast % "quoted" \\ path') == (
+        '"Smooth Cast %% \\"quoted\\" \\\\ path"')
+    try:
+        A._unit_quote("bad\npath")
+    except ValueError as exc:
+        assert "control line breaks" in str(exc)
+    else:
+        raise AssertionError("line breaks must not inject systemd unit directives")
+    assert A._unit_path('/tmp/Smooth Cast % "quoted" \\ path') == (
+        r'/tmp/Smooth\x20Cast\x20%%\x20\x22quoted\x22\x20\x5c\x20path')
 
 
 def test_install_timer_writes_units_and_enables_via_systemctl(tmp_path):

@@ -18,6 +18,13 @@ source integration, but remain explicit unresolved evidence for triage; new or
 unclassified failures and mandatory integrity failures still block checked
 shipments.
 
+**Setup import boundary (#690):** run
+`python3 -m pytest -q tests/test_no_sys_path_hacks.py tests/test_auto_update.py`
+after changing bootstrap or installed-service imports. The auto-update systemd
+unit sets its install root as `WorkingDirectory` and uses relative
+`PYTHONPATH=setup:src`; keep that boundary in the unit generator instead of
+adding `sys.path` mutations to setup modules.
+
 `develop-regressions.yml` runs the complete portable suite on Linux, macOS and
 Windows for selected pushed heads: one run finishes while GitHub keeps the newest
 pending run per ref, so superseded SHAs stay unqualified and installers may use
