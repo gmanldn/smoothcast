@@ -1093,3 +1093,62 @@ assert.equal(text,"Nothing waiting");assert.equal(writes,6);
 """
     subprocess.run(["node", "-"], input=harness + script[start:end] + checks,
                    check=True, text=True, timeout=10)
+
+
+def test_network_activity_updates_only_changed_visible_fields():
+    """Read-only receiver rows need no private network identifiers or DOM rebuild."""
+    import shutil
+    import subprocess
+    import pytest
+
+    if not shutil.which("node"):
+        pytest.skip("Node.js required for network activity regression")
+    source = portal._HTML
+    start = source.index("let networkActivityKey=null;")
+    end = source.index("function renderSharedQueue(s)", start)
+    harness = r"""
+const assert=require("node:assert/strict");
+let writes=0,created=0,structural=0;
+class Element {
+  constructor(tag){this.tagName=tag;this.children=[];this.parent=null;this._text="";created++}
+  get textContent(){return this._text}
+  set textContent(value){this._text=value;writes++}
+  get lastElementChild(){return this.children.at(-1)}
+  append(...nodes){for(const node of nodes){node.parent=this;this.children.push(node);structural++}}
+  replaceChildren(...nodes){this.children=[];structural++;this.append(...nodes)}
+  replaceWith(node){const parent=this.parent;parent.children[parent.children.indexOf(this)]=node;node.parent=parent;structural++}
+  remove(){this.parent.children.splice(this.parent.children.indexOf(this),1);structural++}
+}
+const list=new Element("ul"),summary=new Element("p");
+const $=id=>id==="networkActivityRows"?list:summary;
+const document={createElement:tag=>new Element(tag)};
+const clock=x=>String(Math.floor(x));
+"""
+    scenario = r"""
+const streams=Array.from({length:32},(_,i)=>({title:"Film "+i,receiver:"Screen "+i,
+  protocol:"Google Cast",state:"PLAYING",position:10.1,duration:100,is_local:i===0}));
+renderNetworkActivity(streams);
+assert.equal(list.children.length,32);
+assert.equal(summary.textContent,"32 active streams on reachable receivers");
+const original=list.children.slice();
+writes=created=structural=0;
+renderNetworkActivity(streams.map(s=>({...s,position:10.9})));
+assert.equal(writes,0);assert.equal(created,0);assert.equal(structural,0);
+renderNetworkActivity(streams.map((s,i)=>i===12?{...s,position:11.2}:s));
+assert.equal(writes,1);assert.equal(created,0);assert.equal(structural,0);
+assert.equal(list.children[12].children[2].textContent,"Screen 12 · Google Cast · PLAYING · 11 / 100");
+assert.deepEqual(list.children,original);
+renderNetworkActivity([streams[1],{...streams[0],state:"PAUSED",position:null}]);
+assert.equal(list.children.length,2);
+assert.equal(list.children[0].children[0].textContent,"Film 1");
+assert.equal(list.children[1].children[2].textContent,"Screen 0 · Google Cast · PAUSED · This SmoothCast");
+renderNetworkActivity([]);
+assert.equal(list.children.length,1);
+assert.match(list.children[0].textContent,/Unreachable receivers are omitted/);
+renderNetworkActivity([streams[0]]);
+assert.equal(list.children.length,1);
+assert.equal(list.children[0].children[0].textContent,"Film 0");
+assert.equal(summary.textContent,"1 active stream on reachable receivers");
+"""
+    subprocess.run(["node", "-"], input=harness + source[start:end] + scenario,
+                   check=True, text=True, timeout=10)
