@@ -41,6 +41,14 @@ jobs:
           head="$(git rev-parse HEAD)"
           if [ "$base" = "$head" ]; then exit 0; fi
           branch="sc/release-patch-$base"
+          # Do not publish candidates superseded by an intervening release.
+          git fetch origin develop
+          base_version="$(git show "$base:src/version.py")"
+          current_version="$(git show origin/develop:src/version.py)"
+          if [ "$base_version" != "$current_version" ]; then
+            echo "Version changed before publication; rerun from current develop" >&2
+            exit 1
+          fi
           # Unique deterministic branch; a retry can reuse an existing PR only
           # after verifying its exact tree and its original base.
           probe_status=0
@@ -66,7 +74,10 @@ jobs:
           # If another release changed the version while we prepared, do not
           # resolve the conflict by overwriting it. Retry from the new tip.
           git fetch origin develop
-          test "$(git show origin/develop:src/version.py)" = "$(git show "$base:src/version.py")"
+          if [ "$(git show origin/develop:src/version.py)" != "$base_version" ]; then
+            echo "Version changed after publication; preserving PR $pr for inspection" >&2
+            exit 1
+          fi
           test "$(gh pr view "$pr" --repo "$GITHUB_REPOSITORY" --json baseRefName,headRefOid --jq '.baseRefName + " " + .headRefOid')" = "develop $head"
           gh pr merge "$pr" --repo "$GITHUB_REPOSITORY" --merge --admin --match-head-commit "$head" --delete-branch
           git fetch origin develop

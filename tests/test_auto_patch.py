@@ -89,3 +89,27 @@ probe_status=0
         env={**os.environ, "PROBE_STATUS": str(status)}, check=False)
     assert result.returncode == (128 if status == 128 else 0)
     assert result.stdout.strip() == expected
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="requires Bash")
+@pytest.mark.parametrize("current,expected", [("old", 0), ("new", 1)])
+def test_superseded_release_is_rejected_before_branch_publication(current, expected):
+    import os
+    workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/auto-patch.yml").read_text()
+    block = workflow.split("          # Do not publish candidates", 1)[1]
+    block = block.split("\n", 1)[1].split("          # Unique deterministic branch", 1)[0]
+    script = """set -euo pipefail
+base=base
+git() {
+    case "$1" in
+        fetch) return 0;;
+        show) case "$2" in base:*) echo old;; *) echo "$CURRENT";; esac;;
+        *) return 99;;
+    esac
+}
+""" + block + "\necho ready\n"
+    result = subprocess.run(
+        ["bash", "-c", script], capture_output=True, text=True,
+        env={**os.environ, "CURRENT": current}, check=False)
+    assert result.returncode == expected
+    assert result.stdout.strip() == ("ready" if expected == 0 else "")
