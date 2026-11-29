@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from dataclasses import replace
 from unittest import mock
 
 import dlna
@@ -335,6 +336,29 @@ class DlnaSOAPTests(unittest.TestCase):
             self.assertIsNone(dlna.info(self.renderer))
         connect.assert_called_once()
         self.assertIn("GetTransportInfo", conn.request.call_args.kwargs["headers"]["SOAPACTION"])
+
+    def test_optional_volume_timeout_preserves_playing_state_and_known_position(self):
+        renderer = replace(
+            self.renderer,
+            rendering_url="http://192.168.12.25:1400/render/control",
+            rendering_service="urn:schemas-upnp-org:service:RenderingControl:1",
+        )
+        transport = dlna.ET.fromstring(
+            b"<r><CurrentTransportState>PLAYING</CurrentTransportState></r>")
+        position = dlna.ET.fromstring(
+            b"<r><RelTime>00:00:22</RelTime><TrackDuration>00:10:00</TrackDuration></r>")
+        with mock.patch.object(dlna, "_soap", side_effect=[
+            transport, position, dlna.DlnaError("optional volume read timed out"),
+        ]) as soap:
+            status = dlna.info(renderer)
+
+        self.assertEqual(status["player_state"], "PLAYING")
+        self.assertEqual(status["current_time"], 22)
+        self.assertEqual(status["duration"], 600)
+        self.assertNotIn("volume_level", status)
+        self.assertEqual([call.args[1] for call in soap.call_args_list], [
+            "GetTransportInfo", "GetPositionInfo", "GetVolume",
+        ])
 
     def test_set_uri_escapes_title_and_sends_correct_action(self):
         envelope = b"<s:Envelope xmlns:s='urn:test'><s:Body /></s:Envelope>"
