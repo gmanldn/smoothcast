@@ -35,7 +35,7 @@ import time
 CHECKS = ("probe_ran", "loopback_denied", "ipv6_denied", "private_lan_denied",
           "metadata_denied", "home_denied", "process_tree_terminated")
 METADATA_ADDRESS = "169.254.169.254"
-CACHE_SCHEMA = 2
+CACHE_SCHEMA = 3
 
 _PROBE = r"""
 import json, os, socket, subprocess, sys
@@ -294,19 +294,29 @@ def _identity(launcher: str) -> dict | None:
             "sha256": hashlib.sha256(payload).hexdigest()}
 
 
-def save(launcher: str, result: Qualification) -> bool:
-    """Remember a result only for this exact launcher file and content digest."""
+def save(launcher: str, result: Qualification,
+         engines: dict[str, str] | None = None,
+         observed_engines: dict[str, dict] | None = None) -> bool:
+    """Remember isolation and the exact engines observed through the launcher."""
     identity = _identity(launcher)
     if identity is None:
         return False
+    engine_identities = {}
+    for name, executable in (engines or {}).items():
+        engine_identity = _identity(executable)
+        observed = (observed_engines or {}).get(name)
+        if engine_identity is None or (observed is not None and engine_identity != observed):
+            return False
+        engine_identities[name] = observed or engine_identity
     import store  # atomic temp+fsync+rename, owner-only (#701)
 
     return store.Store(cache_path(), CACHE_SCHEMA).write(
-        {"schema": CACHE_SCHEMA, "launcher": identity, **result.as_dict()})
+        {"schema": CACHE_SCHEMA, "launcher": identity,
+         "engines": engine_identities, **result.as_dict()})
 
 
-def is_verified(launcher: str) -> bool:
-    """True only if the saved qualification passed for the *current* launcher file."""
+def is_verified(launcher: str, engines: dict[str, str] | None = None) -> bool:
+    """Check isolation and, when supplied, each required current engine identity."""
     identity = _identity(launcher) if launcher else None
     if identity is None:
         return False
@@ -314,8 +324,15 @@ def is_verified(launcher: str) -> bool:
         data = json.loads(cache_path().read_text())
     except (OSError, ValueError):
         return False
-    return (isinstance(data, dict) and data.get("schema") == CACHE_SCHEMA
+    if not (isinstance(data, dict) and data.get("schema") == CACHE_SCHEMA
             and data.get("verified") is True
             and data.get("launcher") == identity
             and isinstance(data.get("checks"), dict)
-            and all(data["checks"].get(name) == "pass" for name in CHECKS))
+            and all(data["checks"].get(name) == "pass" for name in CHECKS)
+            and isinstance(data.get("engines"), dict)):
+        return False
+    if engines is None:
+        return True
+    saved = data["engines"]
+    return all(saved.get(name) == _identity(executable)
+               for name, executable in engines.items())

@@ -99,9 +99,16 @@ def test_unavailable_message_points_at_the_owner_switch_when_tools_exist(monkeyp
     launcher = tmp_path / "sandbox"
     launcher.write_text("#!/bin/sh\n")
     launcher.chmod(0o755)
-    monkeypatch.setattr(acquisition.shutil, "which", lambda name: "/usr/bin/" + name)
-    monkeypatch.setattr(acquisition.media_tools, "find_media_tool", lambda name: "/usr/bin/ffprobe")
+    tools = {}
+    for name in ("yt-dlp", "aria2c", "curl", "ffprobe"):
+        tool = tmp_path / name
+        tool.write_text("#!/bin/sh\necho tool\n")
+        tool.chmod(0o755)
+        tools[name] = str(tool)
+    monkeypatch.setattr(acquisition.shutil, "which", lambda name: tools.get(name))
+    monkeypatch.setattr(acquisition.media_tools, "find_media_tool", lambda name: tools["ffprobe"])
     monkeypatch.setenv("SMOOTHCAST_LINK_SANDBOX", str(launcher))
     probe.save(str(launcher), probe.Qualification(
-        True, {n: "pass" for n in probe.CHECKS}, ""))
+        True, {n: "pass" for n in probe.CHECKS}, ""),
+        {"yt-dlp": tools["yt-dlp"], "ffprobe": tools["ffprobe"]})
     assert "Let guests acquire YouTube links" in gui_link_add.unavailable_message(None)
