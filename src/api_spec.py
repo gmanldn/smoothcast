@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import settings_catalog
 
-API_VERSION = "1.5"  # bumped only when the HTTP contract changes
+API_VERSION = "1.6"  # bumped only when the HTTP contract changes
 
 JSON = "application/json"
 ERR = {"description": "Error", "content": {JSON: {"schema": {"$ref": "#/components/schemas/Error"}}}}
@@ -132,6 +132,9 @@ PATHS: dict[str, dict] = {
     "/mesh/library/search": {"get": _op("Search this node's shared library only", auth=False,
                                         params=[_p("q", required=True), _p("limit")],
                                         tag="mesh-library")},
+    "/mesh/library/entry/{key}": {"get": _op(
+        "Revalidate a shared library entry by opaque key", auth=False,
+        params=[_p("key", "path"), _p("revalidate", required=True)], tag="mesh-library")},
     "/mesh/file/{key}": {"get": _op("Ranged bytes by content key (served or proxied; HEAD supported)",
                                     auth=False, params=[_p("key", "path")],
                                     content="application/octet-stream", tag="mesh-library")},
@@ -157,6 +160,7 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str | None] = {
     ("/mesh/library/changes", "get"): None,
     ("/mesh/library/snapshot", "get"): None,
     ("/mesh/library/search", "get"): None,
+    ("/mesh/library/entry/{key}", "get"): None,
     ("/mesh/file/{key}", "get"): None,
     # Authenticated read: a paired session cookie.
     ("/api/session", "get"): "room:read",
