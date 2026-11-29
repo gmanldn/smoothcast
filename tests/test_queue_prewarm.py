@@ -93,6 +93,51 @@ def test_cancellation_invalidates_worker_and_cancellable_probe(tmp_path):
     assert not ffprobe.called
 
 
+def test_replaced_queue_item_ignores_stale_completion_and_prewarms_replacement(tmp_path):
+    old_path = tmp_path / "old.mkv"
+    new_path = tmp_path / "new.mkv"
+    old_path.write_bytes(b"old media")
+    new_path.write_bytes(b"new media")
+    jobs = []
+
+    def ffprobe(path, *, cancel):
+        return SimpleNamespace(duration=20.0 if pathlib.Path(path) == old_path else 35.0)
+
+    mixin = load_mixin(
+        lambda work, done=None, failed=None, **options:
+            jobs.append((work, done, failed, options)), ffprobe,
+    )
+    window = Window()
+    window.__class__ = type("Window", (mixin, Window), {})
+    window.queue = ["current.mkv", str(old_path)]
+    window.now_playing = "current.mkv"
+
+    window._prewarm_queue_media()
+    old_work, old_done, _, old_options = jobs.pop(0)
+    old_cancel = window._queue_prewarm_cancel
+    old_results = old_work()
+
+    # Replace B with C at the same queue position through the normal prewarm entry point.
+    window.queue[1] = str(new_path)
+    window._prewarm_queue_media()
+    new_work, new_done, _, _new_options = jobs.pop(0)
+    new_cancel = window._queue_prewarm_cancel
+    assert old_cancel.is_set() and not old_options["valid"]()
+
+    old_done(old_results)
+    assert window._media_cache == {}
+    assert window.queue_durations == {}
+    window._rebuild_queue.assert_not_called()
+    assert window._queue_prewarm_cancel is new_cancel and not new_cancel.is_set()
+
+    new_results = new_work()
+    new_done(new_results)
+    assert list(window._media_cache) == [str(new_path)]
+    assert str(old_path) not in window._media_cache
+    assert window.queue_durations == {str(new_path): 35.0}
+    window._rebuild_queue.assert_called_once_with()
+
+
 def test_auto_next_off_and_repeat_current_do_not_prewarm(tmp_path):
     path = tmp_path / "next.mkv"
     path.write_bytes(b"video")
