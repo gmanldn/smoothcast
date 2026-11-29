@@ -48,6 +48,7 @@ import portal_media
 import portal_mesh_http
 import portal_update_http
 import portal_mesh_panel
+import portal_queue_http
 import settings_catalog
 import portal_routing
 import portal_screens_http
@@ -1593,15 +1594,11 @@ class _Handler(BaseHTTPRequestHandler):
                     participant_id = self.server.session_participant(self._cookie_token())
                     if participant_id is None:
                         return self._error(401, "Session expired")
-                    if action in {"queue_play", "queue_remove", "queue_move", "queue_next", "queue_vote"}:
+                    if action in {"queue_play", "queue_vote"}:
                         item_id = body.get("id")
                         if not isinstance(item_id, str) or item_id not in self.server.queue_ids:
                             return self._error(
                                 404, "That queue item is no longer here", code="room.queue_item_gone")
-                    if action == "queue_move":
-                        position = body.get("position")
-                        if isinstance(position, bool) or not isinstance(position, int) or position < 0:
-                            return self._error(400, "Queue position must be a non-negative integer")
                     if action == "queue_vote":
                         value = body.get("value")
                         if not isinstance(value, bool):
@@ -1614,18 +1611,23 @@ class _Handler(BaseHTTPRequestHandler):
                             return self._exception_error(exc)
                         return self._send(202, {"ok": True, "message": "Vote saved",
                                                 "vote": result})
+                    queue_reply = None
                     if action in {"queue_remove", "queue_move", "queue_next", "queue_clear"}:
-                        status, message = self.server.execute_queue_command(
-                            participant_id, body,
+                        queue_reply = portal_queue_http.dispatch_queue_edit(
+                            self.server, participant_id, action, body,
                             session_key=self.server._session_key(self._cookie_token() or ""),
                         )
-                        if status >= 400:
-                            return self._error(status, message, **(
-                                {"conflict": True} if status == 409 else {}
+                    if queue_reply is not None:
+                        if queue_reply.error_code:
+                            return self._error(queue_reply.status, queue_reply.message,
+                                               code=queue_reply.error_code)
+                        if queue_reply.status >= 400:
+                            return self._error(queue_reply.status, queue_reply.message, **(
+                                {"conflict": True} if queue_reply.conflict else {}
                             ))
-                        return self._send(status, {
-                            "ok": True, "message": message,
-                            "queue_command_id": body.get("queue_command_id"),
+                        return self._send(queue_reply.status, {
+                            "ok": True, "message": queue_reply.message,
+                            "queue_command_id": queue_reply.queue_command_id,
                         })
                     if action in {"next", "previous", "queue_play", "queue_add_key"}:
                         try:
