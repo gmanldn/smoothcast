@@ -1054,6 +1054,8 @@ class UploadManager:
                 except Exception as exc:  # noqa: BLE001 - an unprobeable upload is discarded
                     if upload.complete_path != upload.partial_path:
                         upload.complete_path.unlink(missing_ok=True)
+                    elif upload.keep_partial:
+                        (self.root / f"{upload.upload_id}{upload.suffix}").unlink(missing_ok=True)
                     upload.complete_path = None
                     _cancel_progress(upload)
                     upload.partial_path.unlink(missing_ok=True)
@@ -1069,6 +1071,8 @@ class UploadManager:
                 if not playable or not duration_valid or not audio_valid:
                     if upload.complete_path != upload.partial_path:
                         upload.complete_path.unlink(missing_ok=True)
+                    elif upload.keep_partial:
+                        (self.root / f"{upload.upload_id}{upload.suffix}").unlink(missing_ok=True)
                     upload.complete_path = None
                     _cancel_progress(upload)
                     upload.partial_path.unlink(missing_ok=True)
