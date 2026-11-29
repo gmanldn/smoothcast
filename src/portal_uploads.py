@@ -248,6 +248,9 @@ class _Upload:
     created_at: float = 0.0
     last_at: float = 0.0
     last_progress: float = 0.0
+    # Rate window starts at the first actual append, not browser preparation.
+    transfer_started_at: float | None = None
+    transfer_started_offset: int = 0
     cancelled: bool = False
     received: int = 0
     committed: int = 0
@@ -853,6 +856,7 @@ class UploadManager:
             flags = os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
             fd = os.open(upload.partial_path, flags)
             written = 0
+            chunk_started = self._clock()
             rollback_safe = False
             previous_received = upload.received
             previous_committed = upload.committed
@@ -892,6 +896,9 @@ class UploadManager:
                     upload.last_checkpoint = now
                     upload.last_at = now
                     self._write_metadata(upload)
+                if upload.transfer_started_at is None:
+                    upload.transfer_started_at = chunk_started
+                    upload.transfer_started_offset = start
                 with upload.progress_changed:
                     upload.received = received
                     upload.last_progress = self._clock()
@@ -940,8 +947,10 @@ class UploadManager:
             if upload.received < self._early_cast_min_bytes:
                 return False
         else:
-            elapsed = max(0.001, self._clock() - upload.created_at)
-            if not early_cast_policy.decide(upload.received, upload.size, upload.received / elapsed,
+            started = upload.transfer_started_at
+            elapsed = max(0.001, self._clock() - started) if started is not None else None
+            rate = (upload.received - upload.transfer_started_offset) / elapsed if elapsed is not None else None
+            if not early_cast_policy.decide(upload.received, upload.size, rate,
                                             floor=self._early_cast_min_bytes).start:
                 return False
         ready = (_mp4_index_state(upload.partial_path, upload.mp4_index_cursor)
