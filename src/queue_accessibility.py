@@ -6,9 +6,6 @@ Only the previous and current media rows can change; unchanged state is O(1).
 """
 from __future__ import annotations
 
-import queue_metadata
-
-
 def sync_rows(window, gtk) -> None:
     """Synchronise current/queued row labels on the GTK owner thread."""
     previous = getattr(window, "_queue_accessibility_current", None)
@@ -16,23 +13,8 @@ def sync_rows(window, gtk) -> None:
     if previous == current:
         return
     window._queue_accessibility_current = current
-    for index, path in enumerate(window.queue):
-        if path != previous and path != current:
-            continue
-        row = window.queue_list.get_row_at_index(index)
-        if row is None:
-            continue
-        if path == current:
-            row.add_css_class("current")
-            state = "Now playing"
-        else:
-            row.remove_css_class("current")
-            state = "Queued"
-        title = getattr(row, "display_title", None)
-        if title is None:
-            names = getattr(window, "_portal_queue_display_names", {})
-            title = queue_metadata.display_title(path, window._media_cache, names.get(path))
-        row.update_property(
-            [gtk.AccessibleProperty.LABEL],
-            [f"{title}, {index + 1} of {len(window.queue)}, {state}"],
-        )
+    items = getattr(window, "_queue_items_by_path", {})
+    for path in (previous, current):
+        item = items.get(path) if path is not None else None
+        if item is not None:
+            item.current = path == current
