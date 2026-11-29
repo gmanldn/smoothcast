@@ -2440,8 +2440,8 @@ class Session:
             return False
         return stat.S_ISREG(info.st_mode) and info.st_size > 0
 
-    def _listed_segments_ok(self, names: list[str], text: str) -> bool:
-        """Validate the generation and init once, then every advertised segment."""
+    def _listed_segments_ok(self, names: list[str], text: str, *, file_limit: int | None = None) -> bool:
+        """Validate every segment name and stat only the required files."""
         if not names:
             return False
         playlist_name = getattr(self, "_playlist_name", HLS_NAME)
@@ -2463,7 +2463,8 @@ class Session:
                         or not self._nonempty_hls_file(init)):
                     return False
             pattern = re.compile(rf"segment-{generation}-[0-9]+\.{extension}")
-        return all(pattern.fullmatch(name) and self._nonempty_hls_file(name) for name in names)
+        return (all(pattern.fullmatch(name) for name in names)
+                and all(self._nonempty_hls_file(name) for name in names[:file_limit]))
 
     def _playlist_is_complete(self, playlist: pathlib.Path) -> bool:
         """True when a finalised playlist references only complete segments."""
@@ -2478,24 +2479,14 @@ class Session:
         return self._listed_segments_ok(names, text)
 
     def _first_segments_ready(self, playlist: pathlib.Path, count: int = 2) -> bool:
-        """True once the playlist's first *count* entries are complete, servable segments.
-
-        Reads a bounded prefix and stats only those entries, so the cost does not
-        grow with the number of files in the cache directory.
-        """
+        """Validate all names and check that the first *count* files are playable."""
         try:
-            with playlist.open("rb") as handle:
-                text = handle.read(_PLAYLIST_PREFIX_BYTES).decode("utf-8", errors="replace")
+            text = playlist.read_text(encoding="utf-8", errors="replace")
         except OSError:
             return False
-        names = []
-        for line in text.splitlines():
-            line = line.strip()
-            if line and not line.startswith("#"):
-                names.append(line)
-                if len(names) == count:
-                    break
-        return len(names) == count and self._listed_segments_ok(names, text)
+        names = [line.strip() for line in text.splitlines()
+                 if line.strip() and not line.startswith("#")]
+        return len(names) >= count and self._listed_segments_ok(names, text, file_limit=count)
 
     def start_direct(
         self,

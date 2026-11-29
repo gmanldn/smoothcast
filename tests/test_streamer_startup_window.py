@@ -155,3 +155,18 @@ def test_long_playlist_startup_checks_only_required_files(tmp_path, monkeypatch)
     assert check.call_args_list == [mock.call(name) for name in names[:2]]
     assert not session._playlist_is_complete(playlist)
     assert check.call_args_list[-1] == mock.call(names[2])
+
+
+@pytest.mark.parametrize("last_entry", ["../segment-1.ts", "segment-other-1.ts"])
+def test_startup_rejects_invalid_segment_after_the_readiness_prefix(
+        tmp_path, monkeypatch, last_entry):
+    session = streamer.Session()
+    session._playlist_name = streamer.HLS_NAME
+    playlist = tmp_path / streamer.HLS_NAME
+    entries = [f"segment-{index}.ts" for index in range(5_000)]
+    playlist.write_text("#EXTM3U\n" + "\n".join([*entries, last_entry]) + "\n",
+                        encoding="utf-8")
+    monkeypatch.setattr(streamer, "ROOT", tmp_path)
+    for name in entries[:2]:
+        (tmp_path / name).write_bytes(b"segment")
+    assert not session._first_segments_ready(playlist)
