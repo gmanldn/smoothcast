@@ -31,6 +31,7 @@ import cache_policy
 import cache_privacy
 import ffmpeg_compat
 import font_attachments
+import growing_http
 import castctl
 import errors
 import frozen_runtime
@@ -1377,6 +1378,7 @@ class Session:
         # Private directory holding fonts extracted from the current source's
         # MKV attachments. Removed when the session stops or restarts.
         self._fonts_dir: pathlib.Path | None = None
+        self._growing_input_path: pathlib.Path | None = None
 
     @property
     def mode(self) -> str:
@@ -1573,6 +1575,9 @@ class Session:
         _terminate(self.caster)
         _terminate(self.ffmpeg)
         _terminate(self.server)
+        if self._growing_input_path is not None:
+            growing_http.release_for(self._growing_input_path)
+            self._growing_input_path = None
         if self.state is not None:
             for pid, role, created in (
                 (self.state.server_pid, "server", self.state.server_created_at),
@@ -1998,7 +2003,10 @@ class Session:
             args += ffmpeg_compat.initial_burst_args()
         if not audio_only:
             args += self._hwaccel_args(software)
-        args += ["-i", str(media.path)]
+        input_path = growing_http.input_for(media.path)
+        if input_path != str(media.path):
+            self._growing_input_path = media.path
+        args += ["-i", input_path]
         if audio_only:
             args += ["-vn"]
         elif bitmap_track is None:
