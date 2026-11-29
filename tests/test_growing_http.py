@@ -103,3 +103,58 @@ def test_unexpected_source_eof_closes_keepalive_response(served):
             assert exc.value.partial == DATA[1000:2000]
     finally:
         conn.close()
+
+
+def test_stalled_readers_are_bounded_and_release_capacity(monkeypatch, tmp_path):
+    from urllib.parse import urlsplit
+
+    import growing_http
+
+    monkeypatch.setattr(growing_http, "MAX_READERS", 1)
+    srv = GrowingServer(wait=1)
+    g = Growing(str(tmp_path / "slow.partial"), len(DATA), "id")
+    target = urlsplit(srv.add(g))
+    srv.start()
+
+    def connect():
+        return http.client.HTTPConnection(target.hostname, target.port, timeout=3)
+
+    first, excess = connect(), connect()
+    try:
+        first.request("GET", target.path, headers={"Connection": "close"})
+        response = first.getresponse()
+        excess.request("HEAD", target.path)
+        with pytest.raises(http.client.RemoteDisconnected):
+            excess.getresponse()
+
+        g.append(DATA, 0, "id")
+        assert response.read() == DATA
+        deadline = time.monotonic() + 2
+        while True:
+            excess.request("HEAD", target.path)
+            try:
+                assert excess.getresponse().status == 200
+                break
+            except http.client.RemoteDisconnected:
+                assert time.monotonic() < deadline
+                time.sleep(0.01)
+    finally:
+        first.close()
+        excess.close()
+        srv.close()
+
+
+def test_default_reader_survives_eleven_second_upload_pause(tmp_path):
+    g = Growing(str(tmp_path / "paused.partial"), len(DATA), "id")
+    g.append(DATA[:1000], 0, "id")
+    srv = GrowingServer()
+    url = srv.add(g)
+    srv.start()
+    try:
+        with _get(url) as response:
+            assert response.read(1000) == DATA[:1000]
+            time.sleep(11)
+            g.append(DATA[1000:], 1000, "id")
+            assert response.read() == DATA[1000:]
+    finally:
+        srv.close()
