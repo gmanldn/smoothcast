@@ -2,15 +2,17 @@
 
 Several mesh layers (membership probes, record sync) share one request channel.
 ``RpcRouter`` owns the transport's request handler and dispatches by *kind*:
-payload ``<kind>\\n<json>``, reply ``<json>``. Everything is size bounded; an
-unknown kind, malformed body or raising handler yields no reply (the caller sees
-"refused"), never an exception on the mesh loop. GTK-free.
+payload ``<kind>\\n<json-object>``, reply ``<json-object>``. Both directions
+require UTF-8, unique object keys, and finite numbers. An unknown kind,
+malformed body or raising handler yields no reply (the caller sees "refused"),
+never an exception on the mesh loop. GTK-free.
 """
 from __future__ import annotations
 
 from collections import OrderedDict
 from collections.abc import Callable
 import json
+import math
 import re
 from typing import Any
 
@@ -23,14 +25,42 @@ Handler = Callable[[str, dict[str, Any]], "dict[str, Any] | None"]
 Callback = Callable[["dict[str, Any] | None", "str | None"], None]
 
 
+def _encode_object(body: dict[str, Any], *, prefix: bytes = b"") -> bytes:
+    if not isinstance(body, dict):
+        raise ValueError("rpc body must be an object")
+    data = prefix + json.dumps(
+        body, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    if len(data) > MAX_RPC_BYTES:
+        raise ValueError("rpc message is too large")
+    return data
+
+
+def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("duplicate rpc object key")
+    return obj
+
+
+def _finite_float(raw: str) -> float:
+    value = float(raw)
+    if not math.isfinite(value):
+        raise ValueError("non-finite rpc number")
+    return value
+
+
+def _decode_object(data: bytes) -> dict[str, Any]:
+    value = json.loads(data.decode("utf-8"), object_pairs_hook=_unique_object,
+                       parse_float=_finite_float, parse_constant=_finite_float)
+    if not isinstance(value, dict):
+        raise ValueError("rpc body must be an object")
+    return value
+
+
 def encode_request(kind: str, body: dict[str, Any]) -> bytes:
     if not _KIND.fullmatch(kind):
         raise ValueError("invalid rpc kind")
-    data = kind.encode("ascii") + b"\n" + json.dumps(
-        body, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
-    if len(data) > MAX_RPC_BYTES:
-        raise ValueError("rpc request is too large")
-    return data
+    return _encode_object(body, prefix=kind.encode("ascii") + b"\n")
 
 
 RATE_CAPACITY = 200.0
@@ -80,7 +110,7 @@ class RpcRouter:
         """Send a request; *callback* gets ``(reply, None)`` or ``(None, error)`` once."""
         try:
             payload = encode_request(kind, body)
-        except (ValueError, TypeError):
+        except (ValueError, TypeError, RecursionError):
             callback(None, "invalid")
             return
 
@@ -89,13 +119,13 @@ class RpcRouter:
                 callback(None, error or "failed")
                 return
             try:
-                value = json.loads(reply.decode("utf-8")) if len(reply) <= MAX_RPC_BYTES else None
-            except (ValueError, UnicodeError, RecursionError):
-                value = None
-            if isinstance(value, dict):
-                callback(value, None)
-            else:
+                if len(reply) > MAX_RPC_BYTES:
+                    raise ValueError("rpc message is too large")
+                value = _decode_object(reply)
+            except (ValueError, RecursionError):
                 callback(None, "protocol")
+            else:
+                callback(value, None)
 
         self._transport.request(address, payload, done, timeout)
 
@@ -103,7 +133,9 @@ class RpcRouter:
         try:
             if len(payload) > MAX_RPC_BYTES:
                 return None
-            head, _, tail = payload.partition(b"\n")
+            head, separator, tail = payload.partition(b"\n")
+            if not separator:
+                return None
             kind = head.decode("ascii")
             handler = self._handlers.get(kind)
             if handler is None:
@@ -115,14 +147,10 @@ class RpcRouter:
                     and not self._authorize(source, kind)):
                 self.denied += 1
                 return None
-            body = json.loads(tail.decode("utf-8")) if tail else {}
-            if not isinstance(body, dict):
-                return None
-            reply = handler(source, body)
+            reply = handler(source, _decode_object(tail))
             if reply is None:
                 return None
-            return json.dumps(reply, sort_keys=True, separators=(",", ":"),
-                              allow_nan=False).encode("utf-8")
+            return _encode_object(reply)
         except Exception:                       # never raise into the transport  # noqa: BLE001 - never raise into the transport; counted
             self.errors += 1
             return None
