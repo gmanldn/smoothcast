@@ -47,3 +47,37 @@ def test_baseline_key_requires_same_size_and_full_configuration():
     assert bench._baseline_key(first) != bench._baseline_key(other_size)
     assert bench._baseline_key(first) != bench._baseline_key(other_rtt)
     assert bench._baseline_key(legacy) is None
+    active = {**first, "scenario": "active-hls-upload",
+              "configuration": {**first["configuration"], "player_buffer_s": 2.0,
+                                 "inject_player_stall_ms": 0.0}}
+    other_buffer = {**active, "configuration": {**active["configuration"],
+                                                 "player_buffer_s": 1.0}}
+    assert bench._baseline_key(active) != bench._baseline_key(other_buffer)
+
+
+def test_active_hls_upload_exercises_production_handlers_without_starvation(tmp_path):
+    source = tmp_path / "seeded.bin"
+    bench.generate_payload(source, 64 * 1024, 573)
+    result = bench.run_scenario(
+        "active-hls-upload", source, 3, 0, 0, False, tmp_path / "work", 573)
+
+    assert result["summary"]["corrupt_bytes"] == 0
+    assert result["summary"]["stalls"] == 0
+    assert result["measurements"]["upload_clients"] == 3
+    assert result["measurements"]["segments_read"] == bench.HLS_SEGMENT_COUNT
+    assert result["measurements"]["time_to_first_segment_s"] is not None
+    assert result["measurements"]["two_segment_prebuffer_s"] is not None
+    assert result["measurements"]["files_after_cleanup"] == 0
+    assert "no decoder or receiver ran" in " ".join(result["measurement_limits"])
+
+
+def test_active_hls_upload_detects_an_injected_stall(tmp_path):
+    source = tmp_path / "seeded.bin"
+    bench.generate_payload(source, 64 * 1024, 574)
+    result = bench.run_scenario(
+        "active-hls-upload", source, 1, 0, 0, False, tmp_path / "work", 574,
+        player_buffer_s=0.01, inject_player_stall_ms=30)
+
+    assert result["summary"]["stalls"] > 0
+    assert result["measurements"]["simulated_stall_seconds"] > 0
+    assert any("active playback stalled" in item for item in result["invariants"])
