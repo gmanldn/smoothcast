@@ -1,6 +1,7 @@
 """Command correlation without GTK, LAN, media or real receiver calls."""
 from concurrent.futures import ThreadPoolExecutor
 import re
+import time
 
 import command_trace
 
@@ -91,3 +92,11 @@ def test_traced_desktop_handler_and_portal_reuse():
         assert stop() == trace.id
         command_trace.stage("receiver_call")
     assert trace.id != local
+
+
+def test_receiver_mutation_invalidates_only_older_status_reads():
+    started = time.monotonic()
+    command_trace.begin_receiver_mutation("TV")
+    assert command_trace.receiver_mutation_after("TV", started)
+    assert not command_trace.receiver_mutation_after("Other", started)
+    assert not command_trace.receiver_mutation_after("TV", time.monotonic())

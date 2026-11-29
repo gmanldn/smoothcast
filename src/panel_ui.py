@@ -60,20 +60,7 @@ class PanelMixin:
             icon = Gtk.Image.new_from_icon_name(smoothcast_assets.ICON_NAME)
         icon.set_pixel_size(22)
         header.pack_start(icon)
-        identity_badge = Gtk.Label(label=version.identity_label())
-        identity_badge.add_css_class("dim-label")
-        identity_badge.add_css_class("caption")
-        # Never ellipsize: the date and two-word name sit at the END of the label and must stay
-        # visible whatever the PATCH digits or codename length; wrap instead (#623).
-        identity_badge.set_wrap(True)
-        identity_badge.set_max_width_chars(32)
-        identity_badge.set_tooltip_text(version.identity_label())
-        identity_badge.update_property(
-            [Gtk.AccessibleProperty.LABEL],
-            [f"Running {APP_NAME} {version.identity_label()}"],
-        )
-        header.pack_start(identity_badge)
-        self.version_badge = identity_badge
+        self._build_version_identity_badge(header)
         if demo_mode.active():
             # Unmistakable in screenshots: nothing here controls a real receiver (#454).
             badge = Gtk.Label(label="DEMO")
@@ -176,6 +163,25 @@ class PanelMixin:
         self.set_content(self.toasts)
         self.header = header
         self._idle_chrome = idle_chrome.IdleChrome(self, header)
+
+
+    def _build_version_identity_badge(self, header):
+        """Pack the full running identity into the header without truncating it."""
+        identity = version.identity_label()
+        badge = Gtk.Label(label=identity)
+        badge.add_css_class("dim-label")
+        badge.add_css_class("caption")
+        # The datetime and codename must remain visible in narrow windows.
+        badge.set_wrap(True)
+        badge.set_max_width_chars(32)
+        badge.set_tooltip_text(identity)
+        badge.update_property(
+            [Gtk.AccessibleProperty.LABEL],
+            [f"Running {APP_NAME} {identity}"],
+        )
+        header.pack_start(badge)
+        self.version_badge = badge
+        return badge
 
 
     def _set_room_join_link(self, url: str | None, status: str = "Room unavailable") -> None:

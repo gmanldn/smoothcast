@@ -60,13 +60,16 @@ class OwnerCIPolicyTests(unittest.TestCase):
         self.assertIn("test_block_gui_launch.py", setup)
         self.assertIn("test_checkout_refresh.py", setup)
 
-    def test_native_packages_are_never_built_for_develop_pushes(self):
+    def test_native_packages_build_only_for_packaging_changes_on_develop(self):
         text = triggers(workflow("package.yml"))
         self.assertIn("  workflow_dispatch:", text)
         self.assertIn("  push:", text)
-        self.assertIn("    tags: ['v*']", text)
-        self.assertNotIn("    branches:", text)
         self.assertNotIn("  pull_request:", text)
+        self.assertIn("  workflow_call:", text)
+        self.assertIn("branches: [develop]", text)
+        self.assertIn("paths:", text)
+        release = triggers(workflow("package-release.yml"))
+        self.assertIn("    tags: ['v*']", release)
 
     def test_weekly_codeql_is_not_per_commit(self):
         text = triggers(workflow("codeql.yml"))

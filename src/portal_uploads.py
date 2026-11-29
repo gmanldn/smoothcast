@@ -630,6 +630,7 @@ class UploadManager:
                 raise UploadError(404, "Upload not found. Choose the file again.", code="upload.not_found")
             return {"id": upload.upload_id, "name": upload.name, "size": upload.size,
                     "received": upload.received, "committed": upload.committed,
+                    "chunk_size": CHUNK_SIZE,
                     "complete": upload.complete_path is not None and upload.directory_synced,
                     "queue_only": upload.queue_only,
                     "ready_to_cast": upload.early_cast in {"requested", "active"},

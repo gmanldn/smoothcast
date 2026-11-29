@@ -1,7 +1,23 @@
 """GTK-free publication and copy isolation for LAN status snapshots."""
 from __future__ import annotations
 
+import ast
+from pathlib import Path
+from types import SimpleNamespace
+
 import portal_status
+
+
+def _desktop_status_publisher():
+    source_path = Path(__file__).resolve().parents[1] / "src" / "cast_ui_timers.py"
+    tree = ast.parse(source_path.read_text(encoding="utf-8"))
+    controller = next(node for node in tree.body
+                      if isinstance(node, ast.ClassDef) and node.name == "UiTimerController")
+    method = next(node for node in controller.body
+                  if isinstance(node, ast.FunctionDef) and node.name == "_publish_core_status")
+    namespace = {}
+    exec(compile(ast.Module(body=[method], type_ignores=[]), str(source_path), "exec"), namespace)
+    return namespace["_publish_core_status"]
 
 
 def test_published_status_is_versioned_aged_and_isolated_from_mutation():
@@ -22,6 +38,61 @@ def test_published_status_is_versioned_aged_and_isolated_from_mutation():
     assert second["queue"][0]["title"] == "Film"
     assert second["snapshot_version"] == 1 and second["snapshot_age_ms"] == 25
     assert snapshot.publish({"queue": []}) == 2
+
+
+def test_desktop_paused_heartbeats_reuse_identical_snapshot_until_target_changes(monkeypatch):
+    now = [0.0]
+    snapshot = portal_status.PublishedStatus(clock=lambda: now[0])
+    window = SimpleNamespace(
+        _closing=False,
+        _core_status=snapshot,
+        session=None,
+        external=False,
+        _url_cast_url=None,
+        device_state="PAUSED",
+        target="Receiver A",
+        _device=lambda: window.target,
+    )
+    publish = _desktop_status_publisher()
+    timer = SimpleNamespace(w=window)
+
+    copy_calls = []
+    real_deepcopy = portal_status.deepcopy
+
+    def count_copy(value):
+        copy_calls.append(value)
+        return real_deepcopy(value)
+
+    monkeypatch.setattr(portal_status, "deepcopy", count_copy)
+    assert publish(timer) is True
+    assert snapshot.peek() == (1, {
+        "active": False, "state": "PAUSED", "mode": "", "target": "Receiver A",
+    })
+    assert len(copy_calls) == 1
+
+    for tick in range(1, 30):
+        now[0] = tick * 2.0
+        assert publish(timer) is True
+        assert snapshot.peek()[0] == 1
+        assert len(copy_calls) == 1
+
+    now[0] += 1.0
+    assert snapshot.read()["snapshot_age_ms"] == 1000
+    now[0] += 1.0
+    assert publish(timer) is True
+    refreshed = snapshot.read()
+    assert refreshed["snapshot_version"] == 1
+    assert refreshed["snapshot_age_ms"] == 0
+    assert len(copy_calls) == 3  # the two reads copy; the heartbeat publish does not
+
+    window.target = "Receiver B"
+    now[0] += 2.0
+    assert publish(timer) is True
+    changed = snapshot.read()
+    assert changed["snapshot_version"] == 2
+    assert changed["target"] == "Receiver B"
+    assert changed["snapshot_age_ms"] == 0
+    assert len(copy_calls) == 5  # changed publication plus the final read
 
 def test_readers_complete_while_replacement_is_prepared(monkeypatch):
     from concurrent.futures import ThreadPoolExecutor, wait

@@ -9,6 +9,7 @@ import sys
 import textwrap
 import threading
 import time
+from concurrent.futures import Future
 from pathlib import Path
 from types import SimpleNamespace
 from concurrent.futures import ThreadPoolExecutor
@@ -136,6 +137,79 @@ class DeadlineTests(unittest.TestCase):
             start = time.monotonic()
             self.assertEqual(dlna.discover(timeout=0), [])
             self.assertLess(time.monotonic() - start, 0.7)
+
+    def test_deadline_keeps_fast_unique_targets_and_ignores_late_description(self):
+        class Clock:
+            now = 0.0
+
+            def monotonic(self):
+                return self.now
+
+        clock = Clock()
+        slow = "http://192.168.12.10:1400/slow.xml"
+        fast_a = "http://192.168.12.20:1400/a.xml"
+        fast_b = "http://192.168.12.20:1400/b.xml"
+
+        def ssdp_reply(location, sender):
+            payload = (f"HTTP/1.1 200 OK\r\nLOCATION: {location}\r\n\r\n").encode()
+            return payload, (sender, 1900)
+
+        class DeadlineSocket(FakeSsdpSocket):
+            def recvfrom(self, limit):
+                if self.replies:
+                    return self.replies.pop(0)
+                clock.now = 0.4  # the SSDP window closes halfway through the scan
+                raise socket.timeout()
+
+        fake = DeadlineSocket([ssdp_reply(slow, "192.168.12.10"),
+                               ssdp_reply(fast_a, "192.168.12.20"),
+                               ssdp_reply(fast_b, "192.168.12.20")])
+        delayed = {}
+
+        class Pool:
+            def __init__(self, **_kwargs):
+                pass
+
+            def submit(self, work, location, sender):
+                future = Future()
+                if location == slow:
+                    delayed.update(future=future, work=work, location=location, sender=sender)
+                else:
+                    future.set_result(work(location, sender))
+                return future
+
+            def shutdown(self, **_kwargs):
+                pass
+
+        def deadline_wait(futures, *, timeout):
+            assert timeout == 0.4
+            clock.now += timeout
+            completed = {future for future in futures if future.done()}
+            return completed, set(futures) - completed
+
+        def parse(_xml, location, sender):
+            return dlna.Renderer(
+                name="Fast TV", host=sender, location=location,
+                transport_url=f"http://{sender}:1400/upnp/control",
+                transport_service="urn:schemas-upnp-org:service:AVTransport:1",
+            )
+
+        with (
+            mock.patch.object(dlna.socket, "socket", return_value=fake),
+            mock.patch.object(dlna, "time", SimpleNamespace(monotonic=clock.monotonic)),
+            mock.patch.object(dlna, "ThreadPoolExecutor", Pool),
+            mock.patch.object(dlna, "wait", side_effect=deadline_wait),
+            mock.patch.object(dlna, "_http_get", return_value=DESCRIPTION),
+            mock.patch.object(dlna, "parse_renderer", side_effect=parse),
+        ):
+            found = dlna.discover(timeout=0.8)
+
+        self.assertEqual([(device.name, device.host) for device in found],
+                         [("Fast TV", "192.168.12.20")])
+        before_late_completion = list(found)
+        delayed_result = delayed["work"](delayed["location"], delayed["sender"])
+        delayed["future"].set_result(delayed_result)
+        self.assertEqual(found, before_late_completion)
 
 
 class RescanOwnershipTests(unittest.TestCase):

@@ -166,6 +166,7 @@ class PartialFile:
 
 
 _ARRIVING: dict[str, object] = {}
+_INPUT_URLS: dict[str, str] = {}
 _MAX_ARRIVING = 8
 _shared: GrowingServer | None = None
 _lock = threading.Lock()
@@ -182,7 +183,19 @@ def register(path, source) -> None:
 
 def unregister(path) -> None:
     with _lock:
-        _ARRIVING.pop(str(path), None)
+        key = str(path)
+        _ARRIVING.pop(key, None)
+        url = _INPUT_URLS.pop(key, None)
+        if url is not None and _shared is not None:
+            _shared.remove(url)
+
+
+def release_for(path) -> None:
+    """Release the private loopback URL after its FFmpeg consumer stops."""
+    with _lock:
+        url = _INPUT_URLS.pop(str(path), None)
+        if url is not None and _shared is not None:
+            _shared.remove(url)
 
 
 def is_arriving(path) -> bool:
@@ -194,11 +207,17 @@ def input_for(path) -> str:
     """URL ffmpeg should read for *path* while it arrives, else the path itself."""
     global _shared
     with _lock:
-        source = _ARRIVING.get(str(path))
+        key = str(path)
+        source = _ARRIVING.get(key)
         if source is None:
             return str(path)
+        existing = _INPUT_URLS.get(key)
+        if existing is not None:
+            return existing
         if _shared is None:
             _shared = GrowingServer()
             _shared.start()
         server = _shared
-    return server.add(source)
+        url = server.add(source)
+        _INPUT_URLS[key] = url
+        return url

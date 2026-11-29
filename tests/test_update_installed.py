@@ -116,6 +116,31 @@ def test_spawn_apply_needs_the_helper_script(tmp_path):
     assert U.spawn_apply(tmp_path, TIP, 1) is False
 
 
+def test_ready_apply_handle_terminates_and_reaps_cancelled_helper():
+    class Process:
+        def __init__(self):
+            self.events = []
+            self.returncode = None
+
+        def poll(self):
+            return self.returncode
+
+        def terminate(self):
+            self.events.append("terminate")
+            self.returncode = -15
+
+        def wait(self, timeout):
+            self.events.append(("wait", timeout))
+            return self.returncode
+
+        def kill(self):
+            self.events.append("kill")
+
+    process = Process()
+    U.ApplyHandle(process).cancel()
+    assert process.events == ["terminate", ("wait", 5)]
+
+
 def test_concurrent_checks_claim_state_before_discovery():
     import threading
     r, ev = make()
@@ -214,14 +239,53 @@ def test_spawn_failure_never_writes_restart_intent():
 def test_playback_start_during_helper_readiness_does_not_quit():
     r, ev = make()
     playing = {"active": False}
+    cancelled = []
     r._busy = lambda: playing["active"]
+
+    class Handle:
+        def cancel(self):
+            cancelled.append(True)
 
     def spawn(*_):
         playing["active"] = True
-        return True
+        return Handle()
 
     r._spawn = spawn
     r.check()
     assert not r.apply()["ok"]
     assert ev == [("stage", TIP)]
     assert r.snapshot()["state"] == "available"
+    assert cancelled == [True]
+
+
+def test_failed_playback_intent_cancels_ready_helper():
+    r, ev = make(busy=True, preserve=True, intent_error=True)
+    cancelled = []
+
+    class Handle:
+        def cancel(self):
+            cancelled.append(True)
+
+    r._spawn = lambda *_: Handle()
+    r.check()
+    result = r.apply()
+    assert result["needs_confirmation"] and not any(e[0] == "quit" for e in ev)
+    assert cancelled == [True]
+
+
+def test_helper_start_exception_keeps_gui_running_and_allows_retry():
+    r, ev = make(busy=True, preserve=True)
+    original = r._spawn
+
+    def fail(*_):
+        raise OSError("helper pipe unavailable")
+
+    r._spawn = fail
+    assert r.check()["state"] == "available"
+    assert not r.apply()["ok"]
+    assert r.snapshot()["state"] == "failed"
+    assert ev == [("stage", TIP)]
+    r._spawn = original
+    assert r.check()["state"] == "available"
+    assert r.apply()["ok"]
+    assert [e[0] for e in ev] == ["stage", "stage", "spawn", "intent", "quit"]

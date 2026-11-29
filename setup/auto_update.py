@@ -996,7 +996,7 @@ def unit_files(installed: Path, python: str) -> dict[str, str]:
 
 def install_timer(installed: Path, *, home: Path | None = None, python: str | None = None,
                   enable=True, run=subprocess.run) -> list[Path]:
-    """Write the user units and enable the timer. Linux/systemd only; returns the files written."""
+    """Write user units and verify scheduling; raise OSError if systemd cannot activate them."""
     import sys
     base = Path(home) if home else Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
     unit_dir = base / "systemd" / "user"
@@ -1010,11 +1010,16 @@ def install_timer(installed: Path, *, home: Path | None = None, python: str | No
         written.append(target)
     if enable:
         for cmd in (["systemctl", "--user", "daemon-reload"],
-                    ["systemctl", "--user", "enable", "--now", f"{UNIT}.timer"]):
+                    ["systemctl", "--user", "enable", "--now", f"{UNIT}.timer"],
+                    ["systemctl", "--user", "is-enabled", "--quiet", f"{UNIT}.timer"],
+                    ["systemctl", "--user", "is-active", "--quiet", f"{UNIT}.timer"]):
             try:
-                run(cmd, capture_output=True, timeout=30, check=False)
-            except (OSError, subprocess.SubprocessError):
-                break
+                run(cmd, capture_output=True, timeout=30, check=True)
+            except (OSError, subprocess.SubprocessError) as exc:
+                # Units may exist on disk without a usable user manager. Never
+                # let bootstrap advertise scheduling success in that case.
+                status = f"exit {exc.returncode}" if isinstance(exc, subprocess.CalledProcessError) else type(exc).__name__
+                raise OSError(f"systemctl --user {cmd[2]} failed ({status})") from exc
     return written
 
 
@@ -1122,8 +1127,14 @@ def main(argv: list[str] | None = None) -> int:
         print("SmoothCast update: automatic updates are Linux-only for now (UNVERIFIED elsewhere).")
         return 0
     if args.install_timer:
-        for path in install_timer(installed):
+        try:
+            written = install_timer(installed)
+        except OSError as exc:
+            print(f"SmoothCast update: timer not verified ({exc}).", file=sys.stderr)
+            return 1
+        for path in written:
             print(f"SmoothCast update: wrote {path}")
+        print("SmoothCast update: timer enabled and active; automatic installation requires consent.")
         return 0
     if args.run or args.apply:
         import install_location

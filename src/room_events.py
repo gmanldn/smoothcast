@@ -71,6 +71,7 @@ class QueuePort(Protocol):
     state: QueueState
 
     def submit(self, command_id: str, kind: str, *args, expected_revision: int | None = None) -> tuple: ...
+    def has_command(self, command_id: str) -> bool: ...
 
 
 class QueueStore:
@@ -121,6 +122,10 @@ class QueueStore:
         self._snapshot = tuple(self.state.items)
         self._seen[command_id] = events
         return events
+
+    def has_command(self, command_id: str) -> bool:
+        """Whether this command ID has already been accepted or rejected by the store."""
+        return command_id in self._seen
 
     def _events_for(self, kind: str, args: tuple):
         seq = self.state.revision + 1

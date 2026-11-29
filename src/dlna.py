@@ -43,7 +43,9 @@ import media_tools
 SSDP_ADDRESS = ("239.255.255.250", 1900)
 DEVICE_TYPE = "urn:schemas-upnp-org:device:MediaRenderer:1"
 SERVICE_PREFIX = "urn:schemas-upnp-org:service:"
-IDEMPOTENT_SOAP_ACTIONS = {"Play", "Pause", "Stop", "Seek", "SetVolume", "SetMute"}
+# Never replay a Stop after a timeout: the renderer may have applied it while
+# its acknowledgement was lost. Other listed actions are safe to retry once.
+IDEMPOTENT_SOAP_ACTIONS = {"Play", "Pause", "Seek", "SetVolume", "SetMute"}
 MAX_DESCRIPTION = 512 * 1024
 MAX_SOAP_RESPONSE = 128 * 1024
 SOAP_TIMEOUT_S = 5.0
@@ -536,6 +538,7 @@ def _traced_mutation(renderer: Renderer, action: str, params: dict[str, str],
                      *, rendering: bool = False) -> None:
     """Record SOAP command ACK/failure; verify playback only on a later status read."""
     command_trace.clear_receiver_expectation(renderer.key)
+    command_trace.begin_receiver_mutation(renderer.key)
     command_trace.stage("receiver_call")
     try:
         _soap(renderer, action, params, rendering=rendering)

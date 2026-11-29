@@ -382,12 +382,58 @@ def test_unit_files_are_ten_minute_oneshot_that_does_not_kill_children(tmp_path)
 
 def test_install_timer_writes_units_and_enables_via_systemctl(tmp_path):
     calls = []
-    written = A.install_timer(tmp_path / "app", home=tmp_path / "cfg", python="py",
-                              run=lambda cmd, **kw: calls.append(cmd))
+    def run(cmd, **kw):
+        assert kw["check"] is True and kw["timeout"] == 30
+        calls.append(cmd)
+
+    written = A.install_timer(tmp_path / "app", home=tmp_path / "cfg", python="py", run=run)
     assert sorted(p.name for p in written) == ["smoothcast-update.service", "smoothcast-update.timer"]
     assert all(p.is_file() for p in written)
-    assert ["systemctl", "--user", "enable", "--now", "smoothcast-update.timer"] in calls
+    assert calls == [
+        ["systemctl", "--user", "daemon-reload"],
+        ["systemctl", "--user", "enable", "--now", "smoothcast-update.timer"],
+        ["systemctl", "--user", "is-enabled", "--quiet", "smoothcast-update.timer"],
+        ["systemctl", "--user", "is-active", "--quiet", "smoothcast-update.timer"],
+    ]
     assert not [p for p in (tmp_path / "cfg").rglob("*.tmp")]
+
+
+def test_install_timer_never_reports_success_when_systemd_fails(tmp_path):
+    import pytest
+    for command in ("daemon-reload", "enable", "is-enabled", "is-active"):
+        for error in (subprocess.CalledProcessError(1, command),
+                      subprocess.TimeoutExpired(command, 30), FileNotFoundError()):
+            calls = []
+
+            def run(cmd, **kw):
+                assert kw["check"] is True
+                calls.append(cmd[2])
+                if cmd[2] == command:
+                    raise error
+
+            with pytest.raises(OSError, match=f"systemctl --user {command} failed"):
+                A.install_timer(tmp_path / "app", home=tmp_path / "cfg", python="py", run=run)
+            assert calls[-1] == command
+
+
+def test_install_timer_write_only_does_not_contact_systemd(tmp_path):
+    import pytest
+    written = A.install_timer(tmp_path / "app", home=tmp_path / "cfg", python="py", enable=False,
+                              run=lambda *_a, **_k: pytest.fail("unexpected systemctl"))
+    assert len(written) == 2
+
+
+def test_install_timer_cli_returns_failure_without_traceback(monkeypatch, capsys):
+    monkeypatch.setattr(sys, "platform", "linux")
+
+    def failed(_installed):
+        raise OSError("systemctl --user enable failed (exit 1)")
+
+    monkeypatch.setattr(A, "install_timer", failed)
+    assert A.main(["--install-timer"]) == 1
+    captured = capsys.readouterr()
+    assert "timer not verified" in captured.err
+    assert "enabled and active" not in captured.out
 
 
 def test_main_off_linux_or_without_flags_is_harmless(capsys):
@@ -1056,6 +1102,39 @@ def test_install_generation_stages_and_activates_on_the_shared_runtime(tmp_path,
     active = managed_activation.read_active(installed)
     assert active["current"] == tip and active["runtime"]["python"] == str(runtime)
     assert not (installed / "src").exists()  # the flat tree is never touched
+
+
+def test_install_generation_preserves_flat_install_and_user_state(tmp_path, monkeypatch):
+    import managed_activation
+
+    repo, tip = _candidate_repo(tmp_path)
+    installed, runtime = _managed_install(tmp_path)
+    # Model an existing A installation and user data before staging candidate B.
+    flat_source = installed / "src"
+    flat_source.mkdir()
+    (flat_source / "cast_control.py").write_bytes(b"# running build A\n")
+    (flat_source / ".smoothcast-build").write_text("a" * 40 + "\n", encoding="ascii")
+    user_state = tmp_path / "user-state" / "settings.json"
+    user_state.parent.mkdir()
+    user_state.write_bytes(b'{"volume": 0.4, "queue": ["private"]}\n')
+    flat_before = {path.relative_to(flat_source): path.read_bytes()
+                   for path in flat_source.rglob("*") if path.is_file()}
+    runtime_before = runtime.read_bytes()
+    user_state_before = user_state.read_bytes()
+    _green_probe(monkeypatch)
+
+    assert A.install_generation(installed, repo, tip, log=lambda _m: None)
+
+    release = installed / "releases" / tip
+    assert (release / "src" / "cast_control.py").read_bytes() == b"# app\n"
+    assert (release / "src" / ".smoothcast-build").read_text().splitlines()[0] == tip
+    assert {path.relative_to(flat_source): path.read_bytes()
+            for path in flat_source.rglob("*") if path.is_file()} == flat_before
+    assert runtime.read_bytes() == runtime_before
+    assert user_state.read_bytes() == user_state_before
+    active = managed_activation.read_active(installed)
+    assert active["current"] == tip
+    assert active["runtime"]["python"] == str(runtime)
 
 
 def test_install_generation_is_idempotent_for_the_active_generation(tmp_path, monkeypatch):

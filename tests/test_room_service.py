@@ -3,6 +3,7 @@ import threading
 
 import room_playback as rp
 import room_service as svc
+import room_events
 
 
 class FakeBackend:
@@ -26,6 +27,39 @@ def test_queue_and_playback_commands_share_one_snapshot():
     snap = r.snapshot()
     assert snap["queue"]["items"] == [{"item": "a", "title": "A"}]
     assert snap["playback"]["status"] == "playing" and snap["playback"]["owner"] == "gui"
+
+
+def test_live_room_queue_facade_shares_desktop_store_and_hides_paths():
+    paths = ["/private/one.mkv", "/private/two.mkv"]
+    queue = room_events.QueueStore(paths)
+    room = svc.RoomService(queue_store=queue)
+
+    initial = room.snapshot()["queue"]
+    assert initial["revision"] == 1
+    assert [item["item"] for item in initial["items"]] == [
+        "a9dbb6d40da8", "b22208161fe9",
+    ]
+    assert "/private" not in str(initial)
+
+    moved = room.command({
+        "kind": "move", "key": "web-move-1", "item": paths[1],
+        "index": 0, "base_revision": initial["revision"],
+    })
+    assert moved["ok"] and moved["revision"] == 2
+    assert paths == ["/private/two.mkv", "/private/one.mkv"]
+    assert room_events.replay(queue.log).items == paths
+    duplicate = room.command({
+        "kind": "move", "key": "web-move-1", "item": paths[0],
+        "index": 0, "base_revision": 0,
+    })
+    assert duplicate["ok"] and duplicate["duplicate"] and duplicate["revision"] == 2
+    assert paths == ["/private/two.mkv", "/private/one.mkv"]
+
+    stale = room.command({
+        "kind": "remove", "key": "web-remove-stale", "item": paths[0],
+        "base_revision": initial["revision"],
+    })
+    assert stale["reason"] == "stale_revision" and paths[0] == "/private/two.mkv"
 
 
 def test_second_controller_cannot_take_a_held_receiver():

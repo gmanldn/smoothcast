@@ -35,8 +35,21 @@ Source of truth: `src/portal_uploads.py` (`UploadManager`). Tests:
   is not yet wired end to end. Play-now uploads are not restored because their
   progressive cast may still own the partial file. Torn, expired or inconsistent
   sidecars never authorize a path or offset and are discarded.
-- **Chunk sizing.** The current server limit is fixed at 8 MiB. Adaptive
-  negotiation from measured network and device capacity remains open in #568.
+- **Chunk sizing.** The server advertises its 8 MiB maximum in create and
+  status responses. The browser starts conservatively at up to 1 MiB, then
+  adjusts subsequent chunks from each response time toward a 750 ms request,
+  bounded between 256 KiB and the server maximum. Where available,
+  `navigator.deviceMemory` caps the chunk size; browsers without that hint use
+  the conservative default. This improves adaptation without changing the
+  sequential byte-range contract. Authenticated owner rebind after a full
+  portal process restart remains open in #568.
+- **Progressive input.** When the early-cast policy accepts a growing upload,
+  FFmpeg reads it through the private loopback Range server instead of opening
+  the partial path directly. Reads wait on the upload watermark, so a paused
+  producer does not look like end of file. The loopback URL is released when
+  its casting session stops; the completed-file, probe and subtitle paths stay
+  local and unchanged. Receiver confirmation remains the boundary for reporting
+  playback as started.
 
 ## 100 MiB RAM-backed comparison (27 Nov 2026)
 

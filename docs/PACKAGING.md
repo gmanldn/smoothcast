@@ -125,9 +125,11 @@ Maintenance Fee terms need the owner's review before any revenue-generating
 use.
 
 The output is an **unsigned CI test artefact**. The `Package SmoothCast`
-workflow builds and uploads it on manual dispatch or a version tag, but does
-not sign it, install it, test upgrades or publish it: those remain #535,
-#536, #537 and #538. Until #529 is approved, the MSI contains no bundled
+workflow builds on manual dispatch and on `develop` pushes that touch the
+workflow, native packaging inputs, MSI lifecycle harnesses, or frozen-runtime
+checks. `Package SmoothCast release tag` calls the same reusable workflow for
+`v*` tags. These runs upload artefacts but do not sign or publish a release.
+Until #529 is approved, the MSI contains no bundled
 FFmpeg sidecars and is not a qualified public installer.
 
 ## Windows MSI lifecycle matrix (issue #535)
@@ -153,6 +155,15 @@ Each stage verifies the user settings bytes are unchanged; the original fixture 
 is restored after the run. It writes
 `dist/windows-msi-upgrade-results.json`, reuses the `msi_install_contract`
 primitives, and its `--dry-run` emits the untested contract off Windows.
+
+The pinned CI run [46215614937](https://github.com/gmanldn/smoothcast/actions/runs/46215614937)
+passed both lifecycle jobs on Windows 2025 (`10.0.26100`): install, repair,
+uninstall, A-to-B upgrade, downgrade rejection, and settings preservation. The
+reports identify source commit `bc27f1944f352349f1d0eb7aec817a43841bbfd2`,
+version `2.3.567`, and MSI SHA-256
+`6c31783abd8c2442deb75042219e5b98d248599dec3d4f44d199b70603378d88`.
+This evidence is from a disposable hosted worker; a pristine offline VM,
+forced rollback, and native GUI/Cast qualification remain unverified.
 
 The Windows builder stages two consecutive MSI ProductVersions from the
 canonical source version in `build/msi-fixtures/a` and `b`, reusing the

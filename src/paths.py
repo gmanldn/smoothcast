@@ -38,6 +38,17 @@ def cache_dir(home: Path | None = None) -> Path:
     return _env_dir("XDG_CACHE_HOME", home / ".cache") / APP_DIR
 
 
+def hls_cache_dir(home: Path | None = None) -> Path:
+    """Return the existing HLS root until active-stream migration is safe.
+
+    The HLS server and streamer historically used ``~/.cache/cast-control``
+    directly, including on Windows and when ``XDG_CACHE_HOME`` is set. Keep
+    that exact location so a code update cannot strand an in-flight playlist.
+    """
+    home = home or Path.home()
+    return home / ".cache" / APP_DIR
+
+
 def legacy_cache_dir(home: Path | None = None) -> Path:
     """Old ``~/.cache/smoothcast`` location, for lossless one-time migrations."""
     home = home or Path.home()

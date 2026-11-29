@@ -34,6 +34,17 @@ class QueueController:
     def __init__(self, window) -> None:
         self.w = window
 
+    def _submit_queue(self, kind: str, *args, expected_revision: int | None = None):
+        """Use the room facade when installed; retain the GTK-free fallback for isolated hosts."""
+        w = self.w
+        service = getattr(w, "_room_service", None)
+        submit = getattr(service, "submit_queue", None)
+        command_id = secrets.token_hex(8)
+        if callable(submit):
+            return submit(command_id, kind, *args, expected_revision=expected_revision)
+        return room_events.store_for(w).submit(
+            command_id, kind, *args, expected_revision=expected_revision)
+
     def add_files(self) -> None:
         w = self.w
         dialog = Gtk.FileDialog(title="Add media to the queue")
@@ -132,7 +143,7 @@ class QueueController:
     def set_selection(self, path: str) -> None:
         w = self.w
         if path not in w.queue:
-            events = room_events.store_for(w).submit(secrets.token_hex(8), "add", [path])
+            events = self._submit_queue("add", [path])
             added = any(path in event.data for event in events)
             if added:
                 record = getattr(w, "_portal_record_contribution", None)
@@ -247,21 +258,24 @@ class QueueController:
         w._refresh_controls()
 
 
-    def clear_queue(self) -> None:
+    def clear_queue(self, *, expected_revision: int | None = None) -> bool:
         w = self.w
+        events = self._submit_queue("clear", expected_revision=expected_revision)
+        if expected_revision is not None and w.queue and not events:
+            return False
         w._cancel_queue_prewarm()
-        room_events.store_for(w).submit(secrets.token_hex(8), "clear")
         w.selected_index = None
         w._retire_unqueued_preview()
         w._rebuild_queue()
         w.toast("Queue cleared")
+        return True
 
 
     def _enqueue(self, paths: list[str]) -> None:
         w = self.w
         added = 0
         before = set(w.queue)
-        events = room_events.store_for(w).submit(secrets.token_hex(8), "add", paths)
+        events = self._submit_queue("add", paths)
         for path in [p for e in events for p in e.data if p not in before]:
             record = getattr(w, "_portal_record_contribution", None)
             if callable(record):
@@ -291,11 +305,13 @@ class QueueController:
             Async.run(probe, done=done, domain="media", valid=lambda: not w._closing)
 
 
-    def _remove_queue(self, index: int) -> None:
+    def _remove_queue(self, index: int, *, expected_revision: int | None = None) -> None:
         w = self.w
         removed = w.queue[index] if 0 <= index < len(w.queue) else None
         if removed is not None:
-            room_events.store_for(w).submit(secrets.token_hex(8), "remove", index)
+            events = self._submit_queue("remove", index, expected_revision=expected_revision)
+            if expected_revision is not None and not events:
+                return False
             w.selected_index = playlist_control.selection_after_remove(
                 w.selected_index, index, len(w.queue))
             if removed == w.now_playing and not (
@@ -305,6 +321,8 @@ class QueueController:
             w._retire_unqueued_preview()
             w._rebuild_queue()
             w._prewarm_queue_media()
+            return True
+        return False
 
 
     def _rebuild_queue(self) -> None:

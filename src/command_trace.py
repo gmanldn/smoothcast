@@ -35,6 +35,9 @@ _RECORDS: OrderedDict[str, Trace] = OrderedDict()
 # ended. Keep only a bounded, keyed receiver fingerprint -> trace expectation
 # so later polling can complete the trace without retaining device IDs.
 _RECEIVER_EXPECTATIONS: OrderedDict[str, Trace] = OrderedDict()
+# Bounded keyed mutation timestamps let asynchronous status polling discard a
+# read that began before a newer command to the same receiver.
+_RECEIVER_MUTATIONS: OrderedDict[str, float] = OrderedDict()
 _ACTIVE: ContextVar[Trace | None] = ContextVar("smoothcast_command_trace", default=None)
 
 
@@ -96,6 +99,33 @@ def clear_receiver_expectation(target: str | None = None) -> None:
             for key, owner in list(_RECEIVER_EXPECTATIONS.items()):
                 if owner is record:
                     _RECEIVER_EXPECTATIONS.pop(key, None)
+
+
+def _receiver_fingerprint(target: str) -> str:
+    return hmac.new(_ID_KEY, target.encode("utf-8"), hashlib.sha256).hexdigest()[:24]
+
+
+def begin_receiver_mutation(target: str) -> None:
+    """Mark the start of a receiver mutation without retaining its identifier."""
+    if not isinstance(target, str) or not target:
+        return
+    fingerprint = _receiver_fingerprint(target)
+    with _LOCK:
+        _RECEIVER_MUTATIONS[fingerprint] = time.monotonic()
+        _RECEIVER_MUTATIONS.move_to_end(fingerprint)
+        while len(_RECEIVER_MUTATIONS) > MAX_TRACES:
+            _RECEIVER_MUTATIONS.popitem(last=False)
+
+
+def receiver_mutation_after(target: str, started_at: float) -> bool:
+    """Return whether a recent command started after a status read began."""
+    if not isinstance(target, str) or not target:
+        return False
+    fingerprint = _receiver_fingerprint(target)
+    with _LOCK:
+        mutation_at = _RECEIVER_MUTATIONS.get(fingerprint)
+    now = time.monotonic()
+    return mutation_at is not None and started_at < mutation_at <= now and now - mutation_at <= 20
 
 
 def expect_receiver(target: str, state: str) -> None:

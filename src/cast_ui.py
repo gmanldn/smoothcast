@@ -32,11 +32,12 @@ import progress_model
 
 import ui_theme
 import ui_tokens
+from settings import AppearanceSettings, AudioSettings, RoomSettings, TargetSettings
 
 import version
 
 from cast_widgets import (
-    APP_NAME, DEFAULTS, fmt_time, refresh_config, save_config, SeekBar, LevelMeter, PreviewScreen, Async,
+    APP_NAME, fmt_time, refresh_config, save_config, SeekBar, LevelMeter, PreviewScreen, Async,
     BufferHealthGraph,
 )
 import network_route_ui
@@ -56,12 +57,13 @@ class UiMixin(PanelMixin, BookmarkUiMixin):
         self.app._show_stale_runtime_notice(self)
         if not refresh_config(self.cfg):
             return
-        self.app.apply_accent(self.cfg.get("accent", "default"))
-        self.app.apply_density(self.cfg.get("density", "comfortable"))
+        appearance = AppearanceSettings.from_config(self.cfg)
+        self.app.apply_accent(appearance.accent)
+        self.app.apply_density(appearance.density)
         self._apply_color_scheme()
         scheme_action = getattr(self.app, "scheme_action", None)
         if scheme_action is not None:
-            scheme_action.set_state(GLib.Variant("s", self.cfg["color_scheme"]))
+            scheme_action.set_state(GLib.Variant("s", appearance.color_scheme))
         self._refresh_direct_note()
         self._sync_settings_card_from_config()
         preferences = getattr(self, "_preferences_window", None)
@@ -96,7 +98,7 @@ class UiMixin(PanelMixin, BookmarkUiMixin):
                     widget.set_active(bool(self.cfg.get(key, False)))
             gain = getattr(self, "gain_spin", None)
             if gain is not None:
-                gain.set_value(float(self.cfg.get("audio_gain", DEFAULTS["audio_gain"])))
+                gain.set_value(AudioSettings.from_config(self.cfg).gain)
         finally:
             self._syncing = False
 
@@ -728,9 +730,10 @@ class UiMixin(PanelMixin, BookmarkUiMixin):
 
         from portal_room import clean_room_name
 
+        room_settings = RoomSettings.from_config(self.cfg)
         name_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         self.portal_room_name_label = Gtk.Label(
-            label=clean_room_name(self.cfg.get("room_name")), xalign=0.0,
+            label=clean_room_name(room_settings.name), xalign=0.0,
             wrap=True, hexpand=True,
         )
         self.portal_room_name_label.add_css_class("hero-title")
@@ -752,7 +755,7 @@ class UiMixin(PanelMixin, BookmarkUiMixin):
             popover_name.popdown()
 
         popover_name.connect("show", lambda *_args: entry.set_text(
-            clean_room_name(self.cfg.get("room_name"))))
+            clean_room_name(RoomSettings.from_config(self.cfg).name)))
         entry.connect("activate", apply_name)
         save.connect("clicked", apply_name)
         name_row.append(rename)
@@ -1093,7 +1096,8 @@ class UiMixin(PanelMixin, BookmarkUiMixin):
         )
 
     def _apply_color_scheme(self) -> None:
-        if self.cfg.get("auto_theme"):
+        appearance = AppearanceSettings.from_config(self.cfg)
+        if appearance.auto_theme:
             import datetime
             dark = ui_theme.is_dark_hour(datetime.datetime.now().hour)
             scheme = Adw.ColorScheme.PREFER_DARK if dark else Adw.ColorScheme.FORCE_LIGHT
@@ -1103,7 +1107,7 @@ class UiMixin(PanelMixin, BookmarkUiMixin):
             "default": Adw.ColorScheme.DEFAULT,
             "force-light": Adw.ColorScheme.FORCE_LIGHT,
             "prefer-dark": Adw.ColorScheme.PREFER_DARK,
-        }.get(self.cfg["color_scheme"], Adw.ColorScheme.PREFER_DARK)
+        }.get(appearance.color_scheme, Adw.ColorScheme.PREFER_DARK)
         Adw.StyleManager.get_default().set_color_scheme(scheme)
 
 
@@ -1464,7 +1468,10 @@ class UiMixin(PanelMixin, BookmarkUiMixin):
         )
         # An explicit cast attempt can wake/reconnect a previously offline
         # receiver. A failed background poll is not a permanent cast veto.
-        self.cast_button.set_sensitive(ready_to_cast and bool(self._device().strip()) and not busy)
+        # Keep Cast available as an entry point on first load: with no selected
+        # media cast_selected opens the picker, and a missing receiver is
+        # explained by the normal cast path. Discovery must not gate the UI.
+        self.cast_button.set_sensitive(not busy)
         # Make the next useful action unmistakable: Open when empty, Cast when
         # a local video is ready. Avoid a bright, inert Cast button on startup.
         if ready_to_cast:
@@ -1478,6 +1485,10 @@ class UiMixin(PanelMixin, BookmarkUiMixin):
             self._preview_path, self.session, self.external)
         can_play = action_state.can_play_pause(
             self.device_state, self.session, self.external, self._preview_path, busy)
+        # With no active media, Play is also the fast media-selection entry
+        # point (_toggle_local_preview opens the picker in that state).
+        if not busy and self.session is None and not self.external and self._preview_path is None:
+            can_play = True
         self.play_button.set_sensitive(can_play)
         self.stop_button.set_sensitive(action_state.can_stop(
             self.device_state, self.session, self.external, self._preview_path,
@@ -1584,8 +1595,8 @@ class UiMixin(PanelMixin, BookmarkUiMixin):
         if not path:
             self.toast("Select a file to pin", error=True)
             return
-        favourites = [p for p in self.cfg.get("favourites", []) if p != path]
-        pinned = len(favourites) == len(self.cfg.get("favourites", []))
+        favourites = [p for p in RoomSettings.from_config(self.cfg).media_favourites if p != path]
+        pinned = len(favourites) == len(RoomSettings.from_config(self.cfg).media_favourites)
         if pinned:
             favourites.insert(0, path)
         self.cfg["favourites"] = favourites[:16]
@@ -1596,18 +1607,20 @@ class UiMixin(PanelMixin, BookmarkUiMixin):
 
     def _note_device_used(self) -> None:
         """Remember the last successful receiver so the picker can sort by it."""
+        target_settings = TargetSettings.from_config(self.cfg)
         self.cfg["device_last_used"] = cast_targets.record_use(
-            self.cfg.get("device_last_used"), self.cfg.get("device", ""), time.time())
+            dict(target_settings.last_used), target_settings.device, time.time())
         save_config(self.cfg)
 
 
     def _toggle_device_favourite(self) -> None:
         """Pin/unpin the current receiver so it stays at the top of the picker."""
-        device = self.cfg.get("device", "")
+        target_settings = TargetSettings.from_config(self.cfg)
+        device = target_settings.device
         if not device:
             return
-        favourites = [d for d in self.cfg.get("device_favourites", []) if d != device]
-        pinned = len(favourites) == len(self.cfg.get("device_favourites", []))
+        favourites = [d for d in target_settings.favourites if d != device]
+        pinned = len(favourites) == len(target_settings.favourites)
         if pinned:
             favourites.insert(0, device)
         self.cfg["device_favourites"] = favourites[:16]

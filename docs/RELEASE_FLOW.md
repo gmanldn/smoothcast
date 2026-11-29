@@ -44,9 +44,9 @@ vX.Y.Z - YYYY-MM-DD HHMM - Codename
   redefined between releases.
 - Reading is offline and bounded: loose and non-delta packed commit objects are
   parsed directly, with no Git subprocess, network, GUI or receiver work.
-  Missing, malformed, oversized, delta-packed or unreadable provenance fails
-  closed: show SemVer only, or SemVer plus the codename when only the date is
-  unavailable. Never invent a date or word.
+  Missing, malformed, oversized, delta-packed or unreadable provenance is
+  marked `Unknown` in the badge; never invent a date, time or word. A legacy
+  date-only marker does not supply a commit time, so its time is `Unknown`.
 - Installed source copies carry the commit date and time in `src/.smoothcast-build`
   beside their SHA. Legacy date-only markers remain valid; no time is fabricated. Frozen distributions without embedded provenance report
   SemVer only; the Git SHA remains authoritative (`smoothcast --build-id`).

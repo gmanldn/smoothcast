@@ -17,6 +17,7 @@ import stat
 import subprocess
 import threading
 import time
+from concurrent.futures import Future, ThreadPoolExecutor
 from collections import OrderedDict
 from collections.abc import Callable
 from urllib.parse import urlsplit
@@ -31,6 +32,7 @@ import cache_policy
 import cache_privacy
 import ffmpeg_compat
 import font_attachments
+import growing_http
 import castctl
 import errors
 import frozen_runtime
@@ -57,7 +59,7 @@ import video_policy
 import aspect_override
 import media_tools
 
-ROOT = pathlib.Path.home() / ".cache/cast-control"
+ROOT = paths.hls_cache_dir()
 SERVER_SCRIPT = pathlib.Path(__file__).resolve().parent / "server.py"
 # Plan (PLAN_FIRST): a `git pull` while a movie plays must not swap the HLS
 # worker under the running parent. Launch the worker from a private snapshot of
@@ -84,8 +86,8 @@ PORT = hls_server.PORT  # default; Session picks a free fallback if it is taken
 FALLBACK_PORTS = 32  # PORT .. PORT+31 are scanned for a free port or our own server
 HLS_NAME = "movie.m3u8"
 SEGMENT_GLOB = "segment-*.ts"
-HLS_SEGMENT_SECONDS = 4
-HLS_PLAYLIST_SEGMENTS = 12
+HLS_SEGMENT_SECONDS = 2
+HLS_PLAYLIST_SEGMENTS = 24
 # Experimental #246 opt-in. Keep MPEG-TS default until receiver qualification.
 HLS_SEGMENT_TYPE = os.environ.get("SMOOTHCAST_HLS_SEGMENT_TYPE", "mpegts").lower()
 if HLS_SEGMENT_TYPE not in {"mpegts", "fmp4"}:
@@ -370,6 +372,9 @@ def rotation_filters(degrees: int) -> list[str]:
 _VOLUME_CACHE: "OrderedDict[tuple, float]" = OrderedDict()
 _VOLUME_CACHE_LIMIT = 64
 _VOLUME_LOCK = threading.Lock()
+_TRIM_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="audio-trim")
+_TRIM_PENDING: OrderedDict[tuple, Future] = OrderedDict()
+_TRIM_PENDING_LOCK = threading.RLock()
 
 
 def _volume_cache_key(path: str, max_seconds: int, track: int,
@@ -439,6 +444,46 @@ def measure_mean_volume(path: str, max_seconds: int = 60,
 def auto_trim_gain(path: str, profile: str, audio_track_index: int = 0,
                    downmix: str | None = None) -> float:
     """Deprecated compatibility shim; compressor profiles do not auto-trim."""
+    return 0.0
+
+
+def _cached_auto_trim_gain(path: str, profile: str, audio_track_index: int = 0,
+                           downmix: str | None = None) -> float:
+    """Use a completed trim measurement or schedule it without delaying playback.
+
+    A late result is stored under the file fingerprint, track and mix that
+    produced it, so it can only affect a later start of that same source.
+    """
+    if profile == "original":
+        return 0.0
+    track = (audio_track_index if type(audio_track_index) is int
+             and audio_track_index >= 0 else 0)
+    key = _volume_cache_key(path, 60, track, downmix)
+    if key is None:
+        return 0.0
+    with _VOLUME_LOCK:
+        if key in _VOLUME_CACHE:
+            _VOLUME_CACHE.move_to_end(key)
+            mean = _VOLUME_CACHE[key]
+        else:
+            mean = None
+    if mean is not None:
+        lo, hi = _AUTO_TRIM_CLAMP_DB
+        return max(lo, min(hi, _AUTO_TRIM_TARGET_DB - mean))
+
+    with _TRIM_PENDING_LOCK:
+        if key not in _TRIM_PENDING:
+            # Keep queued work bounded; the active measurement is never cancelled.
+            if len(_TRIM_PENDING) < 4:
+                future = _TRIM_EXECUTOR.submit(
+                    measure_mean_volume, path, 60, track, downmix)
+                _TRIM_PENDING[key] = future
+
+                def finished(_future: Future, cache_key: tuple = key) -> None:
+                    with _TRIM_PENDING_LOCK:
+                        _TRIM_PENDING.pop(cache_key, None)
+
+                future.add_done_callback(finished)
     return 0.0
 
 
@@ -1357,6 +1402,7 @@ class Session:
         # Private directory holding fonts extracted from the current source's
         # MKV attachments. Removed when the session stops or restarts.
         self._fonts_dir: pathlib.Path | None = None
+        self._growing_input_path: pathlib.Path | None = None
 
     @property
     def mode(self) -> str:
@@ -1547,12 +1593,24 @@ class Session:
             return ""
         return " ".join(line.strip() for line in content[-lines:] if line.strip())
 
+    def stop_owned_hls(self, device: str, url: str) -> None:
+        """Release this exact SmoothCast load with one bounded stop."""
+        try:
+            info = castctl.info(device, timeout=2.0)
+            if playback_state.url_cast_matches(info, url):
+                castctl.command(device, "stop", timeout=2.0)
+        except Exception as exc:  # noqa: BLE001 - best-effort receiver cleanup
+            castctl.log_backend_failure(f"Owned Cast release failed: {exc}")
+
     def stop(self, device: str, *, send_stop: bool = True) -> bool:
         remote_stopped = False
         self._stop_sampler()
         _terminate(self.caster)
         _terminate(self.ffmpeg)
         _terminate(self.server)
+        if self._growing_input_path is not None:
+            growing_http.release_for(self._growing_input_path)
+            self._growing_input_path = None
         if self.state is not None:
             for pid, role, created in (
                 (self.state.server_pid, "server", self.state.server_created_at),
@@ -1978,7 +2036,10 @@ class Session:
             args += ffmpeg_compat.initial_burst_args()
         if not audio_only:
             args += self._hwaccel_args(software)
-        args += ["-i", str(media.path)]
+        input_path = growing_http.input_for(media.path)
+        if input_path != str(media.path):
+            self._growing_input_path = media.path
+        args += ["-i", input_path]
         if audio_only:
             args += ["-vn"]
         elif bitmap_track is None:
@@ -2028,10 +2089,18 @@ class Session:
             media.path, audio_track.index if audio_track is not None else 0,
             audio_profile, downmix=downmix, pre_filters=tuple(profile_filters),
         ) if music_autogain_active else None)
-        # Never raise programme mean to drive compression. Only the explicit
-        # manual gain is applied before the compressor; smart music autogain
-        # remains a distinct, opt-in loudness-normalization path.
-        effective_gain = audio_gain_db if profile_filters and not music_autogain_active else 0.0
+        if profile_filters and not music_autogain_active:
+            # Auto-trim the selected soundtrack so the compressor always
+            # engages, then apply the user's manual gain on top.  Store the
+            # total so the monitor and resume paths use the exact same chain.
+            trim = _cached_auto_trim_gain(
+                str(media.path), audio_profile,
+                audio_track_index=(audio_track.index if audio_track is not None else 0),
+                downmix=downmix,
+            )
+            effective_gain = trim + audio_gain_db
+        else:
+            effective_gain = 0.0
         if music_autogain_active:
             filters = list(profile_filters)
             filters.append(loudness.music_filter(music_analysis))
@@ -2050,6 +2119,10 @@ class Session:
             args += ["-af", ",".join(filters)]
         if not audio_only and media.fps > 30.01:
             args += ["-r", "30"]
+        if not audio_only:
+            # The HLS muxer cuts on keyframes. Without this, a long encoder
+            # GOP can delay the first playable segments well past hls_time.
+            args += ["-force_key_frames", f"expr:gte(t,n_forced*{HLS_SEGMENT_SECONDS})"]
         args += [
             "-c:a", "aac", "-b:a", "192k", "-ac", "2",
             "-f", "hls", "-hls_time", str(HLS_SEGMENT_SECONDS),
@@ -2129,6 +2202,7 @@ class Session:
         else:
             cast_args += ["--no-subs"]
         try:
+            castctl.reset_status_route(device)
             self.caster = subprocess.Popen(
                 castctl.catt_command(cast_args),
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -2140,6 +2214,10 @@ class Session:
             )
         except Exception as exc:  # noqa: BLE001 - record the attempt outcome, then re-raise
             self._end_attempt("failed", f"receiver did not accept the stream: {exc}")
+            if self.caster is not None:
+                _terminate(self.caster)
+                self.caster = None
+                self.stop_owned_hls(device, url)
             raise
         self.state = SessionState(
             file=str(media.path), mode="transcode", offset=max(0.0, offset),
@@ -2230,8 +2308,6 @@ class Session:
         observed = False
         known_state = False
         last_status = {}
-        silent_since: float | None = None
-        resets = 0
         while True:
             if self.caster is not None and self.caster.poll() not in (None, 0):
                 raise StreamPreparationError(
@@ -2256,21 +2332,6 @@ class Session:
                 known_state |= castctl.player_state(info) not in {"UNKNOWN", "OFFLINE"}
             if matches(info):
                 return
-            # A reply that never carries a playback state means the kept status
-            # connection is stale (TV standby, app switch). Drop it so the next
-            # read reconnects, instead of polling the same dead cache for 40 s.
-            if known_state or not observed:
-                silent_since = None
-            else:
-                now = time.monotonic()
-                silent_since = now if silent_since is None else silent_since
-                if now - silent_since >= 4.0 and resets < 3:
-                    resets += 1
-                    silent_since = now
-                    try:
-                        castctl.reset_status_route(device)
-                    except Exception as exc:  # noqa: BLE001 - best-effort recovery only
-                        castctl.log_backend_failure(f"status route reset failed: {exc}")
             remaining = min(interval, deadline - time.monotonic())
             if remaining > 0:
                 if updates is None:
@@ -2392,6 +2453,7 @@ class Session:
             )
             args += ["-s", str(receiver_subs)]
         args.append(str(media.path))
+        castctl.reset_status_route(device)
         self.caster = subprocess.Popen(
             castctl.catt_command(args),
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,

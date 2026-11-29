@@ -15,6 +15,7 @@ import pathlib
 from async_jobs import UserFacingError
 from cast_ab_repeat_ui import AbRepeatUiMixin
 from cast_remote_url import RemoteUrlCastMixin
+from cast_session_controls import SessionControlsMixin
 from utils import pretty_title
 import threading
 
@@ -63,7 +64,7 @@ import cast_failure_code
 from cast_widgets import CONFIG_DIR, save_config, fmt_time, Async
 
 
-class SessionMixin(AbRepeatUiMixin, RemoteUrlCastMixin):
+class SessionMixin(SessionControlsMixin, AbRepeatUiMixin, RemoteUrlCastMixin):
     def cast_selected(self) -> None:
         path = None
         if self.selected_index is not None and self.selected_index < len(self.queue):
@@ -111,6 +112,7 @@ class SessionMixin(AbRepeatUiMixin, RemoteUrlCastMixin):
         self._preview_generation += 1
         self._preview_pending = None
         self._preview_position = offset
+        self._playback_attempt = object()
         self.busy = True
         self._finished_handled = False
         device = self._device()
@@ -262,6 +264,10 @@ class SessionMixin(AbRepeatUiMixin, RemoteUrlCastMixin):
                     queue_metadata.file_fingerprint(path) != prewarm_fingerprint):
                 raise UserFacingError("The queued film changed. Try casting it again.", code="media.changed")
             if previous is not None:
+                previous_state = previous.state
+                if (previous.mode == "transcode" and previous_state is not None
+                        and previous_state.device == device):
+                    previous.stop_owned_hls(device, previous_state.stream_url)
                 previous.stop(device, send_stop=previous.mode == "dlna")
             if cancel.is_set():
                 raise streamer.StreamError("Cast cancelled before receiver handoff")
@@ -303,38 +309,34 @@ class SessionMixin(AbRepeatUiMixin, RemoteUrlCastMixin):
                         # No stable identity or codec: keep the normal direct decision, and
                         # drop the half-built key so nothing is recorded under it later.
                         receiver_key = codec_key = ""
-                gate_ok, _gate_note = capability_gate.direct_allowed(
-                    media, path.suffix, next((d.model for d in getattr(self, "devices", ()) if d.name == device), ""))
+                model = next((d.model for d in getattr(self, "devices", ()) if d.name == device), "")
+                gate_ok, _gate_note = capability_gate.direct_allowed(media, path.suffix, model)
+                # A plain Chromecast advertisement can be a first- or
+                # second-generation dongle. Use their common H.264 limits.
+                if (model.strip().lower() == "chromecast" and media.direct_ok
+                        and (media.width > 1920 or media.height > 1080 or media.fps > 60.01
+                             or (media.fps > 30.01 and (media.width > 1280 or media.height > 720)))):
+                    gate_ok = False
                 direct_eligible = (
-                    use_direct and media.direct_ok and not burn and gate_ok
+                    use_direct and offset == 0 and media.direct_ok and not burn and gate_ok
                     and embedded is None and not music_enabled
                     and (aspect_mode == "original" or getattr(media, "is_audio_only", False)))
                 if receiver_memory.should_try_direct(
                         direct_eligible, learned, receiver_key, codec_key):
-                    try:
-                        session.start_direct(
-                            media, device=device, subs_file=subs_path,
-                            subs_disabled=(subs_mode == "off"), title=title,
-                            offset=offset,
-                        )
-                        outcome = direct_probe.verify_direct_start(device, title)
-                        if outcome == "rejected":
-                            if receiver_key:
-                                learned.record(receiver_key, codec_key, "direct", False)
-                            raise streamer.StreamError("Receiver stayed idle after direct cast; trying HLS")
-                    except streamer.StreamError as exc:
-                        # Another media format cannot fix a receiver that never
-                        # returned status. Avoid a second long, doomed handoff.
-                        if getattr(exc, "code", None) == "cast.receiver_offline":
-                            raise
-                        # The failed direct attempt can leave a catt subprocess.
-                        session.stop(device, send_stop=False)
-                        session = streamer.Session()
-                    else:
-                        stop_if_cancelled_after_start()
-                        if outcome == "accepted" and receiver_key:
-                            learned.record(receiver_key, codec_key, "direct", True)
-                        return session, media
+                    session.start_direct(
+                        media, device=device, subs_file=subs_path,
+                        subs_disabled=(subs_mode == "off"), title=title,
+                        offset=offset,
+                    )
+                    outcome = direct_probe.verify_direct_start(device, title)
+                    if outcome == "rejected":
+                        if receiver_key:
+                            learned.record(receiver_key, codec_key, "direct", False)
+                        raise streamer.StreamError("Receiver stayed idle after the direct Cast.")
+                    stop_if_cancelled_after_start()
+                    if outcome == "accepted" and receiver_key:
+                        learned.record(receiver_key, codec_key, "direct", True)
+                    return session, media
                 session.start_transcode(
                     media, offset, device=device,
                     quality=low_end_policy.effective_quality(cfg, media),
@@ -457,6 +459,7 @@ class SessionMixin(AbRepeatUiMixin, RemoteUrlCastMixin):
 
     @command_trace.traced("desktop", "stop")
     def stop_stream(self) -> None:
+        self._playback_attempt = object()
         if hasattr(self, "_reset_ab_repeat"):
             self._reset_ab_repeat()
         pos = self.tracker.value()
@@ -699,19 +702,25 @@ class SessionMixin(AbRepeatUiMixin, RemoteUrlCastMixin):
 
     def _defer_seek(self, target: float) -> None:
         self._deferred_seek = max(0.0, target)
+        self._deferred_seek_attempt = getattr(self, "_playback_attempt", None)
         self._deferred_seek_ticks = 0
         if not getattr(self, "_deferred_seek_timer", 0):
             self._deferred_seek_timer = GLib.timeout_add(100, self._retry_deferred_seek)
 
     def _retry_deferred_seek(self) -> bool:
         target = getattr(self, "_deferred_seek", None)
+        attempt = getattr(self, "_deferred_seek_attempt", None)
         self._deferred_seek_ticks = getattr(self, "_deferred_seek_ticks", 0) + 1
-        if target is not None and self.busy and self._deferred_seek_ticks < 150 \
-                and not getattr(self, "_closing", False):
+        current_attempt = getattr(self, "_playback_attempt", None)
+        if (target is not None and attempt is current_attempt and self.busy
+                and self._deferred_seek_ticks < 150
+                and not getattr(self, "_closing", False)):
             return True  # still finishing the previous command (about 15 s at most)
         self._deferred_seek = None
+        self._deferred_seek_attempt = None
         self._deferred_seek_timer = 0
-        if target is not None and not self.busy and not getattr(self, "_closing", False):
+        if (target is not None and attempt is current_attempt and not self.busy
+                and not getattr(self, "_closing", False)):
             self.seek_to(target)
         return False
 
@@ -823,30 +832,6 @@ class SessionMixin(AbRepeatUiMixin, RemoteUrlCastMixin):
         Async.run(work, done=done, failed=failed, domain="media")
 
 
-    def _skip_back1(self) -> None:
-        self._frame_step(-1)
-
-
-    def _skip_back10(self) -> None:
-        self._skip(-10)
-
-
-    def _skip_back30(self) -> None:
-        self._skip(-30)
-
-
-    def _skip_forward1(self) -> None:
-        self._frame_step(1)
-
-
-    def _skip_forward10(self) -> None:
-        self._skip(10)
-
-
-    def _skip_forward30(self) -> None:
-        self._skip(30)
-
-
     def on_next(self) -> None:
         if self.now_playing in self.queue:
             index = self.queue.index(self.now_playing)
@@ -897,6 +882,7 @@ class SessionMixin(AbRepeatUiMixin, RemoteUrlCastMixin):
 
 
     def _on_finished(self) -> None:
+        self._playback_attempt = object()
         if hasattr(self, "_reset_ab_repeat"):
             self._reset_ab_repeat()
         reliability_metrics.finish_active(self, "completed", Async.run)
@@ -1018,19 +1004,25 @@ class SessionMixin(AbRepeatUiMixin, RemoteUrlCastMixin):
                 self._reset_ab_repeat()
         if not getattr(self.seekbar, "scrubbing", False):
             if position is not None:
-                self.elapsed_label.set_text(fmt_time(position))
+                elapsed = fmt_time(position)
+                if self.elapsed_label.get_text() != elapsed:
+                    self.elapsed_label.set_text(elapsed)
                 if self.external:
-                    self.remaining_label.set_text(
-                        playback_state.external_length_label(self.device_info))
+                    remaining = playback_state.external_length_label(self.device_info)
                 elif duration:
-                    self.remaining_label.set_text(f"-{fmt_time(duration - position)}")
+                    remaining = f"-{fmt_time(duration - position)}"
                 else:
-                    self.remaining_label.set_text("--:--")
+                    remaining = "--:--"
+                if self.remaining_label.get_text() != remaining:
+                    self.remaining_label.set_text(remaining)
             else:
-                self.elapsed_label.set_text("--:--")
-                self.remaining_label.set_text(
-                    playback_state.external_length_label(self.device_info)
-                    if self.external else "--:--")
+                elapsed = "--:--"
+                remaining = (playback_state.external_length_label(self.device_info)
+                             if self.external else "--:--")
+                if self.elapsed_label.get_text() != elapsed:
+                    self.elapsed_label.set_text(elapsed)
+                if self.remaining_label.get_text() != remaining:
+                    self.remaining_label.set_text(remaining)
         self._update_transport_icon()
         self._update_details(snapshot)
         self._publish_portal_status()
@@ -1175,38 +1167,8 @@ class SessionMixin(AbRepeatUiMixin, RemoteUrlCastMixin):
 
 
 
-    def _toggle_fullscreen(self) -> None:
-        self._remember_normal_geometry()
-        # Gtk4 exposes fullscreen()/unfullscreen(), not set_fullscreen().
-        if self.is_fullscreen():
-            self.unfullscreen()
-        else:
-            self.fullscreen()
-
-
-    def _toggle_theater(self) -> None:
-        self._remember_normal_geometry()
-        if self.is_maximized():
-            self.unmaximize()
-        else:
-            self.maximize()
-        self.toast("Theater mode " + ("on" if self.is_maximized() else "off"))
-
-
-    def _toggle_auto_shutdown(self) -> None:
-        self.cfg["auto_shutdown"] = not self.cfg.get("auto_shutdown", False)
-        save_config(self.cfg)
-        self.toast("Auto-shutdown " + ("on" if self.cfg["auto_shutdown"] else "off"))
-
-
-    def _toggle_auto_theme(self) -> None:
-        self.cfg["auto_theme"] = not self.cfg.get("auto_theme", False)
-        save_config(self.cfg)
-        self._apply_color_scheme()
-        self.toast("Auto theme " + ("on" if self.cfg["auto_theme"] else "off"))
-
-
     def _cast_failed(self, message: str) -> None:
+        self._playback_attempt = object()
         # Observe before the tracker is cleared; never alters the failure path.
         self._recovery_plan = cast_recovery.plan_for_window(self, message)
         try:  # remember this failed (receiver, mode) so the planner never re-offers it

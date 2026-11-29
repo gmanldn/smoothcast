@@ -23,8 +23,9 @@ import error_log
 import pid_probe
 import stream_health
 from stream_health import StreamHealth
+import paths
 
-ROOT = Path.home() / ".cache" / "cast-control"
+ROOT = paths.hls_cache_dir()
 PORT = 8767
 HEALTH_PATH = "/_smoothcast/health"
 # v2 identifies the CORS-capable server. A new cast must not reuse v1.

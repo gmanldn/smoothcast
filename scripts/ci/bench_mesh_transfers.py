@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
-import io
+from http.client import HTTPConnection
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import os
@@ -19,6 +19,7 @@ from pathlib import Path
 from threading import Thread
 import time
 import urllib.request
+from urllib.parse import urlsplit
 from unittest import mock
 try:
     import resource
@@ -36,9 +37,46 @@ SCENARIOS = ("browser-upload-node", "node-copy", "node-range-receiver",
 CHUNK = 64 * 1024
 
 
-def payload(size: int, seed: int) -> bytes:
+def generate_payload(path: Path, size: int, seed: int) -> None:
+    """Write a reproducible payload with bounded resident memory."""
     rng = random.Random(seed)
-    return rng.randbytes(size)
+    with path.open("wb") as target:
+        remaining = size
+        while remaining:
+            block = rng.randbytes(min(CHUNK, remaining))
+            target.write(block)
+            remaining -= len(block)
+
+
+def _file_corrupt_bytes(actual: Path, expected: Path, *, start: int = 0,
+                        length: int | None = None) -> int:
+    """Count differing bytes between files without materialising either file."""
+    expected_size = max(0, expected.stat().st_size - start)
+    actual_size = actual.stat().st_size
+    if length is not None:
+        expected_size = min(expected_size, length)
+    if actual_size == expected_size and start == 0 and length is None:
+        left_digest, right_digest = hashlib.sha256(), hashlib.sha256()
+        for path, digest in ((actual, left_digest), (expected, right_digest)):
+            with path.open("rb") as source:
+                for block in iter(lambda: source.read(CHUNK), b""):
+                    digest.update(block)
+        if left_digest.digest() == right_digest.digest():
+            return 0
+    changed = 0
+    compared = 0
+    with actual.open("rb") as got, expected.open("rb") as want:
+        want.seek(start)
+        while compared < expected_size:
+            amount = min(CHUNK, expected_size - compared)
+            left, right = got.read(amount), want.read(amount)
+            changed += sum(a != b for a, b in zip(left, right))
+            changed += max(0, len(right) - len(left))
+            compared += len(right)
+            if len(right) < amount:
+                break
+    changed += max(0, actual_size - expected_size)
+    return changed
 
 
 def _usage():
@@ -64,46 +102,83 @@ def _simulated_link_capacity_bps(name: str, clients: int,
     return bandwidth_mbps * 1_000_000 * streams
 
 
+def _corrupt_bytes(received: bytes, expected: bytes) -> int:
+    """Count changed/missing bytes and retain a digest guard for exactness."""
+    changed = sum(a != b for a, b in zip(received, expected))
+    changed += abs(len(received) - len(expected))
+    if hashlib.sha256(received).digest() != hashlib.sha256(expected).digest():
+        return max(1, changed)
+    return changed
+
+
+def _baseline_key(run: dict) -> tuple | None:
+    """Only compare a run with the same scenario, payload size and shaping."""
+    configuration = run.get("configuration")
+    if not isinstance(configuration, dict) or not isinstance(run.get("size_bytes"), int):
+        return None
+    fields = ("seed", "clients", "rtt_ms", "bandwidth_mbps", "drop_first_upload")
+    if any(field not in configuration for field in fields):
+        return None
+    return (run.get("scenario"), run["size_bytes"],
+            *(configuration[field] for field in fields))
+
+
 class Handler(BaseHTTPRequestHandler):
     def do_PUT(self):
-        time.sleep(self.server.rtt_ms / 1000)
-        body = self.rfile.read(int(self.headers["Content-Length"]))
+        remaining = int(self.headers["Content-Length"])
+        with self.server.received_path.open("wb") as target:
+            while remaining:
+                body = self.rfile.read(min(CHUNK, remaining))
+                if not body:
+                    self.close_connection = True
+                    return
+                target.write(body)
+                remaining -= len(body)
         if self.server.drop_uploads:
             self.server.drop_uploads -= 1
             self.close_connection = True
             self.connection.shutdown(socket.SHUT_RDWR)
             self.connection.close()
             return
-        self.server.received = body
+        time.sleep(self.server.rtt_ms / 1000)
         self.send_response(204)
         self.end_headers()
 
     def do_GET(self):
-        body = self.server.received
+        size = self.server.received_path.stat().st_size
         header = self.headers.get("Range")
+        start, end = 0, size - 1
         if header:
-            start, end = map(int, header.removeprefix("bytes=").split("-", 1))
-            body = body[start:end + 1]
+            requested_start, requested_end = map(int, header.removeprefix("bytes=").split("-", 1))
+            start, end = requested_start, min(requested_end, size - 1)
             self.send_response(206)
         else:
             self.send_response(200)
         time.sleep(self.server.rtt_ms / 1000)
-        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Content-Length", str(max(0, end - start + 1)))
         self.end_headers()
-        for offset in range(0, len(body), CHUNK):
-            piece = body[offset:offset + CHUNK]
-            self.wfile.write(piece)
-            self.wfile.flush()
-            if self.server.bandwidth_mbps:
-                time.sleep(len(piece) * 8 / (self.server.bandwidth_mbps * 1_000_000))
+        with self.server.received_path.open("rb") as source:
+            source.seek(start)
+            remaining = max(0, end - start + 1)
+            while remaining:
+                piece = source.read(min(CHUNK, remaining))
+                if not piece:
+                    break
+                self.wfile.write(piece)
+                self.wfile.flush()
+                remaining -= len(piece)
+                if self.server.bandwidth_mbps:
+                    time.sleep(len(piece) * 8 / (self.server.bandwidth_mbps * 1_000_000))
 
     def log_message(self, *_args):
         pass
 
 
-def server(rtt_ms: float, bandwidth_mbps: float, drop_uploads: int = 0):
+def server(rtt_ms: float, bandwidth_mbps: float, received_path: Path,
+           drop_uploads: int = 0):
     instance = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    instance.received = b""
+    instance.received_path = received_path
+    received_path.touch()
     instance.rtt_ms = rtt_ms
     instance.bandwidth_mbps = bandwidth_mbps
     instance.drop_uploads = drop_uploads
@@ -128,10 +203,11 @@ def _descriptor_count() -> int | None:
         return None
 
 
-def _disk_backed_upload(data: bytes) -> dict:
+def _disk_backed_upload(data_path: Path) -> dict:
     """Exercise the real upload manager on private temporary disk storage."""
     import portal_uploads
 
+    size = data_path.stat().st_size
     fsync_count = 0
     fsync_ms: list[float] = []
     operations: list[float] = []
@@ -159,23 +235,24 @@ def _disk_backed_upload(data: bytes) -> dict:
             with mock.patch.object(os, "fsync", measured_fsync):
                 manager = portal_uploads.UploadManager(
                     Path(directory), early_cast_min_bytes=0)
-                reservation = manager.create("benchmark-owner", "benchmark.mp4", len(data),
+                reservation = manager.create("benchmark-owner", "benchmark.mp4", size,
                                              queue_only=True)
                 upload_id = reservation["id"]
-                for start in range(0, len(data), portal_uploads.CHUNK_SIZE):
-                    chunk = data[start:start + portal_uploads.CHUNK_SIZE]
+                for start in range(0, size, portal_uploads.CHUNK_SIZE):
+                    chunk_size = min(portal_uploads.CHUNK_SIZE, size - start)
                     operation_started = time.perf_counter()
-                    status = manager.append(
-                        "benchmark-owner", upload_id,
-                        f"bytes {start}-{start + len(chunk) - 1}/{len(data)}", len(chunk),
-                        io.BytesIO(chunk))
+                    with data_path.open("rb") as source:
+                        source.seek(start)
+                        status = manager.append(
+                            "benchmark-owner", upload_id,
+                            f"bytes {start}-{start + chunk_size - 1}/{size}", chunk_size,
+                            source)
                     durable_bytes = status["committed"]
                     operations.append((time.perf_counter() - operation_started) * 1000)
                     if first_byte is None:
                         first_byte = time.perf_counter() - began
                 partial = next(Path(directory).glob("*.partial"))
-                received = partial.read_bytes()
-                corrupt = int(hashlib.sha256(received).digest() != hashlib.sha256(data).digest())
+                corrupt = _file_corrupt_bytes(partial, data_path)
                 manager.cancel("benchmark-owner", upload_id)
                 upload_id = None
                 leftovers = len(list(Path(directory).iterdir()))
@@ -188,9 +265,9 @@ def _disk_backed_upload(data: bytes) -> dict:
     after = _descriptor_count()
     elapsed = time.perf_counter() - began
     cpu_after, rss_peak_bytes = _usage()
-    record = {"bytes": len(data), "elapsed_s": elapsed, "ttfb_s": first_byte,
+    record = {"bytes": size, "elapsed_s": elapsed, "ttfb_s": first_byte,
               "playable_s": None, "operation_ms": operations,
-              "per_client_bytes": [len(data)], "corrupt_bytes": corrupt,
+              "per_client_bytes": [size], "corrupt_bytes": corrupt,
               "retransmitted": 0, "stalls": None, "fsyncs": fsync_count,
               "fsync_ms_p95": transfer_metrics.percentile(fsync_ms, 95),
               "fds_before": before, "fds_after": after,
@@ -210,103 +287,143 @@ def _disk_backed_upload(data: bytes) -> dict:
                            *([f"upload files remained after cleanup: {leftovers}"] if leftovers else [])]}
 
 
-def run_scenario(name: str, data: bytes, clients: int, rtt_ms: float, bandwidth_mbps: float, drop_first: bool) -> dict:
+def _put_file(url: str, source_path: Path) -> None:
+    target = urlsplit(url)
+    conn = HTTPConnection(target.hostname, target.port, timeout=60)
+    try:
+        conn.putrequest("PUT", target.path or "/")
+        conn.putheader("Content-Length", str(source_path.stat().st_size))
+        conn.endheaders()
+        with source_path.open("rb") as source:
+            for block in iter(lambda: source.read(CHUNK), b""):
+                conn.send(block)
+        response = conn.getresponse()
+        response.read()
+        if response.status != 204:
+            raise OSError(f"benchmark upload returned HTTP {response.status}")
+    finally:
+        conn.close()
+
+
+def _download(url: str, destination: Path, *, range_header: str | None = None) -> tuple[float, float]:
+    headers = {"Range": range_header} if range_header else {}
+    request = urllib.request.Request(url, headers=headers)
+    started = time.perf_counter()
+    first_byte = None
+    with urllib.request.urlopen(request, timeout=60) as response, destination.open("wb") as target:
+        while True:
+            block = response.read(CHUNK)
+            if not block:
+                break
+            if first_byte is None:
+                first_byte = time.perf_counter() - started
+            target.write(block)
+    return (first_byte if first_byte is not None else time.perf_counter() - started,
+            (time.perf_counter() - started) * 1000)
+
+
+def run_scenario(name: str, data_path: Path, clients: int, rtt_ms: float,
+                 bandwidth_mbps: float, drop_first: bool, work_dir: Path,
+                 seed: int) -> dict:
+    size = data_path.stat().st_size
     if name == "disk-backed-upload":
-        return _disk_backed_upload(data)
-    origin, origin_thread, origin_url = server(rtt_ms, bandwidth_mbps, int(drop_first))
-    destination, dest_thread, dest_url = server(rtt_ms, bandwidth_mbps, int(drop_first))
+        return _disk_backed_upload(data_path)
+    work_dir.mkdir(parents=True, exist_ok=True)
+    origin, origin_thread, origin_url = server(
+        rtt_ms, bandwidth_mbps, work_dir / "origin.bin", int(drop_first))
+    destination, dest_thread, dest_url = server(
+        rtt_ms, bandwidth_mbps, work_dir / "destination.bin", int(drop_first))
     latencies, delivered = [], []
+    received_payloads: list[tuple[Path, int, int | None]] = []
     started = time.perf_counter()
     cpu_before, _ = _usage()
     first_byte = None
     retries = 0
     try:
-        with tempfile.TemporaryDirectory(prefix="smoothcast-bench-") as directory:
-            source = Path(directory) / "source"
-            source.write_bytes(data)
-            if name == "node-copy":
-                target = Path(directory) / "copy"
-                begin = time.perf_counter()
-                shutil.copyfile(source, target)
-                latencies.append((time.perf_counter() - begin) * 1000)
-                received = target.read_bytes()
-                expected = data
-            else:
-                upload_url = origin_url
-                if name == "relay-browser":
-                    upload_url = dest_url
-                request = urllib.request.Request(upload_url, data=data, method="PUT")
-                begin = time.perf_counter()
-                retries = 0
-                while True:
-                    try:
-                        with urllib.request.urlopen(request, timeout=60) as response:
-                            response.read()
-                        break
-                    except (OSError, urllib.error.URLError):
-                        if retries >= 1:
-                            raise
-                        retries += 1
-                latencies.append((time.perf_counter() - begin) * 1000)
+        if name == "node-copy":
+            target = work_dir / "copy.bin"
+            begin = time.perf_counter()
+            shutil.copyfile(data_path, target)
+            latencies.append((time.perf_counter() - begin) * 1000)
+            received_payloads = [(target, 0, None)]
+            delivered = [target.stat().st_size]
+        else:
+            upload_url = dest_url if name == "relay-browser" else origin_url
+            retries = 0
+            begin = time.perf_counter()
+            while True:
+                try:
+                    _put_file(upload_url, data_path)
+                    break
+                except (OSError, urllib.error.URLError):
+                    if retries >= 1:
+                        raise
+                    retries += 1
+            latencies.append((time.perf_counter() - begin) * 1000)
 
-                if name == "node-range-receiver":
-                    request = urllib.request.Request(origin_url, headers={
-                        "Range": f"bytes=0-{min(len(data), CHUNK) - 1}"})
-                    with urllib.request.urlopen(request, timeout=60) as response:
-                        received = response.read()
-                    expected = data[:CHUNK]
-                elif name == "relay-browser":
-                    with urllib.request.urlopen(dest_url, timeout=60) as response:
-                        received = response.read()
-                    expected = data
-                elif name in {"guests-playing", "progressive-playing"}:
-                    def fetch(_index):
-                        began = time.perf_counter()
-                        with urllib.request.urlopen(origin_url, timeout=60) as response:
-                            first = response.read(CHUNK)
-                            elapsed_first = time.perf_counter() - began
-                            rest = response.read()
-                        return first + rest, elapsed_first, (time.perf_counter() - began) * 1000
-                    with ThreadPoolExecutor(max_workers=clients) as pool:
-                        results = list(pool.map(fetch, range(clients)))
-                    received = results[0][0]
-                    first_byte = min(result[1] for result in results)
-                    latencies.extend(result[2] for result in results)
-                    delivered.extend(len(result[0]) for result in results)
-                    expected = data
-                else:
-                    with urllib.request.urlopen(origin_url, timeout=60) as response:
-                        received = response.read()
-                    expected = data
-            corrupt = sum(a != b for a, b in zip(received, expected)) + abs(len(received)-len(expected))
-            if hashlib.sha256(received).digest() != hashlib.sha256(expected).digest():
-                corrupt = max(1, corrupt)
-            if name not in {"guests-playing", "progressive-playing"}:
-                delivered.append(len(received))
-            elapsed = time.perf_counter() - started
-            cpu_after, rss_peak_bytes = _usage()
-            record = {"bytes": sum(delivered), "elapsed_s": elapsed,
-                      "link_bps": _simulated_link_capacity_bps(
-                          name, clients, bandwidth_mbps),
-                      "ttfb_s": first_byte, "playable_s": None,
-                      "operation_ms": latencies, "per_client_bytes": delivered,
-                      "corrupt_bytes": corrupt, "retransmitted": len(data) * retries,
-                      # This synthetic transport has no decoder, fsync, or active
-                      # playback owner. Unknown is safer than claiming zero stalls.
-                      "stalls": None, "fsyncs": None, "fds_before": None, "fds_after": None,
-                      "cpu_pct": (max(0.0, (cpu_after - cpu_before) / elapsed * 100)
-                                  if cpu_before is not None and cpu_after is not None else None),
-                      "rss_mb": rss_peak_bytes / (1024 * 1024) if rss_peak_bytes is not None else None}
-            summary = transfer_metrics.summarise(record)
-            return {"scenario": name, "summary": summary,
-                    "measurement_limits": [
-                        "latency samples are full transfer-operation durations, not per-chunk timings",
-                        "playable_s and active-playback stalls require a real player",
-                        "fsync count requires a disk-backed production-path run",
-                        "file-descriptor leak delta is unavailable in this synthetic transport",
-                    ],
-                    "bottleneck_hypothesis": transfer_metrics.bottleneck(record),
-                    "invariants": transfer_metrics.invariants(summary)}
+            if name == "node-range-receiver":
+                length = min(size, CHUNK)
+                sequential = list(range(0, size, length))[:4]
+                rng = random.Random(seed)
+                random_offsets = ([rng.randrange(0, size - length + 1)
+                                   for _ in range(4)] if size > length else [])
+                offsets = list(dict.fromkeys((*sequential, *random_offsets)))
+                for index, offset in enumerate(offsets):
+                    target = work_dir / f"range-{index}.bin"
+                    first, latency = _download(
+                        origin_url, target,
+                        range_header=f"bytes={offset}-{min(size, offset + length) - 1}")
+                    if first_byte is None:
+                        first_byte = first
+                    latencies.append(latency)
+                    request_length = min(length, size - offset)
+                    received_payloads.append((target, offset, request_length))
+                    delivered.append(target.stat().st_size)
+            elif name in {"guests-playing", "progressive-playing"}:
+                def fetch(index: int):
+                    target = work_dir / f"guest-{index}.bin"
+                    first, latency = _download(origin_url, target)
+                    return target, first, latency
+
+                with ThreadPoolExecutor(max_workers=clients) as pool:
+                    results = list(pool.map(fetch, range(clients)))
+                received_payloads = [(path, 0, None) for path, _first, _latency in results]
+                first_byte = min(result[1] for result in results)
+                latencies.extend(result[2] for result in results)
+                delivered = [path.stat().st_size for path, _first, _latency in results]
+            else:
+                target = work_dir / "received.bin"
+                download_url = dest_url if name == "relay-browser" else origin_url
+                first_byte, latency = _download(download_url, target)
+                latencies.append(latency)
+                received_payloads = [(target, 0, None)]
+                delivered = [target.stat().st_size]
+        corrupt = sum(_file_corrupt_bytes(path, data_path, start=start, length=length)
+                      for path, start, length in received_payloads)
+        elapsed = time.perf_counter() - started
+        cpu_after, rss_peak_bytes = _usage()
+        record = {"bytes": sum(delivered), "elapsed_s": elapsed,
+                  "link_bps": _simulated_link_capacity_bps(
+                      name, clients, bandwidth_mbps),
+                  "ttfb_s": first_byte, "playable_s": None,
+                  "operation_ms": latencies, "per_client_bytes": delivered,
+                  "corrupt_bytes": corrupt, "retransmitted": size * retries,
+                  # This synthetic transport has no decoder, fsync, or active
+                  # playback owner. Unknown is safer than claiming zero stalls.
+                  "stalls": None, "fsyncs": None, "fds_before": None, "fds_after": None,
+                  "cpu_pct": (max(0.0, (cpu_after - cpu_before) / elapsed * 100)
+                              if cpu_before is not None and cpu_after is not None else None),
+                  "rss_mb": rss_peak_bytes / (1024 * 1024) if rss_peak_bytes is not None else None}
+        summary = transfer_metrics.summarise(record)
+        return {"scenario": name, "summary": summary,
+                "measurement_limits": [
+                    "latency samples are full transfer-operation durations, not per-chunk timings",
+                    "playable_s and active-playback stalls require a real player",
+                    "fsync count requires a disk-backed production-path run",
+                    "file-descriptor leak delta is unavailable in this synthetic transport",
+                ],
+                "bottleneck_hypothesis": transfer_metrics.bottleneck(record),
+                "invariants": transfer_metrics.invariants(summary)}
     finally:
         for instance, thread in ((origin, origin_thread), (destination, dest_thread)):
             instance.shutdown()
@@ -334,16 +451,41 @@ def main() -> int:
         parser.error("bandwidth must be nonnegative and tolerance in [0, 1)")
     sizes = SIZES if args.size == "all" else {args.size: SIZES[args.size]}
     scenarios = SCENARIOS if args.scenario == "all" else (args.scenario,)
-    runs = [run_scenario(scenario, payload(size, args.seed), args.clients, args.rtt_ms, args.bandwidth_mbps, args.drop_first_upload)
-            for size in sizes.values() for scenario in scenarios]
+    runs = []
+    configuration = {"seed": args.seed, "clients": args.clients,
+                     "rtt_ms": args.rtt_ms,
+                     "bandwidth_mbps": args.bandwidth_mbps,
+                     "drop_first_upload": args.drop_first_upload}
+    with tempfile.TemporaryDirectory(prefix="smoothcast-mesh-bench-") as directory:
+        root = Path(directory)
+        for size_name, size in sizes.items():
+            source = root / f"payload-{size_name}.seeded"
+            generate_payload(source, size, args.seed)
+            for scenario in scenarios:
+                run = run_scenario(
+                    scenario, source, args.clients, args.rtt_ms,
+                    args.bandwidth_mbps, args.drop_first_upload,
+                    root / f"{size_name}-{scenario}", args.seed,
+                )
+                run["size_label"] = size_name
+                run["size_bytes"] = size
+                run["configuration"] = configuration
+                runs.append(run)
     report = {"schema": 2, "machine": platform.platform(), "python": platform.python_version(),
+              "harness": {"payload": "seeded temporary file",
+                          "payload_io_block_bytes": CHUNK,
+                          "synthetic_http_storage": "temporary files",
+                          "production_path": "UploadManager only for disk-backed-upload"},
               "seed": args.seed, "size_bytes": sizes, "runs": runs}
     if args.baseline:
         baseline = json.loads(args.baseline.read_text(encoding="utf-8"))
-        prior = {run["scenario"]: run["summary"] for run in baseline.get("runs", [])}
+        prior = {_baseline_key(run): run["summary"] for run in baseline.get("runs", [])
+                 if _baseline_key(run) is not None}
         for run in runs:
-            old = prior.get(run["scenario"])
+            old = prior.get(_baseline_key(run))
             run["baseline_regressions"] = transfer_metrics.compare(old, run["summary"], args.tolerance) if old else []
+            if old is None:
+                run["baseline_note"] = "no baseline run with the same size and configuration"
     output = json.dumps(report, indent=2, sort_keys=True) + "\n"
     if args.output:
         args.output.write_text(output, encoding="utf-8")

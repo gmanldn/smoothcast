@@ -70,13 +70,14 @@ from room_service import RoomService
 from operation_state import OperationState
 from playback_status_state import PlaybackStatusState
 from device_catalog_state import DeviceCatalogState
+import room_events
 
 
 class MainWindow(UiMixin, SessionMixin, Adw.ApplicationWindow):
     def __init__(self, app) -> None:
         super().__init__(application=app)
         self._queue_component = QueueComponent()
-        self._room_service = RoomService()
+        self._room_service = RoomService(queue_store=room_events.store_for(self))
         self._operation_state = OperationState()
         self._playback_status = PlaybackStatusState()
         self._device_catalog = DeviceCatalogState()

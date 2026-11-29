@@ -31,7 +31,12 @@ class QueueRowController:
         w.selected_index = playlist_control.selection_after_move(
             w.selected_index, index, target,
         )
-        room_events.store_for(w).submit(secrets.token_hex(8), "move", index, target)
+        queue_controller = getattr(w, "_queue_ctl", None)
+        submit = getattr(queue_controller, "_submit_queue", None)
+        if callable(submit):
+            submit("move", index, target)
+        else:
+            room_events.store_for(w).submit(secrets.token_hex(8), "move", index, target)
         w._rebuild_queue()
         w._prewarm_queue_media()
         return True

@@ -10,7 +10,7 @@ def test_percentiles_nearest_rank_and_junk():
 
 
 def test_jain():
-    assert M.jain([5, 5, 5, 5]) == 1.0 and M.jain([]) == 1.0 and M.jain([0, 0]) == 1.0
+    assert M.jain([5, 5, 5, 5]) == 1.0 and M.jain([]) is None and M.jain([0, 0]) == 0.0
     assert round(M.jain([10, 0, 0, 0]), 2) == 0.25
 
 
@@ -33,6 +33,16 @@ def test_unmeasured_metrics_remain_unknown_and_do_not_pass_as_zero():
     assert summary["fsyncs"] is None
     assert summary["leaked_fds"] is None
     assert M.invariants(summary) == []
+
+
+def test_missing_integrity_and_zero_delivery_are_not_reported_as_success():
+    missing = M.summarise({"bytes": 0, "elapsed_s": 1})
+    assert missing["corrupt_bytes"] is None
+    assert "integrity not measured" in M.invariants(missing)
+    stalled = M.summarise({"bytes": 0, "elapsed_s": 1,
+                           "per_client_bytes": [0, 0], "corrupt_bytes": 0})
+    assert stalled["fairness"] == 0.0
+    assert any("unfair shares" in item for item in M.invariants(stalled))
 
 
 def test_invariants_flag_hard_faults_only():
