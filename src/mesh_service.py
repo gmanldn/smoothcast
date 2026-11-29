@@ -43,6 +43,7 @@ import mesh_udp
 import mesh_visibility as mv
 from mesh_rpc import RpcRouter
 from mesh_state import MeshView, Subscription
+import task_runtime
 
 CACHE_SAVE_S = 30.0
 MULTICAST_HINT_S = 12.0
@@ -153,6 +154,7 @@ class MeshService:
         self.cache: mesh_cache.MeshCache | None = None
         self._cache_writer: mesh_cache.CacheWriter | None = None
         self._retired_cache_writer: mesh_cache.CacheWriter | None = None
+        self._probe_runtime: task_runtime.Runtime | None = None
         self.feed: mesh_clients.MeshFeed | None = None
 
     # -- lifecycle -----------------------------------------------------------------
@@ -186,6 +188,7 @@ class MeshService:
 
     def _build(self) -> None:
         cfg = self.config
+        self._probe_runtime = task_runtime.Runtime()
         identity_path = cfg.state_dir / "mesh_identity.json"
         self.node_id = load_identity(identity_path)
         loop = self._loop = mesh_udp.MeshLoop("smoothcast-mesh", on_error=self._on_error)
@@ -265,20 +268,27 @@ class MeshService:
         loop.call_soon_threadsafe(self._start_components)
 
     def _thread_prober(self, item: mv.Discovered, done: Callable[[mv.ProbeResult], None]) -> None:
-        """Run the blocking TCP connect on a short-lived worker; answer on the loop."""
+        """Run a bounded TCP probe in this service generation's task runtime."""
         loop = self._loop
+        runtime = self._probe_runtime
+        if loop is None or runtime is None:
+            return
+        scope = runtime.scope(deadline=mv.PROBE_TIMEOUT_S + 0.5)
 
-        def work() -> None:
+        def work(scope: task_runtime.Scope) -> None:
             result: mv.ProbeResult = (False, None, "no_route")
             try:
                 if item.probe is not None:
                     result = mv.connect_probe(*item.probe)
             except Exception:  # noqa: BLE001 - a failed probe reports no result
                 pass
-            if loop is not None:
-                loop.call_soon_threadsafe(lambda: done(result))
+            if not scope.cancelled and self._loop is loop:
+                def deliver() -> None:
+                    if not scope.cancelled and self._loop is loop and self.state == "running":
+                        done(result)
+                loop.call_soon_threadsafe(deliver)
 
-        threading.Thread(target=work, name="smoothcast-mesh-probe", daemon=True).start()
+        runtime.submit("network", scope, work)
 
     def _probe_round_now(self) -> None:
         """Run a probe round immediately (tests and the Refresh action)."""
@@ -400,6 +410,9 @@ class MeshService:
                     RECOVERY_MAX_DELAY_S, 2 ** max(0, self._recovery_attempts - 1))
 
     def _teardown(self) -> None:
+        probe_runtime, self._probe_runtime = self._probe_runtime, None
+        if probe_runtime is not None and not probe_runtime.shutdown(budget=mv.PROBE_TIMEOUT_S + 0.5):
+            self._on_error(RuntimeError("Mesh probe workers exceeded their shutdown budget"))
         for name in ("_http",):
             obj = getattr(self, name, None)
             if obj is not None:
