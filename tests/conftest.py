@@ -77,7 +77,7 @@ def _stub_ffmpeg_version_probe(request):
     depend on whether the machine has a compatible ffmpeg and on how Popen is
     mocked, so the probe is stubbed everywhere except its own tests.
     """
-    if request.module.__name__ in _REAL_FFMPEG_PROBE_MODULES:
+    if request.path.stem in _REAL_FFMPEG_PROBE_MODULES:
         yield
         return
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
