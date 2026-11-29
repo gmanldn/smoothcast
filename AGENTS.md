@@ -49,9 +49,8 @@ playback, ownership, privacy and consent. Never fake readiness, hide failure or
 weaken security. See [UX](docs/agents/preferences.md#ux-and-orchestration) and
 [architecture](docs/agents/architecture.md).
 
-Ship small slices through ticket PRs with lazy verification, so `develop` keeps
-moving. Do not wait for optional local tests or slow qualification before
-opening a PR; record skipped checks as UNVERIFIED and let CI catch up. `worddone`
+Ship small ticket PRs with lazy verification; do not wait for optional checks.
+Record skipped checks as UNVERIFIED. `worddone`
 means source integrated, not CI or hardware passed; proven baseline red is
 nonblocking but recorded, new regressions block checked shipments; MINOR/MAJOR require full regression; PATCH does not. Lease, branch and version-history guards still
 apply. **Never launch the real GUI** or control real receivers in tests. Use
@@ -59,4 +58,5 @@ apply. **Never launch the real GUI** or control real receivers in tests. Use
 [testing](docs/agents/testing.md). Follow
 [Ponytail](.kilo/skills/ponytail/SKILL.md) and
 [Caveman](.kilo/skills/caveman/SKILL.md); [efficiency](docs/agents/efficiency.md).
-Small diffs; terse evidence.
+Both skills apply by default: Ponytail for planning/code/review; Caveman for
+reports/handover. Correctness, safety and evidence override brevity.

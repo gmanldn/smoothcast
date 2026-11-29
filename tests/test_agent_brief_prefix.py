@@ -95,3 +95,14 @@ def test_brief_records_policy_and_issue_bytes_separately():
     assert f"issue={len(body.encode('utf-8'))} bytes" in tail
     assert "bytes, not tokens" in tail
     assert len(prefix.encode("utf-8")) < 2000  # no blind padding to cache thresholds
+
+
+def test_default_skills_are_automatic_and_preserve_evidence():
+    prefix, _ = _split(_packet(101, ISSUE_A))
+    for required in ("automatic; no invocation needed", "plan, implement and review",
+                     "progress, review and handover", "normal prose for risky actions",
+                     "correctness, safety, tests or evidence"):
+        assert required in prefix
+    root = (Path(__file__).resolve().parents[1] / "AGENTS.md").read_text("utf-8")
+    assert "Both skills apply by default" in root
+    assert len(root) < 3500
