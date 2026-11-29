@@ -34,3 +34,19 @@ def test_appearance_settings_normalize_choices_and_validate_switch():
         "accent": "ultraviolet", "density": "tiny", "auto_theme": "yes",
     })
     assert invalid == st.AppearanceSettings()
+
+
+def test_room_and_target_settings_validate_and_bound_picker_state():
+    settings = st.Settings.from_config({
+        "room_name": 42,
+        "favourites": ["/media/a", 4, "", "/media/b"],
+        "device": 12,
+        "device_last_used": {"TV": 5, "bad": float("inf"), "bool": True,
+                             "huge": 10 ** 10000},
+        "device_favourites": ["TV", None, "Speaker"],
+    })
+    assert settings.room.name == "Your room"
+    assert settings.room.media_favourites == ("/media/a", "/media/b")
+    assert settings.targets.device == ""
+    assert settings.targets.last_used == (("TV", 5.0),)
+    assert settings.targets.favourites == ("TV", "Speaker")

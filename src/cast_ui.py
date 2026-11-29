@@ -32,7 +32,7 @@ import progress_model
 
 import ui_theme
 import ui_tokens
-from settings import AppearanceSettings, AudioSettings
+from settings import AppearanceSettings, AudioSettings, RoomSettings, TargetSettings
 
 import version
 
@@ -730,9 +730,10 @@ class UiMixin(PanelMixin, BookmarkUiMixin):
 
         from portal_room import clean_room_name
 
+        room_settings = RoomSettings.from_config(self.cfg)
         name_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         self.portal_room_name_label = Gtk.Label(
-            label=clean_room_name(self.cfg.get("room_name")), xalign=0.0,
+            label=clean_room_name(room_settings.name), xalign=0.0,
             wrap=True, hexpand=True,
         )
         self.portal_room_name_label.add_css_class("hero-title")
@@ -754,7 +755,7 @@ class UiMixin(PanelMixin, BookmarkUiMixin):
             popover_name.popdown()
 
         popover_name.connect("show", lambda *_args: entry.set_text(
-            clean_room_name(self.cfg.get("room_name"))))
+            clean_room_name(RoomSettings.from_config(self.cfg).name)))
         entry.connect("activate", apply_name)
         save.connect("clicked", apply_name)
         name_row.append(rename)
@@ -1593,8 +1594,8 @@ class UiMixin(PanelMixin, BookmarkUiMixin):
         if not path:
             self.toast("Select a file to pin", error=True)
             return
-        favourites = [p for p in self.cfg.get("favourites", []) if p != path]
-        pinned = len(favourites) == len(self.cfg.get("favourites", []))
+        favourites = [p for p in RoomSettings.from_config(self.cfg).media_favourites if p != path]
+        pinned = len(favourites) == len(RoomSettings.from_config(self.cfg).media_favourites)
         if pinned:
             favourites.insert(0, path)
         self.cfg["favourites"] = favourites[:16]
@@ -1605,18 +1606,20 @@ class UiMixin(PanelMixin, BookmarkUiMixin):
 
     def _note_device_used(self) -> None:
         """Remember the last successful receiver so the picker can sort by it."""
+        target_settings = TargetSettings.from_config(self.cfg)
         self.cfg["device_last_used"] = cast_targets.record_use(
-            self.cfg.get("device_last_used"), self.cfg.get("device", ""), time.time())
+            dict(target_settings.last_used), target_settings.device, time.time())
         save_config(self.cfg)
 
 
     def _toggle_device_favourite(self) -> None:
         """Pin/unpin the current receiver so it stays at the top of the picker."""
-        device = self.cfg.get("device", "")
+        target_settings = TargetSettings.from_config(self.cfg)
+        device = target_settings.device
         if not device:
             return
-        favourites = [d for d in self.cfg.get("device_favourites", []) if d != device]
-        pinned = len(favourites) == len(self.cfg.get("device_favourites", []))
+        favourites = [d for d in target_settings.favourites if d != device]
+        pinned = len(favourites) == len(target_settings.favourites)
         if pinned:
             favourites.insert(0, device)
         self.cfg["device_favourites"] = favourites[:16]
