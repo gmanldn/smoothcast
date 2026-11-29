@@ -214,8 +214,8 @@ AUDIO_FILTERS = {
     # old dynaudnorm chain this adds no multi-second buffering, so audio stays in
     # sync with the video.
     "dialogue": [
-        _multiband(((250, 0.040, 0.60, -26, 2.2, 0.0), (4000, 0.025, 0.30, -24, 2.0, 1.5),
-                    (20000, 0.020, 0.25, -26, 2.0, 0.0))),
+        _multiband(((250, 0.040, 0.60, -20, 2.2, 0.0), (4000, 0.025, 0.30, -18, 2.0, 1.5),
+                    (20000, 0.020, 0.25, -20, 2.0, 0.0))),
         _LIMITER,
     ],
     # Night: stronger compression for late-night, low-volume viewing.
@@ -443,23 +443,8 @@ def measure_mean_volume(path: str, max_seconds: int = 60,
 
 def auto_trim_gain(path: str, profile: str, audio_track_index: int = 0,
                    downmix: str | None = None) -> float:
-    """Return the dB gain needed so the compressor is always engaging.
-
-    Measures the input's selected audio track and computes a trim that brings
-    it to :data:`_AUTO_TRIM_TARGET_DB`, which sits above the compressor
-    threshold so the compressor always has signal to work with.  Clamped to a
-    sane range; the result can be negative for an over-loud track.  Returns
-    ``0.0`` for the ``original`` profile or when measurement fails.
-    """
-    if profile == "original":
-        return 0.0
-    mean = (measure_mean_volume(path, audio_track_index=audio_track_index,
-                                downmix=downmix) if downmix else
-            measure_mean_volume(path, audio_track_index=audio_track_index))
-    if mean is None:
-        return 0.0
-    lo, hi = _AUTO_TRIM_CLAMP_DB
-    return max(lo, min(hi, _AUTO_TRIM_TARGET_DB - mean))
+    """Deprecated compatibility shim; compressor profiles do not auto-trim."""
+    return 0.0
 
 
 def _cached_auto_trim_gain(path: str, profile: str, audio_track_index: int = 0,
@@ -505,17 +490,12 @@ def _cached_auto_trim_gain(path: str, profile: str, audio_track_index: int = 0,
 def effective_chain(path: str, profile: str, manual_gain_db: float = 0.0,
                     audio_track_index: int = 0,
                     loudness_mode: str = loudness.DEFAULT) -> list:
-    """Full ffmpeg ``-af`` chain: auto trim, manual gain, profile and loudness.
+    """Build filters from explicit gain, profile and optional loudness mode.
 
-    The auto-trim drives the signal above the compressor threshold so the
-    compressor is always working; the manual gain adds on top for extra
-    loudness (positive) or attenuation (negative). ``original`` normally has
-    no chain and no measurement, but an explicit loudness choice still applies.
+    Dialogue compression now leaves ordinary programme levels alone; music
+    autogain remains a separate explicit loudness-normalization feature.
     """
-    if profile == "original":
-        return audio_filters(profile, loudness_mode=loudness_mode)
-    trim = auto_trim_gain(path, profile, audio_track_index=audio_track_index)
-    return audio_filters(profile, trim + manual_gain_db, loudness_mode)
+    return audio_filters(profile, manual_gain_db, loudness_mode)
 
 
 class StreamError(RuntimeError):
