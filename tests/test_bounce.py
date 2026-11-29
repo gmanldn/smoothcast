@@ -1,5 +1,6 @@
 """bounce.py decision table and no-mutation guarantees (#626). No GUI, no network."""
 import importlib.util
+import json
 from pathlib import Path
 import subprocess
 
@@ -92,6 +93,47 @@ def test_untracked_checkout_file_refuses_update_before_merge_or_launch(monkeypat
     assert not launched
     assert not any(command and command[0] == "merge" for command in commands)
     assert "local changes" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("config,expected", [
+    ({"update_channel": "main"}, "main"),
+    ({"update_channel": "develop"}, "develop"),
+    ({"update_channel": "other"}, "develop"),
+    ({}, "develop"),
+    ([], "develop"),
+])
+def test_configured_channel_uses_validated_user_setting(tmp_path, monkeypatch, config, expected):
+    monkeypatch.syspath_prepend(str(Path(bounce.__file__).parent / "src"))
+    import paths
+    monkeypatch.setattr(paths, "config_dir", lambda: tmp_path)
+    (tmp_path / "config.json").write_text(json.dumps(config), encoding="utf-8")
+
+    assert bounce._configured_channel() == expected
+
+
+def test_idle_update_activates_managed_generation_without_checkout_merge(monkeypatch):
+    commands = []
+
+    def git(*args, **kwargs):
+        commands.append(args)
+        if args[0] == "status":
+            return subprocess.CompletedProcess(args, 0, "", "")
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    monkeypatch.setattr(bounce, "_configured_channel", lambda: "main")
+    monkeypatch.setattr(bounce, "_git", git)
+    monkeypatch.setattr(bounce, "_out", lambda *args: A if args[-1] == "HEAD" else B)
+    monkeypatch.setattr(bounce, "_saved_playback", lambda: False)
+    monkeypatch.setattr(bounce, "_running", lambda: False)
+    monkeypatch.setattr(bounce, "_trusted_provenance", lambda _target: True)
+    monkeypatch.setattr(bounce, "_run_managed_update", lambda target, *, handoff: ("activated", Path("install")))
+    launched = []
+    monkeypatch.setattr(bounce, "_launch", lambda: launched.append(True))
+
+    assert bounce.main([]) == 0
+    assert ("fetch", "--quiet", "origin", "main") in commands
+    assert not any(command and command[0] == "merge" for command in commands)
+    assert launched == [True]
 
 
 @pytest.mark.parametrize("kw,action", [
