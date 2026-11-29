@@ -29,6 +29,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           fetch-depth: 0
           ref: ${{ github.sha }}
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -86,26 +87,22 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  # The owner's private self-hosted runner (gmini, label smoothcast-ci) carries the desktop's
-  # real GTK stack, which no GitHub-hosted image provides, and is where the isolated Xvfb GUI
-  # lane will run next. It is off until the owner registers the runner and sets the repository
-  # variable SELFHOSTED_GTK=1; a failing lane always fails the verdict, and only "skipped"
-  # (variable off) is tolerated, so this can never hide a failure.
-  #
-  # Safety: gmanldn/smoothcast is public. This workflow stays push/workflow_dispatch only, and
-  # the guard below keeps any future pull_request trigger away from a private runner that is
-  # not isolated from the owner's machine.
+  # Optional extra native coverage on a dedicated isolated public-CI worker.
+  # Never register a private development runner or reuse its service account,
+  # credentials, home or caches here. Event filters are not an isolation boundary.
+  # Hosted Linux already provisions GTK; this lane is off unless explicitly enabled.
   selfhosted:
-    name: Regression suite (gmini, GTK)
+    name: Regression suite (isolated GTK)
     if: >-
       vars.SELFHOSTED_GTK == '1' && github.repository == 'gmanldn/smoothcast' &&
       github.ref == 'refs/heads/develop' &&
       github.event_name != 'pull_request' && github.event_name != 'pull_request_target'
-    runs-on: [self-hosted, linux, x64, smoothcast-ci]
+    runs-on: [self-hosted, linux, x64, smoothcast-public-isolated]
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           fetch-depth: 0
           ref: ${{ github.sha }}
       - name: Prove this lane really has GTK (its whole reason to exist)
@@ -144,7 +141,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: regressions-${{ github.sha }}-gmini
+          name: regressions-${{ github.sha }}-isolated-gtk
           path: regression-results.xml
           if-no-files-found: error
           retention-days: 30
@@ -163,10 +160,10 @@ jobs:
         run: |
           echo "Commit: $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
           echo "Hosted Linux/macOS/Windows: $PORTABLE" >> "$GITHUB_STEP_SUMMARY"
-          echo "Self-hosted gmini GTK lane: $SELFHOSTED" >> "$GITHUB_STEP_SUMMARY"
+          echo "Optional isolated GTK lane: $SELFHOSTED" >> "$GITHUB_STEP_SUMMARY"
           test "$PORTABLE" = success
           case "$SELFHOSTED" in
             success) ;;
-            skipped) echo "GTK lane skipped: register the gmini runner, then set the repository variable SELFHOSTED_GTK=1." >> "$GITHUB_STEP_SUMMARY" ;;
+            skipped) echo "GTK lane skipped: optional isolated public-CI worker not enabled." >> "$GITHUB_STEP_SUMMARY" ;;
             *) exit 1 ;;
           esac
