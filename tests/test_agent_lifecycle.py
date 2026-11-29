@@ -92,7 +92,7 @@ def ticket(clone: Path, number: int = 584, suffix: str = "aaaa1111") -> dict:
     return {"issue": number, "files": [], "branch": branch}
 
 
-def github_pr(monkeypatch, repo: Path, remote: Path) -> dict:
+def github_pr(monkeypatch, repo: Path, remote: Path, *, merge_message: str = "") -> dict:
     """Offline `gh` PR seam for `complete_ticket_pr`.
 
     Mirrors the real sequence: list open PRs by head branch, create one, then
@@ -108,7 +108,7 @@ def github_pr(monkeypatch, repo: Path, remote: Path) -> dict:
             ["git", "-C", str(repo), "merge-base", "--is-ancestor",
              "refs/remotes/origin/develop", f"refs/remotes/origin/{branch}"],
             capture_output=True)
-        if ahead.returncode == 0:
+        if ahead.returncode == 0 and not merge_message:
             run(remote, "update-ref", "refs/heads/develop", f"refs/heads/{branch}")
         else:
             merge_clone = repo.parent / f"merge-{branch.replace('/', '-')}"
@@ -117,7 +117,7 @@ def github_pr(monkeypatch, repo: Path, remote: Path) -> dict:
             run(merge_clone, "config", "user.email", "merge@example.invalid")
             run(merge_clone, "config", "user.name", "SmoothCast Merge")
             run(merge_clone, "fetch", "-q", "origin", branch)
-            run(merge_clone, "merge", "--no-ff", "-q", "-m", "Merge ticket PR",
+            run(merge_clone, "merge", "--no-ff", "-q", "-m", merge_message or "Merge ticket PR",
                 f"origin/{branch}")
             run(merge_clone, "push", "-q", "origin", "HEAD:develop")
         run(repo, "fetch", "-q", "origin", "develop")
@@ -510,7 +510,8 @@ def test_push_success_handover_failure_is_partial_success_not_zero(monkeypatch, 
     assert task["pending_handover"]["sha"] == run(worker, "rev-parse", "HEAD")
 
 
-def test_start_ship_finish_complete_headless_cycle(monkeypatch, tmp_path):
+@pytest.mark.parametrize("later_ticket_work", [False, True])
+def test_start_ship_finish_complete_headless_cycle(monkeypatch, tmp_path, later_ticket_work):
     """One real worktree/remote cycle, with only GitHub REST stubbed offline."""
     remote, first, _worker = seed_git(tmp_path)
     monkeypatch.setattr(agent, "ROOT", first)
@@ -550,15 +551,18 @@ def test_start_ship_finish_complete_headless_cycle(monkeypatch, tmp_path):
     assert len(trees) == 1
     worktree = trees[0]
     monkeypatch.setattr(agent, "ROOT", worktree)
-    github_pr(monkeypatch, worktree, remote)
+    github_pr(monkeypatch, worktree, remote, merge_message="Merge ticket PR (Refs #584)")
     (worktree / "src/new_feature.py").write_text("VALUE = 42\n", encoding="utf-8")
     ship = agent.build_parser().parse_args([
         "ship", "--message", "feat: add source", "--files", "src/new_feature.py",
         "--next", "Review acceptance", "--skip-checks"])
     assert agent.cmd_ship(ship) == 0
     commit_sha = run(worktree, "rev-parse", "HEAD")
-    assert commit_sha == run(worktree, "rev-parse", "origin/develop")
-    # The shipment is the feature commit plus generated PATCH/changelog commits on top of it.
+    assert commit_sha == run(worktree, "rev-parse", "origin/develop^2")
+    if later_ticket_work:
+        run(first, "pull", "--ff-only", "-q", "origin", "develop")
+        commit(first, "successor.txt", "newer ticket work")
+        run(first, "push", "-q", "origin", "develop")
     subjects = run(worktree, "log", "--format=%s", "-6").splitlines()
     assert any("Refs #584" in subject for subject in subjects)
     assert any("sc-ship v1 sha=" in c["body"] for c in comments)
@@ -567,6 +571,10 @@ def test_start_ship_finish_complete_headless_cycle(monkeypatch, tmp_path):
     finish = agent.build_parser().parse_args([
         "finish", "--done", "Source slice delivered", "--next", "More testing",
         "--verification", "not run (unverified)"])
+    if later_ticket_work:
+        assert agent.cmd_finish(finish) == 3
+        assert agent.active_claims(agent.parse_events(comments), agent.utcnow())
+        return
     assert agent.cmd_finish(finish) == 0
     bodies = "\n".join(c["body"] for c in comments)
     assert "Handover: More testing" in bodies

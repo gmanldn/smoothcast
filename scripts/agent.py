@@ -1979,11 +1979,11 @@ def close_issue(number: int) -> None:
         raise td.DigestError(f"GitHub did not confirm closing #{number}")
 
 
-def ticket_commits(number: int) -> list[str]:
+def ticket_commits(number: int, revision: str = "origin/develop") -> list[str]:
     """Commits actually mentioning #N, excluding #N0 and other prefix matches."""
     expression = f"(^|[^0-9])#{number}([^0-9]|$)"
     return git("log", "--extended-regexp", f"--grep={expression}",
-               "--format=%H", "origin/develop").splitlines()
+               "--format=%H", revision).splitlines()
 
 
 def cmd_done(a: argparse.Namespace) -> int:
@@ -2103,9 +2103,15 @@ def cmd_finish(a: argparse.Namespace) -> int:
     # declaring completion or releasing ownership.
     if subprocess.run(["git", "merge-base", "--is-ancestor", latest, head],
                       cwd=ROOT, capture_output=True).returncode:
-        print(f"issue #{number} advanced at {latest[:12]} since this worktree; "
-              "update/review the ticket before finishing")
-        return 3
+        # GitHub repeats the issue reference in its merge message. Accept that
+        # integration wrapper only when it merged this exact head and is the
+        # sole ticket-referencing commit outside the reviewed worktree.
+        parents = git("show", "-s", "--format=%P", latest).split()
+        if (len(parents) != 2 or parents[1] != head
+                or ticket_commits(number, f"{head}..{remote}") != [latest]):
+            print(f"issue #{number} advanced at {latest[:12]} since this worktree; "
+                  "update/review the ticket before finishing")
+            return 3
     marker = f"<!-- sc-finish v1 issue={number} sha={latest} -->"
     # A partial handover at the same SHA is not final acceptance evidence.
     close_marker = f"<!-- sc-close v1 issue={number} sha={latest} -->"
