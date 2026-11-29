@@ -11,6 +11,7 @@ permissions:
 
 env:
   SMOOTHCAST_TEST_CONTEXT: '1'
+  PIP_DISABLE_PIP_VERSION_CHECK: '1'
 
 concurrency:
   group: smoothcast-develop-regression-${{ github.sha }}
@@ -31,8 +32,11 @@ jobs:
           fetch-depth: 0
           ref: ${{ github.sha }}
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: runner.os != 'Linux'
         with:
           python-version: '3.13'
+          cache: pip
+          cache-dependency-path: pyproject.toml
       - name: Provision real GTK bindings for the Linux regression interpreter
         if: runner.os == 'Linux'
         shell: bash
@@ -41,7 +45,7 @@ jobs:
           # Ubuntu's python3-gi is built for its system Python, not the
           # actions/setup-python 3.13 ABI. Use a private venv with system
           # packages rather than copying gi or skipping failing imports.
-          python3 scripts/ci/install_gtk_import_deps.py
+          /usr/bin/python3 scripts/ci/install_gtk_import_deps.py
           sudo apt-get install -y -qq --no-install-recommends python3-venv
           /usr/bin/python3 -m venv --system-site-packages "$RUNNER_TEMP/gtk-regressions"
           "$RUNNER_TEMP/gtk-regressions/bin/python" -c "import gi; gi.require_version('Gtk', '4.0'); gi.require_version('Adw', '1'); from gi.repository import Gtk, Adw; print('GTK import preflight passed')"
@@ -72,7 +76,7 @@ jobs:
           python -m compileall -q src scripts setup tests
           python -m py_compile sc.py smoothcast
       - name: Run full portable regression suite
-        run: python -m pytest -q tests -p no:cacheprovider --tb=short -n auto --junitxml=regression-results.xml
+        run: python -m pytest -q tests -p no:cacheprovider --tb=short --durations=25 -n auto --junitxml=regression-results.xml
       - name: Preserve per-platform test evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -95,6 +99,7 @@ jobs:
     name: Regression suite (gmini, GTK)
     if: >-
       vars.SELFHOSTED_GTK == '1' && github.repository == 'gmanldn/smoothcast' &&
+      github.ref == 'refs/heads/develop' &&
       github.event_name != 'pull_request' && github.event_name != 'pull_request_target'
     runs-on: [self-hosted, linux, x64, smoothcast-ci]
     timeout-minutes: 45
@@ -134,7 +139,7 @@ jobs:
           python -m compileall -q src scripts setup tests
           python -m py_compile sc.py smoothcast
       - name: Run the complete regression suite on real GTK
-        run: python -m pytest -q tests -p no:cacheprovider --tb=short -n auto --junitxml=regression-results.xml
+        run: nice -n 15 python -m pytest -q tests -p no:cacheprovider --tb=short --durations=25 -n 2 --junitxml=regression-results.xml
       - name: Preserve runner test evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
