@@ -12,6 +12,7 @@ import playlist_control
 import room_events
 import secrets
 import queue_metadata
+import queue_row_accessibility
 from cast_widgets import fmt_time
 
 
@@ -163,15 +164,15 @@ class QueueRowController:
         row.duration_label.set_text(fmt_time(duration) if duration else "")
         row.update_property(
             [Gtk.AccessibleProperty.LABEL],
-            [f"{title}, {index + 1} of {len(w.queue)}, "
-             f"{'Now playing' if item.current else 'Queued'}"],
+            [queue_row_accessibility.label(title, index + 1, len(w.queue), item.current)],
         )
         row._current_handler = item.connect("notify::current", lambda *_args: (
             row.add_css_class("current") if item.current else row.remove_css_class("current"),
             row.update_property(
                 [Gtk.AccessibleProperty.LABEL],
-                [f"{row.title_label.get_text()}, {list_item.get_position() + 1} of {len(w.queue)}, "
-                 f"{'Now playing' if item.current else 'Queued'}"],
+                [queue_row_accessibility.label(
+                    row.title_label.get_text(), list_item.get_position() + 1,
+                    len(w.queue), item.current)],
             ),
         ))
         for button, allowed in ((row.move_buttons[0], index > 0),
