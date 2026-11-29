@@ -30,13 +30,15 @@ owner-controlled.
 
 ## Versions and changelog
 
-`src/version.py` is canonical. `ship` adds the next PATCH and regenerates
-`CHANGELOG.md` on the ticket branch when allocation succeeds. Keep
-`pyproject.toml` aligned with `python3 scripts/sync_pyproject.py`. The
-version-history guard checks the branch before opening its PR. If PATCH
-allocation alone fails, `ship` continues with the unchanged valid version; the
-code PR is still opened and merged. Slow test suites, packaging jobs and
-physical receiver checks do not gate source integration.
+Canonical SemVer changes only in a dedicated release PR, not in ticket PRs.
+Ordinary `ship` never allocates PATCH or regenerates `CHANGELOG.md`.
+The legacy flag `--assign-patch` has no effect. A release writer must base
+the next PATCH on the latest integrated version and merge one release PR at
+a time; stale release candidates must be recalculated rather than conflict
+resolved. The version-history guard still runs for every shipment. The SHA,
+datetime and codename distinguish builds sharing a version. Generate the
+journal on demand with `python3 scripts/ci/changelog.py --revision origin/develop`.
+
 
 MINOR and MAJOR remain owner-directed. Exact-SHA CI results qualify deployment;
 they do not retroactively gate integration. Agents never push to `develop` or
