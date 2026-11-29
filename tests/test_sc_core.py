@@ -157,3 +157,22 @@ def test_core_thread_is_a_daemon():
         assert c._thread.name == "smoothcast-sc-core"
     finally:
         c.stop()
+
+
+def test_core_delegates_recovery_without_replacing_owner():
+    class Recoverable(FakeMesh):
+        def __init__(self):
+            super().__init__("unavailable")
+            self.requests = 0
+
+        def request_recovery(self, callback):
+            self.requests += 1
+            return True
+
+    service = Recoverable()
+    window = FakeWindow(mesh=service)
+    calls = []
+    c = core(window, starts=calls)
+    c.tick()
+    assert service.requests == 1
+    assert window._mesh is service and calls == []
