@@ -278,7 +278,23 @@ class SessionMixin(SessionControlsMixin, AbRepeatUiMixin, RemoteUrlCastMixin):
 
             def stop_if_cancelled_after_start():
                 if cancel.is_set():
-                    session.stop(device, send_stop=True)
+                    send_stop = renderer is not None
+                    if renderer is None and session.mode == "transcode":
+                        # start_transcode returns only after its exact HLS URL
+                        # was verified on the receiver.
+                        send_stop = True
+                    elif renderer is None and session.mode == "direct":
+                        try:
+                            observed = castctl.info(device, timeout=2)
+                        except (OSError, ValueError, TypeError, TimeoutError):
+                            observed = None
+                        content_id = str((observed or {}).get("content_id") or "").strip()
+                        send_stop = bool(
+                            getattr(session, "_smoothcast_direct_content_id", "")
+                            and content_id == session._smoothcast_direct_content_id
+                            and playback_state.direct_session_matches(observed, title)
+                        )
+                    session.stop(device, send_stop=send_stop)
                     raise streamer.StreamError("Cast cancelled during receiver handoff")
 
             try:
@@ -333,6 +349,17 @@ class SessionMixin(SessionControlsMixin, AbRepeatUiMixin, RemoteUrlCastMixin):
                         if receiver_key:
                             learned.record(receiver_key, codec_key, "direct", False)
                         raise streamer.StreamError("Receiver stayed idle after the direct Cast.")
+                    if outcome == "accepted":
+                        # Retain the exact receiver URL so later Stop can be
+                        # fenced against another app taking over the dongle.
+                        try:
+                            observed = castctl.info(device, timeout=2)
+                        except (OSError, ValueError, TypeError, TimeoutError):
+                            observed = None
+                        content_id = str((observed or {}).get("content_id") or "").strip()
+                        if (content_id and playback_state.direct_session_matches(
+                                observed, title)):
+                            session._smoothcast_direct_content_id = content_id
                     stop_if_cancelled_after_start()
                     if outcome == "accepted" and receiver_key:
                         learned.record(receiver_key, codec_key, "direct", True)
@@ -502,6 +529,22 @@ class SessionMixin(SessionControlsMixin, AbRepeatUiMixin, RemoteUrlCastMixin):
                         observed = None
                     send_stop = playback_state.hls_session_matches(
                         observed, state.stream_url, state.title,
+                    )
+                elif state is not None and state.mode == "direct":
+                    # Direct Casts have no managed URL; use the exact content
+                    # id confirmed when playback started. Missing status or
+                    # identity means local cleanup only.
+                    try:
+                        observed = castctl.info(device, timeout=2)
+                    except (OSError, ValueError, TypeError, TimeoutError):
+                        observed = None
+                    content_id = str((observed or {}).get("content_id") or "").strip()
+                    owned_content_id = str(getattr(
+                        session, "_smoothcast_direct_content_id", "",
+                    ) or "").strip()
+                    send_stop = bool(
+                        owned_content_id and content_id == owned_content_id
+                        and playback_state.direct_session_matches(observed, state.title)
                     )
                 return bool(session.stop(device, send_stop=send_stop))
             if renderer is not None:
@@ -1114,6 +1157,10 @@ class SessionMixin(SessionControlsMixin, AbRepeatUiMixin, RemoteUrlCastMixin):
                 self._poll_device()
                 return
             # Expose controls only after receiver identity is confirmed.
+            if session.mode == "direct":
+                content_id = str((info or {}).get("content_id") or "").strip()
+                if content_id:
+                    session._smoothcast_direct_content_id = content_id
             self.session = session
             self.external = False
             self.now_playing = state.file
