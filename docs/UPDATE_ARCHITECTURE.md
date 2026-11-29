@@ -31,9 +31,11 @@ it advertises a staged build as ready, and the detached `--apply` helper checks
 it again before touching the install. Before any switch the updater also runs
 `setup/auto_update.py:health_probe`: every staged source must parse and the
 runtime must pass the GUI-free GTK/cast/media-tools probe; otherwise the current
-build keeps running. Wiring the managed generation activation/rollback path and
-native launcher evidence remain open under #580–#582. Portable tests alone do
-not prove zero-downtime playback.
+build keeps running. The last verdict is mirrored into an owner-only
+`staged.json` beside the stage so Preferences can say "staged, waiting for its
+safety check" offline; that marker never authorises activation. Wiring the
+managed generation activation/rollback path and native launcher evidence remain
+open under #580–#582. Portable tests alone do not prove zero-downtime playback.
 
 ## Non-negotiable contracts
 

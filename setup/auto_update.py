@@ -41,6 +41,39 @@ class StageError(RuntimeError):
     pass
 
 
+def _stage_state(stage_root: Path) -> dict:
+    import json
+    try:
+        value = json.loads((Path(stage_root) / "staged.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _write_stage_state(stage_root: Path, state: dict) -> None:
+    """Best-effort owner-only display metadata; never an activation credential."""
+    import json
+    path = Path(stage_root) / "staged.json"
+    tmp = path.with_name(path.name + ".tmp")
+    try:
+        Path(stage_root).mkdir(parents=True, exist_ok=True)
+        tmp.write_text(json.dumps(state, sort_keys=True) + "\n", encoding="utf-8")
+        if os.name != "nt":
+            os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
+def record_verdict(stage_root: Path, sha: str, qualified: bool, *, now: float | None = None) -> None:
+    """Remember the last verdict for the current stage so Preferences can stay honest offline."""
+    state = _stage_state(stage_root)
+    if state.get("commit") != sha:
+        return
+    state.update({"qualified": bool(qualified), "checked_at": int(time.time() if now is None else now)})
+    _write_stage_state(stage_root, state)
+
+
 def next_delay(failures: int = 0, rng=random.random) -> float:
     """Seconds until the next check: 10 min plus jitter, doubling per consecutive failure (capped)."""
     base = min(INTERVAL_S * (2 ** min(max(failures, 0), 4)), MAX_BACKOFF_S)
@@ -176,6 +209,10 @@ def stage_candidate(stage_root: Path, tip: str, *, origin: str = ORIGIN, run=sub
         raise StageError(f"staging failed: {type(exc).__name__}") from exc
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
+    state = _stage_state(stage_root)
+    if state.get("commit") != tip:
+        state = {"commit": tip, "staged_at": int(time.time())}
+    _write_stage_state(stage_root, state)
     prune(stage_root)
     return final
 
@@ -322,6 +359,7 @@ def run_once(installed: Path, *, stage_root: Path, facts, flip, apply, enabled: 
         qualified = bool(verdict_fn(tip)) if verdict_fn is not None else False
     except Exception:  # noqa: BLE001 - an unavailable verdict must defer activation
         qualified = False
+    record_verdict(Path(stage_root), tip, qualified)
     action, message = decide_flip(
         installed=True, enabled=enabled, staged_commit=tip, running_commit=f.get("running_commit"),
         primaries=f.get("primaries", 1), playback=bool(f.get("playback", True)),
@@ -626,19 +664,20 @@ def apply_staged(installed: Path, tip: str, *, wait_pid: int | None = None, stag
     """
     if not _SHA.fullmatch(tip or ""):
         return False
-    if verdict_fn is not None:
-        try:
-            qualified = bool(verdict_fn(tip))
-        except Exception:  # noqa: BLE001 - an unavailable verdict must not install
-            qualified = False
-        if not qualified:
-            log("SmoothCast update: exact-SHA regression verdict is not green; nothing changed.")
-            return False
     _paths(installed)
     if stage_root is None:
         import paths
         stage_root = paths.cache_dir() / "staged-develop"
     stage = Path(stage_root) / tip[:12]
+    if verdict_fn is not None:
+        try:
+            qualified = bool(verdict_fn(tip))
+        except Exception:  # noqa: BLE001 - an unavailable verdict must not install
+            qualified = False
+        record_verdict(Path(stage_root), tip, qualified)
+        if not qualified:
+            log("SmoothCast update: exact-SHA regression verdict is not green; nothing changed.")
+            return False
     if not stage.is_dir():
         log("SmoothCast update: the staged build is missing; nothing changed.")
         return False
