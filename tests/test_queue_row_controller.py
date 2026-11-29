@@ -81,3 +81,68 @@ def test_drop_from_foreign_list_is_ignored():
     here = SimpleNamespace(get_parent=lambda: w.queue_list, get_index=lambda: 1, get_height=lambda: 40)
     assert ctl._drop_queue_row(None, foreign, 0, 5, here) is False
     assert w.queue == ["a", "b"]
+
+
+def test_move_affordances_write_only_changed_rows():
+    """#773: re-syncing the reorder arrows never rewrites an unchanged control."""
+    ctl, w, _calls = make(["a", "b", "c"], selected=0)
+    w._show_queue_moves = ctl._show_queue_moves
+
+    class Button:
+        def __init__(self):
+            self.visible = False
+            self.writes = 0
+
+        def get_visible(self):
+            return self.visible
+
+        def set_visible(self, value):
+            self.writes += 1
+            self.visible = value
+
+    class Row:
+        def __init__(self, selected=False):
+            self.move_buttons = (Button(), Button())
+            self.selected = selected
+
+        def is_selected(self):
+            return self.selected
+
+    rows = [Row(selected=True), Row(), Row()]
+    w.queue_list = SimpleNamespace(
+        get_row_at_index=lambda i: rows[i] if i < len(rows) else None)
+    ctl._sync_queue_moves()
+    # The selected row alone exposes its arrows; the others stay hidden.
+    assert [b.visible for row in rows for b in row.move_buttons] == [True, True, False, False, False, False]
+    settled = [b.writes for row in rows for b in row.move_buttons]
+    # A second, unchanged sync writes nothing at all.
+    ctl._sync_queue_moves()
+    assert [b.writes for row in rows for b in row.move_buttons] == settled
+
+    # Hovering another row reveals only its arrows; repeating is a no-op.
+    ctl._show_queue_moves(rows[1], True)
+    assert [b.visible for b in rows[1].move_buttons] == [True, True]
+    assert [b.visible for b in rows[2].move_buttons] == [False, False]
+    shown = [b.writes for row in rows for b in row.move_buttons]
+    ctl._show_queue_moves(rows[1], True)
+    assert [b.writes for row in rows for b in row.move_buttons] == shown
+
+    # Shrinking to one row exposes no move actions and stays write-free.
+    one = [Row()]
+    w.queue_list = SimpleNamespace(get_row_at_index=lambda i: one[i] if i < len(one) else None)
+    ctl._sync_queue_moves()
+    assert [b.visible for b in one[0].move_buttons] == [False, False]
+    quiet = [b.writes for b in one[0].move_buttons]
+    ctl._sync_queue_moves()
+    assert [b.writes for b in one[0].move_buttons] == quiet
+
+
+def test_move_actions_are_disabled_at_the_queue_ends():
+    """#773: the first and last rows expose only valid move actions."""
+    source = SRC.read_text(encoding="utf-8")
+    assert "up.set_sensitive(index > 0)" in source
+    assert "down.set_sensitive(index + 1 < len(w.queue))" in source
+    # Even if a row outlives a queue shrink, the move path refuses out-of-range moves.
+    ctl, _w, _calls = make(["only"])
+    assert ctl._move_queue(0, -1) is False
+    assert ctl._move_queue(0, 1) is False
