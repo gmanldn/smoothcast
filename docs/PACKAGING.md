@@ -156,6 +156,15 @@ is restored after the run. It writes
 `dist/windows-msi-upgrade-results.json`, reuses the `msi_install_contract`
 primitives, and its `--dry-run` emits the untested contract off Windows.
 
+The pinned CI run [46215614937](https://github.com/gmanldn/smoothcast/actions/runs/46215614937)
+passed both lifecycle jobs on Windows 2025 (`10.0.26100`): install, repair,
+uninstall, A-to-B upgrade, downgrade rejection, and settings preservation. The
+reports identify source commit `bc27f1944f352349f1d0eb7aec817a43841bbfd2`,
+version `2.3.567`, and MSI SHA-256
+`6c31783abd8c2442deb75042219e5b98d248599dec3d4f44d199b70603378d88`.
+This evidence is from a disposable hosted worker; a pristine offline VM,
+forced rollback, and native GUI/Cast qualification remain unverified.
+
 The Windows builder stages two consecutive MSI ProductVersions from the
 canonical source version in `build/msi-fixtures/a` and `b`, reusing the
 verified frozen payload. Their builder SHA-256 sidecars travel in a separate,
