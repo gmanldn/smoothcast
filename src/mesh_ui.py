@@ -11,7 +11,6 @@ from __future__ import annotations
 from gi.repository import GLib, Gtk, Pango
 
 import mesh_diagram
-import update_button
 import node_profile
 
 import mesh_view_model as vm
@@ -268,12 +267,7 @@ def build_button(window: object) -> Gtk.MenuButton:
     """Create the Network button once; refreshed by :func:`refresh`."""
     popover = NetworkPopover(window)
     window._mesh_ui = popover                       # type: ignore[attr-defined]
-    updater = update_button.UpdateButton(window)
-    window._update_button = updater                 # type: ignore[attr-defined]
-    box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-    box.append(updater.button)
-    box.append(popover.button)
-    return box
+    return popover.button
 
 
 def refresh(window: object) -> None:

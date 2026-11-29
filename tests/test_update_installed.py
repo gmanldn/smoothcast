@@ -37,6 +37,43 @@ def test_check_stages_ahead_so_available_means_ready():
     assert snap["state"] == "available" and snap["can_update"] and ev == [("stage", TIP)]
 
 
+def test_ready_candidate_reports_semver_and_exact_build(tmp_path):
+    candidate = tmp_path / TIP[:12]
+    source = candidate / "src"
+    source.mkdir(parents=True)
+    (source / "version.py").write_text(
+        "MAJOR = 3\nMINOR = 4\nPATCH = 5\n", encoding="utf-8",
+    )
+    runner = U.InstalledRunner(
+        "/app", stage_root=tmp_path, installed_rev=lambda _root: "b" * 40,
+        latest=lambda: TIP, stage=lambda _root, _tip: candidate, spawn_apply=lambda *_: True,
+    )
+
+    snapshot = runner.check()
+
+    assert snapshot["state"] == "available"
+    assert snapshot["target_version"] == f"v3.4.5+g{TIP[:12]}"
+
+
+def test_unqualified_candidate_still_reports_version_but_cannot_apply(tmp_path):
+    candidate = tmp_path / TIP[:12]
+    source = candidate / "src"
+    source.mkdir(parents=True)
+    (source / "version.py").write_text(
+        "MAJOR = 3\nMINOR = 4\nPATCH = 5\n", encoding="utf-8",
+    )
+    runner = U.InstalledRunner(
+        "/app", stage_root=tmp_path, installed_rev=lambda _root: "b" * 40,
+        latest=lambda: TIP, stage=lambda _root, _tip: candidate, spawn_apply=lambda *_: True,
+        qualified=lambda _tip: False,
+    )
+
+    snapshot = runner.check()
+
+    assert snapshot["state"] == "waiting" and not snapshot["can_update"]
+    assert snapshot["target_version"] == f"v3.4.5+g{TIP[:12]}"
+
+
 def test_check_current_offline_and_stage_failure():
     assert make(running=TIP)[0].check()["state"] == "current"
     assert make(latest=None)[0].check()["state"] == "failed"

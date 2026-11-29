@@ -29,6 +29,7 @@ import smoothcast_assets
 import text_fit
 import version
 import ui_tokens
+import update_button
 from cast_widgets import APP_NAME
 
 # (key, title, icon). Alt+<position> jumps to a tab.
@@ -61,6 +62,8 @@ class PanelMixin:
         icon.set_pixel_size(22)
         header.pack_start(icon)
         self._build_version_identity_badge(header)
+        self._update_button = update_button.UpdateButton(self)
+        header.pack_end(self._update_button.button)
         if demo_mode.active():
             # Unmistakable in screenshots: nothing here controls a real receiver (#454).
             badge = Gtk.Label(label="DEMO")
