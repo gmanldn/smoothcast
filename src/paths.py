@@ -59,6 +59,18 @@ def state_dir(home: Path | None = None) -> Path:
     return _env_dir("XDG_STATE_HOME", home / ".local" / "state") / APP_DIR
 
 
+def install_state_dir(home: Path | None = None) -> Path:
+    """Stable per-install database directory, outside versioned app files.
+
+    Keep macOS' conventional Application Support location while honoring an
+    explicitly configured XDG state root. Other platforms use ``state_dir``.
+    """
+    home = home or Path.home()
+    if sys.platform == "darwin" and not os.environ.get("XDG_STATE_HOME"):
+        return home / "Library" / "Application Support" / APP_DIR
+    return state_dir(home)
+
+
 def runtime_dir(home: Path | None = None) -> Path:
     """Per-user runtime files; fall back to private cache when unavailable."""
     home = home or Path.home()

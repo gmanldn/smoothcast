@@ -1,5 +1,6 @@
 import sys
 
+import install_store
 import paths
 
 
@@ -23,3 +24,30 @@ def test_relative_xdg_roots_are_ignored(monkeypatch, tmp_path):
 
     assert paths.state_dir(home) == home / ".local" / "state" / paths.APP_DIR
     assert paths.runtime_dir(home) == home / ".cache" / paths.APP_DIR / "runtime"
+
+
+def test_install_state_directory_uses_platform_convention(monkeypatch, tmp_path):
+    home = tmp_path / "home"
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.delenv("XDG_STATE_HOME", raising=False)
+    assert paths.install_state_dir(home) == (
+        home / "Library" / "Application Support" / paths.APP_DIR)
+
+    state = tmp_path / "xdg-state"
+    monkeypatch.setenv("XDG_STATE_HOME", str(state))
+    assert paths.install_state_dir(home) == state / paths.APP_DIR
+
+    monkeypatch.setenv("XDG_STATE_HOME", "relative/state")
+    assert paths.install_state_dir(home) == home / ".local" / "state" / paths.APP_DIR
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setenv("APPDATA", str(tmp_path / "roaming"))
+    assert paths.install_state_dir(home) == tmp_path / "roaming" / paths.APP_DIR
+
+
+def test_install_database_path_comes_from_shared_paths_layer(monkeypatch, tmp_path):
+    target = tmp_path / "install-state"
+    monkeypatch.setattr(paths, "install_state_dir", lambda: target)
+
+    assert install_store.database_path() == target / install_store.DB_NAME
+    assert target.is_dir()

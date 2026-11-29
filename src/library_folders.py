@@ -10,6 +10,8 @@ import os
 from pathlib import Path
 import secrets
 
+import paths
+
 KINDS = ("auto", "video", "music", "photos")
 MAX_FOLDERS = 32
 MAX_LABEL = 40
@@ -82,7 +84,7 @@ def validate_new(existing: list[LibraryFolder], path: str, label: str) -> str | 
     resolved = _resolved(path)
     if resolved == _resolved(os.sep) or os.path.splitdrive(resolved)[1] in ("", os.sep):
         return "Choose a folder, not a whole drive."
-    if resolved == _resolved(str(Path.home())):
+    if resolved == _resolved(str(paths.home())):
         return "Choose a folder inside your home folder, not the home folder itself."
     name = clean_label(label)
     if not name:

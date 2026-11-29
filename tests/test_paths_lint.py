@@ -15,7 +15,6 @@ BASELINE = {
     "src/castctl.py": 4,
     "src/demo_session.py": 1,
     "src/diagnostics.py": 2,
-    "src/library_folders.py": 1,
     "src/library_index.py": 1,
     "src/library_index_v2.py": 1,
     "src/link_sandbox_probe.py": 1,
