@@ -136,6 +136,36 @@ def test_idle_update_activates_managed_generation_without_checkout_merge(monkeyp
     assert launched == [True]
 
 
+def test_configured_main_with_untrusted_provenance_fails_before_activation(monkeypatch, capsys):
+    commands = []
+
+    def git(*args, **kwargs):
+        commands.append(args)
+        if args[0] == "status":
+            return subprocess.CompletedProcess(args, 0, "", "")
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    monkeypatch.setattr(bounce, "_configured_channel", lambda: "main")
+    monkeypatch.setattr(bounce, "_git", git)
+    monkeypatch.setattr(bounce, "_out", lambda *args: A if args[-1] == "HEAD" else B)
+    monkeypatch.setattr(bounce, "_saved_playback", lambda: False)
+    monkeypatch.setattr(bounce, "_running", lambda: False)
+    monkeypatch.setattr(bounce, "_trusted_provenance", lambda _target: False)
+    activated = []
+    monkeypatch.setattr(
+        bounce, "_run_managed_update",
+        lambda *args, **kwargs: activated.append(True) or ("activated", Path("install")),
+    )
+    launched = []
+    monkeypatch.setattr(bounce, "_launch", lambda: launched.append(True))
+
+    assert bounce.main([]) == 1
+    assert ("fetch", "--quiet", "origin", "main") in commands
+    assert not activated
+    assert not launched
+    assert "trusted signed provenance" in capsys.readouterr().out
+
+
 @pytest.mark.parametrize("kw,action", [
     ({"running": True, "playback": True, "handoff": True}, "handoff"),
     ({"running": True, "playback": True, "handoff": False}, "defer"),
