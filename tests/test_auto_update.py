@@ -1269,3 +1269,54 @@ def test_failed_managed_switch_keeps_state_when_a_node_is_running(tmp_path, monk
                                  log=lambda _m: None) is False
     assert managed_activation.read_active(installed)["current"] == tip  # may still confirm late
     assert managed_activation.pending_transaction(installed) is not None
+
+
+def test_commit_managed_switch_seals_an_idle_install_for_the_next_launch(tmp_path, monkeypatch):
+    """An idle install has no primary to acknowledge it; without a commit the
+    next launch's settle rolls the just-installed generation back (#579)."""
+    import managed_activation
+    repo, tip = _candidate_repo(tmp_path)
+    installed, _runtime = _managed_install(tmp_path)
+    _green_probe(monkeypatch)
+    assert A.install_generation(installed, repo, tip, log=lambda _m: None)
+    assert managed_activation.read_active(installed)["current"] == tip
+    assert A.commit_managed_switch(installed, tip, log=lambda _m: None) is True
+    assert managed_activation._load_journal(installed)["state"] == "acked"
+
+    # A launch long after the activation lease expired must keep the generation.
+    future = time.time() + 10_000
+    assert managed_activation.recover(installed, clock=lambda: future) == "acked"
+    assert managed_activation.read_active(installed)["current"] == tip
+
+
+def test_commit_managed_switch_ignores_other_commits(tmp_path, monkeypatch):
+    import managed_activation
+    repo, tip = _candidate_repo(tmp_path)
+    installed, _runtime = _managed_install(tmp_path)
+    _green_probe(monkeypatch)
+    assert A.install_generation(installed, repo, tip, log=lambda _m: None)
+    assert A.commit_managed_switch(installed, "b" * 40, log=lambda _m: None) is False
+    assert managed_activation._load_journal(installed)["state"] == "switched"
+
+
+def test_commit_managed_switch_is_a_noop_without_a_pending_switch(tmp_path):
+    installed = tmp_path / "installed"
+    installed.mkdir()
+    assert A.commit_managed_switch(installed, "a" * 40, log=lambda _m: None) is False
+
+
+def test_idle_install_commits_so_the_next_launch_keeps_the_generation(tmp_path, monkeypatch):
+    import types
+    import managed_activation
+    repo, tip = _candidate_repo(tmp_path)
+    installed, _runtime = _managed_install(tmp_path)
+    _green_probe(monkeypatch)
+    monkeypatch.setitem(sys.modules, "launch", types.SimpleNamespace(gui_instances=lambda **kw: []))
+    monkeypatch.setitem(sys.modules, "paths", types.SimpleNamespace(cache_dir=lambda: tmp_path / "cache"))
+    monkeypatch.setitem(sys.modules, "checkout_refresh",
+                        types.SimpleNamespace(installed_revision=lambda _root: None))
+    assert A.install_idle(installed, repo, tip, log=lambda _m: None) is True
+    assert managed_activation.read_active(installed)["current"] == tip
+    future = time.time() + 10_000
+    assert managed_activation.recover(installed, clock=lambda: future) == "acked"
+    assert managed_activation.read_active(installed)["current"] == tip

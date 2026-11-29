@@ -660,6 +660,31 @@ def rollback_managed_switch(installed: Path, tip: str, *, log=print) -> bool:
         return False
 
 
+def commit_managed_switch(installed: Path, tip: str, *, log=print) -> bool:
+    """Commit a verified managed switch made while nothing was running.
+
+    An idle install has no primary to acknowledge it, so without this the next
+    launch's ``managed_startup.settle`` sees a switched-but-unconfirmed journal
+    with an expired lease and rolls the just-installed generation back
+    ("never acknowledged" recovery). The installer that performed the switch is
+    the only actor and still holds the lease, so it commits the generation that
+    ``activate`` already hash-verified and health-probed (the next launch still
+    re-verifies and probes it, falling back to the flat build if it cannot).
+    Returns True only when this call committed the switch.
+    """
+    _paths(installed)
+    try:
+        import managed_activation
+        journal = managed_activation.pending_transaction(installed)
+        if journal is None or journal.get("to") != tip:
+            return False
+        managed_activation.acknowledge(installed, journal["txn"], tip)
+        return True
+    except managed_activation.ActivationError as exc:
+        log(f"SmoothCast update: managed commit deferred ({exc}).")
+        return False
+
+
 def install_update(installed: Path, stage: Path, tip: str, *, log=print) -> bool:
     """Install a qualified candidate: managed generation when compatible, else bootstrap copy.
 
@@ -843,6 +868,10 @@ def install_idle(installed: Path, stage: Path, tip: str, *, log=print) -> bool:
     if launch.gui_instances(all_installations=True):
         return False
     if install_update(installed, stage, tip, log=log):
+        # Nothing is running, so no new primary will acknowledge this switch;
+        # the installer commits the generation it just verified (the next launch
+        # still hash-verifies and health-probes it before running).
+        commit_managed_switch(installed, tip, log=log)
         return True
     if previous and snapshot is not None and not launch.gui_instances(all_installations=True):
         if not restore_install(installed, snapshot, previous, log=log):
