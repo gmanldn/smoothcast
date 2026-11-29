@@ -138,5 +138,45 @@ class SubtitleWorkflowTests(unittest.TestCase):
                 self.assertEqual(staged.read_text(encoding="utf-8"), second)
 
 
+    def test_warm_raw_stage_preserves_bytes_and_repairs_incomplete_output(self):
+        import subtitle_encoding
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)
+            for extension in (".ass", ".ssa", ".vtt"):
+                with self.subTest(extension=extension):
+                    source = path / ("film" + extension)
+                    first = b"caption\x80\r\n"
+                    second = b"changed\x80\r\n"
+                    source.write_bytes(first)
+                    with mock.patch.object(streamer, "ROOT", path), \
+                         mock.patch.object(subtitle_encoding.os, "replace",
+                                           wraps=subtitle_encoding.os.replace) as replace:
+                        session = streamer.Session()
+                        staged = session._stage_subs(source)
+                        self.assertEqual(staged.read_bytes(), first)
+                        replace.reset_mock()
+                        session._stage_subs(source)
+                        replace.assert_not_called()
+
+                        source.write_bytes(second)
+                        session._stage_subs(source)
+                        replace.assert_called_once()
+                        self.assertEqual(staged.read_bytes(), second)
+
+                        staged.write_bytes(b"partial")
+                        replace.reset_mock()
+                        session._stage_subs(source)
+                        replace.assert_called_once()
+                        self.assertEqual(staged.read_bytes(), second)
+
+                        source.write_bytes(b"")
+                        replace.reset_mock()
+                        with self.assertRaises(streamer.StreamError):
+                            session._stage_subs(source)
+                        replace.assert_not_called()
+                        self.assertEqual(staged.read_bytes(), second)
+
+
 if __name__ == "__main__":
     unittest.main()

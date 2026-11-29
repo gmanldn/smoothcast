@@ -1777,30 +1777,13 @@ class Session:
             raise StreamError("Only SRT supports receiver subtitle normalisation")
         cache_privacy.ensure_private_directory(ROOT)
         staged = ROOT / ("receiver_subs.srt" if receiver else f"burned_subs{extension}")
-        if extension == ".srt":
-            try:
-                subtitle_encoding.stage_srt(subs_file, staged)
-            except subtitle_encoding.SubtitleEncodingError as exc:
-                raise StreamError(str(exc)) from exc
-            return staged
-        temporary = staged.with_name(f".{staged.name}.{os.getpid()}.tmp")
         try:
-            size = subs_file.stat().st_size
-            if size == 0 or size > 16 * 1024 * 1024:
-                raise StreamError("Subtitle file must be between 1 byte and 16 MiB")
-            # Keep all other staged subtitle formats private as well.
-            with temporary.open("wb") as handle:
-                os.chmod(temporary, 0o600)
-                with subs_file.open("rb") as source:
-                    data = source.read(16 * 1024 * 1024 + 1)
-                if len(data) > 16 * 1024 * 1024:
-                    raise StreamError("Subtitle file must be between 1 byte and 16 MiB")
-                handle.write(data)
-            temporary.replace(staged)
-        except OSError as exc:
-            raise StreamError(f"Could not stage subtitles: {exc}") from exc
-        finally:
-            temporary.unlink(missing_ok=True)
+            if extension == ".srt":
+                subtitle_encoding.stage_srt(subs_file, staged)
+            else:
+                subtitle_encoding.stage_raw(subs_file, staged)
+        except subtitle_encoding.SubtitleEncodingError as exc:
+            raise StreamError(str(exc)) from exc
         return staged
 
     def _hw_state_path(self) -> pathlib.Path:

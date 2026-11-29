@@ -104,28 +104,17 @@ def cue_preview(source: Path) -> str:
     return " ".join(re.sub(r"<[^>]*>", "", cue).split())[:120]
 
 
-def stage_srt(source: Path, destination: Path) -> tuple[Path, str]:
-    """Atomically stage a private, UTF-8 encoded copy; never edit the source.
-
-    Any decode/validation failure leaves an existing destination untouched.
-    Creates mode 0600 temporary files in the destination directory and always
-    removes those on error. Does not follow non-regular source files.
-    """
-    source = Path(source)
-    destination = Path(destination)
+def _stage_bytes(destination: Path, data: bytes) -> None:
+    """Reuse private, complete identical bytes or replace atomically."""
     temporary: Path | None = None
     try:
-        raw = _read_regular(source, MAX_SUBTITLE_BYTES + 1)
-        normalised, codec = decode_srt(raw)
         destination.parent.mkdir(parents=True, exist_ok=True)
-        # Compare validated bytes, not timestamps: a replaced source or an
-        # incomplete staged file must never be mistaken for a warm hit.
         try:
             info = destination.lstat()
-            if (stat.S_ISREG(info.st_mode) and info.st_size == len(normalised)
+            if (stat.S_ISREG(info.st_mode) and info.st_size == len(data)
                     and (os.name == "nt" or stat.S_IMODE(info.st_mode) == 0o600)
-                    and _read_regular(destination, MAX_SUBTITLE_BYTES + 1) == normalised):
-                return destination, codec
+                    and _read_regular(destination, MAX_SUBTITLE_BYTES + 1) == data):
+                return
         except (OSError, SubtitleEncodingError):
             pass  # missing or invalid cache entry: replace atomically below
         with tempfile.NamedTemporaryFile(
@@ -133,18 +122,40 @@ def stage_srt(source: Path, destination: Path) -> tuple[Path, str]:
             dir=destination.parent, delete=False,
         ) as handle:
             temporary = Path(handle.name)
-            handle.write(normalised)
+            handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
         os.chmod(temporary, 0o600)
         os.replace(temporary, destination)
         temporary = None
-        return destination, codec
-    except OSError as exc:
-        raise SubtitleEncodingError(f"Could not stage SRT captions: {exc}") from exc
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
+
+
+def stage_srt(source: Path, destination: Path) -> tuple[Path, str]:
+    """Atomically stage a private, UTF-8 encoded copy; never edit the source."""
+    destination = Path(destination)
+    try:
+        raw = _read_regular(Path(source), MAX_SUBTITLE_BYTES + 1)
+        normalised, codec = decode_srt(raw)
+        _stage_bytes(destination, normalised)
+        return destination, codec
+    except OSError as exc:
+        raise SubtitleEncodingError(f"Could not stage SRT captions: {exc}") from exc
+
+
+def stage_raw(source: Path, destination: Path) -> Path:
+    """Stage non-SRT captions unchanged, with bounded regular-file reads."""
+    destination = Path(destination)
+    try:
+        raw = _read_regular(Path(source), MAX_SUBTITLE_BYTES + 1)
+        if not raw or len(raw) > MAX_SUBTITLE_BYTES:
+            raise SubtitleEncodingError("Subtitle file must be between 1 byte and 16 MiB")
+        _stage_bytes(destination, raw)
+        return destination
+    except OSError as exc:
+        raise SubtitleEncodingError(f"Could not stage subtitles: {exc}") from exc
 
 
 # Scrub-time sidecar previews are parsed once in a worker, never on GTK motion.
