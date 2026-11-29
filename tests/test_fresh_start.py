@@ -94,6 +94,9 @@ class ResetTests(unittest.TestCase):
 class FlagTests(unittest.TestCase):
     def test_take_flag(self):
         self.assertEqual(fresh_start.take_flag(["--fresh", "a.mp4"]), (True, ["a.mp4"]))
+        self.assertEqual(fresh_start.take_flag(["--clean", "a.mp4"]), (True, ["a.mp4"]))
+        self.assertEqual(fresh_start.take_flag(["--clean", "--fresh", "a.mp4"]),
+                         (True, ["a.mp4"]))
         self.assertEqual(fresh_start.take_flag(["a.mp4"]), (False, ["a.mp4"]))
 
 

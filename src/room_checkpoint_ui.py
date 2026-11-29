@@ -1,4 +1,4 @@
-"""GTK prompts for recovering or discarding a shared-room queue checkpoint."""
+"""Automatic recovery of a shared-room queue checkpoint."""
 from __future__ import annotations
 
 import room_checkpoint
@@ -17,24 +17,14 @@ def _checkpoint_path(window):
     return path if path is not None else _default_checkpoint()
 
 
-def _load_adw():
-    import gi
-
-    gi.require_version("Adw", "1")
-    from gi.repository import Adw
-
-    return Adw
-
-
 class RoomCheckpointController:
-    """Composition replacement for RoomCheckpointUiMixin (#691); Adw is imported lazily."""
+    """Composition replacement for RoomCheckpointUiMixin (#691)."""
 
-    def __init__(self, window, adw=None) -> None:
+    def __init__(self, window) -> None:
         self.w = window
-        self._adw = adw
 
     def offer_recovery(self) -> None:
-        """Ask before restoring queue paths; never resume an old cast/session."""
+        """Restore the saved queue without prompting; never resume playback."""
         w = self.w
         if getattr(getattr(w, "app", None), "selftest", False):
             return
@@ -42,55 +32,12 @@ class RoomCheckpointController:
         if not checkpoint.exists():
             return
         saved = room_checkpoint.load_checkpoint(checkpoint)
-        if not saved.error and not saved.items and not saved.unavailable:
-            return
-
-        Adw = self._adw or _load_adw()
-        revision = w._portal_observe_queue()
-        handled = False
-
-        def response(_dialog, result):
-            nonlocal handled
-            if handled:
-                return
-            handled = True
-            if result not in {"recover", "discard"}:
-                return
-            if w._portal_observe_queue() != revision:
-                w.toast("The room queue has changed. The current queue was kept.", error=True)
-                return
-            if result == "recover":
-                self.recover()
-            else:
-                self.discard()
-
         if saved.error:
-            dialog = Adw.AlertDialog.new(
-                "Previous room could not be read",
-                "The saved queue is damaged or uses an unsupported format. Keep it for inspection, or discard it.",
-            )
-            dialog.add_response("keep", "Keep saved data")
-            dialog.add_response("discard", "Discard previous room")
-            dialog.set_default_response("keep")
-            dialog.set_close_response("keep")
-            dialog.connect("response", response)
-            dialog.present(w)
+            w._console(f"Saved room queue kept for inspection: {saved.error}")
             return
-        detail = f"Recover {len(saved.items)} available queued item(s)?"
-        if saved.unavailable:
-            detail += f" {saved.unavailable} missing or unavailable item(s) will be skipped."
-        detail += " Playback and old guest sessions will not resume."
-        dialog = Adw.AlertDialog.new("Recover previous room?", detail)
-        dialog.add_response("keep", "Decide later")
-        dialog.add_response("discard", "Discard previous room")
-        dialog.add_response("recover", "Recover queue")
-        dialog.set_default_response("keep")
-        dialog.set_close_response("keep")
-        dialog.set_response_appearance("recover", Adw.ResponseAppearance.SUGGESTED)
-
-        dialog.connect("response", response)
-        dialog.present(w)
-
+        if not saved.items and not saved.unavailable:
+            return
+        self.recover()
 
     def recover(self) -> None:
         w = self.w

@@ -288,10 +288,9 @@ results are tracked separately (#588, #208) and do not gate this feature.
 
 While a room is running, SmoothCast checkpoints the ordered queue into a
 private file on the host. The file contains local media references and a format
-version. On restart, **Recover queue** restores available items in order and
-reports missing files or unfinished uploads. **Discard previous room** clears
-the checkpoint. If the queue changes while the prompt is open, the current
-queue is kept.
+version. On the next start it restores available items automatically, in order,
+and reports missing files or unfinished uploads; no recovery prompt is shown. A
+damaged checkpoint is kept for inspection rather than deleted.
 
 Recovery does not start playback or restore guest sessions. Guests rejoin the
 current room using its current access settings.
