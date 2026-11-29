@@ -20,11 +20,12 @@ from pathlib import Path
 class InstalledRunner:
     def __init__(self, root, *, stage_root, installed_rev, latest, stage, spawn_apply, busy=lambda: False,
                  preserve=lambda: False, intent=None, quit_app=lambda: None, channel: str = "develop",
-                 qualified=lambda _sha: True) -> None:
+                 qualified=lambda _sha: True, preflight=lambda _sha: True) -> None:
         self.root, self.stage_root, self.channel = Path(root), Path(stage_root), channel
         self._rev, self._latest, self._stage = installed_rev, latest, stage
         self._spawn, self._busy, self._preserve = spawn_apply, busy, preserve
         self._intent, self._quit, self._qualified = intent, quit_app, qualified
+        self._preflight = preflight
         self._lock = threading.Lock()
         self.state, self.message, self.behind, self.tip = "idle", "Not checked yet.", 0, None
 
@@ -89,7 +90,30 @@ class InstalledRunner:
                 if not keep and not confirmed:
                     return {"ok": False, "needs_confirmation": True,
                             "message": "Something is playing. Updating restarts SmoothCast and interrupts it."}
-            self.state, self.message = "updating", "Starting the update…"
+            self.state, self.message = "updating", "Verifying the update…"
+        try:
+            qualified = bool(self._qualified(tip))
+        except Exception:  # noqa: BLE001 - fail closed when the verdict cannot be refreshed
+            qualified = False
+        if not qualified:
+            self._set("waiting", "The update is waiting for its safety check.", 1, tip)
+            return {"ok": False, "message": self.message}
+        try:
+            ready = bool(self._preflight(tip))
+        except Exception:  # noqa: BLE001 - never quit for an unverifiable stage
+            ready = False
+        if not ready:
+            self._set("failed", "The staged update could not be verified. Check again.", 0)
+            return {"ok": False, "message": self.message}
+        # Playback may have started while the network/probe checks ran.
+        if self._busy():
+            keep = bool(self._intent) and bool(self._preserve())
+            if not keep and not confirmed:
+                self._set("available", "Playback started; confirm before restarting.", 1, tip)
+                return {"ok": False, "needs_confirmation": True,
+                        "message": "Something is playing. Updating restarts SmoothCast and interrupts it."}
+        else:
+            keep = False
         if keep:
             try:
                 self._intent[0]()

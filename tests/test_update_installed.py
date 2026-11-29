@@ -153,3 +153,38 @@ def test_discovery_exception_allows_retry():
     r._latest = lambda: TIP
     assert r.check()["state"] == "available"
     assert ev == [("stage", TIP)]
+
+
+def test_apply_rechecks_exact_verdict_before_quitting():
+    verdict = {"ok": True}
+    r, ev = make(qualified=lambda _: verdict["ok"], busy=True, preserve=True)
+    assert r.check()["state"] == "available"
+    verdict["ok"] = False
+    assert not r.apply()["ok"]
+    assert r.snapshot()["state"] == "waiting"
+    assert ev == [("stage", TIP)]
+
+
+def test_apply_preflight_failure_leaves_playback_and_gui_alone():
+    r, ev = make(busy=True, preserve=True)
+    r._preflight = lambda _: False
+    r.check()
+    assert not r.apply()["ok"]
+    assert r.snapshot()["state"] == "failed"
+    assert ev == [("stage", TIP)]
+
+
+def test_apply_rechecks_playback_after_slow_preflight():
+    r, ev = make()
+    playing = {"active": False}
+    r._busy = lambda: playing["active"]
+
+    def preflight(_):
+        playing["active"] = True
+        return True
+
+    r._preflight = preflight
+    r.check()
+    assert r.apply()["needs_confirmation"]
+    assert ev == [("stage", TIP)]
+    assert r.snapshot()["state"] == "available"
