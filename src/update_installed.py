@@ -25,7 +25,6 @@ class InstalledRunner:
         self._rev, self._latest, self._stage = installed_rev, latest, stage
         self._spawn, self._busy, self._preserve = spawn_apply, busy, preserve
         self._intent, self._quit, self._qualified = intent, quit_app, qualified
-        self._intent, self._quit = intent, quit_app
         self._lock = threading.Lock()
         self.state, self.message, self.behind, self.tip = "idle", "Not checked yet.", 0, None
 
@@ -49,9 +48,13 @@ class InstalledRunner:
         with self._lock:
             if self.state in ("checking", "updating", "restarting"):
                 return self._snap()
-        self._set("checking", "Checking for updates…")
-        running = self._rev(self.root)
-        tip = self._latest()
+            self.state, self.message, self.behind, self.tip = "checking", "Checking for updates…", 0, None
+        try:
+            running = self._rev(self.root)
+            tip = self._latest()
+        except Exception:  # noqa: BLE001 - allow retry after discovery failure
+            self._set("failed", "Could not check for updates. Try again.", 0)
+            return self.snapshot()
         if tip is None:
             self._set("failed", "Could not reach GitHub. Check your network.", 0)
             return self.snapshot()

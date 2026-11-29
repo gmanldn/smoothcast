@@ -95,9 +95,11 @@ class PortalHostController:
                 auto_update = None
             if auto_update is not None:
                 import update_installed
+                stage_root = paths.cache_dir() / "staged-develop"
                 server.update_runner = w.update_runner = update_installed.InstalledRunner(
-                    root, stage_root=paths.cache_dir() / "staged-develop",
-                    installed_rev=lambda _root: version.RUNNING_REVISION, latest=auto_update.latest_tip,
+                    root, stage_root=stage_root,
+                    installed_rev=lambda _root: version.RUNNING_REVISION,
+                    latest=lambda: auto_update.latest_qualified_tip(stage_root, version.RUNNING_REVISION),
                     stage=auto_update.stage_candidate, busy=busy, intent=intent, quit_app=quit_app,
                     preserve=lambda: auto_update.qualified_handoff(root),
                     qualified=auto_update.qualified_regression,
