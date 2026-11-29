@@ -17,6 +17,17 @@ APP_ENTRY = "src/cast_control.py"
 VENV_PYTHONS = (".venv/bin/python", ".venv/bin/python3", ".venv/Scripts/python.exe")
 
 
+def install_runtime(root: Path) -> Path | None:
+    """The installation's own runtime interpreter, or None when it is absent.
+
+    Staged generations share this one install-owned runtime (the deliberate
+    shared-runtime decision in ``managed_activation``); callers fingerprint and
+    record it with ``managed_activation.runtime_reference`` before activating.
+    """
+    root = Path(root)
+    return next((root / part for part in VENV_PYTHONS if (root / part).is_file()), None)
+
+
 def default_probe(generation: Path, *, fallback_python: Path | None = None) -> bool:
     """Return True only when the runtime satisfies the staged generation."""
     generation = Path(generation)

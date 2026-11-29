@@ -2,10 +2,15 @@
 
 A staged, hash-verified ``releases/<commit>`` (see ``managed_generations``) is
 made current by atomically replacing a single owner-only file, ``active.json``
-(``{"current", "previous", "seq"}``). Release directories are never renamed,
-deleted or modified, so a running primary keeps its modules. Every step is
-recorded in an fsynced ``journal.json`` guarded by a per-install, per-user lease
-so ``recover`` can replay after a crash at ANY point and reach a coherent state.
+(``{"current", "previous", "seq", "runtime"}``). Release directories are never
+renamed, deleted or modified, so a running primary keeps its modules. Every step
+is recorded in an fsynced ``journal.json`` guarded by a per-install, per-user
+lease so ``recover`` can replay after a crash at ANY point and reach a coherent
+state.
+
+``runtime`` records the install-owned interpreter the generation was verified
+against (see ``runtime_reference``), so the launch-time half refuses a moved or
+replaced Python/GTK installation instead of silently using a different one.
 
 This module starts and stops nothing: no process is signalled (PIDs are never
 trusted), no GTK, network, pip or user-data access. The caller supplies the
@@ -91,6 +96,66 @@ def _commit(value: object, nullable: bool = False) -> str | None:
     return value
 
 
+def _runtime_record(value: object) -> dict | None:
+    """Strict shape check for a recorded runtime reference; never repairs."""
+    if value is None:
+        return None
+    if (not isinstance(value, dict) or set(value) != {"python", "fingerprint"}
+            or not isinstance(value.get("python"), str) or not value["python"]
+            or "\x00" in value["python"] or not os.path.isabs(value["python"])
+            or not isinstance(value.get("fingerprint"), str)
+            or not mg._HASH.fullmatch(value["fingerprint"])):
+        raise ActivationError("Invalid runtime reference in activation state")
+    return {"python": value["python"], "fingerprint": value["fingerprint"]}
+
+
+def runtime_reference(root: Path, python: Path | str) -> dict:
+    """Validate and fingerprint an install-owned runtime interpreter.
+
+    Deliberate shared-runtime decision (#581): a staged generation runs on the
+    installation's own runtime instead of a per-generation pip environment, so
+    activation records exactly which interpreter was verified. The fingerprint
+    covers the resolved target and its file identity; a later launch refuses a
+    moved or replaced interpreter rather than silently using a different
+    Python/GTK installation.
+    """
+    root = Path(root)
+    root_abs = os.path.abspath(os.fspath(root))
+    try:
+        raw = os.fspath(python)
+        if not os.path.isabs(raw):
+            raise ActivationError("Runtime interpreter path must be absolute")
+        inside = os.path.commonpath([os.path.abspath(raw), root_abs])
+    except TypeError as exc:
+        raise ActivationError("Runtime interpreter path is invalid") from exc
+    except ValueError as exc:
+        raise ActivationError("Runtime interpreter must live inside the installation") from exc
+    if inside != root_abs:
+        raise ActivationError("Runtime interpreter must live inside the installation")
+    try:
+        resolved = Path(raw).resolve(strict=True)
+        info = resolved.stat()
+    except OSError as exc:
+        raise ActivationError(f"Cannot inspect runtime interpreter: {exc.strerror or exc}") from exc
+    if not stat.S_ISREG(info.st_mode):
+        raise ActivationError("Runtime interpreter is not an ordinary file")
+    fingerprint = hashlib.sha256("\x00".join(
+        (str(resolved), str(info.st_dev), str(info.st_ino),
+         str(info.st_size), str(info.st_mtime_ns))).encode("utf-8")).hexdigest()
+    return {"python": raw, "fingerprint": fingerprint}
+
+
+def runtime_matches(root: Path, reference: object) -> bool:
+    """True while the recorded interpreter is unchanged and still install-owned."""
+    record = _runtime_record(reference)
+    if record is None:
+        return False
+    try:
+        return record == runtime_reference(root, record["python"])
+    except ActivationError:
+        return False
+
+
 STATES = TERMINAL | {"planned", "probed", "switched"}
 
 
@@ -107,19 +172,22 @@ def _load_journal(root: Path) -> dict | None:
     _commit(data.get("to"))
     _commit(data.get("from"), True)
     _commit(data.get("prev_before"), True)
+    _runtime_record(data.get("runtime"))
+    _runtime_record(data.get("runtime_before"))
     return data
 
 
 def read_active(root: Path) -> dict:
-    """Return ``{"current","previous","seq"}``; a flat install has all-empty."""
+    """Return ``{"current","previous","seq","runtime"}``; flat installs are empty."""
     data = _read(Path(root) / ACTIVE)
     if data is None:
-        return {"current": None, "previous": None, "seq": 0}
+        return {"current": None, "previous": None, "seq": 0, "runtime": None}
     seq = data.get("seq")
     if type(seq) is not int or seq < 0:
         raise ActivationError("Invalid activation sequence")
     return {"current": _commit(data.get("current"), True),
-            "previous": _commit(data.get("previous"), True), "seq": seq}
+            "previous": _commit(data.get("previous"), True), "seq": seq,
+            "runtime": _runtime_record(data.get("runtime"))}
 
 
 def verify_release(root: Path, commit: str) -> None:
@@ -247,20 +315,26 @@ def _rollback(root: Path, journal: dict, hook) -> str:
     if active["current"] == journal["to"]:
         _atomic_write(root / ACTIVE, {"current": journal["from"],
                                       "previous": journal["prev_before"],
-                                      "seq": active["seq"] + 1}, hook)
+                                      "seq": active["seq"] + 1,
+                                      "runtime": _runtime_record(journal.get("runtime_before"))}, hook)
     return _finish(root, journal, "rolled_back", hook)
 
 
 def activate(root: Path, commit: str, *, probe: Callable[[Path], bool],
+             runtime: Path | str | None = None,
              clock: Callable[[], float] = time.time, ack_seconds: float = DEFAULT_ACK_SECONDS,
              hook: Callable[[str], None] = _noop) -> str:
     """Make *commit* current. Returns the transaction id awaiting acknowledgement.
 
-    Any failure before the single switch leaves ``active.json`` untouched.
+    ``runtime`` is the install-owned interpreter the generation will run on; it
+    is verified and recorded with the switch (None records none). Any failure
+    before the single switch leaves ``active.json`` untouched. Re-activating the
+    current commit is refused unless a newly verified runtime is being recorded.
     """
     root = Path(root)
     mg._directory(root)
     commit = str(_commit(commit))
+    runtime_ref = runtime_reference(root, runtime) if runtime is not None else None
     now = clock()
     if (not _finite_time(now) or not _finite_time(ack_seconds)
             or ack_seconds <= 0 or not _finite_time(now + ack_seconds)):
@@ -272,13 +346,14 @@ def activate(root: Path, commit: str, *, probe: Callable[[Path], bool],
         if prior is not None and prior.get("state") not in TERMINAL:
             _settle(root, prior, hook)  # we hold the lease, so its owner's has expired
         active = read_active(root)
-        if active["current"] == commit:
+        if active["current"] == commit and active["runtime"] == runtime_ref:
             raise ActivationError("Generation is already current")
     except Exception:  # a simulated hard crash (BaseException) must leave state as-is
         (root / LEASE).unlink(missing_ok=True)
         raise
     journal = {"txn": txn, "to": commit, "from": active["current"],
-               "prev_before": active["previous"], "state": "planned"}
+               "prev_before": active["previous"], "runtime": runtime_ref,
+               "runtime_before": active["runtime"], "state": "planned"}
     try:
         _save(root, journal, "planned", hook)
         verify_release(root, commit)
@@ -287,7 +362,7 @@ def activate(root: Path, commit: str, *, probe: Callable[[Path], bool],
         journal = _save(root, journal, "probed", hook)
         hook("before_switch")
         _atomic_write(root / ACTIVE, {"current": commit, "previous": active["current"],
-                                      "seq": active["seq"] + 1}, hook)
+                                      "seq": active["seq"] + 1, "runtime": runtime_ref}, hook)
         hook("after_switch")
         _save(root, journal, "switched", hook)
     except ActivationError:

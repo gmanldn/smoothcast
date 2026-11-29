@@ -72,11 +72,11 @@ def settle_into_a(root, clock):
 def test_first_activation_then_upgrade_keeps_previous_and_every_release(root):
     clock, before = Clock(), tree_digest(root)
     settle_into_a(root, clock)
-    assert ma.read_active(root) == {"current": A, "previous": None, "seq": 1}
+    assert ma.read_active(root) == {"current": A, "previous": None, "seq": 1, "runtime": None}
     txn = ma.activate(root, B, probe=ok, clock=clock)
     assert ma.read_active(root)["current"] == B  # switched, awaiting acknowledgement
     assert ma.acknowledge(root, txn, B, clock=clock) == "acked"
-    assert ma.read_active(root) == {"current": B, "previous": A, "seq": 2}
+    assert ma.read_active(root) == {"current": B, "previous": A, "seq": 2, "runtime": None}
     assert tree_digest(root) == before  # live module trees never touched
     assert not (root / ma.LEASE).exists()
     if os.name != "nt":
@@ -177,7 +177,7 @@ def test_unhealthy_or_modified_generation_is_never_switched(root, failure):
         (release / "link.py").symlink_to("/etc/passwd")
     with pytest.raises(ma.ActivationError):
         ma.activate(root, B, probe=probe, clock=clock)
-    assert ma.read_active(root) == {"current": A, "previous": None, "seq": 1}
+    assert ma.read_active(root) == {"current": A, "previous": None, "seq": 1, "runtime": None}
     assert not (root / ma.LEASE).exists()
     assert ma.recover(root, clock=clock) == "aborted"
 
@@ -195,7 +195,7 @@ def test_wrong_commit_ack_and_late_ack_roll_back(root):
     txn = ma.activate(root, B, probe=ok, clock=clock)
     with pytest.raises(ma.ActivationError, match="wrong generation"):
         ma.acknowledge(root, txn, C, clock=clock)  # same-version/new-SHA impostor
-    assert ma.read_active(root) == {"current": A, "previous": None, "seq": 3}
+    assert ma.read_active(root) == {"current": A, "previous": None, "seq": 3, "runtime": None}
     txn = ma.activate(root, B, probe=ok, clock=clock, ack_seconds=60)
     clock.now += 61
     with pytest.raises(ma.ActivationError, match="expired"):
@@ -280,7 +280,7 @@ def test_disk_full_while_switching_leaves_reference_and_releases_intact(root, mo
     with pytest.raises(ma.ActivationError):
         ma.activate(root, B, probe=probe, clock=clock)
     full["on"] = False
-    assert ma.read_active(root) == {"current": A, "previous": None, "seq": 1}
+    assert ma.read_active(root) == {"current": A, "previous": None, "seq": 1, "runtime": None}
     clock.now += 10_000
     assert ma.recover(root, clock=clock) in ("aborted", "rolled_back")
     assert tree_digest(root) == before and not list(root.glob(".*.tmp"))
@@ -463,3 +463,83 @@ def test_rollback_cannot_borrow_another_transactions_lease(root):
     assert ma.read_active(root) == before
     assert ma._read(root / ma.LEASE) == lease
     assert ma._read(root / ma.JOURNAL)["state"] == "switched"
+
+
+def runtime_file(root: Path) -> Path:
+    """A fake install-owned interpreter, inside the installation root."""
+    path = root / ".venv" / "bin" / "python"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"#!/bin/sh\nexit 0\n")
+    return path
+
+
+def test_runtime_reference_requires_an_install_owned_ordinary_file(root, tmp_path):
+    runtime = runtime_file(root)
+    reference = ma.runtime_reference(root, runtime)
+    assert reference["python"] == str(runtime)
+    assert len(reference["fingerprint"]) == 64
+    assert ma.runtime_reference(root, runtime) == reference  # stable without changes
+    outside = tmp_path / "python"
+    outside.write_bytes(b"x")
+    with pytest.raises(ma.ActivationError, match="inside the installation"):
+        ma.runtime_reference(root, outside)
+    with pytest.raises(ma.ActivationError, match="absolute"):
+        ma.runtime_reference(root, Path(".venv/bin/python"))
+    with pytest.raises(ma.ActivationError, match="inspect"):
+        ma.runtime_reference(root, root / ".venv" / "missing")
+    with pytest.raises(ma.ActivationError, match="ordinary file"):
+        ma.runtime_reference(root, root / ".venv")
+
+
+def test_runtime_matches_rejects_a_moved_or_replaced_interpreter(root):
+    runtime = runtime_file(root)
+    reference = ma.runtime_reference(root, runtime)
+    assert ma.runtime_matches(root, reference) is True
+    runtime.write_bytes(b"#!/bin/sh\n# replaced\n")
+    assert ma.runtime_matches(root, reference) is False
+    assert ma.runtime_matches(root, {"python": reference["python"],
+                                     "fingerprint": "0" * 64}) is False
+    assert ma.runtime_matches(root, None) is False
+    runtime.unlink()
+    assert ma.runtime_matches(root, reference) is False
+
+
+def test_activation_records_and_rollback_restores_the_runtime_reference(root):
+    clock = Clock()
+    runtime = runtime_file(root)
+    before = ma.runtime_reference(root, runtime)
+    txn = ma.activate(root, A, probe=ok, runtime=runtime, clock=clock)
+    assert ma.read_active(root)["runtime"] == before
+    ma.acknowledge(root, txn, A, clock=clock)
+    runtime.write_bytes(b"#!/bin/sh\n# repaired\n")  # a different verified runtime
+    repaired = ma.runtime_reference(root, runtime)
+    txn = ma.activate(root, B, probe=ok, runtime=runtime, clock=clock)
+    assert ma.read_active(root)["runtime"] == repaired
+    assert ma.rollback(root, txn) == "rolled_back"
+    assert ma.read_active(root) == {"current": A, "previous": None, "seq": 3,
+                                    "runtime": before}
+
+
+def test_reactivating_the_current_commit_requires_a_new_runtime(root):
+    clock = Clock()
+    runtime = runtime_file(root)
+    txn = ma.activate(root, A, probe=ok, runtime=runtime, clock=clock)
+    ma.acknowledge(root, txn, A, clock=clock)
+    with pytest.raises(ma.ActivationError, match="already current"):
+        ma.activate(root, A, probe=ok, runtime=runtime, clock=clock)
+    runtime.write_bytes(b"#!/bin/sh\n# repaired\n")
+    txn = ma.activate(root, A, probe=ok, runtime=runtime, clock=clock)
+    assert ma.read_active(root)["runtime"] == ma.runtime_reference(root, runtime)
+    assert ma.acknowledge(root, txn, A, clock=clock) == "acked"
+
+
+def test_malformed_runtime_reference_fails_closed(root):
+    (root / ma.ACTIVE).write_text(json.dumps(
+        {"current": A, "previous": None, "seq": 1, "runtime": {"python": 5}}))
+    with pytest.raises(ma.ActivationError, match="runtime reference"):
+        ma.read_active(root)
+    (root / ma.ACTIVE).write_text(json.dumps(
+        {"current": A, "previous": None, "seq": 1,
+         "runtime": {"python": "/usr/bin/python3", "fingerprint": "nope"}}))
+    with pytest.raises(ma.ActivationError, match="runtime reference"):
+        ma.read_active(root)

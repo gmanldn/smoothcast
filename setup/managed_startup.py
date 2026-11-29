@@ -45,11 +45,18 @@ def active_launch(root: Path) -> tuple[Path, Path] | None:
     """``(python, app)`` for the activated generation, or None for the flat install.
 
     A release is honoured only while it is still hash-verified and passes the
-    GUI-free health probe, so a broken or tampered activation falls back instead
-    of blocking the launcher.
+    GUI-free health probe. The interpreter is the release's own venv when it
+    carries one; otherwise it is the install-owned runtime recorded at
+    activation (``managed_activation.runtime_reference``), refused as soon as
+    that interpreter is moved or replaced. Every failure falls back to the flat
+    install instead of blocking the launcher.
     """
     root = Path(root)
-    commit = ma.read_active(root)["current"]
+    try:
+        active = ma.read_active(root)
+    except ma.ActivationError:
+        return None
+    commit = active["current"]
     if commit is None:
         return None
     try:
@@ -57,12 +64,20 @@ def active_launch(root: Path) -> tuple[Path, Path] | None:
     except ma.ActivationError:
         return None
     release = root / "releases" / commit
-    if managed_probe.default_probe(release) is not True:
+    app = release / managed_probe.APP_ENTRY
+    if not app.is_file():
         return None
     python = next((release / part for part in managed_probe.VENV_PYTHONS
                    if (release / part).is_file()), None)
-    app = release / managed_probe.APP_ENTRY
-    return (python, app) if python is not None and app.is_file() else None
+    if python is None:
+        runtime = active["runtime"]
+        python = (Path(runtime["python"])
+                  if runtime is not None and ma.runtime_matches(root, runtime) else None)
+    if python is None:
+        return None
+    if managed_probe.default_probe(release, fallback_python=python) is not True:
+        return None
+    return (python, app)
 
 
 def notice(root: Path, running_commit: str | None) -> str | None:
