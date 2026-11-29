@@ -167,8 +167,33 @@ def test_health_probe_detects_an_exited_mesh_loop_without_changing_state(pair):
         loop._thread = SimpleNamespace(is_alive=lambda: False)
         assert not a.healthy()
         assert a.status()["state"] == "running"
+        assert a.status()["healthy"] is False
     finally:
         loop._thread = thread
+
+
+def test_service_health_reports_live_but_stalled_loop(pair):
+    import threading
+
+    a, _b, _ = pair
+    entered, release = threading.Event(), threading.Event()
+    loop = a._loop
+
+    def blocked():
+        entered.set()
+        release.wait(5)
+
+    loop.call_soon_threadsafe(blocked)
+    try:
+        assert entered.wait(2)
+        # Advance the progress age without a five-second test sleep.
+        loop._last_progress -= 10
+        assert loop._thread.is_alive()
+        assert not a.healthy()
+        assert a.status()["healthy"] is False
+    finally:
+        release.set()
+    assert wait_for(a.healthy)
 
 
 def test_a_lonely_node_hints_that_multicast_may_be_blocked(tmp_path, monkeypatch):
