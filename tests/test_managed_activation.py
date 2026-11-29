@@ -275,6 +275,20 @@ def test_corrupt_state_files_fail_closed_without_guessing(root, name, junk):
     assert (root / "releases" / A).is_dir()
 
 
+@pytest.mark.skipif(not hasattr(os, "O_NOFOLLOW"), reason="Race-safe no-follow open is unavailable")
+@pytest.mark.parametrize("name", [ma.ACTIVE, ma.JOURNAL, ma.LEASE])
+def test_state_symlink_fails_closed_without_reading_external_file(root, tmp_path, name):
+    secret = tmp_path / "external-state.json"
+    secret.write_text('{"current": null, "txn": "foreign"}')
+    (root / name).symlink_to(secret)
+
+    with pytest.raises(ma.ActivationError):
+        ma.read_active(root) if name == ma.ACTIVE else ma.recover(root)
+
+    assert secret.read_text() == '{"current": null, "txn": "foreign"}'
+    assert (root / "releases" / A).is_dir()
+
+
 def test_disk_full_while_switching_leaves_reference_and_releases_intact(root, monkeypatch):
     clock = Clock()
     settle_into_a(root, clock)
