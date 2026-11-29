@@ -115,6 +115,35 @@ def test_regression_verdict_never_qualifies_unproven_builds():
     assert not A.qualified_regression("not-a-sha", fetch=lambda _url: _runs())
 
 
+def test_health_probe_requires_parseable_sources_and_usable_runtime(tmp_path):
+    stage = tmp_path / "stage"
+    (stage / "src").mkdir(parents=True)
+    (stage / "setup").mkdir()
+    (stage / "src" / "cast_control.py").write_text("pass\n", encoding="utf-8")
+    (stage / "sc.py").write_text("pass\n", encoding="utf-8")
+    calls = []
+
+    class Done:
+        returncode = 0
+
+    def run(cmd, **kw):
+        calls.append((cmd, kw))
+        return Done()
+
+    assert A.health_probe(stage, env_ok=lambda _p: True, run=run)
+    assert A.health_probe(stage, env_ok=lambda _p: False, run=run) is False
+    assert "ast.parse" in " ".join(calls[0][0]) and calls[0][1]["cwd"] == str(stage)
+    assert not A.health_probe(stage, env_ok=lambda _p: True,
+                              run=lambda *a, **k: type("D", (), {"returncode": 1})())
+
+    def boom(*_a, **_k):
+        raise OSError("no interpreter")
+
+    assert not A.health_probe(stage, env_ok=lambda _p: True, run=boom)
+    (stage / "src" / "cast_control.py").unlink()
+    assert not A.health_probe(stage, env_ok=lambda _p: True, run=run)
+
+
 def test_stage_candidate_refuses_foreign_origin_and_bad_sha(tmp_path):
     for origin, tip in (("https://evil.example/x.git", TIP), (A.ORIGIN, "xyz")):
         try:
@@ -178,7 +207,7 @@ def test_transfers_busy_uses_recent_partial_files(tmp_path):
 
 # ---- run_once ---------------------------------------------------------------------------
 
-def _cycle(tmp_path, *, tip=TIP, facts=None, stage_error=False, enabled=True, verdict=True):
+def _cycle(tmp_path, *, tip=TIP, facts=None, stage_error=False, enabled=True, verdict=True, probe=True):
     log, events = [], []
     f = dict(running_commit="b" * 40, primaries=1, playback=False, handoff_ok=False, transfers=False)
     f.update(facts or {})
@@ -193,7 +222,7 @@ def _cycle(tmp_path, *, tip=TIP, facts=None, stage_error=False, enabled=True, ve
                         flip=lambda s, t: events.append(("flip", t)) or True,
                         apply=lambda s, t: events.append(("apply", t)) or True,
                         tip_fn=lambda: tip, stage_fn=stage, verdict_fn=lambda _sha: verdict,
-                        log=log.append, enabled=enabled)
+                        probe_fn=lambda _stage: probe, log=log.append, enabled=enabled)
     return action, events, log
 
 
@@ -207,6 +236,14 @@ def test_cycle_never_activates_without_exact_sha_green(tmp_path):
     assert action == "wait" and [e[0] for e in events] == ["stage"]
     assert any("regression verdict" in line for line in log)
     action, events, _ = _cycle(tmp_path, verdict=False, facts={"primaries": 0})
+    assert action == "wait" and [e[0] for e in events] == ["stage"]
+
+
+def test_cycle_never_activates_a_stage_that_fails_the_health_probe(tmp_path):
+    action, events, log = _cycle(tmp_path, probe=False)
+    assert action == "wait" and [e[0] for e in events] == ["stage"]
+    assert any("health probe" in line for line in log)
+    action, events, _ = _cycle(tmp_path, probe=False, facts={"primaries": 0})
     assert action == "wait" and [e[0] for e in events] == ["stage"]
 
 
@@ -338,7 +375,8 @@ def test_apply_waits_for_gui_exit_then_installs_and_relaunches(tmp_path):
     ok = A.apply_staged(tmp_path / "app", TIP, wait_pid=42, stage_root=_stage_dir(tmp_path),
                         alive=lambda p: next(alive), sleep=lambda s: None,
                         install=lambda i, s, t: ev.append("install") or True,
-                        launch_app=lambda i: ev.append("launch"), log=lambda m: None)
+                        launch_app=lambda i: ev.append("launch"), probe_fn=lambda _s: True,
+                        log=lambda m: None)
     assert ok and ev == ["install", "launch"]
 
 
@@ -347,7 +385,7 @@ def test_apply_leaves_everything_alone_if_gui_never_exits(tmp_path):
     ok = A.apply_staged(tmp_path / "app", TIP, wait_pid=42, stage_root=_stage_dir(tmp_path), wait_s=0.0,
                         alive=lambda p: True, sleep=lambda s: None,
                         install=lambda *a: ev.append("install"), launch_app=lambda i: ev.append("launch"),
-                        log=lambda m: None)
+                        probe_fn=lambda _s: True, log=lambda m: None)
     assert not ok and ev == []
 
 
@@ -362,8 +400,17 @@ def test_apply_refuses_unqualified_build_before_touching_the_gui(tmp_path):
         ok = A.apply_staged(tmp_path / "app", TIP, wait_pid=42, stage_root=stage_root,
                             alive=lambda p: ev.append("alive") or False, sleep=lambda s: None,
                             install=lambda *a: ev.append("install"), launch_app=lambda i: ev.append("launch"),
-                            verdict_fn=verdict, log=lambda m: None)
+                            verdict_fn=verdict, probe_fn=lambda _s: True, log=lambda m: None)
         assert not ok and ev == []
+
+
+def test_apply_refuses_unhealthy_build_before_touching_the_gui(tmp_path):
+    ev = []
+    ok = A.apply_staged(tmp_path / "app", TIP, wait_pid=42, stage_root=_stage_dir(tmp_path),
+                        alive=lambda p: ev.append("alive") or False, sleep=lambda s: None,
+                        install=lambda *a: ev.append("install"), launch_app=lambda i: ev.append("launch"),
+                        probe_fn=lambda _stage: False, log=lambda m: None)
+    assert not ok and ev == []
 
 
 def test_apply_rejects_bad_sha_and_missing_stage_and_relaunches_after_failed_install(tmp_path):
@@ -371,7 +418,8 @@ def test_apply_rejects_bad_sha_and_missing_stage_and_relaunches_after_failed_ins
     assert not A.apply_staged(tmp_path, TIP, stage_root=tmp_path / "none", log=lambda m: None)
     ev = []
     ok = A.apply_staged(tmp_path / "app", TIP, stage_root=_stage_dir(tmp_path), install=lambda *a: False,
-                        launch_app=lambda i: ev.append("launch"), log=lambda m: None)
+                        launch_app=lambda i: ev.append("launch"), probe_fn=lambda _s: True,
+                        log=lambda m: None)
     assert not ok and ev == ["launch"]
 
 
@@ -566,7 +614,8 @@ def test_cycle_rechecks_live_safety_after_staging(tmp_path):
             tmp_path, stage_root=tmp_path / "stage", facts=lambda _: current.copy(),
             flip=lambda *_: pytest.fail("unsafe flip"),
             apply=lambda *_: pytest.fail("unsafe install"),
-            tip_fn=lambda: TIP, stage_fn=stage, verdict_fn=lambda _: True, log=lambda _: None)
+            tip_fn=lambda: TIP, stage_fn=stage, verdict_fn=lambda _: True,
+            probe_fn=lambda _stage: True, log=lambda _: None)
         assert action == "wait"
 
 
@@ -583,5 +632,6 @@ def test_cycle_does_not_flip_if_another_update_finished_during_download(tmp_path
         tmp_path, stage_root=tmp_path / "stage", facts=lambda _: state.copy(),
         flip=lambda *_: pytest.fail("duplicate flip"),
         apply=lambda *_: pytest.fail("duplicate install"),
-        tip_fn=lambda: TIP, stage_fn=stage, log=lambda _: None) == "none"
+        tip_fn=lambda: TIP, stage_fn=stage, probe_fn=lambda _stage: True,
+        log=lambda _: None) == "none"
 
