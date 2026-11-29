@@ -40,7 +40,7 @@ def test_provider_fails_closed_on_unsupported_platform(monkeypatch):
     provider.tools["youtube"] = "/trusted/yt-dlp"
     provider.probe = "/trusted/ffprobe"
     provider.launcher = "/trusted/sandbox"
-    monkeypatch.setattr(provider, "_isolation_verified", lambda: True)
+    monkeypatch.setattr(provider, "_isolation_verified", lambda kind: True)
     monkeypatch.setattr(acquisition.sys, "platform", "freebsd14")
     readiness = provider.readiness()["youtube"]
     assert not provider.capabilities()["youtube"]
