@@ -9,8 +9,8 @@ import agent
 
 
 def test_large_issue_pickup_is_one_screen_and_keeps_checklist_and_latest_handover(monkeypatch):
-    import agent_context
-    monkeypatch.setattr(agent_context, "route_hint", lambda _paths: "docs/agents/workflow.md")
+    monkeypatch.setattr(agent, "brief_topic_line",
+                        lambda _words: "Topic route (one document): docs/agents/workflow.md")
     body = ("Objective: fix the room.\n" + "Old context.\n" * 5000 +
             "Acceptance: all room commands fenced and civil.\n")
     comments = [
@@ -33,8 +33,7 @@ def test_large_issue_pickup_is_one_screen_and_keeps_checklist_and_latest_handove
 
 
 def test_short_issues_are_never_abbreviated(monkeypatch):
-    import agent_context
-    monkeypatch.setattr(agent_context, "route_hint", lambda _paths: "read source")
+    monkeypatch.setattr(agent, "brief_topic_line", lambda _words: "Topic route: read source")
     body = "Implement #512. Files: src/errors.py. Tests: 3 failures."
     packet = agent.issue_context_packet(512, {"title": "Errors", "body": body},
                                         [], "f" * 40)
