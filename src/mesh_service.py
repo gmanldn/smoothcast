@@ -324,15 +324,9 @@ class MeshService:
             self.state = "stopped"
 
     def healthy(self) -> bool:
-        """Report whether the running mesh still owns a live event-loop thread.
-
-        Mesh callbacks contain their own failures, but an unexpectedly exited
-        loop cannot serve discovery or membership. Keep this probe cheap and
-        side-effect free so a supervisor can call it from its health tick.
-        """
+        """Report actual event-loop progress, not merely a live thread."""
         loop = self._loop
-        thread = getattr(loop, "_thread", None) if loop is not None else None
-        return self.state == "running" and thread is not None and thread.is_alive()
+        return self.state == "running" and loop is not None and loop.healthy()
 
     def _teardown(self) -> None:
         for name in ("_http",):
@@ -509,7 +503,8 @@ class MeshService:
         return self.cache.load() if self.cache is not None and self.state == "running" else None
 
     def status(self) -> dict[str, Any]:
-        out: dict[str, Any] = {"state": self.state, "error": self.error, "errors": self.errors}
+        out: dict[str, Any] = {"state": self.state, "error": self.error, "errors": self.errors,
+                               "healthy": self.healthy()}
         if self.state != "running":
             return out
         view = self.publisher.view
