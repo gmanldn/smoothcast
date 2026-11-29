@@ -152,6 +152,24 @@ def test_staging_refuses_symlink_without_copying_private_target(tmp_path):
     assert not (root / "releases" / COMMIT).exists()
 
 
+def test_staging_refuses_hard_link_without_copying_private_target(tmp_path):
+    source, root, files = sample(tmp_path)
+    victim = tmp_path / "private"
+    victim.write_text("private content")
+    target = source / "src/entry.py"
+    target.unlink()
+    try:
+        os.link(victim, target)
+    except (OSError, NotImplementedError):
+        pytest.skip("hard-link creation is unavailable")
+
+    with pytest.raises(mg.StageError, match="hard link|ordinary private file"):
+        mg.stage_local_snapshot(root, source, COMMIT, files)
+    assert victim.read_text() == "private content"
+    assert not (root / "releases" / COMMIT).exists()
+    assert not list((root / "releases").glob(".staging-*"))
+
+
 @pytest.mark.skipif(os.name != "nt", reason="Windows junction regression")
 def test_staging_refuses_windows_reparse_directory(tmp_path):
     source, root, files = sample(tmp_path)
