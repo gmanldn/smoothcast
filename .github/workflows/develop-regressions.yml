@@ -146,9 +146,15 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  windows-artifact:
+    name: Windows artifact qualification (native and Wine)
+    uses: ./.github/workflows/package.yml
+    with:
+      windows_only: true
+
   verdict:
     name: Exact-SHA regression verdict
-    needs: [portable, selfhosted]
+    needs: [portable, selfhosted, windows-artifact]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -157,11 +163,14 @@ jobs:
         env:
           PORTABLE: ${{ needs.portable.result }}
           SELFHOSTED: ${{ needs.selfhosted.result }}
+          WINDOWS_ARTIFACT: ${{ needs.windows-artifact.result }}
         run: |
           echo "Commit: $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
           echo "Hosted Linux/macOS/Windows: $PORTABLE" >> "$GITHUB_STEP_SUMMARY"
           echo "Optional isolated GTK lane: $SELFHOSTED" >> "$GITHUB_STEP_SUMMARY"
+          echo "Windows artifact (native + Wine): $WINDOWS_ARTIFACT" >> "$GITHUB_STEP_SUMMARY"
           test "$PORTABLE" = success
+          test "$WINDOWS_ARTIFACT" = success
           case "$SELFHOSTED" in
             success) ;;
             skipped) echo "GTK lane skipped: optional isolated public-CI worker not enabled." >> "$GITHUB_STEP_SUMMARY" ;;
