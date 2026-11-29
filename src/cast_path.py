@@ -360,7 +360,7 @@ class CastPathMixin:
                 if receiver_key:
                     learned.record(receiver_key, codec_key, "hls", True)
                 return session, media
-            except Exception:
+            except Exception:  # noqa: BLE001 - cleanup must not mask the primary cast-start failure
                 # Preserve the startup failure; cleanup must not replace it.
                 try:
                     session.stop(device, send_stop=False)
