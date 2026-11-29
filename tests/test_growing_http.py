@@ -88,10 +88,18 @@ def test_unexpected_source_eof_closes_keepalive_response(served):
     # must not strand a Range client until its socket timeout.
     with open(g.path, "r+b") as f:
         f.truncate(2000)
-    req = urllib.request.Request(url, headers={"Range": "bytes=1000-2999"})
-    with urllib.request.urlopen(req, timeout=2) as response:
-        assert response.status == 206
-        assert response.headers["Content-Length"] == "2000"
-        with pytest.raises(http.client.IncompleteRead) as exc:
-            response.read()
-        assert exc.value.partial == DATA[1000:2000]
+    # urllib sends Connection: close, hiding this HTTP/1.1 keepalive bug.
+    from urllib.parse import urlsplit
+
+    target = urlsplit(url)
+    conn = http.client.HTTPConnection(target.hostname, target.port, timeout=2)
+    try:
+        conn.request("GET", target.path, headers={"Range": "bytes=1000-2999"})
+        with conn.getresponse() as response:
+            assert response.status == 206
+            assert response.headers["Content-Length"] == "2000"
+            with pytest.raises(http.client.IncompleteRead) as exc:
+                response.read()
+            assert exc.value.partial == DATA[1000:2000]
+    finally:
+        conn.close()
