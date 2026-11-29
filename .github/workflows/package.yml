@@ -314,7 +314,7 @@ jobs:
         run: |
           sudo dpkg --add-architecture i386
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends wine wine64 wine32:i386 xvfb xauth
+          sudo apt-get install -y --no-install-recommends msitools wine wine64 wine32:i386 xvfb xauth
       - name: Run actual Windows MSI and installed CLI under Wine
         run: |
           xvfb-run -a python3 scripts/ci/smoke_wine_msi.py --candidate-dir candidate --report dist/wine-msi-results.json
