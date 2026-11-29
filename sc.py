@@ -3,7 +3,9 @@
 
 The same Python entry point prepares the project runtime, registers the Linux
 desktop entry and starts the GTK application. `setup/launch.py` is the internal
-GTK startup helper, not a second user-facing launcher.
+GTK startup helper, not a second user-facing launcher. `--clean` (alias
+`--fresh`) stops this user's stale windows and helpers, clears stale stream
+state, then starts clean.
 """
 from __future__ import annotations
 
