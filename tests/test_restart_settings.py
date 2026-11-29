@@ -133,6 +133,7 @@ def test_takeover_before_queued_restart_work_prevents_receiver_commands():
     session.state.mode = "transcode"
     session.state.stream_url = "http://192.0.2.4/movie-owned.m3u8"
     w.session = session
+    w._playback_attempt = object()
     w.device_info = {
         "player_state": "PLAYING",
         "content_id": "http://192.0.2.4/other.m3u8",
@@ -140,8 +141,7 @@ def test_takeover_before_queued_restart_work_prevents_receiver_commands():
     }
     w.device_state = "PLAYING"
     w._join_slate_showing = lambda _info: False
-    cast_attempt = object()
-    w._playback_attempt = cast_attempt
+    cast_attempt = w._playback_attempt
 
     w._restart_at(session, 42.0)
     work, done, _failed = jobs.pop()
@@ -153,7 +153,7 @@ def test_takeover_before_queued_restart_work_prevents_receiver_commands():
     assert result is None
     assert w.external is True
     assert w._restart_token is None
-    assert w._playback_attempt is cast_attempt
+    assert w._playback_attempt is not cast_attempt
     session.stop.assert_not_called()
     session.start_transcode.assert_not_called()
     assert w.busy is False

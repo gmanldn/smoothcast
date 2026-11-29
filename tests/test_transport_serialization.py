@@ -12,13 +12,15 @@ from unittest import mock
 
 from gui_source import handler_globals, main_window_methods
 import hls_pause_recovery
+import playback_state
 
 
 def fixture(mode="direct", *, paused=False, real_deferred_seek=False):
     methods = main_window_methods()
     source = "class Transport:\n" + "\n\n".join(
         textwrap.indent(textwrap.dedent(methods[name]), "    ")
-        for name in ("toggle_play", "seek_to", "stop_stream", "_defer_seek", "_retry_deferred_seek")
+        for name in ("toggle_play", "seek_to", "stop_stream", "_defer_seek",
+                     "_retry_deferred_seek", "_detect_external")
     )
     jobs = []
     timers = []
@@ -34,6 +36,7 @@ def fixture(mode="direct", *, paused=False, real_deferred_seek=False):
         ),
         "castctl": cast,
         "hls_pause_recovery": hls_pause_recovery,
+        "playback_state": playback_state,
         "dlna": dlna,
         "pathlib": pathlib,
         "fmt_time": lambda seconds: str(int(seconds)),
@@ -47,9 +50,11 @@ def fixture(mode="direct", *, paused=False, real_deferred_seek=False):
             self.busy = False
             self._closing = False
             self.external = False
+            self._playback_attempt = object()
+            self._cast_starting = False
             self.device_state = "PAUSED" if paused else "PLAYING"
             self.session = SimpleNamespace(mode=mode, state=SimpleNamespace(
-                file="/film.mkv", device="TV A", title="Film",
+                file="/film.mkv", device="TV A", title="Film", mode=mode,
                 stream_url="http://192.168.1.50:8767/movie.m3u8",
             ))
             self.tracker = mock.Mock()
@@ -81,6 +86,7 @@ def fixture(mode="direct", *, paused=False, real_deferred_seek=False):
             self._test_timers = timers
             self.elapsed_label = mock.Mock()
             self.remaining_label = mock.Mock()
+            self._join_slate_showing = lambda _info: False
 
         def _device(self):
             return self._current_device
@@ -106,6 +112,16 @@ def run_job(jobs):
         done(value)
 
 
+def takeover(window):
+    window.device_info = {
+        "player_state": "PLAYING",
+        "title": "Other app",
+        "content_id": "http://192.168.1.50:8767/other.m3u8",
+    }
+    window.device_state = "PLAYING"
+    window._detect_external()
+
+
 def test_pause_is_single_flight_and_only_updates_tracker_on_success():
     window, jobs, cast, _ = fixture()
     window.toggle_play()
@@ -121,6 +137,83 @@ def test_pause_is_single_flight_and_only_updates_tracker_on_success():
     window.tracker.set_state.assert_called_once_with(False)
     window._stop_monitor.assert_called_once_with(reset=False)
     window._poll_device.assert_called_once()
+
+
+def test_takeover_cancels_pending_play_without_touching_receiver():
+    window, jobs, cast, _ = fixture()
+    window.toggle_play()
+
+    takeover(window)
+    run_job(jobs)
+
+    cast.play.assert_not_called()
+    cast.pause.assert_not_called()
+    assert window.external and not window.busy
+
+
+def test_takeover_cancels_pending_seek_without_touching_receiver():
+    window, jobs, cast, _ = fixture()
+    window.seek_to(42)
+
+    takeover(window)
+    run_job(jobs)
+
+    cast.seek.assert_not_called()
+    assert window.external and not window.busy
+
+
+def test_takeover_cancels_pending_stop_and_keeps_new_app_running():
+    window, jobs, cast, _ = fixture()
+    session = window.session
+    session.stop = mock.Mock()
+    window._record_watch = mock.Mock()
+    window._stop_monitor = mock.Mock()
+    window._set_levels_hint = mock.Mock()
+    window._rebuild_queue = mock.Mock()
+    window._finished_handled = False
+    window.stop_stream()
+
+    takeover(window)
+    run_job(jobs)
+
+    cast.stop.assert_not_called()
+    cast.info.assert_not_called()
+    session.stop.assert_called_once_with("TV A", send_stop=False)
+    assert window.external and not window.busy
+
+
+def test_external_playback_does_not_accept_a_new_transport_stop():
+    window, jobs, cast, _ = fixture()
+    window.session = None
+    takeover(window)
+
+    window.stop_stream()
+
+    assert not jobs
+    cast.stop.assert_not_called()
+
+
+def test_explicit_cast_attempt_survives_takeover_poll_during_start():
+    window, _, _, _ = fixture()
+    attempt = object()
+    window._playback_attempt = attempt
+    window._cast_starting = True
+
+    takeover(window)
+
+    assert window._playback_attempt is attempt
+
+
+def test_transport_play_is_not_scheduled_for_already_external_playback():
+    window, jobs, cast, _ = fixture()
+    window.session = None
+    takeover(window)
+
+    window.toggle_play()
+
+    assert not jobs
+    cast.play.assert_not_called()
+    cast.pause.assert_not_called()
 
 
 def test_play_failure_never_falsely_updates_tracker_or_monitor():

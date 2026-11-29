@@ -451,6 +451,8 @@ class DeviceDiscoveryController:
         # receiver. This token is separate from a deliberate new cast attempt.
         if getattr(w, "_restart_token", None) is not None:
             w._restart_token = None
+        if not getattr(w, "_cast_starting", False):
+            w._playback_attempt = object()
         w.external = True
         w.tracker.clear()
         w._external_runtime = None
