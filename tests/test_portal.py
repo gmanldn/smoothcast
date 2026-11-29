@@ -2071,7 +2071,7 @@ let shortcutState,queueRevision,busy=false,statusFailures=0;
 const document={querySelectorAll:()=>[]},window={};
 const matchingBuild=()=>true,acceptRoomSnapshot=()=>true;
 const noop=()=>{};
-const applyAccentPreset=noop,renderPlaybackToggle=noop,monitorText=noop,playbackFeedback=noop,
+const applyAccentPreset=noop,renderPlaybackToggle=noop,monitorText=(id,value)=>{$(id).textContent=String(value)},playbackFeedback=noop,
 mediaKindLabel=noop,syncMediaSession=noop,trackPlayhead=noop,renderQueueDestination=noop,
 renderQueue=noop,renderHomeQueue=noop,renderRoomTransfers=noop,renderLibraryCopies=noop,
 renderLinkJobs=noop,renderRoom=noop,renderPeers=noop,renderNetworkActivity=noop,
@@ -2086,12 +2086,17 @@ paintPlayhead();
 assert.equal($("progress").value,10,"real progress must advance");
 assert.equal($("seek").value,65);
 assert.equal($("elapsed").textContent,"65","timer overwrote drag preview");
-applyStatus({state:{position:12,duration:100,can_seek:true}});
+applyStatus({state:{position:12,duration:100,can_seek:true,active:true,title:"Film A",receiver:"Lounge TV",media_kind:"video"}});
+assert.equal($("title").textContent,"Film A");
+assert.equal($("glanceTitle").textContent,"Film A");
+assert.equal($("glanceWhere").textContent,"Lounge TV");
 assert.equal($("progress").value,12);
 assert.equal($("seek").value,65);
 assert.equal($("elapsed").textContent,"65","snapshot overwrote drag preview");
 editingControls.delete("seek");
 applyStatus({state:{position:14,duration:100,can_seek:true}});
+assert.equal($("glanceTitle").textContent,"Nothing playing");
+assert.equal($("glanceWhere").textContent,"No TV or speaker yet");
 assert.equal($("seek").value,14);
 assert.equal($("elapsed").textContent,"14");
 playhead.s.position=15;paintPlayhead();

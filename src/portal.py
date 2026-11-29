@@ -2317,6 +2317,30 @@ body:has(#dashboard:not([hidden])[data-room-blade]:not([data-room-blade="homePan
 .glance-tile{background:var(--card);border:1px solid var(--line);border-radius:var(--sc-radius-md);padding:var(--sc-space-md);min-width:0}
 .glance-label{display:block;color:var(--accent);font-size:.75rem;font-weight:800;letter-spacing:1px;text-transform:uppercase;margin-bottom:4px}
 .glance-tile strong{display:block;font-size:1.05rem;overflow-wrap:anywhere}
+#homePanel .glance{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-bottom:10px}
+#homePanel .glance-tile{padding:10px 12px}
+#homePanel .glance-label{letter-spacing:.04em;margin-bottom:2px}
+#homePanel .glance-tile strong,#homePanel .glance-tile a{font-size:.92rem;overflow-wrap:anywhere}
+.home-workspace,.home-player-column{display:grid;gap:10px;min-width:0;align-content:start}
+.home-workspace>section,.home-player-column>section{min-width:0;margin:0;box-shadow:none}
+#homePanel #quickCastCard,#homePanel #playback{margin:0;padding:14px}
+#homePanel #playback{background-image:none}
+#homePanel #playback .actions button{min-height:44px}
+#homePanel #queuePanel{padding:14px}
+#homePanel .home-actions{grid-template-columns:repeat(2,minmax(0,1fr));margin:0;gap:6px}
+#homePanel .home-action{overflow-wrap:anywhere}
+#homePanel #queuePanel .contribute{padding:10px;margin-bottom:10px}
+#homePanel #queuePanel .queue-add-links{grid-template-columns:repeat(auto-fit,minmax(min(100%,100px),1fr));margin-top:6px;gap:6px}
+#homePanel #queuePanel .queue-add-links a{padding:8px;min-height:44px}
+#homePanel #queuePanel .queue-add-links span{font-size:.75rem}
+#homePanel #queuePanel .section-desc{margin-bottom:6px}
+body:has(#dashboard:not([hidden])) #roomInvite{padding:10px 14px;margin-bottom:6px;gap:12px;box-shadow:none}
+body:has(#dashboard:not([hidden])) #roomInvite .invite-qr img{width:96px;height:96px;padding:6px}
+body:has(#dashboard:not([hidden])) #roomInvite .room-link{margin-top:6px}
+body:has(#dashboard:not([hidden])) #roomInvite .invite-how{font-size:.85rem}
+@media(min-width:820px){#homePanel .glance{grid-template-columns:repeat(4,minmax(0,1fr))}
+.home-workspace{grid-template-columns:minmax(0,5fr) minmax(0,6fr);align-items:start}}
+@media(max-width:360px){#homePanel .home-actions{grid-template-columns:minmax(0,1fr)}}
 </style></head><body><noscript><p style="margin:0;padding:14px 16px;text-align:center;font:16px/1.4 system-ui,sans-serif">SmoothCast needs JavaScript to work. Turn it on in your browser settings, then reload this page.</p></noscript><header class="app-bar" id="appBar"><a class="home-btn" id="homeButton" href="#roomTop" title="Back to the top of the room"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M12 3.2 2.6 11a1 1 0 0 0 1.3 1.5l.8-.7V20a1 1 0 0 0 1 1h4.3v-5.5h4v5.5h4.3a1 1 0 0 0 1-1v-8.2l.8.7a1 1 0 1 0 1.3-1.5z"/></svg><span>Home</span></a><div class="brand"><a class="site-mark" id="homeLogo" href="#roomTop" aria-label="SmoothCast home" title="SmoothCast home">S</a><h1>SmoothCast</h1><span class="sc-version" id="scVersion" aria-label="Host version __SC_VERSION__">__SC_VERSION__</span><!--SC_DEMO--></div><button type="button" class="update-btn" id="updateBtn" hidden></button><a class="bar-now" id="barNow" href="#playback" hidden><span class="bar-dot" aria-hidden="true"></span><span class="bar-now-text"><span class="bar-now-label">Now playing</span> <span id="barNowTitle"></span></span></a></header><main><p class="site-intro" id="roomTop" tabindex="-1">Watch, listen and build the queue together, on your own Wi-Fi.</p>
 <div id="updateNotice" role="alert" hidden><strong>SmoothCast was updated</strong><p>Reload to reconnect safely.</p><button id="reloadNow" type="button">Reload page</button></div>
 <section id="login" aria-labelledby="joinTitle"><p class="eyebrow">Welcome to the shared room</p><h2 id="joinTitle">Join the house</h2>
@@ -2336,7 +2360,6 @@ body:has(#dashboard:not([hidden])[data-room-blade]:not([data-room-blade="homePan
 <section id="homePanel" aria-labelledby="homeHeading">
 <div class="room-heading"><div class="home-room-title"><h2 id="homeHeading" tabindex="-1">Your room</h2><a id="roomRenameLink" href="#roomNameForm" hidden>Rename</a></div><span class="home-lead"><span id="joinedAs" aria-live="polite"></span> · <a href="#nameForm">Change my display name</a></span></div>
 __SC_ROOM_GLANCE__
-<div class="actions"><button id="subtitlesOpen" type="button" class="primary-action">Subtitles</button></div>
 <dialog id="subtitlesDialog" aria-labelledby="subtitlesHeading">
 <h2 id="subtitlesHeading">Subtitles</h2>
 <div class="actions"><button id="subtitlesToggle" type="button" disabled>Toggle captions</button></div>
@@ -2345,8 +2368,9 @@ __SC_ROOM_GLANCE__
 <p id="subtitleFeedback" role="status"></p>
 <form method="dialog"><button type="submit" class="secondary">Done</button></form>
 </dialog>
+<div class="home-workspace"><div class="home-player-column">
 <section id="quickCastCard" aria-labelledby="quickCastHeading">
-<h2 id="quickCastHeading">Start playing</h2>
+<h2 id="quickCastHeading">Cast or add media</h2>
 <div class="actions"><button id="uploadCastNow" class="primary-action" type="button" aria-describedby="quickCastStatus">Choose a file to cast</button><a href="#screensPanel" id="homeChooseScreen">Choose a TV or speaker</a><a href="#uploadCard" id="quickQueueUpload">Add media to Up Next</a></div>
 <p id="quickCastStatus" class="field-hint" role="status" aria-live="polite">Choose a file first. SmoothCast asks you to confirm a screen before sending it.</p>
 </section>
@@ -2358,7 +2382,7 @@ __SC_ROOM_GLANCE__
 <label for="seek">Playback position</label><p id="seekHelp" class="field-hint">Seeking needs a connected TV or speaker and a known length.</p>
 <input id="seek" type="range" min="0" max="1" value="0" aria-describedby="seekHelp" title="Seek within the current film or track" disabled>
 <div class="actions"><button data-action="play_pause" title="Play or pause for everyone watching this TV or speaker">Play / pause</button><button class="secondary" data-action="stop" title="Stop playing on the TV or speaker">Stop</button><button class="secondary" data-action="previous" title="Go to the previous item for everyone">Previous</button><button class="secondary" data-action="next" title="Skip to the next item for everyone">Next</button></div>
-<div id="chapterRow" hidden><label for="chapterJump">Chapter</label><select id="chapterJump" disabled title="Jump to a chapter of the current film"></select></div><div class="actions" role="group" aria-label="Fine playback controls"><button id="seekBackTen" type="button" class="secondary" disabled aria-label="Seek back 10 seconds">−10 s</button><button id="seekForwardTen" type="button" class="secondary" disabled aria-label="Seek forward 10 seconds">+10 s</button><button id="toggleMute" type="button" class="secondary" disabled>Toggle mute</button></div>
+<div id="chapterRow" hidden><label for="chapterJump">Chapter</label><select id="chapterJump" disabled title="Jump to a chapter of the current film"></select></div><div class="actions" role="group" aria-label="Fine playback controls"><button id="seekBackTen" type="button" class="secondary" disabled aria-label="Seek back 10 seconds">−10 s</button><button id="seekForwardTen" type="button" class="secondary" disabled aria-label="Seek forward 10 seconds">+10 s</button><button id="toggleMute" type="button" class="secondary" disabled>Toggle mute</button><button id="subtitlesOpen" type="button" class="secondary">Subtitles</button></div>
 <label for="volume">TV or speaker volume</label><span class="field-hint" id="volumeHelp" hidden>Changes the volume on the TV or speaker, not this device.</span>
 <input id="volume" type="range" min="0" max="100" value="0" aria-describedby="volumeHelp" title="Change the TV or speaker volume" disabled><p id="volumeText" class="muted">—</p>
 <details class="help"><summary>Explain playback controls</summary><div class="help-body"><p><strong>Play / pause</strong> resumes or pauses the TV or speaker. <strong>Stop</strong> ends its current playback. <strong>Previous</strong> and <strong>Next</strong> change what everybody hears or sees.</p><p><strong>Seek</strong> changes the current position without changing the shared queue. If a control is dimmed, the TV or speaker is not ready or cannot do that.</p></div></details>
@@ -2368,7 +2392,7 @@ __SC_ROOM_GLANCE__
 <a class="home-action" id="homeYoutube" href="#queuePanel" data-home-link="youtube" title="Open the add-link box to paste a YouTube video URL"><span class="home-icon" aria-hidden="true">▶</span><strong>Cast a YouTube link</strong><span>Paste a YouTube video URL</span></a>
 <a class="home-action" id="homeMagnet" href="#queuePanel" data-home-link="magnet" title="Open the add-link box to paste a magnet link"><span class="home-icon" aria-hidden="true">🧲</span><strong>Cast a magnet link</strong><span>Paste a torrent magnet link</span></a>
 <a class="home-action" id="homeFind" href="#findPanel" title="Search the house libraries and YouTube"><span class="home-icon" aria-hidden="true">🔍</span><strong>Find something</strong><span>Search the house and YouTube</span></a>
-</div>
+</div></div>
 <section id="queuePanel" aria-labelledby="queueHeading"><div class="room-heading"><h2 id="queueHeading" tabindex="-1">Shared Up Next</h2><span id="queueCount" class="muted"></span></div>
 <div class="quick-links"><a href="#meshPanel" id="queueMeshLink" hidden>Mesh targets</a></div>
 <div class="contribute" aria-labelledby="contributeHeading"><h3 id="contributeHeading">Add something to play</h3><p class="field-hint">Choose a file, paste a link or find media. Up Next keeps current playback uninterrupted.</p><div class="queue-add-links"><a href="#uploadCard" id="openUploadEntry"><strong>Choose files</strong><span>From your phone or computer</span></a><a href="#linkAcquisition" id="openLinkAcquisition"><strong>Paste a video link</strong><span>YouTube or magnet</span></a><a href="#findPanel" id="openFindEntry"><strong>Find media</strong><span>Shared libraries and YouTube</span></a></div></div>
@@ -2428,7 +2452,7 @@ __SC_ROOM_GLANCE__
 <section id="linkJobPanel" aria-labelledby="linkJobsHeading" hidden><h4 id="linkJobsHeading">Downloads</h4><ul id="linkJobs" aria-label="Room downloads"></ul></section>
 </details>
 <details class="help"><summary>What do the queue buttons mean?</summary><div class="help-body"><p><strong>Vote</strong> shows you want this item played; it does not automatically reorder the queue. <strong>Play now</strong> starts the item on the TV or speaker; <strong>Next</strong> moves it to be played after the current item.</p><p><strong>↑ / ↓</strong> move a waiting item earlier or later. <strong>×</strong> removes it from Up Next. <strong>Clear Up Next</strong> empties waiting items without stopping the currently playing item.</p><p>If someone else edits the queue at the same time, SmoothCast refreshes before letting you retry.</p></div></details>
-</section>
+</section></div>
 <div class="home-grid">
 <details class="home-card"><summary>In the room</summary><div id="homePeople" class="participants"></div><div class="quick-links"><a href="#peoplePanel">See everyone</a></div></details>
 </div>
@@ -2900,8 +2924,8 @@ function renderPlaybackToggle(state){
   if(!button)return;
   const [label,description]=playbackToggleCopy(state);
   if(button.textContent!==label)button.textContent=label;
-  button.title=description;
-  button.setAttribute("aria-label",description);
+  if(button.title!==description)button.title=description;
+  if(button.getAttribute("aria-label")!==description)button.setAttribute("aria-label",description);
 }
 function showJoinedRoom(){
   const entering=$("dashboard").hidden;
@@ -3208,8 +3232,8 @@ function renderQueueDestination(state){
   const target=state.receiver||"No casting target selected";
   const playing=playbackFeedback(state)||(state.state_label||"Playback state unavailable")+(state.active&&state.title?" · "+state.title:"");
   const liveTarget=$("liveRoomTarget"),livePlayback=$("liveRoomPlayback");
-  if(liveTarget)liveTarget.textContent=target;
-  if(livePlayback)livePlayback.textContent=playing;
+  if(liveTarget&&liveTarget.textContent!==target)liveTarget.textContent=target;
+  if(livePlayback&&livePlayback.textContent!==playing)livePlayback.textContent=playing;
   // The mesh panel owns visibility. Never infer remote readiness from room selection.
   if(mesh){const details=$("meshDetails");mesh.hidden=!details||details.hidden;}
 }
@@ -3224,8 +3248,12 @@ function renderSharedQueue(s){
   const revision=Number.isSafeInteger(s.queue_revision)?s.queue_revision:0;
   renderQueue(s.queue,revision);
   const qTotal=Number.isSafeInteger(s.queue_total)&&s.queue&&s.queue_total>s.queue.length?s.queue_total:0;
-  $("queueCount").textContent=s.queue&&s.queue.length?(qTotal?`${s.queue.length} of ${qTotal} shown`:`${s.queue.length} waiting`):"";$("clearQueue").disabled=!s.queue||!s.queue.length;
-  renderGlanceQueue(s.queue);
+  const count=$("queueCount"),clear=$("clearQueue");
+  const text=s.queue&&s.queue.length?(qTotal?`${s.queue.length} of ${qTotal} shown`:`${s.queue.length} waiting`):"";
+  if(count.textContent!==text)count.textContent=text;
+  const empty=!s.queue||!s.queue.length;
+  if(clear.disabled!==empty)clear.disabled=empty;
+  renderGlanceQueue(s.queue,qTotal||undefined);
 }
 function applyStatus(d){
   if(!matchingBuild(d))return false;
@@ -3251,10 +3279,13 @@ function applyStatus(d){
     {const al=$("activityLog"),a=Array.isArray(s.activity)?s.activity:[],sig=a.map(x=>x.seq+":"+x.text).join("|");if(al&&al.dataset.sig!==sig){al.dataset.sig=sig;const stick=al.scrollTop+al.clientHeight>=al.scrollHeight-4;al.replaceChildren(...a.map(x=>{const li=document.createElement("li");li.dataset.level=x.level;li.textContent=new Date(x.at*1000).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit",second:"2-digit"})+"  "+x.text;return li}));if(stick)al.scrollTop=al.scrollHeight}}
     {const rb=$("recoveryBanner"),r=s.recovery;if(rb){const on=!!(r&&r.show);rb.hidden=!on;rb.dataset.level=on?r.level:"";rb.textContent=on?r.title+" — "+r.detail:""}}
     monitorText("state",playbackFeedback(s)||(!s.active&&s.preparing?"Preparing playback":s.state_label||"State unavailable"));
-    monitorText("title",s.active?(s.title||"Media title unavailable"):s.preparing?"Preparing playback…":"Nothing playing");
+    const titleCopy=s.active?(s.title||"Media title unavailable"):s.preparing?"Preparing playback…":"Nothing playing";
+    monitorText("title",titleCopy);monitorText("glanceTitle",titleCopy);
     {const h=$("idleHint");if(h)h.hidden=!!(s.active||s.preparing)||["OFFLINE","ERROR","UNKNOWN","EXTERNAL"].includes(String(s.state||"").toUpperCase())}
     {const d=$("nowDetails"),parts=[];if(s.active&&typeof s.media_details==="string"&&s.media_details)parts.push(s.media_details);if(s.active&&typeof s.media_size==="string"&&s.media_size)parts.push(s.media_size);const t=parts.join(" · ");if(d){d.textContent=t;d.hidden=!t}}
-    monitorText("receiver","Playing on: "+(s.receiver||"—")+(s.active&&mediaKindLabel(s.media_kind)?" · "+mediaKindLabel(s.media_kind):""));
+    const receiverCopy=(s.receiver||"—")+(s.active&&mediaKindLabel(s.media_kind)?" · "+mediaKindLabel(s.media_kind):"");
+    monitorText("receiver","Playing on: "+receiverCopy);
+    monitorText("glanceWhere",s.receiver?receiverCopy:"No TV or speaker yet");
     // Optional lock-screen integration must not prevent core room controls.
     try{syncMediaSession(s)}catch(_){}monitorText("transferRoomState",(s.receiver||"No TV or speaker chosen")+" · "+(s.state_label||"State unavailable"));
 const duration=Number(s.duration)||0,position=Number(s.position)||0;$("progress").max=duration||1;$("progress").value=Math.min(position,duration||position);if(!editingControls.has("seek")){$("seek").max=duration||1;$("seek").value=Math.min(position,duration||position);$("seek").disabled=!s.can_seek||!duration;$("elapsed").textContent=clock(position);}$("duration").textContent=typeof s.length_label==="string"&&s.length_label?s.length_label:(duration>0?clock(duration):(s.active?"length not reported":"—"));{const pr=$("progress");if(s.active&&!(duration>0)&&s.state==="PLAYING")pr.removeAttribute("value");}trackPlayhead(s);if(!editingControls.has("volume")){$("volume").disabled=s.volume==null;$("volume").value=s.volume||0;$("volumeText").textContent=s.volume==null?"Volume unavailable":`${s.volume}%`;}
@@ -3310,10 +3341,7 @@ const activityLines=new Map();
 let lastRoom=null,participantRenderKey=null;
 function renderGlance(room){
   const set=(id,text)=>{const el=$(id);if(el&&el.textContent!==text)el.textContent=text};
-  const title=$("title"),receiver=$("receiver");
-  set("glanceTitle",title&&title.textContent.trim()||"Nothing playing");
-  const where=(receiver&&receiver.textContent||"").replace(/^Playing on:\s*/,"").trim();
-  set("glanceWhere",where&&where!=="—"?where:"No TV or speaker yet");
+  // Playback glance is committed with the authoritative playback snapshot below.
   const people=Array.isArray(room&&room.participants)?room.participants:[];
   const me=room&&room.me&&room.me.id;
   const names=people.filter(p=>p.online&&p.id!==me).map(p=>typeof p.name==="string"?p.name.trim():"").filter(Boolean);
@@ -3321,12 +3349,15 @@ function renderGlance(room){
   if(names.length>2)who+=` +${names.length-2} more`;
   set("glanceWho",who);
 }
-function renderGlanceQueue(items){
+function renderGlanceQueue(items,total){
   const link=$("glanceQueue");if(!link)return;
   const rows=Array.isArray(items)?items:[],first=rows[0];
   const title=first&&typeof first.title==="string"&&first.title.trim()?first.title.trim():"Media";
-  link.textContent=rows.length?(title+(rows.length>1?` · +${rows.length-1} more`:"")):"Nothing waiting";
-  link.setAttribute("aria-label",rows.length?`Up Next: ${title}${rows.length>1?`, ${rows.length-1} more waiting`:""}. Open queue`:"Up Next is empty. Open queue");
+  const more=Math.max(0,(Number.isSafeInteger(total)?Math.max(total,rows.length):rows.length)-1);
+  const text=rows.length?(title+(more?` · +${more} more`:"")):"Nothing waiting";
+  const label=rows.length?`Up Next: ${title}${more?`, ${more} more waiting`:""}. Open queue`:"Up Next is empty. Open queue";
+  if(link.textContent!==text)link.textContent=text;
+  if(link.getAttribute("aria-label")!==label)link.setAttribute("aria-label",label);
 }
 let hostSettingsLoaded=false,hostSettingsLoading=false;
 function renderHostSettings(values){
