@@ -18,6 +18,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parent
 CHANNEL = "develop"
@@ -199,6 +200,94 @@ def _handoff_quit(timeout: float = 20.0) -> bool:
     return False
 
 
+def _trusted_provenance(target: str) -> bool:
+    """Verify the selected immutable commit against the existing source trust policy."""
+    sys.path.insert(0, str(ROOT / "setup"))
+    try:
+        import managed_source
+        return managed_source.signed_provenance(ROOT, target)
+    except Exception:  # noqa: BLE001 - unknown trust state must not update
+        return False
+
+
+def _stage_handoff_target(installed: Path, target: str, runtime: Path) -> bool:
+    """Trust, stage and health-check an immutable generation before handoff."""
+    try:
+        import managed_generations
+        import managed_probe
+        import managed_source
+        stamp = managed_source.commit_display_date(ROOT, target)
+        if stamp is None:
+            print("The requested build timestamp could not be verified; playback is untouched.")
+            return False
+        with tempfile.TemporaryDirectory(prefix="smoothcast-bounce-") as scratch:
+            entries = managed_source.export_manifest(ROOT, target, Path(scratch))
+            managed_source.require_free_space(installed, entries)
+            staged = managed_generations.stage_local_snapshot(
+                installed, Path(scratch) / "tree", target, entries, commit_date=stamp)
+        if staged.name != target:
+            print("The staged generation does not match the requested SHA; playback is untouched.")
+            return False
+        if managed_probe.default_probe(staged, fallback_python=runtime) is not True:
+            print("The staged build failed its GUI-free health probe; playback is untouched.")
+            return False
+        return True
+    except Exception as exc:  # noqa: BLE001 - all uncertainty must defer before handoff
+        print(f"Could not stage a trusted managed build ({type(exc).__name__}); playback is untouched.")
+        return False
+
+
+def _activate_handoff_target(installed: Path, target: str, runtime: Path) -> bool:
+    """Switch one verified generation after the old primary has yielded."""
+    sys.path.insert(0, str(ROOT / "setup"))
+    try:
+        import managed_activation
+        import managed_probe
+
+        managed_activation.activate(
+            installed, target,
+            probe=lambda release: managed_probe.default_probe(
+                release, fallback_python=runtime),
+            runtime=runtime)
+        return True
+    except Exception:  # noqa: BLE001 - activation rolls back or launcher recovery settles it
+        return False
+
+
+def _run_handoff(target: str) -> tuple[str, Path | None]:
+    """Serialize staging, cooperative handoff and reference switch per install."""
+    sys.path.insert(0, str(ROOT / "setup"))
+    try:
+        import install_location
+        import managed_probe
+        import sc
+
+        platform = sc._target()
+        installed = sc._installed_root(platform) if platform else None
+        if installed is None:
+            print("No registered managed install is available for a safe live handoff.")
+            return "preflight_failed", None
+        installed = Path(installed).resolve()
+        with install_location.update_lock(installed):
+            runtime = managed_probe.install_runtime(installed)
+            if runtime is None:
+                print("No install-owned runtime is available for a safe live handoff.")
+                return "preflight_failed", installed
+            if not _stage_handoff_target(installed, target, runtime):
+                return "preflight_failed", installed
+            print(f"Prepared {target[:12]}; the active generation is unchanged.")
+            print("Preserving playback…")
+            if not _handoff_quit():
+                print("The running SmoothCast did not hand off; it and its playback are untouched.")
+                return "handoff_failed", installed
+            if not _activate_handoff_target(installed, target, runtime):
+                return "activation_failed", installed
+        return "activated", installed
+    except Exception as exc:  # noqa: BLE001 - lock and install uncertainty fail closed
+        print(f"Could not prepare the managed handoff ({type(exc).__name__}); playback is untouched.")
+        return "preflight_failed", None
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--dry-run", action="store_true", help="report the plan; change nothing")
@@ -230,21 +319,17 @@ def main(argv: list[str] | None = None) -> int:
     print(message)
     if args.dry_run or action in ("refuse", "defer", "noop"):
         return 1 if action == "refuse" else 0
+    if action in ("handoff", "update") and not _trusted_provenance(target or ""):
+        print("The requested build has no trusted signed provenance; nothing changed.")
+        return 1
     if action == "handoff":
-        if head != target:
-            merged = _git("merge", "--ff-only", "--quiet", target or "", timeout=60.0)
-            if merged is None or merged.returncode != 0:
-                print("Could not apply the update cleanly; nothing was changed.")
-                return 1
-            print(f"Prepared {(target or '')[:12]}.")
-        print("Preserving playback…")
-        if not _handoff_quit():
-            print("The running SmoothCast did not hand off; it and its playback are untouched.")
+        state, _installed = _run_handoff(target or "")
+        if state == "preflight_failed" or state == "handoff_failed":
             return 1
         try:
-            if not _prepare_install(target or "", handoff=True):
-                print("Could not verify the new build; no replacement was started. "
-                      "Run sc.py to re-adopt the playing stream.")
+            if state == "activation_failed":
+                print("Could not activate the staged build; restarting the current generation.")
+                _launch()
                 return 1
             print("Restarting controls…")
             _launch()

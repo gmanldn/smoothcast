@@ -173,31 +173,95 @@ def test_failed_handoff_does_not_launch_replacement(monkeypatch, capsys):
     monkeypatch.setattr(bounce, "_saved_playback", lambda: True)
     monkeypatch.setattr(bounce, "qualified_handoff", lambda: True)
     monkeypatch.setattr(bounce, "_running", lambda: True)
-    monkeypatch.setattr(bounce, "_handoff_quit", lambda: False)
+    monkeypatch.setattr(bounce, "_trusted_provenance", lambda _target: True)
+    monkeypatch.setattr(bounce, "_run_handoff", lambda _target: ("handoff_failed", Path("install")))
     launched = []
     monkeypatch.setattr(bounce, "_launch", lambda: launched.append(True))
 
     assert bounce.main(["--local", "--restart"]) == 1
     assert not launched
-    assert "did not hand off" in capsys.readouterr().out
+    capsys.readouterr()
 
 
-def test_failed_install_verification_after_handoff_does_not_launch(monkeypatch, capsys):
+def test_preflight_failure_keeps_old_primary_and_playback(monkeypatch, capsys):
     monkeypatch.setattr(bounce, "_out", lambda *args: A)
     monkeypatch.setattr(bounce, "_git", lambda *args, **kw: subprocess.CompletedProcess(args, 0, "", ""))
     monkeypatch.setattr(bounce, "_saved_playback", lambda: True)
     monkeypatch.setattr(bounce, "qualified_handoff", lambda: True)
     monkeypatch.setattr(bounce, "_running", lambda: True)
-    monkeypatch.setattr(bounce, "_handoff_quit", lambda: True)
-    monkeypatch.setattr(bounce, "_prepare_install", lambda *args, **kwargs: False)
+    monkeypatch.setattr(bounce, "_trusted_provenance", lambda _target: True)
+    monkeypatch.setattr(bounce, "_run_handoff", lambda _target: ("preflight_failed", None))
     launched = []
     monkeypatch.setattr(bounce, "_launch", lambda: launched.append(True))
 
     assert bounce.main(["--local", "--restart"]) == 1
     assert not launched
-    output = capsys.readouterr().out
-    assert "Could not verify the new build" in output
-    assert "Run sc.py to re-adopt" in output
+    capsys.readouterr()
+
+
+def test_handoff_stages_before_quit_and_activates_after(monkeypatch, tmp_path):
+    import contextlib
+    import install_location
+    import managed_probe
+    import sc
+
+    monkeypatch.setattr(sc, "_target", lambda: "linux")
+    monkeypatch.setattr(sc, "_installed_root", lambda _platform: tmp_path / "install")
+    events = []
+
+    @contextlib.contextmanager
+    def lock(installed):
+        events.append(("lock+", installed))
+        yield
+        events.append(("lock-", installed))
+
+    monkeypatch.setattr(install_location, "update_lock", lock)
+    installed, runtime = tmp_path / "install", tmp_path / "install" / ".venv/bin/python"
+    monkeypatch.setattr(managed_probe, "install_runtime", lambda _root: runtime)
+    monkeypatch.setattr(bounce, "_stage_handoff_target",
+                        lambda root, target, python: events.append(("stage", root, target, python)) or True)
+    monkeypatch.setattr(bounce, "_handoff_quit", lambda: events.append(("quit",)) or True)
+    monkeypatch.setattr(bounce, "_activate_handoff_target",
+                        lambda root, target, python: events.append(("activate", root, target, python)) or True)
+
+    state, root = bounce._run_handoff(A)
+
+    assert (state, root) == ("activated", installed)
+    assert events == [
+        ("lock+", installed), ("stage", installed, A, runtime), ("quit",),
+        ("activate", installed, A, runtime), ("lock-", installed),
+    ]
+
+
+def test_main_launches_only_after_handoff_transaction_activates(monkeypatch):
+    monkeypatch.setattr(bounce, "_out", lambda *args: A)
+    monkeypatch.setattr(bounce, "_git", lambda *args, **kw: subprocess.CompletedProcess(args, 0, "", ""))
+    monkeypatch.setattr(bounce, "_saved_playback", lambda: True)
+    monkeypatch.setattr(bounce, "qualified_handoff", lambda: True)
+    monkeypatch.setattr(bounce, "_running", lambda: True)
+    monkeypatch.setattr(bounce, "_trusted_provenance", lambda _target: True)
+    monkeypatch.setattr(bounce, "_run_handoff", lambda _target: ("activated", Path("install")))
+    launched = []
+    monkeypatch.setattr(bounce, "_launch", lambda: launched.append(True))
+
+    assert bounce.main(["--local", "--restart"]) == 0
+    assert launched == [True]
+
+
+def test_activation_failure_relaunches_current_generation(monkeypatch, capsys):
+    monkeypatch.setattr(bounce, "_out", lambda *args: A)
+    monkeypatch.setattr(bounce, "_git", lambda *args, **kw: subprocess.CompletedProcess(args, 0, "", ""))
+    monkeypatch.setattr(bounce, "_saved_playback", lambda: True)
+    monkeypatch.setattr(bounce, "qualified_handoff", lambda: True)
+    monkeypatch.setattr(bounce, "_running", lambda: True)
+    monkeypatch.setattr(bounce, "_trusted_provenance", lambda _target: True)
+    monkeypatch.setattr(bounce, "_run_handoff", lambda _target: ("activation_failed", Path("install")))
+    launched = []
+    monkeypatch.setattr(bounce, "_launch", lambda: launched.append(True))
+
+    assert bounce.main(["--local", "--restart"]) == 1
+    assert launched == [True]
+    assert "restarting the current generation" in capsys.readouterr().out
 
 
 def test_quit_request_spawn_failure_clears_intent(tmp_path, monkeypatch):
