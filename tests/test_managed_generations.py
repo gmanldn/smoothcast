@@ -1,6 +1,7 @@
 """Offline source generation staging never mutates a running installation."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -8,6 +9,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+from threading import Barrier
 
 import pytest
 
@@ -50,6 +52,39 @@ def test_stages_immutable_generation_without_touching_active_install(tmp_path):
     with pytest.raises(mg.StageError, match="already exists"):
         mg.stage_local_snapshot(root, source, COMMIT, files)
     assert (root / "current").read_text() == "old-verified-generation"
+
+
+def test_concurrent_staging_of_same_commit_publishes_only_one_generation(
+        tmp_path, monkeypatch):
+    source, root, files = sample(tmp_path)
+    barrier = Barrier(2)
+    copy_one = mg._copy_one
+
+    def synchronized_copy(*args):
+        copy_one(*args)
+        barrier.wait(timeout=5)
+
+    monkeypatch.setattr(mg, "_copy_one", synchronized_copy)
+
+    def stage():
+        try:
+            return mg.stage_local_snapshot(root, source, COMMIT, files)
+        except Exception as exc:  # one racing publisher must fail closed
+            return exc
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        outcomes = list(pool.map(lambda _index: stage(), range(2)))
+
+    published = [outcome for outcome in outcomes if isinstance(outcome, Path)]
+    rejected = [outcome for outcome in outcomes if isinstance(outcome, Exception)]
+    assert published == [root / "releases" / COMMIT]
+    assert len(rejected) == 1
+    assert (published[0] / "src" / "entry.py").read_bytes() == (
+        source / "src" / "entry.py"
+    ).read_bytes()
+    assert (root / "current").read_text() == "old-verified-generation"
+    assert (root / "previous").read_text() == "previous-verified-generation"
+    assert list((root / "releases").iterdir()) == [published[0]]
 
 
 def test_rejects_candidate_supplied_build_marker(tmp_path):
