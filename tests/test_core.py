@@ -9,6 +9,8 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from unittest import mock
 
@@ -91,6 +93,41 @@ class CastctlTests(unittest.TestCase):
 
 
 class StreamerTests(unittest.TestCase):
+    def test_default_trim_schedules_stalled_analysis_without_waiting_or_crossing_titles(self):
+        with tempfile.TemporaryDirectory() as directory:
+            first = Path(directory) / "first.mkv"
+            second = Path(directory) / "second.mkv"
+            first.write_bytes(b"one")
+            second.write_bytes(b"two")
+            started = threading.Event()
+            release = threading.Event()
+
+            def stalled_measure(path, *_args):
+                started.set()
+                release.wait(2)
+                if path == str(first):
+                    key = streamer._volume_cache_key(path, 60, 0)
+                    with streamer._VOLUME_LOCK:
+                        streamer._VOLUME_CACHE[key] = -30.0
+                    return -30.0
+                return None
+
+            with mock.patch.object(streamer, "measure_mean_volume", side_effect=stalled_measure):
+                self.assertEqual(streamer._cached_auto_trim_gain(str(first), "dialogue"), 0.0)
+                self.assertTrue(started.wait(1))
+                # Playback of another title is independent of the blocked worker.
+                self.assertEqual(streamer._cached_auto_trim_gain(str(second), "dialogue"), 0.0)
+                release.set()
+                for _ in range(100):
+                    with streamer._VOLUME_LOCK:
+                        ready = streamer._volume_cache_key(str(first), 60, 0) in streamer._VOLUME_CACHE
+                    if ready:
+                        break
+                    time.sleep(0.01)
+                self.assertEqual(streamer._cached_auto_trim_gain(str(first), "dialogue"), 14.0)
+                # The first title's late result never becomes the second title's gain.
+                self.assertEqual(streamer._cached_auto_trim_gain(str(second), "dialogue"), 0.0)
+
     def test_audio_filters_original(self):
         self.assertEqual(streamer.audio_filters("original"), [])
         self.assertEqual(streamer.audio_filters("original", 10), [])

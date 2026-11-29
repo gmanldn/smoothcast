@@ -17,6 +17,7 @@ import stat
 import subprocess
 import threading
 import time
+from concurrent.futures import Future, ThreadPoolExecutor
 from collections import OrderedDict
 from collections.abc import Callable
 from urllib.parse import urlsplit
@@ -371,6 +372,9 @@ def rotation_filters(degrees: int) -> list[str]:
 _VOLUME_CACHE: "OrderedDict[tuple, float]" = OrderedDict()
 _VOLUME_CACHE_LIMIT = 64
 _VOLUME_LOCK = threading.Lock()
+_TRIM_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="audio-trim")
+_TRIM_PENDING: OrderedDict[tuple, Future] = OrderedDict()
+_TRIM_PENDING_LOCK = threading.RLock()
 
 
 def _volume_cache_key(path: str, max_seconds: int, track: int,
@@ -456,6 +460,46 @@ def auto_trim_gain(path: str, profile: str, audio_track_index: int = 0,
         return 0.0
     lo, hi = _AUTO_TRIM_CLAMP_DB
     return max(lo, min(hi, _AUTO_TRIM_TARGET_DB - mean))
+
+
+def _cached_auto_trim_gain(path: str, profile: str, audio_track_index: int = 0,
+                           downmix: str | None = None) -> float:
+    """Use a completed trim measurement or schedule it without delaying playback.
+
+    A late result is stored under the file fingerprint, track and mix that
+    produced it, so it can only affect a later start of that same source.
+    """
+    if profile == "original":
+        return 0.0
+    track = (audio_track_index if type(audio_track_index) is int
+             and audio_track_index >= 0 else 0)
+    key = _volume_cache_key(path, 60, track, downmix)
+    if key is None:
+        return 0.0
+    with _VOLUME_LOCK:
+        if key in _VOLUME_CACHE:
+            _VOLUME_CACHE.move_to_end(key)
+            mean = _VOLUME_CACHE[key]
+        else:
+            mean = None
+    if mean is not None:
+        lo, hi = _AUTO_TRIM_CLAMP_DB
+        return max(lo, min(hi, _AUTO_TRIM_TARGET_DB - mean))
+
+    with _TRIM_PENDING_LOCK:
+        if key not in _TRIM_PENDING:
+            # Keep queued work bounded; the active measurement is never cancelled.
+            if len(_TRIM_PENDING) < 4:
+                future = _TRIM_EXECUTOR.submit(
+                    measure_mean_volume, path, 60, track, downmix)
+                _TRIM_PENDING[key] = future
+
+                def finished(_future: Future, cache_key: tuple = key) -> None:
+                    with _TRIM_PENDING_LOCK:
+                        _TRIM_PENDING.pop(cache_key, None)
+
+                future.add_done_callback(finished)
+    return 0.0
 
 
 def effective_chain(path: str, profile: str, manual_gain_db: float = 0.0,
@@ -2069,7 +2113,7 @@ class Session:
             # Auto-trim the selected soundtrack so the compressor always
             # engages, then apply the user's manual gain on top.  Store the
             # total so the monitor and resume paths use the exact same chain.
-            trim = auto_trim_gain(
+            trim = _cached_auto_trim_gain(
                 str(media.path), audio_profile,
                 audio_track_index=(audio_track.index if audio_track is not None else 0),
                 downmix=downmix,
