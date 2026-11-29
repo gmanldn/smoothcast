@@ -236,9 +236,11 @@ class StreamerReliabilityTests(unittest.TestCase):
         with mock.patch.object(streamer, "_port_open", return_value=True), \
              mock.patch.object(streamer, "_server_probe",
                                return_value=(True, "192.168.1.23", 4321)), \
+             mock.patch.object(streamer.time, "sleep") as sleep, \
              mock.patch.object(streamer.subprocess, "Popen") as popen:
             session._start_server("192.168.1.23", "192.168.1.50")
             popen.assert_not_called()
+            sleep.assert_not_called()
             self.assertIsNone(session.server)
 
     def test_stalled_health_probe_spends_only_its_share_then_checks_next_port(self):
