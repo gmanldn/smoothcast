@@ -7,10 +7,9 @@ not policy. [GitHub Issues](docs/ISSUES.md) are authoritative.
 
 ## Transport and lifecycle (P0)
 
-Only `develop` receives agent changes; never push it. Hosted ChatGPT: assume
-offline for Git/gh/curl and use the GitHub connector. See
-[sandbox networking](docs/agents/sandbox-network.md). Native Git is preferred
-when connected. `main` is owner-controlled: never force-push,
+Only `develop` receives agent changes; never push it. Offline/hosted agents use
+the GitHub connector; see [sandbox networking](docs/agents/sandbox-network.md).
+Prefer native Git when connected. `main` is owner-controlled: never force-push,
 auto-promote, tag or publish main, or update another agent's branch. A ticket
 agent may refresh only its own PR branch with `--force-with-lease` after
 rebasing on `develop`.
@@ -22,17 +21,14 @@ python3 scripts/agent.py ship --message "fix: concrete result"
 python3 scripts/agent.py finish --done "landed" --next "remaining checks" --verification "not run (unverified)"
 ```
 
-Work only in private per-ticket branch worktrees, not `develop` or the owner
-checkout. Claim only production files edited; prefer 30-minute slices and
-release promptly with durable SHA, checks and next action. Use
-`agent.py scope --files src/one.py` to relinquish unused scope. Never bypass
-live leases. Stage named files and ship only the ticket branch; on exit 5/7
-rerun ship in the same worktree. See [workflow](docs/agents/workflow.md) and
-[coordination](docs/COORDINATION.md). Close only with demonstrated acceptance.
-Fully implemented but awaiting automated tests: `finish --defer-close` with
-named tests and checklist; review `agent.py reconcile --limit 10` once per
-engineering cycle and close only with actual test evidence.
-`scripts/ticket_digest.py --next` is not claim-aware.
+Work only in private per-ticket worktrees (never `develop` or the owner
+checkout); claim only files you edit, prefer 30-minute slices and release
+promptly with SHA, checks and next action. Relinquish unused scope with
+`agent.py scope`; never bypass live leases. Stage named files, ship only the
+ticket branch, and on exit 5/7 rerun ship in the same worktree. See
+[workflow](docs/agents/workflow.md) and [coordination](docs/COORDINATION.md);
+close only with demonstrated acceptance (use `finish --defer-close` when only
+automated tests remain). `scripts/ticket_digest.py --next` is not claim-aware.
 
 ## Version and journal (P0)
 
