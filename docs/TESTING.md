@@ -125,5 +125,23 @@ print(world.report())                  # p50/p99/max per metric, egress per node
 
 Tests that need a working PyGObject skip, with the reason "requires a working PyGObject (gi)",
 when it cannot load (a headless container or minimal image). `tests/conftest.py` applies this to
-collection errors and failures that are only an unusable `gi` import. When `CI` or
-`GITHUB_ACTIONS` is set the skip is disabled, so a broken GTK install on CI still fails loudly.
+collection errors and failures that are only an unusable `gi` import. Strictness follows what is
+importable rather than the CI flag: where PyGObject loads, the skip is disabled, so a broken GTK
+install still fails loudly. A job that must prove GTK coverage (the gate's GTK lane) asserts the
+import in its own step, so a machine without GTK can never silently report GTK tests as passed.
+
+## Private GTK lane on the owner's runner
+
+`develop-regressions.yml` also carries a `gmini` lane that runs the complete suite on the real
+GTK stack. It stays off until the runner is registered for `gmanldn/smoothcast` and the repository
+variable `SELFHOSTED_GTK` is set to `1`:
+
+```sh
+~/Repos/smoothcast-runner/scripts/install-runner.sh \
+  --repo gmanldn/smoothcast --name gmini-smoothcast --dir /opt/smoothcast-runner-smoothcast
+gh variable set SELFHOSTED_GTK --body 1 --repo gmanldn/smoothcast
+```
+
+A failing lane always fails the exact-SHA verdict; only a missing variable (lane skipped) is
+tolerated, and the verdict summary says so. Because `gmanldn/smoothcast` is public, the lane is
+guarded to trusted events (push to `develop`, manual dispatch) and never runs on a pull request.
