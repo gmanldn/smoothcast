@@ -56,7 +56,7 @@ def test_folder_inside_the_install_is_refused(tmp_path):
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX modes")
-def test_world_writable_folder_is_refused_but_sticky_tmp_style_is_ok(tmp_path):
+def test_world_writable_folder_is_refused_including_sticky_dirs(tmp_path):
     open_dir = tmp_path / "open"
     open_dir.mkdir()
     open_dir.chmod(0o777)
@@ -64,7 +64,8 @@ def test_world_writable_folder_is_refused_but_sticky_tmp_style_is_ok(tmp_path):
     sticky = tmp_path / "sticky"
     sticky.mkdir()
     sticky.chmod(0o1777)
-    assert sf.choose(sticky, app_root=tmp_path / "app", disk_usage=_plenty).ok
+    out = sf.choose(sticky, app_root=tmp_path / "app", disk_usage=_plenty)
+    assert not out.ok and "writable by everyone" in out.reason
 
 
 def test_unwritable_parent_is_rejected_without_raising(tmp_path):
