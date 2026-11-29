@@ -382,12 +382,58 @@ def test_unit_files_are_ten_minute_oneshot_that_does_not_kill_children(tmp_path)
 
 def test_install_timer_writes_units_and_enables_via_systemctl(tmp_path):
     calls = []
-    written = A.install_timer(tmp_path / "app", home=tmp_path / "cfg", python="py",
-                              run=lambda cmd, **kw: calls.append(cmd))
+    def run(cmd, **kw):
+        assert kw["check"] is True and kw["timeout"] == 30
+        calls.append(cmd)
+
+    written = A.install_timer(tmp_path / "app", home=tmp_path / "cfg", python="py", run=run)
     assert sorted(p.name for p in written) == ["smoothcast-update.service", "smoothcast-update.timer"]
     assert all(p.is_file() for p in written)
-    assert ["systemctl", "--user", "enable", "--now", "smoothcast-update.timer"] in calls
+    assert calls == [
+        ["systemctl", "--user", "daemon-reload"],
+        ["systemctl", "--user", "enable", "--now", "smoothcast-update.timer"],
+        ["systemctl", "--user", "is-enabled", "--quiet", "smoothcast-update.timer"],
+        ["systemctl", "--user", "is-active", "--quiet", "smoothcast-update.timer"],
+    ]
     assert not [p for p in (tmp_path / "cfg").rglob("*.tmp")]
+
+
+def test_install_timer_never_reports_success_when_systemd_fails(tmp_path):
+    import pytest
+    for command in ("daemon-reload", "enable", "is-enabled", "is-active"):
+        for error in (subprocess.CalledProcessError(1, command),
+                      subprocess.TimeoutExpired(command, 30), FileNotFoundError()):
+            calls = []
+
+            def run(cmd, **kw):
+                assert kw["check"] is True
+                calls.append(cmd[2])
+                if cmd[2] == command:
+                    raise error
+
+            with pytest.raises(OSError, match=f"systemctl --user {command} failed"):
+                A.install_timer(tmp_path / "app", home=tmp_path / "cfg", python="py", run=run)
+            assert calls[-1] == command
+
+
+def test_install_timer_write_only_does_not_contact_systemd(tmp_path):
+    import pytest
+    written = A.install_timer(tmp_path / "app", home=tmp_path / "cfg", python="py", enable=False,
+                              run=lambda *_a, **_k: pytest.fail("unexpected systemctl"))
+    assert len(written) == 2
+
+
+def test_install_timer_cli_returns_failure_without_traceback(monkeypatch, capsys):
+    monkeypatch.setattr(sys, "platform", "linux")
+
+    def failed(_installed):
+        raise OSError("systemctl --user enable failed (exit 1)")
+
+    monkeypatch.setattr(A, "install_timer", failed)
+    assert A.main(["--install-timer"]) == 1
+    captured = capsys.readouterr()
+    assert "timer not verified" in captured.err
+    assert "enabled and active" not in captured.out
 
 
 def test_main_off_linux_or_without_flags_is_harmless(capsys):
