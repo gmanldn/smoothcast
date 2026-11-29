@@ -22,6 +22,7 @@ import shutil
 import signal
 import stat
 import subprocess
+import sys
 import tempfile
 import threading
 import unicodedata
@@ -602,6 +603,11 @@ class CommandProvider:
         except Exception:  # noqa: BLE001 - an unverifiable sandbox counts as not verified
             return False
 
+    @staticmethod
+    def _platform_supported() -> bool:
+        """Only advertise acquisition where the supported install paths exist."""
+        return sys.platform.startswith(("linux", "darwin", "win32", "cygwin"))
+
     def readiness(self) -> dict:
         """Cheap local prerequisites only; never runs programs or contacts a source."""
         return {kind: {
@@ -615,6 +621,7 @@ class CommandProvider:
                 ("ffprobe", self.probe), ("owner-configured isolation launcher", self.launcher),
                 ("qualified isolation (run smoothcast --link-check --qualify)",
                  not self.launcher or self._isolation_verified()),
+                ("supported platform (Linux, macOS or Windows)", self._platform_supported()),
             ) if not present],
         } for kind in ("youtube", "magnet")}
 
