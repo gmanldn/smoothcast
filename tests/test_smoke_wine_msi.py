@@ -28,24 +28,13 @@ class WineGuardTests(unittest.TestCase):
             with self.assertRaises(wine.InstallerError):
                 wine.run(["wine", "msiexec"], {}, Path("."))
 
-    def test_product_code_reads_one_exact_msi_property(self):
-        output = ("Property\tValue\ns72\tl0\nProperty\tProperty\n"
-                  "ProductCode\t{498C78AF-3B5A-4A9A-8A1B-BD541D905026}\n")
-        with patch.object(wine, "run", return_value=output) as call:
-            self.assertEqual(wine.product_code(Path("candidate.msi"), {}, Path(".")),
-                             "{498C78AF-3B5A-4A9A-8A1B-BD541D905026}")
-        self.assertEqual(call.call_args.args[0],
-                         ["msiinfo", "export", "candidate.msi", "Property"])
-
-    def test_product_code_rejects_missing_or_ambiguous_property(self):
-        with patch.object(wine, "run", return_value="Property\tValue\n"):
-            with self.assertRaisesRegex(wine.InstallerError, "missing or ambiguous"):
-                wine.product_code(Path("candidate.msi"), {}, Path("."))
-        duplicate = ("ProductCode\t{498C78AF-3B5A-4A9A-8A1B-BD541D905026}\n"
-                     "ProductCode\t{498C78AF-3B5A-4A9A-8A1B-BD541D905027}\n")
-        with patch.object(wine, "run", return_value=duplicate):
-            with self.assertRaisesRegex(wine.InstallerError, "missing or ambiguous"):
-                wine.product_code(Path("candidate.msi"), {}, Path("."))
+    def test_repair_uses_full_reinstall_from_the_exact_candidate(self):
+        package = r"Z:\candidate\SmoothCast.msi"
+        log = r"Z:\logs\repair.log"
+        self.assertEqual(wine.repair_command(package, log), [
+            "wine", "msiexec", "/i", package, "REINSTALL=ALL", "REINSTALLMODE=a",
+            "/qn", "/norestart", "/L*v", log,
+        ])
 
     def test_rejects_appdata_outside_prefix(self):
         with patch.object(wine, "run", side_effect=["C:\\Users\\x", "/outside"]):

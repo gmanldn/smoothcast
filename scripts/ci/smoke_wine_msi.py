@@ -83,16 +83,10 @@ def windows_path(path: Path, env: dict[str, str], cwd: Path) -> str:
     return result
 
 
-def product_code(msi: Path, env: dict[str, str], cwd: Path) -> str:
-    """Read the exact package ProductCode for Wine's repair command."""
-    table = run(["msiinfo", "export", str(msi), "Property"], env, cwd)
-    matches = re.findall(
-        r"^ProductCode\t(\{[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}\})$",
-        table, re.MULTILINE,
-    )
-    if len(matches) != 1:
-        raise InstallerError("exact MSI ProductCode missing or ambiguous")
-    return matches[0]
+def repair_command(package: str, log: str) -> list[str]:
+    """Repair from the verified MSI with full-file reinstall properties."""
+    return ["wine", "msiexec", "/i", package, "REINSTALL=ALL", "REINSTALLMODE=a",
+            "/qn", "/norestart", "/L*v", log]
 
 
 def appdata(name: str, env: dict[str, str], cwd: Path) -> Path:
@@ -131,17 +125,18 @@ def smoke(directory: Path, report: Path) -> None:
                     raise InstallerError("Wine prefix is not clean")
                 icon = ROOT / "src" / "smoothcast_assets" / "local.cast-control.png"
                 icon_hash = hashlib.sha256(icon.read_bytes()).hexdigest()
-                repair_code = product_code(msi, env, root)
                 for step, flag in (("install", "/i"), ("repair", "/fa"),
                                    ("uninstall", "/x"), ("reinstall", "/i"),
                                    ("final_uninstall", "/x")):
                     steps[step] = "fail"
                     verify_candidate(msi, digest)
                     log = report.parent / f"wine-{step}.log"
-                    package = repair_code if step == "repair" else windows_path(msi, env, root)
-                    run(["wine", "msiexec", flag, package,
-                         "/qn", "/norestart", "/L*v", windows_path(log, env, root)],
-                        env, root, timeout=300)
+                    package_path = windows_path(msi, env, root)
+                    log_path = windows_path(log, env, root)
+                    command = (repair_command(package_path, log_path) if step == "repair"
+                               else ["wine", "msiexec", flag, package_path,
+                                     "/qn", "/norestart", "/L*v", log_path])
+                    run(command, env, root, timeout=300)
                     if flag == "/x":
                         if cli.exists() or gui.exists() or shortcut.exists():
                             raise InstallerError("Wine uninstall left executable or shortcut")
