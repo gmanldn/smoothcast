@@ -24,9 +24,9 @@ BASELINE = {
     "src/preferences_update_ui.py": 1,
     "src/reliability_metrics.py": 3,
     "src/replica_store.py": 1,
-    "src/server.py": 2,
+    "src/server.py": 0,
     "src/smoothcast_assets/__init__.py": 1,
-    "src/streamer.py": 3,
+    "src/streamer.py": 1,
 }
 
 

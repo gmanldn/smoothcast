@@ -59,7 +59,7 @@ import video_policy
 import aspect_override
 import media_tools
 
-ROOT = pathlib.Path.home() / ".cache/cast-control"
+ROOT = paths.hls_cache_dir()
 SERVER_SCRIPT = pathlib.Path(__file__).resolve().parent / "server.py"
 # Plan (PLAN_FIRST): a `git pull` while a movie plays must not swap the HLS
 # worker under the running parent. Launch the worker from a private snapshot of
