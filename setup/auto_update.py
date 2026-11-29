@@ -896,7 +896,7 @@ def pid_alive(pid: int) -> bool:
 def apply_staged(installed: Path, tip: str, *, wait_pid: int | None = None, stage_root: Path | None = None,
                  wait_s: float = 45.0, alive=pid_alive, sleep=time.sleep, install=None,
                  launch_app=None, verdict_fn=None, probe_fn=health_probe, validate_fn=None,
-                 ready=None, log=print) -> bool:
+                 ready=None, primaries=None, log=print) -> bool:
     """Detached helper: wait for the GUI that asked, install the staged build, relaunch. Never kills anything.
 
     A failed install still relaunches the previous build (the installer rolls itself back).
@@ -949,6 +949,14 @@ def apply_staged(installed: Path, tip: str, *, wait_pid: int | None = None, stag
                 log("SmoothCast update: the running node did not exit; it is untouched.")
                 return False
             sleep(0.1)
+    if primaries is not None:
+        try:
+            clear = not primaries()
+        except Exception:  # noqa: BLE001 - unknown process state must defer installation
+            clear = False
+        if not clear:
+            log("SmoothCast update: another primary is running or process state is unknown; installation deferred.")
+            return False
     ok = (install or install_build)(installed, stage, tip)
     if not ok:
         log("SmoothCast update: could not verify the new build; restarting the previous one.")
@@ -990,8 +998,10 @@ def main(argv: list[str] | None = None) -> int:
                 if args.apply:
                     _paths(installed)
                     import checkout_refresh
+                    import launch
                     return 0 if apply_staged(installed, args.apply, wait_pid=args.wait_pid,
                                              ready=signal_ready if args.ready_fd is not None else None,
+                                             primaries=lambda: launch.gui_instances(all_installations=True),
                                              verdict_fn=qualified_regression,
                                              probe_fn=lambda stage: health_probe(stage, installed=installed),
                                              validate_fn=lambda stage, tip: validate_staged(
