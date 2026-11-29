@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import threading
 import time
+import weakref
 from concurrent.futures import Future, ThreadPoolExecutor
 from typing import Callable
 
@@ -55,7 +56,7 @@ class Runtime:
         self._deliver = deliver or (lambda fn: fn())
         self._pools = {k: ThreadPoolExecutor(max_workers=n, thread_name_prefix=f"sc-{k}")
                        for k, n in (limits or LIMITS).items()}
-        self._scopes: list[Scope] = []
+        self._scopes: weakref.WeakSet[Scope] = weakref.WeakSet()
         self._futures: list[Future] = []
         self._daemons: list[threading.Thread] = []
         self._lock = threading.Lock()
@@ -68,7 +69,7 @@ class Runtime:
             if self._closed:
                 scope.cancel()
             else:
-                self._scopes.append(scope)
+                self._scopes.add(scope)
         return scope
 
     def submit(self, work_class: str, scope: Scope, fn: Callable[[Scope], object],
@@ -91,7 +92,7 @@ class Runtime:
             if self._closed or scope.cancelled:
                 return None
             if scope not in self._scopes:
-                self._scopes.append(scope)
+                self._scopes.add(scope)
             future = self._pools[work_class].submit(run)
             self._futures = [f for f in self._futures if not f.done()] + [future]
         return future
@@ -118,7 +119,7 @@ class Runtime:
             if self._closed or scope.cancelled:
                 return None
             if scope not in self._scopes:
-                self._scopes.append(scope)
+                self._scopes.add(scope)
             thread.start()
             self._daemons = [t for t in self._daemons if t.is_alive()] + [thread]
         return thread

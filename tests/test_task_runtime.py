@@ -150,3 +150,39 @@ def test_spawn_daemon_honours_an_explicit_thread_name():
     thread = rt.spawn_daemon("loop", rt.scope(), lambda s: None, thread_name="smoothcast-mesh")
     assert thread.name == "smoothcast-mesh"
     thread.join(1)
+
+
+def test_completed_ephemeral_scopes_are_not_retained():
+    import gc
+    import weakref
+
+    rt = tr.Runtime()
+    refs = []
+    try:
+        for _ in range(1000):
+            scope = rt.scope()
+            refs.append(weakref.ref(scope))
+            rt.submit("cpu", scope, lambda s: None).result(2)
+        del scope
+        gc.collect()
+        assert sum(ref() is not None for ref in refs) <= 1
+    finally:
+        rt.shutdown()
+
+
+def test_shutdown_cancels_scope_retained_by_deferred_delivery():
+    import gc
+    import weakref
+
+    callbacks, got = [], []
+    rt = tr.Runtime(deliver=callbacks.append)
+    scope = rt.scope()
+    ref = weakref.ref(scope)
+    rt.submit("cpu", scope, lambda s: 42, lambda r, e: got.append(r)).result(2)
+    del scope
+    gc.collect()
+    assert ref() is not None
+    assert rt.shutdown()
+    assert ref().cancelled
+    callbacks.pop()()
+    assert got == []
