@@ -241,3 +241,66 @@ def test_concurrent_writer_and_reader_threads_do_not_conflict(tmp_path):
 def test_known_target_ids(cache):
     cache.record_view(view(rec("a", targets=[tgt(1), tgt(2)])))
     assert cache.known_target_ids() == {"tv-0001", "tv-0002"}
+
+
+def test_cache_writer_coalesces_bursts_and_closes_on_worker():
+    entered, release, flushed = threading.Event(), threading.Event(), threading.Event()
+    seen, primaries, errors, closed = [], [], [], []
+
+    class SlowCache:
+        def record_view(self, snapshot):
+            seen.append(snapshot.generation)
+            if len(seen) == 1:
+                entered.set()
+                release.wait(5)
+
+        def set_last_primary(self, primary):
+            primaries.append(primary)
+            if primary == "b" * 32:
+                flushed.set()
+
+        def close(self):
+            closed.append(threading.current_thread().name)
+
+    writer = mc.CacheWriter(SlowCache(), errors.append)
+    try:
+        writer.submit(view=st.MeshView(0, ME, ()))
+        assert entered.wait(2)
+        for generation in range(1, 100):
+            writer.submit(view=st.MeshView(generation, ME, ()), primary="a" * 32)
+        writer.submit(primary="b" * 32)
+        release.set()
+        assert flushed.wait(2)
+        assert seen == [0, 99]
+        assert primaries == ["b" * 32]
+        assert not errors
+    finally:
+        release.set()
+        assert writer.stop(timeout=2)
+    assert closed == ["smoothcast-mesh-cache"]
+
+
+def test_cache_writer_stop_fences_pending_work():
+    entered, release = threading.Event(), threading.Event()
+    seen, closed, errors = [], [], []
+
+    class SlowCache:
+        def record_view(self, snapshot):
+            seen.append(snapshot.generation)
+            entered.set()
+            release.wait(5)
+
+        def close(self):
+            closed.append(True)
+
+    writer = mc.CacheWriter(SlowCache(), errors.append)
+    try:
+        writer.submit(view=st.MeshView(0, ME, ()))
+        assert entered.wait(2)
+        writer.submit(view=st.MeshView(1, ME, ()))
+        assert not writer.stop(timeout=0)
+        writer.submit(view=st.MeshView(2, ME, ()))
+    finally:
+        release.set()
+        assert writer.stop(timeout=2)
+    assert seen == [0] and closed == [True] and not errors
