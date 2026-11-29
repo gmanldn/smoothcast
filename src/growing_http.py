@@ -176,6 +176,11 @@ class PartialFile:
             f.seek(pos)
             return f.read(n)
 
+    def complete(self) -> bool:
+        """Whether the producer has published every byte of this source."""
+        received, _last = self._progress()
+        return received >= self.total
+
 
 _ARRIVING: dict[str, object] = {}
 _INPUT_URLS: dict[str, str] = {}
@@ -184,13 +189,23 @@ _shared: GrowingServer | None = None
 _lock = threading.Lock()
 
 
-def register(path, source) -> None:
-    """Remember that *path* is still arriving and readable through *source*."""
+def register(path, source) -> bool:
+    """Remember an arriving path, or reject it when all bounded slots are used.
+
+    Never evict a live candidate: its imminent FFmpeg lookup would otherwise
+    fall back to the partial file and mistake a temporary EOF for completion.
+    """
     with _lock:
-        _ARRIVING.pop(str(path), None)
-        _ARRIVING[str(path)] = source
-        while len(_ARRIVING) > _MAX_ARRIVING:
-            _ARRIVING.pop(next(iter(_ARRIVING)))
+        key = str(path)
+        if key in _ARRIVING:
+            if key in _INPUT_URLS and _ARRIVING[key] is not source:
+                return False
+            _ARRIVING[key] = source
+            return True
+        if len(_ARRIVING) >= _MAX_ARRIVING:
+            return False
+        _ARRIVING[key] = source
+        return True
 
 
 def unregister(path) -> None:
@@ -203,9 +218,19 @@ def unregister(path) -> None:
 
 
 def release_for(path) -> None:
-    """Release the private loopback URL after its FFmpeg consumer stops."""
+    """Release the FFmpeg URL; keep an incomplete source available for recovery."""
     with _lock:
-        url = _INPUT_URLS.pop(str(path), None)
+        key = str(path)
+        source = _ARRIVING.get(key)
+        url = _INPUT_URLS.pop(key, None)
+        if source is not None:
+            finished = getattr(source, "complete", None)
+            if callable(finished):
+                try:
+                    if finished():
+                        _ARRIVING.pop(key, None)
+                except Exception:  # noqa: BLE001 - retain source if completion is unknown
+                    pass
         if url is not None and _shared is not None:
             _shared.remove(url)
 
