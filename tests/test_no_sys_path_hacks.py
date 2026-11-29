@@ -11,6 +11,9 @@ ROOT = Path(__file__).resolve().parents[1]
 ALLOWED = {
     "setup/fresh_start.py": 1,
     "setup/launch.py": 1,
+    # Standalone installer helpers: the systemd timer runs ``setup/auto_update.py``
+    # directly, so it must put its own ``setup``/``src`` dirs on the path.
+    "setup/auto_update.py": 1,
 }
 _MUTATION = re.compile(r"sys\.path\s*(?:\.\s*(?:insert|append|extend)\s*\(|\+=|\[\s*:\s*\]\s*=)")
 

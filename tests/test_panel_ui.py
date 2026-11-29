@@ -6,7 +6,6 @@ private Xvfb session by ``scripts/gui_checks.py side-panel``.
 """
 from __future__ import annotations
 
-import ast
 from pathlib import Path
 import re
 
@@ -17,10 +16,15 @@ PANEL = (ROOT / "src" / "panel_ui.py").read_text(encoding="utf-8")
 
 
 def tabs() -> tuple[tuple[str, str, str], ...]:
-    for node in ast.parse(PANEL).body:
-        if isinstance(node, ast.AnnAssign) and getattr(node.target, "id", "") == "PANEL_TABS":
-            return ast.literal_eval(node.value)
-    raise AssertionError("PANEL_TABS not found")
+    # #708: panel tabs are derived from the shared room-section model rather
+    # than a literal here; read them from the producer (GTK-free).
+    import sys
+
+    if str(ROOT / "src") not in sys.path:
+        sys.path.insert(0, str(ROOT / "src"))
+    import ui_tokens
+
+    return ui_tokens.gtk_panel_tabs()
 
 
 def test_tabs_are_unique_labelled_and_icon_backed():
