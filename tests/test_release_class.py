@@ -1,0 +1,71 @@
+"""release_class decides the develop regression gate lane (#1021).
+
+Owner policy (29 Nov 2026): only MAJOR/MINOR bumps carry the full cross-platform
+gate; a PATCH-class push qualifies instantly. An unreadable range must fail safe
+to ``minor_major`` so the gate still runs. Offline: no git, network or GUI.
+"""
+from __future__ import annotations
+
+import importlib.util
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SPEC = importlib.util.spec_from_file_location(
+    "smoothcast_release_class", ROOT / "scripts" / "ci" / "release_class.py"
+)
+release_class = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(release_class)
+
+VERSION = "MAJOR = {major}\nMINOR = {minor}\nPATCH = {patch}\n"
+
+
+def _stub(monkeypatch, before, after):
+    sources = {"before": before, "after": after}
+    monkeypatch.setattr(release_class, "_version_source", sources.__getitem__)
+
+
+def test_patch_progress_does_not_trigger_the_full_gate(monkeypatch):
+    _stub(monkeypatch, VERSION.format(major=1, minor=2, patch=9),
+          VERSION.format(major=1, minor=2, patch=10))
+    assert release_class.classify("before", "after") == "patch"
+
+
+def test_minor_bump_runs_the_full_gate(monkeypatch):
+    _stub(monkeypatch, VERSION.format(major=1, minor=2, patch=9),
+          VERSION.format(major=1, minor=3, patch=0))
+    assert release_class.classify("before", "after") == "minor_major"
+
+
+def test_major_bump_runs_the_full_gate(monkeypatch):
+    _stub(monkeypatch, VERSION.format(major=1, minor=2, patch=9),
+          VERSION.format(major=2, minor=0, patch=0))
+    assert release_class.classify("before", "after") == "minor_major"
+
+
+def test_unknown_range_fails_safe_to_the_full_gate(monkeypatch):
+    def boom(ref):
+        raise OSError("no such ref")
+
+    monkeypatch.setattr(release_class, "_version_source", boom)
+    assert release_class.classify("before", "after") == "minor_major"
+
+
+def test_incomplete_version_constants_fail_safe(monkeypatch):
+    _stub(monkeypatch, "MAJOR = 1\nMINOR = 2\n",
+          VERSION.format(major=1, minor=2, patch=10))
+    assert release_class.classify("before", "after") == "minor_major"
+
+
+def test_cli_prints_the_class_line(monkeypatch, capsys):
+    _stub(monkeypatch, VERSION.format(major=1, minor=2, patch=9),
+          VERSION.format(major=1, minor=2, patch=10))
+    assert release_class.main(["--before", "before", "--after", "after"]) == 0
+    assert capsys.readouterr().out == "class=patch\n"
+
+
+def test_develop_gate_wires_the_classifier_and_fails_closed():
+    workflow = (ROOT / ".github/workflows/develop-regressions.yml").read_text("utf-8")
+    assert "scripts/ci/release_class.py --before" in workflow
+    assert "needs.classify.outputs.class == 'minor_major'" in workflow
+    assert 'test "$CLASSIFY" = success' in workflow
+    assert "PATCH-class push" in workflow
