@@ -6,7 +6,7 @@ discovery and exposes federated search to the portal.
 """
 from __future__ import annotations
 
-import gzip
+import zlib
 from http.client import HTTPConnection
 import json
 import os
@@ -28,6 +28,34 @@ import base64
 
 TIMEOUT = 2.0
 MAX_BODY = 16 * 1024 * 1024
+MAX_DECOMPRESSED_BODY = 16 * 1024 * 1024
+
+
+def _decompress_gzip_bounded(payload: bytes) -> bytes:
+    """Expand concatenated gzip members without exceeding the metadata budget."""
+    output = bytearray()
+    pending = payload
+    decoder = zlib.decompressobj(wbits=zlib.MAX_WBITS + 16)
+
+    while True:
+        budget = MAX_DECOMPRESSED_BODY + 1 - len(output)
+        if budget <= 0:
+            raise OSError("decompressed response too large")
+        try:
+            output.extend(decoder.decompress(pending, budget))
+        except zlib.error as exc:
+            raise OSError("invalid gzip response") from exc
+        if len(output) > MAX_DECOMPRESSED_BODY:
+            raise OSError("decompressed response too large")
+        if decoder.unconsumed_tail:
+            pending = decoder.unconsumed_tail
+            continue
+        if not decoder.eof:
+            raise OSError("incomplete gzip response")
+        pending = decoder.unused_data
+        if not pending:
+            return bytes(output)
+        decoder = zlib.decompressobj(wbits=zlib.MAX_WBITS + 16)
 
 
 class PeerFetcher:
@@ -66,7 +94,7 @@ class PeerFetcher:
             if len(raw) > MAX_BODY:
                 raise OSError("response too large")
             if reply.getheader("Content-Encoding") == "gzip":
-                raw = gzip.decompress(raw)
+                raw = _decompress_gzip_bounded(raw)
             data = json.loads(raw.decode("utf-8")) if raw else {}
             return reply.status, data if isinstance(data, dict) else {}
         except (ValueError, EOFError) as exc:
