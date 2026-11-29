@@ -694,3 +694,29 @@ def test_announced_batch_is_visible_then_consumed(tmp_path):
     assert manager.announce("tok", []) == 0
     assert [r["title"] for r in manager.room_transfers()] == ["a.mp4"]
     manager.close()
+
+
+def test_early_cast_rate_excludes_browser_preparation(tmp_path):
+    now = [100.0]
+    uploads = portal_uploads.UploadManager(
+        tmp_path / "uploads", clock=lambda: now[0],
+        disk_usage=lambda _: SimpleNamespace(free=10 * 1024**3))
+    total = 256 * 1024**2
+    size = portal_uploads.EARLY_CAST_MIN_BYTES
+    created = uploads.create("owner", "film.mkv", total)
+    now[0] += 120  # browser fingerprinting / setup before transfer
+
+    class TimedSource(BytesIO):
+        def read(self, length=-1):
+            data = super().read(length)
+            now[0] += len(data) / (20 * 1024**2)
+            return data
+
+    try:
+        receipt = uploads.append(
+            "owner", created["id"], f"bytes 0-{size - 1}/{total}",
+            size, TimedSource(b"x" * size))
+        assert receipt["ready_to_cast"]
+        assert receipt["received"] == size < total
+    finally:
+        uploads.close()
