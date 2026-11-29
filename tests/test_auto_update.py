@@ -983,3 +983,25 @@ def test_idle_install_defers_if_primary_starts_during_snapshot(tmp_path, monkeyp
     monkeypatch.setitem(sys.modules, "paths", types.SimpleNamespace(cache_dir=lambda: tmp_path / "cache"))
     monkeypatch.setattr(A, "install_build", lambda *a, **kw: pytest.fail("live primary"))
     assert not A.install_idle(installed, tmp_path / "stage", TIP)
+
+
+def test_manual_apply_defers_if_replacement_primary_is_running(tmp_path):
+    import pytest
+    assert not A.apply_staged(
+        tmp_path / "app", TIP, wait_pid=42, stage_root=_stage_dir(tmp_path),
+        probe_fn=lambda _: True, alive=lambda _: False, primaries=lambda: [43],
+        install=lambda *_: pytest.fail("must not install under replacement primary"),
+        launch_app=lambda _: pytest.fail("must not launch"))
+
+
+def test_manual_apply_defers_if_process_discovery_fails(tmp_path):
+    import pytest
+
+    def unknown():
+        raise OSError("process discovery failed")
+
+    assert not A.apply_staged(
+        tmp_path / "app", TIP, wait_pid=42, stage_root=_stage_dir(tmp_path),
+        probe_fn=lambda _: True, alive=lambda _: False, primaries=unknown,
+        install=lambda *_: pytest.fail("must not install with unknown process state"),
+        launch_app=lambda _: pytest.fail("must not launch"))
