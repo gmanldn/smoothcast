@@ -1513,7 +1513,7 @@ def complete_ticket_pr(task: dict, sha: str, verification: str) -> tuple[bool, s
     if not isinstance(branch, str) or not branch.startswith(f"sc/issue-{issue}-"):
         return False, "private worktree has no valid ticket branch; refusing develop publication"
     listed = gh_cli("pr", "list", "--repo", REPO, "--head", branch,
-                    "--state", "open", "--json", "number,url")
+                    "--base", "develop", "--state", "open", "--json", "number,url")
     if listed.returncode:
         return False, "cannot inspect existing ticket PR: " + (listed.stderr or listed.stdout).strip()[:300]
     try:
@@ -1530,7 +1530,7 @@ def complete_ticket_pr(task: dict, sha: str, verification: str) -> tuple[bool, s
                          "--head", branch, "--title", subject[:240], "--body", body)
         if created.returncode:
             listed = gh_cli("pr", "list", "--repo", REPO, "--head", branch,
-                            "--state", "open", "--json", "number,url")
+                            "--base", "develop", "--state", "open", "--json", "number,url")
             try:
                 prs = json.loads(listed.stdout) if listed.returncode == 0 else []
             except ValueError:
@@ -1544,7 +1544,7 @@ def complete_ticket_pr(task: dict, sha: str, verification: str) -> tuple[bool, s
                 prs = [{"number": int(suffix), "url": url}]
             else:
                 listed = gh_cli("pr", "list", "--repo", REPO, "--head", branch,
-                                "--state", "open", "--json", "number,url")
+                                "--base", "develop", "--state", "open", "--json", "number,url")
                 try:
                     prs = json.loads(listed.stdout) if listed.returncode == 0 else []
                 except ValueError:
@@ -1552,6 +1552,17 @@ def complete_ticket_pr(task: dict, sha: str, verification: str) -> tuple[bool, s
     if not prs or type(prs[0].get("number")) is not int:
         return False, "ticket PR was not confirmed; branch and worktree preserved"
     pr = prs[0]["number"]
+    # A branch name alone does not authorise merging a PR into another ref.
+    target = gh_cli("pr", "view", str(pr), "--repo", REPO,
+                    "--json", "baseRefName,headRefName,headRefOid,state")
+    try:
+        meta = json.loads(target.stdout) if not target.returncode else {}
+    except ValueError:
+        meta = {}
+    if (not isinstance(meta, dict) or meta.get("baseRefName") != "develop"
+            or meta.get("headRefName") != branch or meta.get("headRefOid") != sha
+            or meta.get("state") not in {"OPEN", "MERGED"}):
+        return False, f"PR #{pr} target/head changed or unavailable; preserving worktree"
     merged = gh_cli("pr", "merge", str(pr), "--repo", REPO,
                     "--merge", "--auto", "--match-head-commit", sha, "--delete-branch")
     view = gh_cli("pr", "view", str(pr), "--repo", REPO,
@@ -1576,6 +1587,15 @@ def complete_ticket_pr(task: dict, sha: str, verification: str) -> tuple[bool, s
             except ValueError:
                 return False, f"PR #{pr} merge state response invalid"
     if state.get("mergedAt") or state.get("state") == "MERGED":
+        try:
+            git("fetch", "-q", "origin", "develop")
+        except SystemExit:
+            return False, f"PR #{pr} reports merged; develop fetch unavailable"
+        integrated = subprocess.run(
+            ["git", "merge-base", "--is-ancestor", sha, "origin/develop"],
+            cwd=ROOT, capture_output=True)
+        if integrated.returncode:
+            return False, f"PR #{pr} reports merged; source ancestry unconfirmed"
         return True, f"PR #{pr} merged into develop"
     detail = (merged.stderr or merged.stdout).strip()[:240]
     return False, f"PR #{pr} is open with auto-merge requested; {detail or state.get('url', '')}"
