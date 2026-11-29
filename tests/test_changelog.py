@@ -51,3 +51,30 @@ def test_generated_changelog_survives_retry_without_losing_code(tmp_path):
     assert (tmp_path / "code.txt").read_text() == "new"
     assert changelog.refresh(tmp_path, base)
     assert not changelog.recover(tmp_path, git("rev-parse", "HEAD"))
+
+
+def test_journal_reads_pinned_history_without_using_or_writing_snapshot(tmp_path):
+    import subprocess
+    def run(*args):
+        return subprocess.check_output(["git", *args], cwd=tmp_path, text=True).strip()
+    run("init", "-q")
+    run("config", "user.name", "Test")
+    run("config", "user.email", "test@example.invalid")
+    snapshot = tmp_path / "CHANGELOG.md"
+    snapshot.write_text("invalid duplicate anchors are irrelevant\n")
+    run("add", "CHANGELOG.md")
+    run("commit", "-qm", "feat: first")
+    first = run("rev-parse", "HEAD")
+    (tmp_path / "code.txt").write_text("new")
+    run("add", "code.txt")
+    run("commit", "-qm", "fix: second")
+    second = run("rev-parse", "HEAD")
+    before = run("status", "--porcelain")
+    old = changelog.journal(tmp_path, first)
+    current = changelog.journal(tmp_path, second)
+    assert first in old and second not in old
+    assert first in current and second in current
+    assert "fix: second" in current
+    assert first not in changelog.journal(tmp_path, second, limit=1)
+    assert run("status", "--porcelain") == before == ""
+    assert snapshot.read_text() == "invalid duplicate anchors are irrelevant\n"
