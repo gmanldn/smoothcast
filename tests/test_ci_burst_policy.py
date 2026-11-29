@@ -56,7 +56,19 @@ class BurstCiWorkflowTests(unittest.TestCase):
                 self.assertIsNotNone(match, "Missing explicit concurrency contract")
                 value, cancel = match.group(1), match.group(2)
                 self.assertIn("github.ref", value)
-                self.assertNotIn("github.sha", value)
+                if filename == "package.yml":
+                    # #978/#981: the reusable Windows-only lane is keyed by the
+                    # exact SHA so every full-regression SHA keeps its own native
+                    # MSI + Wine build instead of being coalesced into another
+                    # push. The extra CI cost is intentional; standalone builds
+                    # stay one group per ref.
+                    self.assertRegex(
+                        value,
+                        r"\$\{\{ inputs\.windows_only && github\.sha \|\| "
+                        r"'standalone' \}\}$",
+                    )
+                else:
+                    self.assertNotIn("github.sha", value)
                 self.assertNotIn(value, seen, "different workflows must not cancel each other")
                 seen.add(value)
                 # Only the cheap, risk-scoped portal check may drop a superseded run;
