@@ -299,7 +299,7 @@ def test_torrent_adapter_authenticates_metadata_before_downloading_and_probes(mo
     provider.launcher = "/trusted/sandbox"
     provider.tools["magnet"] = "/trusted/aria2c"
     provider.probe = "/trusted/ffprobe"
-    monkeypatch.setattr(provider, "_isolation_verified", lambda: True)
+    monkeypatch.setattr(provider, "_isolation_verified", lambda kind: True)
     calls = []
     stages = []
 
@@ -337,7 +337,7 @@ def test_youtube_adapter_uses_canonical_video_not_playlist_or_user_options(monke
     provider.launcher = "/trusted/sandbox"
     provider.tools["youtube"] = "/trusted/yt-dlp"
     provider.probe = "/trusted/ffprobe"
-    monkeypatch.setattr(provider, "_isolation_verified", lambda: True)
+    monkeypatch.setattr(provider, "_isolation_verified", lambda kind: True)
     calls = []
     stages = []
 
@@ -386,10 +386,11 @@ def test_headless_worker_diagnostics_report_missing_and_failed_tools_without_pat
     assert acquisition.diagnostics_main(["--tools-only"]) == 1
     output = capsys.readouterr().out
     report = json.loads(output)
-    assert report["tools"] == {"yt-dlp": "executable", "aria2c": "missing", "ffprobe": "probe_timed_out"}
+    assert report["tools"] == {"yt-dlp": "executable", "aria2c": "missing",
+                               "ffprobe": "probe_timed_out", "curl": "executable"}
     assert report["launcher_configured"] is False and report["isolation_verified"] is False
     assert "/private/" not in output
-    assert len(calls) == 2
+    assert len(calls) == 3
 
 
 def test_tools_only_success_is_not_a_claim_of_isolation(monkeypatch, capsys):
@@ -641,7 +642,7 @@ def test_youtube_search_uses_isolated_metadata_only_command(monkeypatch):
     provider.launcher = "/trusted/sandbox"
     provider.tools["youtube"] = "/trusted/yt-dlp"
     provider.probe = "/trusted/ffprobe"
-    monkeypatch.setattr(provider, "_isolation_verified", lambda: True)
+    monkeypatch.setattr(provider, "_isolation_verified", lambda kind: True)
 
     def launch(command, **kwargs):
         assert command[:2] == [provider.launcher, provider.tools["youtube"]]

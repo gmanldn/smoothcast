@@ -93,16 +93,57 @@ def test_qualification_is_cached_only_for_the_exact_launcher_file(tmp_path):
 def test_provider_reports_verification_and_requires_it(tmp_path, monkeypatch):
     import link_acquisition as links
     launcher = script(tmp_path, 'exec "$@"')
+    youtube = script(tmp_path, 'echo yt-dlp 1', "yt-dlp")
+    ffprobe = script(tmp_path, 'echo ffprobe 1', "ffprobe")
     monkeypatch.setenv("SMOOTHCAST_LINK_SANDBOX", launcher)
-    monkeypatch.setattr(links.shutil, "which", lambda name, **k: "/usr/bin/" + name)
-    monkeypatch.setattr(links.media_tools, "find_media_tool", lambda name: "/usr/bin/ffprobe")
+    monkeypatch.setattr(links.shutil, "which", lambda name, **k: {
+        "yt-dlp": youtube, "aria2c": None, "curl": None}.get(name))
+    monkeypatch.setattr(links.media_tools, "find_media_tool", lambda name: ffprobe)
     provider = links.CommandProvider(("youtube",))
     assert provider.readiness()["youtube"]["isolation_verified"] is False
     assert provider.capabilities()["youtube"] is False  # launcher configured: isolation required
     assert any("qualified isolation" in item for item in provider.readiness()["youtube"]["missing"])
-    probe.save(launcher, probe.Qualification(True, {n: "pass" for n in probe.CHECKS}, ""))
+    engines = {"yt-dlp": youtube, "ffprobe": ffprobe}
+    probe.save(launcher, probe.Qualification(True, {n: "pass" for n in probe.CHECKS}, ""), engines)
     assert provider.readiness()["youtube"]["isolation_verified"] is True
     assert provider.capabilities()["youtube"] is True
+    Path(youtube).write_text("#!/bin/sh\necho yt-dlp 2\n")
+    assert provider.readiness()["youtube"]["isolation_verified"] is False
+    assert provider.capabilities()["youtube"] is False
+
+
+def test_diagnostic_receipt_does_not_enable_engine_refused_by_launcher(
+        tmp_path, monkeypatch, capsys):
+    import json
+    import subprocess
+    import link_acquisition as links
+
+    monkeypatch.setattr(probe, "cache_path", lambda: tmp_path / "receipt.json")
+    launcher = script(tmp_path, 'exec "$@"')
+    tools = {name: script(tmp_path, f'echo {name}', name)
+             for name in ("yt-dlp", "aria2c", "curl")}
+    ffprobe = script(tmp_path, "echo ffprobe", "ffprobe")
+    monkeypatch.setenv("SMOOTHCAST_LINK_SANDBOX", launcher)
+    monkeypatch.setattr(links.shutil, "which", lambda name, **k: tools.get(name))
+    monkeypatch.setattr(links.media_tools, "find_media_tool", lambda name: ffprobe)
+    monkeypatch.setattr(probe, "qualify", lambda path: probe.Qualification(
+        True, {name: "pass" for name in probe.CHECKS}, "isolation verified"))
+
+    def run(command, **kwargs):
+        if command[0] == launcher and command[1] == tools["aria2c"]:
+            return subprocess.CompletedProcess(command, 1)
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    links.diagnostics_main(["--qualify"])
+    report = json.loads(capsys.readouterr().out)
+    assert report["engines_via_launcher"]["aria2c"] == "launcher_refused"
+
+    provider = links.CommandProvider(("youtube", "magnet"))
+    assert provider.capabilities()["youtube"] is True
+    assert provider.capabilities()["magnet"] is False
+    assert "qualified isolation (run smoothcast --link-check --qualify)" in (
+        provider.readiness()["magnet"]["missing"])
 
 
 def test_link_check_qualify_prints_checks_and_fails_for_an_unsafe_launcher(tmp_path, monkeypatch, capsys):
