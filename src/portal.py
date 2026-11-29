@@ -1252,6 +1252,10 @@ class _Handler(BaseHTTPRequestHandler):
             return self._exception_error(exc)
         if not isinstance(result, dict):
             return self._error(503, "Host appearance settings are unavailable")
+        uploads = getattr(self.server, "uploads", None)
+        upload_root = getattr(uploads, "root", None)
+        if upload_root is not None:
+            result = {**result, "storage_folder": str(upload_root)}
         return self._send(200, {"ok": True, "settings": result})
 
     _ROUTED_GET = {
@@ -2510,7 +2514,7 @@ __SC_ROOM_GLANCE__
 <div id="people" class="participants"></div>
 <details class="help"><summary>Who can see my name and actions?</summary><div class="help-body"><p>Your display name and activity such as joining, voting and queue changes can be seen by people in this shared room. Only you can change your display name.</p></div></details>
 </section>
-<section id="advancedPanel" aria-labelledby="roomSettingsHeading"><h2 id="roomSettingsHeading" tabindex="-1">Settings</h2><p>Change your room name and audio normalisation here. Lock-screen controls and keeping this display awake affect only this browser. Playback, sound, appearance, updates and library preferences are managed on the computer running SmoothCast.</p><ul class="settings-scope-list" aria-label="Settings and where they apply"><li><strong>Your profile:</strong> your display name in this room.</li><li><strong>This browser:</strong> lock-screen controls and keeping this display awake.</li><li><strong>Everyone in this room:</strong> audio normalisation.</li><li><strong>Room host only:</strong> rename the shared room from the host computer.</li></ul><p>Desktop Preferences covers:</p><div class="preference-catalog">__SC_SETTINGS_CATALOG__</div>
+<section id="advancedPanel" aria-labelledby="roomSettingsHeading"><h2 id="roomSettingsHeading" tabindex="-1">Settings</h2><p>Change your room name and audio normalisation here. Lock-screen controls and keeping this display awake affect only this browser. Playback, sound, appearance, updates and library preferences are managed on the computer running SmoothCast.</p><ul class="settings-scope-list" aria-label="Settings and where they apply"><li><strong>Your profile:</strong> your display name in this room.</li><li><strong>This browser:</strong> lock-screen controls and keeping this display awake.</li><li><strong>Everyone in this room:</strong> audio normalisation.</li><li><strong>Room host only:</strong> rename the shared room from the host computer.</li></ul><section id="hostStorageReadout" aria-labelledby="hostStorageHeading" hidden><h3 id="hostStorageHeading">Upload storage on this computer</h3><p>New room uploads are saved in <code id="hostStoragePath"></code>.</p></section><p>Desktop Preferences covers:</p><div class="preference-catalog">__SC_SETTINGS_CATALOG__</div>
 <div class="advanced-grid">
 <section aria-labelledby="profileHeading"><h3 id="profileHeading">Your profile</h3><p class="field-hint">Your display name is shown to people in this room. Changing it does not change the room name.</p><form id="nameForm"><label for="displayName">Your display name</label><div class="actions"><input id="displayName" maxlength="40" autocomplete="nickname" aria-describedby="profileStatus" required><button id="saveDisplayName" class="secondary" type="submit">Update name</button></div><p id="profileStatus" class="field-hint" role="status" aria-live="polite"></p></form></section>
 <section aria-labelledby="phoneHeading"><h3 id="phoneHeading">This browser only</h3>
@@ -3476,9 +3480,15 @@ async function loadHostSettings(){
     const response=await fetch("/api/settings",{credentials:"same-origin",cache:"no-store",headers:clientHeaders});
     const data=await response.json();
     if(!response.ok)throw Error(data.error||"Host settings are unavailable");
-    renderHostSettings(data.settings);$("hostSettingsControls").hidden=false;
-    $("hostSettingsStatus").textContent="Saved on this computer. Changes apply to its interface immediately.";
-  }catch(_){$("hostSettingsControls").hidden=true}
+    renderHostSettings(data.settings);
+    const controls=$("hostSettingsControls"),status=$("hostSettingsStatus");
+    if(controls)controls.hidden=false;
+    if(status)status.textContent="Saved on this computer. Changes apply to its interface immediately.";
+    const storage=$("hostStorageReadout"),path=$("hostStoragePath");
+    if(storage&&path&&typeof data.settings.storage_folder==="string"){
+      path.textContent=data.settings.storage_folder;storage.hidden=false;
+    }
+  }catch(_){const controls=$("hostSettingsControls");if(controls)controls.hidden=true}
   finally{hostSettingsLoaded=true;hostSettingsLoading=false}
 }
 async function saveHostSetting(key,input){
