@@ -4,6 +4,7 @@ from math import ceil
 from statistics import median
 from threading import Event
 from types import SimpleNamespace
+from unittest import mock
 
 import pytest
 
@@ -67,11 +68,13 @@ def test_other_media_is_not_confirmed(monkeypatch):
 
 def test_status_arriving_late_still_confirms(monkeypatch):
     ok = {"player_state": "PLAYING", "content_id": URL, "title": "Film"}
-    replies = iter([None, None, ok])
-    monkeypatch.setattr(castctl, "info", lambda device, timeout=8: next(replies, ok))
+    previous = {**ok, "content_id": "http://x/previous.m3u8"}
+    read_status = mock.Mock(side_effect=[previous, ok])
+    monkeypatch.setattr(castctl, "info", read_status)
     _session()._await_receiver(
         "TV", lambda info: playback_state.hls_session_matches(info, URL, "Film"),
         timeout=1.0, interval=0.01)
+    assert read_status.call_count == 2
 
 
 def test_helper_exit_zero_without_match_ends_instead_of_hanging(monkeypatch):
