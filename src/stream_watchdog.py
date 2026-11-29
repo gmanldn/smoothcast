@@ -30,6 +30,9 @@ class StreamWatchdog:
         self.receiver_timeout = receiver_timeout
         self.max_restarts = max_restarts
         self.suspect_after = 6.0  # show "slow" long before the restart timeouts
+        # One HLS segment (2 s) or less leaves no practical cushion for a
+        # receiver stall. In that measured case, surface and recover sooner.
+        self.thin_buffer_seconds = 2.0
         self.reset()
 
     def reset(self) -> None:
@@ -45,6 +48,7 @@ class StreamWatchdog:
         self._seen_at: float | None = None
         self._restart_at: float | None = None
         self._restart_kind = ""
+        self._active_suspect_after = self.suspect_after
 
     @staticmethod
     def _seconds(value: object) -> float | None:
@@ -53,11 +57,22 @@ class StreamWatchdog:
         number = float(value)
         return number if math.isfinite(number) and number >= 0 else None
 
+    @staticmethod
+    def _finite(value: object) -> float | None:
+        if type(value) not in (int, float):
+            return None
+        try:
+            number = float(value)
+        except OverflowError:
+            return None
+        return number if math.isfinite(number) else None
+
     def observe(
         self, *, session: object | None, epoch: object, now: float,
         receiver_state: str, owned: bool, busy: bool,
         encoder_seconds: object, receiver_seconds: object,
         encoder_done: bool = False, seconds_remaining: float | None = None,
+        buffer_ahead_seconds: object = None,
     ) -> str | None:
         if session is None:
             self.reset()
@@ -99,18 +114,25 @@ class StreamWatchdog:
         self._eligible = True
         self._seen_at = now
 
+        ahead = self._finite(buffer_ahead_seconds)
+        thin_buffer = ahead is not None and ahead <= self.thin_buffer_seconds
+        encoder_timeout = self.encoder_timeout * (0.5 if thin_buffer else 1.0)
+        receiver_timeout = self.receiver_timeout * (0.5 if thin_buffer else 1.0)
+        suspect_after = self.suspect_after * (0.5 if thin_buffer else 1.0)
+        self._active_suspect_after = suspect_after
+
         encoder_stalled = (
             self._encoder_value is not None and
             self._encoder_advanced_at is not None and
-            now - self._encoder_advanced_at >= self.encoder_timeout
+            now - self._encoder_advanced_at >= encoder_timeout
         )
         receiver_stalled = (
             self._receiver_value is not None and
             self._receiver_advanced_at is not None and
             self._encoder_value is not None and
             self._encoder_advanced_at is not None and
-            now - self._encoder_advanced_at < self.encoder_timeout / 2 and
-            now - self._receiver_advanced_at >= self.receiver_timeout and
+            now - self._encoder_advanced_at < encoder_timeout / 2 and
+            now - self._receiver_advanced_at >= receiver_timeout and
             not encoder_stalled
         )
         if not (encoder_stalled or receiver_stalled):
@@ -143,11 +165,11 @@ class StreamWatchdog:
             return {**base, "stage": "ok"}
         enc = now - self._encoder_advanced_at if self._encoder_advanced_at is not None else 0.0
         rcv = now - self._receiver_advanced_at if self._receiver_advanced_at is not None else 0.0
-        if self._restart_at is not None and now - self._restart_at < 20.0 and max(enc, rcv) < self.suspect_after:
+        if self._restart_at is not None and now - self._restart_at < 20.0 and max(enc, rcv) < self._active_suspect_after:
             return {**base, "stage": "recovering", "side": self._restart_kind,
                     "stalled_for": round(now - self._restart_at, 1)}
         worst, side = (enc, "encoder") if enc >= rcv else (rcv, "receiver")
-        if worst >= self.suspect_after:
+        if worst >= self._active_suspect_after:
             return {**base, "stage": "suspect", "side": side, "stalled_for": round(worst, 1)}
         return {**base, "stage": "ok"}
 
@@ -208,6 +230,14 @@ def recover_window(window, snapshot: progress_model.Progress, position: float | 
         max(0.0, state.duration - position)
         if state.duration and position is not None else None
     )
+    encoded_position = playback_state.absolute_encoded_position(
+        state.offset, snapshot.out_time, state.duration,
+        speed=getattr(state, "speed", 1.0),
+    )
+    buffer_ahead = (
+        encoded_position - position
+        if encoded_position is not None and position is not None else None
+    )
     outcome = window._stream_watchdog.observe(
         session=session, epoch=state.started_at, now=time.monotonic(),
         receiver_state=window.device_state,
@@ -216,6 +246,7 @@ def recover_window(window, snapshot: progress_model.Progress, position: float | 
         receiver_seconds=info.get("current_time") if info else None,
         encoder_done=snapshot.done,
         seconds_remaining=remaining,
+        buffer_ahead_seconds=buffer_ahead,
     )
     show_recovery(window)
     if outcome in {"encoder_stalled", "receiver_stalled"}:
