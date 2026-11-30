@@ -194,8 +194,10 @@ def test_ab_repeat_is_owned_by_playback_status_state():
     proxy._playback_status = SimpleNamespace(ab_repeat=value)
     assert proxy.ab_repeat is value
 
-    state = (SRC.parents[0] / "playback_status_state.py").read_text(encoding="utf-8")
-    assert "ab_repeat: ab_repeat.ABRepeat = field(default_factory=ab_repeat.ABRepeat)" in state
+    import ab_repeat
+    import playback_status_state
+    assert isinstance(
+        playback_status_state.PlaybackStatusState().ab_repeat, ab_repeat.ABRepeat)
 
 
 def test_stream_watchdog_property_forwards_to_playback_status():
