@@ -17,22 +17,27 @@ def test_only_hash_is_stored_and_url_uses_fragment(tmp_path):
 
 
 def test_expiry_revokes_immediately_and_reuse_after_expiry_rejected():
-    p = gp.Passes(); tok, _ = p.create("x", "remote", 3600, 3, 0)
+    p = gp.Passes()
+    tok, _ = p.create("x", "remote", 3600, 3, 0)
     assert p.redeem(tok, "d1", 100)[0] and p.validate(tok, "d1", 3599)
     assert p.validate(tok, "d1", 3600) is None
     assert p.redeem(tok, "d2", 3600) == (None, "This pass has expired. Ask the host for a new one.")
 
 
 def test_max_devices_and_same_device_rejoin():
-    p = gp.Passes(); tok, _ = p.create("x", "queue", 100, 2, 0)
+    p = gp.Passes()
+    tok, _ = p.create("x", "queue", 100, 2, 0)
     assert p.redeem(tok, "a", 1)[0] and p.redeem(tok, "b", 1)[0] and p.redeem(tok, "a", 2)[0]
     assert p.redeem(tok, "c", 3) == (None, "This pass is full. Ask the host for another.")
     assert p.validate(tok, "c", 3) is None and p.validate(tok, "a", 3)
 
 
 def test_revoke_and_listing_and_invalid_settings():
-    p = gp.Passes(); tok, _ = p.create("Party", "full", 100, 1, 0); p.redeem(tok, "a", 1)
-    row = p.listing(10)[0]; assert row["expires_in"] == 90 and row["devices"] == 1
+    p = gp.Passes()
+    tok, _ = p.create("Party", "full", 100, 1, 0)
+    p.redeem(tok, "a", 1)
+    row = p.listing(10)[0]
+    assert row["expires_in"] == 90 and row["devices"] == 1
     assert p.revoke(row["id"]) and p.validate(tok, "a", 11) is None and not p.revoke(row["id"])
     assert p.create("x", "root", 100, 1, 0)[0] is None and p.create("x", "queue", 0, 1, 0)[0] is None
     assert p.create("x", "queue", gp.MAX_TTL_S + 1, 1, 0)[0] is None and p.create("x", "queue", 5, 0, 0)[0] is None
