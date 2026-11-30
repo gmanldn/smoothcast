@@ -175,7 +175,7 @@ def handler_globals() -> dict:
     in one place. ``CONFIG_DIR`` is always a fresh temp directory so a test can
     never read or write a real SmoothCast config.
     """
-    from concurrent.futures import ThreadPoolExecutor
+    from concurrent.futures import ThreadPoolExecutor, wait as wait_futures
 
     import capability_gate
     import fingerprint
@@ -186,6 +186,7 @@ def handler_globals() -> dict:
     import room_events
     import secrets
     import settings
+    import task_runtime
     from queue_component import QueueComponent
 
     config_dir = Path(tempfile.mkdtemp(prefix="smoothcast-test-config-"))
@@ -200,7 +201,9 @@ def handler_globals() -> dict:
         "picture_adjustments": picture_adjustments,
         "receiver_memory": receiver_memory,
         "settings": settings,
+        "task_runtime": task_runtime,
         "QueueComponent": QueueComponent,
         "ThreadPoolExecutor": ThreadPoolExecutor,
+        "wait_futures": wait_futures,
         "CONFIG_DIR": config_dir,
     }

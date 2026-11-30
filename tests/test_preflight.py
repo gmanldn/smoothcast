@@ -166,6 +166,10 @@ class PreflightTests(unittest.TestCase):
         work = body.split("def work():", 1)[1].split("def done(", 1)[0]
         self.assertIn('path.suffix.lower() == ".mkv"', work)
         self.assertIn("preflight.fingerprint(", work)
+        self.assertIn("runtime.scope(deadline=35.0)", work)
+        self.assertIn('"cpu", scope', work)
+        self.assertIn("if cancel.is_set():", work)
+        self.assertIn("scope.cancel()", work)
         self.assertLess(work.index("preflight.check_media("),
                         work.index("previous.stop(device, send_stop="))
         self.assertIn("self._preflight_ok.add(fingerprint)", work)
