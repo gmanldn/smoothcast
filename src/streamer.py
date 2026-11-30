@@ -1898,13 +1898,17 @@ class Session:
         )
         for _ in range(50):
             if self.server.poll() is not None:
-                raise StreamError("The SmoothCast streaming server exited during startup")
+                raise StreamPreparationError(
+                    "The SmoothCast streaming server exited during startup",
+                    code="cast.stream_server_failed")
             if _server_healthy(self.port):
                 return
             time.sleep(0.1)
         _terminate(self.server)
         self.server = None
-        raise StreamError("The SmoothCast streaming server did not become ready")
+        raise StreamPreparationError(
+            "The SmoothCast streaming server did not become ready",
+            code="cast.stream_server_failed")
 
     def _stage_subs(
         self, subs_file: pathlib.Path | None, *, receiver: bool = False,
@@ -1919,9 +1923,13 @@ class Session:
             return None
         extension = subs_file.suffix.lower()
         if extension not in SUBTITLE_EXTS:
-            raise StreamError(f"Unsupported subtitle file format: {extension or 'unknown'}")
+            raise StreamPreparationError(
+                f"Unsupported subtitle file format: {extension or 'unknown'}",
+                code="subtitle.format_unsupported")
         if receiver and extension != ".srt":
-            raise StreamError("Only SRT supports receiver subtitle normalisation")
+            raise StreamPreparationError(
+                "Only SRT supports receiver subtitle normalisation",
+                code="subtitle.format_unsupported")
         cache_privacy.ensure_private_directory(ROOT)
         staged = ROOT / ("receiver_subs.srt" if receiver else f"burned_subs{extension}")
         try:
@@ -2167,7 +2175,8 @@ class Session:
         (ROOT / HLS_NAME).unlink(missing_ok=True)
         audio_only = media.is_audio_only
         if audio_only and (subs_file is not None or embedded_subtitle_index is not None):
-            raise StreamError("Audio-only media does not support subtitles")
+            raise StreamPreparationError(
+                "Audio-only media does not support subtitles", code="subtitle.audio_only")
         # Embedded text subtitles must be drawn by libass; the receiver
         # cannot decode Matroska subtitle tracks from a transcoded HLS stream.
         embedded_codec = ""
