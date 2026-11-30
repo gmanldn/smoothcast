@@ -988,7 +988,7 @@ class UploadManager:
                 # A progressive cast owns this source. Queue validation can
                 # discard unreadable media, so never change the action here.
                 raise UploadError(409, "Casting has already been requested for this upload")
-            if upload.dispatch_pending:
+            if upload.dispatch_pending or upload.early_cast == "requested":
                 raise UploadError(409, "The host is still processing this upload. Retry shortly.")
             if upload.cast_submitted and upload.dispatch_queue_only != intent:
                 raise UploadError(409, "This upload already has a different accepted room action.")
