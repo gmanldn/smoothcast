@@ -111,3 +111,55 @@ def test_api_sends_large_request_via_stdin(monkeypatch):
 
     monkeypatch.setattr(telemetry.subprocess, "run", run)
     assert telemetry.api("--input", "-", input_data=b"x" * 200_000) == b"ok"
+
+
+def test_attempt_cooldown_persists_and_recovers_from_clock_reset(tmp_path):
+    path = tmp_path / "attempt.json"
+    assert telemetry.reserve_attempt(path, now=1000)
+    assert not telemetry.reserve_attempt(path, now=1899)
+    assert telemetry.reserve_attempt(path, now=1900)
+    assert telemetry.reserve_attempt(path, now=500)
+    assert not telemetry.reserve_attempt(path, now=501)
+
+
+def test_concurrent_attempt_reservation_has_one_winner(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    path = tmp_path / "attempt.json"
+    with ThreadPoolExecutor(max_workers=8) as workers:
+        results = list(workers.map(lambda _: telemetry.reserve_attempt(path, now=1000),
+                                   range(16)))
+    assert sum(results) == 1
+
+
+def test_failed_reservation_never_authorizes_publish(tmp_path, monkeypatch):
+    monkeypatch.setattr(telemetry.store.Store, "update", lambda *args: False)
+    with pytest.raises(RuntimeError, match="state unavailable"):
+        telemetry.reserve_attempt(tmp_path / "attempt.json", now=1000)
+
+
+def test_preview_does_not_reserve_attempt(tmp_path, monkeypatch):
+    import sys
+
+    path = tmp_path / "attempt.json"
+    monkeypatch.setattr(sys, "argv", ["publish_telemetry", "--preview", "--state", str(path)])
+    monkeypatch.setattr(telemetry, "snapshot", lambda *args: entry(1))
+    assert telemetry.main() == 0
+    assert not path.exists()
+
+
+def test_rate_limited_run_skips_collection_and_network(tmp_path, monkeypatch):
+    import sys
+
+    path = tmp_path / "attempt.json"
+    monkeypatch.setattr(telemetry.time, "time", lambda: 1000)
+    assert telemetry.reserve_attempt(path)
+    monkeypatch.setattr(sys, "argv", ["publish_telemetry", "--publish",
+                                     "--db", str(tmp_path / "db"), "--state", str(path)])
+
+    def unexpected(*args):
+        pytest.fail("rate limited attempt must not collect or publish")
+
+    monkeypatch.setattr(telemetry, "snapshot", unexpected)
+    monkeypatch.setattr(telemetry, "publish", unexpected)
+    assert telemetry.main() == 0
