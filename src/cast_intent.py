@@ -1,6 +1,7 @@
 """Pure latest-intent-wins reducer for per-target cast intent (MESH2-10, #1242 slice 1).
 
-Pure and GTK-free: no threads, no I/O and no receiver access. The pnode assigns a
+GTK-free: no worker threads, no I/O and no receiver access. State transitions
+are serialized by a short in-memory lock. The pnode assigns a
 monotonic intent sequence per target; this module decides, for a new intent,
 whether it dispatches, coalesces into an undispatched preparation, supersedes
 older undispatched work, or is stale. Callers own execution and reconciliation
@@ -15,6 +16,7 @@ Rules (from #1242):
 from __future__ import annotations
 
 from dataclasses import dataclass
+from threading import Lock
 
 CAST_NOW = "cast_now"
 STOP = "stop"
@@ -63,6 +65,7 @@ class IntentReducer:
 
     def __init__(self) -> None:
         self._targets: dict[tuple[str, str], _Target] = {}
+        self._lock = Lock()
 
     def propose(self, intent: Intent) -> Decision:
         """Record a new intent and report what the caller should do with it."""
@@ -75,6 +78,10 @@ class IntentReducer:
         if (type(intent.term) is not int or intent.term < 0
                 or type(intent.sequence) is not int or intent.sequence < 0):
             raise ValueError("invalid intent term or sequence")
+        with self._lock:
+            return self._propose_locked(intent)
+
+    def _propose_locked(self, intent: Intent) -> Decision:
         target = self._targets.setdefault((intent.room_id, intent.target_id), _Target())
         position = (intent.term, intent.sequence)
         if position <= target.watermark:
@@ -109,29 +116,43 @@ class IntentReducer:
     def dispatched(self, intent: Intent) -> bool:
         """Claim the current pending intent immediately before receiver dispatch.
 
-        Callers serialize this transition with proposal/settlement and must
+        This transition is atomic with proposal/settlement. Callers must
         not send when it returns False. External authority and receiver
         ownership checks remain mandatory; this is only a local intent fence.
         """
-        target = self._targets.get((intent.room_id, intent.target_id))
-        if (target is None or target.pending != intent
-                or target.dispatched is not None):
-            return False
-        target.pending = None
-        target.dispatched = intent
-        return True
+        with self._lock:
+            target = self._targets.get((intent.room_id, intent.target_id))
+            if (target is None or target.pending != intent
+                    or target.dispatched is not None):
+                return False
+            target.pending = None
+            target.dispatched = intent
+            return True
 
     def settled(self, intent: Intent) -> None:
         """Record that a dispatched intent reached a terminal outcome."""
-        target = self._targets.get((intent.room_id, intent.target_id))
-        if (target is not None and target.dispatched is not None
-                and target.dispatched == intent):
-            target.dispatched = None
+        with self._lock:
+            target = self._targets.get((intent.room_id, intent.target_id))
+            if (target is not None and target.dispatched is not None
+                    and target.dispatched == intent):
+                target.dispatched = None
 
     def pending_for(self, room_id: str, target_id: str) -> Intent | None:
-        target = self._targets.get((room_id, target_id))
-        return target.pending if target is not None else None
+        with self._lock:
+            target = self._targets.get((room_id, target_id))
+            return target.pending if target is not None else None
 
     def dispatched_for(self, room_id: str, target_id: str) -> Intent | None:
-        target = self._targets.get((room_id, target_id))
-        return target.dispatched if target is not None else None
+        with self._lock:
+            target = self._targets.get((room_id, target_id))
+            return target.dispatched if target is not None else None
+
+    def preparation_is_current(self, intent: Intent) -> bool:
+        """Cooperative cancellation fence for off-thread preparation.
+
+        A True result is not permission to send: claim dispatch atomically
+        afterwards and check external authority and receiver ownership.
+        """
+        with self._lock:
+            target = self._targets.get((intent.room_id, intent.target_id))
+            return target is not None and target.pending == intent
