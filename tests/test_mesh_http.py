@@ -113,3 +113,59 @@ def test_connection_admission_happens_before_worker_creation(monkeypatch):
         assert admitted[-1] == "new"
     finally:
         server.server_close()
+
+
+def test_membership_probes_have_reserved_capacity_under_replication_load(rpc):
+    transport, loop = rpc
+    results = []
+    def callback(*args):
+        results.append(args)
+
+    for _ in range(mesh_http.MAX_CLIENT_PENDING):
+        transport.request("127.0.0.1:8888", b'sync\n{}', callback)
+    transport.request("127.0.0.1:8888", b'push\n{}', callback)
+    transport.request("127.0.0.1:8888", b'ping\n{}', callback)
+    transport.request("127.0.0.1:8888", b'pingreq\n{}', callback)
+    assert len(transport._pool.tasks) == mesh_http.MAX_CLIENT_PENDING
+    assert len(transport._probe_pool.tasks) == 2
+    loop.drain()
+    assert results == [(None, "busy")]
+    transport._probe_pool.tasks[0][1].set_result((b'{}', None))
+    loop.drain()
+    assert results[-1] == (b'{}', None)
+
+
+def test_probe_queue_is_bounded_and_cannot_starve_regular_requests(rpc):
+    transport, loop = rpc
+    results = []
+    def callback(*args):
+        results.append(args)
+
+    for _ in range(mesh_http.MAX_PROBE_PENDING + 1):
+        transport.request("127.0.0.1:8888", b'ping\n{}', callback)
+    # An unknown kind beginning with "ping" is not a membership probe.
+    transport.request("127.0.0.1:8888", b'pingother\n{}', callback)
+    assert len(transport._probe_pool.tasks) == mesh_http.MAX_PROBE_PENDING
+    assert len(transport._pool.tasks) == 1
+    loop.drain()
+    assert results == [(None, "busy")]
+    transport._probe_pool.tasks[0][1].set_result((None, "timeout"))
+    transport.request("127.0.0.1:8888", b'pingreq\n{}', callback)
+    assert len(transport._probe_pool.tasks) == mesh_http.MAX_PROBE_PENDING + 1
+    loop.drain()
+    assert results[-1] == (None, "timeout")
+
+
+def test_close_cancels_pending_probe_work_and_fences_its_callbacks(rpc):
+    transport, loop = rpc
+    results = []
+    for _ in range(2):
+        transport.request("127.0.0.1:8888", b'ping\n{}',
+                          lambda *args: results.append(args))
+    first, second = (future for _, future in transport._probe_pool.tasks)
+    first.set_result((b'{}', None))
+    assert loop.callbacks
+    transport.close()
+    assert second.cancelled()
+    loop.drain()
+    assert results == []
