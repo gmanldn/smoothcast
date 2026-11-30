@@ -1,0 +1,242 @@
+"""Durable per-install SQLite state: identity, migrations and failure boundaries (#820)."""
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+import os
+import sqlite3
+import time
+
+import pytest
+
+import install_store
+
+
+def _v1_database(path, *, install_id="fixed-install-id", first_seen="1000000000.0"):
+    connection = sqlite3.connect(path)
+    try:
+        connection.execute("CREATE TABLE metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        connection.execute(
+            "CREATE TABLE activity (id INTEGER PRIMARY KEY AUTOINCREMENT, "
+            "occurred_at REAL NOT NULL, event_type TEXT NOT NULL, details_json TEXT NOT NULL)")
+        connection.execute("CREATE INDEX activity_time_idx ON activity(occurred_at, id)")
+        connection.executemany(
+            "INSERT INTO metadata(key, value) VALUES (?, ?)",
+            (("install_id", install_id), ("first_seen", first_seen)))
+        connection.execute("PRAGMA user_version=1")
+        connection.commit()
+    finally:
+        connection.close()
+    return path
+
+
+def _user_version(path):
+    connection = sqlite3.connect(path)
+    try:
+        return connection.execute("PRAGMA user_version").fetchone()[0]
+    finally:
+        connection.close()
+
+
+def test_initialize_twice_and_concurrently_keeps_one_identity(tmp_path):
+    target = tmp_path / "state" / "install.sqlite3"
+    first = install_store.initialize(target)
+    second = install_store.initialize(target)
+    assert first["install_id"] == second["install_id"]
+    assert first["first_seen"] == second["first_seen"]
+    assert _user_version(target) == install_store.SCHEMA_VERSION
+
+    fresh = tmp_path / "concurrent" / "install.sqlite3"
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        facts = list(pool.map(lambda _n: install_store.initialize(fresh), range(4)))
+    assert len({row["install_id"] for row in facts}) == 1
+    assert len({row["first_seen"] for row in facts}) == 1
+    assert _user_version(fresh) == install_store.SCHEMA_VERSION
+
+
+def test_v1_store_migrates_without_losing_install_identity(tmp_path):
+    target = _v1_database(tmp_path / "install.sqlite3")
+    facts = install_store.initialize(target)
+    assert _user_version(target) == install_store.SCHEMA_VERSION
+    assert facts["install_id"] == "fixed-install-id"
+
+    state = install_store.installed_state(target)
+    assert state["install_id"] == "fixed-install-id"
+    assert state["installed_version"] == "unknown"
+    assert state["installed_revision"] == "unknown"
+    assert state["last_successful_activation_at"] is None
+    assert state["first_installed_at"] == datetime.fromtimestamp(
+        1_000_000_000.0, timezone.utc).isoformat(timespec="seconds")
+
+
+def test_failed_migration_rolls_back_and_can_be_retried(tmp_path):
+    target = _v1_database(tmp_path / "install.sqlite3")
+    connection = sqlite3.connect(target)
+    try:
+        connection.execute("CREATE TABLE installed_state (wrong TEXT)")
+        connection.commit()
+    finally:
+        connection.close()
+    before = install_store.metadata(target)
+
+    with pytest.raises(sqlite3.OperationalError):
+        install_store.initialize(target)
+
+    assert _user_version(target) == 1
+    assert install_store.metadata(target) == before
+
+    connection = sqlite3.connect(target)
+    try:
+        connection.execute("DROP TABLE installed_state")
+        connection.commit()
+    finally:
+        connection.close()
+    assert install_store.initialize(target)["install_id"] == "fixed-install-id"
+
+
+def test_newer_schema_is_refused_without_writing_or_resetting(tmp_path):
+    target = tmp_path / "install.sqlite3"
+    connection = sqlite3.connect(target)
+    try:
+        connection.execute("CREATE TABLE sentinel (value TEXT NOT NULL)")
+        connection.execute("INSERT INTO sentinel(value) VALUES ('keep-me')")
+        connection.execute("PRAGMA user_version=99")
+        connection.commit()
+    finally:
+        connection.close()
+
+    with pytest.raises(RuntimeError, match="newer"):
+        install_store.initialize(target)
+
+    connection = sqlite3.connect(target)
+    try:
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 99
+        assert connection.execute("SELECT value FROM sentinel").fetchone()[0] == "keep-me"
+        assert connection.execute(
+            "SELECT name FROM sqlite_master WHERE name='installed_state'").fetchone() is None
+    finally:
+        connection.close()
+
+
+def test_record_activation_requires_an_initialized_schema(tmp_path):
+    target = tmp_path / "install.sqlite3"
+    with pytest.raises(RuntimeError, match="not initialized"):
+        install_store.record_successful_activation(path=target, build_revision="a" * 40)
+    connection = sqlite3.connect(target)
+    try:
+        assert connection.execute(
+            "SELECT name FROM sqlite_master WHERE name='installed_state'").fetchone() is None
+    finally:
+        connection.close()
+
+
+def test_record_activation_updates_installed_identity_only(tmp_path):
+    target = tmp_path / "install.sqlite3"
+    facts = install_store.initialize(target)
+    before = install_store.installed_state(target)
+    install_store.record_successful_activation(
+        path=target, app_version="2.3.99", build_revision="b" * 40,
+        package_family="wheel", channel="develop")
+
+    state = install_store.installed_state(target)
+    assert state["install_id"] == facts["install_id"]
+    assert state["first_installed_at"] == before["first_installed_at"]
+    assert state["installed_version"] == "2.3.99"
+    assert state["installed_revision"] == "b" * 40
+    assert state["package_family"] == "wheel"
+    assert state["update_channel"] == "develop"
+    assert state["last_successful_activation_at"]
+    assert install_store.recent_activity(path=target, limit=1)[0]["event_type"] == "activation_success"
+
+
+def test_corrupt_store_is_reported_and_preserved(tmp_path):
+    target = tmp_path / "install.sqlite3"
+    target.write_bytes(b"this is not a sqlite database")
+    with pytest.raises(sqlite3.DatabaseError):
+        install_store.initialize(target)
+    assert target.read_bytes() == b"this is not a sqlite database"
+
+
+def test_locked_store_times_out_without_corrupting_state(tmp_path):
+    target = tmp_path / "install.sqlite3"
+    install_store.initialize(target)
+    blocker = sqlite3.connect(target, isolation_level=None)
+    try:
+        blocker.execute("PRAGMA journal_mode=WAL")
+        blocker.execute("BEGIN IMMEDIATE")
+        started = time.monotonic()
+        with pytest.raises(sqlite3.OperationalError, match="locked"):
+            install_store.initialize(target)
+        assert time.monotonic() - started < 4.0
+    finally:
+        blocker.execute("ROLLBACK")
+        blocker.close()
+    assert install_store.installed_state(target)["install_id"]
+
+
+@pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0,
+                    reason="permission checks need an unprivileged user")
+def test_read_only_store_fails_without_replacing_it(tmp_path):
+    parent = tmp_path / "readonly"
+    parent.mkdir()
+    target = parent / "install.sqlite3"
+    install_store.initialize(target)
+    original = target.read_bytes()
+    os.chmod(target, 0o400)
+    try:
+        with pytest.raises((OSError, sqlite3.OperationalError)):
+            install_store.initialize(target)
+    finally:
+        os.chmod(target, 0o600)
+    assert target.read_bytes() == original
+
+def _immediate_runtime(monkeypatch):
+    import task_runtime
+
+    class Immediate:
+        def scope(self):
+            return object()
+
+        def submit(self, _work_class, scope, fn, *_args, **_kwargs):
+            fn(scope)
+            return object()
+
+    monkeypatch.setattr(task_runtime, "shared", lambda: Immediate())
+
+
+def test_confirmed_switch_is_recorded_from_the_activation_ready_path(tmp_path, monkeypatch):
+    import cast_app_lifecycle
+    import version
+
+    target = tmp_path / "install.sqlite3"
+    ready = tmp_path / "ready"
+    commit = "c" * 40
+    monkeypatch.setattr(install_store, "database_path", lambda *_a, **_k: target)
+    monkeypatch.setattr(version, "RUNNING_REVISION", commit)
+    monkeypatch.setenv("SMOOTHCAST_ACTIVATION_READY", str(ready))
+    _immediate_runtime(monkeypatch)
+
+    host = type("Host", (cast_app_lifecycle.AppLifecycleMixin,), {})()
+    host._publish_activation_ready()
+
+    assert ready.read_text(encoding="ascii") == commit
+    state = install_store.installed_state(target)
+    assert state["installed_revision"] == commit
+    assert state["last_successful_activation_at"]
+
+
+def test_activation_record_failure_never_blocks_publication(tmp_path, monkeypatch):
+    import cast_app_lifecycle
+    import version
+
+    ready = tmp_path / "ready"
+    monkeypatch.setattr(version, "RUNNING_REVISION", "d" * 40)
+    monkeypatch.setenv("SMOOTHCAST_ACTIVATION_READY", str(ready))
+    monkeypatch.setattr(install_store, "initialize",
+                        lambda *_a, **_k: (_ for _ in ()).throw(OSError("store down")))
+    _immediate_runtime(monkeypatch)
+
+    host = type("Host", (cast_app_lifecycle.AppLifecycleMixin,), {})()
+    host._publish_activation_ready()
+
+    assert ready.read_text(encoding="ascii") == "d" * 40
