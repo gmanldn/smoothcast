@@ -209,6 +209,61 @@ def test_early_cast_retries_when_reader_capacity_becomes_available(tmp_path):
         uploads.close()
 
 
+def test_periodic_sweep_preserves_live_progressive_source_and_completed_alias(tmp_path):
+    now = [2_000_000.0]
+    uploads = portal_uploads.UploadManager(
+        tmp_path / "uploads", clock=lambda: now[0], early_cast_min_bytes=1,
+        disk_usage=lambda _path: SimpleNamespace(free=10 * 1024**3))
+    uid = uploads.create("owner", "film.mkv", 6)["id"]
+    try:
+        receipt = uploads.append("owner", uid, "bytes 0-2/6", 3, BytesIO(b"abc"))
+        assert receipt["ready_to_cast"]
+        path = Path(receipt["cast_path"])
+        os.utime(path, (1, 1))
+        now[0] += portal_uploads.PARTIAL_TTL_SECONDS + 1
+        uploads.sweep_stale(force=True)
+        assert path.read_bytes() == b"abc"
+        assert uploads.status("owner", uid)["received"] == 3
+        uploads.mark_early_cast(uid, accepted=True)
+        uploads.append("owner", uid, "bytes 3-5/6", 3, BytesIO(b"def"))
+        final, _, dispatch = uploads.finalize("owner", uid)
+        assert dispatch and final == path
+        uploads.finish_dispatch("owner", uid, accepted=True)
+        alias = path.with_suffix(".mkv")
+        os.utime(path, (1, 1))
+        uploads.sweep_stale(force=True)
+        assert alias.samefile(path)
+        assert path.read_bytes() == b"abcdef"
+    finally:
+        uploads.close()
+
+
+def test_periodic_sweep_skips_locked_transfer_but_removes_abandoned_files(tmp_path):
+    now = [2_000_000.0]
+    uploads = portal_uploads.UploadManager(
+        tmp_path / "uploads", clock=lambda: now[0],
+        disk_usage=lambda _path: SimpleNamespace(free=10 * 1024**3))
+    uid = uploads.create("owner", "film.mkv", 6)["id"]
+    try:
+        upload = uploads._get("owner", uid)
+        os.utime(upload.partial_path, (1, 1))
+        orphan_partial = uploads.root / ("a" * 32 + ".partial")
+        orphan_complete = uploads.root / ("b" * 32 + ".mkv")
+        for path in (orphan_partial, orphan_complete):
+            path.write_bytes(b"old")
+            os.utime(path, (1, 1))
+        now[0] += portal_uploads.PARTIAL_TTL_SECONDS + 1
+        with upload.lock:
+            uploads.sweep_stale(force=True)
+            assert upload.partial_path.exists()
+        assert not orphan_partial.exists()
+        assert not orphan_complete.exists()
+        uploads.sweep_stale(force=True)
+        assert not upload.partial_path.exists()
+    finally:
+        uploads.close()
+
+
 def test_early_cast_starts_once_for_a_streamable_container_and_keeps_the_path(tmp_path):
     uploads = manager(tmp_path, early_cast_min_bytes=1)
     created = uploads.create("owner", "film.mkv", 6, "192.168.1.5")
