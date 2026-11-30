@@ -17,7 +17,7 @@ import stat
 import subprocess
 import threading
 import time
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import Future
 from collections import OrderedDict
 from collections.abc import Callable
 from urllib.parse import urlsplit
@@ -43,6 +43,7 @@ import hdr_tonemap
 import lan_interfaces
 import language_prefs
 import loudness
+import task_runtime
 import paths
 import playback_state
 import process_identity
@@ -59,7 +60,6 @@ import picture_adjustments
 import video_policy
 import aspect_override
 import media_tools
-import task_runtime
 
 ROOT = paths.hls_cache_dir()
 SERVER_SCRIPT = pathlib.Path(__file__).resolve().parent / "server.py"
@@ -376,8 +376,8 @@ def rotation_filters(degrees: int) -> list[str]:
 _VOLUME_CACHE: "OrderedDict[tuple, float]" = OrderedDict()
 _VOLUME_CACHE_LIMIT = 64
 _VOLUME_LOCK = threading.Lock()
-_TRIM_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="audio-trim")
 _TRIM_PENDING: OrderedDict[tuple, Future] = OrderedDict()
+_TRIM_SCOPES: dict[tuple, task_runtime.Scope] = {}
 _TRIM_PENDING_LOCK = threading.RLock()
 
 
@@ -479,13 +479,23 @@ def _cached_auto_trim_gain(path: str, profile: str, audio_track_index: int = 0,
         if key not in _TRIM_PENDING:
             # Keep queued work bounded; the active measurement is never cancelled.
             if len(_TRIM_PENDING) < 4:
-                future = _TRIM_EXECUTOR.submit(
-                    measure_mean_volume, path, 60, track, downmix)
+                runtime = task_runtime.shared()
+                scope = runtime.scope(deadline=35.0)
+                future = runtime.submit(
+                    "cpu", scope,
+                    lambda _scope: measure_mean_volume(path, 60, track, downmix))
+                if future is None:
+                    scope.cancel()
+                    return 0.0
                 _TRIM_PENDING[key] = future
+                _TRIM_SCOPES[key] = scope
 
                 def finished(_future: Future, cache_key: tuple = key) -> None:
                     with _TRIM_PENDING_LOCK:
                         _TRIM_PENDING.pop(cache_key, None)
+                        completed_scope = _TRIM_SCOPES.pop(cache_key, None)
+                    if completed_scope is not None:
+                        completed_scope.cancel()
 
                 future.add_done_callback(finished)
     return 0.0
