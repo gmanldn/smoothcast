@@ -107,6 +107,7 @@ def test_cancel_stops_the_worker_without_a_failed_report(tmp_path):
     job, _, _ = rig.submit()
     assert rig.provider.started.wait(2)
     assert rig.host.cancel(job) is True
+    assert rig.executor._scopes[job].cancelled
     rig.executor.join()
     assert rig.ledger.jobs[job].state == "cancelled"
     assert not (tmp_path / "remote" / job).exists() and rig.worker.guard.running == {}
