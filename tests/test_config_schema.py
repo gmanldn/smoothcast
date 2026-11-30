@@ -188,6 +188,20 @@ class ConfigSchemaTests(unittest.TestCase):
         writer.submit({"value": 1})
         self.assertFalse(writer.flush())
 
+    def test_debounced_writer_restarts_after_its_runtime_scope_is_cancelled(self):
+        writes = []
+        writer = cc.DebouncedWriter(lambda cfg: writes.append(cfg) or True, delay=60.0)
+        writer.submit({"value": 1})
+        old_thread, old_scope = writer._thread, writer._scope
+        self.assertIsNotNone(old_thread)
+        self.assertIsNotNone(old_scope)
+        old_scope.cancel()
+        old_thread.join(1)
+        self.assertFalse(old_thread.is_alive())
+        writer.submit({"value": 2})
+        self.assertTrue(writer.flush())
+        self.assertEqual(writes, [{"value": 2}])
+
     def test_gui_persistence_bridge_flushes_the_latest_config_snapshot(self):
         self.write(DEFAULTS)
         config_persistence.configure(self.path, DEFAULTS, lambda _message: None)

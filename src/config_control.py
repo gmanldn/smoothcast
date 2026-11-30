@@ -20,6 +20,7 @@ import time
 from collections.abc import Callable, Iterator
 import aspect_override
 import picture_adjustments
+import task_runtime
 
 import audio_delay
 import bookmarks
@@ -495,50 +496,66 @@ class DebouncedWriter:
         self._last_result = True
         self._running = False
         self._thread: threading.Thread | None = None
+        self._scope: task_runtime.Scope | None = None
 
     def submit(self, cfg: dict) -> int:
         with self._condition:
             self._sequence += 1
             sequence = self._sequence
             self._pending = (sequence, deepcopy(cfg), time.monotonic() + self._delay)
-            if self._thread is None:
-                self._thread = threading.Thread(
-                    target=self._run, name="smoothcast-config-writer", daemon=True,
-                )
-                self._thread.start()
+            if (self._thread is None or not self._thread.is_alive()
+                    or (self._scope is not None and self._scope.cancelled)):
+                runtime = task_runtime.shared()
+                scope = runtime.scope()
+                thread = runtime.spawn_daemon(
+                    "config-writer", scope, self._run,
+                    thread_name="smoothcast-config-writer")
+                if thread is None:
+                    scope.cancel()
+                    raise RuntimeError("config writer runtime is closed")
+                self._scope = scope
+                self._thread = thread
             self._condition.notify_all()
             return sequence
 
-    def _run(self) -> None:
-        while True:
-            with self._condition:
-                while self._pending is None:
-                    self._condition.wait()
-                sequence, cfg, deadline = self._pending
-                remaining = deadline - time.monotonic()
-                if remaining > 0:
-                    self._condition.wait(remaining)
-                    continue
-                if self._pending is None or self._pending[0] != sequence:
-                    continue
-                self._pending = None
-                self._running = True
-            ok = False
-            error = None
-            try:
-                ok = self._write(cfg)
-            except Exception as exc:  # noqa: BLE001 - save failure is reported through on_error
-                error = f"Could not save SmoothCast settings: {exc}"
-            if not ok and self._on_error is not None:
+    def _run(self, scope: task_runtime.Scope) -> None:
+        try:
+            while not scope.cancelled:
+                with self._condition:
+                    while self._pending is None and not scope.cancelled:
+                        self._condition.wait(0.25)
+                    if scope.cancelled:
+                        return
+                    sequence, cfg, deadline = self._pending
+                    remaining = deadline - time.monotonic()
+                    if remaining > 0:
+                        self._condition.wait(min(remaining, 0.25))
+                        continue
+                    if self._pending is None or self._pending[0] != sequence:
+                        continue
+                    self._pending = None
+                    self._running = True
+                ok = False
+                error = None
                 try:
-                    self._on_error(error or "Could not save SmoothCast settings")
-                except Exception:  # noqa: BLE001 - an error callback must not raise
-                    pass
+                    ok = self._write(cfg)
+                except Exception as exc:  # noqa: BLE001 - save failure is reported through on_error
+                    error = f"Could not save SmoothCast settings: {exc}"
+                if not ok and self._on_error is not None:
+                    try:
+                        self._on_error(error or "Could not save SmoothCast settings")
+                    except Exception:  # noqa: BLE001 - an error callback must not raise
+                        pass
+                with self._condition:
+                    self._completed_sequence = sequence
+                    self._last_result = ok
+                    self._running = False
+                    self._condition.notify_all()
+        finally:
             with self._condition:
-                self._completed_sequence = sequence
-                self._last_result = ok
-                self._running = False
-                self._condition.notify_all()
+                if self._thread is threading.current_thread():
+                    self._thread = None
+                    self._scope = None
 
     def flush(self, timeout: float | None = 5.0) -> bool:
         """Force pending data now and wait until the current write completes."""
