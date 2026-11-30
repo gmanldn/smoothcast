@@ -82,6 +82,8 @@ class QueueRowController:
         w.queue_selection.connect("selection-changed", w._on_queue_selection_changed)
         w._queue_items_by_path = {}
         w._queue_model_paths = []
+        w._queue_bulk_selected_paths = set()
+        w._queue_check_buttons_by_path = {}
         w._queue_model_updating = False
         return view
 
@@ -96,6 +98,9 @@ class QueueRowController:
         row.set_accessible_role(Gtk.AccessibleRole.LIST_ITEM)
         row._list_item = list_item
         list_item.connect("notify::selected", lambda *_args: w._show_queue_moves(row, False))
+        select = Gtk.CheckButton()
+        select.set_tooltip_text("Select this queue item for removal")
+        select.connect("toggled", lambda button: w._on_queue_bulk_selection_changed(row, button))
         index_label = Gtk.Label(ellipsize=Pango.EllipsizeMode.END)
         index_label.add_css_class("dim-label")
         index_label.add_css_class("caption")
@@ -141,8 +146,9 @@ class QueueRowController:
         hover.connect("enter", lambda *_a: w._show_queue_moves(row, True))
         hover.connect("leave", lambda *_a: w._show_queue_moves(row, False))
         row.add_controller(hover)
-        for widget in (handle, index_label, title, duration_label, up, down, remove):
+        for widget in (select, handle, index_label, title, duration_label, up, down, remove):
             row.append(widget)
+        row.select_button = select
         row.index_label = index_label
         row.title_label = title
         row.duration_label = duration_label
@@ -156,8 +162,18 @@ class QueueRowController:
         row.queue_item = item
         row.add_css_class("current") if item.current else row.remove_css_class("current")
         path = item.path
+        w._queue_check_buttons_by_path[path] = row.select_button
         index = w.queue.index(path) if path in w.queue else list_item.get_position()
         title = w._queue_display_title(path)
+        active = (path == w.now_playing and
+                  (w.session is not None and w.session.state is not None or w.external))
+        row.select_button.set_sensitive(not active)
+        row.select_button.update_property(
+            [Gtk.AccessibleProperty.LABEL],
+            [f"Currently playing: {title}" if active else f"Select {title} for removal"],
+        )
+        row.select_button.set_active(
+            not active and path in getattr(w, "_queue_bulk_selected_paths", set()))
         row.index_label.set_text(str(index + 1))
         row.title_label.set_text(title)
         row.set_tooltip_text(title)
@@ -167,15 +183,23 @@ class QueueRowController:
             [Gtk.AccessibleProperty.LABEL],
             [queue_row_accessibility.label(title, index + 1, len(w.queue), item.current)],
         )
-        row._current_handler = item.connect("notify::current", lambda *_args: (
-            row.add_css_class("current") if item.current else row.remove_css_class("current"),
+        def update_current(_item, *_args):
+            row.add_css_class("current") if item.current else row.remove_css_class("current")
             row.update_property(
                 [Gtk.AccessibleProperty.LABEL],
                 [queue_row_accessibility.label(
                     row.title_label.get_text(), list_item.get_position() + 1,
                     len(w.queue), item.current)],
-            ),
-        ))
+            )
+            active = (path == w.now_playing and
+                      (w.session is not None and w.session.state is not None or w.external))
+            row.select_button.set_sensitive(not active)
+            if active:
+                getattr(w, "_queue_bulk_selected_paths", set()).discard(path)
+                row.select_button.set_active(False)
+            w._refresh_bulk_queue_remove()
+
+        row._current_handler = item.connect("notify::current", update_current)
         for button, allowed in ((row.move_buttons[0], index > 0),
                                 (row.move_buttons[1], index + 1 < len(w.queue))):
             button.set_sensitive(allowed)
@@ -186,6 +210,10 @@ class QueueRowController:
         handler = getattr(row, "_current_handler", None)
         if item is not None and handler is not None:
             item.disconnect(handler)
+        path = getattr(item, "path", None)
+        check_buttons = getattr(self.w, "_queue_check_buttons_by_path", {})
+        if path is not None and check_buttons.get(path) is row.select_button:
+            check_buttons.pop(path, None)
         row.queue_item = None
 
     def _queue_item_matches(self, item) -> bool:

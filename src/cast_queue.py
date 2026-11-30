@@ -305,7 +305,7 @@ class QueueController:
             Async.run(probe, done=done, domain="media", valid=lambda: not w._closing)
 
 
-    def _remove_queue(self, index: int, *, expected_revision: int | None = None) -> None:
+    def _remove_queue(self, index: int, *, expected_revision: int | None = None) -> bool:
         w = self.w
         removed = w.queue[index] if 0 <= index < len(w.queue) else None
         if removed is not None:
@@ -345,6 +345,9 @@ class QueueController:
             w._queue_model_paths = old_paths
         existing = w._queue_items_by_path
         new_paths = set(w.queue)
+        selected_paths = getattr(w, "_queue_bulk_selected_paths", None)
+        if isinstance(selected_paths, set):
+            selected_paths.intersection_update(new_paths)
         w._queue_model_updating = True
         for position, removed, added in queue_splice.splice_ops(old_paths, w.queue):
             removed_paths = old_paths[position:position + removed]
@@ -367,6 +370,7 @@ class QueueController:
         else:
             w.queue_selection.set_selected(Gtk.INVALID_LIST_POSITION)
         w._refresh_queue_visibility()
+        w._refresh_bulk_queue_remove()
         w._refresh_controls()
         w._save_room_checkpoint()
 
@@ -404,6 +408,72 @@ class QueueController:
         w = self.w
         w.queue_filter.changed(Gtk.FilterChange.DIFFERENT)
         w._refresh_queue_visibility()
+
+
+    def _on_queue_bulk_selection_changed(self, row, button) -> None:
+        w = self.w
+        if getattr(w, "_queue_model_updating", False):
+            return
+        item = getattr(row, "queue_item", None)
+        path = getattr(item, "path", None)
+        if path not in w.queue:
+            return
+        selected = getattr(w, "_queue_bulk_selected_paths", None)
+        if not isinstance(selected, set):
+            selected = w._queue_bulk_selected_paths = set()
+        active = (path == w.now_playing and
+                  ((w.session is not None and w.session.state is not None) or w.external))
+        if active:
+            button.set_active(False)
+            return
+        if button.get_active():
+            selected.add(path)
+        else:
+            selected.discard(path)
+        w._refresh_bulk_queue_remove()
+
+
+    def _refresh_bulk_queue_remove(self) -> None:
+        w = self.w
+        button = getattr(w, "queue_remove_selected_button", None)
+        if button is None:
+            return
+        selected: set[str] = getattr(w, "_queue_bulk_selected_paths", set())
+        active = (w.now_playing if
+                  ((w.session is not None and w.session.state is not None) or w.external) else None)
+        if active in selected:
+            selected.discard(active)
+        check_buttons = getattr(w, "_queue_check_buttons_by_path", {})
+        active_button = check_buttons.get(active)
+        if active_button is not None and active_button.get_active():
+            active_button.set_active(False)
+        count = sum(path in w.queue and path != active for path in selected)
+        button.set_label(f"Remove ({count})")
+        button.set_sensitive(bool(count) and not w.busy and not w._closing)
+        button.set_tooltip_text(
+            f"Remove {count} selected queue item{'s' if count != 1 else ''}; current playback is kept")
+
+
+    def _remove_selected_queue_items(self) -> bool:
+        w = self.w
+        if w.busy or w._closing:
+            return False
+        selected: set[str] = getattr(w, "_queue_bulk_selected_paths", set())
+        active = (w.now_playing if
+                  ((w.session is not None and w.session.state is not None) or w.external) else None)
+        paths = sorted(
+            (path for path in selected if path in w.queue and path != active),
+            key=w.queue.index, reverse=True,
+        )
+        removed = 0
+        for path in paths:
+            if path in w.queue and w._remove_queue(w.queue.index(path)):
+                removed += 1
+        selected.difference_update(paths)
+        w._refresh_bulk_queue_remove()
+        if removed:
+            w.toast(f"Removed {removed} selected queue item{'s' if removed != 1 else ''}")
+        return bool(removed)
 
 
     def _on_queue_selected(self, _list, row) -> None:
@@ -457,7 +527,7 @@ class QueueController:
         w = self.w
         item = w.queue_filter_model.get_item(position)
         path = getattr(item, "path", None) if item is not None else None
-        if path in w.queue:
+        if isinstance(path, str) and path in w.queue:
             # GTK filtering can change visual row positions. Cast by stable
             # file identity, never by a potentially filtered row index.
             w._cast_path(pathlib.Path(path), None)
@@ -496,4 +566,4 @@ class QueueController:
         return controller
 
 
-QUEUE_CONTROLLER_METHODS = ('add_files', '_files_chosen', '_file_chosen', 'open_paths', 'open_video', 'open_recent', '_add_recent', '_clear_recents', 'set_selection', 'clear_queue', '_enqueue', '_remove_queue', '_rebuild_queue', '_save_room_checkpoint', '_refresh_queue_visibility', '_on_queue_search', '_on_queue_selected', '_on_queue_selection_changed', '_select_queue_path', '_on_queue_activated', '_retire_unqueued_preview')
+QUEUE_CONTROLLER_METHODS = ('add_files', '_files_chosen', '_file_chosen', 'open_paths', 'open_video', 'open_recent', '_add_recent', '_clear_recents', 'set_selection', 'clear_queue', '_enqueue', '_remove_queue', '_rebuild_queue', '_save_room_checkpoint', '_refresh_queue_visibility', '_on_queue_search', '_on_queue_bulk_selection_changed', '_refresh_bulk_queue_remove', '_remove_selected_queue_items', '_on_queue_selected', '_on_queue_selection_changed', '_select_queue_path', '_on_queue_activated', '_retire_unqueued_preview')

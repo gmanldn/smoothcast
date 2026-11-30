@@ -570,6 +570,13 @@ class UiMixin(PanelMixin, BookmarkUiMixin):
         toolbar.append(add_button)
         toolbar.append(self._build_music_actions())
         toolbar.append(Gtk.Box(hexpand=True))
+        self.queue_remove_selected_button = Gtk.Button(label="Remove (0)")
+        self.queue_remove_selected_button.set_sensitive(False)
+        self.queue_remove_selected_button.set_tooltip_text(
+            "Select queue rows to remove several items without stopping playback")
+        self.queue_remove_selected_button.connect(
+            "clicked", lambda _button: self._remove_selected_queue_items())
+        toolbar.append(self.queue_remove_selected_button)
         toolbar.append(clear_button)
         body.append(toolbar)
         body.append(self._build_music_import_status())
@@ -1455,6 +1462,7 @@ class UiMixin(PanelMixin, BookmarkUiMixin):
         playing = self.device_state in {"PLAYING", "BUFFERING"}
         paused = self.device_state == "PAUSED"
         busy = self.busy
+        self._refresh_bulk_queue_remove()
         # Keep transport enabled until the receiver finishes its buffered HLS.
         active = bool(self.session is not None and self.session.state is not None) or self.external
         ready_to_cast = self.now_playing is not None or (
