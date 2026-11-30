@@ -566,6 +566,13 @@ def managed_running_commit(installed: Path) -> str | None:
         return None
 
 
+def selected_revision(installed: Path) -> str | None:
+    """Forward-update baseline is the selected managed release, not its flat fallback."""
+    import checkout_refresh
+
+    return managed_running_commit(installed) or checkout_refresh.installed_revision(installed)
+
+
 def launched_app(installed: Path) -> Path:
     """The ``cast_control.py`` the launcher will run: the activated generation or the flat tree."""
     commit = managed_running_commit(installed)
@@ -940,7 +947,8 @@ def handoff_and_install(installed: Path, stage: Path, tip: str, *, log=print, ti
     import paths
     import restart_intent
     pids = launch.gui_instances(all_installations=True)
-    if len(pids) != 1 or pids != launch.gui_instances(target=installed / "src" / "cast_control.py"):
+    if len(pids) != 1 or pids != launch.gui_instances(target=launched_app(installed)):
+        log("SmoothCast update: cannot identify the single selected primary; restart deferred.")
         return False
     cache = paths.cache_dir()
     previous = checkout_refresh.installed_revision(Path(installed))
@@ -1170,7 +1178,6 @@ def main(argv: list[str] | None = None) -> int:
         try:
             with install_location.update_lock(installed):
                 if args.apply:
-                    import checkout_refresh
                     import launch
                     return 0 if apply_staged(installed, args.apply, wait_pid=args.wait_pid,
                                              ready=signal_ready if args.ready_fd is not None else None,
@@ -1178,19 +1185,18 @@ def main(argv: list[str] | None = None) -> int:
                                              verdict_fn=qualified_regression,
                                              probe_fn=lambda stage: health_probe(stage, installed=installed),
                                              validate_fn=lambda stage, tip: validate_staged(
-                                                 stage, tip, checkout_refresh.installed_revision(installed))) else 1
+                                                 stage, tip, selected_revision(installed))) else 1
                 if args.run:
                     import paths
-                    import checkout_refresh
                     stage_root = paths.cache_dir() / "staged-develop"
                     run_once(installed, stage_root=stage_root, facts=gather_facts,
-                             tip_fn=lambda: latest_qualified_tip(stage_root, checkout_refresh.installed_revision(installed)),
+                             tip_fn=lambda: latest_qualified_tip(stage_root, selected_revision(installed)),
                              flip=lambda s, t: handoff_and_install(installed, s, t),
                              apply=lambda s, t: install_idle(installed, s, t), enabled=setting_enabled(installed),
                              verdict_fn=qualified_regression,
                              probe_fn=lambda stage: health_probe(stage, installed=installed),
                              validate_fn=lambda stage, tip: validate_staged(
-                                 stage, tip, checkout_refresh.installed_revision(installed)))
+                                 stage, tip, selected_revision(installed)))
                     return 0
         except OSError as exc:
             print(f"SmoothCast update: transaction unavailable ({exc}); current build kept.")
