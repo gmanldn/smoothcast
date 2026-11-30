@@ -234,12 +234,47 @@ def test_listener_closes_socket_when_bind_fails(monkeypatch):
     sock.close.assert_called_once_with()
 
 
+def test_listener_uses_task_runtime_scope_and_cancels_before_join(monkeypatch):
+    from unittest.mock import Mock
+
+    class Scope:
+        cancelled = False
+
+        def cancel(self):
+            self.cancelled = True
+
+    class Runtime:
+        def __init__(self):
+            self.scope_value = Scope()
+            self.thread = Mock()
+
+        def scope(self, *, deadline):
+            self.deadline = deadline
+            return self.scope_value
+
+        def spawn_daemon(self, name, scope, fn, *, thread_name):
+            self.name, self.scope, self.fn, self.thread_name = name, scope, fn, thread_name
+            return self.thread
+
+    runtime = Runtime()
+    monkeypatch.setattr(probe.task_runtime, "shared", lambda: runtime)
+    listener = probe._Listener("127.0.0.1", lifetime=7.0)
+    listener.close()
+
+    assert runtime.name == "link-sandbox-listener"
+    assert runtime.thread_name == "smoothcast-link-sandbox-listener"
+    assert runtime.deadline == 7.0
+    assert runtime.scope_value.cancelled
+    runtime.thread.join.assert_called_once_with(1)
+    runtime.fn(runtime.scope_value)  # a canceled loop exits before another accept
+
+
 def test_failed_private_listener_closes_prepared_listeners(tmp_path, monkeypatch):
     from unittest.mock import Mock
 
     loop, loop6 = Mock(), Mock()
 
-    def listener(host, *args):
+    def listener(host, *args, **_kwargs):
         if host == "127.0.0.1":
             return loop
         if host == "::1":
@@ -260,7 +295,7 @@ def test_failed_canary_creation_closes_prepared_listeners(tmp_path, monkeypatch)
     launcher = script(tmp_path, "exit 0")
     loop, loop6 = Mock(), Mock()
     monkeypatch.setattr(probe, "_Listener",
-                        lambda host, *args: loop if host == "127.0.0.1" else loop6)
+                        lambda host, *args, **_kwargs: loop if host == "127.0.0.1" else loop6)
     monkeypatch.setattr(probe.Path, "home", lambda: tmp_path / "missing")
     result = probe.qualify(launcher, lan_ip=None)
     assert not result.verified
