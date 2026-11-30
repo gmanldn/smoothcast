@@ -431,3 +431,16 @@ def recent_activity(*, path: Path | None = None, limit: int = 100) -> list[dict[
         ).fetchall()
     return [{"id": row[0], "occurred_at": row[1], "event_type": row[2],
              "details": json.loads(row[3])} for row in rows]
+
+
+def activity_summary(*, path: Path | None = None) -> dict[str, Any]:
+    """A bounded count of retained activity rows by event type, for support exports."""
+    target = Path(path) if path is not None else database_path()
+    if not target.exists():
+        return {"total": 0, "by_type": {}}
+    with _connect_reader(target) as connection:
+        rows = connection.execute(
+            "SELECT event_type, COUNT(*) FROM activity GROUP BY event_type "
+            "ORDER BY event_type").fetchall()
+    by_type = {str(row[0]): int(row[1]) for row in rows}
+    return {"total": sum(by_type.values()), "by_type": by_type}
