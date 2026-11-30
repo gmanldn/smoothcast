@@ -46,6 +46,14 @@ from unittest import mock  # noqa: E402
 
 import pytest  # noqa: E402
 
+# Put ``src`` on the path once. The fixtures below used to insert it on every
+# test; that grew ``sys.path`` by an entry per test, and ``test_demo_mode``
+# joins ``sys.path`` into ``PYTHONPATH`` for a child process, which then fails
+# with E2BIG (argument list too long) once the joined value passes MAX_ARG_STRLEN.
+_SRC_DIR = str(Path(__file__).resolve().parents[1] / "src")
+if _SRC_DIR not in sys.path:
+    sys.path.insert(0, _SRC_DIR)
+
 # Only this module exercises the real FFmpeg version probe (#242).
 _REAL_FFMPEG_PROBE_MODULES = {"test_ffmpeg_version_guard", "test_streamer_startup_window"}
 
@@ -57,7 +65,6 @@ def _no_real_cast_status_connection():
     ``CattBackend`` falls back to a kept direct status connection (#686);
     tests that want it substitute ``backend._mirror`` with a fake.
     """
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
     try:
         import castctl
     except ImportError:
@@ -78,7 +85,6 @@ def _release_loopback_ingress():
     here keeps the server scoped to the test that published a source.
     """
     yield
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
     try:
         import growing_http
     except ImportError:
@@ -97,7 +103,6 @@ def _stub_ffmpeg_version_probe(request, monkeypatch):
     """
     if request.path.stem in _REAL_FFMPEG_PROBE_MODULES:
         return
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
     try:
         import streamer
     except ImportError:
