@@ -22,7 +22,7 @@ and the [room authority wire contract](MESH_AUTHORITY.md).
 | Presence beacon, UDP transport | `src/mesh_beacon.py`, `src/mesh_udp.py` | done (#396) |
 | Membership, RPC router | `src/mesh_membership.py`, `src/mesh_rpc.py` | done (#397) |
 | Replication, view | `src/mesh_state.py`, `src/mesh_sync.py` | done (#398) |
-| Primary role, target visibility | `src/mesh_roles.py`, `src/mesh_visibility.py` | done (#399, #400) |
+| Legacy advisory default, target visibility | `src/mesh_roles.py`, `src/mesh_visibility.py` | done (#399, #400); advisory only, grants no room authority |
 | Cache, web clients and live feed | `src/mesh_cache.py`, `src/mesh_clients.py`, `src/portal_mesh_http.py` | done (#401, #402) |
 | Abuse resistance | `src/mesh_policy.py`, `docs/MESH_SECURITY.md` | done (#404) |
 | Runtime, HTTP request channel, app hook | `src/mesh_service.py`, `src/mesh_http.py`, `src/cast_mesh.py` | done (#405), **on by default on a private LAN** (VISION trusted home LAN) |
@@ -186,7 +186,7 @@ The primary:
 - owns **nothing else**: it does not own other nodes' rooms, queues, receivers or
   media. Handover on loss is automatic and silent; existing rooms continue.
 
-## Planned room authority in SmoothCast 3.0.0
+## Planned room authority compatibility matrix in SmoothCast 3.0.0
 
 Each full node runs a per-user coordinator independently of desktop, portal
 and media workers. The pnode orders shared queue and playback commands for its
