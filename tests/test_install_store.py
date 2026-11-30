@@ -435,3 +435,37 @@ def test_activity_summary_counts_by_type(tmp_path):
     assert summary["by_type"]["cast_start"] == 2
     assert summary["by_type"]["cast_stop"] == 1
     assert summary["total"] == 4                      # includes application_start
+
+
+def _on_disk_bytes(target):
+    """Database plus journal sidecars, the way a disk budget is measured (#822)."""
+    total = 0
+    for suffix in ("", "-wal", "-shm"):
+        sidecar = target.with_name(target.name + suffix)
+        if sidecar.exists():
+            total += sidecar.stat().st_size
+    return total
+
+
+def test_sustained_rollover_keeps_the_store_within_the_on_disk_budget(tmp_path, monkeypatch):
+    """#822: the row cap and retention bound the database plus its journal sidecars."""
+    import activity_recorder
+
+    target = tmp_path / "install.sqlite3"
+    install_store.initialize(target)
+    recorder = activity_recorder.ActivityRecorder(
+        lambda event_type, details: install_store.append_activity(event_type, details, path=target))
+    monkeypatch.setattr(install_store, "_recorder", recorder)
+
+    overfill = install_store.ACTIVITY_LIMIT + 200
+    for i in range(overfill):
+        assert install_store.record_event("cast_start", {"reason": "user", "duration_ms": i})
+        if i % 200 == 0:
+            recorder.drain()
+    recorder.drain()
+
+    rows = install_store.recent_activity(path=target, limit=install_store.ACTIVITY_LIMIT)
+    assert len(rows) == install_store.ACTIVITY_LIMIT            # ring stays capped
+    assert rows[0]["details"]["duration_ms"] == overfill - 1    # newest first
+    assert rows[-1]["details"]["duration_ms"] == overfill - install_store.ACTIVITY_LIMIT
+    assert _on_disk_bytes(target) <= 4 * 1024 * 1024            # db + journal sidecars
