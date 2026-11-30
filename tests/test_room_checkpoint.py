@@ -132,3 +132,27 @@ def test_invalid_display_names_do_not_prevent_queue_recovery(tmp_path):
         saved = room_checkpoint.load_checkpoint(checkpoint)
         assert saved.items == (str(media),)
         assert saved.display_names == ()
+
+
+def test_symlinks_cannot_disguise_unfinished_uploads(tmp_path):
+    partial = tmp_path / ("A" * 32 + ".partial")
+    partial.write_bytes(b"incomplete")
+    ordinary = tmp_path / "film.mkv"
+    ordinary.write_bytes(b"complete")
+    disguised = tmp_path / "disguised.mkv"
+    fake_partial = tmp_path / ("B" * 32 + ".partial")
+    normal_link = tmp_path / "normal.mkv"
+    try:
+        disguised.symlink_to(partial)
+        fake_partial.symlink_to(ordinary)
+        normal_link.symlink_to(ordinary)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlink creation unavailable")
+    checkpoint = tmp_path / "room.json"
+    room_checkpoint.write_checkpoint(
+        checkpoint, [str(disguised), str(fake_partial), str(normal_link)],
+        display_names={str(fake_partial): "film.mkv"},
+    )
+    result = room_checkpoint.load_checkpoint(checkpoint)
+    assert result.items == (str(normal_link),)
+    assert result.unavailable == 2
