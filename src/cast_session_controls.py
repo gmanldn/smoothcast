@@ -1,5 +1,7 @@
 """Small transport-adjacent window controls used by the session mixin."""
 
+import settings
+
 
 class SessionControlsMixin:
     def _skip_back1(self) -> None:
@@ -46,7 +48,7 @@ class SessionControlsMixin:
     def _toggle_auto_theme(self) -> None:
         from cast_widgets import save_config
 
-        self.cfg["auto_theme"] = not self.cfg.get("auto_theme", False)
+        self.cfg["auto_theme"] = not settings.AppearanceSettings.from_config(self.cfg).auto_theme
         save_config(self.cfg)
         self._apply_color_scheme()
         self.toast("Auto theme " + ("on" if self.cfg["auto_theme"] else "off"))

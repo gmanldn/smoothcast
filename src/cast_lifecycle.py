@@ -20,6 +20,7 @@ import playback_state
 import restart_intent
 
 import screenshot
+import settings
 
 
 from cast_lifecycle_actions import LifecycleActionsController
@@ -290,7 +291,7 @@ class LifecycleController(LifecycleActionsController):
     def _toggle_loop_all(self) -> None:
         """Loop the whole queue (wrap last -> first); independent of repeat-one."""
         w = self.w
-        w.cfg["loop_all"] = not bool(w.cfg.get("loop_all", False))
+        w.cfg["loop_all"] = not settings.PlaybackSettings.from_config(w.cfg).loop_all
         save_config(w.cfg)
         w.toast("Loop all on" if w.cfg["loop_all"] else "Loop all off")
 
