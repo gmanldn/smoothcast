@@ -14,7 +14,6 @@ ROOT = Path(__file__).resolve().parents[1]
 
 # file -> number of ``sys.path`` mutations it still performs (today's debt).
 ALLOWED = {
-    "setup/fresh_start.py": 1,     # bootstrap: put src/ on the path before importing the app
 }
 
 _MUTATORS = frozenset({"insert", "append", "extend", "remove", "pop", "clear"})

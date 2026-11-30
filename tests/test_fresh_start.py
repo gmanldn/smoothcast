@@ -70,6 +70,18 @@ class StopProcessTests(unittest.TestCase):
 
 
 class ResetTests(unittest.TestCase):
+    def test_reap_helpers_uses_source_directory_in_child_process(self):
+        src_dir = ROOT / "src"
+        result = mock.Mock(stdout='{"stopped": [12], "files_removed": 3}')
+        with mock.patch.object(fresh_start.subprocess, "run", return_value=result) as run:
+            report = fresh_start.reap_helpers(src_dir, keep_streaming=True)
+        command = run.call_args.args[0]
+        self.assertEqual(command[0], fresh_start.sys.executable)
+        self.assertEqual(command[-1], "1")
+        self.assertEqual(run.call_args.kwargs["cwd"], src_dir)
+        self.assertEqual(report.stopped, [12])
+        self.assertEqual(report.files_removed, 3)
+
     def test_without_psutil_reset_fails_closed(self):
         with mock.patch.object(fresh_start, "psutil", None):
             self.assertFalse(fresh_start.reset([5], ROOT / "src", say=lambda _t: None))
