@@ -15,10 +15,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import error_tail  # noqa: E402
 import errors  # noqa: E402
 import install_store  # noqa: E402
+import store  # noqa: E402
 
 REPO = "gmanldn/smoothcast-runner"
 BRANCH = "diagnostics"
 PATH = "telemetry/ring.json"
+MIN_INTERVAL = 900
 CAPACITY = 96
 MAX_BYTES = 256 * 1024
 EVENTS = frozenset({"application_start", "application_stop", "activation_success",
@@ -121,6 +123,29 @@ def publish(entry, request=api):
     return "published"
 
 
+def reserve_attempt(state_path, *, now=None):
+    """Atomically reserve one publication attempt before collection or network.
+
+    Failed/unchanged attempts also consume the cooldown. A backwards clock
+    resets the reservation instead of permanently disabling collection.
+    No network or activity DB access occurs under the state lock.
+    """
+    stamp = int(time.time() if now is None else now)
+    allowed = False
+
+    def reserve(state):
+        nonlocal allowed
+        previous = state.get("attempted_at")
+        if type(previous) is int and 0 <= stamp - previous < MIN_INTERVAL:
+            return
+        state["attempted_at"] = stamp
+        allowed = True
+
+    if not store.Store(state_path).update(reserve):
+        raise RuntimeError("telemetry attempt state unavailable")
+    return allowed
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
@@ -128,8 +153,15 @@ def main():
     mode.add_argument("--publish", action="store_true")
     parser.add_argument("--db", type=Path)
     parser.add_argument("--log", type=Path)
+    parser.add_argument("--state", type=Path, help="override private attempt state path")
     args = parser.parse_args()
     try:
+        if args.publish:
+            db = args.db if args.db is not None else install_store.database_path()
+            state = args.state if args.state is not None else db.with_name("telemetry-attempt.json")
+            if not reserve_attempt(state):
+                print("rate_limited")
+                return 0
         entry = snapshot(args.db, args.log)
         if args.preview:
             print(encode(entry).decode("ascii"), end="")
