@@ -56,14 +56,58 @@ def test_cas_write_and_conflict():
          "content": base64.b64encode(raw).decode()},
     ]
 
-    def request(*args):
-        calls.append(args)
+    def request(*args, input_data=None):
+        calls.append((args, input_data))
         if len(calls) == 3:
             raise RuntimeError("conflict")
         return json.dumps(responses.pop(0)).encode()
 
     with pytest.raises(RuntimeError, match="conflict"):
         telemetry.publish(entry(1), request)
-    assert "sha=" + "b" * 40 in calls[-1]
-    assert "branch=diagnostics" in calls[-1]
+    args, body = calls[-1]
+    assert args[-2:] == ("--input", "-")
+    payload = json.loads(body)
+    assert payload["sha"] == "b" * 40
+    assert payload["branch"] == "diagnostics"
+    assert json.loads(base64.b64decode(payload["content"]))["snapshots"] == [entry(1)]
     assert len(calls) == 3
+
+
+def test_invalid_entry_never_contacts_network():
+    def request(*args, **kwargs):
+        pytest.fail("network must not be contacted")
+
+    with pytest.raises(ValueError):
+        telemetry.publish(dict(entry(1), private_path="/secret"), request)
+
+
+@pytest.mark.parametrize("size,content", [
+    (True, "e30="), (100, "e30="), (2, "e3!0="),
+])
+def test_invalid_remote_blob_never_written(size, content):
+    calls = []
+
+    def request(*args, **kwargs):
+        calls.append(args)
+        if len(calls) == 1:
+            return json.dumps({"private": True, "full_name": telemetry.REPO}).encode()
+        if len(calls) == 2:
+            return json.dumps({"sha": "b" * 40, "encoding": "base64",
+                               "size": size, "content": content}).encode()
+        pytest.fail("invalid remote blob must not be overwritten")
+
+    with pytest.raises((RuntimeError, ValueError)):
+        telemetry.publish(entry(1), request)
+    assert len(calls) == 2
+
+
+def test_api_sends_large_request_via_stdin(monkeypatch):
+    from types import SimpleNamespace
+
+    def run(args, **kwargs):
+        assert args == ["gh", "api", "--input", "-"]
+        assert kwargs["input"] == b"x" * 200_000
+        return SimpleNamespace(returncode=0, stdout=b"ok")
+
+    monkeypatch.setattr(telemetry.subprocess, "run", run)
+    assert telemetry.api("--input", "-", input_data=b"x" * 200_000) == b"ok"

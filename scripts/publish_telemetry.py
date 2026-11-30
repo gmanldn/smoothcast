@@ -81,14 +81,17 @@ def encode(value):
     return (json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False) + "\n").encode("ascii")
 
 
-def api(*args):
-    result = subprocess.run(["gh", "api", *args], capture_output=True, timeout=30, check=False)
+def api(*args, input_data=None):
+    result = subprocess.run(["gh", "api", *args], input=input_data,
+                            capture_output=True, timeout=30, check=False)
     if result.returncode:
         raise RuntimeError("private telemetry transport failed")
     return result.stdout
 
 
 def publish(entry, request=api):
+    if not valid_snapshot(entry):
+        raise ValueError("invalid telemetry snapshot")
     info = json.loads(request(f"repos/{REPO}"))
     if info.get("private") is not True or info.get("full_name", "").casefold() != REPO:
         raise RuntimeError("private runner identity not verified")
@@ -97,20 +100,24 @@ def publish(entry, request=api):
     sha = current.get("sha", "")
     if not re.fullmatch(r"[0-9a-f]{40}", sha):
         raise RuntimeError("invalid remote blob identity")
-    if current.get("encoding") != "base64" or not 0 <= current.get("size", -1) <= MAX_BYTES:
+    size = current.get("size")
+    encoded = current.get("content")
+    if (current.get("encoding") != "base64" or type(size) is not int
+            or not 0 <= size <= MAX_BYTES or not isinstance(encoded, str)
+            or len(encoded) > 2 * MAX_BYTES):
         raise RuntimeError("invalid remote ring size or encoding")
-    raw = base64.b64decode(current["content"])
-    if len(raw) > MAX_BYTES:
-        raise RuntimeError("remote ring exceeds capacity")
+    raw = base64.b64decode(encoded.replace("\n", ""), validate=True)
+    if len(raw) != size:
+        raise RuntimeError("remote ring size mismatch")
     ring = json.loads(raw)
     updated = advance(ring, entry)
     if updated == ring:
         return "unchanged"
-    payload = base64.b64encode(encode(updated)).decode("ascii")
+    payload = encode({"branch": BRANCH, "message": "telemetry: bounded developer snapshot",
+                      "sha": sha, "content": base64.b64encode(encode(updated)).decode("ascii")})
+    # Use stdin: a large ring exceeds Windows and POSIX per-argument limits.
     # Exact old blob SHA: a concurrent writer must fail, never overwrite.
-    request("-X", "PUT", endpoint, "-f", f"branch={BRANCH}",
-            "-f", "message=telemetry: bounded developer snapshot",
-            "-f", f"sha={sha}", "-f", f"content={payload}")
+    request("-X", "PUT", endpoint, "--input", "-", input_data=payload)
     return "published"
 
 
