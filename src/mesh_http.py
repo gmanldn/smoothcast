@@ -26,6 +26,7 @@ PATH = "/mesh/v1/rpc"
 SERVE_TIMEOUT_S = 3.0
 MAX_CONCURRENT = 16
 MAX_INBOUND_PENDING = 8
+MAX_INBOUND_PROBE_PENDING = 4
 CLIENT_WORKERS = 4
 MAX_CLIENT_PENDING = 2 * CLIENT_WORKERS
 PROBE_WORKERS = 2
@@ -73,6 +74,7 @@ class HttpRpc:
         # Retain admission until the queued callback actually retires, even
         # when its HTTP waiter has already timed out.
         self._inbound_slots = threading.BoundedSemaphore(MAX_INBOUND_PENDING)
+        self._inbound_probe_slots = threading.BoundedSemaphore(MAX_INBOUND_PROBE_PENDING)
         self._client_slots = threading.BoundedSemaphore(MAX_CLIENT_PENDING)
         self._probe_slots = threading.BoundedSemaphore(MAX_PROBE_PENDING)
         self._closed = False
@@ -144,7 +146,12 @@ class HttpRpc:
     def _call(self, source: str, payload: bytes) -> bytes | None:
         if self._closed:
             return None
-        if not self._inbound_slots.acquire(blocking=False):
+        # Reserve callback admission for the existing membership probes.
+        # The router still validates/rate-limits every message; the prefix
+        # only selects a bounded lane, never grants permission.
+        slots = (self._inbound_probe_slots if payload.startswith(_PROBE_PREFIXES)
+                 else self._inbound_slots)
+        if not slots.acquire(blocking=False):
             raise _InboundBusy()
         done = threading.Event()
         box: list[bytes | None] = []
@@ -161,13 +168,13 @@ class HttpRpc:
             except Exception:  # noqa: BLE001 - handler failure becomes an empty reply
                 box.append(None)
             finally:
-                self._inbound_slots.release()
+                slots.release()
                 done.set()
 
         try:
             self._loop.call_soon_threadsafe(run)
         except Exception:  # noqa: BLE001 - release inbound capacity, then preserve the scheduling failure
-            self._inbound_slots.release()
+            slots.release()
             raise
         if not done.wait(max(0.0, deadline - time.monotonic())):
             return None
