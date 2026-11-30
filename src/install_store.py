@@ -25,6 +25,12 @@ ACTIVITY_LIMIT = 2_000
 DETAIL_LIMIT = 2_048
 BUSY_TIMEOUT_MS = 1_500
 SCHEMA_VERSION = 2
+# Switching a fresh database to WAL takes an exclusive lock that SQLite's busy
+# handler does not always cover, so two simultaneous first-time opens can raise
+# "database is locked". Retry briefly; writers stay serialized either way by
+# BEGIN IMMEDIATE + busy_timeout below.
+_WAL_ATTEMPTS = 20
+_WAL_RETRY_SECONDS = 0.05
 
 
 def _running_install_root() -> Path:
@@ -62,9 +68,27 @@ def _connect(path: Path) -> sqlite3.Connection:
     connection = sqlite3.connect(path, timeout=BUSY_TIMEOUT_MS / 1000,
                                  isolation_level=None)
     connection.execute(f"PRAGMA busy_timeout={BUSY_TIMEOUT_MS}")
-    connection.execute("PRAGMA journal_mode=WAL")
+    _enable_write_ahead_log(connection)
     connection.execute("PRAGMA synchronous=NORMAL")
     return connection
+
+
+def _enable_write_ahead_log(connection: sqlite3.Connection) -> None:
+    """Best-effort WAL switch that tolerates a concurrent first-time opener.
+
+    A journal-mode change needs an exclusive lock and may return SQLITE_BUSY
+    without invoking the busy handler, so retry; if another connection still
+    holds the lock, keep the default rollback journal rather than failing the
+    install. Serialization is unaffected: writers already take BEGIN IMMEDIATE.
+    """
+    for attempt in range(_WAL_ATTEMPTS):
+        try:
+            connection.execute("PRAGMA journal_mode=WAL")
+            return
+        except sqlite3.OperationalError:
+            if attempt + 1 == _WAL_ATTEMPTS:
+                return
+            time.sleep(_WAL_RETRY_SECONDS)
 
 
 def _connect_reader(path: Path) -> sqlite3.Connection:

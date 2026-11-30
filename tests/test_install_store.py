@@ -54,6 +54,38 @@ def test_initialize_twice_and_concurrently_keeps_one_identity(tmp_path):
     assert _user_version(fresh) == install_store.SCHEMA_VERSION
 
 
+def test_wal_switch_retries_after_a_transient_lock():
+    class _Flaky:
+        def __init__(self):
+            self.calls = 0
+
+        def execute(self, sql, *_args):
+            if sql.startswith("PRAGMA journal_mode"):
+                self.calls += 1
+                if self.calls == 1:
+                    raise sqlite3.OperationalError("database is locked")
+
+    connection = _Flaky()
+    install_store._enable_write_ahead_log(connection)
+    assert connection.calls == 2  # retried once, then succeeded
+
+
+def test_wal_switch_gives_up_without_failing_the_open(monkeypatch):
+    class _AlwaysLocked:
+        def __init__(self):
+            self.calls = 0
+
+        def execute(self, sql, *_args):
+            assert sql.startswith("PRAGMA journal_mode")
+            self.calls += 1
+            raise sqlite3.OperationalError("database is locked")
+
+    connection = _AlwaysLocked()
+    monkeypatch.setattr(install_store, "_WAL_ATTEMPTS", 3)
+    install_store._enable_write_ahead_log(connection)  # must not raise
+    assert connection.calls == 3
+
+
 def test_v1_store_migrates_without_losing_install_identity(tmp_path):
     target = _v1_database(tmp_path / "install.sqlite3")
     facts = install_store.initialize(target)
