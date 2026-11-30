@@ -84,18 +84,24 @@ class PortalHostController:
         import os
         import paths
         import restart_intent
+        import update_managed
         intent = (lambda: restart_intent.write(paths.cache_dir(), os.getpid()),
                   lambda: restart_intent.clear(paths.cache_dir()))
         if not (root / ".git").exists():     # installed copy: stage from GitHub, install on click (#138)
-            import sys
-            sys.path[:0] = [str(root / "setup")]
+            # Load the updater's setup/ modules by path instead of mutating
+            # sys.path (#690). The deps are auto_update's transitive sibling
+            # imports; none runs code on import.
             try:
-                import auto_update
-            except ImportError:
+                auto_update = update_managed._load_setup_module(
+                    root / "setup", "auto_update", "bootstrap", "checkout_refresh",
+                    "install_location", "install_summary", "launch",
+                    "managed_activation", "managed_archive", "managed_generations",
+                    "managed_probe", "managed_source", "managed_startup", "native_runtime")
+            except (ImportError, OSError):
                 auto_update = None
             if auto_update is not None:
                 import update_installed
-                import install_location
+                install_location = update_managed._load_setup_module(root / "setup", "install_location")
                 # A loaded release directory is immutable. The scheduler and
                 # manual update must lock and activate the same installation.
                 install_root = version.installation_root(root)

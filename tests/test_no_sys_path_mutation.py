@@ -16,7 +16,6 @@ ROOT = Path(__file__).resolve().parents[1]
 ALLOWED = {
     "setup/fresh_start.py": 1,     # bootstrap: put src/ on the path before importing the app
     "setup/launch.py": 1,          # bootstrap: same, for the installed launcher
-    "src/cast_portal_host.py": 1,  # installed updater reaches setup/ (#138); load by path next
 }
 
 _MUTATORS = frozenset({"insert", "append", "extend", "remove", "pop", "clear"})

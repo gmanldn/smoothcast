@@ -27,18 +27,42 @@ def managed_facts(app_root) -> tuple[str | None, str | None, str | None]:
 
 
 def _load_setup_module(setup, name: str, *deps: str):
-    """Load ``setup/<name>.py`` (and its sibling ``deps``) by path, without touching sys.path."""
+    """Load ``setup/<name>.py`` (and sibling ``deps``) by path, without touching sys.path.
+
+    Order-independent: a module that imports a not-yet-loaded sibling is retried
+    after that sibling loads, so callers do not have to topologically sort
+    ``deps``. Only modules named here (and their siblings named here) are made
+    importable; nothing is added to ``sys.path``.
+    """
     import importlib.util
     import sys
-    for mod in (*deps, name):
-        if mod in sys.modules:
-            continue
-        spec = importlib.util.spec_from_file_location(mod, setup / f"{mod}.py")
-        module = importlib.util.module_from_spec(spec)
-        sys.modules[mod] = module
-        try:
-            spec.loader.exec_module(module)
-        except BaseException:  # noqa: BLE001 - drop the half-loaded module then re-raise
-            sys.modules.pop(mod, None)
-            raise
+    pending = [*deps, name]
+    progress = True
+    while pending and progress:
+        progress = False
+        for mod in list(pending):
+            if mod in sys.modules:
+                pending.remove(mod)
+                progress = True
+                continue
+            path = setup / f"{mod}.py"
+            if not path.is_file():
+                raise ModuleNotFoundError(f"no setup module named {mod!r}", name=mod)
+            spec = importlib.util.spec_from_file_location(mod, path)
+            module = importlib.util.module_from_spec(spec)
+            sys.modules[mod] = module
+            try:
+                spec.loader.exec_module(module)
+            except ModuleNotFoundError as exc:
+                sys.modules.pop(mod, None)
+                if exc.name in pending:  # a sibling loads earlier in a later pass
+                    continue
+                raise
+            except BaseException:  # noqa: BLE001 - drop the half-loaded module then re-raise
+                sys.modules.pop(mod, None)
+                raise
+            pending.remove(mod)
+            progress = True
+    if pending:
+        raise ModuleNotFoundError(f"setup modules could not be loaded: {pending}")
     return sys.modules[name]
