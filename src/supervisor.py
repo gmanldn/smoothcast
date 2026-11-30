@@ -12,6 +12,8 @@ import time
 from dataclasses import dataclass, field
 from typing import Callable, Protocol
 
+import task_runtime
+
 STOPPED, RUNNING, FAILED, STUCK = "stopped", "running", "failed", "stuck"
 
 
@@ -38,8 +40,14 @@ def bounded(fn: Callable[[], object], hard: float, *, name: str = "bounded") -> 
         finally:
             done.set()
 
-    threading.Thread(target=run, daemon=True, name=name).start()
+    runtime = task_runtime.shared()
+    scope = runtime.scope()
+    worker = runtime.spawn_daemon(name, scope, lambda _scope: run(), thread_name=name)
+    if worker is None:
+        scope.cancel()
+        return False, RuntimeError("task runtime is closed")
     finished = done.wait(hard)
+    scope.cancel()
     return finished, (failure[0] if failure else None)
 
 

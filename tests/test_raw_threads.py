@@ -23,7 +23,7 @@ ALLOWED = {
     "portal.py": 0,
     "shutdown_plan.py": 0,
     "streamer.py": 0,
-    "supervisor.py": 1,
+    "supervisor.py": 0,
 }
 
 
