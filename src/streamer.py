@@ -1054,12 +1054,45 @@ def _ffprobe_cancellable(args: list[str], cancel: threading.Event, timeout: floa
 
 
 def ffprobe(path: pathlib.Path, *, cancel: threading.Event | None = None) -> MediaInfo:
+    """Probe an ordinary local file without changing its existing input policy."""
     media = MediaInfo(path=path)
     with contextlib.suppress(OSError):  # size is informational; probing below reports real failures
         media.size = path.stat().st_size
+    return _probe_media(media, str(path), cancel=cancel)
+
+
+def ffprobe_browser(source, name: str, *, cancel: threading.Event | None = None) -> MediaInfo:
+    """Probe one registered browser generation, never a caller-supplied URL.
+
+    Initially admit only self-contained ISO BMFF media. Other demuxers and
+    external data references need separate qualification before activation.
+    The MediaInfo path is a logical name, not a readable local file.
+    """
+    from browser_range_transport import RangeSession
+
+    if not isinstance(source, RangeSession):
+        raise TypeError("browser probe requires a registered range session")
+    if (not isinstance(name, str) or not name or len(name) > 255
+            or "/" in name or chr(92) in name or chr(0) in name):
+        raise ValueError("invalid browser media name")
+    path = pathlib.Path(name)
+    if path.suffix.lower() not in {".mp4", ".m4v", ".mov"}:
+        raise StreamPreparationError(
+            "This browser source requires a completed upload", code="media.probe_failed")
+    media = MediaInfo(path=path)
+    media.size = source.total
+    return _probe_media(media, source.input_url(), cancel=cancel, browser=True)
+
+
+def _probe_media(media: MediaInfo, input_name: str, *,
+                 cancel: threading.Event | None, browser: bool = False) -> MediaInfo:
     try:
-        args = [media_tools.resolve_media_tool("ffprobe"), "-v", "error", "-print_format", "json",
-                "-show_format", "-show_streams", "-show_chapters", str(path)]
+        args = [media_tools.resolve_media_tool("ffprobe"), "-v", "error"]
+        if browser:
+            args += ["-protocol_whitelist", "http,tcp", "-f", "mov",
+                     "-enable_drefs", "0", "-use_absolute_path", "0"]
+        args += ["-print_format", "json", "-show_format", "-show_streams",
+                 "-show_chapters", input_name]
         result = (_ffprobe_cancellable(args, cancel) if cancel is not None else
                   subprocess.run(args, capture_output=True, text=True, timeout=30))
     except FileNotFoundError as exc:

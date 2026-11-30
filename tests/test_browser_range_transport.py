@@ -135,9 +135,9 @@ def test_loopback_decoder_url_reads_only_requested_blocks_and_expires():
         session.input_url()
 
 
-def test_ffprobe_reads_faststart_mp4_without_transferring_full_source(tmp_path):
-    import json
+def test_ffprobe_reads_faststart_mp4_without_transferring_full_source(tmp_path, monkeypatch):
     import shutil
+    import streamer
     import struct
     import subprocess
 
@@ -156,16 +156,12 @@ def test_ffprobe_reads_faststart_mp4_without_transferring_full_source(tmp_path):
         output.write(struct.pack(">I4s", padding, b"free"))
         output.truncate(len(prefix) + padding)
 
+    monkeypatch.setattr(streamer.media_tools, "resolve_media_tool", lambda _name: ffprobe)
     registry = RangeRegistry()
     session = registry.create(OWNER, media.stat().st_size)
     with ThreadPoolExecutor(max_workers=1) as pool, media.open("rb") as source:
         try:
-            probe = pool.submit(
-                subprocess.run,
-                [ffprobe, "-v", "error", "-protocol_whitelist", "http,tcp",
-                 "-f", "mov", "-show_streams", "-of", "json", session.input_url()],
-                check=True, capture_output=True, timeout=10,
-            )
+            probe = pool.submit(streamer.ffprobe_browser, session, "faststart.mp4")
             sent = 0
             while not probe.done():
                 request = session.poll(OWNER)
@@ -176,10 +172,25 @@ def test_ffprobe_reads_faststart_mp4_without_transferring_full_source(tmp_path):
                 data = source.read(request["length"])
                 assert session.reply(OWNER, request["id"], data)
                 sent += len(data)
-            streams = json.loads(probe.result().stdout)["streams"]
-            assert [(stream["codec_name"], stream["width"]) for stream in streams] == [
-                ("mpeg4", 64),
-            ]
+            result = probe.result()
+            assert (result.vcodec, result.width, result.size) == ("mpeg4", 64, session.total)
+            assert result.path == Path("faststart.mp4")
             assert 0 < sent < session.total // 10
         finally:
             registry.close()
+
+
+def test_browser_probe_rejects_unregistered_url_and_unsupported_container():
+    import streamer
+
+    registry = RangeRegistry()
+    try:
+        session = registry.create(OWNER, 8)
+        with pytest.raises(TypeError):
+            streamer.ffprobe_browser("http://127.0.0.1:1234/private", "film.mp4")
+        with pytest.raises(ValueError):
+            streamer.ffprobe_browser(session, "../film.mp4")
+        with pytest.raises(streamer.StreamPreparationError):
+            streamer.ffprobe_browser(session, "film.mkv")
+    finally:
+        registry.close()
