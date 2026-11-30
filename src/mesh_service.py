@@ -278,6 +278,9 @@ class MeshService:
         loop = self._loop
         runtime = self._probe_runtime
         if loop is None or runtime is None:
+            # The observer owns a probe slot until ``done`` fires; a stopped
+            # generation must release it rather than leaving it occupied.
+            done((False, None, "no_route"))
             return
         scope = runtime.scope(deadline=mv.PROBE_TIMEOUT_S + 0.5)
 
@@ -294,7 +297,10 @@ class MeshService:
                         done(result)
                 loop.call_soon_threadsafe(deliver)
 
-        runtime.submit("network", scope, work)
+        if runtime.submit("network", scope, work) is None:
+            # Admission refused (runtime closed or scope cancelled). Release the
+            # observer's slot on this thread; no worker will ever call ``done``.
+            done((False, None, "no_route"))
 
     def _probe_round_now(self) -> None:
         """Run a probe round immediately (tests and the Refresh action)."""
