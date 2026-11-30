@@ -18,6 +18,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 
 APP_DIRS = ("src", "setup", "scripts", "data")
 APP_FILES = ("pyproject.toml", "setup.py", "sc.py", "SmoothCast.bat",
@@ -246,7 +247,7 @@ def update_lock(destination: Path):
 
 
 def check_install_idle(destination: Path, *, allow_update: bool = False) -> None:
-    """Best-effort launch preflight; no claim of lifetime mutual exclusion."""
+    """Best-effort nonblocking launch preflight; no lifetime mutual exclusion."""
     source_path = _lock_path(destination)
     locks = [(False, source_path)]
     if not allow_update:
@@ -256,6 +257,32 @@ def check_install_idle(destination: Path, *, allow_update: bool = False) -> None
         if path.exists() or path.is_symlink():
             with _transaction_lock(destination, update=update):
                 pass
+
+
+def wait_install_idle(destination: Path, *, allow_update: bool = False,
+                      timeout: float = 120.0, poll_interval: float = 0.25,
+                      sleep=time.sleep, clock=time.monotonic,
+                      on_wait=None) -> None:
+    """Wait briefly for a concurrent installer, then fail closed if still busy.
+
+    The lock check remains nonblocking. This launcher-only retry lets a second
+    invocation follow a setup already in progress without bypassing its lock or
+    reporting a transient collision as a permanent installation failure.
+    """
+    deadline = clock() + max(float(timeout), 0.0)
+    notified = False
+    while True:
+        try:
+            check_install_idle(destination, allow_update=allow_update)
+            return
+        except InstallBusy:
+            if not notified and callable(on_wait):
+                on_wait()
+                notified = True
+            remaining = deadline - clock()
+            if remaining <= 0:
+                raise
+            sleep(min(max(float(poll_interval), 0.01), remaining))
 
 
 @contextmanager

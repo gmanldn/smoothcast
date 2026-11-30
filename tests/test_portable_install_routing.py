@@ -299,8 +299,10 @@ def test_unreadable_or_odd_install_pointer_is_not_fatal(tmp_path, monkeypatch, p
     locations.default_directory.return_value = tmp_path / "default"
     monkeypatch.setitem(sys.modules, "install_location", locations)
     assert _real_sc()._installed_root("linux") is None
-    locations.check_install_idle.assert_called_once_with(
-        tmp_path / "default", allow_update=False)
+    locations.wait_install_idle.assert_called_once()
+    assert locations.wait_install_idle.call_args.args == (tmp_path / "default",)
+    assert locations.wait_install_idle.call_args.kwargs["allow_update"] is False
+    assert callable(locations.wait_install_idle.call_args.kwargs["on_wait"])
 
 
 def test_busy_installer_is_reported_civilly_not_as_a_traceback(monkeypatch, capsys):

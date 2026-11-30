@@ -74,8 +74,8 @@ def _installed_root(target: str) -> Path | None:
         pass  # Missing, unreadable or non-UTF-8 pointer: treat as "no saved location".
     updater_child = os.environ.get("SMOOTHCAST_UPDATE_APPLIED") == "1"
     if saved is not None and saved.is_absolute():
-        install_location.check_install_idle(saved, allow_update=updater_child)
-    install_location.check_install_idle(
+        _wait_install_idle(install_location, saved, allow_update=updater_child)
+    _wait_install_idle(install_location,
         install_location.default_directory(target), allow_update=updater_child)
     remembered = install_location.previous_directory(target)
     if remembered is not None:
@@ -88,6 +88,17 @@ def _installed_root(target: str) -> Path | None:
     except (OSError, ValueError):
         pass
     return None
+
+
+def _wait_install_idle(install_location, destination: Path, *, allow_update: bool = False) -> None:
+    """Let an already-running setup finish before routing another launch."""
+    def announce_wait() -> None:
+        print("SmoothCast: another setup is finishing; waiting up to 2 minutes…",
+              file=sys.stderr, flush=True)
+
+    install_location.wait_install_idle(
+        destination, allow_update=allow_update, on_wait=announce_wait,
+    )
 
 
 def _launch_installed(root: Path, args: list[str], *, updated: bool = False) -> int:
@@ -175,7 +186,7 @@ def _main(argv: list[str] | None = None) -> int:
     try:
         import install_location
 
-        install_location.check_install_idle(ROOT)
+        _wait_install_idle(install_location, ROOT)
         if fresh and not _headless(args):
             # Explicit full reset after the installer-idle check, so a busy
             # install never costs the user their window. Stops every window and
