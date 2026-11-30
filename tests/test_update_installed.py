@@ -384,3 +384,42 @@ def test_main_channel_never_discovers_or_stages_develop():
     # Even a stale available state must not start the develop installer.
     r.state, r.tip = "available", TIP
     assert not r.apply()["ok"] and ev == []
+
+
+def test_apply_does_not_restart_already_running_candidate():
+    r, ev = make()
+    assert r.check()["state"] == "available"
+    r._rev = lambda _root: TIP
+    assert not r.apply()["ok"]
+    assert r.snapshot()["state"] == "current"
+    assert ev == [("stage", TIP)]
+
+
+def test_managed_spawn_uses_loaded_helper_and_stable_install_root(tmp_path, monkeypatch):
+    import os
+
+    root = tmp_path / "install"
+    source = root / "releases" / ("b" * 40)
+    script = source / "setup" / "auto_update.py"
+    script.parent.mkdir(parents=True)
+    script.touch()
+    calls = []
+
+    class Child:
+        def poll(self):
+            return None
+
+    def popen(args, **kwargs):
+        calls.append((args, kwargs))
+        os.write(kwargs["pass_fds"][0], b"R")
+        return Child()
+
+    monkeypatch.setattr(U.sys, "platform", "linux")
+    monkeypatch.setattr(U.subprocess, "Popen", popen)
+    assert isinstance(U.spawn_apply(root, TIP, 42, code_root=source), U.ApplyHandle)
+    args, kwargs = calls[0]
+    assert args[1:6] == [str(script), "--installed", str(root), "--apply", TIP]
+    assert kwargs["cwd"] == str(root)
+    assert kwargs["env"]["PYTHONPATH"].split(os.pathsep) == [
+        str(source / "setup"), str(source / "src")]
+    assert not U.spawn_apply(root, TIP, 42, code_root=tmp_path / "other")

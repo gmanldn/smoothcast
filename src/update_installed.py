@@ -125,6 +125,13 @@ class InstalledRunner:
                             "message": "Something is playing. Updating restarts SmoothCast and interrupts it."}
             self.state, self.message = "updating", "Verifying the update…"
         try:
+            if self._rev(self.root) == tip:
+                self._set("current", "The requested build is already running. No restart needed.", 0)
+                return {"ok": False, "message": self.message}
+        except Exception:  # noqa: BLE001 - unknown running identity must not trigger restart
+            self._set("failed", "Could not verify the running build. Check again.", 0)
+            return {"ok": False, "message": self.message}
+        try:
             qualified = bool(self._qualified(tip))
         except Exception:  # noqa: BLE001 - fail closed when the verdict cannot be refreshed
             qualified = False
@@ -225,14 +232,22 @@ class ApplyHandle:
             self.process.wait(timeout=5)
 
 
-def spawn_apply(root: Path, tip: str, pid: int) -> bool | ApplyHandle:
-    """Start the detached helper and return its cancellable handle after readiness."""
-    script = Path(root) / "setup" / "auto_update.py"
+def spawn_apply(root: Path, tip: str, pid: int, *,
+                code_root: Path | None = None) -> bool | ApplyHandle:
+    """Run the loaded generation's helper against the stable installation."""
+    root = Path(root).resolve()
+    source = Path(code_root).resolve() if code_root is not None else root
+    if source != root and source.parent != root / "releases":
+        return False
+    script = source / "setup" / "auto_update.py"
     if not script.is_file():
         return False
     if not sys.platform.startswith("linux"):
         return False  # installed updater CLI is Linux-only
     import select
+    env = dict(os.environ)
+    env['PYTHONPATH'] = os.pathsep.join((str(source / 'setup'), str(source / 'src')))
+    env.pop('PYTHONHOME', None)
     reader, writer = os.pipe()
     child = None
     try:
@@ -241,7 +256,7 @@ def spawn_apply(root: Path, tip: str, pid: int) -> bool | ApplyHandle:
                 [sys.executable, str(script), "--installed", str(root), "--apply", tip,
                  "--wait-pid", str(pid), "--ready-fd", str(writer)],
                 cwd=str(root), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL, start_new_session=True, pass_fds=(writer,))
+                stderr=subprocess.DEVNULL, start_new_session=True, pass_fds=(writer,), env=env)
         finally:
             os.close(writer)
         readable, _, _ = select.select([reader], [], [], 180.0)
