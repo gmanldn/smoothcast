@@ -281,3 +281,32 @@ def test_broken_selector_exits_once_and_rejects_new_work(monkeypatch):
         assert loop.call_later(0, lambda: pytest.fail("dead loop accepted work")).cancelled
     finally:
         loop.stop()
+
+
+def test_urgent_callbacks_precede_normal_timers_with_bounded_burst():
+    loop = mesh_udp.MeshLoop("smoothcast-urgent-fairness-test")
+    seen = []
+    finished = threading.Event()
+    try:
+        loop.call_soon_threadsafe(lambda: seen.append("normal"))
+        for i in range(mesh_udp.MAX_URGENT_PENDING):
+            assert loop.call_soon_urgent(lambda i=i: seen.append(i))
+        assert not loop.call_soon_urgent(lambda: pytest.fail("overload admitted"))
+        loop.call_later(0.01, finished.set)
+        loop.start()
+        assert finished.wait(2)
+        assert wait_for(lambda: len(seen) == mesh_udp.MAX_URGENT_PENDING + 1)
+        burst = mesh_udp.MAX_URGENT_PER_TURN
+        assert seen[:burst] == list(range(burst))
+        assert seen[burst] == "normal"
+        assert seen[burst + 1:] == list(range(burst, mesh_udp.MAX_URGENT_PENDING))
+    finally:
+        loop.stop()
+
+
+def test_stopped_loop_discards_urgent_work_and_refuses_new_admission():
+    loop = mesh_udp.MeshLoop("smoothcast-urgent-stop-test")
+    assert loop.call_soon_urgent(lambda: pytest.fail("retired urgent callback ran"))
+    loop.stop()
+    assert not loop._urgent
+    assert not loop.call_soon_urgent(lambda: pytest.fail("late urgent callback ran"))
