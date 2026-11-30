@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from concurrent.futures import Future
 import sys
 from pathlib import Path
 
@@ -7,6 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import castctl
 import dlna
 import network_activity
+import task_runtime
 
 
 def test_snapshot_reports_only_active_discovered_cast_and_dlna_receivers():
@@ -71,6 +73,36 @@ def test_snapshot_never_probes_non_private_cast_endpoints():
 
     assert queried == []
     assert entries == []
+
+
+def test_snapshot_uses_bounded_network_runtime_and_closes_its_scope(monkeypatch):
+    class Scope:
+        cancelled = False
+
+        def cancel(self):
+            self.cancelled = True
+
+    class Runtime:
+        def scope(self, *, deadline):
+            self.deadline = deadline
+            self.task_scope = Scope()
+            return self.task_scope
+
+        def submit(self, work_class, scope, work):
+            assert work_class == "network"
+            future = Future()
+            future.set_result(work(scope))
+            return future
+
+    runtime = Runtime()
+    monkeypatch.setattr(task_runtime, "shared", lambda: runtime)
+    device = castctl.Device(name="Family Room", host="192.168.1.8")
+    result = network_activity.snapshot(
+        [device], [], cast_status=lambda *_args, **_kwargs: {"player_state": "IDLE"})
+
+    assert result == []
+    assert runtime.deadline == 120.0
+    assert runtime.task_scope.cancelled
 
 
 def test_portal_entries_omit_receiver_addresses_and_mark_local_cast():
