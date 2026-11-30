@@ -261,6 +261,7 @@ class _Upload:
     # "idle" -> "requested" -> "active"/"declined"; early casting state.
     early_cast: str = "idle"
     early_retry_at: float = 0.0
+    early_source: growing_http.PartialFile | None = field(default=None, repr=False, compare=False)
     mp4_index_cursor: _Mp4IndexCursor = field(default_factory=_Mp4IndexCursor)
     keep_partial: bool = False
     queue_only: bool = False
@@ -966,14 +967,17 @@ class UploadManager:
         if not ready:
             upload.early_cast = "declined"
             return False
-        source = growing_http.PartialFile(
-            upload.partial_path, upload.size,
-            lambda: (upload.received, upload.last_progress),
-            lambda: upload.cancelled, changed=upload.progress_changed, clock=self._clock)
-        if not growing_http.register(upload.partial_path, source):
-            # Keep the normal completed-upload path when bounded streaming
-            # capacity is exhausted; never cast the raw partial file.
-            upload.early_cast = "declined"
+        # Preserve the reader generation across retries: the loopback URL may
+        # already be open, even if receiver preparation returned a transient error.
+        if upload.early_source is None:
+            upload.early_source = growing_http.PartialFile(
+                upload.partial_path, upload.size,
+                lambda: (upload.received, upload.last_progress),
+                lambda: upload.cancelled, changed=upload.progress_changed, clock=self._clock)
+        if not growing_http.register(upload.partial_path, upload.early_source):
+            # Saturation is transient. Continue accepting bytes and retry after
+            # the normal cooldown; never expose the raw partial as a source.
+            upload.early_retry_at = self._clock() + EARLY_CAST_RETRY_INTERVAL
             return False
         upload.early_cast = "requested"
         upload.keep_partial = True
