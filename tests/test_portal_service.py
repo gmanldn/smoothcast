@@ -3,6 +3,7 @@ import supervisor
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+import cast_portal
 from cast_portal import PortalController
 
 
@@ -37,6 +38,11 @@ def test_start_failure_is_contained_by_the_supervisor():
     sup = supervisor.Supervisor()
     sup.add("portal", portal_service.PortalService(boom))
     assert sup.start("portal") == "failed"
+
+
+def test_portal_status_output_does_not_abort_when_stdout_is_closed():
+    with patch("builtins.print", side_effect=BrokenPipeError):
+        cast_portal._status_log("SmoothCast web GUI: http://192.168.1.2:8767/")
 
 
 def test_restart_backoff_doubles_to_a_bound_and_resets_after_recovery():

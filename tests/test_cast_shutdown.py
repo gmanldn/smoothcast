@@ -11,6 +11,7 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
+import cast_portal
 from cast_app_lifecycle import AppLifecycleMixin
 from entry_name import EntryName
 from gui_source import main_window_methods
@@ -57,6 +58,7 @@ def lifecycle_type():
         "reliability_metrics": reliability_metrics, "Async": mock.Mock(),
         "peer_discovery_ui": mock.Mock(),
         "restart_intent": mock.Mock(grant=lambda *_a: False), "paths": mock.Mock(), "os": os,
+        "_status_log": cast_portal._status_log,
     }
     exec(compile(code, "<lifecycle-test>", "exec"), namespace)
     namespace["Lifecycle"].w = property(lambda self: self)   # controller methods read ``self.w``
