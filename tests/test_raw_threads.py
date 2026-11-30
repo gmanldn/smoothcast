@@ -24,7 +24,6 @@ ALLOWED = {
     "mesh_acquisition_transfer.py": 1,
     "mesh_http.py": 1,
     "portal.py": 1,
-    "server.py": 3,
     "shutdown_plan.py": 1,
     "streamer.py": 1,
     "supervisor.py": 1,
