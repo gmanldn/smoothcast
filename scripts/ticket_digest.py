@@ -9,7 +9,12 @@ it does not keep a committed cache that could become a second backlog.
 Typical use:
     python3 scripts/ticket_digest.py --next
     python3 scripts/ticket_digest.py --priority P0 --limit 20
-    python3 scripts/ticket_digest.py --show 23 [--comments]
+    python3 scripts/ticket_digest.py --show 23 --history 6
+    python3 scripts/ticket_digest.py --show 23 [--comments]  # diagnostic, unbounded
+
+`--history KEEP` is the sanctioned cold-start read: the newest durable records,
+byte-capped, with explicit kept/omitted counts. `--comments` prints every
+comment and grows with each receipt, so prefer `--history` for agent context.
 
 The printed sizes are characters/bytes, not measured model tokens. Provider
 token savings still require an A/B run with real usage accounting.
@@ -39,6 +44,13 @@ PRIORITY_RANK = {"P0": 0, "P1": 1, "P2": 2, "P3": 3}
 SKIP_LABELS = {"epic", "icebox", "needs-human", "in-flight", "needs-split", "verify-close"}
 LIST_FIELDS = "number,title,state,labels,assignees,updatedAt,url"
 VIEW_FIELDS = "number,title,state,labels,assignees,updatedAt,url,body"
+# Cold-start history budget (#1749). A fresh session needs the newest durable
+# records, not the whole receipt log; the issue page keeps the full history.
+HISTORY_MAX_BYTES = 4096
+HISTORY_RECORD_BYTES = 512
+HISTORY_FIELDS = ("Progress", "Implementation", "Handover", "Remaining",
+                  "Commit", "Verification", "Files", "Checklist", "Test", "Blocker")
+HISTORY_FIELD_RE = re.compile(r"^(?:%s):\s*\S" % "|".join(HISTORY_FIELDS))
 
 
 class DigestError(RuntimeError):
@@ -388,6 +400,55 @@ def _print_issue(issue: dict[str, Any], comments: bool) -> None:
             print("---")
 
 
+def durable_records(comments: Iterable[Any]) -> list[tuple[str, str]]:
+    """Return ``(created, text)`` for comments carrying a durable field.
+
+    Only the durable lines survive; receipt bookkeeping and long narrative stay
+    on the issue page so a fresh session never downloads the whole log.
+    """
+    records: list[tuple[str, str]] = []
+    for comment in comments:
+        if not isinstance(comment, dict):
+            continue
+        fields = [line.strip() for line in str(comment.get("body") or "").splitlines()
+                  if HISTORY_FIELD_RE.match(line.strip())]
+        if fields:
+            records.append((str(comment.get("createdAt") or ""), "\n".join(fields)))
+    return records
+
+
+def render_history(issue: dict[str, Any], keep: int, *,
+                   max_bytes: int = HISTORY_MAX_BYTES) -> dict[str, Any]:
+    """Newest-first durable history, byte-capped, with explicit omission counts.
+
+    The result never contains a raw comment body and reports how many records
+    and bytes were left on the issue page, so a bounded read is never mistaken
+    for the complete history.
+    """
+    records = durable_records(issue.get("comments") or [])
+    wanted = records[-keep:] if keep and keep > 0 else []
+    omitted = len(records) - len(wanted)
+    chunks: list[str] = []
+    used = 0
+    capped_bytes = 0
+    for created, text in reversed(wanted):          # newest first survives a cap
+        if len(text) > HISTORY_RECORD_BYTES:
+            capped_bytes += len(text) - HISTORY_RECORD_BYTES
+            text = text[:HISTORY_RECORD_BYTES] + "\n[record abbreviated]"
+        piece = f"@{created or 'unknown'}\n{text}"
+        if used + len(piece) > max_bytes - 200:
+            omitted += 1
+            capped_bytes += len(piece)
+            continue
+        chunks.append(piece)
+        used += len(piece)
+    footer = (f"history: kept {len(chunks)} of {len(records)} durable records; "
+              f"omitted {omitted} record(s), {capped_bytes} bytes capped "
+              f"(cap {max_bytes}); full history: {issue.get('url') or 'the issue page'}")
+    return {"text": "\n---\n".join(chunks), "kept": len(chunks),
+            "records": len(records), "omitted": omitted, "footer": footer}
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Print a bounded, read-only SmoothCast GitHub issue digest.",
@@ -443,10 +504,17 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--show", type=int, metavar="NUMBER", help="read one issue body"
     )
-    parser.add_argument(
+    history_group = parser.add_mutually_exclusive_group()
+    history_group.add_argument(
         "--comments",
         action="store_true",
-        help="with --show, include the issue comments",
+        help="with --show, include every comment (diagnostic; unbounded)",
+    )
+    history_group.add_argument(
+        "--history",
+        type=int,
+        metavar="KEEP",
+        help="with --show, print only the newest KEEP durable records (bounded, #1749)",
     )
     parser.add_argument("--json", action="store_true", help="machine-readable output")
     return parser
@@ -455,8 +523,10 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    if args.comments and args.show is None:
-        parser.error("--comments requires --show")
+    if (args.comments or args.history is not None) and args.show is None:
+        parser.error("--comments and --history require --show")
+    if args.history is not None and args.history < 1:
+        parser.error("--history must be a positive count")
     if args.next and args.claimed:
         parser.error("--next finds unclaimed work; drop --claimed")
     if args.show is not None and args.show < 1:
@@ -464,11 +534,30 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     try:
         if args.show is not None:
-            issue = fetch_issue(args.repo, args.show, args.comments)
+            issue = fetch_issue(args.repo, args.show,
+                                args.comments or args.history is not None)
+            if args.history is not None:
+                result = render_history(issue, args.history)
+                if args.json:
+                    print(json.dumps({"number": issue["number"], **result},
+                                     ensure_ascii=False, separators=(",", ":")))
+                else:
+                    if result["text"]:
+                        print("--- durable history (newest first) ---")
+                        print(result["text"])
+                    print(result["footer"])
+                return 0
             if args.json:
                 print(json.dumps(issue, ensure_ascii=False, separators=(",", ":")))
             else:
                 _print_issue(issue, args.comments)
+                if args.comments:
+                    raw = sum(len(str(c.get("body") or "").encode("utf-8"))
+                              for c in issue.get("comments") or [] if isinstance(c, dict))
+                    if raw > HISTORY_MAX_BYTES:
+                        print(f"note: --comments printed {raw} bytes > {HISTORY_MAX_BYTES}; "
+                              f"prefer --history 6 for a bounded cold-start read",
+                              file=sys.stderr)
             return 0
 
         scanned = fetch_issues(
