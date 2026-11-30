@@ -312,6 +312,9 @@ class UploadManager:
         self._clock = clock
         self._early_cast_min_bytes = max(0, int(early_cast_min_bytes))
         self._uploads: dict[str, _Upload] = {}
+        # Queue additions acquire these pins before publishing a path to the
+        # queue. They remain until the queue checkpoint is durable.
+        self._pending_queue_pins: set[str] = set()
         # owner key -> (expires_at, [{name,size,audio,queue}]) for files a guest
         # has chosen but not yet reserved, so the whole batch is visible.
         self._announced: dict[str, tuple[float, list[dict]]] = {}
@@ -338,10 +341,36 @@ class UploadManager:
             self._expire_uploads()
             pinned = self._checkpoint_pins()
             if pinned is not None:
+                pinned = pinned | frozenset(self._pending_queue_pins)
                 self._remove_expired_partials(pinned)
                 self._remove_stale_completed(pinned)
         finally:
             self._lock.release()
+
+    def pin_queue_paths(self, paths: list[str]) -> bool:
+        """Pin existing upload files before queue publication; reject vanished files."""
+        try:
+            root = self.root.resolve()
+            with self._lock:
+                pending = set()
+                for value in paths:
+                    path = Path(value)
+                    if (path.parent.resolve() != root or not _UPLOAD_STEM.fullmatch(path.stem)
+                            or path.suffix.lower() not in VIDEO_SUFFIXES | AUDIO_SUFFIXES):
+                        continue
+                    resolved = path.resolve(strict=True)
+                    if not stat.S_ISREG(resolved.lstat().st_mode):
+                        return False
+                    pending.add(resolved.stem)
+                self._pending_queue_pins.update(pending)
+            return True
+        except (OSError, RuntimeError, ValueError):
+            return False
+
+    def confirm_queue_checkpoint(self) -> None:
+        """Release provisional pins only after a durable queue checkpoint."""
+        with self._lock:
+            self._pending_queue_pins.clear()
 
     def _checkpoint_pins(self) -> frozenset[str] | None:
         """Protect queued upload identities, including completed partial aliases.

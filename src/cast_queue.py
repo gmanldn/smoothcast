@@ -47,6 +47,19 @@ class QueueController:
         return room_events.store_for(w).submit(
             command_id, kind, *args, expected_revision=expected_revision)
 
+    def _pin_upload_paths(self, paths: list[str]) -> bool:
+        portal = getattr(self.w, "_portal", None)
+        uploads = getattr(getattr(portal, "server", None), "uploads", None)
+        pin = getattr(uploads, "pin_queue_paths", None)
+        return not callable(pin) or pin(paths)
+
+    def _release_upload_pins(self) -> None:
+        portal = getattr(self.w, "_portal", None)
+        uploads = getattr(getattr(portal, "server", None), "uploads", None)
+        release = getattr(uploads, "confirm_queue_checkpoint", None)
+        if callable(release):
+            release()
+
     def add_files(self) -> None:
         w = self.w
         dialog = Gtk.FileDialog(title="Add media to the queue")
@@ -145,6 +158,9 @@ class QueueController:
     def set_selection(self, path: str) -> None:
         w = self.w
         if path not in w.queue:
+            if not self._pin_upload_paths([path]):
+                w.toast("Uploaded media is no longer available", error=True)
+                return
             events = self._submit_queue("add", [path])
             added = any(path in event.data for event in events)
             if added:
@@ -152,6 +168,8 @@ class QueueController:
                 if callable(record):
                     record(path, "Host", "local")
                 w._rebuild_queue()
+            else:
+                self._release_upload_pins()
         index = w.queue.index(path)
         w.selected_index = index
         w._select_queue_path(path)
@@ -275,6 +293,9 @@ class QueueController:
         w = self.w
         added = 0
         before = set(w.queue)
+        if not self._pin_upload_paths(paths):
+            w.toast("Uploaded media is no longer available", error=True)
+            return
         events = self._submit_queue("add", paths)
         for path in [p for e in events for p in e.data if p not in before]:
             record = getattr(w, "_portal_record_contribution", None)
@@ -283,6 +304,7 @@ class QueueController:
             added += 1
             fingerprint.KEYS.get(path)         # warm the content key in the background
         if not added:
+            self._release_upload_pins()
             return
         w._rebuild_queue()
         w.toast(f"Added {added} media item{'s' if added != 1 else ''} to the queue")
@@ -385,6 +407,10 @@ class QueueController:
         names = room_checkpoint.queue_display_names(items, getattr(w, "_portal_queue_display_names", {}))
         if (items == getattr(w, "_room_checkpoint_last", None)
                 and names == getattr(w, "_room_checkpoint_names_last", ())):
+            uploads = getattr(getattr(getattr(w, "_portal", None), "server", None), "uploads", None)
+            confirm = getattr(uploads, "confirm_queue_checkpoint", None)
+            if callable(confirm):
+                confirm()
             return
         if not items and not checkpoint.exists():
             return
@@ -398,6 +424,10 @@ class QueueController:
             return
         w._room_checkpoint_last = items
         w._room_checkpoint_names_last = names
+        uploads = getattr(getattr(getattr(w, "_portal", None), "server", None), "uploads", None)
+        confirm = getattr(uploads, "confirm_queue_checkpoint", None)
+        if callable(confirm):
+            confirm()
 
 
     def _refresh_queue_visibility(self) -> None:
