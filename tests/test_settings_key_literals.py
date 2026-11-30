@@ -15,6 +15,8 @@ from pathlib import Path
 SRC = Path(__file__).resolve().parents[1] / "src"
 SETTINGS = SRC / "settings.py"
 KEY = re.compile(r"""\bcfg\.get\(\s*["']([A-Za-z0-9_]+)["']""")
+# Runtime/legacy keys written by features that predate the defaults table.
+UNDECLARED = {"auto_update_installed", "screenshot_dir", "verify_updates"}
 
 BASELINE = {
     "src/bookmark_ui.py": 9,
@@ -54,6 +56,11 @@ def _literal_keys(path: Path) -> list[str]:
     return KEY.findall(path.read_text(encoding="utf-8"))
 
 
+def _is_config_receiver(node: ast.AST) -> bool:
+    return ((isinstance(node, ast.Name) and node.id in {"cfg", "config"})
+            or (isinstance(node, ast.Attribute) and node.attr in {"cfg", "config"}))
+
+
 def _code_literal_keys(path: Path) -> list[str]:
     """Literal ``cfg.get("...")`` keys in executable code (ignores comments/docstrings)."""
     tree = ast.parse(path.read_text(encoding="utf-8"))
@@ -61,13 +68,19 @@ def _code_literal_keys(path: Path) -> list[str]:
     for node in ast.walk(tree):
         if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
                 and node.func.attr == "get"
-                and isinstance(node.func.value, ast.Name)
-                and node.func.value.id == "cfg"):
+                and _is_config_receiver(node.func.value)):
             continue
         if (node.args and isinstance(node.args[0], ast.Constant)
                 and isinstance(node.args[0].value, str)):
             keys.append(node.args[0].value)
     return keys
+
+
+def _defaults() -> set[str]:
+    sys.path.insert(0, str(SRC))
+    import cast_widgets
+
+    return set(cast_widgets.DEFAULTS)
 
 
 def _counts() -> dict[str, int]:
@@ -90,8 +103,17 @@ def test_no_new_cfg_get_key_literals():
 
 
 def test_settings_groups_only_read_declared_defaults():
-    sys.path.insert(0, str(SRC))
-    import cast_widgets
-
-    unknown = sorted(set(_code_literal_keys(SETTINGS)) - set(cast_widgets.DEFAULTS))
+    unknown = sorted(set(_code_literal_keys(SETTINGS)) - _defaults())
     assert not unknown, f"settings.py reads undeclared defaults: {unknown}"
+
+
+def test_every_config_read_has_a_declared_schema_key():
+    declared = _defaults()
+    found = set()
+    for path in sorted(SRC.rglob("*.py")):
+        if path != SETTINGS:
+            found.update(_code_literal_keys(path))
+    unknown = sorted(found - declared)
+    assert set(unknown) <= UNDECLARED, (
+        "add these keys to cast_widgets.DEFAULTS or read them through a settings "
+        f"group: {sorted(set(unknown) - UNDECLARED)}")
