@@ -313,7 +313,8 @@ class TransferOutcomeTests(unittest.TestCase):
         token = "a" * 32
         path = f"/segment-{token}-00000.m4s"
         with mock.patch.object(server, "STREAM_HEALTH", health), \
-             mock.patch.object(server, "_health_written", 0.0), \
+             mock.patch.object(server, "_health_pending", False), \
+             mock.patch.object(server, "_health_observed_at", 0.0), \
              mock.patch.object(server.stream_health, "write_snapshot"):
             server.record_segment(path, True, 10.0, 1000)
             server.record_segment(path, False, 20.0, 0)
@@ -322,6 +323,42 @@ class TransferOutcomeTests(unittest.TestCase):
         self.assertEqual(data["latency_ms"]["last"], 10.0)
         self.assertEqual(data["throughput_kbps"]["last"], 800.0)
         self.assertNotIn(token, str(data))
+
+
+    def test_health_publication_coalesces_and_never_writes_from_request(self):
+        health = server.StreamHealth()
+        with mock.patch.object(server, "STREAM_HEALTH", health), \
+             mock.patch.object(server, "_health_pending", False), \
+             mock.patch.object(server, "_health_observed_at", 0.0), \
+             mock.patch.object(server.stream_health, "write_snapshot") as write:
+            server.record_segment(self.handler.path, True, 10.0, 100)
+            server.record_segment(self.handler.path, False, 20.0, 0)
+            observed = server._health_observed_at
+            write.assert_not_called()
+            server._publish_health_if_dirty()
+            server._publish_health_if_dirty()
+            write.assert_called_once()
+            self.assertEqual(write.call_args.kwargs["now"], observed)
+            snap = write.call_args.args[1]
+            self.assertEqual((snap["segments_ok"], snap["segments_failed"]), (1, 1))
+
+    def test_new_observation_during_write_is_not_lost(self):
+        health = server.StreamHealth()
+        with mock.patch.object(server, "STREAM_HEALTH", health), \
+             mock.patch.object(server, "_health_pending", False), \
+             mock.patch.object(server, "_health_observed_at", 0.0), \
+             mock.patch.object(server.stream_health, "write_snapshot") as write:
+            server.record_segment(self.handler.path, True, 10.0, 100)
+            def newer(*args, **kwargs):
+                server.record_segment(self.handler.path, False, 20.0, 0)
+            write.side_effect = newer
+            server._publish_health_if_dirty()
+            self.assertTrue(server._health_pending)
+            write.side_effect = None
+            server._publish_health_if_dirty()
+            self.assertEqual(write.call_count, 2)
+            self.assertEqual(write.call_args.args[1]["segments_failed"], 1)
+            self.assertFalse(server._health_pending)
 
 
 class ListenLifecycleTests(unittest.TestCase):
