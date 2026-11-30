@@ -73,6 +73,34 @@ def test_offline_fetch_leaves_everything_alone(tmp_path, monkeypatch, capsys):
     assert "untouched" in capsys.readouterr().out
 
 
+def test_git_commands_ignore_invoking_repository_overrides(monkeypatch):
+    for key, value in {
+        "GIT_DIR": "/tmp/foreign/.git",
+        "GIT_WORK_TREE": "/tmp/foreign",
+        "GIT_INDEX_FILE": "/tmp/foreign/index",
+        "GIT_CONFIG_COUNT": "1",
+        "GIT_CONFIG_KEY_0": "remote.origin.url",
+        "GIT_CONFIG_VALUE_0": "file:///tmp/foreign.git",
+    }.items():
+        monkeypatch.setenv(key, value)
+    seen = {}
+
+    def run(command, **kwargs):
+        seen.update(command=command, **kwargs)
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(bounce.subprocess, "run", run)
+    assert bounce._git("rev-parse", "HEAD") is not None
+
+    assert seen["command"][:3] == ["git", "-C", str(bounce.ROOT)]
+    assert not any(key in seen["env"] for key in (
+        "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_CONFIG_COUNT",
+        "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"))
+    assert seen["env"]["GIT_TERMINAL_PROMPT"] == "0"
+    assert seen["env"]["GIT_ASKPASS"] == "true"
+    assert seen["env"]["LC_ALL"] == "C"
+
+
 def test_untracked_checkout_file_refuses_update_before_merge_or_launch(monkeypatch, capsys):
     commands = []
 
