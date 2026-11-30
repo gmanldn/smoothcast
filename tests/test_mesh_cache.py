@@ -395,3 +395,41 @@ def test_control_timing_sample_runs_on_existing_cache_worker():
         assert not errors
     finally:
         assert writer.stop(timeout=2)
+
+
+def test_control_timing_failure_does_not_kill_cache_worker():
+    first_error = threading.Event()
+    second_sample = threading.Event()
+    errors, views = [], []
+    calls = 0
+
+    class Cache:
+        def record_view(self, view):
+            views.append(view.generation)
+
+        def close(self):
+            pass
+
+    def sample():
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise OSError("advisory timing write failed")
+        second_sample.set()
+        return True
+
+    def on_error(exc):
+        errors.append(exc)
+        first_error.set()
+
+    writer = mc.CacheWriter(Cache(), on_error, sample_control=sample)
+    try:
+        writer.submit(view=st.MeshView(1, ME, ()))
+        assert first_error.wait(2)
+        assert writer.thread.is_alive()
+        writer.submit(view=st.MeshView(2, ME, ()))
+        assert second_sample.wait(2)
+        assert views == [1, 2]
+        assert len(errors) == 1 and isinstance(errors[0], OSError)
+    finally:
+        assert writer.stop(timeout=2)
