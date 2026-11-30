@@ -325,6 +325,9 @@ def test_queue_over_the_status_cap_is_disclosed_not_silently_truncated():
             page.locator("#loginForm button").click()
             page.locator("#queue .queue-item").nth(99).wait_for()
             assert page.locator("#queueCount").text_content() == "100 of 130 shown"
+            page.locator("[data-queue-more]").click()
+            page.locator("#queue .queue-item").nth(129).wait_for()
+            assert page.locator("#queueCount").text_content() == "130 waiting"
         finally:
             browser.close()
 

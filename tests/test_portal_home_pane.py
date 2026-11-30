@@ -85,7 +85,7 @@ def test_home_pane_surfaces_device_queue_and_people():
     assert page.tags["glance"] == "div"
     assert page.tags["glanceQueue"] == "a"
     assert 'id="glanceQueue" href="#queuePanel" aria-label="Open Up Next queue"' in portal._HTML
-    assert "renderGlanceQueue(s.queue,qTotal||undefined);" in portal._HTML
+    assert "renderGlanceQueue(rows,total);" in portal._HTML
     assert 'function renderGlanceQueue(items,total){' in portal._HTML
     # The dedicated panes keep their own ids.
     for element in ("queue", "people", "playback"):
