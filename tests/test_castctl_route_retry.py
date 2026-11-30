@@ -1,5 +1,9 @@
 """A failed name-based status read retries once via a verified receiver address."""
+import threading
+import time
+
 import castctl
+import task_runtime
 
 OK = {"player_state": "PLAYING"}
 
@@ -68,6 +72,48 @@ def test_rediscovery_is_throttled_and_survives_scan_failure(monkeypatch):
     assert backend.refreshed_route("TV") == "TV"
     assert backend.refreshed_route("TV") == "TV"
     assert len(scans) == 1
+
+
+def test_background_route_refresh_is_deduplicated_and_cancelled_on_close(monkeypatch):
+    runtime = task_runtime.Runtime()
+    monkeypatch.setattr(task_runtime, "shared", lambda: runtime)
+    backend = _backend(monkeypatch)
+    started, release = threading.Event(), threading.Event()
+
+    def blocked_scan(timeout):
+        assert timeout == 3.0
+        started.set()
+        assert release.wait(2.0)
+        return [type("Advertisement", (), {
+            "name": "Other", "uuid": None, "port": 8009, "host": "192.168.1.2",
+        })()]
+
+    monkeypatch.setattr(castctl, "_passive_cast_scan", blocked_scan)
+    future = backend._schedule_route_refresh("TV")
+    assert future is not None
+    assert started.wait(1.0)
+    assert backend._schedule_route_refresh("TV") is None
+
+    backend.close()
+    release.set()
+    future.result(timeout=1.0)
+    end = time.monotonic() + 1.0
+    while backend._route_refresh_scopes and time.monotonic() < end:
+        time.sleep(0.01)
+
+    assert backend._advertisements == ()
+    assert backend._route_refresh_scopes == {}
+    assert runtime.shutdown(1.0)
+
+
+def test_rejected_background_route_refresh_clears_its_scope(monkeypatch):
+    runtime = task_runtime.Runtime()
+    assert runtime.shutdown(0.1)
+    monkeypatch.setattr(task_runtime, "shared", lambda: runtime)
+    backend = _backend(monkeypatch)
+
+    assert backend._schedule_route_refresh("TV") is None
+    assert backend._route_refresh_scopes == {}
 
 
 def test_failed_catt_read_falls_back_to_the_direct_status_mirror(monkeypatch):
