@@ -4313,7 +4313,8 @@ function transferView(phase,received=0,total=0,note="",queueOnly=$("uploadQueue"
   $("uploadProgress").value=valid?received:0;
   $("transferPercent").textContent=valid?pct+"%":"—";
   $("transferBytes").textContent=valid?fileUnits(received)+" of "+fileUnits(total):"No file selected";
-  $("transferDestination").textContent=queueOnly?"Up Next":"TV or speaker (pending)";
+  $("transferDestination").textContent=queueOnly?"Up Next":
+    batchCastTargetName?batchCastTargetName+" (requested; playback unconfirmed)":"TV or speaker (pending)";
   const names={choose:"Choose media",prepare:"Preparing private transfer",transfer:"Sending to the SmoothCast computer",verify:"Checking received media",deliver:"Submitting to shared room"};
   $("transferStage").textContent=names[stage]+(note?" · "+note:"");
   if(stage==="transfer"&&valid){
@@ -4453,7 +4454,7 @@ function updateUploadControls(){
   $("cancelUpload").hidden=!pendingUpload&&!batchFiles;
   $("cancelUpload").disabled=cancelUpload;
 }
-let batchCastTarget=null,quickCastIntent=false;
+let batchCastTarget=null,batchCastTargetName=null,quickCastIntent=false;
 function chooseQueueUpload(){
   if(uploading||pendingUpload||batchFiles){
     showError("uploadStatus","Finish or cancel your existing transfer first.");
@@ -4472,7 +4473,7 @@ function recoverUnstartedCast(error){
   // is created. Retain the file input, discard only the obsolete cast intent.
   if(error.status!==409||error.code==="client_reload_required"||pendingUpload||
       !batchFiles||batchIndex!==0||batchQueueOnly||!batchCastTarget)return false;
-  batchFiles=null;batchIndex=0;batchAdded=0;batchTotal=0;batchCastTarget=null;
+  batchFiles=null;batchIndex=0;batchAdded=0;batchTotal=0;batchCastTarget=null;batchCastTargetName=null;
   return true;
 }
 $("uploadCastNow").addEventListener("click",()=>{
@@ -4483,7 +4484,7 @@ $("uploadCastNow").addEventListener("click",()=>{
 });
 $("videoFile").addEventListener("cancel",()=>{quickCastIntent=false;});
 function resetUploadBatch(){
-  batchCastTarget=null;quickCastIntent=false;
+  batchCastTarget=null;batchCastTargetName=null;quickCastIntent=false;
   resetTransferMonitor();
   pendingUpload=null;
   batchFiles=null;
@@ -4524,6 +4525,7 @@ async function discardUpload(){
     await clearPendingUpload();
   }
   batchFiles=null;batchIndex=0;batchAdded=0;batchTotal=0;
+  batchCastTarget=null;batchCastTargetName=null;
   $("videoFile").value="";
   transferView("choose");
   monitorText("transferOperation","Cancelled");
@@ -4564,6 +4566,7 @@ $("uploadButton").addEventListener("click",async()=>{
           return;
         }
         batchCastTarget=target.target_id;
+        batchCastTargetName=target.receiver;
       }
       batchFiles=selected;
       batchIndex=0;
