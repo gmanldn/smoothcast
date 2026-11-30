@@ -1,6 +1,7 @@
 """HTTP regression tests: cast media public, session metadata private."""
 from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
+import json
 from pathlib import Path
 import sys
 import tempfile
@@ -316,11 +317,29 @@ class AccessPolicyTests(unittest.TestCase):
         self.assertTrue(server.client_allowed("192.168.1.60", policy))
         self.assertFalse(server.client_allowed("8.8.8.8", policy))
 
+    def test_policy_store_failure_is_visible_to_the_publisher(self):
+        record = mock.Mock(last_error="disk_full")
+        record.write.return_value = False
+        with tempfile.TemporaryDirectory() as work, \
+             mock.patch.object(server, "Store", return_value=record):
+            with self.assertRaisesRegex(OSError, "disk_full"):
+                server.write_policy(Path(work), self.RECEIVER)
+
     def test_policy_round_trips_and_missing_or_corrupt_file_fails_closed(self):
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)
             self.assertEqual(server.load_policy(root), server.AccessPolicy())
             server.write_policy(root, self.RECEIVER)
+            self.assertEqual(server.load_policy(root), self.RECEIVER)
+            saved = json.loads((root / server.POLICY_NAME).read_text("utf-8"))
+            self.assertEqual(saved.pop("_schema"), 1)
+            self.assertEqual(saved, {
+                "hosts": sorted(self.RECEIVER.hosts),
+                "any_private": self.RECEIVER.any_private,
+                "token": self.RECEIVER.token,
+            })
+            # Existing unframed policies remain readable across the migration.
+            (root / server.POLICY_NAME).write_text(json.dumps(saved), "utf-8")
             self.assertEqual(server.load_policy(root), self.RECEIVER)
             (root / server.POLICY_NAME).write_text("{not json")
             self.assertEqual(server.load_policy(root), server.AccessPolicy())
