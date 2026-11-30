@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 import platform
+import re
 import sqlite3
 import sys
 import time
@@ -28,6 +29,17 @@ DETAIL_LIMIT = 2_048
 BUSY_TIMEOUT_MS = 1_500
 SCHEMA_VERSION = 2
 _recorder: object | None = None      # bounded off-foreground activity recorder (#822)
+# Controlled vocabulary for the producer boundary (#822). Only these detail
+# keys may be enqueued, so a producer cannot attach an arbitrary field name;
+# unknown keys are dropped before the event reaches the store.
+ACTIVITY_DETAIL_KEYS = frozenset({
+    "app_version", "build_commit", "channel",       # install identity
+    "reason", "result", "protocol",                 # controlled outcome vocabulary
+    "duration_ms",                                   # optional measurement
+})
+# The value redactor strips media paths and tokens but not network identifiers,
+# so the boundary also rejects a URL scheme or an IPv4 literal in a value.
+_URL_OR_IP = re.compile(r"://|\b\d{1,3}(?:\.\d{1,3}){3}\b")
 # Switching a fresh database to WAL takes an exclusive lock that SQLite's busy
 # handler does not always cover, so two simultaneous first-time opens can raise
 # "database is locked". Retry briefly; writers stay serialized either way by
@@ -403,10 +415,34 @@ def start_activity_recorder(*, runtime=None) -> None:
         _recorder = None
 
 
+def _sanitize_details(details: Any) -> dict[str, Any]:
+    """Keep only allowlisted keys with controlled scalar values (#822).
+
+    The producer boundary is the last place to stop an identifier the value
+    redactor cannot strip: an unknown field name, a nested structure, or a
+    string value carrying a URL scheme or IPv4 literal is dropped before the
+    event reaches the store.
+    """
+    if not isinstance(details, dict):
+        return {}
+    safe: dict[str, Any] = {}
+    for key, value in details.items():
+        if key not in ACTIVITY_DETAIL_KEYS:
+            continue
+        if isinstance(value, (int, float)):            # includes bool
+            safe[key] = value
+        elif isinstance(value, str):
+            text = value[:64]
+            safe[key] = "<redacted>" if _URL_OR_IP.search(text) else text
+    return safe
+
+
 def record_event(event_type: str, details: dict[str, Any] | None = None) -> bool:
     """Enqueue one bounded activity event; never blocks and never raises (#822)."""
     try:
-        return _recorder.record(event_type, details) if _recorder is not None else False
+        if _recorder is None:
+            return False
+        return _recorder.record(event_type, _sanitize_details(details))
     except Exception:  # noqa: BLE001 - diagnostics must never affect playback
         return False
 

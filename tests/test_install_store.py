@@ -355,6 +355,41 @@ def test_record_event_queues_and_flush_persists(monkeypatch):
     assert recorded == [("cast_stop", {"reason": "user"})]
 
 
+def test_record_event_drops_unknown_keys_and_network_values(monkeypatch):
+    import activity_recorder
+    recorded = []
+    monkeypatch.setattr(install_store, "_recorder",
+                        activity_recorder.ActivityRecorder(lambda k, d: recorded.append((k, d))))
+    assert install_store.record_event("cast_start", {
+        "reason": "user",                        # allowlisted scalar, kept
+        "protocol": "192.168.1.5",               # allowlisted key, network value -> redacted
+        "peer": "http://192.168.1.5:8200/x",     # unknown field -> dropped
+        "target": "192.168.1.5",                 # unknown field -> dropped
+        "url": "http://example.test/media.mkv",  # unknown field -> dropped
+        "nested": {"path": "/media/x.mkv"},      # non-scalar -> dropped
+    })
+    assert install_store.flush_activity() == 1
+    assert recorded == [("cast_start", {"reason": "user", "protocol": "<redacted>"})]
+
+
+def test_record_event_persists_only_allowlisted_fields(tmp_path, monkeypatch):
+    import activity_recorder
+    target = tmp_path / "install.sqlite3"
+    install_store.initialize(target)
+    monkeypatch.setattr(install_store, "_recorder", activity_recorder.ActivityRecorder(
+        lambda event_type, details: install_store.append_activity(event_type, details, path=target)))
+    install_store.record_event("cast_failure", {
+        "reason": "timeout",
+        "peer": "http://192.168.1.5:8200/x",
+        "media": "/home/alice/movie.mkv",
+        "token": "token=SECRET1",
+    })
+    install_store.flush_activity()
+    row = install_store.recent_activity(path=target, limit=1)[0]
+    assert row["event_type"] == "cast_failure"
+    assert row["details"] == {"reason": "timeout"}
+
+
 def test_start_activity_recorder_uses_the_runtime_daemon(monkeypatch):
     monkeypatch.setattr(install_store, "_recorder", None)
     calls = {}
