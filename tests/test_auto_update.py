@@ -1378,3 +1378,31 @@ def test_update_baseline_prefers_selected_generation_over_flat_fallback(monkeypa
     assert A.selected_revision(tmp_path) == active
     monkeypatch.setattr(A, "managed_running_commit", lambda _root: None)
     assert A.selected_revision(tmp_path) == flat
+
+
+def test_timer_dispatches_verified_generation_with_original_install_root(tmp_path, monkeypatch):
+    installed = tmp_path / "installed"
+    active = "b" * 40
+    release = installed / "releases" / active
+    runner = release / "setup" / "auto_update.py"
+    runner.parent.mkdir(parents=True)
+    runner.touch()
+    monkeypatch.setattr(A, "__file__", str(installed / "setup" / "auto_update.py"))
+    monkeypatch.setattr(A, "managed_running_commit", lambda _root: active)
+    calls = []
+    A.dispatch_managed_timer(installed, execve=lambda *args: calls.append(args))
+    exe, argv, env = calls.pop()
+    assert exe == sys.executable
+    assert argv == [exe, str(runner), "--run", "--installed", str(installed)]
+    assert env["PYTHONPATH"].split(os.pathsep) == [str(release / "setup"), str(release / "src")]
+    monkeypatch.setattr(A, "__file__", str(runner))
+    A.dispatch_managed_timer(installed, execve=lambda *args: calls.append(args))
+    assert not calls
+
+
+def test_timer_without_verified_generation_remains_on_flat_updater(tmp_path, monkeypatch):
+    monkeypatch.setattr(A, "__file__", str(tmp_path / "setup" / "auto_update.py"))
+    monkeypatch.setattr(A, "managed_running_commit", lambda _root: None)
+    calls = []
+    A.dispatch_managed_timer(tmp_path, execve=lambda *args: calls.append(args))
+    assert not calls
