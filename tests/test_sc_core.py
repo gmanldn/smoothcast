@@ -208,6 +208,7 @@ def test_timed_out_stop_does_not_replace_live_coordinator(monkeypatch):
     try:
         c.tick = blocked_tick
         assert entered.wait(4)
+        sc_core.stop(window)
         assert sc_core.start(window) is c
         assert c.running and c._thread is thread
         assert window._sc_core is c
@@ -218,3 +219,38 @@ def test_timed_out_stop_does_not_replace_live_coordinator(monkeypatch):
         c.tick = original
         sc_core.stop(window)
     assert window._sc_core is None
+
+
+def test_concurrent_module_starts_share_one_generation():
+    from concurrent.futures import ThreadPoolExecutor
+    import threading
+
+    window = FakeWindow()
+    barrier = threading.Barrier(8)
+
+    def attach():
+        barrier.wait(timeout=3)
+        return sc_core.start(window)
+
+    try:
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            futures = [pool.submit(attach) for _ in range(8)]
+            owners = [future.result(timeout=5) for future in futures]
+        assert all(owner is owners[0] for owner in owners)
+        assert owners[0].running
+        assert sc_core.start(window) is owners[0]
+        assert owners[0].seq == 1
+    finally:
+        sc_core.stop(window)
+
+
+def test_explicit_stop_allows_new_generation():
+    window = FakeWindow()
+    first = sc_core.start(window)
+    try:
+        sc_core.stop(window)
+        assert not first.running
+        second = sc_core.start(window)
+        assert second is not first and second.running
+    finally:
+        sc_core.stop(window)

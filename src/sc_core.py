@@ -167,28 +167,33 @@ class ScCore:
         self.last_error = f"{type(exc).__name__}: {exc}"[:200]
 
 
+# Serialize attachment changes, not snapshot reads or heartbeat work.
+_ATTACHMENT_LOCK = threading.Lock()
+
+
 def start(window: object) -> ScCore:
-    """Start the always-on coordinator for *window* (restarting any previous one)."""
-    stop(window)
-    retiring = getattr(window, "_sc_core", None)
-    if retiring is not None:
-        return retiring
-    core = ScCore(window)
-    window._sc_core = core                  # type: ignore[attr-defined]
-    return core.start()
+    """Attach one coordinator; repeated starts retain the current live owner."""
+    with _ATTACHMENT_LOCK:
+        current = getattr(window, "_sc_core", None)
+        if current is not None and current.running:
+            return current
+        core = ScCore(window)
+        window._sc_core = core              # type: ignore[attr-defined]
+        return core.start()
 
 
 def stop(window: object) -> None:
-    """Stop the coordinator for *window*; never raises."""
-    core = getattr(window, "_sc_core", None)
-    if core is not None:
-        try:
-            core.stop()
-        except Exception:  # noqa: BLE001 - retain owner on uncertain stop
-            return
-        if core.running:
-            return
-    window._sc_core = None                  # type: ignore[attr-defined]
+    """Stop the coordinator for *window*; retain it on uncertain retirement."""
+    with _ATTACHMENT_LOCK:
+        core = getattr(window, "_sc_core", None)
+        if core is not None:
+            try:
+                core.stop()
+            except Exception:  # noqa: BLE001 - retain owner on uncertain stop
+                return
+            if core.running:
+                return
+        window._sc_core = None              # type: ignore[attr-defined]
 
 
 def snapshot(window: object) -> dict[str, Any] | None:
