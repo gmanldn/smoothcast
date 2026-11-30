@@ -155,3 +155,37 @@ def test_invalid_intent_counters_rejected(field, value):
     intent = replace(_intent(cast_intent.CAST_NOW), **{field: value})
     with pytest.raises(ValueError):
         reducer.propose(intent)
+
+
+def test_seek_cannot_supersede_pending_cast_now():
+    reducer = IntentReducer()
+    cast = _intent(cast_intent.CAST_NOW, session="new", sequence=1)
+    reducer.propose(cast)
+    assert reducer.propose(_intent(cast_intent.SEEK, session="new", sequence=2)).action == cast_intent.BLOCKED
+    assert reducer.pending_for("room", "tv") == cast
+    assert reducer.dispatched(cast)
+
+
+def test_old_session_control_cannot_disturb_replacement():
+    reducer = IntentReducer()
+    cast = _intent(cast_intent.CAST_NOW, session="new", sequence=1)
+    reducer.propose(cast)
+    assert reducer.dispatched(cast)
+    reducer.settled(cast)
+    assert reducer.propose(_intent(cast_intent.VOLUME, session="old", sequence=2)).action == cast_intent.BLOCKED
+    assert reducer.propose(_intent(cast_intent.SEEK, session="new", sequence=3)).action == cast_intent.DISPATCH
+
+
+def test_stop_remains_authoritative_until_explicit_new_cast():
+    reducer = IntentReducer()
+    stop = _intent(cast_intent.STOP, sequence=1)
+    reducer.propose(stop)
+    assert reducer.propose(_intent(cast_intent.VOLUME, sequence=2)).action == cast_intent.BLOCKED
+    assert reducer.dispatched(stop)
+    reducer.settled(stop)
+    assert reducer.propose(_intent(cast_intent.SEEK, sequence=3)).action == cast_intent.BLOCKED
+    cast = _intent(cast_intent.CAST_NOW, session="next", sequence=4)
+    assert reducer.propose(cast).action == cast_intent.DISPATCH
+    assert reducer.dispatched(cast)
+    reducer.settled(cast)
+    assert reducer.propose(_intent(cast_intent.VOLUME, session="next", sequence=5)).action == cast_intent.DISPATCH

@@ -29,6 +29,7 @@ COALESCE = "coalesce"
 SUPERSEDE = "supersede"
 INDEPENDENT = "independent"
 STALE = "stale"
+BLOCKED = "blocked"
 
 
 @dataclass(frozen=True)
@@ -54,6 +55,7 @@ class _Target:
     dispatched: Intent | None = None
     pending: Intent | None = None
     watermark: tuple[int, int] = (-1, -1)
+    lifecycle: Intent | None = None
 
 
 class IntentReducer:
@@ -77,6 +79,19 @@ class IntentReducer:
         position = (intent.term, intent.sequence)
         if position <= target.watermark:
             return Decision(STALE, intent)
+        # A later seek/volume is not a later Cast Now or Stop. In particular,
+        # a delayed control from the old session must never cancel preparation
+        # of the replacement or resurrect a stopped session.
+        if intent.kind in _COALESCING:
+            lifecycle = target.lifecycle
+            if lifecycle is not None and (
+                lifecycle.kind == STOP or lifecycle.term != intent.term
+                or lifecycle.session_id != intent.session_id
+                or target.pending == lifecycle
+            ):
+                return Decision(BLOCKED, intent)
+        else:
+            target.lifecycle = intent
         target.watermark = position
         superseded = None
         action = DISPATCH
