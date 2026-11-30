@@ -18,10 +18,11 @@ from typing import Any, cast
 from urllib.parse import unquote, urlsplit
 
 import errors
-from castctl import (
-    CastError, COMMAND_TIMEOUT_MESSAGE, Device, NO_DEVICE_MESSAGE, ReceiverInfo,
+from cast_contract import (
+    CastError, COMMAND_TIMEOUT_MESSAGE, Device, NO_DEVICE_MESSAGE,
     log_backend_failure, validate_manual_target,
 )
+from progress_model import ReceiverInfo
 
 
 StatusListener = Callable[[ReceiverInfo], None]

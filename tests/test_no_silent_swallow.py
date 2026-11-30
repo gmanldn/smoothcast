@@ -15,7 +15,8 @@ ROOT = Path(__file__).resolve().parents[1]
 # Allow-list: best-effort cleanup where failure is genuinely harmless.
 ALLOWED = {
     "cast_session.py": 2, "cast_path.py": 1, "streamer.py": 9, "dlna.py": 4,
-    "castctl.py": 1, "cast_av.py": 0, "preflight.py": 0, "ffmpeg_compat.py": 0,
+    "castctl.py": 0, "cast_contract.py": 1, "cast_av.py": 0, "preflight.py": 0,
+    "ffmpeg_compat.py": 0,
 }
 
 

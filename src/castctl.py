@@ -4,7 +4,6 @@ from __future__ import annotations
 import command_trace
 
 from concurrent.futures import Future
-import ipaddress
 import json
 import pathlib
 import re
@@ -18,9 +17,12 @@ import time
 
 import frozen_runtime
 import task_runtime
-from dataclasses import dataclass
 from typing import Any, Callable, Protocol, cast, runtime_checkable
 
+from cast_contract import (
+    COMMAND_TIMEOUT_MESSAGE, NO_DEVICE_MESSAGE, CastError, Device, log_backend_failure,
+    validate_manual_target,
+)
 from progress_model import ReceiverInfo
 
 
@@ -61,41 +63,6 @@ CATT = _find_catt()
 # No receiver is assumed on first run: a name the user may not own must never
 # be commanded. The empty string means "nothing chosen yet" (issue #239).
 DEFAULT_DEVICE = ""
-NO_DEVICE_MESSAGE = "No receiver selected. Scan the network and choose one."
-COMMAND_TIMEOUT_MESSAGE = "The receiver did not respond in time."
-
-
-class CastError(RuntimeError):
-    pass
-
-
-def validate_manual_target(address: str) -> str:
-    """Accept only unicast LAN IPv4 receivers for manual Cast connections.
-
-    This adds a target to the existing Google Cast backend. It is not a
-    generic DLNA/AirPlay connection and never tries to probe other protocols.
-    """
-    value = str(address).strip()
-    try:
-        ip = ipaddress.IPv4Address(value)
-    except ipaddress.AddressValueError as exc:
-        raise ValueError("Enter a valid IPv4 address for a Google Cast receiver") from exc
-    if (ip.is_loopback or ip.is_multicast or ip.is_unspecified
-            or ip.is_link_local or ip.is_reserved or ip.is_global):
-        raise ValueError("Enter a private LAN IPv4 address for a Cast receiver")
-    return str(ip)
-
-
-@dataclass(frozen=True)
-class Device:
-    name: str
-    host: str = ""
-    port: int = 0
-    model: str = ""
-    manufacturer: str = ""
-    uuid: str = ""
-
-
 def _run(args: list[str], timeout: float = 10) -> subprocess.CompletedProcess:
     return subprocess.run(
         catt_command(args), capture_output=True, text=True, timeout=timeout
@@ -237,16 +204,6 @@ def _catt_info(device: str, timeout: float = 8) -> ReceiverInfo | None:
         return None
     _info_failures.pop(device, None)
     return cast(ReceiverInfo, payload)
-
-
-def log_backend_failure(message: str, *, exc_info: bool = False) -> None:
-    # Keep diagnostic failure independent of the receiver result.
-    try:
-        import error_log
-
-        error_log.log(message, exc_info=exc_info)
-    except OSError:
-        pass
 
 
 def _record_code(code: str, context: object) -> None:

@@ -366,7 +366,8 @@ class RoutingAndIsolationTests(unittest.TestCase):
     def test_command_paths_never_import_gtk(self):
         code = ("import sys; sys.path.insert(0, %r); import cli, cli_control; "
                 "assert 'gi' not in sys.modules, sorted(m for m in sys.modules if m.startswith('gi')); "
-                "assert not [m for m in sys.modules if m.startswith('cast_')], 'GUI module imported'"
+                "assert not [m for m in sys.modules if m.startswith('cast_') "
+                "and m != 'cast_contract'], 'GUI module imported'"
                 % str(ROOT / "src"))
         keep = ("PATH", "SYSTEMROOT", "SystemRoot", "TEMP", "TMP", "HOME", "USERPROFILE")
         env = {k: v for k, v in os.environ.items() if k in keep}      # no display/session vars

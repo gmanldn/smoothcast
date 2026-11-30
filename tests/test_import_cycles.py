@@ -1,6 +1,7 @@
 """Reject import-time cycles of any length between flat src modules (#690)."""
 from __future__ import annotations
 
+import ast
 from graphlib import TopologicalSorter
 
 from test_core_purity import SRC, _imports
@@ -9,4 +10,26 @@ from test_core_purity import SRC, _imports
 def test_source_import_time_dependencies_are_acyclic():
     modules = {path.stem: path for path in sorted(SRC.glob("*.py"))}
     graph = {name: sorted(_imports(path) & modules.keys()) for name, path in modules.items()}
+    list(TopologicalSorter(graph).static_order())
+
+
+def _runtime_imports(path):
+    """Every ``src`` module imported anywhere, including function bodies."""
+    modules = {p.stem for p in SRC.glob("*.py")}
+    found = set()
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Import):
+            found.update(name.name.split(".")[0] for name in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            found.add(node.module.split(".")[0])
+    return found & modules
+
+
+def test_cast_adapter_runtime_imports_are_one_way():
+    # The PyChromecast adapter used to import castctl, which reaches demo_mode and
+    # back into the adapter: a three-module runtime cycle. Shared types now live
+    # in cast_contract so the adapter depends only downward (#690).
+    names = ("cast_contract", "castctl", "demo_mode", "pychromecast_backend")
+    graph = {name: sorted(_runtime_imports(SRC / f"{name}.py") & set(names)) for name in names}
+    assert "castctl" not in graph["pychromecast_backend"]
     list(TopologicalSorter(graph).static_order())
