@@ -18,6 +18,10 @@ class QueuedLoop:
     def call_soon_threadsafe(self, callback):
         self.callbacks.append(callback)
 
+    def call_soon_urgent(self, callback):
+        self.call_soon_threadsafe(callback)
+        return True
+
     def drain(self):
         while self.callbacks:
             self.callbacks.pop(0)()
@@ -262,3 +266,15 @@ def test_inbound_probe_timeout_backlog_is_independently_bounded(rpc, monkeypatch
     loop.drain()
     assert transport._call("127.0.0.1", b"ping\n{}") is None
     loop.drain()
+
+
+
+def test_urgent_loop_rejection_releases_probe_slot(rpc, monkeypatch):
+    transport, loop = rpc
+    monkeypatch.setattr(loop, "call_soon_urgent", lambda _run: False)
+    for _ in range(2 * mesh_http.MAX_INBOUND_PROBE_PENDING):
+        with pytest.raises(mesh_http._InboundBusy):
+            transport._call("127.0.0.1", b"ping\n{}")
+    monkeypatch.setattr(loop, "call_soon_urgent", lambda run: (run(), True)[1])
+    transport.set_handler(lambda _source, _payload: b"{}")
+    assert transport._call("127.0.0.1", b"ping\n{}") == b"{}"
