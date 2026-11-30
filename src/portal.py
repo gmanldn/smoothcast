@@ -4060,6 +4060,73 @@ function uploadTransport(path,options){
     xhr.send(options.body);
   });
 }
+// The route planner supplies an owner-bound source ID only after consent.
+// Retain the selected File object for the entire generation; never read from
+// the live picker again, and never treat a different file as a reconnect.
+async function runBrowserRangeSource(file,sourceId,signal,onBytes=()=>{}){
+  const token=/^[A-Za-z0-9_-]{32}$/;
+  if(!file||!Number.isSafeInteger(file.size)||file.size<=0||
+     typeof file.slice!=="function"||!token.test(sourceId)||!signal)
+    throw Error("Invalid browser media source");
+  const session=csrf,base="/api/browser-source/"+sourceId;
+  if(!session||stalePage)throw Error("Room access expired");
+  const current=()=>!signal.aborted&&!stalePage&&csrf===session;
+  const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+  async function request(path,method,body){
+    if(!current())throw Error("Browser source cancelled");
+    const controller=new AbortController();
+    const abort=()=>controller.abort();
+    signal.addEventListener("abort",abort,{once:true});
+    const timer=setTimeout(abort,5000);
+    try{
+      return await fetch(path,{method,body,credentials:"same-origin",cache:"no-store",
+        headers:{"X-CSRF-Token":session,...clientHeaders,
+          ...(method==="PUT"?{"Content-Type":"application/octet-stream"}:{})},
+        signal:controller.signal});
+    }finally{
+      clearTimeout(timer);
+      signal.removeEventListener("abort",abort);
+    }
+  }
+  let failures=0;
+  while(current()){
+    try{
+      const response=await request(base+"/poll","GET");
+      if([401,403,404].includes(response.status))return "source-ended";
+      if(response.status===429){await sleep(1000);continue}
+      if(!response.ok)throw Error("Range poll failed");
+      const receipt=await response.json();
+      if(!current())break;
+      if(!receipt||receipt.ok!==true)throw Error("Invalid range poll receipt");
+      const range=receipt.request;
+      if(range===null){failures=0;await sleep(125);continue}
+      const {id,offset,length}=range||{};
+      if(typeof id!=="string"||!token.test(id)||
+         !Number.isSafeInteger(offset)||offset<0||
+         !Number.isSafeInteger(length)||length<1||length>262144||
+         offset>file.size-length)
+        throw new TypeError("Invalid decoder byte range");
+      const bytes=file.slice(offset,offset+length);
+      if(bytes.size!==length)throw new TypeError("Selected file changed");
+      const reply=await request(base+"/"+id,"PUT",bytes);
+      if(!current())break;
+      if([401,403,404].includes(reply.status))return "source-ended";
+      if(reply.status===429){await sleep(1000);continue}
+      if(reply.status===409){failures=0;continue} // Expired or already answered.
+      if(!reply.ok)throw Error("Range reply failed");
+      const acknowledged=await reply.json();
+      if(!current())break;
+      if(!acknowledged||acknowledged.ok!==true)throw Error("Invalid range reply receipt");
+      failures=0;
+      onBytes(length);
+    }catch(error){
+      if(!current())break;
+      if(error instanceof TypeError||++failures>=5)throw error;
+      await sleep(Math.min(1000,125*2**failures));
+    }
+  }
+  return "cancelled";
+}
 async function uploadRequest(method,path,body,headers={}){
   if(stalePage)throw Error("Reload required");
   if(!csrf)throw Object.assign(Error("Room access expired"),{status:401});
