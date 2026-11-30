@@ -15,7 +15,6 @@ ALLOWED = {
     "cast_portal.py": 1,
     "config_control.py": 1,
     "dlna.py": 1,
-    "link_acquisition.py": 1,
     "link_sandbox_probe.py": 1,
     "mesh_acquisition_bridge.py": 1,
     "mesh_acquisition_executor.py": 1,

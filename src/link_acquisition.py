@@ -983,6 +983,8 @@ class LinkJobs:
         self._jobs: OrderedDict[str, _Job] = OrderedDict()
         self._requests: OrderedDict[tuple[str, str], str] = OrderedDict()
         self._worker: threading.Thread | None = None
+        self._worker_scope: task_runtime.Scope | None = None
+        self._worker_started = False
         self._closed = False
         self._revision = 0
         self._journal = None
@@ -1146,9 +1148,57 @@ class LinkJobs:
             raise LinkError(503, "The download could not be recorded, so nothing was downloaded. Try again shortly.")
         self._revision += 1
         if self._worker is None:
-            self._worker = threading.Thread(target=self._work, name="room-link-acquisition", daemon=True)
-            self._worker.start()
+            self._start_worker(job)
         return job.id
+
+    def _start_worker(self, job: _Job) -> None:
+        """Start the single room worker in an owned cancellation scope.
+
+        Caller holds ``_lock`` so a newly scheduled worker cannot observe a
+        partially published worker handle or queue row.
+        """
+        runtime = task_runtime.shared()
+        scope = runtime.scope()
+        self._worker_scope = scope
+        self._worker_started = False
+
+        def run(owner_scope: task_runtime.Scope) -> None:
+            with self._lock:
+                if self._closed or owner_scope.cancelled:
+                    if self._worker_scope is owner_scope:
+                        self._worker = None
+                        self._worker_scope = None
+                        self._worker_started = False
+                        if self._closed:
+                            self._release_journal()
+                    return
+                self._worker_started = True
+            try:
+                self._work(owner_scope)
+            finally:
+                with self._lock:
+                    if self._worker is threading.current_thread():
+                        self._worker = None
+                        self._worker_scope = None
+                        self._worker_started = False
+                        if self._closed:
+                            self._release_journal()
+
+        try:
+            worker = runtime.spawn_daemon(
+                "room-link-acquisition", scope, run,
+                thread_name="room-link-acquisition",
+            )
+        except Exception:
+            worker = None
+        if worker is None:
+            scope.cancel()
+            self._worker_scope = None
+            self._worker_started = False
+            self._change(job, stage="failed", error="The room worker could not start.")
+            self._save()
+            return
+        self._worker = worker
 
     def _remember_request(self, owner, request, job_id):
         # Keep bounded replay aliases even when another guest originally
@@ -1176,12 +1226,16 @@ class LinkJobs:
                     if job.received is not None and received >= job.received and elapsed >= 0.25 else None)
             self._change(job, received=received, total=total, rate=rate, measured_at=now)
 
-    def _work(self):
-        while True:
+    def _work(self, scope: task_runtime.Scope):
+        while not scope.cancelled:
             with self._lock:
                 job = next((j for j in self._jobs.values() if j.stage == "pending"), None)
                 if job is None or self._closed or self._journal_error:
-                    self._worker = None
+                    scope.cancel()
+                    if self._worker is threading.current_thread():
+                        self._worker = None
+                        self._worker_scope = None
+                        self._worker_started = False
                     if self._closed:
                         self._release_journal()
                     return
@@ -1195,7 +1249,8 @@ class LinkJobs:
             reused: Path | None = None
 
             def cancelled():
-                return job.cancel.is_set() or not self.owner_active(job.owner)
+                return (scope.cancelled or job.cancel.is_set()
+                        or not self.owner_active(job.owner))
 
             def stage(value):
                 if cancelled():
@@ -1320,13 +1375,18 @@ class LinkJobs:
     def close(self):
         with self._lock:
             self._closed = True
+            if self._worker_scope is not None:
+                self._worker_scope.cancel()
             for job in self._jobs.values():
                 if job.stage not in TERMINAL and job.stage != "queueing":
                     job.cancel.set()
                     if job.stage == "pending":
                         self._change(job, stage="cancelled")
             self._save()
-            if self._worker is None:
+            if self._worker is None or not self._worker_started:
+                self._worker = None
+                self._worker_scope = None
+                self._worker_started = False
                 self._release_journal()
 
 
