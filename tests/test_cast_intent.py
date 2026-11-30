@@ -189,3 +189,49 @@ def test_stop_remains_authoritative_until_explicit_new_cast():
     assert reducer.dispatched(cast)
     reducer.settled(cast)
     assert reducer.propose(_intent(cast_intent.VOLUME, session="next", sequence=5)).action == cast_intent.DISPATCH
+
+
+def test_only_one_worker_claims_same_pending_intent():
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    reducer = IntentReducer()
+    intent = _intent(cast_intent.CAST_NOW)
+    reducer.propose(intent)
+    barrier = Barrier(8)
+
+    def claim(_):
+        barrier.wait(timeout=5)
+        return reducer.dispatched(intent)
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        assert sum(pool.map(claim, range(8))) == 1
+    assert reducer.dispatched_for("room", "tv") == intent
+
+
+def test_preparation_fence_rejects_superseded_and_dispatched_work():
+    reducer = IntentReducer()
+    a = _intent(cast_intent.CAST_NOW, sequence=1, command="a")
+    b = _intent(cast_intent.CAST_NOW, sequence=2, command="b")
+    other = _intent(cast_intent.CAST_NOW, target="other")
+    assert not reducer.preparation_is_current(a)
+    reducer.propose(a)
+    reducer.propose(other)
+    assert reducer.preparation_is_current(a)
+    reducer.propose(b)
+    assert not reducer.preparation_is_current(a)
+    assert reducer.preparation_is_current(b)
+    assert reducer.preparation_is_current(other)
+    assert reducer.dispatched(b)
+    assert not reducer.preparation_is_current(b)
+
+
+def test_concurrent_proposals_retain_highest_sequence():
+    from concurrent.futures import ThreadPoolExecutor
+
+    reducer = IntentReducer()
+    intents = [_intent(cast_intent.CAST_NOW, sequence=i, command=str(i))
+               for i in range(1, 101)]
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(reducer.propose, reversed(intents)))
+    assert reducer.pending_for("room", "tv") == intents[-1]
