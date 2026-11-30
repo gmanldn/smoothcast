@@ -261,6 +261,7 @@ py-modules = [
     "mesh_ui",
     "mesh_view_model",
     "mesh_visibility",
+    "mesh_vote_protocol",
     "mini_player",
     "movie_poll",
     "mpris",
