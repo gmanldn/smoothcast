@@ -10,7 +10,7 @@ import subprocess
 import sys
 from typing import Callable
 
-from doctor import PASS, WARN, Result
+from doctor_contract import PASS, WARN, Result
 
 PORT_HINT = "the SmoothCast portal and HLS ports (shown in Preferences)"
 

@@ -134,6 +134,7 @@ py-modules = [
     "direct_probe",
     "dlna",
     "doctor",
+    "doctor_contract",
     "doctor_firewall",
     "doctor_ssdp",
     "doctor_storage",

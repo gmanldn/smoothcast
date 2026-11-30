@@ -15,23 +15,15 @@ import socket
 import sys
 import tempfile
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict
 from pathlib import Path
 from typing import Callable
 
-PASS, WARN, FAIL = "pass", "warn", "fail"
+from doctor_contract import CAST_PORT, FAIL, PASS, WARN, Result, receiver  # noqa: F401 - re-exported contract
+
 MIN_FREE_BYTES = 2 * 1024 ** 3
-CAST_PORT = 8009
 REQUIRED_FILTERS = ("subtitles", "overlay", "acompressor", "alimiter", "loudnorm")
 MIN_SANE_EPOCH = 1_700_000_000   # Nov 2023: a clock before this is certainly wrong
-
-
-@dataclass(frozen=True)
-class Result:
-    name: str
-    status: str
-    detail: str
-    fix: str = ""
 
 
 def python_version(version: tuple = tuple(sys.version_info[:3])) -> Result:
@@ -60,16 +52,6 @@ def ffmpeg(which: Callable[[str], str | None] = _find_tool,
         return Result("ffmpeg", WARN, "FFmpeg lacks: " + ", ".join(lacking),
                       "Install a full FFmpeg build (subtitles needs libass).")
     return Result("ffmpeg", PASS, "FFmpeg and all required filters present")
-
-
-def receiver(host: str, port: int = CAST_PORT, timeout: float = 2.0,
-             connect: Callable = socket.create_connection) -> Result:
-    try:
-        connect((host, port), timeout).close()
-    except OSError as exc:
-        return Result("receiver", FAIL, f"Cannot reach {host}:{port} ({exc.__class__.__name__})",
-                      "Check the TV is on, on the same network, and that a firewall or VPN is not blocking port 8009.")
-    return Result("receiver", PASS, f"{host}:{port} accepts connections")
 
 
 def disk_space(path: str | Path, usage: Callable = shutil.disk_usage) -> Result:
