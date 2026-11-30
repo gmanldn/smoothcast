@@ -1,0 +1,82 @@
+"""Durable fixed-configuration vote transitions: no network or receiver."""
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
+import sqlite3
+
+import pytest
+
+from mesh_roles import DurableVoter, VoteRequest, VoterConfig
+
+
+def fixture(tmp_path):
+    config = VoterConfig("a" * 32, 1, frozenset({"b" * 32, "c" * 32, "d" * 32}))
+    voter = DurableVoter(tmp_path / "vote.sqlite3", config, "b" * 32)
+    voter.bootstrap()
+    req = VoteRequest(config.room_id, config.epoch, 1, "c" * 32, 0, 0)
+    return voter, req
+
+
+def vote(voter, req, log_term=0, log_index=0):
+    return voter.consider(req, authenticated_sender=req.candidate,
+                          local_log_term=log_term, local_log_index=log_index)
+
+
+def test_restart_preserves_vote_and_refuses_competing_candidate(tmp_path):
+    voter, req = fixture(tmp_path)
+    persisted, granted = vote(voter, req)
+    assert granted
+    restarted = DurableVoter(voter.path, voter.config, voter.local_voter)
+    assert restarted.state() == persisted
+    assert vote(restarted, req) == (persisted, True)
+    assert vote(restarted, replace(req, candidate="d" * 32)) == (persisted, False)
+    with pytest.raises(FileExistsError):
+        restarted.bootstrap()
+
+
+def test_two_instances_cannot_grant_competing_votes(tmp_path):
+    voter, req = fixture(tmp_path)
+    other = DurableVoter(voter.path, voter.config, voter.local_voter)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        a = pool.submit(vote, voter, req)
+        b = pool.submit(vote, other, replace(req, candidate="d" * 32))
+        results = [a.result(timeout=5), b.result(timeout=5)]
+    assert sum(grant for _, grant in results) == 1
+    assert voter.state() == next(state for state, grant in results if grant)
+
+
+def test_denied_higher_term_is_durable(tmp_path):
+    voter, req = fixture(tmp_path)
+    assert vote(voter, req)[1]
+    denied, granted = vote(voter, replace(req, term=2), log_term=1, log_index=1)
+    assert not granted and denied.term == 2 and denied.voted_for is None
+    assert DurableVoter(voter.path, voter.config, voter.local_voter).state() == denied
+    assert vote(voter, req) == (denied, False)
+
+
+def test_locked_disk_never_returns_grant(tmp_path):
+    voter, req = fixture(tmp_path)
+    with sqlite3.connect(voter.path, isolation_level=None) as blocker:
+        blocker.execute("BEGIN IMMEDIATE")
+        try:
+            with pytest.raises(sqlite3.OperationalError):
+                vote(voter, req)
+        finally:
+            blocker.rollback()
+    assert voter.state().term == 0
+    assert vote(voter, req)[1]
+
+
+def test_missing_corrupt_and_foreign_state_fail_closed(tmp_path):
+    voter, req = fixture(tmp_path)
+    foreign = DurableVoter(voter.path, replace(voter.config, epoch=2), voter.local_voter)
+    with pytest.raises(ValueError):
+        vote(foreign, replace(req, config_epoch=2))
+    missing = DurableVoter(tmp_path / "missing.sqlite3", voter.config, voter.local_voter)
+    with pytest.raises(sqlite3.Error):
+        vote(missing, req)
+    assert not missing.path.exists()
+    corrupt = DurableVoter(tmp_path / "corrupt.sqlite3", voter.config, voter.local_voter)
+    corrupt.path.write_bytes(b"bad database")
+    with pytest.raises(sqlite3.Error):
+        vote(corrupt, req)
+    assert corrupt.path.read_bytes() == b"bad database"
