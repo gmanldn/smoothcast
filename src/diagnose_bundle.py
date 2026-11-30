@@ -25,11 +25,13 @@ def _redact_tree(value):
 
 
 def collect(root: Path, *, app_version: str = "", capabilities: dict | None = None,
-            latency=None, activity: list | None = None) -> dict:
+            latency=None, activity: list | None = None,
+            activity_summary: dict | None = None) -> dict:
     """``latency`` is an optional ``latency_stats.Stats``; its percentiles and buckets ride along (numbers only).
 
     ``activity`` is the bounded local install activity history (already allowlisted
-    by ``install_store``); it is re-redacted here as a last guard.
+    by ``install_store``); it is re-redacted here as a last guard. ``activity_summary``
+    is the matching per-type counts.
     """
     return _redact_tree({
         "latency": {"summary": latency.summary(), **latency.snapshot()} if latency is not None else {},
@@ -39,6 +41,7 @@ def collect(root: Path, *, app_version: str = "", capabilities: dict | None = No
         "capabilities": capabilities or {},
         "attempts": attempt_log.bundle(root),
         "activity": activity or [],
+        "activity_summary": activity_summary or {"total": 0, "by_type": {}},
     })
 
 
@@ -62,8 +65,10 @@ def write_default(root: Path, dest_dir: Path, *, now: float | None = None) -> Pa
     try:
         import install_store
         activity = install_store.recent_activity(limit=100)
+        summary = install_store.activity_summary()
     except Exception:  # noqa: BLE001 - an unavailable diagnostics store must not block the bundle
-        activity = []
+        activity, summary = [], {"total": 0, "by_type": {}}
     dest = Path(dest_dir) / f"smoothcast-diagnostics-{int(now if now is not None else time.time())}.json"
     return write_bundle(root, dest, app_version=version.__version__,
-                        latency=latency_stats.load(Path(root)), activity=activity)
+                        latency=latency_stats.load(Path(root)),
+                        activity=activity, activity_summary=summary)

@@ -387,3 +387,16 @@ def test_activity_details_are_redacted_at_the_store(tmp_path):
     assert details["nested"]["path"] == "<path>"
     assert details["list"] == ["<path>"]
     assert details["build_commit"] == "d" * 40        # non-secret values are untouched
+
+
+def test_activity_summary_counts_by_type(tmp_path):
+    target = tmp_path / "install.sqlite3"
+    assert install_store.activity_summary(path=target) == {"total": 0, "by_type": {}}
+    install_store.initialize(target)
+    install_store.append_activity("cast_start", path=target)
+    install_store.append_activity("cast_start", path=target)
+    install_store.append_activity("cast_stop", path=target)
+    summary = install_store.activity_summary(path=target)
+    assert summary["by_type"]["cast_start"] == 2
+    assert summary["by_type"]["cast_stop"] == 1
+    assert summary["total"] == 4                      # includes application_start

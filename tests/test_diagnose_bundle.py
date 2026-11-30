@@ -55,3 +55,12 @@ def test_activity_history_is_included_and_redacted(tmp_path):
 
 def test_activity_defaults_to_empty(tmp_path):
     assert json.loads(db.write_bundle(tmp_path, tmp_path / "d.json").read_text())["activity"] == []
+
+
+def test_activity_summary_is_included_and_defaults_to_empty(tmp_path):
+    default = json.loads(db.write_bundle(tmp_path, tmp_path / "d.json").read_text())
+    assert default["activity_summary"] == {"total": 0, "by_type": {}}
+    supplied = json.loads(db.write_bundle(
+        tmp_path, tmp_path / "e.json",
+        activity_summary={"total": 3, "by_type": {"cast_start": 3}}).read_text())
+    assert supplied["activity_summary"] == {"total": 3, "by_type": {"cast_start": 3}}
