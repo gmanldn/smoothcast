@@ -211,6 +211,33 @@ class TargetSettings:
                    favourites=_strings(cfg, "device_favourites", limit=16))
 
 
+def _dimension(cfg: dict, key: str, default: int) -> int:
+    """A positive pixel figure, or the default; mirrors responsive_layout."""
+    raw = cfg.get(key)
+    if isinstance(raw, bool) or not isinstance(raw, (int, float, str)):
+        return default
+    try:
+        number = float(raw)
+    except (TypeError, ValueError, OverflowError):
+        return default
+    if not math.isfinite(number) or number <= 0:
+        return default
+    return int(number)
+
+
+@dataclass(frozen=True)
+class WindowSettings:
+    """Preferred startup size; responsive_layout clamps it to the monitor."""
+
+    width: int = 1180
+    height: int = 760
+
+    @classmethod
+    def from_config(cls, cfg: dict) -> "WindowSettings":
+        return cls(width=_dimension(cfg, "window_width", 1180),
+                   height=_dimension(cfg, "window_height", 760))
+
+
 @dataclass(frozen=True)
 class Settings:
     update: UpdateSettings
@@ -222,6 +249,7 @@ class Settings:
     targets: TargetSettings = TargetSettings()
     notifications: NotificationsSettings = NotificationsSettings()
     tracks: TrackSettings = TrackSettings()
+    window: WindowSettings = WindowSettings()
 
     @classmethod
     def from_config(cls, cfg: object) -> "Settings":
@@ -231,4 +259,5 @@ class Settings:
                    appearance=AppearanceSettings.from_config(data),
                    room=RoomSettings.from_config(data), targets=TargetSettings.from_config(data),
                    notifications=NotificationsSettings.from_config(data),
-                   tracks=TrackSettings.from_config(data))
+                   tracks=TrackSettings.from_config(data),
+                   window=WindowSettings.from_config(data))

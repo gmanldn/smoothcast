@@ -231,8 +231,9 @@ class MainWindow(UiMixin, SessionMixin, Adw.ApplicationWindow):
         monitors = display.get_monitors() if display else None
         monitor = monitors.get_item(0) if monitors and monitors.get_n_items() else None
         geometry = monitor.get_geometry() if monitor else None
+        _window = settings.WindowSettings.from_config(self.cfg)
         self._startup_width, self._startup_height = responsive_layout.window_size(
-            self.cfg.get("window_width"), self.cfg.get("window_height"),
+            _window.width, _window.height,
             geometry.width if geometry else None,
             geometry.height if geometry else None,
         )

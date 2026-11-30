@@ -70,3 +70,14 @@ def test_notifications_default_on_and_non_boolean_falls_back():
     assert st.Settings.from_config({}).notifications.enabled is True
     assert st.Settings.from_config({"notifications": False}).notifications.enabled is False
     assert st.Settings.from_config({"notifications": "no"}).notifications.enabled is True
+
+
+def test_window_settings_validate_and_default():
+    assert st.WindowSettings.from_config({}) == st.WindowSettings()
+    configured = st.Settings.from_config({"window_width": "1280", "window_height": 900})
+    assert (configured.window.width, configured.window.height) == (1280, 900)
+    invalid = st.WindowSettings.from_config({
+        "window_width": "huge", "window_height": -10,
+    })
+    assert invalid == st.WindowSettings()
+    assert st.WindowSettings.from_config({"window_width": True}) == st.WindowSettings()
