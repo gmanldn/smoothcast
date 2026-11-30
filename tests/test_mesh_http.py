@@ -210,3 +210,46 @@ def test_inbound_submission_failure_returns_slot(rpc, monkeypatch):
         with pytest.raises(RuntimeError, match="loop unavailable"):
             transport._call("127.0.0.1", b"x")
     assert not loop.callbacks
+
+
+def test_inbound_probe_admission_survives_full_regular_backlog(rpc, monkeypatch):
+    transport, loop = rpc
+    calls = []
+
+    def handler(source, payload):
+        calls.append((source, payload))
+        return b"{}"
+
+    transport.set_handler(handler)
+    with monkeypatch.context() as patch:
+        patch.setattr(mesh_http, "SERVE_TIMEOUT_S", 0)
+        for _ in range(mesh_http.MAX_INBOUND_PENDING):
+            assert transport._call("127.0.0.1", b"sync\n{}") is None
+        with pytest.raises(mesh_http._InboundBusy):
+            transport._call("127.0.0.1", b"pingother\n{}")
+    # Allow the next submitted callback to execute, without freeing any of
+    # the regular backlog. This tests admission, not event-loop priority.
+    monkeypatch.setattr(loop, "call_soon_threadsafe", lambda run: run())
+    for payload in (b"ping\n{}", b"pingreq\n{}"):
+        assert transport._call("127.0.0.1", payload) == b"{}"
+    assert len(loop.callbacks) == mesh_http.MAX_INBOUND_PENDING
+    assert calls == [("127.0.0.1", b"ping\n{}"), ("127.0.0.1", b"pingreq\n{}")]
+    loop.drain()
+    assert len(calls) == 2
+
+
+def test_inbound_probe_timeout_backlog_is_independently_bounded(rpc, monkeypatch):
+    transport, loop = rpc
+    monkeypatch.setattr(mesh_http, "SERVE_TIMEOUT_S", 0)
+    for _ in range(mesh_http.MAX_INBOUND_PROBE_PENDING):
+        assert transport._call("127.0.0.1", b"ping\n{}") is None
+    for _ in range(100):
+        with pytest.raises(mesh_http._InboundBusy):
+            transport._call("127.0.0.1", b"pingreq\n{}")
+    for _ in range(mesh_http.MAX_INBOUND_PENDING):
+        assert transport._call("127.0.0.1", b"sync\n{}") is None
+    assert len(loop.callbacks) == (mesh_http.MAX_INBOUND_PENDING
+                                   + mesh_http.MAX_INBOUND_PROBE_PENDING)
+    loop.drain()
+    assert transport._call("127.0.0.1", b"ping\n{}") is None
+    loop.drain()
