@@ -1,0 +1,83 @@
+"""Pure rolling-upgrade admission plan (#1245 slice 1)."""
+from __future__ import annotations
+
+import pytest
+
+from upgrade_plan import NodeState, admit_step
+
+SHA = "a" * 40
+
+
+def node(node_id, *, healthy=True, staged=SHA, voter=True,
+         writer=False, receiver=False, sole=False):
+    return NodeState(node_id, healthy, staged, voter, writer, receiver, sole)
+
+
+def admit(nodes, target_id="n2", **kwargs):
+    return admit_step(tuple(nodes), target_id, expected_sha=SHA, **kwargs)
+
+
+def test_a_healthy_staged_voter_is_admitted_when_a_majority_remains():
+    result = admit([node("n1"), node("n2"), node("n3")])
+    assert result.allowed and result.code == "allowed"
+
+
+def test_a_non_voter_is_admitted_without_affecting_quorum():
+    result = admit([node("n1"), node("n2", voter=False)])
+    assert result.allowed
+
+
+def test_unknown_node_is_refused():
+    assert admit([node("n1")], target_id="missing").code == "unknown_node"
+
+
+def test_unhealthy_node_is_refused():
+    result = admit([node("n1"), node("n2", healthy=False), node("n3")])
+    assert result.code == "node_unhealthy"
+
+
+@pytest.mark.parametrize("staged,expected", [
+    (None, SHA), (SHA, None), (SHA, "b" * 40), ("b" * 40, SHA),
+])
+def test_unverified_build_is_refused(staged, expected):
+    result = admit_step((node("n1"), node("n2", staged=staged), node("n3")),
+                        "n2", expected_sha=expected)
+    assert result.code == "sha_not_verified"
+
+
+@pytest.mark.parametrize("voters", [1, 2])
+def test_singleton_and_two_voter_groups_cannot_lose_a_voter(voters):
+    nodes = [node(f"n{i}") for i in range(1, voters + 1)]
+    result = admit(nodes, target_id="n1")
+    assert result.code == "quorum_at_risk"
+
+
+def test_three_voter_group_refuses_when_a_peer_is_down():
+    result = admit([node("n1"), node("n2"), node("n3", healthy=False)])
+    assert result.code == "quorum_at_risk"
+
+
+def test_active_receiver_owner_is_refused_until_handed_over():
+    nodes = [node("n1"), node("n2", receiver=True), node("n3")]
+    assert admit(nodes).code == "active_receiver_owned"
+    assert admit(nodes, safe_override=True).allowed
+
+
+def test_sole_source_is_refused_until_handed_over():
+    nodes = [node("n1"), node("n2", sole=True), node("n3")]
+    assert admit(nodes).code == "sole_source"
+    assert admit(nodes, safe_override=True).allowed
+
+
+def test_writer_is_deferred_until_leadership_transfer():
+    nodes = [node("n1"), node("n2", writer=True), node("n3")]
+    assert admit(nodes).code == "writer_needs_transfer"
+    assert admit(nodes, safe_override=True).allowed
+
+
+@pytest.mark.parametrize("nodes,target_id,expected", [
+    ([node("n1")], "missing", "unknown_node"),
+    ([node("n1"), node("n2", healthy=False), node("n3")], "n2", "node_unhealthy"),
+])
+def test_safe_override_never_bypasses_a_hard_refusal(nodes, target_id, expected):
+    assert admit(nodes, target_id=target_id, safe_override=True).code == expected

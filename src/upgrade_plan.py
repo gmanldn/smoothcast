@@ -1,0 +1,92 @@
+"""Pure rolling-upgrade admission plan (#1245 slice 1).
+
+GTK-free and I/O-free. Given one committed voter configuration, node health,
+current ownership and staged verified SHAs, decide whether a single node may be
+drained and activated now without losing quorum, a sole serving source, the
+active playback owner or a committed writer. It never performs the step and
+never asserts readiness; an unsafe step is refused with a stable code.
+
+``safe_override`` is an explicit owner acknowledgement for a genuinely safe
+brief unavailability (e.g. a singleton maintenance window). It never bypasses
+an unknown node, an unhealthy node or an unverified build.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Literal
+
+Code = Literal[
+    "allowed", "unknown_node", "node_unhealthy", "sha_not_verified",
+    "quorum_at_risk", "active_receiver_owned", "sole_source",
+    "writer_needs_transfer",
+]
+_MESSAGES = {
+    "allowed": "The node may be drained and activated.",
+    "unknown_node": "That node is not part of this mesh view.",
+    "node_unhealthy": "Wait for the node to become healthy before updating it.",
+    "sha_not_verified": "The staged build has not been verified for this node.",
+    "quorum_at_risk": "Updating this node now would leave no committed majority.",
+    "active_receiver_owned": "This node owns the active receiver; hand playback over first.",
+    "sole_source": "This node is the only source for an active transfer.",
+    "writer_needs_transfer": "Transfer leadership to a healthy voter before updating the writer node.",
+}
+
+
+@dataclass(frozen=True)
+class NodeState:
+    """One node's upgrade-relevant state; every field is observed, never assumed."""
+
+    node_id: str
+    healthy: bool
+    staged_sha: str | None
+    voter: bool
+    writer: bool = False
+    owns_active_receiver: bool = False
+    sole_source: bool = False
+
+
+@dataclass(frozen=True)
+class Admission:
+    allowed: bool
+    code: Code
+    message: str
+
+
+def _result(code: Code, *, allowed: bool = False) -> Admission:
+    return Admission(allowed, code, _MESSAGES[code])
+
+
+def admit_step(nodes: tuple[NodeState, ...], target_id: str, *,
+               expected_sha: str | None, safe_override: bool = False) -> Admission:
+    """Refuse any step that would remove quorum, a sole source or the writer.
+
+    A voter may only be taken down while the *remaining* healthy voters still
+    form a strict majority of the committed configuration, so a one- or
+    two-voter group can never roll one node at a time without an explicit
+    ``safe_override``.
+    """
+    target = next((node for node in nodes if node.node_id == target_id), None)
+    if target is None:
+        return _result("unknown_node")
+    if not target.healthy:
+        return _result("node_unhealthy")
+    if not expected_sha or target.staged_sha != expected_sha:
+        return _result("sha_not_verified")
+
+    if target.voter:
+        total = sum(1 for node in nodes if node.voter)
+        remaining = sum(1 for node in nodes
+                        if node.voter and node.node_id != target_id and node.healthy)
+        if remaining <= total // 2 and not safe_override:
+            return _result("quorum_at_risk")
+
+    if target.owns_active_receiver and not safe_override:
+        return _result("active_receiver_owned")
+    if target.sole_source and not safe_override:
+        return _result("sole_source")
+    if target.writer and not safe_override:
+        # The current committed writer transfers leadership first (a later
+        # slice); admitting it here would risk two writers during the step.
+        return _result("writer_needs_transfer")
+
+    return _result("allowed", allowed=True)
