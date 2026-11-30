@@ -66,7 +66,10 @@ def test_non_monotonic_sequence_stops_at_the_prefix(tmp_path):
     path = tmp_path / "journal.log"
     journal = room_journal.RoomJournal(path)
     journal.append(_events(1)[0], "k1")
-    journal.append(room_store.Event(3, room_store.ADD, "gap", "", -1), "k3")   # seq jumps
+    gap = room_store.Event(3, room_store.ADD, "gap", "", -1)
+    assert not journal.append(gap, "k3")  # normal writers cannot create a gap
+    with path.open("ab") as handle:
+        handle.write(room_journal.encode(gap, "k3"))  # inject invalid history
     before = path.read_bytes()
     assert journal.recover() == _events(1)
     with pytest.raises(room_journal.JournalRecoveryError, match="journal_record_corrupt"):
@@ -317,3 +320,50 @@ def test_oversized_tail_is_not_mistaken_for_torn_eof(tmp_path):
     with pytest.raises(room_journal.JournalRecoveryError, match="journal_record_oversized"):
         room_journal.open_store(path)
     assert path.read_bytes() == before
+
+
+def test_stale_recovered_store_cannot_append_duplicate_sequence(tmp_path):
+    path = tmp_path / "journal.log"
+    first = room_journal.open_store(path)
+    second = room_journal.open_store(path)
+    assert first.submit(room_store.Command(room_store.ADD, "k1", "a", "A")).ok
+    before = path.read_bytes()
+    rejected = second.submit(room_store.Command(room_store.ADD, "k2", "b", "B"))
+    assert not rejected.ok and rejected.reason == "journal_unavailable"
+    assert second.revision == 0
+    assert path.read_bytes() == before
+    current = room_journal.open_store(path)
+    assert current.submit(room_store.Command(room_store.ADD, "k2", "b", "B")).ok
+    assert room_journal.open_store(path).queue == [("a", "A"), ("b", "B")]
+
+
+def test_concurrent_journal_instances_only_one_sequence_wins(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    path = tmp_path / "journal.log"
+    barrier = Barrier(2)
+
+    def attempt(item):
+        journal = room_journal.RoomJournal(path)
+        barrier.wait(timeout=3)
+        return journal.append(room_store.Event(1, room_store.ADD, item), item)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first, second = list(pool.map(attempt, ("a", "b")))
+    assert int(first) + int(second) == 1
+    assert room_journal.open_store(path).revision == 1
+
+
+def test_append_refuses_incomplete_tail_before_recovery(tmp_path):
+    path = tmp_path / "journal.log"
+    journal = room_journal.RoomJournal(path)
+    first, second = _events(2)
+    assert journal.append(first, "k1")
+    with path.open("ab") as handle:
+        handle.write(b"torn")
+    before = path.read_bytes()
+    assert not room_journal.RoomJournal(path).append(second, "k2")
+    assert path.read_bytes() == before
+    assert journal.recover() == [first]
+    assert journal.append(second, "k2")

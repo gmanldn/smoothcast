@@ -16,6 +16,7 @@ import zlib
 from pathlib import Path
 
 import room_store
+import store
 
 SCHEMA = 1
 MAX_RECORD_BYTES = 4096
@@ -71,6 +72,7 @@ class RoomJournal:
     def __init__(self, path) -> None:
         self.path = Path(path)
         self._lock = threading.Lock()
+        self._file_lock = store.Store(self.path)
         self._write_uncertain = False
         self.recovery_error: str | None = None
 
@@ -94,6 +96,25 @@ class RoomJournal:
         finally:
             os.close(fd)
 
+    def _next_sequence(self, fd: int, size: int) -> int | None:
+        """Read only the bounded last record while holding the file lock."""
+        if not size or size == len(_HEADER):
+            return 1
+        start = max(len(_HEADER), size - MAX_RECORD_BYTES - 1)
+        os.lseek(fd, start, os.SEEK_SET)
+        tail = os.read(fd, size - start)
+        if len(tail) != size - start or not tail.endswith(b"\n"):
+            return None
+        _before, sep, last = tail[:-1].rpartition(b"\n")
+        if not sep and start != len(_HEADER):
+            return None  # could be a partial or oversized record
+        if len(last) + 1 > MAX_RECORD_BYTES:
+            return None
+        parsed = _decode(last)
+        if parsed is None or not 1 <= parsed[0].seq < MAX_RECOVERY_RECORDS:
+            return None
+        return parsed[0].seq + 1
+
     def append(self, event: room_store.Event, key: str) -> bool:
         """Durably append one committed event and its idempotency key; False on failure.
 
@@ -104,7 +125,7 @@ class RoomJournal:
         if len(line) > MAX_RECORD_BYTES:
             return False
         try:
-            with self._lock:
+            with self._lock, self._file_lock._advisory_lock():
                 if self._write_uncertain or self._quarantined():
                     return False
                 fd = os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_APPEND
@@ -114,6 +135,8 @@ class RoomJournal:
                     if size + len(line) + (len(_HEADER) if not size else 0) > MAX_JOURNAL_BYTES:
                         return False
                     if size and os.read(fd, len(_HEADER)) != _HEADER:
+                        return False
+                    if type(event.seq) is not int or event.seq != self._next_sequence(fd, size):
                         return False
                     try:
                         pending = memoryview((_HEADER if not size else b"") + line)
@@ -149,13 +172,17 @@ class RoomJournal:
         records and unsupported schemas are preserved and fence the writer;
         an unrecognised header is quarantined rather than silently reset.
         """
-        with self._lock:
-            try:
+        try:
+            with self._lock, self._file_lock._advisory_lock():
                 if self._quarantined():
                     self.recovery_error = "journal_quarantined"
                     self._write_uncertain = True
                     return []
-                with self.path.open("rb") as handle:
+                try:
+                    handle = self.path.open("rb")
+                except FileNotFoundError:
+                    return []
+                with handle:
                     size = os.fstat(handle.fileno()).st_size
                     if not size:
                         return []
@@ -209,12 +236,10 @@ class RoomJournal:
                 if consumed != size:
                     self._truncate(consumed)
                 return records
-            except FileNotFoundError:
-                return []
-            except (OSError, ValueError, RecursionError):
-                self.recovery_error = "journal_read_failed"
-                self._write_uncertain = True
-                return []
+        except (OSError, ValueError, RecursionError):
+            self.recovery_error = "journal_read_failed"
+            self._write_uncertain = True
+            return []
 
     def recover(self) -> list[room_store.Event]:
         """Diagnostic valid prefix; only an incomplete EOF tail is repaired."""
