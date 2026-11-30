@@ -1,21 +1,22 @@
 """Read-only snapshots of media playing on discovered LAN receivers."""
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import Future, as_completed
 import ipaddress
 import playback_state
 import math
 import re
 import time
-from typing import Callable
+from typing import Callable, cast
 
 import castctl
 import dlna
+import task_runtime
+from progress_model import ReceiverInfo
 
 
 ACTIVE_STATES = frozenset({"PLAYING", "BUFFERING", "PAUSED"})
 MAX_RECEIVERS = 32
-MAX_WORKERS = 4
 TITLE_LIMIT = 160
 
 
@@ -39,6 +40,8 @@ def _safe_title(value: object, fallback: str) -> str:
 
 
 def _number(value: object) -> float | None:
+    if not isinstance(value, (str, int, float)):
+        return None
     try:
         parsed = float(value)
     except (TypeError, ValueError):
@@ -49,7 +52,7 @@ def _number(value: object) -> float | None:
 def _active_entry(protocol: str, receiver: str, host: str, info: object) -> dict | None:
     if not isinstance(info, dict):
         return None
-    state = castctl.player_state(info)
+    state = castctl.player_state(cast(ReceiverInfo, info))
     if state not in ACTIVE_STATES:
         return None
     return {
@@ -67,8 +70,8 @@ def snapshot(
     cast_devices: list[castctl.Device],
     dlna_renderers: list[dlna.Renderer],
     *,
-    cast_status: Callable[..., dict | None] = castctl.info,
-    dlna_status: Callable[[dlna.Renderer], dict | None] | None = None,
+    cast_status: Callable[..., ReceiverInfo | dict | None] = castctl.info,
+    dlna_status: Callable[[dlna.Renderer], ReceiverInfo | dict | None] | None = None,
 ) -> list[dict]:
     """Poll at most 32 discovered receivers with four concurrent read-only calls.
 
@@ -77,8 +80,9 @@ def snapshot(
     discovered endpoints are ignored. Inactive, offline and unrecognized
     states are omitted instead of guessing that media is playing.
     """
-    jobs: list[tuple[str, str, str, Callable[[], dict | None]]] = []
-    dlna_status = dlna_status or (lambda renderer: dlna.info(renderer, include_volume=False))
+    jobs: list[tuple[str, str, str, Callable[[], ReceiverInfo | dict | None]]] = []
+    status_fn: Callable[[dlna.Renderer], ReceiverInfo | dict | None] = (
+        dlna_status or (lambda renderer: dlna.info(renderer, include_volume=False)))
     seen: set[tuple[str, str]] = set()
     for device in cast_devices:
         host = _safe_lan_host(device.host)
@@ -86,21 +90,34 @@ def snapshot(
         if not host or identity in seen:
             continue
         seen.add(identity)
-        jobs.append(("Google Cast", device.name, host,
-                     lambda host=host: cast_status(host, timeout=10)))
+        def cast_job(target: str = host) -> ReceiverInfo | dict | None:
+            return cast_status(target, timeout=10)
+
+        jobs.append(("Google Cast", device.name, host, cast_job))
     for renderer in dlna_renderers:
         host = str(renderer.host or "").strip()
         identity = ("DLNA", host)
         if not host or identity in seen:
             continue
         seen.add(identity)
-        jobs.append(("DLNA", renderer.name, host,
-                     lambda renderer=renderer: dlna_status(renderer)))
+        def dlna_job(target: dlna.Renderer = renderer) -> ReceiverInfo | dict | None:
+            return status_fn(target)
+
+        jobs.append(("DLNA", renderer.name, host, dlna_job))
 
     results: list[dict] = []
-    with ThreadPoolExecutor(max_workers=MAX_WORKERS, thread_name_prefix="sc-activity") as pool:
-        futures = {pool.submit(job): (protocol, name, host)
-                   for protocol, name, host, job in jobs[:MAX_RECEIVERS]}
+    runtime = task_runtime.shared()
+    scope = runtime.scope(deadline=120.0)
+    futures: dict[Future, tuple[str, str, str]] = {}
+    try:
+        for protocol, name, host, job in jobs[:MAX_RECEIVERS]:
+            def run_job(_scope: task_runtime.Scope,
+                        task: Callable[[], ReceiverInfo | dict | None] = job) -> ReceiverInfo | dict | None:
+                return task()
+
+            future = runtime.submit("network", scope, run_job)
+            if future is not None:
+                futures[future] = (protocol, name, host)
         for future in as_completed(futures):
             protocol, name, host = futures[future]
             try:
@@ -110,6 +127,10 @@ def snapshot(
                 continue
             if entry is not None:
                 results.append(entry)
+    finally:
+        scope.cancel()
+        for future in futures:
+            future.cancel()
     return sorted(results, key=lambda item: (item["receiver"].casefold(), item["protocol"]))
 
 
