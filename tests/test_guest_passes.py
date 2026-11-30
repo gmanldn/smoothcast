@@ -62,3 +62,14 @@ def test_scope_rules_music_audio_only_votes_and_uploads():
     assert gp.allowed("queue", "vote") and gp.allowed("music", "queue_add", "audio") and not gp.allowed("music", "queue_add", "video")
     assert not gp.allowed("queue", "pause") and gp.allowed("remote", "pause") and not gp.allowed("remote", "upload")
     assert gp.allowed("full", "upload") and not gp.allowed("queue", "upload") and not gp.allowed("music", "seek")
+
+
+def test_corrupt_file_is_quarantined_and_passes_start_empty(tmp_path):
+    path = tmp_path / "passes.json"
+    path.write_text("{not json", encoding="utf-8")
+    p = gp.Passes(path)
+    assert p.items == {}
+    assert (tmp_path / "passes.json.corrupt").read_text(encoding="utf-8") == "{not json"
+    token, _ = p.create("x", "queue", 60, 1, 0)
+    assert gp.Passes(path).validate(token, "d1", 1) is None  # not redeemed yet
+    assert gp.Passes(path).redeem(token, "d1", 1)[0]["scope"] == "queue"
