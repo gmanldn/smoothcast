@@ -24,6 +24,7 @@ def _completion_controller():
         "playback_state": playback_state,
         "reliability_metrics": SimpleNamespace(finish_active=lambda *_a: None),
         "Async": Async,
+        "settings": __import__("settings"),
     }
     exec("class CompletionController:\n" + textwrap.indent(source, "    "), namespace)
     return namespace["CompletionController"], jobs
