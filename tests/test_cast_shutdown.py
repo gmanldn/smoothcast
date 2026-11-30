@@ -49,7 +49,8 @@ class TerminalInterruptTests(unittest.TestCase):
 
 def lifecycle_type():
     """Execute only extracted lifecycle methods against a test double."""
-    names = ("_on_close", "_finish_delayed_close", "_stop_portal", "_stop_sc_core")
+    names = ("_on_close", "_finish_delayed_close", "_stop_portal", "_stop_sc_core",
+             "_stop_monitor")
     code = "class Lifecycle:\n" + "\n\n".join(
         textwrap.indent(textwrap.dedent(METHODS[name]), "    ") for name in names
     )
@@ -143,6 +144,38 @@ def window(*, keep=False, mode="transcode"):
 
 
 class GuardTests(unittest.TestCase):
+    def test_monitor_stop_uses_scoped_media_task(self):
+        monitor = mock.Mock()
+        meter = mock.Mock()
+        obj = lifecycle_type()()
+        obj.monitor = monitor
+        obj.meter = meter
+        obj._sync_ui_timers = mock.Mock()
+
+        class Runtime:
+            errors = []
+
+            def scope(self, *, deadline):
+                self.deadline = deadline
+                return object()
+
+            def submit(self, domain, scope, fn):
+                self.domain, self.scope, self.fn = domain, scope, fn
+                return object()
+
+        runtime = Runtime()
+        with mock.patch.object(task_runtime, "shared", return_value=runtime):
+            obj._stop_monitor()
+
+        self.assertIsNone(obj.monitor)
+        self.assertEqual(runtime.deadline, 4.0)
+        self.assertEqual(runtime.domain, "media")
+        monitor.stop.assert_not_called()
+        meter.reset.assert_called_once_with()
+        obj._sync_ui_timers.assert_called_once_with()
+        runtime.fn(runtime.scope)
+        monitor.stop.assert_called_once_with()
+
     def test_close_while_starting_holds_app_and_hides_window(self):
         obj = window()
         self.assertTrue(obj._on_close(None))
