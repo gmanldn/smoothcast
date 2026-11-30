@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import stat
 import threading
 import zlib
 from pathlib import Path
@@ -85,6 +86,29 @@ class RoomJournal:
             return False
         return True
 
+    def _open_regular(self, flags: int) -> int:
+        """Reject aliases and special files, including on platforms without O_NOFOLLOW."""
+        try:
+            before = self.path.lstat()
+        except FileNotFoundError:
+            before = None
+        if before is not None and not stat.S_ISREG(before.st_mode):
+            raise OSError("journal is not a regular file")
+        fd = os.open(self.path, flags | getattr(os, "O_NOFOLLOW", 0)
+                     | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0), 0o600)
+        try:
+            actual = os.fstat(fd)
+            after = self.path.lstat()
+            if (not stat.S_ISREG(actual.st_mode) or not stat.S_ISREG(after.st_mode)
+                    or not os.path.samestat(actual, after)
+                    or (before is not None and not os.path.samestat(before, actual))
+                    or actual.st_nlink != 1):
+                raise OSError("journal file identity changed or has aliases")
+            return fd
+        except BaseException:
+            os.close(fd)
+            raise
+
     def _sync_parent(self) -> None:
         # POSIX file fsync alone does not persist a newly created directory
         # entry. Windows directory durability needs native qualification.
@@ -128,8 +152,7 @@ class RoomJournal:
             with self._lock, self._file_lock._advisory_lock():
                 if self._write_uncertain or self._quarantined():
                     return False
-                fd = os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_APPEND
-                             | getattr(os, "O_NOFOLLOW", 0), 0o600)
+                fd = self._open_regular(os.O_RDWR | os.O_CREAT | os.O_APPEND)
                 try:
                     size = os.fstat(fd).st_size
                     if size + len(line) + (len(_HEADER) if not size else 0) > MAX_JOURNAL_BYTES:
@@ -179,7 +202,7 @@ class RoomJournal:
                     self._write_uncertain = True
                     return []
                 try:
-                    handle = self.path.open("rb")
+                    handle = os.fdopen(self._open_regular(os.O_RDWR), "r+b")
                 except FileNotFoundError:
                     return []
                 with handle:
@@ -228,13 +251,13 @@ class RoomJournal:
                                 return records
                             records.append(parsed)
                             consumed = handle.tell()
+                    if not invalid_header and consumed != size:
+                        self._truncate(handle, consumed)
                 if invalid_header:
                     self._quarantine()
                     self.recovery_error = "journal_header_invalid"
                     self._write_uncertain = True
                     return []
-                if consumed != size:
-                    self._truncate(consumed)
                 return records
         except (OSError, ValueError, RecursionError):
             self.recovery_error = "journal_read_failed"
@@ -245,12 +268,11 @@ class RoomJournal:
         """Diagnostic valid prefix; only an incomplete EOF tail is repaired."""
         return [event for event, _key in self.recover_records()]
 
-    def _truncate(self, size: int) -> None:
+    def _truncate(self, handle, size: int) -> None:
         try:
-            with open(self.path, "r+b") as handle:
-                handle.truncate(size)
-                handle.flush()
-                os.fsync(handle.fileno())
+            handle.truncate(size)
+            handle.flush()
+            os.fsync(handle.fileno())
         except OSError:
             self.recovery_error = "journal_repair_failed"
             self._write_uncertain = True
