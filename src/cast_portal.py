@@ -412,6 +412,15 @@ class PortalController:
                     casting[upload_id] = (str(path), time.monotonic())
             try:
                 w.set_selection(str(path))
+                # Explicit Cast Now is a priority queue operation, not an append.
+                # Resolve by stable ID and use the same revision-fenced mutation
+                # as browser queue edits so GTK and web retain the same order.
+                if str(path) in w.queue and w.queue.index(str(path)) > 0:
+                    from cast_portal_queue import portal_queue_id
+                    w._portal_queue_action("queue_move", {
+                        "id": portal_queue_id(str(path)), "position": 0,
+                        "queue_revision": w._portal_observe_queue(),
+                    })
                 # A partial file must not be direct-cast (catt would stream a
                 # truncated file); force the growing-file HLS transcode instead.
                 w._portal_early = early
