@@ -42,6 +42,7 @@ import video_policy
 import hdr_tonemap
 import aspect_override
 import media_tools
+import task_runtime
 
 
 SSDP_ADDRESS = ("239.255.255.250", 1900)
@@ -753,10 +754,16 @@ class ProgressiveFileServer:
         self.httpd.media_type = self.media_type
         self.port = self.httpd.server_address[1]
         # Bound the idle shutdown wait when switching receivers or films.
-        self.thread = threading.Thread(target=self.httpd.serve_forever,
-                                       kwargs={"poll_interval": 0.05},
-                                       name="smoothcast-dlna-http", daemon=True)
-        self.thread.start()
+        self._runtime = task_runtime.shared()
+        self._server_scope = self._runtime.scope()
+        thread = self._runtime.spawn_daemon(
+            "dlna-media-server", self._server_scope,
+            lambda _scope: self.httpd.serve_forever(poll_interval=0.05),
+            thread_name="smoothcast-dlna-http")
+        if thread is None:
+            self.httpd.server_close()
+            raise DlnaError("DLNA media server runtime is closed")
+        self.thread = thread
 
     def url(self, local_ip: str) -> str:
         if not _private_host(local_ip):
@@ -767,6 +774,7 @@ class ProgressiveFileServer:
 
     def close(self) -> None:
         self.httpd.shutdown()
+        self._server_scope.cancel()
         self.httpd.server_close()
         self.thread.join(timeout=2)
 

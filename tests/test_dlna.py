@@ -566,6 +566,15 @@ class DlnaRangeServerTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(body, b"")
 
+    def test_server_loop_is_owned_and_cancelled_on_close(self):
+        thread = self.server.thread
+        scope = self.server._server_scope
+        self.assertTrue(thread.is_alive())
+        self.assertFalse(scope.cancelled)
+        self.server.close()
+        self.assertTrue(scope.cancelled)
+        self.assertFalse(thread.is_alive())
+
     def test_mpeg_ts_response_advertises_negotiated_content_type(self):
         server = dlna.ProgressiveFileServer(
             self.path, receiver_ip="192.168.12.25", media_type=dlna.MPEG_TS_MEDIA_TYPE,
