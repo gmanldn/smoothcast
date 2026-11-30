@@ -34,6 +34,7 @@ import picture_adjustments
 
 import subtitle_search
 import av_track_choice
+import av_picture_choice
 from video_settings import VideoSettings
 
 from cast_widgets import save_config, Async, fmt_time
@@ -272,6 +273,11 @@ class AvController:
     def _apply_subtitle_track_choice(self, choice: int) -> bool:
         """Apply a web-selected embedded subtitle index to the exact active local session."""
         return av_track_choice.apply_subtitle_track_choice(self.w, choice)
+
+
+    def _apply_picture_choice(self, key: str, value) -> bool:
+        """Apply a web-selected colour adjustment to the exact active local session."""
+        return av_picture_choice.apply_picture_choice(self.w, key, value)
 
 
     def _on_embedded_track(self, dropdown, _param) -> None:
@@ -969,4 +975,4 @@ class AvController:
         return controller
 
 
-AV_CONTROLLER_METHODS = ('_on_volume_changed', '_apply_volume_icon', '_commit_volume', '_reject_volume', '_nudge_volume', '_on_mute', 'toggle_mute', '_on_gain', '_on_audio', '_on_audio_track', '_apply_audio_track_choice', '_apply_subtitle_track_choice', '_update_audio_choices', '_on_embedded_track', '_update_embedded_choices', '_on_subs_mode', '_resolve_subs', '_active_subs', '_cached_subs', '_subs_status_text', '_on_quality', '_on_rotation', '_on_cc_toggled', '_restore_cc_toggle', '_start_preview', '_thumbnail_identity', '_refresh_thumbnail_strip', '_on_thumbnail_clicked', '_show_nearest_preview', '_queue_preview', '_toggle_local_preview', '_local_stream', '_preview_monitor_chain', '_start_local_meter', '_stop_local_meter', '_meter_position', '_play_locally', '_selected_path', '_current_media', '_on_local_prepared', '_on_local_error', '_unload_local_video', '_start_monitor', '_stop_monitor', '_resume_monitor', '_meter_tick', 'action_benchmark')
+AV_CONTROLLER_METHODS = ('_on_volume_changed', '_apply_volume_icon', '_commit_volume', '_reject_volume', '_nudge_volume', '_on_mute', 'toggle_mute', '_on_gain', '_on_audio', '_on_audio_track', '_apply_audio_track_choice', '_apply_subtitle_track_choice', '_apply_picture_choice', '_update_audio_choices', '_on_embedded_track', '_update_embedded_choices', '_on_subs_mode', '_resolve_subs', '_active_subs', '_cached_subs', '_subs_status_text', '_on_quality', '_on_rotation', '_on_cc_toggled', '_restore_cc_toggle', '_start_preview', '_thumbnail_identity', '_refresh_thumbnail_strip', '_on_thumbnail_clicked', '_show_nearest_preview', '_queue_preview', '_toggle_local_preview', '_local_stream', '_preview_monitor_chain', '_start_local_meter', '_stop_local_meter', '_meter_position', '_play_locally', '_selected_path', '_current_media', '_on_local_prepared', '_on_local_error', '_unload_local_video', '_start_monitor', '_stop_monitor', '_resume_monitor', '_meter_tick', 'action_benchmark')

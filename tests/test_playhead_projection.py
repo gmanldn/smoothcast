@@ -119,6 +119,7 @@ def test_server_snapshot_uses_tracked_source_playback_rate():
         "action_state": __import__("action_state"),
         "accent": __import__("accent"),
         "portal_commands": __import__("portal_commands"),
+        "portal_picture": __import__("portal_picture"),
         "portal_tracks": __import__("portal_tracks"),
         "recovery_view": __import__("recovery_view"),
     }

@@ -28,6 +28,7 @@ from typing import Callable
 import action_state
 import actions
 import command_trace
+import picture_adjustments
 
 ACTIONS = actions.ENVELOPE_ACTIONS
 CLIENT_ID_MAX = 64
@@ -144,6 +145,17 @@ def _payload(action: str, value: object) -> dict:
         if type(track) is not int or not -1 <= track <= 4096:
             raise CommandError(400, "Subtitle track selection is invalid")
         return {"value": track}
+    if action == "picture":
+        key = value.get("key")
+        setting = value.get("value")
+        if key not in picture_adjustments.DEFAULTS:
+            raise CommandError(400, "Unknown picture setting")
+        if isinstance(setting, bool) or not isinstance(setting, (int, float)):
+            raise CommandError(400, "Picture value must be a number")
+        low, high = picture_adjustments.BOUNDS[key]
+        if not low <= float(setting) <= high:
+            raise CommandError(400, "Picture value is out of range")
+        return {"key": key, "value": float(setting)}
     if action == "subtitle_delay":
         direction = value.get("value")
         if type(direction) is not int or direction not in (-1, 0, 1):
@@ -565,6 +577,17 @@ def run_mutation(controller: object, fence: CommandFence,
             raise CommandError(409, "Subtitle-track selection is unavailable for this playback",
                                revision=revision)
         message = "Subtitle-track change requested; the dashboard will refresh with receiver state."
+    elif action == "picture":
+        media = getattr(controller, "media", None)
+        if not action_state.can_adjust_picture(
+                controller.session, controller.external, controller.busy, media):
+            raise CommandError(409, "Picture adjustment is unavailable for this playback",
+                               revision=revision)
+        if not controller._apply_picture_choice(
+                envelope.payload["key"], envelope.payload["value"]):
+            raise CommandError(409, "Picture adjustment is unavailable for this playback",
+                               revision=revision)
+        message = "Picture change requested; the dashboard will refresh with receiver state."
     elif action in ("subtitle_delay", "subtitle_toggle"):
         can_delay, can_toggle = subtitle_capabilities(controller)
         if action == "subtitle_delay" and can_delay:

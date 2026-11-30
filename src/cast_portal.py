@@ -18,6 +18,7 @@ import portal_status
 import recovery_view
 import portal_commands
 import portal_dispatch
+import portal_picture
 import portal_service
 import portal_tracks
 import settings
@@ -298,6 +299,8 @@ class PortalController:
             can_select_subtitle_track = bool(
                 subtitle_tracks and action_state.can_select_subtitle_track(
                     w.session, w.external, w.busy, media))
+            picture, picture_bounds, can_adjust_picture = portal_picture.picture_state(
+                w, media, media_matches)
             kind = ("video" if getattr(media, "has_video", False) else
                     "audio" if getattr(media, "is_audio_only", False) else "")
             can_delay_subtitles, can_toggle_subtitles = portal_commands.subtitle_capabilities(w)
@@ -338,6 +341,9 @@ class PortalController:
                 "selected_subtitle_track": (getattr(session_state, "embedded_subtitle_index", -1)
                                             if session_state is not None else -1),
                 "can_select_subtitle_track": can_select_subtitle_track,
+                "picture": picture,
+                "picture_bounds": picture_bounds,
+                "can_adjust_picture": can_adjust_picture,
                 "music_autogain": bool(w.cfg.get("music_autogain", False)),
                 "accent": accent.normalize(w.cfg.get("accent")),
                 "network_activity": network_activity.portal_entries(
