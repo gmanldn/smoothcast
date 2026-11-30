@@ -244,3 +244,41 @@ def test_quarantine_fences_existing_live_path_without_overwriting_evidence(tmp_p
     assert not journal.append(_events(2)[1], "k2")
     assert path.read_bytes() == before
     assert quarantine.read_bytes() == b"previous evidence"
+
+
+def test_first_append_requires_directory_publication(tmp_path, monkeypatch):
+    path = tmp_path / "journal.log"
+    journal = room_journal.RoomJournal(path)
+    calls = []
+
+    def fail():
+        calls.append("parent")
+        raise OSError("injected directory sync failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(journal, "_sync_parent", fail)
+        assert not journal.append(_events(1)[0], "k1")
+    assert calls == ["parent"]
+    assert path.read_bytes() == b""
+    assert journal.append(_events(1)[0], "k1")
+    assert journal.recover() == _events(1)
+
+
+def test_existing_journal_does_not_resync_parent_per_event(tmp_path, monkeypatch):
+    journal = room_journal.RoomJournal(tmp_path / "journal.log")
+    calls = []
+    monkeypatch.setattr(journal, "_sync_parent", lambda: calls.append("parent"))
+    for event in _events(3):
+        assert journal.append(event, f"k{event.seq}")
+    assert calls == ["parent"]
+
+
+def test_quarantine_syncs_parent(tmp_path, monkeypatch):
+    path = tmp_path / "journal.log"
+    path.write_bytes(b"bad header")
+    journal = room_journal.RoomJournal(path)
+    calls = []
+    monkeypatch.setattr(journal, "_sync_parent", lambda: calls.append("parent"))
+    assert journal.recover() == []
+    assert calls == ["parent"]
+    assert path.with_name("journal.log.corrupt").exists()
