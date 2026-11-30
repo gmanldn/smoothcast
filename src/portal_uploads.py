@@ -388,7 +388,7 @@ class UploadManager:
         self._sync_directory()
 
     def _recover_uploads(self) -> None:
-        """Recover queue-only uploads at their last durable checkpoint, never volatile bytes."""
+        """Recover uploads at their durable checkpoint without replaying playback intent."""
         try:
             for temp in self.root.glob(".*.upload.tmp"):
                 if temp.is_symlink() or temp.is_file():
@@ -424,7 +424,6 @@ class UploadManager:
                         or type(committed) is not int or not 0 <= committed <= size
                         or suffix != data.get("suffix")
                         or type(data.get("queue_only")) is not bool
-                        or data.get("queue_only") is not True
                         or type(data.get("audio_only")) is not bool
                         or data.get("audio_only") != audio_only):
                     raise ValueError("invalid upload metadata fields")
@@ -441,6 +440,8 @@ class UploadManager:
                         os.fsync(fd)
                     finally:
                         os.close(fd)
+                # A previous receiver command is not valid after a restart.
+                # Preserve the media, but require a fresh explicit playback request.
                 upload = _Upload(
                     upload_id, data["owner"], name, suffix, size, partial,
                     created_at=float(created_at), last_at=float(last_at), last_progress=float(last_at),
