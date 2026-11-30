@@ -65,13 +65,7 @@ class RoomJournal:
     def __init__(self, path) -> None:
         self.path = Path(path)
         self._lock = threading.Lock()
-
-    def _header(self) -> bytes:
-        try:
-            with open(self.path, "rb") as handle:
-                return handle.read(len(_HEADER))
-        except OSError:
-            return b""
+        self._write_uncertain = False
 
     def append(self, event: room_store.Event, key: str) -> bool:
         """Durably append one committed event and its idempotency key; False on failure.
@@ -84,18 +78,33 @@ class RoomJournal:
             return False
         try:
             with self._lock:
-                try:
-                    fresh = self.path.stat().st_size == 0
-                except OSError:
-                    fresh = True
-                if not fresh and self._header() != _HEADER:
+                if self._write_uncertain:
                     return False
-                fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+                fd = os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_APPEND
+                             | getattr(os, "O_NOFOLLOW", 0), 0o600)
                 try:
-                    if fresh:
-                        os.write(fd, _HEADER)
-                    os.write(fd, line)
-                    os.fsync(fd)
+                    size = os.fstat(fd).st_size
+                    if size and os.read(fd, len(_HEADER)) != _HEADER:
+                        return False
+                    try:
+                        pending = memoryview((_HEADER if not size else b"") + line)
+                        while pending:
+                            written = os.write(fd, pending)
+                            if written <= 0:
+                                raise OSError("journal write made no progress")
+                            pending = pending[written:]
+                        os.fsync(fd)
+                    except OSError:
+                        # Do not let a failed append poison subsequent sequence
+                        # numbers or masquerade as a committed event on restart.
+                        try:
+                            os.ftruncate(fd, size)
+                            os.fsync(fd)
+                        except OSError:
+                            # Outcome unknown: stop this writer until explicit
+                            # recovery; a later append must not hide the fault.
+                            self._write_uncertain = True
+                        return False
                 finally:
                     os.close(fd)
             return True
