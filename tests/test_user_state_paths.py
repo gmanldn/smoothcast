@@ -72,3 +72,20 @@ def test_hls_cache_keeps_existing_root_during_compatibility_window(monkeypatch, 
 
     monkeypatch.setattr(sys, "platform", "win32")
     assert paths.hls_cache_dir(home) == home / ".cache" / paths.APP_DIR
+
+
+def test_two_users_never_share_install_state(monkeypatch, tmp_path):
+    monkeypatch.setattr(sys, "platform", "linux")
+    app = tmp_path / "apps" / "smoothcast"
+
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "alice" / "state"))
+    alice_path = install_store.database_path(app)
+    alice = install_store.initialize(alice_path)
+
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "bob" / "state"))
+    bob_path = install_store.database_path(app)
+    bob = install_store.initialize(bob_path)
+
+    assert alice_path != bob_path
+    assert alice_path.is_file() and bob_path.is_file()
+    assert alice["install_id"] != bob["install_id"]

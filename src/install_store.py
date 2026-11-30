@@ -41,10 +41,13 @@ def _running_install_root() -> Path:
 def database_path(install_root: Path | None = None) -> Path:
     """Return a private state path unique to this stable installation root.
 
-    A path-derived opaque directory keeps two independent installs from
-    sharing UUIDs or diagnostics, while remaining stable when managed
-    generations switch beneath the same installation root. The real path is
-    never persisted or exposed in the database path.
+    Mapping: the install identity is a SHA-256 of the case-normalised stable
+    installation root (never the version tree or release directory), stored
+    under the per-user ``paths.install_state_dir()``. Therefore two install
+    roots get distinct databases, an upgrade/repair of the same root reuses
+    one, and two OS users get separate databases even for the same root.
+    Owner-only permissions and never running the init as root are the caller's
+    responsibility. The real path is never persisted in the database.
     """
     if install_root is None:
         install_root = _running_install_root()
