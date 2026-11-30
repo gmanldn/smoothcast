@@ -1501,3 +1501,37 @@ def test_automatic_cycle_defers_if_activation_journal_is_corrupt(tmp_path):
     action, events, messages = _cycle(tmp_path)
     assert action == "wait" and events == []
     assert any("unreadable activation state" in message for message in messages)
+
+
+def test_managed_refusal_never_falls_back_to_flat_copy(tmp_path, monkeypatch):
+    import managed_activation
+
+    repo, tip = _candidate_repo(tmp_path)
+    installed, _runtime = _managed_install(tmp_path)
+    _green_probe(monkeypatch)
+    assert A.install_generation(installed, repo, tip)
+    calls = []
+    monkeypatch.setattr(A, "install_generation", lambda *a, **kw: False)
+    monkeypatch.setattr(A, "install_build", lambda *a, **kw: calls.append(a) or True)
+    assert not A.install_update(installed, repo, "b" * 40)
+    assert not calls
+    assert managed_activation.read_active(installed)["current"] == tip
+
+
+def test_managed_activation_error_cannot_trigger_flat_copy(tmp_path, monkeypatch):
+    import managed_activation
+
+    repo, tip = _candidate_repo(tmp_path)
+    installed, _runtime = _managed_install(tmp_path)
+    _green_probe(monkeypatch)
+    assert A.install_generation(installed, repo, tip)
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("activation failed")
+
+    calls = []
+    monkeypatch.setattr(A, "install_generation", fail)
+    monkeypatch.setattr(A, "install_build", lambda *a, **kw: calls.append(a) or True)
+    assert not A.install_update(installed, repo, "b" * 40)
+    assert not calls
+    assert managed_activation.read_active(installed)["current"] == tip
