@@ -114,6 +114,7 @@ def cast_worker(status="rejected", *, path="/film.mp4", cfg_extra=None, offset=0
     second.state = None
     fake_streamer = SimpleNamespace(
         StreamError=streamer.StreamError,
+        StreamPreparationError=streamer.StreamPreparationError,
         audio_cast_options=lambda _media, _mode, path, burn, **_kwargs: (path, burn),
         Session=mock.Mock(side_effect=[first, second]),
         CAST_SUBTITLE_EXTS=streamer.CAST_SUBTITLE_EXTS,
@@ -189,6 +190,9 @@ def cast_worker(status="rejected", *, path="/film.mp4", cfg_extra=None, offset=0
             self._resolve_subs = mock.Mock(return_value=Path("/captions.srt"))
             self.toast = mock.Mock()
     w = Window()
+    w._test_probe = probe
+    w._test_sessions = (first, second)
+    w._test_streamer = fake_streamer
     w._cast_path(Path(path), offset)
     assert len(jobs) == 1
     if include_completion:
@@ -196,15 +200,62 @@ def cast_worker(status="rejected", *, path="/film.mp4", cfg_extra=None, offset=0
     return jobs[0][0], first, second, probe, fake_streamer
 
 
-def test_direct_rejection_ends_attempt_without_hls_load():
+def test_direct_rejection_starts_one_hls_fallback():
     work, first, second, probe, fake = cast_worker(status="rejected")
-    with pytest.raises(streamer.StreamError, match="Receiver stayed idle"):
-        work()
+    selected, _media = work()
+    assert selected is second
     first.start_direct.assert_called_once()
     first.stop.assert_called_once_with("TV A", send_stop=False)
     first.start_transcode.assert_not_called()
+    second.start_transcode.assert_called_once()
+    probe.assert_called_once_with("TV A", "film")
+    assert fake.Session.call_count == 2
+
+
+@pytest.mark.parametrize("code", ["cast.command_failed", "cast.playback_unconfirmed"])
+def test_direct_command_failure_falls_back_only_after_explicit_idle_rejection(code):
+    work, first, second, probe, _fake = cast_worker(status="rejected")
+    first.start_direct.side_effect = streamer.StreamPreparationError(
+        "direct load did not start", code=code,
+    )
+
+    selected, _media = work()
+
+    assert selected is second
+    first.start_direct.assert_called_once()
+    first.stop.assert_called_once_with("TV A", send_stop=False)
+    second.start_transcode.assert_called_once()
+    probe.assert_called_once_with("TV A", "film")
+
+
+def test_direct_command_failure_with_ambiguous_status_does_not_fallback():
+    work, first, second, probe, _fake = cast_worker(status="uncertain")
+    first.start_direct.side_effect = streamer.StreamPreparationError(
+        "catt rejected direct load", code="cast.command_failed",
+    )
+
+    with pytest.raises(streamer.StreamPreparationError, match="catt rejected"):
+        work()
+
+    first.stop.assert_called_once_with("TV A", send_stop=False)
     second.start_transcode.assert_not_called()
     probe.assert_called_once_with("TV A", "film")
+
+
+def test_cancel_after_direct_rejection_starts_zero_hls_encoders():
+    window, work, _done = cast_worker(status="rejected", include_completion=True)
+    first, second = window._test_sessions
+    window._test_probe.side_effect = lambda *_args: (
+        window._dlna_cancel.set(), "rejected",
+    )[1]
+
+    with pytest.raises(streamer.StreamError, match="cancelled before the HLS fallback"):
+        work()
+
+    first.stop.assert_called_once_with("TV A", send_stop=False)
+    first.start_transcode.assert_not_called()
+    second.start_transcode.assert_not_called()
+    assert window._test_streamer.Session.call_count == 1
 
 
 def test_nonzero_resume_selects_hls_before_issuing_load():

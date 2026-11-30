@@ -6,6 +6,7 @@ import sys
 import threading
 from tempfile import TemporaryDirectory
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -731,4 +732,31 @@ def test_receiver_confirmation_explains_missing_and_incomplete_status():
         assert error.value.code == code
         assert clock[0] == 9
         assert calls == [8.0, 0.75]
+
+
+def test_direct_load_repeated_idle_is_rejected_before_confirmation_timeout():
+    import pytest
+
+    session = streamer.Session()
+    session.caster = SimpleNamespace(poll=lambda: None, stdout=None)
+    clock = [0.0]
+    calls = []
+
+    def info(_device, *, timeout):
+        calls.append(timeout)
+        return {"player_state": "IDLE"}
+
+    with mock.patch.object(streamer.castctl, "supports_push_status", return_value=False), \
+         mock.patch.object(streamer.castctl, "info", side_effect=info), \
+         mock.patch.object(streamer.time, "monotonic", side_effect=lambda: clock[0]), \
+         mock.patch.object(streamer.time, "sleep",
+                           side_effect=lambda delay: clock.__setitem__(0, clock[0] + delay)):
+        with pytest.raises(streamer.DirectPlaybackRejected):
+            session._await_receiver(
+                "Living Room TV", lambda _status: False, timeout=40.0,
+                reject_repeated_idle=True,
+            )
+
+    assert len(calls) == 3
+    assert clock[0] == 0.5
 

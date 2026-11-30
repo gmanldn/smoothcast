@@ -508,6 +508,14 @@ class StreamPreparationError(StreamError, UserFacingError):
     """An expected playback preparation failure with copy safe to display."""
 
 
+class DirectPlaybackRejected(StreamPreparationError):
+    """The receiver repeatedly reported IDLE while a direct load was pending."""
+
+    def __init__(self) -> None:
+        super().__init__("Receiver rejected the direct playback request.",
+                         code="cast.playback_unconfirmed")
+
+
 @dataclass(frozen=True)
 class AudioTrack:
     """One audio stream, indexed relative to other audio tracks (0:a:N)."""
@@ -2326,6 +2334,7 @@ class Session:
     def _await_receiver(
         self, device: str, matches: Callable[[dict | None], bool], *,
         timeout: float = 40.0, interval: float = 0.25,
+        reject_repeated_idle: bool = False,
     ) -> None:
         """Confirm the receiver plays our media before a cast is treated as started.
 
@@ -2337,7 +2346,10 @@ class Session:
         # A 10-second confirmation deadline could kill a still-connecting load.
         deadline = time.monotonic() + timeout
         if not castctl.supports_push_status():
-            self._confirm_receiver(device, matches, deadline, interval, None)
+            self._confirm_receiver(
+                device, matches, deadline, interval, None,
+                reject_repeated_idle=reject_repeated_idle,
+            )
             return
         updates = _ReceiverUpdates()
         watch = castctl.CastStatusWatch(updates.publish)
@@ -2347,19 +2359,22 @@ class Session:
             except (castctl.CastError, OSError, ValueError):
                 subscribed = False
             self._confirm_receiver(device, matches, deadline, interval,
-                                   updates if subscribed else None)
+                                   updates if subscribed else None,
+                                   reject_repeated_idle=reject_repeated_idle)
         finally:
             watch.close()
 
     def _confirm_receiver(
         self, device: str, matches: Callable[[dict | None], bool],
-        deadline: float, interval: float, updates: _ReceiverUpdates | None,
+        deadline: float, interval: float, updates: _ReceiverUpdates | None, *,
+        reject_repeated_idle: bool = False,
     ) -> None:
         observed = False
         known_state = False
         last_status = {}
         unknown_since: float | None = None
         route_reset = False
+        idle_count = 0
         while True:
             if self.caster is not None and self.caster.poll() not in (None, 0):
                 raise StreamPreparationError(
@@ -2384,6 +2399,9 @@ class Session:
                 known_state |= castctl.player_state(info) not in {"UNKNOWN", "OFFLINE"}
             if matches(info):
                 return
+            idle_count = idle_count + 1 if castctl.player_state(info) == "IDLE" else 0
+            if reject_repeated_idle and idle_count >= 3:
+                raise DirectPlaybackRejected()
             # An explicit UNKNOWN playback state can indicate a stale route.
             # App metadata alone is normal while the receiver loads media.
             if not known_state and not route_reset:
@@ -2519,6 +2537,7 @@ class Session:
         self._await_receiver(
             device,
             lambda info: playback_state.direct_session_matches(info, title),
+            reject_repeated_idle=True,
         )
         # A previously watched file must resume on the TV, not merely report
         # its old position in the GUI. Fail the direct attempt if the receiver
