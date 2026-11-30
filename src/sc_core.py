@@ -16,6 +16,7 @@ from __future__ import annotations
 from collections.abc import Callable
 import secrets
 from copy import deepcopy
+from dataclasses import dataclass
 import threading
 import time
 from typing import Any
@@ -29,6 +30,20 @@ MAX_ACTIVITIES = 4
 _MAX_TEXT = 64
 
 
+@dataclass(frozen=True)
+class CorePorts:
+    """Process-neutral coordinator boundary; callbacks own their transport.
+
+    The legacy window adapter remains the only production mesh owner until
+    the supervised process migration is qualified.
+    """
+
+    closing: Callable[[], bool]
+    ensure_mesh: Callable[[str], None]
+    mesh_summary: Callable[[], dict[str, Any]]
+    cast_summary: Callable[[], dict[str, Any]]
+
+
 class ScCore:
     """Coordinate the mesh from one small, robust daemon thread.
 
@@ -37,12 +52,21 @@ class ScCore:
     for tests. Reads only detached values, so it can never block or disturb GTK.
     """
 
-    def __init__(self, window: object, *, interval_s: float = INTERVAL_S,
+    def __init__(self, window: object | None = None, *, ports: CorePorts | None = None,
+                 interval_s: float = INTERVAL_S,
                  clock: Callable[[], float] = time.monotonic,
                  wall: Callable[[], float] = time.time,
                  resolve: Callable[[], str | None] | None = None,
                  mesh_start: Callable[[object, str], None] | None = None) -> None:
+        if (window is None) == (ports is None):
+            raise ValueError("provide exactly one window or coordinator ports")
         self._window = window
+        self._ports = ports if ports is not None else CorePorts(
+            closing=lambda: bool(getattr(window, "_closing", False)),
+            ensure_mesh=self._ensure_mesh,
+            mesh_summary=lambda: _mesh_summary(getattr(window, "_mesh", None)),
+            cast_summary=lambda: _cast_summary(window),
+        )
         self._interval = max(0.5, float(interval_s))
         self._clock = clock
         self._wall = wall
@@ -112,9 +136,10 @@ class ScCore:
             address = resolved if isinstance(resolved, str) and resolved else None
         except Exception as exc:  # noqa: BLE001 - resolve failure is recorded and the tick continues
             self._record_error(exc)
-        if address is not None and not getattr(self._window, "_closing", False):
+        if address is not None:
             try:
-                self._ensure_mesh(address)
+                if not self._ports.closing():
+                    self._ports.ensure_mesh(address)
             except Exception as exc:  # noqa: BLE001 - mesh start failure is recorded
                 self._record_error(exc)
         beat = self._sample(address, now)
@@ -149,8 +174,8 @@ class ScCore:
             "uptime_s": max(0, int(now - self._started_mono)),
             "errors": self.errors,
             "address": address,
-            "mesh": _mesh_summary(getattr(self._window, "_mesh", None)),
-            "cast": _cast_summary(self._window),
+            "mesh": deepcopy(self._ports.mesh_summary()),
+            "cast": deepcopy(self._ports.cast_summary()),
         }
 
     def _loop(self, scope: task_runtime.Scope) -> None:
@@ -270,4 +295,4 @@ def _activities(value: Any) -> list[str]:
     return [item[:80] for item in value if isinstance(item, str) and item][:MAX_ACTIVITIES]
 
 
-__all__ = ["ScCore", "start", "stop", "snapshot"]
+__all__ = ["CorePorts", "ScCore", "start", "stop", "snapshot"]
