@@ -167,8 +167,14 @@ class Element {
 }
 const queue=new Element("ul");queue.focus=()=>{document.activeElement=queue};
 const document={activeElement:null,createElement:tag=>new Element(tag),addEventListener(){}};
-const elements={queue};function $(id){return elements[id]}
-let queueRevision=0;
+const elements={queue,removeSelectedQueue:new Element("button"),queueFeedback:new Element("p")};function $(id){return elements[id]}
+let queueRevision=0,queueCommandSeq=0,csrf="session",stalePage=false;
+const window={confirm:()=>true};
+let serverQueue=[],serverRevision=0;const posts=[];
+async function fetch(){return {ok:true,json:async()=>({ok:true,state:{queue:serverQueue,queue_revision:serverRevision}})}}
+async function post(_path,body){posts.push(body);serverQueue=serverQueue.filter(item=>String(item.id)!==body.id);serverRevision++;return {ok:true}}
+function applyStatus(snapshot){renderQueue(snapshot.state.queue,snapshot.state.queue_revision);return true}
+async function refresh(){renderQueue(serverQueue,serverRevision)}
 const calls=[];function act(...args){calls.push(args)}
 function paintIncoming(){}  // DOM painting lives outside the extracted slice
 """
@@ -179,6 +185,17 @@ const originalRow=queue.children[0];
 assert.equal(queue.children[0].getAttribute("aria-posinset"),"1");
 assert.equal(queue.children[1].getAttribute("aria-setsize"),"2");
 const buttons=queue.children[0].children[1].children;
+const selectAlpha=queue.children[0].children[0].children[3];
+const selectBeta=queue.children[1].children[0].children[3];
+assert.equal(selectAlpha.type,"checkbox");
+assert.equal(selectAlpha.getAttribute("aria-label"),"Select Alpha for removal");
+queue.listeners.change({target:Object.assign(selectAlpha,{checked:true})});
+queue.listeners.change({target:Object.assign(selectBeta,{checked:true})});
+assert.equal(elements.removeSelectedQueue.disabled,false);
+assert.equal(elements.removeSelectedQueue.textContent,"Remove selected (2)");
+assert.deepEqual([...selectedQueueIds], ["a","b"]);
+queue.listeners.change({target:Object.assign(selectAlpha,{checked:false})});
+assert.equal(elements.removeSelectedQueue.textContent,"Remove selected (1)");
 assert.deepEqual(buttons.map(button=>button.getAttribute("aria-label")),[
   "Vote for Alpha","Play Alpha now","Move Alpha earlier in Up Next","Move Alpha later in Up Next","Play Alpha next","Remove Alpha from Up Next"]);
 assert.equal(buttons[2].disabled,true,"the first item cannot move earlier");
@@ -215,6 +232,17 @@ assert.deepEqual(queue.children,retained);
 assert.equal(queue.children[100],showMore,"pagination control identity is stable");
 assert.equal(document.activeElement,focusedButton);
 assert.match(queue.children[42].children[0].children[1].textContent,/1 vote/);
+serverQueue=[{id:"one",title:"First"},{id:"two",title:"Second"}];serverRevision=0;
+renderQueue(serverQueue,serverRevision);
+for(const row of queue.children){
+  const checkbox=row.children[0].children[3];
+  queue.listeners.change({target:Object.assign(checkbox,{checked:true})});
+}
+removeSelectedQueueItems().then(()=>{
+  assert.deepEqual(posts.map(item=>item.queue_revision),[0,1],"each removal uses the latest authoritative revision");
+  assert.deepEqual(serverQueue,[]);
+  assert.equal(elements.queueFeedback.textContent,"Removed 2 selected items from Up Next.");
+}).catch(error=>{console.error(error);process.exitCode=1});
 """
     subprocess.run(["node", "-"], input=harness + script + scenario,
                    text=True, check=True, timeout=10)
@@ -422,6 +450,7 @@ def test_dashboard_html_is_local_and_contains_no_pin_or_status_data(rig):
     assert 'id="name"' in page and 'id="people"' in page and 'id="activity"' in page
     assert 'id="peers"' in page and "renderPeers(s.peers" in page
     assert 'id="queue" aria-label="Shared Up Next queue" tabindex="-1"' in page
+    assert 'id="removeSelectedQueue"' in page and "Remove selected (0)" in page
     assert "function renderQueue(items,revision=queueRevision)" in page and "renderQueue(s.queue,revision)" in page
     assert 'attr(button,"aria-label",labels[i])' in page
     assert ".slice(0,6)" in page
