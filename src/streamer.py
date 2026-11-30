@@ -959,8 +959,8 @@ def _record_transcode_event(event_type: str, result: str, *, duration_ms: int = 
         if duration_ms > 0:
             details["duration_ms"] = duration_ms
         install_store.record_event(event_type, details)
-    except Exception:  # noqa: BLE001 - diagnostics must never affect playback
-        pass
+    except Exception as exc:  # noqa: BLE001 - diagnostics must never affect playback
+        _ATTEMPT_LOG.debug("transcode activity event dropped: %s", exc)
 
 
 def _duration_seconds(raw: object) -> float:
