@@ -15,6 +15,14 @@ CORE = [
     "playback_state", "room_layout", "store", "settings", "stream_health", "subtitle_style",
     "ui_tokens", "shutdown_plan", "errors", "settings_catalog",
     "capability_plan", "cast_recovery", "ffmpeg_version", "mesh_ports", "progress_model", "room_events",
+    # Mesh core: import-time GTK/subprocess/socket-free (VISION principle 6, #352). Modules
+    # that reach a transport/UI import (mesh_udp, mesh_visibility, mesh_transport, mesh_http,
+    # mesh_file_wire, mesh_discovery, mesh_files, mesh_library, mesh_ui, mesh_*_ui, ...) stay out.
+    "mesh_acquisition_activity", "mesh_acquisition_assignment", "mesh_acquisition_rpc",
+    "mesh_acquisition_store", "mesh_authority", "mesh_beacon", "mesh_cache", "mesh_clients",
+    "mesh_diagram", "mesh_heartbeat", "mesh_membership", "mesh_model", "mesh_policy",
+    "mesh_roles", "mesh_rpc", "mesh_state", "mesh_sync", "mesh_vote_protocol",
+    "peer_protocol", "task_runtime",
 ]
 
 
