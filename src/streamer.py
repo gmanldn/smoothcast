@@ -48,6 +48,7 @@ import playback_state
 import process_identity
 import process_priority
 import progress_model
+import settings
 import server as hls_server
 import audio_delay
 import subtitle_delay
@@ -271,16 +272,16 @@ def state_loudness(state) -> str:
 
 
 def music_hint_not_applied(hint: str, media, cfg: dict) -> str:
-    enabled = (cfg.get("music_autogain", False)
-               and loudness.normalize(cfg.get("audio_loudness", "off")) == loudness.DEFAULT)
+    audio = settings.AudioSettings.from_config(cfg)
+    enabled = audio.music_autogain and audio.loudness == loudness.DEFAULT
     return hint + " · Music autogain not applied on this route" if (
         enabled and getattr(media, "is_audio_only", False)) else hint
 
 
 def schedule_music_analysis(path, media, audio_track, owner, cfg) -> bool:
     """Schedule bounded analysis for this and the next queued audio track."""
-    if not (cfg.get("music_autogain", False) and media.is_audio_only
-            and loudness.normalize(cfg.get("audio_loudness", "off")) == loudness.DEFAULT):
+    audio = settings.AudioSettings.from_config(cfg)
+    if not (audio.music_autogain and media.is_audio_only and audio.loudness == loudness.DEFAULT):
         return False
     selected = preferred_audio_track(media, audio_track)
     track = selected.index if selected is not None else 0
@@ -289,7 +290,7 @@ def schedule_music_analysis(path, media, audio_track, owner, cfg) -> bool:
     downmix = (audio_downmix.downmix_filter(selected.channels, selected.layout, profile)
                if selected is not None else None)
     loudness.schedule_analysis(path, track, profile, downmix=downmix, pre_filters=filters)
-    choices = cfg.get("audio_track_by_file") or {}
+    choices = settings.TrackSettings.from_config(cfg).audio_by_file
     queued = tuple(getattr(owner, "queue", ()) or ())
     try:
         upcoming = queued[queued.index(str(path)) + 1:]
