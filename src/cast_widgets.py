@@ -23,8 +23,9 @@ import ui_theme
 import error_log
 import async_jobs
 import task_runtime
+from ui_dispatcher import CoalescingDispatcher
 
-_UI_DISPATCHER = task_runtime.CoalescingDispatcher(GLib.idle_add)
+_UI_DISPATCHER = CoalescingDispatcher(GLib.idle_add)
 task_runtime.configure(_UI_DISPATCHER)
 
 
