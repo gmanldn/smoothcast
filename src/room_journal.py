@@ -83,6 +83,17 @@ class RoomJournal:
             return False
         return True
 
+    def _sync_parent(self) -> None:
+        # POSIX file fsync alone does not persist a newly created directory
+        # entry. Windows directory durability needs native qualification.
+        if os.name == "nt":
+            return
+        fd = os.open(self.path.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
     def append(self, event: room_store.Event, key: str) -> bool:
         """Durably append one committed event and its idempotency key; False on failure.
 
@@ -112,6 +123,8 @@ class RoomJournal:
                                 raise OSError("journal write made no progress")
                             pending = pending[written:]
                         os.fsync(fd)
+                        if not size:
+                            self._sync_parent()
                     except OSError:
                         # Do not let a failed append poison subsequent sequence
                         # numbers or masquerade as a committed event on restart.
@@ -211,6 +224,7 @@ class RoomJournal:
     def _quarantine(self) -> None:
         try:
             self.path.replace(self.path.with_name(self.path.name + ".corrupt"))
+            self._sync_parent()
         except OSError:
             pass
 
