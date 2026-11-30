@@ -421,6 +421,34 @@ Codes are never translated. See [UX copy](UX_COPY.md) for the voice.
 - Try:
   1. Choose another receiver.
 
+<a id="errors-dlna-port-invalid"></a>
+## `dlna.port_invalid`
+
+- Severity: warning; retryable: yes
+- Message: That DLNA receiver advertised an invalid service port.
+- Try:
+  1. Retry the action.
+  2. Choose another receiver.
+  3. Restart the receiver if it keeps failing.
+
+<a id="errors-dlna-format-unsupported"></a>
+## `dlna.format_unsupported`
+
+- Severity: warning; retryable: no
+- Message: The receiver does not support any format SmoothCast can send.
+- Try:
+  1. Choose another receiver.
+  2. Try a Google Cast target instead.
+
+<a id="errors-dlna-media-unsupported"></a>
+## `dlna.media_unsupported`
+
+- Severity: error; retryable: no
+- Message: That media cannot be prepared for this DLNA receiver.
+- Try:
+  1. Choose supported media (MP4 or MPEG-TS).
+  2. Try a Google Cast target instead.
+
 <a id="errors-network-port-in-use"></a>
 ## `network.port_in_use`
 
