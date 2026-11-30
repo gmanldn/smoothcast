@@ -39,6 +39,7 @@ import design_tokens
 import ui_tokens
 import error_log
 import failure_boundary
+import task_runtime
 import peer_discovery
 import portal_room
 import activity_feed
@@ -297,7 +298,7 @@ class _PortalHTTPServer(ThreadingHTTPServer):
                    "upload_id": upload_id, "early": True,
                    "client": result.get("client", ""), "_portal_auth_key": key}
 
-        def work():
+        def work(_scope):
             accepted = transient = False
             try:
                 if not self.stopping.is_set() and self.session_key_active(key):
@@ -312,9 +313,10 @@ class _PortalHTTPServer(ThreadingHTTPServer):
                 finally:
                     self._early_cast_slot.release()
 
-        try:
-            threading.Thread(target=work, name="smoothcast-early-cast", daemon=True).start()
-        except RuntimeError:
+        # Run on the bounded task runtime, not a raw thread: a shutting-down or
+        # unavailable runtime declines the early cast exactly like a failed start.
+        runtime = task_runtime.shared()
+        if runtime.submit("network", runtime.scope(), work) is None:
             uploads.mark_early_cast(upload_id, accepted=False, transient=True)
             self._early_cast_slot.release()
             return False
