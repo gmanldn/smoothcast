@@ -172,12 +172,14 @@ class RoomSettings:
 
     name: str = "Your room"
     media_favourites: tuple[str, ...] = ()
+    idle_join_slate: bool = False   # opt-in join QR on an idle TV (#420)
 
     @classmethod
     def from_config(cls, cfg: dict) -> "RoomSettings":
         name = cfg.get("room_name", "Your room")
         return cls(name=name if isinstance(name, str) else "Your room",
-                   media_favourites=_strings(cfg, "favourites", limit=16))
+                   media_favourites=_strings(cfg, "favourites", limit=16),
+                   idle_join_slate=_flag(cfg, "idle_join_slate", False))
 
 
 @dataclass(frozen=True)
