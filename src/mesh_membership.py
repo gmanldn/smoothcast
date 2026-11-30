@@ -144,6 +144,7 @@ class Tombstone:
 class MembershipStats:
     probes: int = 0
     probe_failures: int = 0
+    probe_busy: int = 0
     suspicions: int = 0
     refutations: int = 0
     downs: int = 0
@@ -268,6 +269,8 @@ class Membership:
         member = self._members.get(event.node_id)
         if event.why == "moved" and member is not None and member.boot_id == event.boot_id:
             member.address, member.port = event.address, event.port
+            member.last_heard = now
+            self._clear_suspicion(member, refuted=False)
             self._emit_safe(NodeMoved(event.node_id, event.boot_id, event.address, event.port))
             return
         tomb = self._tombstones.get(event.node_id)
@@ -292,6 +295,7 @@ class Membership:
             member.incarnation, member.rev = event.incarnation, event.rev
             member.address, member.port = event.address, event.port
             member.last_heard, member.status, member.probing = now, ALIVE, False
+            self._next_token(member)
             self._emit_safe(NodeUp(event.node_id, event.boot_id, event.address,
                                    event.port, "restart"))
 
@@ -313,10 +317,15 @@ class Membership:
             member.incarnation = beat.incarnation
         if member.status == SUSPECT:
             self._clear_suspicion(member, refuted=higher)
+        elif member.probing:
+            # First-hand presence supersedes an outstanding probe verdict.
+            member.probing = False
+            self._next_token(member)
 
     def _clear_suspicion(self, member: Member, *, refuted: bool) -> None:
         member.status = ALIVE
         member.probing = False
+        self._next_token(member)
         if refuted:
             self.stats.refutations += 1
             self._emit_safe(NodeRefuted(member.node_id, member.boot_id, member.incarnation))
@@ -328,11 +337,14 @@ class Membership:
         token = self._next_token(member)
         member.probing = True
 
-        def verdict(alive: bool) -> None:
+        def verdict(alive: bool | None) -> None:
             current = self._members.get(event.node_id)
             if current is None or current.probe_token != token:
                 return
             current.probing = False
+            if alive is None:
+                # Overload is not confirmation that the peer departed.
+                return
             if alive:
                 self.stats.goodbyes_refuted += 1      # a forged goodbye
                 current.last_heard = self._clock.monotonic()
@@ -362,24 +374,30 @@ class Membership:
         member.probe_token = self._probe_serial
         return self._probe_serial
 
-    def _probe(self, member: Member, done: Callable[[bool], None], *, timeout: float,
+    def _probe(self, member: Member, done: Callable[[bool | None], None], *, timeout: float,
                suspect_incarnation: int | None = None) -> None:
-        """Direct probe: ``done(True)`` on an ack from the expected boot."""
+        """True on valid ack, False on failure, None on explicit admission overload."""
         self.stats.probes += 1
         node_id, boot_id = member.node_id, member.boot_id
+        token = member.probe_token
         body: dict[str, Any] = {"from": self._beacon.local.node_id}
         if suspect_incarnation is not None:
             body["suspect"] = suspect_incarnation
 
         def reply(value: dict[str, Any] | None, error: str | None) -> None:
-            if self._closed:
+            current = self._members.get(node_id)
+            if (self._closed or current is None or current.boot_id != boot_id
+                    or current.probe_token != token):
+                return
+            if value is None and error == "busy":
+                self.stats.probe_busy += 1
+                done(None)
                 return
             ok = (value is not None and value.get("node_id") == node_id
                   and value.get("boot_id") == boot_id)
             if ok and value is not None:
                 inc = value.get("incarnation")
-                current = self._members.get(node_id)
-                if (current is not None and type(inc) is int and inc > current.incarnation):
+                if type(inc) is int and current.incarnation < inc <= mesh_model._MAX_COUNTER:
                     current.incarnation = inc
                     self._emit_safe(NodeRefuted(node_id, boot_id, inc))
                     self.stats.refutations += 1
@@ -444,17 +462,19 @@ class Membership:
         self.stats.wakes += 1
         for member in self._members.values():
             member.last_heard = now + self.config.wake_grace_s - self.config.suspect_after_s
-            if member.status == SUSPECT:
-                member.status, member.probing = ALIVE, False
+            self._clear_suspicion(member, refuted=False)
         self._beacon.notify_wake()
 
     def _begin_probe(self, member: Member) -> None:
         member.probing = True
         token = self._next_token(member)
 
-        def direct(alive: bool) -> None:
+        def direct(alive: bool | None) -> None:
             current = self._members.get(member.node_id)
             if current is None or current.probe_token != token:
+                return
+            if alive is None:
+                current.probing = False  # retry on a later normal tick
                 return
             if alive:
                 current.probing = False
@@ -492,7 +512,7 @@ class Membership:
         self._rpc.call(helper.endpoint, "pingreq", {"target": node_id}, reply,
                        self.config.probe_timeout_s)
 
-    def _indirect_verdict(self, node_id: str, token: int, alive: bool,
+    def _indirect_verdict(self, node_id: str, token: int, alive: bool | None,
                           *, indirect: bool = False) -> None:
         member = self._members.get(node_id)
         if not alive or member is None or member.probe_token != token:
