@@ -20,6 +20,7 @@ import portal_dispatch
 import portal_picture
 import portal_service
 import portal_tracks
+import portal_track_choices
 import settings
 import settings_catalog
 import peer_discovery_ui
@@ -307,7 +308,7 @@ class PortalController:
             can_select_subtitle_track = bool(
                 raw_subtitle_tracks and action_state.can_select_subtitle_track(
                     w.session, w.external, w.busy, media))
-            track_set = portal_tracks.choices(
+            track_set = portal_track_choices.choices(
                 media, media_matches, media_key=media_key, generation=track_generation,
                 audio_selected=(getattr(session_state, "audio_track_index", -1)
                                 if session_state is not None else -1),

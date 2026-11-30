@@ -27,7 +27,7 @@ from typing import Callable
 
 import action_state
 import actions
-import portal_tracks
+import portal_track_choices
 import command_trace
 import picture_adjustments
 
@@ -567,7 +567,7 @@ def run_mutation(controller: object, fence: CommandFence,
         state = getattr(getattr(controller, "session", None), "state", None)
         media_matches = bool(media is not None and state is not None
                              and str(getattr(media, "path", "")) == state.file)
-        index, reason = portal_tracks.resolve_choice(
+        index, reason = portal_track_choices.resolve_choice(
             media, media_matches, media_key=str(getattr(media, "path", "")),
             generation=envelope.expected_session_id, kind="audio",
             requested=envelope.payload["track_id"], can_change=can_change)
@@ -585,7 +585,7 @@ def run_mutation(controller: object, fence: CommandFence,
         state = getattr(getattr(controller, "session", None), "state", None)
         media_matches = bool(media is not None and state is not None
                              and str(getattr(media, "path", "")) == state.file)
-        index, reason = portal_tracks.resolve_choice(
+        index, reason = portal_track_choices.resolve_choice(
             media, media_matches, media_key=str(getattr(media, "path", "")),
             generation=envelope.expected_session_id, kind="subtitle",
             requested=envelope.payload["track_id"], can_change=can_change)

@@ -122,6 +122,7 @@ def test_server_snapshot_uses_tracked_source_playback_rate():
         "portal_commands": __import__("portal_commands"),
         "portal_picture": __import__("portal_picture"),
         "portal_tracks": __import__("portal_tracks"),
+        "portal_track_choices": __import__("portal_track_choices"),
         "recovery_view": __import__("recovery_view"),
     }
     exec(compile("class Window:\n" + textwrap.indent(method, "    "),
