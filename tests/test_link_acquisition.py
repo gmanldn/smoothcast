@@ -119,6 +119,32 @@ def test_torrent_rejects_private_and_oversized_metadata():
     assert exc.value.status == 413
 
 
+def test_acquired_media_must_be_private_regular_single_link_inside_staging(tmp_path):
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    outside = tmp_path / "outside.mp4"
+    outside.write_bytes(b"media")
+
+    linked = staging / "linked.mp4"
+    try:
+        linked.hardlink_to(outside)
+    except OSError as exc:
+        pytest.skip(f"filesystem cannot create hard links: {exc}")
+    with pytest.raises(acquisition.LinkError):
+        acquisition._safe_media(staging, linked)
+
+    alias = staging / "alias.mp4"
+    alias.symlink_to(outside)
+    with pytest.raises(acquisition.LinkError):
+        acquisition._safe_media(staging, alias)
+
+    escaped = tmp_path / "escaped.mp4"
+    escaped.write_bytes(b"media")
+    with pytest.raises(acquisition.LinkError):
+        acquisition._safe_media(staging, escaped)
+    assert outside.read_bytes() == b"media"
+
+
 class FakeProvider:
     def __init__(self):
         self.started = threading.Event()
