@@ -484,6 +484,21 @@ def flush_activity() -> int:
         return 0
 
 
+def note_shutdown(*, path: Path | None = None) -> None:
+    """Best-effort final activity note: flush the queue, then record the stop (#822).
+
+    Called from the application's shutdown path. It never raises and never
+    creates a database: with no initialized store it is a no-op.
+    """
+    try:
+        flush_activity()
+        target = Path(path) if path is not None else database_path()
+        if target.exists():
+            append_activity("application_stop", path=target)
+    except Exception:  # noqa: BLE001 - shutdown diagnostics must never raise
+        return
+
+
 def recent_activity(*, path: Path | None = None, limit: int = 100) -> list[dict[str, Any]]:
     """Read newest activity first, with a caller-bounded result size."""
     if not 1 <= limit <= ACTIVITY_LIMIT:
