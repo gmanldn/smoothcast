@@ -33,11 +33,16 @@ def load_mixin(async_jobs, ffprobe):
 
 
 def load_move_queue():
-    """Load the GTK-free queue move handler from its production source."""
+    """Load the GTK-free queue move handler from its production source.
+
+    Search every class in the module: the handler moved from a mixin into
+    ``QueueRowController``, and unrelated data classes now precede it.
+    """
     source = pathlib.Path(__file__).parents[1] / "src" / "queue_row_ui.py"
     tree = ast.parse(source.read_text())
-    cls = next(node for node in tree.body if isinstance(node, ast.ClassDef))
-    method = next(node for node in cls.body
+    method = next(node
+                  for cls in tree.body if isinstance(cls, ast.ClassDef)
+                  for node in cls.body
                   if isinstance(node, ast.FunctionDef) and node.name == "_move_queue")
     namespace = {"playlist_control": playlist_control,
                  "room_events": room_events, "secrets": secrets}
