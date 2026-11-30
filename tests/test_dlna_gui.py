@@ -14,6 +14,10 @@ class DlnaGuiContracts(unittest.TestCase):
         self.assertRegex(scan, r"castctl\.scan\b")
         self.assertRegex(scan, r"dlna\.discover\b")
         self.assertIn("Async.run(work", scan)
+        self.assertIn("task_runtime.shared()", scan)
+        self.assertIn('runtime.scope(deadline=31.0)', scan)
+        self.assertIn('runtime.submit("network", scope', scan)
+        self.assertIn("scope.cancel()", scan)
         done = METHODS["_scan_done"]
         self.assertIn("self._dlna_by_key", done)
         self.assertIn("DLNA FOUND", done)
