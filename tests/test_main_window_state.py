@@ -19,7 +19,7 @@ from types import SimpleNamespace
 SRC = pathlib.Path(__file__).parents[1] / "src" / "cast_control.py"
 
 BUSINESS_STATE = frozenset({
-    "ab_repeat", "cfg",
+    "cfg",
     "local_playback", "media", "meter",
     "monitor", "preview", "session",
     "tracker", "update_notice",
@@ -176,6 +176,26 @@ def test_url_cast_ownership_properties_forward_to_playback_status():
     assert proxy._url_cast_url == "https://media.example/movie.m3u8"
     assert proxy._url_cast_seen is True
     assert proxy._playback_status.url_cast_seen is True
+
+
+def test_ab_repeat_is_owned_by_playback_status_state():
+    source = SRC.read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    window = next(node for node in tree.body
+                  if isinstance(node, ast.ClassDef) and node.name == "MainWindow")
+    method = next(node for node in window.body
+                  if isinstance(node, ast.FunctionDef) and node.name == "ab_repeat")
+    definition = textwrap.indent("\n".join(source.splitlines()[
+        method.decorator_list[0].lineno - 1:method.end_lineno]), "    ")
+    namespace = {}
+    exec(compile("class PlaybackProxy:\n" + definition, "<playback-proxy>", "exec"), namespace)
+    proxy = namespace["PlaybackProxy"]()
+    value = object()
+    proxy._playback_status = SimpleNamespace(ab_repeat=value)
+    assert proxy.ab_repeat is value
+
+    state = (SRC.parents[0] / "playback_status_state.py").read_text(encoding="utf-8")
+    assert "ab_repeat: ab_repeat.ABRepeat = field(default_factory=ab_repeat.ABRepeat)" in state
 
 
 def test_stream_watchdog_property_forwards_to_playback_status():

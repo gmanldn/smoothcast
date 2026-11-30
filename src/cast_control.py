@@ -24,7 +24,6 @@ import streamer
 import smoothcast_assets
 import stream_watchdog
 import audio_monitor
-import ab_repeat
 import responsive_layout
 import gui_test_safety
 from cast_portal import PortalController
@@ -183,7 +182,6 @@ class MainWindow(UiMixin, SessionMixin, Adw.ApplicationWindow):
         self._dlna_cancel: threading.Event | None = None
         self._scan_again = False
         self.tracker = PositionTracker()
-        self.ab_repeat = ab_repeat.ABRepeat()
         self._volume_job: int | None = None
         self._volume_target: str | None = None
         self._volume_user_ts = 0.0
@@ -351,6 +349,10 @@ class MainWindow(UiMixin, SessionMixin, Adw.ApplicationWindow):
     @property
     def _stream_watchdog(self) -> stream_watchdog.StreamWatchdog:
         return self._playback_status.stream_watchdog
+
+    @property
+    def ab_repeat(self) -> object:
+        return self._playback_status.ab_repeat
 
     @property
     def devices(self) -> list:
