@@ -57,9 +57,9 @@ AUDIO_SUFFIXES = frozenset({
 # buffered. FFmpeg transcodes with ``-readrate``, so on a LAN the transfer
 # stays well ahead of playback and never catches the end of the file.
 EARLY_CAST_MIN_BYTES = early_cast_policy.FLOOR_BYTES
-# A busy or slow host (409/503) retries early casting on later chunks this
-# many times before it falls back to casting the finished file.
-EARLY_CAST_MAX_RETRIES = 6
+# Retry transient receiver contention at a bounded rate, not a bounded
+# number of chunks: a fast LAN must not exhaust the playback opportunity.
+EARLY_CAST_RETRY_INTERVAL = 0.5
 _EARLY_CAST_SUFFIXES = frozenset({".mkv", ".ts", ".webm", ".mpeg", ".mpg"})
 _INDEXED_SUFFIXES = frozenset({".mp4", ".m4v", ".mov"})
 _MP4_SCAN_LIMIT = 64 * 1024 * 1024
@@ -260,7 +260,7 @@ class _Upload:
     dispatch_queue_only: bool | None = None
     # "idle" -> "requested" -> "active"/"declined"; early casting state.
     early_cast: str = "idle"
-    early_retries: int = 0
+    early_retry_at: float = 0.0
     mp4_index_cursor: _Mp4IndexCursor = field(default_factory=_Mp4IndexCursor)
     keep_partial: bool = False
     queue_only: bool = False
@@ -819,17 +819,16 @@ class UploadManager:
                         transient: bool = False) -> None:
         """Record whether the GUI accepted an early-cast request for an upload.
 
-        ``transient`` (host busy or slow) re-arms the request for the next
-        acknowledged chunk, a bounded number of times, instead of declining.
+        ``transient`` (host busy or slow) re-arms the request after a short
+        cooldown until the transfer finishes, without flooding the receiver.
         """
         with self._lock:
             upload = self._uploads.get(upload_id)
         if upload is None:
             return
         with upload.lock:
-            if (not accepted and transient and upload.early_cast == "requested"
-                    and upload.early_retries < EARLY_CAST_MAX_RETRIES):
-                upload.early_retries += 1
+            if not accepted and transient and upload.early_cast == "requested":
+                upload.early_retry_at = self._clock() + EARLY_CAST_RETRY_INTERVAL
                 upload.early_cast = "idle"
             elif upload.early_cast == "requested":
                 upload.early_cast = "active" if accepted else "declined"
@@ -941,7 +940,8 @@ class UploadManager:
         has enough buffered bytes and a complete progressive container index.
         """
         if (upload.audio_only or upload.queue_only or upload.early_cast != "idle"
-                or upload.received >= upload.size):
+                or upload.received >= upload.size
+                or self._clock() < upload.early_retry_at):
             return False
         if self._early_cast_min_bytes < early_cast_policy.FLOOR_BYTES:
             # An explicit small floor (tiny media, tests) keeps the plain byte rule.
