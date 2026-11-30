@@ -10,6 +10,7 @@ import bookmarks
 import fingerprint
 import watch_history
 from cast_widgets import Async, fmt_time, save_config
+from settings import TrackSettings
 
 
 class BookmarkUiMixin:
@@ -156,8 +157,8 @@ class BookmarkUiMixin:
         if not duration and previewing:
             duration = self.queue_durations.get(path, 0.0)
         tracks = {
-            "audio": (self.cfg.get("audio_track_by_file") or {}).get(path),
-            "subtitle": (self.cfg.get("subtitle_track_by_file") or {}).get(path),
+            "audio": TrackSettings.from_config(self.cfg).audio_by_file.get(path),
+            "subtitle": TrackSettings.from_config(self.cfg).subtitle_by_file.get(path),
         }
         stamp = watch_history.fingerprint(path)
         content_key = fingerprint.KEYS.get(path)   # non-blocking; None until hashed
