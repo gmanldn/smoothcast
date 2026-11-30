@@ -18,7 +18,7 @@ from typing import Literal
 Code = Literal[
     "allowed", "unknown_node", "node_unhealthy", "sha_not_verified",
     "quorum_at_risk", "active_receiver_owned", "sole_source",
-    "writer_needs_transfer",
+    "writer_needs_transfer", "schema_regression",
 ]
 _MESSAGES = {
     "allowed": "The node may be drained and activated.",
@@ -29,6 +29,7 @@ _MESSAGES = {
     "active_receiver_owned": "This node owns the active receiver; hand playback over first.",
     "sole_source": "This node is the only source for an active transfer.",
     "writer_needs_transfer": "Transfer leadership to a healthy voter before updating the writer node.",
+    "schema_regression": "The staged build uses an older on-disk schema than the running build.",
 }
 
 
@@ -114,4 +115,30 @@ def admit_step(nodes: tuple[NodeState, ...], target_id: str, *,
         # slice); admitting it here would risk two writers during the step.
         return _result("writer_needs_transfer")
 
+    return _result("allowed", allowed=True)
+
+
+@dataclass(frozen=True)
+class StagedBuild:
+    """A staged immutable build: its exact SHA and on-disk schema version."""
+
+    sha: str
+    schema: int
+
+
+def verify_staged(build: StagedBuild | None, *, expected_sha: str,
+                  committed_schema: int) -> Admission:
+    """Confirm a staged build before activation: exact SHA, then schema.
+
+    The staged build must match the exact qualified SHA and must not use an
+    older on-disk schema than the running build (which could not read forward
+    data). An equal or newer schema is allowed; migration happens on activation.
+    """
+    if (not isinstance(expected_sha, str) or not expected_sha
+            or not isinstance(build, StagedBuild)
+            or not isinstance(build.sha, str) or build.sha != expected_sha
+            or type(build.schema) is not int or type(committed_schema) is not int):
+        return _result("sha_not_verified")
+    if build.schema < committed_schema:
+        return _result("schema_regression")
     return _result("allowed", allowed=True)
