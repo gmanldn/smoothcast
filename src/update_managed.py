@@ -3,7 +3,13 @@ from __future__ import annotations
 
 
 def managed_facts(app_root) -> tuple[str | None, str | None, str | None]:
-    """(active, previous, journal state) of a managed install, else all None.
+    """Compatibility view of the activation record."""
+    active, previous, state, _target = managed_snapshot(app_root)
+    return active, previous, state
+
+
+def managed_snapshot(app_root) -> tuple[str | None, str | None, str | None, str | None]:
+    """(active, previous, journal state, journal target) of a managed install.
 
     A generation or a flat installed process awaiting its first managed switch
     can observe the activation record; checkouts and unreadable records cannot.
@@ -15,15 +21,16 @@ def managed_facts(app_root) -> tuple[str | None, str | None, str | None]:
     elif not (app / ".git").exists() and (app / "src" / ".smoothcast-build").is_file():
         install = app
     else:
-        return None, None, None
+        return None, None, None, None
     setup = Path(__file__).resolve().parent.parent / "setup"
     try:
         ma = _load_setup_module(setup, "managed_activation", "managed_generations")
         ref = ma.read_active(install)
         journal = ma._load_journal(install)
-        return ref["current"], ref["previous"], journal["state"] if journal else None
+        return (ref["current"], ref["previous"], journal["state"] if journal else None,
+                journal["to"] if journal else None)
     except Exception:  # noqa: BLE001 - unreadable journal means unknown state
-        return None, None, None
+        return None, None, None, None
 
 
 def _load_setup_module(setup, name: str, *deps: str):

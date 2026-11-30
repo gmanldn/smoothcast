@@ -33,10 +33,10 @@ def facts_for_preferences(cfg: dict, *, root, playing: bool = False,
     """
     import version
     from settings import UpdateSettings
-    from update_managed import managed_facts
+    from update_managed import managed_snapshot
     prefs = UpdateSettings.from_config(cfg)
     app = Path(root)
-    active, previous, journal_state = managed_facts(app)
+    active, previous, journal_state, journal_target = managed_snapshot(app)
     running = version.RUNNING_REVISION
     installed = not (app / ".git").exists()
     scheduled = installed and prefs.channel == "develop" and cfg.get("auto_update_installed") is True
@@ -52,6 +52,7 @@ def facts_for_preferences(cfg: dict, *, root, playing: bool = False,
         running_version=version.__version__,
         running_commit=running,
         active_commit=active, previous_commit=previous, journal_state=journal_state,
+        journal_target=journal_target,
         channel=prefs.channel, checks_enabled=prefs.check_releases or scheduled,
         require_signature=prefs.verify_release,
         candidate=staged, staged_commit=staged, pinned=staged is not None, qualified=qualified,

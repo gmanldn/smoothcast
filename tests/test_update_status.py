@@ -369,3 +369,38 @@ def test_flat_running_install_observes_first_managed_activation(tmp_path, monkey
     assert facts.running_commit == A and facts.active_commit == B
     (tmp_path / ".git").mkdir()
     assert uf.facts_for_preferences({}, root=tmp_path, stage_root=tmp_path / "none").active_commit is None
+
+
+def test_rolled_back_candidate_is_not_advertised_as_ready_again():
+    failed = dict(journal_state="rolled_back", journal_target=B,
+                  active_commit=A, phase="staged", candidate=B, staged_commit=B,
+                  pinned=True, qualified=True)
+    status = d(**failed)
+    assert status.state == "rolled_back"
+    assert "bbbbbbb" in status.detail
+    assert "restart_now" not in status.actions
+    failed.update(candidate=C, staged_commit=C)
+    assert d(**failed).state == "ready"
+
+
+def test_awaiting_launch_is_not_a_confirmed_running_update():
+    status = d(journal_state="awaiting_launch", journal_target=B, active_commit=B)
+    assert status.state == "awaiting_launch"
+    assert not status.running_new_version
+    assert "restart_now" not in status.actions
+
+
+def test_preferences_preserve_exact_failed_target_from_journal(tmp_path, monkeypatch):
+    import update_managed
+    import version
+
+    monkeypatch.setattr(version, "RUNNING_REVISION", A)
+    monkeypatch.setattr(update_managed, "managed_snapshot",
+                        lambda _root: (A, None, "rolled_back", B))
+    stage = tmp_path / "stage"
+    (stage / B[:12]).mkdir(parents=True)
+    (stage / "staged.json").write_text(
+        '{"commit": "%s", "qualified": true}' % B, encoding="utf-8")
+    facts = uf.facts_for_preferences({}, root=tmp_path, stage_root=stage)
+    assert facts.journal_target == B
+    assert us.describe(facts).state == "rolled_back"
