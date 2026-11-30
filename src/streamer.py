@@ -930,10 +930,10 @@ def _terminate(proc) -> None:
     try:
         proc.terminate()
         proc.wait(timeout=4)
-    except Exception:
+    except (OSError, subprocess.SubprocessError):
         try:
             proc.kill()
-        except Exception:
+        except (OSError, subprocess.SubprocessError):
             pass
 
 
@@ -2614,7 +2614,7 @@ class Session:
             if (self.caster is not None and self.caster.stdout is not None
                     and self.caster.poll() is not None):
                 output = self.caster.stdout.read()
-        except Exception:
+        except Exception:  # noqa: BLE001 - best-effort diagnostics; a catt read must never break a cast
             pass
         return (output or fallback).strip()[-300:]
 
