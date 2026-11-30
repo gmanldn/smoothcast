@@ -170,3 +170,55 @@ def test_startup_rejects_invalid_segment_after_the_readiness_prefix(
     for name in entries[:2]:
         (tmp_path / name).write_bytes(b"segment")
     assert not session._first_segments_ready(playlist)
+
+
+def _fake_clock():
+    sleeps = []
+    now = [0.0]
+    clock = mock.Mock()
+    clock.monotonic.side_effect = lambda: now[0]
+
+    def sleep(delay):
+        sleeps.append(delay)
+        now[0] += delay
+
+    clock.sleep.side_effect = sleep
+    return clock, sleeps
+
+
+def _waiting_session(monkeypatch, ready):
+    session = streamer.Session()
+    session.ffmpeg = None
+    clock, sleeps = _fake_clock()
+    monkeypatch.setattr(streamer, "time", clock)
+    monkeypatch.setattr(session, "_read_progress",
+                        lambda: mock.Mock(out_time=0.0, frame=None))
+    monkeypatch.setattr(session, "_first_segments_ready", ready)
+    return session, sleeps
+
+
+def test_already_ready_prefix_incurs_zero_sleeps(monkeypatch):
+    ready = mock.Mock(return_value=True)
+    session, sleeps = _waiting_session(monkeypatch, ready)
+
+    assert session._wait_for_segments(30) is True
+    assert ready.call_count == 1 and sleeps == []
+
+
+def test_wait_for_segments_accepts_at_the_first_eligible_check(monkeypatch):
+    ready = mock.Mock(side_effect=[False, False, True])
+    session, sleeps = _waiting_session(monkeypatch, ready)
+
+    assert session._wait_for_segments(30) is True
+    assert ready.call_count == 3  # checked on entry and at each wake
+    assert sleeps == [0.25, 0.25]  # never sleeps after the eligible check
+
+
+def test_wait_for_segments_never_accepts_below_the_minimum(monkeypatch):
+    ready = mock.Mock(return_value=False)
+    session, sleeps = _waiting_session(monkeypatch, ready)
+    session.ffmpeg = mock.Mock(poll=lambda: None)  # still encoding, no segments yet
+
+    assert session._wait_for_segments(1.0) is False
+    assert ready.call_count == 4  # t=0, 0.25, 0.5, 0.75
+    assert sleeps == [0.25, 0.25, 0.25, 0.25]
