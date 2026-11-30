@@ -435,7 +435,7 @@ class CacheWriter:
         finally:
             self._write(self._cache.close)
 
-    def _write(self, operation: Callable[[], None]) -> None:
+    def _write(self, operation: Callable[[], object]) -> None:
         try:
             operation()
         except Exception as exc:  # noqa: BLE001 - cache is advisory, failure must not kill networking
