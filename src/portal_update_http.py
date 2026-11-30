@@ -6,6 +6,8 @@ status. 503 until the app attaches an ``UpdateRunner`` as ``server.update_runner
 """
 from __future__ import annotations
 
+import portal_routing
+
 
 PATHS = {"/api/update"}
 
@@ -19,8 +21,13 @@ def _is_host(handler) -> bool:
 def route(handler, method: str, path: str) -> bool:
     if path not in PATHS or method not in ("GET", "POST"):
         return False
-    if not handler._authenticated(csrf=method == "POST"):
-        handler._error(401, "Enter the PIN shown in SmoothCast")
+    policy = portal_routing.match(method, path)
+    if policy is None:
+        return False
+    if policy.auth and not handler._authorized(path, method, csrf=policy.csrf):
+        return True
+    # POST is throttled by the caller's route gate; GET reaches this module first.
+    if method == "GET" and policy.throttle and handler._throttle(policy.throttle):
         return True
     runner = getattr(handler.server, "update_runner", None)
     if runner is None:
