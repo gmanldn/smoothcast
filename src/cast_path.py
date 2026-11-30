@@ -25,7 +25,6 @@ import dlna
 import errors
 import fingerprint
 import hdr_tonemap
-import install_store
 import low_end_policy
 import picture_adjustments
 import playback_state
@@ -47,6 +46,7 @@ class CastPathMixin:
         None means the background preparation was submitted, not that the
         receiver is playing. Desktop callers already receive toast feedback.
         """
+        import install_store  # deferred: keep the SQLite activity store out of the GUI start path (#463)
         install_store.record_event("cast_start")
         # None resumes; zero rewinds.
         offset = playback_state.start_offset(

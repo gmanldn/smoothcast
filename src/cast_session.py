@@ -18,10 +18,8 @@ from cast_session_controls import SessionControlsMixin
 
 import time
 
-import cast_recovery
 import castctl
 import command_trace
-import install_store
 
 import dlna
 
@@ -105,6 +103,7 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
             self._refresh_controls()
             return
         self._record_watch("stop")
+        import install_store  # deferred: keep the SQLite activity store out of the GUI start path (#463)
         install_store.record_event("cast_stop")
         self.busy = True
         self._refresh_controls()
@@ -953,6 +952,8 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
 
 
     def _cast_failed(self, message: str) -> None:
+        import cast_recovery  # deferred: recovery planning is off the GUI start path (#463)
+        import install_store  # deferred: keep the SQLite activity store out of the GUI start path (#463)
         self._playback_attempt = object()
         # A controlled result vocabulary only: never the raw message (may hold a path).
         install_store.record_event("cast_failure")
