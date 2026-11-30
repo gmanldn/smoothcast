@@ -41,6 +41,43 @@ def test_concurrency_is_bounded_per_class():
     rt.shutdown()
 
 
+def test_stress_slow_tasks_bound_threads_and_leave_no_workers():
+    rt = tr.Runtime(limits={"network": 2})
+    release = threading.Event()
+    started = threading.Event()
+    live, peak, lock = [0], [0], threading.Lock()
+
+    def work(_scope):
+        with lock:
+            live[0] += 1
+            peak[0] = max(peak[0], live[0])
+            if live[0] == 2:
+                started.set()
+        release.wait(3)
+        with lock:
+            live[0] -= 1
+
+    try:
+        futures = [rt.submit("network", rt.scope(), work) for _ in range(100)]
+        assert all(future is not None for future in futures)
+        assert started.wait(2)
+        workers = [thread for thread in threading.enumerate()
+                   if thread.name.startswith("sc-network")]
+        assert len(workers) <= 2
+        release.set()
+        assert all(future.result(5) is None for future in futures)
+        assert peak[0] <= 2
+        assert rt.shutdown(budget=1.0)
+        deadline = time.monotonic() + 1.0
+        while time.monotonic() < deadline and any(
+                thread.name.startswith("sc-network") for thread in threading.enumerate()):
+            time.sleep(0.01)
+        assert not any(thread.name.startswith("sc-network") for thread in threading.enumerate())
+    finally:
+        release.set()
+        rt.shutdown(budget=1.0)
+
+
 def test_cancelled_scope_skips_pending_work_and_swallows_callbacks():
     got = []
     rt = tr.Runtime(limits={"cpu": 1})
