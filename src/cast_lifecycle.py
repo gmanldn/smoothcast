@@ -114,8 +114,11 @@ class LifecycleController(LifecycleActionsController):
             session, w.session = w.session, None
             device = w._device()
             runtime = task_runtime.shared()
-            runtime.submit("media", runtime.scope(),
-                           lambda _scope: session.stop(device))
+            runtime.spawn_daemon(
+                "cast-session-stop", runtime.scope(),
+                lambda _scope: session.stop(device),
+                thread_name="smoothcast-cast-session-stop", daemon=False,
+                run_after_cancel=True)
         plan.run("activity", _record_activity_shutdown)
         w._finish_shutdown()
         return False

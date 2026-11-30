@@ -203,6 +203,26 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(obj.saved, 1)
         self.assertEqual(obj.cfg["window_width"], 1000)
 
+    def test_session_cleanup_starts_even_when_media_pool_is_saturated(self):
+        runtime = task_runtime.Runtime(limits={"network": 1, "disk": 1, "cpu": 1, "media": 1})
+        occupied, release, stopped = threading.Event(), threading.Event(), threading.Event()
+        runtime.submit("media", runtime.scope(),
+                       lambda _scope: (occupied.set(), release.wait(3)))
+        self.assertTrue(occupied.wait(1))
+        obj = window(keep=False)
+        obj._cast_starting = False
+        session = mock.Mock(mode="transcode")
+        session.stop.side_effect = lambda *_args: stopped.set()
+        obj.session = session
+        try:
+            with mock.patch.object(task_runtime, "_SHARED", runtime):
+                self.assertFalse(obj._on_close(None))
+                self.assertTrue(stopped.wait(1), "session stop waited behind saturated media work")
+        finally:
+            release.set()
+            self.assertTrue(runtime.shutdown(budget=1.0))
+        session.stop.assert_called_once_with("Test TV")
+
     def test_keep_streaming_preserves_cast_but_never_dlna_server(self):
         for mode, stopped in (("transcode", False), ("dlna", True)):
             with self.subTest(mode=mode):
