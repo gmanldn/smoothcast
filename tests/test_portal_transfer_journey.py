@@ -61,6 +61,7 @@ const el={transferSteps:{children:steps},uploadQueue:{checked:true},
   transferDestination:{},transferPercent:{},transferBytes:{},transferRate:{},
   transferEta:{},transferStage:{},uploadProgress:{max:1,value:0}};
 const $=id=>el[id];
+let batchCastTargetName=null;  // selected cast target; declared later on the real page
 function localUploadProgress(){}  // list painting lives outside the extracted slice
 """
     checks = """
@@ -81,6 +82,11 @@ assert.equal(el.transferPercent.textContent,"100%");
 assert(steps[3].classList.contains("active"));
 assert.equal(steps[3].attrs["aria-current"],"step");
 assert.equal(el.transferDestination.textContent,"TV or speaker (pending)");
+batchCastTargetName="Living Room TV";
+transferView("verify",10485760,10485760);
+assert.equal(el.transferDestination.textContent,
+  "Living Room TV (requested; playback unconfirmed)","selected target must be shown");
+batchCastTargetName=null;
 transferView("deliver",10485760,10485760);
 assert(steps[4].classList.contains("active"));
 transferView("transfer",10485761,10485760);
