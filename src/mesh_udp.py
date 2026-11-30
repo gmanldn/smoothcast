@@ -12,6 +12,7 @@ GTK-free. The simulator in ``tests/mesh_sim.py`` stands in for both in tests.
 """
 from __future__ import annotations
 
+from collections import deque
 from collections.abc import Callable
 import heapq
 import itertools
@@ -30,6 +31,8 @@ from mesh_ports import Datagram
 GROUP = "239.255.83.67"
 READ_SIZE = 1024                   # larger than MAX_DATAGRAM so oversize is detectable
 MAX_TIMERS_PER_TURN = 64
+MAX_URGENT_PENDING = 16
+MAX_URGENT_PER_TURN = 8
 HEALTH_STALL_S = 5.0
 
 
@@ -53,6 +56,7 @@ class MeshLoop:
         self._lock = threading.Lock()
         self._heap: list[tuple[float, int, _Timer, Callable[[], None]]] = []
         self._counter = itertools.count()
+        self._urgent: deque[Callable[[], None]] = deque()
         self._selector = selectors.DefaultSelector()
         self._wake_r, self._wake_w = socket.socketpair()
         self._wake_r.setblocking(False)
@@ -85,6 +89,16 @@ class MeshLoop:
 
     def call_soon_threadsafe(self, callback: Callable[[], None]) -> None:
         self.call_later(0.0, callback)
+
+    def call_soon_urgent(self, callback: Callable[[], None]) -> bool:
+        """Bounded reserved lane; False means not admitted, never silently queued."""
+        with self._lock:
+            if (self._closed or (self._thread is not None and not self._running)
+                    or len(self._urgent) >= MAX_URGENT_PENDING):
+                return False
+            self._urgent.append(callback)
+        self._wake()
+        return True
 
     # -- readers ---------------------------------------------------------------
     def add_reader(self, sock: socket.socket, callback: Callable[[], None]) -> None:
@@ -131,6 +145,7 @@ class MeshLoop:
             for _, _, timer, _ in self._heap:
                 timer.cancel()
             self._heap.clear()
+            self._urgent.clear()
         if self._scope is not None:
             self._scope.cancel()
         if thread is not None:
@@ -160,7 +175,8 @@ class MeshLoop:
                 with self._lock:
                     while self._heap and self._heap[0][2].cancelled:
                         heapq.heappop(self._heap)
-                    timeout = (max(0.0, self._heap[0][0] - time.monotonic())
+                    timeout = (0.0 if self._urgent else
+                               max(0.0, self._heap[0][0] - time.monotonic())
                                if self._heap else 1.0)
                 try:
                     events = self._selector.select(min(timeout, 1.0))
@@ -171,6 +187,17 @@ class MeshLoop:
                         self._record_error(exc)
                     return
                 self._last_progress = time.monotonic()
+                # A bounded urgent burst precedes routine socket/timer work.
+                # Always give normal work a turn even under continuous probes.
+                for _ in range(MAX_URGENT_PER_TURN):
+                    with self._lock:
+                        if not self._running:
+                            return
+                        if not self._urgent:
+                            break
+                        callback = self._urgent.popleft()
+                    if self._running:
+                        self._guard(callback)
                 for key, _mask in events:
                     if not self._running:
                         return
