@@ -38,8 +38,11 @@ def start_setup(on_done) -> None:
             on_done(*result)
 
     rt = task_runtime.shared()
+    # The qualifying subprocess has a 30s timeout; leave a small bound for
+    # wrapper creation and cleanup while keeping shutdown cancellation owned.
+    scope = rt.scope(deadline=35.0)
     # A closed runtime or cancelled scope rejects admission; report that here so
     # the caller's button/spinner is released instead of waiting for a worker
     # that was never queued.
-    if rt.submit("disk", rt.scope(), lambda _s: setup_and_qualify(), finish) is None:
+    if rt.submit("disk", scope, lambda _s: setup_and_qualify(), finish) is None:
         on_done(False, "Setup could not start because SmoothCast is shutting down.")

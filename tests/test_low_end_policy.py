@@ -106,6 +106,32 @@ def test_background_probe_does_not_block_ui_and_is_singleflight(tmp_path):
                               identity="M", runner=runner) is False
 
 
+def test_deadline_scope_cancelled_before_start_releases_singleflight(monkeypatch, tmp_path):
+    from concurrent.futures import Future
+    import task_runtime
+
+    class Scope:
+        def cancel(self):
+            pass
+
+    class Runtime:
+        def scope(self, *, deadline):
+            self.deadline = deadline
+            return Scope()
+
+        def submit(self, work_class, _scope, _work):
+            assert work_class == "cpu"
+            self.future = Future()
+            return self.future
+
+    runtime = Runtime()
+    monkeypatch.setattr(task_runtime, "shared", lambda: runtime)
+    assert low.schedule_probe(enabled=True, path=tmp_path / "queued.json", identity="M")
+    assert runtime.deadline == 50.0 and low._running
+    runtime.future.cancel()
+    assert not low._running
+
+
 def test_worker_failure_records_conservative_retry_without_crashing(tmp_path):
     cache = tmp_path / "state.json"
     with mock.patch.object(low.benchmark, "run_probe", return_value=None):

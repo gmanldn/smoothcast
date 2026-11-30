@@ -183,8 +183,11 @@ def schedule_probe(*, enabled: bool, path: Path | None = None,
             return False
         _running = True
 
-    def work() -> None:
+    started = threading.Event()
+
+    def work(_scope: task_runtime.Scope) -> None:
         global _running
+        started.set()
         try:
             try:
                 measured = benchmark.run_probe(
@@ -201,10 +204,21 @@ def schedule_probe(*, enabled: bool, path: Path | None = None,
             with _lock:
                 _running = False
 
-    if task_runtime.shared().submit("cpu", task_runtime.shared().scope(), lambda _scope: work()) is None:
+    runtime = task_runtime.shared()
+    scope = runtime.scope(deadline=50.0)  # benchmark subprocess is bounded to 45s
+    future = runtime.submit("cpu", scope, work)
+    if future is None:
         with _lock:
             _running = False
         return False
+
+    def rejected_before_start(_future) -> None:
+        global _running
+        if not started.is_set():
+            with _lock:
+                _running = False
+
+    future.add_done_callback(rejected_before_start)
     return True
 
 
