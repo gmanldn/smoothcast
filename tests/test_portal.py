@@ -502,8 +502,9 @@ def test_restarted_room_can_publish_recovered_queue_but_rejects_old_cookie(tmp_p
         new_room.close()
 
 
+@pytest.mark.parametrize("queue_only", [True, False])
 def test_restarted_portal_rebinds_and_resumes_only_the_durable_upload_prefix(
-        tmp_path, monkeypatch):
+        tmp_path, monkeypatch, queue_only):
     import portal_uploads
 
     monkeypatch.setattr(portal_uploads, "CHECKPOINT_BYTES", 3)
@@ -517,7 +518,7 @@ def test_restarted_portal_rebinds_and_resumes_only_the_durable_upload_prefix(
         assert status == 200
         origin = f"http://{first.host}"
         status, raw, _ = first.request(
-            "POST", "/api/uploads", {"name": "film.mkv", "size": 6},
+            "POST", "/api/uploads", {"name": "film.mkv", "size": 6, "queue": queue_only},
             cookie=old_cookie, csrf=session["csrf"], origin=origin)
         assert status == 201
         upload_id = decode(raw)["id"]
@@ -547,6 +548,7 @@ def test_restarted_portal_rebinds_and_resumes_only_the_durable_upload_prefix(
             "GET", f"/api/uploads/{upload_id}", cookie=new_cookie)
         assert status == 200
         assert (decode(raw)["received"], decode(raw)["committed"]) == (3, 3)
+        assert decode(raw)["queue_only"] is True
 
         status, raw, _ = recovered.request(
             "PUT", f"/api/uploads/{upload_id}", b"def", cookie=new_cookie,
