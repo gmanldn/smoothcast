@@ -178,7 +178,11 @@ class RoomJournal:
                     self.recovery_error = "journal_quarantined"
                     self._write_uncertain = True
                     return []
-                with self.path.open("rb") as handle:
+                try:
+                    handle = self.path.open("rb")
+                except FileNotFoundError:
+                    return []
+                with handle:
                     size = os.fstat(handle.fileno()).st_size
                     if not size:
                         return []
@@ -232,8 +236,6 @@ class RoomJournal:
                 if consumed != size:
                     self._truncate(consumed)
                 return records
-        except FileNotFoundError:
-            return []
         except (OSError, ValueError, RecursionError):
             self.recovery_error = "journal_read_failed"
             self._write_uncertain = True
