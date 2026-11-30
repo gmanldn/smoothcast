@@ -70,6 +70,8 @@ def test_full_cache_evicts_the_oldest_observation():
 def test_invalid_input_is_rejected_without_raising():
     cache = ObservationCache()
     assert cache.put(Key("bad/field", "cast:tv", "eth0", "fp"), measurement(), now=1.0) is False
+    assert cache.put(Key(123, "cast:tv", "eth0", "fp"), measurement(), now=1.0) is False  # non-str field
+    assert cache.put(Key("a", None, "eth0", "fp"), measurement(), now=1.0) is False       # None field
     assert cache.put(key(), measurement(rtt_ms=-1), now=1.0) is False
     assert cache.put(key(), measurement(spare_streams=2**17), now=1.0) is False
     assert cache.put(key(), measurement(reachable="yes"), now=1.0) is False
