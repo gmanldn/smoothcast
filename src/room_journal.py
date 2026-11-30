@@ -1,0 +1,156 @@
+"""Durable committed room journal (MESH2-04, #1231 first slice).
+
+The authoritative room store's committed event prefix persists as an
+append-only, checksummed, schema-versioned log. Recovery reads the longest
+valid prefix and truncates a torn or corrupt tail instead of guessing, so a
+crash mid-append can never rewrite or corrupt already-committed history.
+Pure and GTK-free; callers serialize writes.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import threading
+import zlib
+from pathlib import Path
+
+import room_store
+
+SCHEMA = 1
+MAX_RECORD_BYTES = 4096
+_FIELDS = ("seq", "kind", "item", "title", "index")
+_HEADER = b"# smoothcast room journal schema 1\n"
+_HEADER_RE = re.compile(rb"# smoothcast room journal schema (\d+)\n")
+
+
+def encode(event: room_store.Event) -> bytes:
+    """One checksummed JSON line for a committed event."""
+    payload = json.dumps({name: getattr(event, name) for name in _FIELDS},
+                         sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return b"%08x %s\n" % (zlib.crc32(payload), payload)
+
+
+def _decode(line: bytes) -> room_store.Event | None:
+    if not line or len(line) > MAX_RECORD_BYTES:
+        return None
+    crc_hex, _, payload = line.partition(b" ")
+    if not payload:
+        return None
+    try:
+        crc = int(crc_hex, 16)
+    except ValueError:
+        return None
+    if zlib.crc32(payload) != crc:
+        return None
+    try:
+        fields = json.loads(payload)
+    except ValueError:
+        return None
+    if not isinstance(fields, dict) or set(fields) != set(_FIELDS):
+        return None
+    if not (type(fields["seq"]) is int and type(fields["kind"]) is str
+            and type(fields["item"]) is str and type(fields["title"]) is str
+            and type(fields["index"]) is int):
+        return None
+    return room_store.Event(**{name: fields[name] for name in _FIELDS})
+
+
+class RoomJournal:
+    """Append-only committed-event log with bounded recovery."""
+
+    def __init__(self, path) -> None:
+        self.path = Path(path)
+        self._lock = threading.Lock()
+
+    def _header(self) -> bytes:
+        try:
+            with open(self.path, "rb") as handle:
+                return handle.read(len(_HEADER))
+        except OSError:
+            return b""
+
+    def append(self, event: room_store.Event) -> bool:
+        """Durably append one committed event; False (never raises) on failure.
+
+        Refuses to write when the file carries a different schema, so a newer
+        journal is never corrupted by an older writer.
+        """
+        line = encode(event)
+        if len(line) > MAX_RECORD_BYTES:
+            return False
+        try:
+            with self._lock:
+                try:
+                    fresh = self.path.stat().st_size == 0
+                except OSError:
+                    fresh = True
+                if not fresh and self._header() != _HEADER:
+                    return False
+                fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+                try:
+                    if fresh:
+                        os.write(fd, _HEADER)
+                    os.write(fd, line)
+                    os.fsync(fd)
+                finally:
+                    os.close(fd)
+            return True
+        except OSError:
+            return False
+
+    def recover(self) -> list[room_store.Event]:
+        """The longest valid committed prefix; a torn or corrupt tail is truncated.
+
+        A newer schema is refused without rewriting it; an unrecognised header is
+        quarantined aside rather than silently reset.
+        """
+        try:
+            data = self.path.read_bytes()
+        except OSError:
+            return []
+        if not data:
+            return []
+        match = _HEADER_RE.match(data)
+        if match is None:
+            self._quarantine()
+            return []
+        if int(match.group(1)) != SCHEMA:
+            if int(match.group(1)) > SCHEMA:
+                return []
+            self._quarantine()
+            return []
+        events: list[room_store.Event] = []
+        consumed = pos = len(_HEADER)
+        while pos < len(data):
+            newline = data.find(b"\n", pos)
+            if newline < 0:
+                break                          # torn tail: no terminating newline
+            parsed = _decode(data[pos:newline])
+            pos = newline + 1
+            if parsed is None or parsed.seq != len(events) + 1:
+                break                          # corrupt or non-monotonic: keep the prefix
+            events.append(parsed)
+            consumed = pos
+        if consumed != len(data):
+            self._truncate(consumed)
+        return events
+
+    def _truncate(self, size: int) -> None:
+        try:
+            with open(self.path, "r+b") as handle:
+                handle.truncate(size)
+        except OSError:
+            pass
+
+    def _quarantine(self) -> None:
+        try:
+            self.path.replace(self.path.with_name(self.path.name + ".corrupt"))
+        except OSError:
+            pass
+
+
+def open_store(path) -> room_store.RoomStore:
+    """Recover a durable store from ``path``; new committed events are journaled there."""
+    journal = RoomJournal(path)
+    return room_store.RoomStore(events=journal.recover(), journal=journal)

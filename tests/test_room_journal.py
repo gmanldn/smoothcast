@@ -1,0 +1,86 @@
+"""Durable committed room journal: append, bounded recovery and commit boundaries (#1231)."""
+from __future__ import annotations
+
+import room_journal
+import room_store
+
+
+def _events(count):
+    return [room_store.Event(i + 1, room_store.ADD, f"item-{i}", f"Title {i}", -1)
+            for i in range(count)]
+
+
+def test_round_trip_recovers_the_committed_prefix(tmp_path):
+    journal = room_journal.RoomJournal(tmp_path / "journal.log")
+    events = _events(5)
+    for event in events:
+        assert journal.append(event)
+    assert journal.recover() == events
+
+
+def test_torn_tail_is_truncated_to_the_valid_prefix(tmp_path):
+    path = tmp_path / "journal.log"
+    journal = room_journal.RoomJournal(path)
+    for event in _events(3):
+        journal.append(event)
+    with open(path, "ab") as handle:
+        handle.write(b'deadbeef {"seq":4,')          # a partial record, no newline
+    assert journal.recover() == _events(3)
+    assert path.read_bytes().endswith(b"\n")         # the torn tail was dropped
+
+
+def test_crc_mismatch_stops_at_the_corrupt_record(tmp_path):
+    path = tmp_path / "journal.log"
+    journal = room_journal.RoomJournal(path)
+    for event in _events(3):
+        journal.append(event)
+    data = path.read_bytes()
+    path.write_bytes(data[:-3] + bytes([data[-3] ^ 0x01]) + data[-2:])
+    assert journal.recover() == _events(2)
+
+
+def test_unrecognised_header_is_quarantined(tmp_path):
+    path = tmp_path / "journal.log"
+    path.write_bytes(b"not a smoothcast journal\n")
+    assert room_journal.RoomJournal(path).recover() == []
+    assert not path.exists() and (tmp_path / "journal.log.corrupt").exists()
+
+
+def test_newer_schema_is_refused_without_rewriting(tmp_path):
+    path = tmp_path / "journal.log"
+    original = b"# smoothcast room journal schema 2\n"
+    path.write_bytes(original)
+    assert room_journal.RoomJournal(path).recover() == []
+    assert path.read_bytes() == original             # never rewritten or quarantined
+
+
+def test_non_monotonic_sequence_stops_at_the_prefix(tmp_path):
+    path = tmp_path / "journal.log"
+    journal = room_journal.RoomJournal(path)
+    journal.append(_events(1)[0])
+    journal.append(room_store.Event(3, room_store.ADD, "gap", "", -1))   # seq jumps
+    assert journal.recover() == _events(1)
+
+
+def test_oversized_record_is_rejected(tmp_path):
+    journal = room_journal.RoomJournal(tmp_path / "journal.log")
+    assert not journal.append(room_store.Event(1, room_store.ADD, "i", "x" * 9000, -1))
+    assert not (tmp_path / "journal.log").exists()
+
+
+def test_open_store_journals_and_recovers(tmp_path):
+    path = tmp_path / "journal.log"
+    store = room_journal.open_store(path)
+    assert store.submit(room_store.Command(room_store.ADD, "k1", "a", "A")).ok
+    assert store.submit(room_store.Command(room_store.ADD, "k2", "b", "B")).ok
+    recovered = room_journal.open_store(path)
+    assert recovered.revision == 2
+    assert recovered.queue == [("a", "A"), ("b", "B")]
+
+
+def test_journal_failure_blocks_the_commit():
+    failing = type("J", (), {"append": staticmethod(lambda event: False)})()
+    store = room_store.RoomStore(journal=failing)
+    result = store.submit(room_store.Command(room_store.ADD, "k", "a", "A"))
+    assert result == room_store.Result(False, "journal_unavailable")
+    assert store.revision == 0 and store.queue == []
