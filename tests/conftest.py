@@ -69,6 +69,24 @@ def _no_real_cast_status_connection():
 
 
 @pytest.fixture(autouse=True)
+def _release_loopback_ingress():
+    """Stop the process-wide growing/range loopback server after every test.
+
+    One shared server serves arriving uploads and browser ranges; if a test
+    starts it and the next test asserts a clean shutdown leaves nothing
+    listening (#465), the leftover listener would fail that test. Stopping it
+    here keeps the server scoped to the test that published a source.
+    """
+    yield
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+    try:
+        import growing_http
+    except ImportError:
+        return
+    growing_http.shutdown()
+
+
+@pytest.fixture(autouse=True)
 def _stub_ffmpeg_version_probe(request, monkeypatch):
     """Tests that mock subprocesses must not hit the real ``ffmpeg -version`` probe.
 
