@@ -367,3 +367,54 @@ def test_append_refuses_incomplete_tail_before_recovery(tmp_path):
     assert path.read_bytes() == before
     assert journal.recover() == [first]
     assert journal.append(second, "k2")
+
+
+@pytest.mark.parametrize("dangling", [False, True])
+def test_symlink_journal_is_never_followed(tmp_path, dangling):
+    path = tmp_path / "journal.log"
+    target = tmp_path / "unrelated.log"
+    if not dangling:
+        target.write_bytes(b"unrelated private data")
+    try:
+        path.symlink_to(target)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlink creation unavailable")
+    journal = room_journal.RoomJournal(path)
+    assert not journal.append(_events(1)[0], "k1")
+    with pytest.raises(room_journal.JournalRecoveryError, match="journal_read_failed"):
+        room_journal.open_store(path)
+    assert path.is_symlink()
+    if dangling:
+        assert not target.exists()
+    else:
+        assert target.read_bytes() == b"unrelated private data"
+
+
+def test_hardlinked_journal_is_refused(tmp_path):
+    import os
+
+    target = tmp_path / "original.log"
+    journal = room_journal.RoomJournal(target)
+    assert journal.append(_events(1)[0], "k1")
+    path = tmp_path / "alias.log"
+    try:
+        os.link(target, path)
+    except (OSError, NotImplementedError):
+        pytest.skip("hardlink creation unavailable")
+    before = target.read_bytes()
+    assert not room_journal.RoomJournal(path).append(_events(2)[1], "k2")
+    with pytest.raises(room_journal.JournalRecoveryError, match="journal_read_failed"):
+        room_journal.open_store(path)
+    assert target.read_bytes() == before
+
+
+def test_fifo_is_refused_without_opening(tmp_path):
+    import os
+
+    if not hasattr(os, "mkfifo"):
+        pytest.skip("FIFO unavailable")
+    path = tmp_path / "journal.log"
+    os.mkfifo(path)
+    assert not room_journal.RoomJournal(path).append(_events(1)[0], "k1")
+    with pytest.raises(room_journal.JournalRecoveryError, match="journal_read_failed"):
+        room_journal.open_store(path)
