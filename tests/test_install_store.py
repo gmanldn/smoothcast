@@ -369,3 +369,21 @@ def test_start_activity_recorder_uses_the_runtime_daemon(monkeypatch):
     install_store.start_activity_recorder(runtime=FakeRuntime())
     assert calls["name"] == "activity-recorder"
     assert install_store._recorder is not None
+
+
+def test_activity_details_are_redacted_at_the_store(tmp_path):
+    target = tmp_path / "install.sqlite3"
+    install_store.initialize(target)
+    install_store.append_activity("cast_failure", {
+        "note": "/home/alice/secret.mkv",
+        "token": "token=SECRET1",
+        "nested": {"path": "/media/x/y.mkv"},
+        "list": ["/home/bob/z.mkv"],
+        "build_commit": "d" * 40,
+    }, path=target)
+    details = install_store.recent_activity(path=target)[0]["details"]
+    assert details["note"] == "<path>"
+    assert details["token"] == "token=<redacted>"
+    assert details["nested"]["path"] == "<path>"
+    assert details["list"] == ["<path>"]
+    assert details["build_commit"] == "d" * 40        # non-secret values are untouched
