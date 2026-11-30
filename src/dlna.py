@@ -833,6 +833,22 @@ def _safe_mtime(path: Path) -> float:
         return 0.0
 
 
+def _discard(path: Path) -> None:
+    """Best-effort removal of a cache file that must never be served."""
+    try:
+        path.unlink()
+    except OSError as exc:
+        logging.debug("DLNA prepared cache could not remove %s: %s", path, exc)
+
+
+def _touch(path: Path) -> None:
+    """Mark a reused entry as most-recently-used for LRU pruning."""
+    try:
+        os.utime(path, None)
+    except OSError as exc:
+        logging.debug("DLNA prepared cache could not refresh %s: %s", path, exc)
+
+
 def prune_prepared_cache(directory: Path, *, keep: Path | None = None,
                          max_entries: int | None = None,
                          max_bytes: int | None = None) -> None:
@@ -852,10 +868,11 @@ def prune_prepared_cache(directory: Path, *, keep: Path | None = None,
         if PREPARED_STAGING_MARKER in item.name:
             # An interrupted build; never served, reclaimed once clearly stale.
             try:
-                if time.time() - item.stat().st_mtime > STAGING_LEFT_OVER_SECONDS:
-                    item.unlink()
+                stale = time.time() - item.stat().st_mtime > STAGING_LEFT_OVER_SECONDS
             except OSError:
-                pass
+                stale = False
+            if stale:
+                _discard(item)
             continue
         if item.name.endswith(PREPARED_CACHE_SUFFIXES):
             completed.append(item)
@@ -872,10 +889,7 @@ def prune_prepared_cache(directory: Path, *, keep: Path | None = None,
         except OSError:
             continue
         if kept >= max_entries or total + size > max_bytes:
-            try:
-                item.unlink()
-            except OSError:
-                pass
+            _discard(item)
         else:
             kept += 1
             total += size
@@ -909,10 +923,7 @@ def prepared_or_build(media, *, suffix: str, scratch_dir: Path, muxer: str,
         subtitle_delay_ms=subtitle_delay_ms, aspect_mode=aspect_mode)
     cached = root / f"{key}{suffix}"
     if _is_complete_entry(cached):
-        try:
-            os.utime(cached, None)
-        except OSError:
-            pass
+        _touch(cached)
         return cached
     staging = root / f"{key}.{os.getpid()}.{secrets.token_hex(4)}{PREPARED_STAGING_MARKER}{suffix}"
     built = build(staging)
