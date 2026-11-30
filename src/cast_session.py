@@ -515,7 +515,7 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
                     music_autogain=bool(self.cfg.get("music_autogain", False)),
                     picture_config=picture_config,
                 )
-            except Exception:
+            except Exception:  # noqa: BLE001 - preserve the primary restart-startup failure after best-effort teardown
                 # Preserve the startup failure; cleanup must not replace it.
                 try:
                     session.stop(device, send_stop=False)
