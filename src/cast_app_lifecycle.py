@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 import pathlib
 import signal
+import sys
 from typing import Protocol
 
 import error_banner_ui
@@ -91,6 +92,29 @@ class AppLifecycleMixin:
                 os.unlink(tmp)
             except OSError:
                 pass
+            return
+        self._record_activation_success(commit)
+
+    def _record_activation_success(self, commit: str) -> None:
+        """Record a confirmed switch off-thread; diagnostics never block or fail it."""
+        try:
+            import install_store
+            import task_runtime
+        except Exception:  # noqa: BLE001 - diagnostics are optional
+            return
+
+        def work(_scope) -> None:
+            try:
+                install_store.initialize()
+                install_store.record_successful_activation(build_revision=commit)
+            except Exception as exc:  # noqa: BLE001 - a failed store must not undo activation
+                print(f"Install state activation record unavailable: {exc}", file=sys.stderr)
+
+        try:
+            runtime = task_runtime.shared()
+            runtime.submit("disk", runtime.scope(), work)
+        except Exception:  # noqa: BLE001 - scheduling diagnostics is best-effort
+            pass
     def _restart_mpris(self) -> None:
         """Re-publish MPRIS2 after a bounce; best-effort like the first start."""
         window = self.window
