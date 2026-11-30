@@ -29,6 +29,8 @@ KNOWN_GAPS = {
     ("volume", "cli"): "no headless volume command yet",
     ("mute", "mpris"): "MPRIS has no mute; mute is a volume of 0",
     ("mute", "cli"): "no headless mute command yet",
+    ("audio_track", "mpris"): "MPRIS has no audio-track selection method",
+    ("audio_track", "cli"): "CLI has no audio-track selection command",
     ("next", "cli"): "the CLI controls a receiver, not the room queue",
     ("previous", "cli"): "the CLI controls a receiver, not the room queue",
     **{(name, surface): "queue editing exists as widgets on the desktop and in the room API only"
@@ -76,6 +78,14 @@ def real_identifiers() -> dict[str, set[str]]:
     accels = set(re.findall(r'set_accels_for_action\("app\.([a-z-]+)"',
                             (ROOT / "src/cast_control.py").read_text(encoding="utf-8")))
     desktop = {item.action for item in shortcut_map.SHARED} | accels
+    # Soundtrack selection is a GTK dropdown rather than a named action. Count
+    # it only while both its widget and handler wiring exist.
+    settings_source = (ROOT / "src/cast_settings.py").read_text(encoding="utf-8")
+    audio_source = (ROOT / "src/cast_av.py").read_text(encoding="utf-8")
+    if ('w.audio_track_dropdown = dropdown_row' in settings_source
+            and 'connect("notify::selected", w._on_audio_track)' in settings_source
+            and "def _apply_audio_track_choice(" in audio_source):
+        desktop.add("audio_track_dropdown")
     mpris = set(re.findall(r'<method name="([A-Za-z]+)"', (ROOT / "src/mpris.py").read_text(encoding="utf-8")))
     cli = _tuple_assignment(ROOT / "src/cli_control.py", "COMMANDS")
     found = {"web": web, "desktop": desktop, "mpris": mpris, "cli": cli}
