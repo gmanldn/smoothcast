@@ -2429,7 +2429,7 @@ body:has(#dashboard:not([hidden])) #roomInvite .invite-how{font-size:.85rem}
 </section>
 <section id="roomInvite" class="invite" aria-labelledby="inviteHeading"><div class="invite-text"><h2 id="inviteHeading">Invite someone</h2><p class="invite-how" id="inviteHow">Point a phone camera at the code to join this room. The phone must be on the same Wi-Fi.</p><div class="room-link"><label for="roomLinkText">Or send this link</label><input id="roomLinkText" type="text" readonly aria-describedby="roomLinkHint" title="Local address guests can open in their browser"><button id="roomLinkCopy" type="button">Copy link</button><p id="roomLinkHint" class="field-hint">Send this address to someone on the same Wi-Fi. The link contains no PIN or account information.</p><p id="roomLinkStatus" role="status" aria-live="polite"></p></div></div><figure class="invite-qr"><img id="inviteQr" width="144" height="144" alt="QR code that opens this SmoothCast room" hidden><figcaption id="inviteQrFallback" hidden>The code isn't available right now. Send the link instead.</figcaption></figure></section>
 <div id="dashboard" hidden>
-<nav aria-label="Jump to room section"><a href="#homePanel">Home</a><a href="#findPanel">Find</a><a href="#screensPanel">Screens</a><a id="meshNavLink" href="#meshPanel">Mesh</a><a href="#peoplePanel">People</a><a href="#advancedPanel">Settings</a></nav>
+__SC_ROOM_NAV__
 <section id="homePanel" aria-labelledby="homeHeading">
 <div class="room-heading"><div class="home-room-title"><h2 id="homeHeading" tabindex="-1">Your room</h2><a id="roomRenameLink" href="#roomNameForm" hidden>Rename</a></div><span class="home-lead"><span id="joinedAs" aria-live="polite"></span> · <a href="#nameForm">Change my display name</a></span></div>
 __SC_ROOM_GLANCE__
@@ -5211,4 +5211,5 @@ function syncMediaSession(s){
 </script></body></html>"""
 _HTML = (_HTML.replace("/*TOKENS*/", design_tokens.css() + ui_tokens.web_css())
          .replace("__SC_SETTINGS_CATALOG__", settings_catalog.web_overview_html())
+         .replace("__SC_ROOM_NAV__", ui_tokens.web_room_nav_html())
          .replace("__SC_ROOM_GLANCE__", ui_tokens.web_glance_html()))
