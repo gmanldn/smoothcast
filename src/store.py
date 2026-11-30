@@ -11,6 +11,7 @@ from __future__ import annotations
 import errno
 import json
 import os
+import tempfile
 import threading
 import time
 from contextlib import contextmanager
@@ -52,10 +53,10 @@ def _report_write_error(store: "Store", exc: OSError) -> None:
 
 
 class Store:
-    def __init__(self, path: Path | str, schema: int = 1, *,
+    def __init__(self, path: Path | str, schema: int | None = 1, *,
                  migrate: Callable[[dict, int], dict | None] | None = None) -> None:
         self.path = Path(path)
-        self.schema = int(schema)
+        self.schema = int(schema) if schema is not None else None
         self._migrate = migrate
         self._lock = _thread_lock(self.path)
         self.last_error: str | None = None  # reason for the latest failed write
@@ -127,6 +128,8 @@ class Store:
         if not isinstance(raw, dict):
             self._quarantine()
             return fallback
+        if self.schema is None:
+            return raw  # Preserve an established unframed JSON object format.
         found = raw.get("_schema", 1)
         data = {k: v for k, v in raw.items() if k != "_schema"}
         if found == self.schema:
@@ -148,33 +151,44 @@ class Store:
         except OSError:
             pass
 
-    def write(self, data: dict[str, Any]) -> bool:
-        """Atomically replace the file. Returns False (never raises) on I/O failure."""
+    def write(self, data: dict[str, Any], *, raise_errors: bool = False) -> bool:
+        """Atomically replace the file; optionally propagate I/O errors to the caller."""
         try:
             with self._lock, self._advisory_lock():
-                return self._write_locked(data)
+                return self._write_locked(data, raise_errors=raise_errors)
         except OSError as exc:
             _report_write_error(self, exc)
+            if raise_errors:
+                raise
             return False
 
-    def _write_locked(self, data: dict[str, Any]) -> bool:
-        payload = json.dumps({**data, "_schema": self.schema}, indent=2, sort_keys=True)
-        tmp = self.path.with_name(f"{self.path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    def _write_locked(self, data: dict[str, Any], *, raise_errors: bool = False) -> bool:
+        record = data if self.schema is None else {**data, "_schema": self.schema}
+        payload = json.dumps(record, indent=2, sort_keys=True)
+        tmp: Path | None = None
         try:
-            # Owner-only: these files hold local state, never shared data.
-            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            fd, name = tempfile.mkstemp(
+                prefix=f".{self.path.name}-", suffix=".tmp", dir=self.path.parent,
+            )
+            tmp = Path(name)
             with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                if os.name != "nt":
+                    os.fchmod(handle.fileno(), 0o600)
                 handle.write(payload)
                 handle.flush()
                 os.fsync(handle.fileno())
             os.replace(tmp, self.path)
         except OSError as exc:
+            if raise_errors:
+                raise
             _report_write_error(self, exc)
-            try:
-                tmp.unlink()
-            except OSError:
-                pass
             return False
+        finally:
+            if tmp is not None:
+                try:
+                    tmp.unlink(missing_ok=True)
+                except OSError:
+                    pass
         self.last_error = None
         return True
 

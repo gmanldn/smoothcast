@@ -1,5 +1,16 @@
 
 
+def test_unframed_mode_preserves_an_established_json_object(tmp_path):
+    import json
+    from store import Store
+
+    path = tmp_path / "legacy.json"
+    record = Store(path, schema=None)
+    assert record.write({"session": "play", "position": 12})
+    assert json.loads(path.read_text()) == {"session": "play", "position": 12}
+    assert record.read() == {"session": "play", "position": 12}
+
+
 def test_corrupt_file_is_quarantined_not_reread(tmp_path):
     from store import Store
     path = tmp_path / "x.json"
