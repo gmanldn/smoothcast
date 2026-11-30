@@ -1358,21 +1358,19 @@ class _Handler(BaseHTTPRequestHandler):
                              "search_youtube", "search_magnets"}
                 or path.startswith("/api/uploads")) and not self._client_compatible():
             return
-        if (handler_name in {"action", "profile", "room_rename", "settings_update", "link_jobs",
-                             "link_jobs_cancel", "link_jobs_retry", "search_youtube", "search_magnets"}
-                or path.startswith("/api/uploads")):
-            if not self._authorized(path, "POST", csrf=True):
+        # The route declaration is the policy source for local POST handlers.
+        # Delegated modules retain their own guard until they accept this boundary.
+        delegated_guards = {"update_apply", "screen_create", "screen_command"}
+        if route.auth and handler_name not in delegated_guards:
+            if not self._authorized(path, "POST", csrf=route.csrf):
                 return
-            if self._throttle(
-                    "upload" if path.startswith("/api/uploads") else "mutation"):
-                return
+        if route.throttle and self._throttle(route.throttle):
+            return
         if handler_name == "update_apply" and portal_update_http.route(self, "POST", path):
             return
         if handler_name in {"screen_create", "screen_command"} and portal_screens_http.route(self, "POST", path):
             return  # parses its own body; must run before the generic parse
         if handler_name == "upload_target":
-            if not self._authorized("/api/uploads/target", "POST", csrf=True):
-                return
             try:
                 self._body()
                 target = self.server.dispatch("upload_target", {
@@ -1382,8 +1380,6 @@ class _Handler(BaseHTTPRequestHandler):
             except PortalRequestError as exc:
                 return self._exception_error(exc)
         if handler_name == "upload_announce":
-            if not self._authorized("/api/uploads/announce", "POST", csrf=True):
-                return
             try:
                 if self.server.uploads is None:
                     return self._error(503, guest_messages.UPLOAD_STORAGE_UNAVAILABLE)
@@ -1393,8 +1389,6 @@ class _Handler(BaseHTTPRequestHandler):
             except (PortalRequestError, portal_uploads.UploadError) as exc:
                 return self._exception_error(exc)
         if handler_name == "upload":
-            if not self._authorized("/api/uploads", "POST", csrf=True):
-                return
             try:
                 if self.server.uploads is None:
                     return self._error(503, guest_messages.UPLOAD_STORAGE_UNAVAILABLE)
@@ -1429,8 +1423,6 @@ class _Handler(BaseHTTPRequestHandler):
             return self._send(201, {"ok": True, **created})
         upload_id = self._upload_complete_route(path) if handler_name == "upload_complete" else None
         if upload_id:
-            if not self._authorized(path, "POST", csrf=True):
-                return
             try:
                 if self.server.uploads is None:
                     return self._error(503, guest_messages.UPLOAD_STORAGE_UNAVAILABLE)
@@ -1554,8 +1546,6 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._error(503, "Host appearance setting could not be saved")
             return self._send(200, {"ok": True, "settings": values})
         if handler_name == "search_magnets":
-            if not self._authorized("/api/search/magnets", "POST", csrf=True):
-                return
             jobs = self.server.link_jobs
             if jobs is None or not callable(getattr(jobs, "search_magnets", None)):
                 return self._error(503, "Archive search is unavailable in this room.")
@@ -1565,8 +1555,6 @@ class _Handler(BaseHTTPRequestHandler):
             except link_acquisition.LinkError as exc:
                 return self._error(exc.status, exc.message)
         if handler_name == "search_youtube":
-            if not self._authorized("/api/search/youtube", "POST", csrf=True):
-                return
             jobs = self.server.link_jobs
             if jobs is None:
                 return self._error(503, guest_messages.YOUTUBE_OFF)
@@ -1576,8 +1564,6 @@ class _Handler(BaseHTTPRequestHandler):
             except link_acquisition.LinkError as exc:
                 return self._error(exc.status, exc.message)
         if handler_name in {"link_jobs", "link_jobs_cancel", "link_jobs_retry"}:
-            if not self._authorized(path, "POST", csrf=True):
-                return
             jobs = self.server.link_jobs
             if jobs is None:
                 return self._error(503, guest_messages.LINK_DOWNLOADS_OFF)
@@ -1598,8 +1584,6 @@ class _Handler(BaseHTTPRequestHandler):
             except link_acquisition.LinkError as exc:
                 return self._error(exc.status, exc.message)
         if handler_name == "profile":
-            if not self._authorized("/api/profile", "POST", csrf=True):
-                return
             name = body.get("name")
             if not isinstance(name, str):
                 return self._error(400, "Your name must be text")
@@ -1613,8 +1597,6 @@ class _Handler(BaseHTTPRequestHandler):
             return self._send(200, {"ok": True,
                                     "participant": participant.public(self.server.clock())})
         if handler_name == "action":
-            if not self._authorized("/api/action", "POST", csrf=True):
-                return
             action = body.get("action")
             envelope: portal_commands.MutationEnvelope | None = None
             participant_id: str | None = None
