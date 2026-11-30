@@ -90,3 +90,42 @@ class PeerBudget:
         self._state = "healthy"
         self._rate = min(self._ceiling, self._rate + max(1, self._rate // self._increase))
         return self._rate
+
+
+def max_min_share(demands: dict[str, int], ceiling: int) -> dict[str, int]:
+    """Split a shared bottleneck ``ceiling`` (bytes/s) max-min fairly.
+
+    Every peer is served equally until its demand is met; freed capacity is
+    redistributed to the rest, and any remainder is handed out one unit at a
+    time in sorted key order so the result is deterministic. No peer exceeds
+    its demand and the total never exceeds the ceiling. Pure and I/O-free.
+    """
+    if type(ceiling) is not int or ceiling < 0:
+        raise ValueError("invalid ceiling")
+    result: dict[str, int] = {}
+    unmet: dict[str, int] = {}
+    for key, demand in demands.items():
+        if type(demand) is not int or demand < 0:
+            raise ValueError("invalid demand")
+        result[key] = 0
+        if demand > 0:
+            unmet[key] = demand
+    remaining = ceiling
+    while remaining > 0 and unmet:
+        share = remaining // len(unmet)
+        if share <= 0:
+            break
+        for key in list(unmet):
+            grant = min(unmet[key], share)
+            result[key] += grant
+            remaining -= grant
+            unmet[key] -= grant
+            if unmet[key] == 0:
+                del unmet[key]
+    for key in sorted(unmet):
+        if remaining <= 0:
+            break
+        result[key] += 1
+        remaining -= 1
+    return result
+
