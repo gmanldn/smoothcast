@@ -3425,14 +3425,14 @@ function renderHomePeople(room){
 }
 async function refresh(){
   clearTimeout(statusTimer);
-  if(!csrf||stalePage||document.hidden||busy||statusRequest)return;
+  if(!csrf||stalePage||document.hidden||statusRequest)return;
   const controller=new AbortController();
   statusRequest=controller;
   const deadline=setTimeout(()=>controller.abort(),5000);
   try{
     const r=await fetch("/api/status",{credentials:"same-origin",cache:"no-store",signal:controller.signal});
     const d=await r.json();
-    if(controller.signal.aborted||busy)return;
+    if(controller.signal.aborted)return;
     if(r.status===401){expireSession();return}
     if(r.status===429){const seconds=Math.max(1,Number(r.headers.get("Retry-After"))||1);rateDelayUntil=Date.now()+seconds*1000;throw Error("Room updates are busy. Retrying shortly…")}
     if(!r.ok)throw Error(d.error||"Connection lost");
@@ -4389,7 +4389,15 @@ function announceBatch(files,from){
   // Best effort: lets everyone in the room see the whole batch before each file starts.
   if(!csrf)return;
   const rest=(files||[]).slice(from).map((f,i)=>({name:f.name,size:f.size,queue:batchQueueOnly||from+i>0}));
-  uploadRequest("POST","/api/uploads/announce",JSON.stringify({files:rest}),{"Content-Type":"application/json"}).catch(()=>{});
+  // Announcements must never replace the live chunk's cancellation handle
+  // or overwrite its diagnostic monitor.
+  const controller=new AbortController();
+  const deadline=setTimeout(()=>controller.abort(),5000);
+  fetch("/api/uploads/announce",{
+    method:"POST",credentials:"same-origin",cache:"no-store",
+    headers:{"X-CSRF-Token":csrf,...clientHeaders,"Content-Type":"application/json"},
+    body:JSON.stringify({files:rest}),signal:controller.signal
+  }).catch(()=>{}).finally(()=>clearTimeout(deadline));
 }
 function finishUpload(){
   uploading=false;
@@ -4548,6 +4556,8 @@ $("uploadButton").addEventListener("click",async()=>{
       batchIndex++;
       batchAdded++;
       showError("uploadStatus",queueOnly?"Added to shared Up Next.":"Play requested; waiting for the TV or speaker to start.");
+      // Do not wait for the entire batch to finish before observing its queue receipt.
+      void refresh();
     }
     if(batchFiles&&batchIndex>=batchFiles.length){
       const count=batchAdded,total=batchTotal;
