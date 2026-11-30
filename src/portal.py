@@ -3789,43 +3789,43 @@ function renderChapters(state){
 function renderAudioTracks(state){
   const row=$("audioTrackRow"),pick=$("audioTrackJump");if(!row||!pick)return;
   const tracks=state&&Array.isArray(state.audio_tracks)?state.audio_tracks.filter(t=>
-    t&&Number.isSafeInteger(t.index)&&t.index>=0&&t.index<=4096&&typeof t.label==="string"):[];
+    t&&typeof t.id==="string"&&/^t[0-9a-f]{12}$/.test(t.id)&&typeof t.label==="string"):[];
   const valid=typeof state?.session_id==="string"&&/^[a-f0-9]{32}$/.test(state.session_id)&&
     Number.isSafeInteger(state.revision)&&state.revision>=0;
   const hidden=!tracks.length,disabled=hidden||!valid||!state.can_select_audio_track||state.busy;
   if(row.hidden!==hidden)row.hidden=hidden;
   if(pick.disabled!==disabled)pick.disabled=disabled;
-  const sig=JSON.stringify([state?.session_id||"",tracks.map(t=>[t.index,t.label])]);
+  const sig=JSON.stringify([state?.session_id||"",tracks.map(t=>[t.id,t.label,t.available,t.reason])]);
   const changed=pick.dataset.sig!==sig;
   if(changed){
     pick.dataset.sig=sig;pick.textContent="";
-    const automatic=document.createElement("option");automatic.value="-1";automatic.textContent="Auto (file default)";pick.append(automatic);
-    tracks.forEach(track=>{const option=document.createElement("option");option.value=String(track.index);option.textContent=track.label;pick.append(option)});
+    const automatic=document.createElement("option");automatic.value="off";automatic.textContent="Auto (file default)";pick.append(automatic);
+    tracks.forEach(track=>{const option=document.createElement("option");option.value=track.id;option.textContent=track.label+(track.available?"":` · ${track.reason||"Unavailable"}`);option.disabled=!track.available;pick.append(option)});
   }
   if(hidden||(!changed&&pick===document.activeElement))return;
-  const selected=Number.isSafeInteger(state.selected_audio_track)?state.selected_audio_track:-1;
-  const next=Array.from(pick.options).findIndex(option=>Number(option.value)===selected);
+  const selected=typeof state.selected_audio_track==="string"?state.selected_audio_track:"off";
+  const next=Array.from(pick.options).findIndex(option=>option.value===selected);
   if(next>=0&&pick.selectedIndex!==next)pick.selectedIndex=next;
 }
 function renderSubtitleTracks(state){
   const row=$("subtitleTrackRow"),pick=$("subtitleTrackJump");if(!row||!pick)return;
   const tracks=state&&Array.isArray(state.subtitle_tracks)?state.subtitle_tracks.filter(t=>
-    t&&Number.isSafeInteger(t.index)&&t.index>=0&&t.index<=4096&&typeof t.label==="string"):[];
+    t&&typeof t.id==="string"&&/^t[0-9a-f]{12}$/.test(t.id)&&typeof t.label==="string"):[];
   const valid=typeof state?.session_id==="string"&&/^[a-f0-9]{32}$/.test(state.session_id)&&
     Number.isSafeInteger(state.revision)&&state.revision>=0;
   const hidden=!tracks.length,disabled=hidden||!valid||!state.can_select_subtitle_track||state.busy;
   if(row.hidden!==hidden)row.hidden=hidden;
   if(pick.disabled!==disabled)pick.disabled=disabled;
-  const sig=JSON.stringify([state?.session_id||"",tracks.map(t=>[t.index,t.label])]);
+  const sig=JSON.stringify([state?.session_id||"",tracks.map(t=>[t.id,t.label,t.available,t.reason])]);
   const changed=pick.dataset.sig!==sig;
   if(changed){
     pick.dataset.sig=sig;pick.textContent="";
-    const automatic=document.createElement("option");automatic.value="-1";automatic.textContent="Auto (file default)";pick.append(automatic);
-    tracks.forEach(track=>{const option=document.createElement("option");option.value=String(track.index);option.textContent=track.label;pick.append(option)});
+    const automatic=document.createElement("option");automatic.value="off";automatic.textContent="Auto (file default)";pick.append(automatic);
+    tracks.forEach(track=>{const option=document.createElement("option");option.value=track.id;option.textContent=track.label+(track.available?"":` · ${track.reason||"Unavailable"}`);option.disabled=!track.available;pick.append(option)});
   }
   if(hidden||(!changed&&pick===document.activeElement))return;
-  const selected=Number.isSafeInteger(state.selected_subtitle_track)?state.selected_subtitle_track:-1;
-  const next=Array.from(pick.options).findIndex(option=>Number(option.value)===selected);
+  const selected=typeof state.selected_subtitle_track==="string"?state.selected_subtitle_track:"off";
+  const next=Array.from(pick.options).findIndex(option=>option.value===selected);
   if(next>=0&&pick.selectedIndex!==next)pick.selectedIndex=next;
 }
 function renderPicture(state){
@@ -3858,27 +3858,27 @@ $("audioTrackJump")?.addEventListener("change",()=>{
   const pick=$("audioTrackJump"),state=shortcutState;
   if(busy||stalePage||!csrf||!state||!pick||pick.disabled||!state.can_select_audio_track||
     typeof state.session_id!=="string"||!Number.isSafeInteger(state.revision))return;
-  const value=Number(pick.value);
-  if(!Number.isSafeInteger(value)||value < -1 || value > 4096)return;
+  const value=pick.value;
+  if(value!=="off"&&(!/^t[0-9a-f]{12}$/.test(value)))return;
   const tracks=Array.isArray(state.audio_tracks)?state.audio_tracks:[];
-  if(value!==-1&&!tracks.some(track=>track&&track.index===value))return;
-  const signature=JSON.stringify([state.session_id,tracks.filter(t=>t&&Number.isSafeInteger(t.index)&&t.index>=0&&t.index<=4096&&typeof t.label==="string").map(t=>[t.index,t.label])]);
+  if(value!=="off"&&!tracks.some(track=>track&&track.id===value&&track.available))return;
+  const signature=JSON.stringify([state.session_id,tracks.filter(t=>t&&typeof t.id==="string"&&typeof t.label==="string").map(t=>[t.id,t.label,t.available,t.reason])]);
   if(pick.dataset.sig!==signature)return;
   void act("audio_track",undefined,{client_id:extraTransportClient,command_id:"control-"+(++extraTransportSequence),
-    expected_session_id:state.session_id,expected_revision:state.revision,payload:{value}});
+    expected_session_id:state.session_id,expected_revision:state.revision,payload:{track_id:value}});
 });
 $("subtitleTrackJump")?.addEventListener("change",()=>{
   const pick=$("subtitleTrackJump"),state=shortcutState;
   if(busy||stalePage||!csrf||!state||!pick||pick.disabled||!state.can_select_subtitle_track||
     typeof state.session_id!=="string"||!Number.isSafeInteger(state.revision))return;
-  const value=Number(pick.value);
-  if(!Number.isSafeInteger(value)||value < -1 || value > 4096)return;
+  const value=pick.value;
+  if(value!=="off"&&(!/^t[0-9a-f]{12}$/.test(value)))return;
   const tracks=Array.isArray(state.subtitle_tracks)?state.subtitle_tracks:[];
-  if(value!==-1&&!tracks.some(track=>track&&track.index===value))return;
-  const signature=JSON.stringify([state.session_id,tracks.filter(t=>t&&Number.isSafeInteger(t.index)&&t.index>=0&&t.index<=4096&&typeof t.label==="string").map(t=>[t.index,t.label])]);
+  if(value!=="off"&&!tracks.some(track=>track&&track.id===value&&track.available))return;
+  const signature=JSON.stringify([state.session_id,tracks.filter(t=>t&&typeof t.id==="string"&&typeof t.label==="string").map(t=>[t.id,t.label,t.available,t.reason])]);
   if(pick.dataset.sig!==signature)return;
   void act("subtitle_track",undefined,{client_id:extraTransportClient,command_id:"control-"+(++extraTransportSequence),
-    expected_session_id:state.session_id,expected_revision:state.revision,payload:{value}});
+    expected_session_id:state.session_id,expected_revision:state.revision,payload:{track_id:value}});
 });
 $("pictureOpen")?.addEventListener("click",()=>$("pictureDialog").showModal());
 $("pictureDialog")?.addEventListener("change",event=>{

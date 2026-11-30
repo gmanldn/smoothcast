@@ -11,6 +11,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import portal_commands as commands
+import track_choices
 
 
 SESSION = "0" * 32
@@ -76,14 +77,14 @@ def test_parse_envelope_accepts_bounded_seek():
     assert parsed.action == "seek" and parsed.payload == {"value": 12.5}
 
 
-@pytest.mark.parametrize("track", [-1, 0, 4096])
-def test_parse_envelope_accepts_bounded_audio_track(track):
+@pytest.mark.parametrize("track_id", ["off", "t0123456789ab"])
+def test_parse_envelope_accepts_opaque_audio_track(track_id):
     body = {"client_id": "phone", "command_id": "cmd",
             "expected_session_id": SESSION, "expected_revision": 2,
-            "action": "audio_track", "payload": {"value": track}}
+            "action": "audio_track", "payload": {"track_id": track_id}}
     parsed = commands.parse_envelope(body)
     assert parsed is not None
-    assert parsed.action == "audio_track" and parsed.payload == {"value": track}
+    assert parsed.action == "audio_track" and parsed.payload == {"track_id": track_id}
 
 
 @pytest.mark.parametrize("body", [
@@ -112,31 +113,31 @@ def test_parse_envelope_rejects_invalid_bodies(body):
         commands.parse_envelope(body)
 
 
-@pytest.mark.parametrize("track", [True, -2, 4097, 1.5, "1"])
-def test_parse_envelope_rejects_invalid_audio_track(track):
+@pytest.mark.parametrize("track_id", [True, "1", "t0123", "tZZZZZZZZZZZZ", 1])
+def test_parse_envelope_rejects_invalid_audio_track(track_id):
     body = {"client_id": "phone", "command_id": "cmd",
             "expected_session_id": SESSION, "expected_revision": 0,
-            "action": "audio_track", "payload": {"value": track}}
+            "action": "audio_track", "payload": {"track_id": track_id}}
     with pytest.raises(commands.CommandError) as error:
         commands.parse_envelope(body)
     assert error.value.status == 400
 
 
-@pytest.mark.parametrize("track", [-1, 0, 4096])
-def test_parse_envelope_accepts_bounded_subtitle_track(track):
+@pytest.mark.parametrize("track_id", ["off", "t0123456789ab"])
+def test_parse_envelope_accepts_opaque_subtitle_track(track_id):
     body = {"client_id": "phone", "command_id": "cmd",
             "expected_session_id": SESSION, "expected_revision": 2,
-            "action": "subtitle_track", "payload": {"value": track}}
+            "action": "subtitle_track", "payload": {"track_id": track_id}}
     parsed = commands.parse_envelope(body)
     assert parsed is not None
-    assert parsed.action == "subtitle_track" and parsed.payload == {"value": track}
+    assert parsed.action == "subtitle_track" and parsed.payload == {"track_id": track_id}
 
 
-@pytest.mark.parametrize("track", [True, -2, 4097, 1.5, "1"])
-def test_parse_envelope_rejects_invalid_subtitle_track(track):
+@pytest.mark.parametrize("track_id", [True, "1", "t0123", "tZZZZZZZZZZZZ", 1])
+def test_parse_envelope_rejects_invalid_subtitle_track(track_id):
     body = {"client_id": "phone", "command_id": "cmd",
             "expected_session_id": SESSION, "expected_revision": 0,
-            "action": "subtitle_track", "payload": {"value": track}}
+            "action": "subtitle_track", "payload": {"track_id": track_id}}
     with pytest.raises(commands.CommandError) as error:
         commands.parse_envelope(body)
     assert error.value.status == 400
@@ -383,15 +384,17 @@ def test_run_mutation_applies_audio_track_to_the_fenced_current_media():
     fence = commands.CommandFence()
     window = FakeWindow(fence)
     window.session = SimpleNamespace(
-        state=SimpleNamespace(file="/media/movie.mkv"), mode="transcode")
+        state=SimpleNamespace(file="/media/movie.mkv", audio_track_index=0), mode="transcode")
     window.media = SimpleNamespace(
-        path="/media/movie.mkv", audio_streams=[object(), object()])
+        path="/media/movie.mkv", audio_streams=[SimpleNamespace(index=0, label="English"),
+                                                  SimpleNamespace(index=1, label="French")])
     selected = []
     window._apply_audio_track_choice = lambda index: selected.append(index) or True
     session_id, revision, _ = fence.snapshot()
 
     receipt = commands.run_mutation(
-        window, fence, envelope(action="audio_track", payload={"value": 1},
+        window, fence, envelope(action="audio_track", payload={"track_id": track_choices.track_id(
+                                    "/media/movie.mkv", session_id, "audio", 1)},
                                 session_id=session_id, revision=revision))
 
     assert selected == [1]
@@ -404,9 +407,9 @@ def test_run_mutation_rejects_audio_track_when_current_media_is_not_selectable(c
     fence = commands.CommandFence()
     window = FakeWindow(fence)
     window.session = SimpleNamespace(
-        state=SimpleNamespace(file="/media/movie.mkv"), mode="transcode")
+        state=SimpleNamespace(file="/media/movie.mkv", audio_track_index=0), mode="transcode")
     window.media = SimpleNamespace(
-        path="/media/movie.mkv", audio_streams=[object()])
+        path="/media/movie.mkv", audio_streams=[SimpleNamespace(index=0, label="English")])
     selected = []
     window._apply_audio_track_choice = lambda index: selected.append(index) or True
     if change == "external":
@@ -421,7 +424,8 @@ def test_run_mutation_rejects_audio_track_when_current_media_is_not_selectable(c
 
     with pytest.raises(commands.CommandError) as error:
         commands.run_mutation(
-            window, fence, envelope(action="audio_track", payload={"value": 0},
+            window, fence, envelope(action="audio_track", payload={"track_id": track_choices.track_id(
+                                        "/media/movie.mkv", session_id, "audio", 0)},
                                     session_id=session_id, revision=revision))
 
     assert error.value.status == 409
@@ -432,16 +436,17 @@ def test_run_mutation_applies_subtitle_track_to_the_fenced_current_media():
     fence = commands.CommandFence()
     window = FakeWindow(fence)
     window.session = SimpleNamespace(
-        state=SimpleNamespace(file="/media/movie.mkv"), mode="transcode")
+        state=SimpleNamespace(file="/media/movie.mkv", embedded_subtitle_index=0), mode="transcode")
     window.media = SimpleNamespace(
         path="/media/movie.mkv",
-        subtitle_tracks=[SimpleNamespace(index=0, is_supported=True)])
+        subtitle_tracks=[SimpleNamespace(index=0, is_supported=True, label="English")])
     selected = []
     window._apply_subtitle_track_choice = lambda index: selected.append(index) or True
     session_id, revision, _ = fence.snapshot()
 
     receipt = commands.run_mutation(
-        window, fence, envelope(action="subtitle_track", payload={"value": 0},
+        window, fence, envelope(action="subtitle_track", payload={"track_id": track_choices.track_id(
+                                    "/media/movie.mkv", session_id, "subtitle", 0)},
                                 session_id=session_id, revision=revision))
 
     assert selected == [0]
@@ -454,10 +459,10 @@ def test_run_mutation_rejects_subtitle_track_when_current_media_is_not_selectabl
     fence = commands.CommandFence()
     window = FakeWindow(fence)
     window.session = SimpleNamespace(
-        state=SimpleNamespace(file="/media/movie.mkv"), mode="transcode")
+        state=SimpleNamespace(file="/media/movie.mkv", embedded_subtitle_index=0), mode="transcode")
     window.media = SimpleNamespace(
         path="/media/movie.mkv",
-        subtitle_tracks=[SimpleNamespace(index=0, is_supported=True)])
+        subtitle_tracks=[SimpleNamespace(index=0, is_supported=True, label="English")])
     selected = []
     window._apply_subtitle_track_choice = lambda index: selected.append(index) or True
     if change == "external":
@@ -472,7 +477,8 @@ def test_run_mutation_rejects_subtitle_track_when_current_media_is_not_selectabl
 
     with pytest.raises(commands.CommandError) as error:
         commands.run_mutation(
-            window, fence, envelope(action="subtitle_track", payload={"value": 0},
+            window, fence, envelope(action="subtitle_track", payload={"track_id": track_choices.track_id(
+                                        "/media/movie.mkv", session_id, "subtitle", 0)},
                                     session_id=session_id, revision=revision))
 
     assert error.value.status == 409
