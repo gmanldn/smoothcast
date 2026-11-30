@@ -32,6 +32,8 @@ import tempfile
 import threading
 import time
 
+import task_runtime
+
 CHECKS = ("probe_ran", "loopback_denied", "ipv6_denied", "private_lan_denied",
           "metadata_denied", "home_denied", "process_tree_terminated")
 METADATA_ADDRESS = "169.254.169.254"
@@ -78,7 +80,7 @@ class Qualification:
 class _Listener:
     """Counts connection attempts: the host-side proof that egress was (not) denied."""
 
-    def __init__(self, host: str, family: int = socket.AF_INET) -> None:
+    def __init__(self, host: str, family: int = socket.AF_INET, *, lifetime: float = 32.0) -> None:
         self.sock = socket.socket(family, socket.SOCK_STREAM)
         try:
             self.sock.bind((host, 0))
@@ -87,23 +89,33 @@ class _Listener:
             self.port = self.sock.getsockname()[1]
             self.count = 0
             self._stop = threading.Event()
-            self._thread = threading.Thread(target=self._run, daemon=True)
-            self._thread.start()
+            runtime = task_runtime.shared()
+            self._scope = runtime.scope(deadline=lifetime)
+            self._thread = runtime.spawn_daemon(
+                "link-sandbox-listener", self._scope, self._run,
+                thread_name="smoothcast-link-sandbox-listener",
+            )
+            if self._thread is None:
+                self._scope.cancel()
+                raise RuntimeError("task runtime rejected sandbox listener")
         except (OSError, RuntimeError):
             self.sock.close()
             raise
 
-    def _run(self) -> None:
-        while not self._stop.is_set():
+    def _run(self, scope: task_runtime.Scope) -> None:
+        while not self._stop.is_set() and not scope.cancelled:
             try:
                 conn, _ = self.sock.accept()
             except OSError:
+                if self._stop.is_set() or scope.cancelled:
+                    return
                 continue
             self.count += 1
             conn.close()
 
     def close(self) -> None:
         self._stop.set()
+        self._scope.cancel()
         self._thread.join(1)
         self.sock.close()
 
@@ -178,12 +190,13 @@ def qualify(launcher: str, *, lan_ip: str | None = "auto", timeout: float = 30.0
     started = False
     try:
         lan = lan_address() if lan_ip == "auto" else lan_ip
-        loop = _Listener("127.0.0.1")
+        lifetime = max(1.0, timeout + 2.0)
+        loop = _Listener("127.0.0.1", lifetime=lifetime)
         try:
-            loop6 = _Listener("::1", socket.AF_INET6)
+            loop6 = _Listener("::1", socket.AF_INET6, lifetime=lifetime)
         except OSError:
             loop6 = None  # no host IPv6 loopback: nothing to reach, count as denied
-        private = _Listener(lan) if lan else None
+        private = _Listener(lan, lifetime=lifetime) if lan else None
         candidate = Path.home() / f".smoothcast-qualify-{secrets.token_hex(6)}"
         # Reserve a fresh owner-only file; never overwrite a pre-existing path.
         fd = os.open(candidate, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
