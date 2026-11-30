@@ -20,7 +20,7 @@ UNDECLARED = {"verify_updates"}
 
 BASELINE = {
     "src/bookmark_ui.py": 9,
-    "src/cast_av.py": 10,
+    "src/cast_av.py": 9,
     "src/cast_control.py": 3,
     "src/cast_discovery.py": 8,
     "src/cast_lifecycle.py": 3,
@@ -100,6 +100,13 @@ def test_no_new_cfg_get_key_literals():
     assert not grown, (
         "read these keys through a settings group instead of cfg.get(\"...\"): "
         f"{grown}")
+
+
+def test_baseline_only_shrinks():
+    counts = _counts()
+    stale = {name: (counts.get(name, 0), limit)
+             for name, limit in BASELINE.items() if counts.get(name, 0) < limit}
+    assert not stale, f"lower BASELINE so the ratchet keeps tightening (found, allowed): {stale}"
 
 
 def test_settings_groups_only_read_declared_defaults():
