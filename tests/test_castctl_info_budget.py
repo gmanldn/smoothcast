@@ -1,5 +1,6 @@
 """A status read, rediscovery and retry included, never outlasts the caller's timeout."""
 import castctl
+import task_runtime
 
 OK = {"player_state": "PLAYING"}
 
@@ -27,22 +28,30 @@ def _setup(monkeypatch):
     backend._mirror = NoMirror()
     monkeypatch.setattr(castctl, "_backend", backend)
     monkeypatch.setattr(castctl, "log_backend_failure", lambda *a, **k: None)
-    threads = []
 
-    class FakeThread:
-        def __init__(self, target, args=(), **_kwargs):
-            threads.append((target, args))
+    class FakeFuture:
+        def add_done_callback(self, callback):
+            self.callback = callback
 
-        def start(self):
-            pass
+    class FakeRuntime:
+        def __init__(self):
+            self.tasks = []
 
-    monkeypatch.setattr(castctl.threading, "Thread", FakeThread)
+        def scope(self, deadline=None):
+            return task_runtime.Scope(deadline)
+
+        def submit(self, work_class, scope, fn, on_done=None):
+            self.tasks.append((work_class, scope, fn, on_done))
+            return FakeFuture()
+
+    runtime = FakeRuntime()
+    monkeypatch.setattr(task_runtime, "shared", lambda: runtime)
     castctl._info_failures.clear()
-    return clock, backend, threads
+    return clock, backend, runtime
 
 
 def test_timed_out_name_read_defers_rediscovery_to_the_background(monkeypatch):
-    clock, backend, threads = _setup(monkeypatch)
+    clock, backend, runtime = _setup(monkeypatch)
     budgets = []
 
     def slow_info(device, timeout=8):
@@ -57,11 +66,14 @@ def test_timed_out_name_read_defers_rediscovery_to_the_background(monkeypatch):
     assert backend.info("TV", timeout=8) is None
     assert clock.now - start <= 8
     assert budgets == [("TV", 8)]
-    assert [args for _target, args in threads] == [("TV",)]
+    assert len(runtime.tasks) == 1
+    assert runtime.tasks[0][0] == "network"
+    scope = runtime.tasks[0][1]
+    assert abs(scope._deadline - scope._clock() - 4.0) < 0.01
 
 
 def test_background_refresh_respects_the_rediscovery_throttle(monkeypatch):
-    clock, backend, threads = _setup(monkeypatch)
+    clock, backend, runtime = _setup(monkeypatch)
 
     def slow_info(device, timeout=8):
         clock.now += timeout
@@ -70,11 +82,11 @@ def test_background_refresh_respects_the_rediscovery_throttle(monkeypatch):
     monkeypatch.setattr(castctl, "_catt_info", slow_info)
     backend._last_refresh["TV"] = clock.now
     assert backend.info("TV", timeout=8) is None
-    assert threads == []
+    assert runtime.tasks == []
 
 
 def test_retry_gets_only_the_remaining_budget(monkeypatch):
-    clock, backend, threads = _setup(monkeypatch)
+    clock, backend, runtime = _setup(monkeypatch)
     budgets = []
 
     def info(device, timeout=8):
@@ -94,11 +106,11 @@ def test_retry_gets_only_the_remaining_budget(monkeypatch):
     assert budgets[1][0] == "192.0.2.9"
     assert abs(budgets[1][1] - 3.5) < 1e-9
     assert clock.now - start <= 8
-    assert threads == []
+    assert runtime.tasks == []
 
 
 def test_no_retry_when_rediscovery_leaves_under_a_second(monkeypatch):
-    clock, backend, _threads = _setup(monkeypatch)
+    clock, backend, _runtime = _setup(monkeypatch)
     calls = []
 
     def info(device, timeout=8):

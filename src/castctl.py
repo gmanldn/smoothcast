@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import command_trace
 
+from concurrent.futures import Future
 import ipaddress
 import json
 import pathlib
@@ -16,6 +17,7 @@ import threading
 import time
 
 import frozen_runtime
+import task_runtime
 from dataclasses import dataclass
 from typing import Any, Callable, Protocol, cast, runtime_checkable
 
@@ -316,6 +318,8 @@ class CattBackend:
     def __init__(self) -> None:
         self._advertisements: tuple[Device, ...] = ()
         self._last_refresh: dict[str, float] = {}
+        self._route_refresh_lock = threading.Lock()
+        self._route_refresh_scopes: dict[str, task_runtime.Scope] = {}
         self._mirror = _StatusMirror()
         self._mirror_routes: dict[str, str] = {}
         self._verified_hosts: dict[str, tuple[str, float]] = {}
@@ -377,15 +381,63 @@ class CattBackend:
 
     def refreshed_route(self, name: str) -> str:
         """Re-discover (at most every 15 s per receiver), then return a verified route."""
-        now = time.monotonic()
-        if now - self._last_refresh.get(name, -1e9) < 15.0:
-            return name
-        self._last_refresh[name] = now
+        return self._refresh_route(name)
+
+    def _refresh_route(self, name: str, scope: task_runtime.Scope | None = None) -> str:
+        """Refresh discovery with optional owner cancellation for background probes."""
+        if scope is not None:
+            scope.check()
+        with self._route_refresh_lock:
+            pending = self._route_refresh_scopes.get(name)
+            if pending is not None and pending is not scope:
+                return name
+            now = time.monotonic()
+            if now - self._last_refresh.get(name, -1e9) < 15.0:
+                return name
+            self._last_refresh[name] = now
         try:
-            self._advertisements = tuple(_passive_cast_scan(3.0))
+            advertisements = tuple(_passive_cast_scan(3.0))
         except Exception:  # noqa: BLE001 - a failed refresh keeps the name route
             return name
+        if scope is not None:
+            scope.check()
+        self._advertisements = advertisements
         return self.receiver_route(name)
+
+    def _schedule_route_refresh(self, name: str) -> Future | None:
+        """Submit one bounded, cancellable discovery task per receiver."""
+        runtime = task_runtime.shared()
+        with self._route_refresh_lock:
+            if name in self._route_refresh_scopes:
+                return None
+            scope = runtime.scope(deadline=4.0)
+            self._route_refresh_scopes[name] = scope
+
+        def forget(_future) -> None:
+            with self._route_refresh_lock:
+                if self._route_refresh_scopes.get(name) is scope:
+                    self._route_refresh_scopes.pop(name, None)
+
+        def refresh(task_scope: task_runtime.Scope) -> str:
+            try:
+                return self._refresh_route(name, task_scope)
+            except task_runtime.Cancelled:
+                raise
+            except Exception as exc:  # noqa: BLE001 - background discovery must not fail a status read
+                log_backend_failure(
+                    f"cast route refresh failed: {type(exc).__name__}: {exc}")
+                raise
+
+        try:
+            future = runtime.submit("network", scope, refresh)
+        except Exception:  # noqa: BLE001 - opportunistic discovery cannot fail a status read
+            future = None
+        if future is None:
+            scope.cancel()
+            forget(None)
+            return None
+        future.add_done_callback(forget)
+        return future
 
     def info(self, device: str, timeout: float = 8) -> ReceiverInfo | None:
         # The whole call, retry included, stays within the caller's budget:
@@ -445,8 +497,7 @@ class CattBackend:
         elif time.monotonic() - self._last_refresh.get(device, -1e9) >= 15.0:
             # No room for discovery plus a retry here; learn the route in the
             # background so the next call (via catt_command) can use it.
-            threading.Thread(target=self.refreshed_route, args=(device,),
-                             name="cast-route-refresh", daemon=True).start()
+            self._schedule_route_refresh(device)
         return self._mirror_info(device, route, deadline)
 
     def _mirror_info(self, device: str, route: str, deadline: float) -> ReceiverInfo | None:
@@ -478,6 +529,10 @@ class CattBackend:
         return lambda: None
 
     def close(self) -> None:
+        with self._route_refresh_lock:
+            scopes = list(self._route_refresh_scopes.values())
+        for scope in scopes:
+            scope.cancel()
         self._advertisements = ()
         self._mirror_routes.clear()
         self._verified_hosts.clear()
