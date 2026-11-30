@@ -57,6 +57,7 @@ NO_BODY_DECLARED = {
     "POST /api/update": "none",
     "PUT /api/uploads/{id}": "none",            # raw chunk bytes, Content-Range header
     "DELETE /api/uploads/{id}": "none",
+    "PUT /api/browser-source/{id}/{request}": "none",  # exact binary range, no JSON body
     "POST /api/uploads/{id}/complete": "none",
     "DELETE /api/screens/{id}": "none",
     "POST /api/screens": "debt",
