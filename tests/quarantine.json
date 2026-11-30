@@ -1,10 +1,4 @@
 {
   "_doc": "Known-red tests (ARCH-12, #700). Entries only shrink; expired entries stop being excused. Fields: owner, ticket, expires (YYYY-MM-DD).",
-  "entries": {
-    "tests/test_agent_token_efficiency.py::AgentTokenEfficiencyTests::test_main_window_is_assembled_from_the_mixins": {
-      "owner": "agent-71574055",
-      "ticket": 691,
-      "expires": "2026-12-12"
-    }
-  }
+  "entries": {}
 }
