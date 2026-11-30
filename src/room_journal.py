@@ -19,19 +19,20 @@ import room_store
 
 SCHEMA = 1
 MAX_RECORD_BYTES = 4096
-_FIELDS = ("seq", "kind", "item", "title", "index")
+_FIELDS = ("seq", "kind", "item", "title", "index", "key")
 _HEADER = b"# smoothcast room journal schema 1\n"
 _HEADER_RE = re.compile(rb"# smoothcast room journal schema (\d+)\n")
 
 
-def encode(event: room_store.Event) -> bytes:
-    """One checksummed JSON line for a committed event."""
-    payload = json.dumps({name: getattr(event, name) for name in _FIELDS},
-                         sort_keys=True, separators=(",", ":")).encode("utf-8")
+def encode(event: room_store.Event, key: str) -> bytes:
+    """One checksummed JSON line for a committed event and its idempotency key."""
+    fields = {name: getattr(event, name) for name in _FIELDS if name != "key"}
+    fields["key"] = key
+    payload = json.dumps(fields, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return b"%08x %s\n" % (zlib.crc32(payload), payload)
 
 
-def _decode(line: bytes) -> room_store.Event | None:
+def _decode(line: bytes) -> tuple[room_store.Event, str] | None:
     if not line or len(line) > MAX_RECORD_BYTES:
         return None
     crc_hex, _, payload = line.partition(b" ")
@@ -51,9 +52,11 @@ def _decode(line: bytes) -> room_store.Event | None:
         return None
     if not (type(fields["seq"]) is int and type(fields["kind"]) is str
             and type(fields["item"]) is str and type(fields["title"]) is str
-            and type(fields["index"]) is int):
+            and type(fields["index"]) is int and type(fields["key"]) is str):
         return None
-    return room_store.Event(**{name: fields[name] for name in _FIELDS})
+    event = room_store.Event(fields["seq"], fields["kind"], fields["item"],
+                             fields["title"], fields["index"])
+    return event, fields["key"]
 
 
 class RoomJournal:
@@ -70,13 +73,13 @@ class RoomJournal:
         except OSError:
             return b""
 
-    def append(self, event: room_store.Event) -> bool:
-        """Durably append one committed event; False (never raises) on failure.
+    def append(self, event: room_store.Event, key: str) -> bool:
+        """Durably append one committed event and its idempotency key; False on failure.
 
         Refuses to write when the file carries a different schema, so a newer
         journal is never corrupted by an older writer.
         """
-        line = encode(event)
+        line = encode(event, key)
         if len(line) > MAX_RECORD_BYTES:
             return False
         try:
@@ -99,11 +102,12 @@ class RoomJournal:
         except OSError:
             return False
 
-    def recover(self) -> list[room_store.Event]:
-        """The longest valid committed prefix; a torn or corrupt tail is truncated.
+    def recover_records(self) -> list[tuple[room_store.Event, str]]:
+        """The longest valid committed prefix as (event, key) pairs.
 
-        A newer schema is refused without rewriting it; an unrecognised header is
-        quarantined aside rather than silently reset.
+        A torn or corrupt tail is truncated; a newer schema is refused without
+        rewriting it; an unrecognised header is quarantined aside rather than
+        silently reset.
         """
         try:
             data = self.path.read_bytes()
@@ -120,7 +124,7 @@ class RoomJournal:
                 return []
             self._quarantine()
             return []
-        events: list[room_store.Event] = []
+        records: list[tuple[room_store.Event, str]] = []
         consumed = pos = len(_HEADER)
         while pos < len(data):
             newline = data.find(b"\n", pos)
@@ -128,13 +132,17 @@ class RoomJournal:
                 break                          # torn tail: no terminating newline
             parsed = _decode(data[pos:newline])
             pos = newline + 1
-            if parsed is None or parsed.seq != len(events) + 1:
+            if parsed is None or parsed[0].seq != len(records) + 1:
                 break                          # corrupt or non-monotonic: keep the prefix
-            events.append(parsed)
+            records.append(parsed)
             consumed = pos
         if consumed != len(data):
             self._truncate(consumed)
-        return events
+        return records
+
+    def recover(self) -> list[room_store.Event]:
+        """The longest valid committed prefix; a torn or corrupt tail is truncated."""
+        return [event for event, _key in self.recover_records()]
 
     def _truncate(self, size: int) -> None:
         try:
@@ -153,4 +161,7 @@ class RoomJournal:
 def open_store(path) -> room_store.RoomStore:
     """Recover a durable store from ``path``; new committed events are journaled there."""
     journal = RoomJournal(path)
-    return room_store.RoomStore(events=journal.recover(), journal=journal)
+    records = journal.recover_records()
+    store = room_store.RoomStore(events=[event for event, _key in records], journal=journal)
+    store.restore_keys(records)
+    return store

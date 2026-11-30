@@ -82,6 +82,11 @@ class RoomStore:
         """Events a client at revision ``seq`` is missing (rejoin / catch-up)."""
         return self.events[max(0, int(seq)):]
 
+    def restore_keys(self, records: list[tuple[Event, str]]) -> None:
+        """Rebuild idempotency answers from a recovered durable prefix (#1231)."""
+        for event, key in records:
+            self._seen.setdefault(key, event)
+
     def submit(self, cmd: Command) -> Result:
         if cmd.key in self._seen:                      # retry: same answer, no second effect
             first = self._seen[cmd.key]
@@ -108,7 +113,7 @@ class RoomStore:
         event = Event(self.revision + 1, cmd.kind, cmd.item, cmd.title, cmd.index)
         # Commit boundary: an event is committed only once durably journaled, so a
         # failed write never diverges the in-memory queue from the log (#1231).
-        if self.journal is not None and not self.journal.append(event):
+        if self.journal is not None and not self.journal.append(event, cmd.key):
             return Result(False, "journal_unavailable")
         self.events.append(event)
         self._seen[cmd.key] = event
