@@ -14,6 +14,7 @@ import time
 from typing import Callable
 
 import paths
+import task_runtime
 
 BUDGET = 1.0           # seconds for the whole shutdown
 STEP_DEADLINE = 0.25   # default per step
@@ -41,16 +42,23 @@ class ShutdownPlan:
         if threaded:
             outcome: dict = {}
 
-            def target() -> None:
+            def target(_scope: task_runtime.Scope) -> None:
                 try:
                     fn()
                 except Exception as exc:        # a failing step must never block the exit  # noqa: BLE001 - a failing step must never block the exit
                     outcome["error"] = type(exc).__name__
-            worker = threading.Thread(target=target, name=f"smoothcast-shutdown-{name}", daemon=True)
-            worker.start()
-            worker.join(deadline)
-            finished = not worker.is_alive()
-            error = outcome.get("error")
+            runtime = task_runtime.shared()
+            scope = runtime.scope()
+            worker = runtime.spawn_daemon(
+                f"shutdown-{name}", scope, target,
+                thread_name=f"smoothcast-shutdown-{name}")
+            if worker is None:
+                error = "RuntimeClosed"
+            else:
+                worker.join(deadline)
+                finished = not worker.is_alive()
+            scope.cancel()
+            error = outcome.get("error", error)
         else:
             try:
                 fn()

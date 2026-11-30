@@ -21,7 +21,7 @@ ALLOWED = {
     "mesh_acquisition_transfer.py": 0,
     "mesh_http.py": 0,
     "portal.py": 0,
-    "shutdown_plan.py": 1,
+    "shutdown_plan.py": 0,
     "streamer.py": 0,
     "supervisor.py": 1,
 }
