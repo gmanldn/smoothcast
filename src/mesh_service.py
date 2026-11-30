@@ -264,7 +264,11 @@ class MeshService:
             prober=cfg.prober or self._thread_prober)
         self.cache = mesh_cache.MeshCache(cfg.cache_path or cfg.state_dir / "mesh_cache.sqlite")
         self.cache.open()
-        self._cache_writer = mesh_cache.CacheWriter(self.cache, self._on_error)
+        timing_generation = secrets.token_hex(8)
+        self._cache_writer = mesh_cache.CacheWriter(
+            self.cache, self._on_error,
+            sample_control=lambda: mesh_cache.persist_control_timing(
+                loop.timing_diagnostics, timing_generation))
         self.feed = mesh_clients.MeshFeed(self.publisher, primary=lambda: self.roles.primary)
         self.heartbeat = mesh_heartbeat.HeartbeatCoordinator(
             sample=self._heartbeat_sample, on_error=self._on_error)
