@@ -124,6 +124,27 @@ def test_portal_rejects_non_rfc1918_addresses():
             portal.Portal(address, lambda *_args: {})
 
 
+def test_portal_server_scope_is_cancelled_when_stopped():
+    server = portal._PortalHTTPServer(("127.0.0.1", 0), PIN, lambda *_args: {})
+    runtime = portal.task_runtime.shared()
+    scope = runtime.scope()
+    thread = runtime.spawn_daemon(
+        "portal-test-server", scope,
+        lambda _scope: server.serve_forever(poll_interval=0.01),
+    )
+    assert thread is not None and thread.is_alive()
+    host = object.__new__(portal.Portal)
+    host.server = server
+    host.thread = thread
+    host._server_scope = scope
+    host.peers = None
+    host._zeroconf = None
+    host._service_info = None
+    host.stop()
+    assert scope.cancelled
+    assert not thread.is_alive()
+
+
 @pytest.mark.skipif(not shutil.which("node"), reason="requires Node.js")
 def test_up_next_render_preserves_focus_and_labels_queue_actions():
     source = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]

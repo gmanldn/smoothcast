@@ -1904,10 +1904,19 @@ class Portal:
         except Exception:  # noqa: BLE001 - peer discovery is optional; run without it
             self.peers = None
         self.server.peer_directory = self.peers
-        self.thread = threading.Thread(target=self.server.serve_forever,
-                                       kwargs={"poll_interval": 0.1},
-                                       name="smoothcast-portal", daemon=True)
-        self.thread.start()
+        self._runtime = task_runtime.shared()
+        self._server_scope = self._runtime.scope()
+        thread = self._runtime.spawn_daemon(
+            "portal-server", self._server_scope,
+            lambda _scope: self.server.serve_forever(poll_interval=0.1),
+            thread_name="smoothcast-portal")
+        if thread is None:
+            self.server.server_close()
+            if self.peers is not None:
+                self.peers.close()
+            self._unadvertise()
+            raise RuntimeError("portal server runtime is closed")
+        self.thread = thread
 
     def attach_entry(self, entry: object | None) -> None:
         """Point the join URL at a claimed stable entry name, or back at the numeric URL."""
@@ -1978,6 +1987,8 @@ class Portal:
         self._unadvertise()
         if self.thread.is_alive():
             self.server.shutdown()
+        self._server_scope.cancel()
+        if self.thread.is_alive():
             self.thread.join(timeout=2)
         self.server.server_close()
         if self.server.uploads is not None:
