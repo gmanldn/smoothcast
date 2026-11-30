@@ -593,6 +593,11 @@ def main(argv: list[str] | None = None) -> None:
             log_event(f"HLS server {index} stopped unexpectedly", exc_info=True)
             raise
 
+    def serve_extra_task(httpd: ThreadingHTTPServer, index: int):
+        def serve(_scope: task_runtime.Scope) -> None:
+            serve_extra(httpd, index)
+        return serve
+
     def run_watchdog(owner_scope: task_runtime.Scope) -> None:
         try:
             _idle_watchdog(servers, owner_scope)
@@ -604,8 +609,7 @@ def main(argv: list[str] | None = None) -> None:
         for index, extra in enumerate(servers[:-1]):
             thread = runtime.spawn_daemon(
                 f"hls-server-{index}", scope,
-                lambda _scope, httpd=extra, server_index=index:
-                    serve_extra(httpd, server_index),
+                serve_extra_task(extra, index),
             )
             if thread is None:
                 raise RuntimeError("HLS server task could not start")
