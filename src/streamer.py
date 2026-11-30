@@ -718,6 +718,8 @@ class MediaInfo:
     color_transfer: str = ""
     color_primaries: str = ""
     color_space: str = ""
+    # In-memory only: registry owns the generation and its decoder URL.
+    browser_source: object | None = field(default=None, repr=False, compare=False)
 
     @property
     def has_video(self) -> bool:
@@ -1079,9 +1081,23 @@ def ffprobe_browser(source, name: str, *, cancel: threading.Event | None = None)
     if path.suffix.lower() not in {".mp4", ".m4v", ".mov"}:
         raise StreamPreparationError(
             "This browser source requires a completed upload", code="media.probe_failed")
-    media = MediaInfo(path=path)
+    media = MediaInfo(path=path, browser_source=source)
     media.size = source.total
     return _probe_media(media, source.input_url(), cancel=cancel, browser=True)
+
+
+def _browser_demuxer_args() -> list[str]:
+    return ["-protocol_whitelist", "http,tcp", "-f", "mov",
+            "-enable_drefs", "0", "-use_absolute_path", "0"]
+
+
+def _browser_encoder_input(media: MediaInfo) -> list[str]:
+    """Use the exact probed generation; never fall back to its display name."""
+    from browser_range_transport import RangeSession
+
+    if not isinstance(media.browser_source, RangeSession):
+        raise TypeError("browser encoder requires a registered range session")
+    return [*_browser_demuxer_args(), "-i", media.browser_source.input_url()]
 
 
 def _probe_media(media: MediaInfo, input_name: str, *,
@@ -1089,8 +1105,7 @@ def _probe_media(media: MediaInfo, input_name: str, *,
     try:
         args = [media_tools.resolve_media_tool("ffprobe"), "-v", "error"]
         if browser:
-            args += ["-protocol_whitelist", "http,tcp", "-f", "mov",
-                     "-enable_drefs", "0", "-use_absolute_path", "0"]
+            args += _browser_demuxer_args()
         args += ["-print_format", "json", "-show_format", "-show_streams",
                  "-show_chapters", input_name]
         result = (_ffprobe_cancellable(args, cancel) if cancel is not None else
@@ -1203,6 +1218,8 @@ def _read_probe(media: MediaInfo, data: dict) -> None:
 
 
 def _direct_capable(media: MediaInfo) -> tuple[bool, str]:
+    if media.browser_source is not None:
+        return False, "Browser media uses the authenticated HLS transcode route"
     if media.is_audio_only:
         return False, "Audio-only media uses the compatible AAC transcode path"
     if not media.has_video:
@@ -2023,6 +2040,16 @@ class Session:
     ) -> None:
         if not device.strip():
             raise StreamError(castctl.NO_DEVICE_MESSAGE)
+        # Browser-backed sources have no readable local path. Reject operations
+        # that need a completed file before touching the existing stream.
+        browser_input = None
+        if media.browser_source is not None:
+            if (subs_file is not None or burn_subs or embedded_subtitle_index is not None
+                    or music_autogain or AUDIO_FILTERS.get(audio_profile)
+                    or any(video_policy.load_flags())):
+                raise StreamPreparationError(
+                    "These playback settings require a completed upload", code="media.probe_failed")
+            browser_input = _browser_encoder_input(media)
         # Fail before touching existing streaming resources or launching FFmpeg.
         require_compatible_ffmpeg()
         try:
@@ -2091,9 +2118,10 @@ class Session:
             # VAAPI or the video policy planner.
             software = True
         else:
-            video_plan = video_policy.make_plan(
-                str(media.path), media.duration, media.width, media.height,
-                video_stream=media.video_stream_index)
+            video_plan = (video_policy.EMPTY_PLAN if browser_input is not None else
+                          video_policy.make_plan(
+                              str(media.path), media.duration, media.width, media.height,
+                              video_stream=media.video_stream_index))
             out_w, out_h = _rotated_dimensions(*video_plan.output_size(media.width, media.height), rotation)
             if (out_w > 1920 or out_h > 1080 or hdr_tonemap.filter_for(media)
                     or (media.pix_fmt and media.pix_fmt not in VAAPI_PIX_FMTS)):
@@ -2121,15 +2149,18 @@ class Session:
             # setpts/atempo stream needs 2× input, otherwise the TV starves.
             "-ss", str(max(0.0, offset)), "-readrate", f"{speed:g}",
         ]
-        if not _may_still_be_arriving(media.path):
+        if browser_input is None and not _may_still_be_arriving(media.path):
             # The first two segments no longer take 8 s of wall clock.
             args += ffmpeg_compat.initial_burst_args()
         if not audio_only:
             args += self._hwaccel_args(software, hardware)
-        input_path = growing_http.input_for(media.path)
-        if input_path != str(media.path):
-            self._growing_input_path = media.path
-        args += ["-i", input_path]
+        if browser_input is not None:
+            args += browser_input
+        else:
+            input_path = growing_http.input_for(media.path)
+            if input_path != str(media.path):
+                self._growing_input_path = media.path
+            args += ["-i", input_path]
         if audio_only:
             args += ["-vn"]
         elif bitmap_track is None:
@@ -2565,6 +2596,9 @@ class Session:
     ) -> None:
         if not device.strip():
             raise StreamError(castctl.NO_DEVICE_MESSAGE)
+        if media.browser_source is not None:
+            raise StreamPreparationError(
+                "Browser media must use the HLS relay", code="media.probe_failed")
         args = ["-d", device, "cast", "--stream-type", "buffered", "-l", title]
         if subs_disabled:
             args.append("--no-subs")
