@@ -17,6 +17,11 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from contextlib import closing
+import json
+import os
+from pathlib import Path
+import sqlite3
 
 from mesh_ports import Clock, TimerHandle
 
@@ -224,5 +229,100 @@ def election_majority(config: VoterConfig, request: VoteRequest,
     return len(voters) > len(config.voters) // 2
 
 
+
+class DurableVoter:
+    """Fixed-config durable vote adapter; call on a disk worker, not the control loop.
+
+    Bootstrap is explicit and exclusive. Reopening missing/corrupt state fails
+    closed. A database belongs to exactly one room, configuration and voter.
+    The caller must serialize local journal changes with its supplied log tip.
+    This is not a leader lease, reconfiguration or receiver-authority proof.
+    """
+
+    def __init__(self, path: Path, config: VoterConfig, local_voter: str) -> None:
+        if local_voter not in config.voters:
+            raise ValueError("local voter is not in committed configuration")
+        self.path = Path(path).absolute()
+        self.config = config
+        self.local_voter = local_voter
+        self._binding = (config.room_id, config.epoch, local_voter,
+                         json.dumps(sorted(config.voters), separators=(",", ":")))
+
+    def _connect(self) -> sqlite3.Connection:
+        if self.path.is_symlink():
+            raise ValueError("vote database must not be a symlink")
+        # Never implicitly create or reset election state on restart.
+        db = sqlite3.connect(self.path.as_uri() + "?mode=rw", uri=True,
+                             isolation_level=None, timeout=0.25)
+        try:
+            db.execute("PRAGMA synchronous=EXTRA")
+        except sqlite3.Error:
+            db.close()
+            raise
+        return db
+
+    def bootstrap(self) -> None:
+        """Only for an explicitly admitted new voter, never crash recovery."""
+        from cache_privacy import ensure_private_directory
+
+        ensure_private_directory(self.path.parent)
+        fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        os.close(fd)
+        # Retain even an incomplete bootstrap file on failure: it must not
+        # become an empty, eligible voter through an automatic retry.
+        with closing(self._connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("""CREATE TABLE vote (
+                singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
+                room TEXT NOT NULL, epoch INTEGER NOT NULL,
+                voter TEXT NOT NULL, members TEXT NOT NULL,
+                term INTEGER NOT NULL, candidate TEXT)""")
+            db.execute("INSERT INTO vote VALUES (1, ?, ?, ?, ?, 0, NULL)", self._binding)
+            db.execute("PRAGMA user_version=1")
+        if os.name != "nt":
+            fd = os.open(self.path.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+
+    def _read(self, db: sqlite3.Connection) -> VoteState:
+        if db.execute("PRAGMA user_version").fetchone() != (1,):
+            raise ValueError("unsupported vote database schema")
+        row = db.execute(
+            "SELECT room, epoch, voter, members, term, candidate FROM vote WHERE singleton=1"
+        ).fetchone()
+        if (row is None or row[:4] != self._binding
+                or type(row[4]) is not int or not 0 <= row[4] <= 2**53 - 1
+                or (row[5] is not None and
+                    (row[4] == 0 or row[5] not in self.config.voters))):
+            raise ValueError("invalid or foreign durable vote state")
+        return VoteState(self.config.room_id, self.config.epoch, row[4], row[5])
+
+    def state(self) -> VoteState:
+        with closing(self._connect()) as db:
+            return self._read(db)
+
+    def consider(self, request: VoteRequest, *, authenticated_sender: str,
+                 local_log_term: int, local_log_index: int) -> tuple[VoteState, bool]:
+        """Return only after durable commit; I/O failure raises, never grants.
+
+        BEGIN IMMEDIATE serialises read/decide/write across worker instances
+        and processes. Persist a higher term even if its candidate is denied.
+        """
+        with closing(self._connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            old = self._read(db)
+            new, grant = consider_vote(
+                self.config, old, request, local_voter=self.local_voter,
+                authenticated_sender=authenticated_sender,
+                local_log_term=local_log_term, local_log_index=local_log_index)
+            if new != old:
+                db.execute("UPDATE vote SET term=?, candidate=? WHERE singleton=1",
+                           (new.term, new.voted_for))
+            db.commit()
+        return new, grant
+
+
 __all__ = ["Candidate", "PrimaryChanged", "PrimaryTracker", "choose_primary",
-           "VoterConfig", "VoteState", "VoteRequest", "consider_vote", "election_majority"]
+           "VoterConfig", "VoteState", "VoteRequest", "consider_vote", "election_majority", "DurableVoter"]
