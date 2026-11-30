@@ -24,7 +24,7 @@ def describe(media_key: str, generation: object, tracks: list[dict], *, libass: 
     out = {k: [] for k in KINDS}
     for t in tracks or []:
         kind = t.get("kind")
-        if kind not in KINDS or not isinstance(t.get("index"), int):
+        if kind not in KINDS or type(t.get("index")) is not int:
             continue
         codec = str(t.get("codec") or "").lower()
         reason = ""
@@ -52,7 +52,9 @@ def resolve(media_key: str, generation: object, tracks: list[dict], kind: str, r
     if requested in (None, "", "off"):
         return None, ""
     block = describe(media_key, generation, tracks, **opts)[kind]
-    for item, raw in zip(block, [t for t in tracks if t.get("kind") == kind and isinstance(t.get("index"), int)]):
+    for item, raw in zip(
+            block, [t for t in tracks
+                    if t.get("kind") == kind and type(t.get("index")) is int]):
         if item["id"] == requested:
             return (raw["index"], "") if item["available"] else (-1, item["reason"])
     return -1, "That track belongs to a different film."

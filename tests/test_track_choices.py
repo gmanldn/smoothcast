@@ -34,3 +34,10 @@ def test_permission_off_and_unavailable_paths():
     idx, why = tc.resolve("film-a", 1, TRACKS, "subtitle", sid, True, libass=False)
     assert idx == -1 and "burn-in" in why
     assert tc.resolve("film-a", 1, TRACKS, "video", "x", True)[0] == -1
+
+
+def test_boolean_track_index_is_not_a_stream_index():
+    malformed = [{"kind": "audio", "index": True, "language": "English", "codec": "aac"}]
+    assert tc.describe("film-a", 1, malformed)["audio"] == []
+    assert tc.resolve("film-a", 1, malformed, "audio", "off", True) == (None, "")
+    assert tc.resolve("film-a", 1, malformed, "audio", "t" + "0" * 12, True)[0] == -1
