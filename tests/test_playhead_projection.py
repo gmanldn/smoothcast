@@ -118,6 +118,7 @@ def test_server_snapshot_uses_tracked_source_playback_rate():
         "network_activity": SimpleNamespace(portal_entries=lambda *_: []),
         "action_state": __import__("action_state"),
         "accent": __import__("accent"),
+        "settings": __import__("settings"),
         "portal_commands": __import__("portal_commands"),
         "portal_picture": __import__("portal_picture"),
         "portal_tracks": __import__("portal_tracks"),

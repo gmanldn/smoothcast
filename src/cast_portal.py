@@ -9,7 +9,6 @@ from typing import Any
 
 import action_state
 import castctl
-import accent
 import entry_name
 import state_labels
 import lan_interfaces
@@ -120,7 +119,7 @@ class PortalController:
             _status_log(f"SmoothCast room link: {join_url}")
         w._portal_qr_url = join_url
         w._portal_ip = address
-        old_port = w.cfg.get("portal_port", 0)
+        old_port = settings.PortalSettings.from_config(w.cfg).port
         if old_port != w._portal.port:
             w.cfg["portal_port"] = w._portal.port
             save_config(w.cfg)
@@ -344,8 +343,8 @@ class PortalController:
                 "picture": picture,
                 "picture_bounds": picture_bounds,
                 "can_adjust_picture": can_adjust_picture,
-                "music_autogain": bool(w.cfg.get("music_autogain", False)),
-                "accent": accent.normalize(w.cfg.get("accent")),
+                "music_autogain": settings.AudioSettings.from_config(w.cfg).music_autogain,
+                "accent": settings.AppearanceSettings.from_config(w.cfg).accent,
                 "network_activity": network_activity.portal_entries(
                     getattr(w, "_network_activity_entries", []),
                     w._device_host(w._device()),
