@@ -438,7 +438,7 @@ class CastControlApp(AppLifecycleMixin, jank_ui.JankMonitorMixin,
         )
         self._failure_bridge.install_hooks()
         # Stop accepting queued work and discard callbacks after GTK exits.
-        self.connect("shutdown", lambda _app: Async.shutdown())
+        self.connect("shutdown", self._shutdown_async_work)
         provider = Gtk.CssProvider()
         provider.load_from_data(CSS)
         Gtk.StyleContext.add_provider_for_display(
@@ -702,12 +702,29 @@ class CastControlApp(AppLifecycleMixin, jank_ui.JankMonitorMixin,
             window._sync_ui_timers()
         if (not getattr(sys, "frozen", False)
                 and settings.UpdateSettings.from_config(window.cfg).check_releases):
-            threading.Thread(
-                target=self._background_update,
-                name="smoothcast-git-update",
-                daemon=True,  # read-only probe must never delay GUI shutdown
-            ).start()
+            runtime = task_runtime.shared()
+            scope = runtime.scope(deadline=120.0)
+            self._release_check_scope = scope
+            future = runtime.submit(
+                "network", scope, lambda task_scope: self._background_update(task_scope))
+            if future is None:
+                scope.cancel()
+                self._release_check_scope = None
+            else:
+                future.add_done_callback(lambda _future: self._clear_release_check_scope(scope))
         return False
+
+
+    def _clear_release_check_scope(self, scope: task_runtime.Scope) -> None:
+        if getattr(self, "_release_check_scope", None) is scope:
+            self._release_check_scope = None
+
+
+    def _shutdown_async_work(self, _app) -> None:
+        scope = getattr(self, "_release_check_scope", None)
+        if scope is not None:
+            scope.cancel()
+        Async.shutdown()
 
     def _reload_services(self) -> bool:
         """Bounce background services in place; playback is never interrupted.
@@ -733,7 +750,7 @@ class CastControlApp(AppLifecycleMixin, jank_ui.JankMonitorMixin,
         return False
 
 
-    def _background_update(self) -> None:
+    def _background_update(self, scope: task_runtime.Scope) -> None:
         cfg = getattr(self.window, "cfg", None) or {}
         from update_control import check_release
 
@@ -744,7 +761,7 @@ class CastControlApp(AppLifecycleMixin, jank_ui.JankMonitorMixin,
             verify=update.verify_release,
             channel=update.channel,
         )
-        if notice:
+        if notice and not scope.cancelled:
             # All GTK work stays on the main loop; the version displayed in
             # the title remains the imported *running* release until restart.
             GLib.idle_add(self._guard_glib(self._present_update_notice), notice)

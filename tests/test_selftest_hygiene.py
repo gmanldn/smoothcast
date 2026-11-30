@@ -98,6 +98,18 @@ class SelfTestHygieneTests(unittest.TestCase):
         self.assertEqual(ast.unparse(guard.body[-1]), "return self._selftest_quit()")
         self.assertIn("window._start_window_timers()", ast.unparse(services))
 
+    def test_release_check_uses_cancellable_network_scope(self):
+        methods = {node.name: node for node in _class("CastControlApp").body
+                   if isinstance(node, ast.FunctionDef)}
+        start = ast.unparse(methods["_start_optional_services"])
+        worker = ast.unparse(methods["_background_update"])
+        shutdown = ast.unparse(methods["_shutdown_async_work"])
+        self.assertIn('runtime.scope(deadline=120.0)', start)
+        self.assertIn("runtime.submit('network', scope", start)
+        self.assertIn("scope.cancel()", shutdown)
+        self.assertIn("Async.shutdown()", shutdown)
+        self.assertIn("if notice and (not scope.cancelled)", worker)
+
     def test_selftest_failure_is_reported_as_nonzero(self):
         main_fn = next(node for node in CONTROL_TREE.body
                        if isinstance(node, ast.FunctionDef) and node.name == "main")
