@@ -440,6 +440,49 @@ def login(rig, pin=PIN, name="Guest"):
     return status, decode(body), headers.get("Set-Cookie", "").split(";", 1)[0]
 
 
+def test_browser_range_transport_authenticates_owner_and_delivers_exact_bytes(rig):
+    from concurrent.futures import ThreadPoolExecutor
+
+    status, data, cookie = login(rig, name="Source")
+    assert status == 200
+    status, other_data, other_cookie = login(rig, name="Other")
+    assert status == 200
+    owner = rig.server._session_key(cookie.partition("=")[2])
+    session = rig.server.browser_ranges.create(owner, 8)
+    base = f"/api/browser-source/{session.id}"
+    origin = f"http://{rig.host}"
+    assert rig.request("GET", base + "/poll")[0] == 401
+    assert rig.request("GET", base + "/poll", cookie=other_cookie)[0] == 404
+    assert decode(rig.request("GET", base + "/poll", cookie=cookie)[1])["request"] is None
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = pool.submit(session.source.read, 4, 4, wait=3)
+        try:
+            deadline = time.monotonic() + 2
+            request = None
+            while request is None and time.monotonic() < deadline:
+                status, body, _ = rig.request("GET", base + "/poll", cookie=cookie)
+                assert status == 200
+                request = decode(body)["request"]
+                if request is None:
+                    time.sleep(0.05)
+            assert request is not None
+            assert (request["offset"], request["length"]) == (0, 8)
+            reply_path = base + "/" + request["id"]
+            assert rig.request("PUT", reply_path, b"abcdefgh", cookie=cookie,
+                               origin=origin)[0] == 403
+            assert rig.request("PUT", reply_path, b"abcdefgh", cookie=other_cookie,
+                               origin=origin, csrf=other_data["csrf"])[0] == 404
+            assert rig.request("PUT", reply_path, b"short", cookie=cookie,
+                               origin=origin, csrf=data["csrf"])[0] == 400
+            assert rig.request("PUT", reply_path, b"abcdefgh", cookie=cookie,
+                               origin=origin, csrf=data["csrf"])[0] == 200
+            assert pending.result(timeout=2) == b"efgh"
+            assert rig.request("PUT", reply_path, b"abcdefgh", cookie=cookie,
+                               origin=origin, csrf=data["csrf"])[0] == 409
+        finally:
+            rig.server.browser_ranges.remove(session.id)
+
+
 def test_session_reload_recovers_same_participant_ten_times_and_login_reuses_it(rig):
     status, data, cookie = login(rig, name="Sam")
     assert status == 200
