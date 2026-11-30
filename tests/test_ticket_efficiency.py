@@ -238,8 +238,85 @@ class TicketDocumentationTests(unittest.TestCase):
         workflow = (ROOT / "docs" / "ISSUES.md").read_text(encoding="utf-8")
         digest_source = DIGEST.read_text(encoding="utf-8")
         self.assertLess(len(workflow), 13_500, "Issue workflow is bloating again")
-        self.assertLess(len(digest_source), 20_000, "Digest tool is bloating again")
+        # Raised from 20,000 for the bounded --history reader (#1749), which is a
+        # capped output mode rather than a new backlog, cache or second source.
+        self.assertLess(len(digest_source), 22_500, "Digest tool is bloating again")
         self.assertFalse((ROOT / "IMPROVEMENTS.md").exists())
+
+
+class ColdStartHistoryTests(unittest.TestCase):
+    """#1749: a fresh session reads a bounded history, not the whole receipt log."""
+
+    @staticmethod
+    def big_issue(records=40, filler=900):
+        comments = [
+            {"createdAt": f"2026-01-01T00:{i:02d}:00Z",
+             "body": f"Progress: slice {i} " + "X" * filler + f"\nHandover: next {i}"}
+            for i in range(records)
+        ]
+        return {"number": 9, "title": "T", "body": "B",
+                "url": "https://example.invalid/issues/9", "comments": comments}
+
+    def test_history_is_capped_and_reports_omissions(self):
+        result = digest.render_history(self.big_issue(), 6)
+        blob = result["text"] + result["footer"]
+        self.assertLessEqual(len(blob.encode("utf-8")), digest.HISTORY_MAX_BYTES)
+        self.assertEqual(result["kept"], 6)
+        self.assertIn("kept 6 of 40", result["footer"])
+        self.assertIn("slice 39", result["text"])                # newest first
+        self.assertLess(result["text"].index("slice 39"),
+                        result["text"].index("slice 34"))
+        self.assertNotIn("X" * 1000, result["text"])             # raw filler dropped
+        self.assertIn("abbreviated", result["text"])
+
+    def test_history_byte_cap_drops_older_records_with_a_count(self):
+        result = digest.render_history(self.big_issue(), 40)
+        blob = result["text"] + result["footer"]
+        self.assertLessEqual(len(blob.encode("utf-8")), digest.HISTORY_MAX_BYTES)
+        self.assertGreater(result["omitted"], 0)
+        self.assertIn("bytes capped", result["footer"])
+
+    def test_history_never_returns_raw_comment_bodies(self):
+        result = digest.render_history(self.big_issue(records=2, filler=50_000), 2)
+        self.assertNotIn("X" * 600, result["text"])
+
+    def test_history_requires_show_and_a_positive_count(self):
+        for argv in (["--history", "3"], ["--show", "9", "--history", "0"]):
+            with self.subTest(argv=argv), redirect_stderr(StringIO()):
+                with self.assertRaises(SystemExit):
+                    digest.main(argv)
+
+    def test_history_mode_is_bounded_via_main(self):
+        stdout, stderr = StringIO(), StringIO()
+        with (mock.patch.object(digest, "fetch_issue", return_value=self.big_issue()),
+              redirect_stdout(stdout), redirect_stderr(stderr)):
+            self.assertEqual(digest.main(["--show", "9", "--history", "6"]), 0)
+        printed = stdout.getvalue()
+        self.assertLessEqual(len(printed.encode("utf-8")), digest.HISTORY_MAX_BYTES + 120)
+        self.assertIn("durable history", printed)
+        self.assertIn("kept 6 of 40", printed)
+
+    def test_history_json_reports_the_same_counts(self):
+        stdout = StringIO()
+        with (mock.patch.object(digest, "fetch_issue", return_value=self.big_issue()),
+              redirect_stdout(stdout), redirect_stderr(StringIO())):
+            self.assertEqual(
+                digest.main(["--show", "9", "--history", "4", "--json"]), 0)
+        payload = json.loads(stdout.getvalue())
+        self.assertEqual((payload["number"], payload["kept"], payload["records"]), (9, 4, 40))
+
+    def test_unbounded_comments_warn_and_point_at_history(self):
+        stdout, stderr = StringIO(), StringIO()
+        with (mock.patch.object(digest, "fetch_issue", return_value=self.big_issue()),
+              mock.patch.object(digest, "_print_issue"),
+              redirect_stdout(stdout), redirect_stderr(stderr)):
+            self.assertEqual(digest.main(["--show", "9", "--comments"]), 0)
+        self.assertIn("prefer --history", stderr.getvalue())
+
+    def test_docs_route_agents_to_the_bounded_read(self):
+        efficiency = (ROOT / "docs" / "agents" / "efficiency.md").read_text(encoding="utf-8")
+        self.assertIn("--history 6", efficiency)
+        self.assertIn("gh issue view --comments", efficiency)
 
 
 class RestFallbackTests(unittest.TestCase):

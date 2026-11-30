@@ -56,7 +56,11 @@ telemetry or token accounting. Do not install those from this repository.
    bumps. Prefer bounded `git log`, `git diff --stat`, `rg -n` and
    `git show --stat`; never repeat a shown log, cite its path or command.
    Keep complete errors and logs accessible; never discard exact stderr,
-   source or security checks.
+   source or security checks. Ticket comment history is the largest remaining
+   cold-start read: use `python3 scripts/ticket_digest.py --show N --history 6`
+   (newest durable records, byte-capped, with kept/omitted counts).
+   `gh issue view --comments` and `--comments` are diagnostic-only and
+   unbounded — measured at 5–29 KB and growing with every receipt.
 4. **Avoid unnecessary agent work.** Start with existing helpers and a
    focused test; don't spawn an agent for a tiny single-file task. Stop
    researching once acceptance is clear; use specialised agents only for
