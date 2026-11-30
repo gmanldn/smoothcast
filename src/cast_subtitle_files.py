@@ -11,6 +11,7 @@ import subtitle_encoding
 import subtitle_style
 
 from cast_widgets import Async, fmt_time, save_config
+from settings import TrackSettings
 
 
 class SubtitleFileController:
@@ -93,7 +94,7 @@ class SubtitleFileController:
         subtitles = self.w._resolve_subs(pathlib.Path(source_film)) if mode in {"pick", "auto"} else None
         track = None
         if subtitles is None and mode == "embedded" and media is not None:
-            saved = self.w.cfg.get("subtitle_track_by_file") or {}
+            saved = TrackSettings.from_config(self.w.cfg).subtitle_by_file
             requested = saved.get(source_film, -1) if isinstance(saved, dict) else -1
             track = streamer.preferred_embedded_subtitle(media, requested)
             if track is None or not track.is_text:
@@ -123,7 +124,7 @@ class SubtitleFileController:
                 return False
             if track is not None:
                 current_media = self.w.media
-                choices = self.w.cfg.get("subtitle_track_by_file") or {}
+                choices = TrackSettings.from_config(self.w.cfg).subtitle_by_file
                 requested_now = choices.get(source_film, -1) if isinstance(choices, dict) else -1
                 selected_now = streamer.preferred_embedded_subtitle(current_media, requested_now) \
                     if current_media is media else None

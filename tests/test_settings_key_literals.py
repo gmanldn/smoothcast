@@ -33,7 +33,7 @@ BASELINE = {
     "src/cast_session.py": 8,
     "src/cast_session_controls.py": 2,
     "src/cast_settings.py": 2,
-    "src/cast_subtitle_files.py": 6,
+    "src/cast_subtitle_files.py": 4,
     "src/cast_ui_timers.py": 6,
     "src/idle_slate.py": 0,
     "src/join_slate_ui.py": 1,
