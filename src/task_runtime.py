@@ -166,13 +166,18 @@ class Runtime:
 
 
 def _wait(future: Future, timeout: float) -> bool:
+    """True when ``future`` finished (success or error); False only on a timeout.
+
+    Checked via ``future.done()`` rather than catching ``TimeoutError``: a task
+    may itself raise ``TimeoutError`` (a real socket timeout), and before Python
+    3.11 ``concurrent.futures.TimeoutError`` is not the builtin, so the exception
+    type alone cannot tell a timeout from a task failure.
+    """
     try:
         future.result(timeout)
-    except TimeoutError:
-        return False
     except BaseException:  # noqa: BLE001 - task errors are already delivered
-        return True
-    return True
+        pass
+    return future.done()
 
 
 _SHARED: Runtime | None = None

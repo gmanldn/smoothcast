@@ -75,6 +75,23 @@ def test_shutdown_returns_within_budget_even_with_a_hung_task():
     assert rt.submit("media", rt.scope(), lambda s: 1) is None   # closed
 
 
+def test_shutdown_treats_a_task_that_raised_timeout_error_as_finished():
+    # A task may raise the builtin TimeoutError (e.g. a socket timeout); that is
+    # a finished task, not a shutdown timeout, so shutdown must stay clean.
+    rt = tr.Runtime()
+    finished = threading.Event()
+
+    def boom(_scope):
+        try:
+            raise TimeoutError("task-level socket timeout")
+        finally:
+            finished.set()
+
+    rt.submit("cpu", rt.scope(), boom)
+    assert finished.wait(2.0)
+    assert rt.shutdown(budget=1.0) is True
+
+
 def test_daemon_loop_is_named_counted_and_stopped_by_shutdown():
     rt = tr.Runtime()
     ticks = []
