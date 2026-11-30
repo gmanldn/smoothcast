@@ -30,6 +30,7 @@ def make_window(*, session=None, busy=False, closing=False, plan_kwargs=None):
           "fmt_time": cast_recovery.format_position,
           "reliability_metrics": SimpleNamespace(fail_attempt=lambda *_a: None,
                                                  finish_active=lambda *_a: None),
+          "install_store": SimpleNamespace(record_event=lambda *_a, **_k: None),
           "Async": SimpleNamespace(run=lambda *_a, **_k: None)}
     exec(compile("class H:\n" + body, "<retry>", "exec"), ns)
 

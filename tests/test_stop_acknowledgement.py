@@ -83,6 +83,7 @@ def make_window(stop_result):
         "castctl": SimpleNamespace(info=mock.Mock(), stop=mock.Mock(return_value=(True, ""))),
         "dlna": SimpleNamespace(stop=mock.Mock()),
         "save_config": mock.Mock(),
+        "install_store": SimpleNamespace(record_event=mock.Mock()),
         "reliability_metrics": reliability_metrics,
     }
     exec(compile("class Window:\n" + source, "<stop-stream>", "exec"), namespace)

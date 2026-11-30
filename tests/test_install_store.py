@@ -337,3 +337,35 @@ def test_system_snapshot_is_allowlisted_and_unknown_safe(tmp_path):
     datetime.fromisoformat(facts["observed_at"])              # a real UTC timestamp
     for key in ("os_name", "architecture", "runtime", "install_kind", "memory_bucket"):
         assert "/" not in facts[key] and "\\" not in facts[key]
+
+
+def test_record_event_is_best_effort_without_a_started_recorder(monkeypatch):
+    monkeypatch.setattr(install_store, "_recorder", None)
+    assert install_store.record_event("cast_start") is False
+    assert install_store.flush_activity() == 0
+
+
+def test_record_event_queues_and_flush_persists(monkeypatch):
+    import activity_recorder
+    recorded = []
+    monkeypatch.setattr(install_store, "_recorder",
+                        activity_recorder.ActivityRecorder(lambda k, d: recorded.append((k, d))))
+    assert install_store.record_event("cast_stop", {"reason": "user"})
+    assert install_store.flush_activity() == 1
+    assert recorded == [("cast_stop", {"reason": "user"})]
+
+
+def test_start_activity_recorder_uses_the_runtime_daemon(monkeypatch):
+    monkeypatch.setattr(install_store, "_recorder", None)
+    calls = {}
+
+    class FakeRuntime:
+        def scope(self):
+            return "scope"
+
+        def spawn_daemon(self, name, scope, fn):
+            calls["name"] = name
+
+    install_store.start_activity_recorder(runtime=FakeRuntime())
+    assert calls["name"] == "activity-recorder"
+    assert install_store._recorder is not None
