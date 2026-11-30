@@ -148,8 +148,8 @@ class HttpRpc:
         # Reserve callback admission for the existing membership probes.
         # The router still validates/rate-limits every message; the prefix
         # only selects a bounded lane, never grants permission.
-        slots = (self._inbound_probe_slots if payload.startswith(_PROBE_PREFIXES)
-                 else self._inbound_slots)
+        probe = payload.startswith(_PROBE_PREFIXES)
+        slots = self._inbound_probe_slots if probe else self._inbound_slots
         if not slots.acquire(blocking=False):
             raise _InboundBusy()
         done = threading.Event()
@@ -171,7 +171,11 @@ class HttpRpc:
                 done.set()
 
         try:
-            self._loop.call_soon_threadsafe(run)
+            if probe:
+                if not self._loop.call_soon_urgent(run):
+                    raise _InboundBusy()
+            else:
+                self._loop.call_soon_threadsafe(run)
         except Exception:  # noqa: BLE001 - release inbound capacity, then preserve the scheduling failure
             slots.release()
             raise
