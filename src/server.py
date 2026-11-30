@@ -488,35 +488,54 @@ def _orphaned(pid: int, proc: Path = Path("/proc")) -> bool:
 _KEPT_PLAYLIST = re.compile(rb"movie-[0-9a-f]{32}(?:-fmp4)?\.m3u8\Z")
 
 
+def _encoder_argv_matches(pid: int, root: Path, proc: Path = Path("/proc")) -> bool:
+    """True when ``pid``'s command line is an FFmpeg writing ``root``'s HLS generation.
+
+    A live PID alone is not identity: a recycled PID belonging to an unrelated
+    process must never be mistaken for this session's encoder (#799).
+    """
+    try:
+        argv = (proc / str(pid) / "cmdline").read_bytes().split(b"\0")
+    except OSError:
+        return False
+    if not argv or not Path(os.fsdecode(argv[0])).name.startswith("ffmpeg"):
+        return False
+    prefix = os.fsencode(str(root)) + b"/"
+    return any(arg.startswith(prefix) and _KEPT_PLAYLIST.search(arg) for arg in argv)
+
+
 def kept_encoder_pids(root: Path, proc: Path = Path("/proc")) -> list[int]:
     """Orphaned FFmpeg processes writing a SmoothCast HLS generation under ``root``."""
     found: list[int] = []
-    prefix = os.fsencode(str(root)) + b"/"
     try:
         entries = [entry for entry in proc.iterdir() if entry.name.isdigit()]
     except OSError:
         return found
     for entry in entries:
-        try:
-            argv = (entry / "cmdline").read_bytes().split(b"\0")
-        except OSError:
-            continue
-        if not argv or not Path(os.fsdecode(argv[0])).name.startswith("ffmpeg"):
-            continue
-        if not any(arg.startswith(prefix) and _KEPT_PLAYLIST.search(arg) for arg in argv):
-            continue
         pid = int(entry.name)
-        if pid > 1 and _orphaned(pid, proc):
+        if pid > 1 and _orphaned(pid, proc) and _encoder_argv_matches(pid, root, proc):
             found.append(pid)
     return found
 
 
-def _session_encoder_alive(root: Path) -> bool:
+def _session_encoder_alive(root: Path, proc: Path = Path("/proc")) -> bool:
     try:
         pid = int(json.loads((root / "session.json").read_text("utf-8")).get("ffmpeg_pid") or 0)
     except (OSError, ValueError, TypeError, AttributeError):
         return False
-    return pid > 1 and pid_probe.alive(pid)
+    if pid <= 1 or not pid_probe.alive(pid):
+        return False
+    # Without /proc (Windows, macOS) liveness is the strongest signal available.
+    # On Linux, require the PID still be this session's encoder so a recycled PID
+    # cannot pin the idle server forever (#799).
+    if not proc.exists():
+        return True
+    return _encoder_argv_matches(pid, root, proc)
+
+
+def _idle_exit_due(stopped: bool) -> bool:
+    """Whether this orphaned server has no remaining session encoder and may exit."""
+    return _orphaned(os.getpid()) and (stopped or not _session_encoder_alive(ROOT))
 
 
 def _idle_watchdog(servers: list[ThreadingHTTPServer], *, interval: float = 60.0) -> None:
@@ -535,7 +554,7 @@ def _idle_watchdog(servers: list[ThreadingHTTPServer], *, interval: float = 60.0
                 pass
         # A server reused by a newer app instance stays while that app's own
         # encoder is alive; exit only when no saved session encoder remains.
-        if _orphaned(os.getpid()) and (stopped or not _session_encoder_alive(ROOT)):
+        if _idle_exit_due(stopped):
             log_event("idle with no app; server exiting")
             for httpd in servers:
                 threading.Thread(target=httpd.shutdown, daemon=True).start()
