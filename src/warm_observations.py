@@ -43,8 +43,9 @@ class Measurement:
 
 def _valid_key(key: object) -> bool:
     return (isinstance(key, Key)
-            and all(_TOKEN.fullmatch(value) is not None for value in (
-                key.node_boot, key.target_id, key.interface, key.source_fingerprint)))
+            and all(isinstance(value, str) and _TOKEN.fullmatch(value) is not None
+                    for value in (key.node_boot, key.target_id, key.interface,
+                                  key.source_fingerprint)))
 
 
 def _valid_measurement(measurement: object) -> bool:
