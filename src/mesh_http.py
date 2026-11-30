@@ -185,15 +185,35 @@ class HttpRpc:
 
     # -- client side ------------------------------------------------------------
     def _post_result(self, callback: Callable[[bytes | None, str | None], None],
-                     reply: bytes | None, error: str | None) -> None:
+                     reply: bytes | None, error: str | None, *,
+                     urgent: bool = False,
+                     retire: Callable[[], None] | None = None) -> None:
+        def release() -> None:
+            nonlocal retire
+            if retire is not None:
+                fn, retire = retire, None
+                fn()
+
         if self._closed:
+            release()
             return
 
         def deliver() -> None:
+            # Admission includes queued completions, not just socket work.
+            # Release before invoking the callback so it may issue a new RPC.
+            release()
             if not self._closed:
                 callback(reply, error)
 
-        self._loop.call_soon_threadsafe(deliver)
+        try:
+            if urgent and self._loop.call_soon_urgent(deliver):
+                return
+            # Preserve the result if the urgent queue is full. Its admission
+            # remains charged until this ordinary callback retires.
+            self._loop.call_soon_threadsafe(deliver)
+        except Exception:
+            release()
+            raise
 
     def request(self, address: str, payload: bytes,
                 callback: Callable[[bytes | None, str | None], None],
@@ -257,14 +277,13 @@ class HttpRpc:
                 completed_scope = self._client_scopes.pop(future, None)
             if completed_scope is not None:
                 completed_scope.cancel()
-            slots.release()
             try:
                 result = future.result()
                 reply, error = result if result is not None else (
                     None, "closed" if self._closed else "timeout")
             except Exception:  # noqa: BLE001 - future failure becomes a failed reply
                 reply, error = None, "failed"
-            self._post_result(callback, reply, error)
+            self._post_result(callback, reply, error, urgent=probe, retire=slots.release)
 
         future = self._runtime.submit(work_class, scope, guarded)
         if future is None:
