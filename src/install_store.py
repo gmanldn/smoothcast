@@ -339,14 +339,21 @@ def record_successful_activation(*, app_version: str | None = None,
                                     values["activated_at"]))
         if cursor.rowcount != 1:
             raise RuntimeError("installed state row is missing")
-        connection.execute(
-            "INSERT INTO activity(occurred_at, event_type, details_json) VALUES (?, ?, ?)",
-            (time.time(), "activation_success", json.dumps({
-                "app_version": values["app_version"],
-                "build_commit": values["build_revision"],
-                "channel": values["channel"],
-            }, separators=(",", ":"))),
-        )
+        # A retried activation for the same committed revision must not add a
+        # second event (#822); only a new revision records a new row.
+        payload = json.dumps({
+            "app_version": values["app_version"],
+            "build_commit": values["build_revision"],
+            "channel": values["channel"],
+        }, separators=(",", ":"))
+        latest = connection.execute(
+            "SELECT details_json FROM activity WHERE event_type='activation_success' "
+            "ORDER BY occurred_at DESC, id DESC LIMIT 1").fetchone()
+        if latest is None or latest[0] != payload:
+            connection.execute(
+                "INSERT INTO activity(occurred_at, event_type, details_json) VALUES (?, ?, ?)",
+                (time.time(), "activation_success", payload),
+            )
         connection.execute(
             "DELETE FROM activity WHERE id NOT IN "
             "(SELECT id FROM activity ORDER BY occurred_at DESC, id DESC LIMIT ?)",
