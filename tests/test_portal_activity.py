@@ -347,6 +347,16 @@ def test_peer_links_open_only_compatible_hosts_and_keep_the_pin_boundary():
     assert "PIN is required" in first.tooltip
     assert second.label == "smoothcast-old (incompatible)"
     assert second.uri == ""
+    # Duplicate display names keep the short id suffix so the user can tell
+    # two hosts with the same default room name apart.
+    peer_discovery_ui.refresh_peer_links(window, [
+        {"id": "a" * 32, "url": "http://192.168.1.20:8765/", "name": "Lounge ~café",
+         "compatible": True},
+        {"id": "b" * 32, "url": "http://192.168.1.21:8765/", "name": "Lounge ~café",
+         "compatible": True},
+    ], available=True, gtk=gtk)
+    assert [child.label for child in window.portal_peers_box.children] == [
+        "Lounge ~café · aaaaaa", "Lounge ~café · bbbbbb"]
     peer_discovery_ui.refresh_peer_links(
         window, [], available=False, status="Peer discovery is unavailable", gtk=gtk)
     assert [child.label for child in window.portal_peers_box.children] == [
