@@ -1,4 +1,4 @@
-# Mesh 2.0 room authority wire contract (#1228)
+# SmoothCast 3.0.0 room authority wire contract (#1228)
 
 Canonical architecture: [#1227](https://github.com/gmanldn/smoothcast/issues/1227).
 The earlier advisory primary in MESH_DESIGN.md and process-local heartbeat
