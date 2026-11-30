@@ -1,5 +1,4 @@
 """#708: the web Now Playing card keeps the desktop hero-card vocabulary."""
-import gui_source
 import portal
 import settings_catalog
 import ui_theme
@@ -58,4 +57,6 @@ def test_host_settings_controls_stay_hidden_until_authorized_values_load():
     assert '<section id="hostSettingsControls" class="preference-map" hidden' in web
     assert 'fetch("/api/settings"' in web
     assert 'if(!canRename&&hostControls)hostControls.hidden=true' in web
-    assert 'renderHostSettings(data.settings);$("hostSettingsControls").hidden=false' in web
+    assert 'renderHostSettings(data.settings)' in web
+    assert 'const controls=$("hostSettingsControls")' in web
+    assert 'if(controls)controls.hidden=false' in web
