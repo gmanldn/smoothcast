@@ -139,3 +139,42 @@ def test_uncertain_rollback_disables_writer(tmp_path, monkeypatch):
         patch.setattr(room_journal.os, "fsync", fail)
         assert not journal.append(_events(1)[0], "k1")
     assert not journal.append(_events(1)[0], "k1")
+
+
+def test_recovery_record_limit_preserves_history_and_fences_writer(tmp_path, monkeypatch):
+    path = tmp_path / "journal.log"
+    journal = room_journal.RoomJournal(path)
+    for event in _events(3):
+        assert journal.append(event, f"k{event.seq}")
+    before = path.read_bytes()
+    monkeypatch.setattr(room_journal, "MAX_RECOVERY_RECORDS", 2)
+    recovered = room_journal.open_store(path)
+    assert not recovered.submit(room_store.Command(room_store.ADD, "new", "other")).ok
+    assert path.read_bytes() == before
+
+
+def test_oversized_journal_is_not_truncated_or_appended(tmp_path, monkeypatch):
+    path = tmp_path / "journal.log"
+    journal = room_journal.RoomJournal(path)
+    assert journal.append(_events(1)[0], "k1")
+    before = path.read_bytes()
+    monkeypatch.setattr(room_journal, "MAX_JOURNAL_BYTES", len(before) - 1)
+    assert journal.recover() == []
+    assert not journal.append(_events(2)[1], "k2")
+    assert path.read_bytes() == before
+
+
+def test_failed_tail_repair_fences_writer(tmp_path, monkeypatch):
+    path = tmp_path / "journal.log"
+    journal = room_journal.RoomJournal(path)
+    assert journal.append(_events(1)[0], "k1")
+    with path.open("ab") as handle:
+        handle.write(b"torn")
+
+    def fail(_fd):
+        raise OSError("injected repair sync failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(room_journal.os, "fsync", fail)
+        assert journal.recover() == _events(1)
+    assert not journal.append(_events(2)[1], "k2")
