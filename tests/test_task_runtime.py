@@ -245,6 +245,20 @@ def test_spawn_after_shutdown_or_cancel_is_refused():
     assert rt.spawn_daemon("y", rt.scope(), lambda s: None) is None
 
 
+def test_process_cleanup_thread_starts_even_if_shutdown_cancels_its_scope():
+    rt = tr.Runtime()
+    scope = rt.scope()
+    scope.cancel()
+    started = threading.Event()
+    thread = rt.spawn_daemon(
+        "process-cleanup", scope, lambda _scope: started.set(),
+        daemon=False, run_after_cancel=True,
+    )
+    assert thread is not None and not thread.daemon
+    assert started.wait(1)
+    assert rt.shutdown(budget=1.0)
+
+
 def test_scope_wait_wakes_at_once_on_cancel_and_times_out_otherwise():
     scope = tr.Scope()
     assert scope.wait(0.01) is False

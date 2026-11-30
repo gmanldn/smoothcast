@@ -58,7 +58,7 @@ class Runtime:
                        for k, n in (limits or LIMITS).items()}
         self._scopes: weakref.WeakSet[Scope] = weakref.WeakSet()
         self._futures: set[Future] = set()
-        self._daemons: list[threading.Thread] = []
+        self._threads: list[threading.Thread] = []
         self._lock = threading.Lock()
         self._closed = False
         self.errors: list[tuple[str, BaseException]] = []
@@ -116,42 +116,44 @@ class Runtime:
             self._futures.discard(future)
 
     def spawn_daemon(self, name: str, scope: Scope, fn: Callable[[Scope], None], *,
-                     thread_name: str | None = None) -> threading.Thread | None:
-        """Own a long-lived loop (accept loop, heartbeat, watcher) on a dedicated named thread.
+                     thread_name: str | None = None, daemon: bool = True,
+                     run_after_cancel: bool = False) -> threading.Thread | None:
+        """Own a daemon loop or process cleanup task on a dedicated named thread.
 
-        Not drawn from the bounded pools, so a daemon can never starve short tasks. ``fn(scope)``
-        must poll ``scope.cancelled`` (or ``scope.check()``); ``shutdown`` cancels it and joins
-        within the budget. An uncaught error ends the loop and is recorded on ``errors``.
+        Not drawn from bounded pools. Loops should poll cancellation; shutdown cancels and joins
+        within budget. ``run_after_cancel`` lets essential cleanup start after shutdown races.
+        Set ``daemon=False`` only when process exit must wait for that cleanup. Errors are recorded.
         """
         def run():
             try:
-                scope.check()
+                if not run_after_cancel:
+                    scope.check()
                 fn(scope)
             except Cancelled:
                 pass
             except BaseException as exc:  # noqa: BLE001 - a dying daemon must be visible, not silent
                 self.errors.append((name, exc))
 
-        thread = threading.Thread(target=run, name=thread_name or f"sc-daemon-{name}", daemon=True)
+        thread = threading.Thread(target=run, name=thread_name or f"sc-daemon-{name}", daemon=daemon)
         with self._lock:
-            if self._closed or scope.cancelled:
+            if self._closed or (scope.cancelled and not run_after_cancel):
                 return None
             if scope not in self._scopes:
                 self._scopes.add(scope)
             thread.start()
-            self._daemons = [t for t in self._daemons if t.is_alive()] + [thread]
+            self._threads = [t for t in self._threads if t.is_alive()] + [thread]
         return thread
 
     @property
     def daemon_count(self) -> int:
         with self._lock:
-            return sum(1 for t in self._daemons if t.is_alive())
+            return sum(1 for t in self._threads if t.daemon and t.is_alive())
 
     def shutdown(self, budget: float = 1.0) -> bool:
         """Cancel everything, then wait up to ``budget`` s. True when all tasks finished."""
         with self._lock:
             self._closed = True
-            scopes, futures, daemons = list(self._scopes), list(self._futures), list(self._daemons)
+            scopes, futures, threads = list(self._scopes), list(self._futures), list(self._threads)
         for scope in scopes:
             scope.cancel()
         end = time.monotonic() + budget
@@ -167,7 +169,7 @@ class Runtime:
             left = end - time.monotonic()
             if left <= 0 or not _wait(future, left):
                 clean = False
-        for thread in daemons:
+        for thread in threads:
             thread.join(max(0.0, end - time.monotonic()))
             if thread.is_alive():
                 clean = False
