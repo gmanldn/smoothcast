@@ -12,10 +12,10 @@ name the tracking issue.
 
 | Area | Desktop source | Browser surface | State |
 | --- | --- | --- | --- |
-| Tracks and subtitles | `src/cast_subtitles.py` | none | gap (#635) |
+| Tracks and subtitles | `src/cast_subtitles.py` | `#subtitlesOpen` | partial (#635) |
 | Timing and seek | `src/cast_ui.py::SeekBar(` | `#seek` `#progress` `#elapsed` | present |
 | Picture and video adjustments | `src/preferences_picture_ui.py` | none | gap (#635) |
-| Audio tracks, delay and volume | `src/cast_control.py::_adjust_audio_delay` | `#volume` | partial (#635) |
+| Audio tracks, delay and volume | `src/cast_control.py::_adjust_audio_delay` | `#volume` `#audioTrackJump` | partial (#635) |
 | Chapters | `src/cast_ui.py::_build_chapters_menu` | `#chapterJump` | present |
 | Queue / Up Next | `src/cast_ui.py::queue_list` | `#queuePanel` `#queue` | present |
 | Local preview | `src/cast_ui.py::PreviewScreen()` | none | gap (#635) |
@@ -25,10 +25,11 @@ name the tracking issue.
 
 ## Remaining work to reach parity
 
-- Subtitle and audio-track selection, subtitle delay and the picture adjustment
-  panel have no browser control yet; they stay host-side until a fenced envelope
-  exists for them (#635).
-- Audio delay/sync is host-only beyond browser volume (#635).
+- The browser can toggle captions, adjust subtitle timing and choose the
+  soundtrack; picking a specific embedded subtitle track and the picture
+  adjustment panel still have no browser control and stay host-side until a
+  fenced envelope exists for them (#635).
+- Audio delay/sync is host-only beyond browser volume and soundtrack choice (#635).
 - Local preview stays desktop-only: the browser must not mirror the host screen.
 - Host-only surfaces (House PIN, library folders, mesh credentials, update
   channel) must never be exposed to the browser; the browser keeps its
