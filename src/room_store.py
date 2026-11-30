@@ -68,6 +68,7 @@ def replay(events: list[Event]) -> list[tuple[str, str]]:
 class RoomStore:
     events: list[Event] = field(default_factory=list)
     _seen: dict = field(default_factory=dict)
+    journal: object | None = None       # optional durable committed-event log (#1231)
 
     @property
     def revision(self) -> int:
@@ -105,6 +106,10 @@ class RoomStore:
         elif cmd.kind != CLEAR:
             return Result(False, "unknown_command")
         event = Event(self.revision + 1, cmd.kind, cmd.item, cmd.title, cmd.index)
+        # Commit boundary: an event is committed only once durably journaled, so a
+        # failed write never diverges the in-memory queue from the log (#1231).
+        if self.journal is not None and not self.journal.append(event):
+            return Result(False, "journal_unavailable")
         self.events.append(event)
         self._seen[cmd.key] = event
         return Result(True, event=event)
