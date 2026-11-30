@@ -150,3 +150,10 @@ def test_good_version_is_remembered_per_binary(monkeypatch, tmp_path):
     assert ffmpeg_compat.require_supported_ffmpeg() == (7, 1)
     assert ffmpeg_compat.require_supported_ffmpeg() == (7, 1)
     assert len(calls) == 1
+
+
+def test_verified_version_reports_the_cached_floor_or_none(monkeypatch):
+    monkeypatch.setattr(ffmpeg_compat, "_verified", {})
+    assert ffmpeg_compat.verified_version() is None
+    monkeypatch.setattr(ffmpeg_compat, "_verified", {("a",): (6, 0), ("b",): (7, 1)})
+    assert ffmpeg_compat.verified_version() == (6, 0)     # lowest verified release

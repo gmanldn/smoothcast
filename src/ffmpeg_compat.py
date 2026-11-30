@@ -95,3 +95,12 @@ def require_supported_ffmpeg(*, run=None) -> tuple[int, int]:
     if key is not None:
         _verified[key] = version
     return version
+
+
+def verified_version() -> tuple[int, int] | None:
+    """The lowest already-verified FFmpeg release, or None before any probe.
+
+    Reads only the in-process cache populated by ``require_supported_ffmpeg``;
+    it never spawns a process, so a diagnostics snapshot can use it freely.
+    """
+    return min(_verified.values()) if _verified else None

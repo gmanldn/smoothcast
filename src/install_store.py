@@ -138,6 +138,33 @@ def _memory_bucket() -> str:
     return ">16GiB"
 
 
+def _media_backend_status() -> str:
+    """Whether every bundled media backend resolves; runs no tool and reads no path.
+
+    ``media_tools.probe`` only resolves tool locations, so this is safe on the
+    install path. A missing or unreadable probe stays 'unknown'.
+    """
+    try:
+        import media_tools
+        return "ready" if media_tools.probe().get("ok") else "incomplete"
+    except Exception:  # noqa: BLE001 - a probe failure must not break the snapshot
+        return "unknown"
+
+
+def _ffmpeg_version_fact() -> str:
+    """The cached verified FFmpeg release, or 'unknown' before any cast probes it.
+
+    Reads only the in-process cache from ``ffmpeg_compat``; it never runs
+    FFmpeg, so the install snapshot stays cheap.
+    """
+    try:
+        import ffmpeg_compat
+        version = ffmpeg_compat.verified_version()
+    except Exception:  # noqa: BLE001 - a probe failure must not break the snapshot
+        return "unknown"
+    return f"{version[0]}.{version[1]}" if version else "unknown"
+
+
 def _system_facts() -> dict[str, str]:
     """A fixed allowlist; never read arbitrary environment or user content."""
     return {
@@ -150,6 +177,8 @@ def _system_facts() -> dict[str, str]:
         "logical_cores": str(os.cpu_count() or 0),
         "memory_bucket": _memory_bucket(),
         "install_kind": "frozen" if getattr(sys, "frozen", False) else "source",
+        "media_backends": _media_backend_status(),
+        "ffmpeg_version": _ffmpeg_version_fact(),
         "observed_at": _utc_now(),
     }
 

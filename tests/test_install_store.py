@@ -334,9 +334,36 @@ def test_system_snapshot_is_allowlisted_and_unknown_safe(tmp_path):
     facts = install_store.initialize(tmp_path / "install.sqlite3")
     assert facts["runtime"] and facts["logical_cores"].isdigit()
     assert facts["memory_bucket"] in ("<=2GiB", "<=4GiB", "<=8GiB", "<=16GiB", ">16GiB", "unknown")
+    assert facts["media_backends"] in ("ready", "incomplete", "unknown")
+    assert facts["ffmpeg_version"] == "unknown" or all(
+        part.isdigit() for part in facts["ffmpeg_version"].split("."))
     datetime.fromisoformat(facts["observed_at"])              # a real UTC timestamp
     for key in ("os_name", "architecture", "runtime", "install_kind", "memory_bucket"):
         assert "/" not in facts[key] and "\\" not in facts[key]
+
+
+def test_media_backend_status_is_bounded_and_never_raises(monkeypatch):
+    import media_tools
+
+    monkeypatch.setattr(media_tools, "probe", lambda: {"ok": True, "tools": {}})
+    assert install_store._media_backend_status() == "ready"
+    monkeypatch.setattr(media_tools, "probe", lambda: {"ok": False, "tools": {}})
+    assert install_store._media_backend_status() == "incomplete"
+
+    def boom():
+        raise RuntimeError("probe down")
+
+    monkeypatch.setattr(media_tools, "probe", boom)
+    assert install_store._media_backend_status() == "unknown"
+
+
+def test_ffmpeg_version_fact_reads_only_the_cached_probe(monkeypatch):
+    import ffmpeg_compat
+
+    monkeypatch.setattr(ffmpeg_compat, "verified_version", lambda: None)
+    assert install_store._ffmpeg_version_fact() == "unknown"
+    monkeypatch.setattr(ffmpeg_compat, "verified_version", lambda: (6, 0))
+    assert install_store._ffmpeg_version_fact() == "6.0"
 
 
 def test_record_event_is_best_effort_without_a_started_recorder(monkeypatch):
