@@ -22,6 +22,7 @@ import guest_messages
 import link_acquisition as links
 import mesh_acquisition_assignment as core
 import mesh_acquisition_rpc as wire
+import task_runtime
 
 REPORT_INTERVAL = 1.0
 RESULT_TTL = 1800.0  # a verified copy nobody collected is dropped (ticket lasts 900 s)
@@ -39,7 +40,9 @@ class RemoteExecutor:
         self.provider, self._send, self._clock, self._wait = provider, send_to_host, clock, retry_wait
         self.worker: wire.WorkerService | None = None
         self._lock = threading.Lock()
+        self._runtime = task_runtime.shared()
         self._cancel: dict[str, threading.Event] = {}
+        self._scopes: dict[str, task_runtime.Scope] = {}
         self._threads: dict[str, threading.Thread] = {}
         self.live: dict[str, dict] = {}  # job -> {kind, stage, received, total, rate}
         self.finished_at: dict[str, float] = {}
@@ -97,12 +100,32 @@ class RemoteExecutor:
     # -- WorkerService callbacks ---------------------------------------------
     def start(self, job: str, gen: int, key: str, kind: str, src: str, sender: str | None) -> None:
         cancel = threading.Event()
+        scope = self._runtime.scope()
         with self._lock:
             self._cancel[job] = cancel
-            thread = threading.Thread(target=self._run, args=(job, gen, key, kind, src, sender, cancel),
-                                      name="mesh-remote-acquisition", daemon=True)
+            self._scopes[job] = scope
+        start_gate = threading.Event()
+
+        def run(task_scope: task_runtime.Scope) -> None:
+            start_gate.wait()
+            self._run(job, gen, key, kind, src, sender, cancel, task_scope)
+
+        thread = self._runtime.spawn_daemon(
+            f"mesh-acquisition-{job}", scope,
+            run,
+            thread_name="mesh-remote-acquisition")
+        if thread is None:
+            cancel.set()
+            scope.cancel()
+            with self._lock:
+                self._cancel.pop(job, None)
+                self._scopes.pop(job, None)
+            if self.worker is not None:
+                self.worker.guard.done(job, gen)
+            raise RuntimeError("mesh acquisition runtime is closed")
+        with self._lock:
             self._threads[job] = thread
-        thread.start()
+        start_gate.set()
 
     def ticket(self, job: str, gen: int) -> dict | None:
         """One-job download ticket for the host, only for the current verified result."""
@@ -129,8 +152,11 @@ class RemoteExecutor:
             self.server.revoke(job)
         with self._lock:
             event = self._cancel.get(job)
+            scope = self._scopes.get(job)
         if event is not None:
             event.set()
+        if scope is not None:
+            scope.cancel()
 
     def join(self, timeout: float = 5.0) -> None:
         for thread in list(self._threads.values()):
@@ -151,12 +177,12 @@ class RemoteExecutor:
                 self._wait(FINAL_RETRY_SECONDS)
         return False
 
-    def _run(self, job, gen, key, kind, src, sender, cancel) -> None:
+    def _run(self, job, gen, key, kind, src, sender, cancel, scope) -> None:
         directory = self.root / job
         last = [0.0]
 
         def cancelled() -> bool:
-            return cancel.is_set()
+            return cancel.is_set() or scope.cancelled
 
         def report(stage: str, received: int = 0, total: int = 0) -> None:
             shown = {"resolving": "resolving", "metadata": "resolving", "downloading": "downloading",
@@ -216,5 +242,6 @@ class RemoteExecutor:
                 self.worker.guard.done(job, gen)
             with self._lock:
                 self._cancel.pop(job, None)
+                self._scopes.pop(job, None)
                 self._threads.pop(job, None)
                 self.live.pop(job, None)
