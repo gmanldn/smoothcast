@@ -571,3 +571,46 @@ def test_fake_time_ages_out_and_keeps_order_across_a_restart(tmp_path, monkeypat
     assert "old" not in events                       # past the 30-day window
     assert "edge" in events and "fresh" in events
     assert events[0] == "fresh"                      # newest first after the restart
+
+
+def test_privileged_owner_detects_root_and_windows_system(monkeypatch):
+    """#820: a machine-wide install runs as root or SYSTEM, never as the user."""
+    monkeypatch.setattr(install_store.os, "geteuid", lambda: 1000, raising=False)
+    assert install_store._privileged_owner() is None
+    monkeypatch.setattr(install_store.os, "geteuid", lambda: 0, raising=False)
+    assert install_store._privileged_owner() == "root"
+
+    monkeypatch.setattr(install_store.os, "name", "nt")
+    monkeypatch.setenv("USERNAME", "SYSTEM")
+    assert install_store._privileged_owner() == "SYSTEM"
+    monkeypatch.setenv("USERNAME", "alice")
+    assert install_store._privileged_owner() is None
+
+
+def test_default_store_refuses_to_write_as_root(tmp_path, monkeypatch):
+    """#820: never leave a user's database owned by a privileged account."""
+    target = tmp_path / "state" / "install.sqlite3"
+    monkeypatch.setattr(install_store, "database_path", lambda *_a, **_k: target)
+    monkeypatch.setattr(install_store, "_privileged_owner", lambda: "root")
+    monkeypatch.delenv(install_store.PRIVILEGED_OVERRIDE_ENV, raising=False)
+
+    with pytest.raises(RuntimeError, match="as root"):
+        install_store.initialize()
+    with pytest.raises(RuntimeError, match="as root"):
+        install_store.append_activity("cast_start", {"reason": "user"})
+    assert not target.exists() and not target.parent.exists()  # nothing was created
+
+
+def test_privileged_override_allows_the_default_path(tmp_path, monkeypatch):
+    target = tmp_path / "install.sqlite3"
+    monkeypatch.setattr(install_store, "database_path", lambda *_a, **_k: target)
+    monkeypatch.setattr(install_store, "_privileged_owner", lambda: "root")
+    monkeypatch.setenv(install_store.PRIVILEGED_OVERRIDE_ENV, "1")
+    assert install_store.initialize()["install_id"]
+
+
+def test_explicit_path_ignores_the_privileged_owner(tmp_path, monkeypatch):
+    """An explicit path is the caller's decision, so tests and installers are unaffected."""
+    monkeypatch.setattr(install_store, "_privileged_owner", lambda: "SYSTEM")
+    assert install_store.initialize(tmp_path / "install.sqlite3")["install_id"]
+

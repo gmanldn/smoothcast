@@ -28,6 +28,11 @@ ACTIVITY_MAX_AGE_S = 30 * 24 * 60 * 60
 DETAIL_LIMIT = 2_048
 BUSY_TIMEOUT_MS = 1_500
 SCHEMA_VERSION = 2
+# A machine-wide installer runs as root/SYSTEM; it must never create or write a
+# user's per-user database because that would leave the user's diagnostic state
+# owned by a privileged account. An operator who really needs the default path
+# from a privileged process opts in explicitly (#820).
+PRIVILEGED_OVERRIDE_ENV = "SMOOTHCAST_ALLOW_PRIVILEGED_STORE"
 _recorder: object | None = None      # bounded off-foreground activity recorder (#822)
 # Controlled vocabulary for the producer boundary (#822). Only these detail
 # keys may be enqueued, so a producer cannot attach an arbitrary field name;
@@ -77,6 +82,44 @@ def database_path(install_root: Path | None = None) -> Path:
     state_root = paths.ensure_private(paths.install_state_dir())
     per_install = paths.ensure_private(state_root / "installs" / identity)
     return per_install / DB_NAME
+
+
+def _privileged_owner() -> str | None:
+    """Label the privileged account this process runs as, or ``None``.
+
+    POSIX ``root`` (uid 0) and the Windows ``SYSTEM`` account are the two
+    identities a machine-wide installer runs as. Detecting them is pure and
+    never raises: an unavailable platform hook means "not privileged".
+    """
+    if os.name == "nt":
+        name = (os.environ.get("USERNAME") or "").strip().lower()
+        return "SYSTEM" if name in {"system", "local system", "localsystem", "$system"} else None
+    geteuid = getattr(os, "geteuid", None)
+    if geteuid is None:
+        return None
+    try:
+        return "root" if geteuid() == 0 else None
+    except OSError:  # noqa: BLE001 - a failed platform probe is not a privileged owner
+        return None
+
+
+def _refuse_privileged_default_store(path: Path | None) -> None:
+    """Refuse to create or write the per-user database from a privileged account.
+
+    A machine-wide install runs as ``root``/``SYSTEM`` and must hand
+    initialization to the target user rather than leaving that user's
+    diagnostic state owned by a privileged account. Callers that pass an
+    explicit ``path`` own that decision and are never blocked; an operator can
+    set ``SMOOTHCAST_ALLOW_PRIVILEGED_STORE=1`` to override the default path.
+    """
+    if path is not None:
+        return
+    owner = _privileged_owner()
+    if owner is None or os.environ.get(PRIVILEGED_OVERRIDE_ENV) == "1":
+        return
+    raise RuntimeError(
+        f"refusing to write a per-user install database as {owner}; run SmoothCast "
+        f"as the owning user, or set {PRIVILEGED_OVERRIDE_ENV}=1 to override")
 
 
 def _connect(path: Path) -> sqlite3.Connection:
@@ -193,6 +236,7 @@ def initialize(path: Path | None = None) -> dict[str, str]:
     The install UUID and first-seen value are created once and survive upgrades.
     A failed migration rolls back and is raised to the caller.
     """
+    _refuse_privileged_default_store(path)
     target = Path(path) if path is not None else database_path()
     target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     if os.name != "nt":
@@ -324,6 +368,7 @@ def record_successful_activation(*, app_version: str | None = None,
         "channel": channel if channel in ("develop", "main") else "unknown",
         "activated_at": _utc_now(),
     }
+    _refuse_privileged_default_store(path)
     target = Path(path) if path is not None else database_path()
     connection = _connect(target)
     try:
@@ -395,6 +440,7 @@ def append_activity(event_type: str, details: dict[str, Any] | None = None,
                          separators=(",", ":"), sort_keys=True)
     if len(payload) > DETAIL_LIMIT:
         raise ValueError(f"activity details exceed {DETAIL_LIMIT} characters")
+    _refuse_privileged_default_store(path)
     target = Path(path) if path is not None else database_path()
     connection = _connect(target)
     try:
