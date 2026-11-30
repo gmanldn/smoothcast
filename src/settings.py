@@ -125,6 +125,15 @@ class PlaybackSettings:
                    loop=_flag(cfg, "loop", False), loop_all=_flag(cfg, "loop_all", False))
 
 
+@dataclass(frozen=True)
+class NotificationsSettings:
+    enabled: bool = True  # in-app toasts only; never OS desktop notifications
+
+    @classmethod
+    def from_config(cls, cfg: dict) -> "NotificationsSettings":
+        return cls(enabled=_flag(cfg, "notifications", True))
+
+
 def _strings(cfg: dict, key: str, *, limit: int) -> tuple[str, ...]:
     value = cfg.get(key)
     if not isinstance(value, (list, tuple)):
@@ -184,6 +193,7 @@ class Settings:
     appearance: AppearanceSettings = AppearanceSettings()
     room: RoomSettings = RoomSettings()
     targets: TargetSettings = TargetSettings()
+    notifications: NotificationsSettings = NotificationsSettings()
 
     @classmethod
     def from_config(cls, cfg: object) -> "Settings":
@@ -191,4 +201,5 @@ class Settings:
         return cls(update=UpdateSettings.from_config(data), portal=PortalSettings.from_config(data),
                    audio=AudioSettings.from_config(data), playback=PlaybackSettings.from_config(data),
                    appearance=AppearanceSettings.from_config(data),
-                   room=RoomSettings.from_config(data), targets=TargetSettings.from_config(data))
+                   room=RoomSettings.from_config(data), targets=TargetSettings.from_config(data),
+                   notifications=NotificationsSettings.from_config(data))
