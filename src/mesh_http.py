@@ -159,7 +159,7 @@ class HttpRpc:
 
         try:
             self._loop.call_soon_threadsafe(run)
-        except Exception:
+        except Exception:  # noqa: BLE001 - release inbound capacity, then preserve the scheduling failure
             self._inbound_slots.release()
             raise
         if not done.wait(max(0.0, deadline - time.monotonic())):

@@ -1,8 +1,10 @@
 {
  "files": {
-    "cast_session.py": 1,
-  "dlna.py": 0,
-  "startup_cleanup.py": 1,
-  "streamer.py": 3
+    "cast_session.py": 0,
+    "dlna.py": 0,
+    "growing_http.py": 0,
+    "mesh_http.py": 0,
+    "startup_cleanup.py": 1,
+    "streamer.py": 3
  }
 }

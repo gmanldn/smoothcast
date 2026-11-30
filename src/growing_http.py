@@ -112,7 +112,7 @@ class GrowingServer(ThreadingHTTPServer):
         try:
             request.settimeout(self.wait)
             super().process_request(request, client_address)
-        except BaseException:
+        except BaseException:  # noqa: BLE001 - release reader capacity, then preserve the admission failure
             self._readers.release()
             raise
 
