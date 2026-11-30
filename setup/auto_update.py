@@ -897,9 +897,17 @@ def _launch_after_install(installed: Path, tip: str, previous: str | None,
 def relaunch(installed: Path) -> None:
     import sys
     detach = ({"creationflags": 0x00000008 | 0x00000200} if os.name == "nt" else {"start_new_session": True})
+    # The updater may itself run from an older managed release. Never let
+    # its import paths or one-use activation receipt leak into the successor.
+    env = dict(os.environ)
+    for name in ("PYTHONPATH", "PYTHONHOME", "SMOOTHCAST_ACTIVATION_READY",
+                 "SMOOTHCAST_LAUNCH_SOURCE", "SMOOTHCAST_HANDOFF",
+                 "SMOOTHCAST_LATEST_DEVELOP_TIP"):
+        env.pop(name, None)
+    env["SMOOTHCAST_UPDATE_APPLIED"] = "1"
     subprocess.Popen([sys.executable, str(Path(installed) / "sc.py")], cwd=str(installed),
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                     env={**os.environ, "SMOOTHCAST_UPDATE_APPLIED": "1"}, **detach)
+                     env=env, **detach)
 
 
 def request_primary_quit(pid: int, *, run=subprocess.run) -> bool:
