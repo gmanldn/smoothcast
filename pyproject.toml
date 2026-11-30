@@ -448,6 +448,7 @@ py-modules = [
     "update_managed",
     "update_release_notes",
     "update_status",
+    "upgrade_plan",
     "url_control",
     "utils",
     "version",
