@@ -1,0 +1,92 @@
+"""Pure, bounded transfer budget for LAN pacing (#1243 slice 1).
+
+GTK-free and I/O-free: measured signals in, a bounded send budget out. A peer
+with no measurement is UNKNOWN, never assumed zero; an unhealthy peer is
+throttled toward the reserve floor, never starved. Sampling is bounded so a busy
+control loop cannot spin, and the rate is always clamped to
+``[floor_bps, ceiling_bps]``. It never invents bandwidth and never performs I/O.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Literal
+
+State = Literal["unknown", "healthy", "congested", "unhealthy"]
+DEFAULT_FLOOR_BPS = 64 * 1024
+DEFAULT_CEILING_BPS = 256 * 1024 * 1024
+MIN_SAMPLE_S = 0.05          # never re-decide faster than this, however often asked
+EWMA_WEIGHT = 0.25           # weight of the newest throughput sample
+RTT_EXCESS_FACTOR = 2.0      # RTT this far above the monotonic baseline is congestion
+RTT_EXCESS_SLACK_S = 0.05    # ignore sub-50 ms jitter
+
+
+@dataclass(frozen=True)
+class Signals:
+    """One bounded measurement window; every field is observed, never estimated."""
+
+    elapsed_s: float
+    delivered_bytes: int
+    rtt_s: float | None = None
+    buffer_healthy: bool = True
+    control_deadline_missed: bool = False
+
+
+class PeerBudget:
+    """Per-peer send budget with cautious additive increase and multiplicative decrease."""
+
+    def __init__(self, *, floor_bps: int = DEFAULT_FLOOR_BPS,
+                 ceiling_bps: int = DEFAULT_CEILING_BPS,
+                 increase_divisor: int = 16, decrease_factor: float = 0.7) -> None:
+        if (not 0 < floor_bps <= ceiling_bps or increase_divisor < 1
+                or not 0.0 < decrease_factor < 1.0):
+            raise ValueError("invalid budget bounds")
+        self._floor = floor_bps
+        self._ceiling = ceiling_bps
+        self._increase = increase_divisor
+        self._decrease = decrease_factor
+        self._rate = floor_bps
+        self._state: State = "unknown"
+        self._rtt_baseline: float | None = None
+        self._throughput: float | None = None
+        self._since_sample = 0.0
+
+    @property
+    def state(self) -> State:
+        return self._state
+
+    @property
+    def rate_bps(self) -> int:
+        return self._rate
+
+    def observe(self, signals: Signals) -> int:
+        """Fold one window in and return the allowed rate; bounded and side-effect free."""
+        self._since_sample += max(0.0, signals.elapsed_s)
+        if self._since_sample < MIN_SAMPLE_S:
+            return self._rate                      # bound sampling frequency
+        self._since_sample = 0.0
+
+        if signals.control_deadline_missed or not signals.buffer_healthy:
+            self._state = "unhealthy"
+            self._rate = max(self._floor, int(self._rate * self._decrease))
+            return self._rate
+
+        if signals.elapsed_s > 0 and signals.delivered_bytes > 0:
+            sample = signals.delivered_bytes / signals.elapsed_s
+            self._throughput = (sample if self._throughput is None
+                                else (1 - EWMA_WEIGHT) * self._throughput + EWMA_WEIGHT * sample)
+        if signals.rtt_s is not None and signals.rtt_s >= 0:
+            self._rtt_baseline = (signals.rtt_s if self._rtt_baseline is None
+                                  else min(self._rtt_baseline, signals.rtt_s))
+
+        if (self._rtt_baseline is not None and signals.rtt_s is not None
+                and signals.rtt_s > self._rtt_baseline * RTT_EXCESS_FACTOR + RTT_EXCESS_SLACK_S):
+            self._state = "congested"
+            self._rate = max(self._floor, int(self._rate * self._decrease))
+            return self._rate
+
+        if self._throughput is None:
+            self._state = "unknown"                # no measurement yet: stay at the reserve
+            return self._rate
+        self._state = "healthy"
+        self._rate = min(self._ceiling, self._rate + max(1, self._rate // self._increase))
+        return self._rate

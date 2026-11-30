@@ -206,6 +206,7 @@ py-modules = [
     "join_slate_ui",
     "kids_limits",
     "known_nodes",
+    "lan_budget",
     "lan_guard",
     "lan_interfaces",
     "lan_tls_policy",
