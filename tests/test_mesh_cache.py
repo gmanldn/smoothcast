@@ -325,3 +325,73 @@ def test_cache_writer_is_cancelled_and_closed_by_task_runtime(monkeypatch):
     assert not writer.thread.is_alive()
     assert writer.stop(timeout=0)
     assert not errors
+
+
+def test_control_timing_requires_enrolment_and_keeps_only_safe_fields(tmp_path, monkeypatch):
+    import json
+    import version
+
+    db = tmp_path / "install-state.sqlite3"
+    marker = tmp_path / "developer-telemetry.enabled"
+    output = tmp_path / "control-timing.json"
+    generation = "a" * 16
+    lanes = ("urgent_wait", "normal_lateness", "urgent_run", "normal_run", "reader_run")
+    timing = {
+        "bucket_upper_ms": [10, 50, 100, 250],
+        "pending": {"urgent": 1, "normal": 2, "private": "secret"},
+        "histograms": {lane: {"counts": [1, 2, 3, 4, 5], "max_ms": 300,
+                              "private": "secret"} for lane in lanes},
+        "address": "10.77.66.55",
+    }
+    monkeypatch.setattr(version, "RUNNING_REVISION", "b" * 40)
+
+    def forbidden():
+        pytest.fail("unenrolled installation sampled timing")
+
+    assert not mc.persist_control_timing(forbidden, generation, db_path=db)
+    assert not output.exists()
+    marker.touch()
+    assert mc.persist_control_timing(lambda: timing, generation, db_path=db)
+    raw = output.read_text()
+    value = json.loads(raw)
+    assert value["build_sha"] == "b" * 40
+    assert value["generation"] == generation
+    assert value["pending"] == {"urgent": 1, "normal": 2}
+    assert set(value["histograms"]) == set(lanes)
+    assert "secret" not in raw and "10.77.66.55" not in raw
+    assert len(raw) < 4096
+
+    timing["histograms"]["urgent_wait"]["counts"][0] = True
+    assert not mc.persist_control_timing(lambda: timing, generation, db_path=db)
+    assert output.read_text() == raw
+    timing["histograms"]["urgent_wait"]["counts"][0] = 9
+    assert mc.persist_control_timing(lambda: timing, generation, db_path=db)
+    assert json.loads(output.read_text())["histograms"]["urgent_wait"]["counts"][0] == 9
+    marker.unlink()
+    assert not mc.persist_control_timing(forbidden, generation, db_path=db)
+
+
+def test_control_timing_sample_runs_on_existing_cache_worker():
+    sampled = threading.Event()
+    names, errors = [], []
+
+    class Cache:
+        def record_view(self, _view):
+            pass
+
+        def close(self):
+            pass
+
+    def sample():
+        names.append(threading.current_thread().name)
+        sampled.set()
+        return True
+
+    writer = mc.CacheWriter(Cache(), errors.append, sample_control=sample)
+    try:
+        writer.submit(view=st.MeshView(0, ME, ()))
+        assert sampled.wait(2)
+        assert names == ["smoothcast-mesh-cache"]
+        assert not errors
+    finally:
+        assert writer.stop(timeout=2)
