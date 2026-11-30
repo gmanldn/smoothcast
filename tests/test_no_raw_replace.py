@@ -17,6 +17,9 @@ ALLOWED = {
     "cast_app_lifecycle.py": 1,
     "config_control.py": 1,
     "diagnostics.py": 1,
+    # 1 = the prepared-DLNA-cache publish: an atomic media-file move (staging ->
+    #     cached MP4), not persistent state, so store.Store framing does not apply (#818).
+    "dlna.py": 1,
     "house_fetch.py": 1,
     "link_provision.py": 1,
     "low_end_policy.py": 1,
