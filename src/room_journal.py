@@ -74,6 +74,15 @@ class RoomJournal:
         self._write_uncertain = False
         self.recovery_error: str | None = None
 
+    def _quarantined(self) -> bool:
+        # The quarantined original is a persistent recovery fence, including
+        # across process restarts. A missing live path is not proof of bootstrap.
+        try:
+            self.path.with_name(self.path.name + ".corrupt").lstat()
+        except FileNotFoundError:
+            return False
+        return True
+
     def append(self, event: room_store.Event, key: str) -> bool:
         """Durably append one committed event and its idempotency key; False on failure.
 
@@ -85,7 +94,7 @@ class RoomJournal:
             return False
         try:
             with self._lock:
-                if self._write_uncertain:
+                if self._write_uncertain or self._quarantined():
                     return False
                 fd = os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_APPEND
                              | getattr(os, "O_NOFOLLOW", 0), 0o600)
@@ -129,6 +138,10 @@ class RoomJournal:
         """
         with self._lock:
             try:
+                if self._quarantined():
+                    self.recovery_error = "journal_quarantined"
+                    self._write_uncertain = True
+                    return []
                 with self.path.open("rb") as handle:
                     size = os.fstat(handle.fileno()).st_size
                     if not size:
