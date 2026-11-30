@@ -8,14 +8,23 @@ from pathlib import Path
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 ALLOWED = {
-    "paths.py", "mpris.py",   # mpris: a D-Bus desktop-entry id, not a path
-    "streamer.py", "cast_widgets.py",  # cast_widgets: the GApplication id
-    "server.py",
+    "paths.py",
+    "mpris.py",         # a D-Bus desktop-entry id, not a filesystem path
+    "cast_widgets.py",  # the GApplication id
 }
 
 
+def _offenders() -> list[str]:
+    return sorted(p.name for p in SRC.glob("*.py")
+                  if "cast-control" in p.read_text(encoding="utf-8", errors="ignore"))
+
+
 def test_cast_control_literal_only_in_allowlist():
-    offenders = sorted(p.name for p in SRC.glob("*.py")
-                       if "cast-control" in p.read_text(encoding="utf-8", errors="ignore")
-                       and p.name not in ALLOWED)
+    offenders = [name for name in _offenders() if name not in ALLOWED]
     assert offenders == [], f"use paths.config_dir()/cache_dir(): {offenders}"
+
+
+def test_allowlist_only_shrinks():
+    stale = sorted(name for name in ALLOWED
+                   if name != "paths.py" and name not in _offenders())
+    assert stale == [], f"remove these; they no longer hardcode the app dir: {stale}"
