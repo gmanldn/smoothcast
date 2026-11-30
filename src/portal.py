@@ -217,6 +217,7 @@ class _PortalHTTPServer(ThreadingHTTPServer):
         self.status_snapshot = status_snapshot
         self.status_peek: Callable[[], tuple[int, dict] | None] | None = None
         self.stopping = threading.Event()
+        self._early_cast_slot = threading.BoundedSemaphore(1)
         self._event_lock = threading.Lock()
         self._event_streams: dict[str, int] = {}
         self.room_events = room_event_replay.RoomEventLedger()
@@ -278,6 +279,43 @@ class _PortalHTTPServer(ThreadingHTTPServer):
         session_id, revision, _owner = self.fence.rotate()
         return portal_commands.CommandReceipt(
             envelope.command_id, session_id, revision, result or "Command received; checking receiver state.")
+
+    def schedule_early_cast(self, owner: str, upload_id: str, result: dict) -> bool:
+        """Dispatch a growing source independently of its chunk acknowledgement."""
+        uploads = self.uploads
+        if uploads is None:
+            return False
+        if self.stopping.is_set() or not self._early_cast_slot.acquire(blocking=False):
+            uploads.mark_early_cast(upload_id, accepted=False, transient=True)
+            return False
+        key = self._session_key(owner)
+        # Copy request data before the HTTP handler returns; never retain its socket.
+        payload = {"path": result["cast_path"], "name": result["name"],
+                   "upload_id": upload_id, "early": True,
+                   "client": result.get("client", ""), "_portal_auth_key": key}
+
+        def work():
+            accepted = transient = False
+            try:
+                if not self.stopping.is_set() and self.session_key_active(key):
+                    payload["cast_target"] = uploads.cast_target(owner, upload_id)
+                    self.dispatch("cast_upload", payload)
+                    accepted = True
+            except Exception as exc:  # noqa: BLE001 - leave completion eligible
+                transient = isinstance(exc, PortalRequestError) and exc.status in (409, 503)
+            finally:
+                try:
+                    uploads.mark_early_cast(upload_id, accepted=accepted, transient=transient)
+                finally:
+                    self._early_cast_slot.release()
+
+        try:
+            threading.Thread(target=work, name="smoothcast-early-cast", daemon=True).start()
+        except RuntimeError:
+            uploads.mark_early_cast(upload_id, accepted=False, transient=True)
+            self._early_cast_slot.release()
+            return False
+        return True
 
     def acquire_event_stream(self, participant_id: str) -> bool:
         """Admit one more room event stream: at most 64 in total and 4 per participant."""
@@ -1703,27 +1741,6 @@ class _Handler(BaseHTTPRequestHandler):
                 return upload_id
         return None
 
-    def _start_early_cast(self, upload_id: str, result: dict) -> bool:
-        """Ask SmoothCast to cast the growing file before it finishes arriving.
-
-        Best-effort: a rejection (busy, unsupported) declines early casting and
-        the upload continues, so the completed file is still cast on finalize.
-        """
-        try:
-            self.server.dispatch("cast_upload", {
-                "path": result["cast_path"], "name": result["name"],
-                "upload_id": upload_id, "early": True,
-                "cast_target": self.server.uploads.cast_target(self._cookie_token() or "", upload_id),
-                "client": result.get("client", ""),
-                "_portal_auth_key": self.server._session_key(self._cookie_token() or ""),
-            })
-            accepted, transient = True, False
-        except Exception as exc:  # noqa: BLE001 - early-cast failure is recorded as not accepted
-            accepted = False
-            transient = isinstance(exc, PortalRequestError) and exc.status in (409, 503)
-        self.server.uploads.mark_early_cast(upload_id, accepted=accepted, transient=transient)
-        return accepted
-
     def do_PUT(self) -> None:  # noqa: N802
         path = self._path()
         route = portal_routing.match("PUT", path)
@@ -1757,7 +1774,8 @@ class _Handler(BaseHTTPRequestHandler):
                 self._cookie_token() or "", upload_id,
                 self.headers.get("Content-Range", ""), length, self.rfile)
             if result.get("ready_to_cast"):
-                result["early_cast_accepted"] = self._start_early_cast(upload_id, result)
+                result["early_cast_pending"] = self.server.schedule_early_cast(
+                    self._cookie_token() or "", upload_id, result)
             # The staged path is an internal dispatch detail, never part of
             # the browser's diagnostic or transfer receipt.
             result.pop("cast_path", None)
@@ -4526,15 +4544,14 @@ $("uploadButton").addEventListener("click",async()=>{
         pendingUpload.chunkSize=chunkSize;
         pendingUpload.received=state.received;
         transferView("transfer",state.received,file.size,"",queueOnly);
-        if(state.ready_to_cast&&!casting){
-          if(state.early_cast_accepted===false){
+        if(state.early_cast_pending===true){
+          casting=true;
+          monitorText("transferDelivery","Early playback requested — not confirmed");
+          transferEvent("Early playback scheduled; continuing transfer");
+        }else if(state.ready_to_cast&&state.early_cast_pending===false){
+          casting=false;
             monitorText("transferDelivery","Early cast not started yet — will retry, otherwise plays when the upload finishes");
             transferEvent("Early playback not started yet; continuing the upload");
-          }else{
-            casting=true;
-            monitorText("transferDelivery","Early playback requested — not confirmed");
-            transferEvent("Early playback request sent; continuing transfer");
-          }
         }
         const reached=Math.floor(state.received*4/file.size);
         if(reached>milestone){
