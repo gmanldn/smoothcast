@@ -21,6 +21,7 @@ import re
 import threading
 
 import link_acquisition as links
+import task_runtime
 
 import mesh_acquisition_rpc as wire
 import mesh_membership as membership
@@ -110,16 +111,16 @@ class AcquisitionBridge:
         owner = (peer.node_id, peer.boot_id, request)
         job = self._search_job
         if job is not None and self.clock.monotonic() >= job["expires"]:
-            job["cancel"].set()
+            self._cancel_search(job)
         if job is not None and job["cancel"].is_set() and job["done"].is_set():
             self._search_job = job = None
         if not self.accept():
             if job is not None:
-                job["cancel"].set()
+                self._cancel_search(job)
             return {"ok": False, "verdict": "declined"}
         if job is not None and job["owner"] == owner:
             if kind == "search_cancel":
-                job["cancel"].set()
+                self._cancel_search(job)
                 return {"ok": True, "verdict": "cancelled"}
             if not job["done"].is_set():
                 return {"ok": True, "verdict": "pending"}
@@ -138,17 +139,20 @@ class AcquisitionBridge:
             query = links._search_text(message["q"])
         except links.LinkError:
             return {"ok": False, "verdict": "invalid"}
+        runtime = task_runtime.shared()
+        scope = runtime.scope(deadline=links.SEARCH_SECONDS + 6.0)
         job = {"owner": owner, "expires": self.clock.monotonic() + _SEARCH_TTL,
                "cancel": threading.Event(), "done": threading.Event(),
-               "reply": {"ok": False, "verdict": "failed"}}
+               "reply": {"ok": False, "verdict": "failed"}, "scope": scope}
         self._search_job = job
 
-        def run():
+        def run(task_scope: task_runtime.Scope) -> None:
             try:
-                results = provider.search_youtube(query, job["cancel"].is_set)
+                results = provider.search_youtube(
+                    query, lambda: job["cancel"].is_set() or task_scope.cancelled)
                 raw = b"\n".join(json.dumps(row, allow_nan=False).encode("utf-8")
                                   for row in results[:links.SEARCH_LIMIT])
-                if not job["cancel"].is_set():
+                if not job["cancel"].is_set() and not task_scope.cancelled:
                     job["reply"] = {"ok": True, "verdict": "ready",
                                     "results": links.youtube_results(raw)}
             except links.LinkError as exc:
@@ -156,15 +160,29 @@ class AcquisitionBridge:
                     job["reply"] = {"ok": False, "verdict": "busy"}
             except (TypeError, ValueError, OSError):
                 pass  # bounded failure; never expose worker internals
+            except Exception as exc:  # noqa: BLE001 - report unexpected worker failures centrally
+                runtime.errors.append(("mesh-youtube-search", exc))
             finally:
                 job["done"].set()
 
-        try:
-            threading.Thread(target=run, name="mesh-youtube-search", daemon=True).start()
-        except RuntimeError:
+        future = runtime.submit("network", scope, run)
+        if future is None:
+            self._cancel_search(job)
             self._search_job = None
+            job["done"].set()
             return {"ok": False, "verdict": "unavailable"}
+        # Runtime.submit skips work canceled while queued. Complete the owning
+        # request too, so a later search is not held busy behind an expired task.
+        future.add_done_callback(
+            lambda _future: job["done"].set() if scope.cancelled else None)
         return {"ok": True, "verdict": "pending"}
+
+    @staticmethod
+    def _cancel_search(job: dict) -> None:
+        job["cancel"].set()
+        scope = job.get("scope")
+        if scope is not None:
+            scope.cancel()
 
     # -- sending side (blocking; never on the loop thread) --------------------
     def send(self, node_id: str, message: dict) -> dict:
