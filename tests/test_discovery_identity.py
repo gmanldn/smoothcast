@@ -7,11 +7,11 @@ from __future__ import annotations
 
 from pathlib import Path
 import sys
-from threading import Event
+from threading import Event, Thread
 import textwrap
 from types import SimpleNamespace
 from unittest import mock
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
@@ -80,6 +80,28 @@ def window(name="Old TV", uuid="uuid-a"):
                        "_add_cast_target", "_device_host")
     )
     saved = []
+
+    class Scope:
+        def cancel(self):
+            pass
+
+    class Runtime:
+        def scope(self, **_kwargs):
+            return Scope()
+
+        def submit(self, _kind, scope, work):
+            future = Future()
+
+            def run():
+                if future.set_running_or_notify_cancel():
+                    try:
+                        future.set_result(work(scope))
+                    except BaseException as exc:
+                        future.set_exception(exc)
+
+            Thread(target=run, daemon=True).start()
+            return future
+
     namespace = {
         "Gtk": SimpleNamespace(
             StringList=SimpleNamespace(new=lambda names: Model(list(names))),
@@ -92,6 +114,7 @@ def window(name="Old TV", uuid="uuid-a"):
         "errors": errors,
         "UserFacingError": UserFacingError,
         "Async": SimpleNamespace(run=capture_work),
+        "task_runtime": SimpleNamespace(shared=Runtime),
         "ThreadPoolExecutor": ThreadPoolExecutor,
         "save_config": lambda cfg: saved.append(dict(cfg)),
     }
