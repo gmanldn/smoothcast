@@ -106,6 +106,21 @@ class SubtitleWorkflowTests(unittest.TestCase):
                 with self.assertRaisesRegex(streamer.StreamError, "Unsupported"):
                     streamer.Session()._stage_subs(path / "invalid.exe")
 
+    def test_unsupported_subtitle_formats_carry_catalogue_codes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)
+            with mock.patch.object(streamer, "ROOT", path):
+                with self.assertRaises(streamer.StreamError) as caught:
+                    streamer.Session()._stage_subs(path / "invalid.exe")
+                self.assertEqual(getattr(caught.exception, "code", None),
+                                 "subtitle.format_unsupported")
+                ass = path / "captions.ass"
+                ass.write_text("[Script Info]\n", encoding="utf-8")
+                with self.assertRaises(streamer.StreamError) as caught:
+                    streamer.Session()._stage_subs(ass, receiver=True)
+                self.assertEqual(getattr(caught.exception, "code", None),
+                                 "subtitle.format_unsupported")
+
 
     def test_warm_srt_stage_skips_write_but_repairs_changed_or_incomplete_output(self):
         import subtitle_encoding

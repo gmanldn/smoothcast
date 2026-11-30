@@ -247,6 +247,15 @@ Codes are never translated. See [UX copy](UX_COPY.md) for the voice.
 - Try:
   1. Set subtitles to Off.
 
+<a id="errors-subtitle-format-unsupported"></a>
+## `subtitle.format_unsupported`
+
+- Severity: warning; retryable: no
+- Message: That subtitle format is not supported.
+- Try:
+  1. Use an SRT or other supported subtitle file.
+  2. Turn subtitles off.
+
 <a id="errors-portal-missing-capability"></a>
 ## `portal.missing_capability`
 
@@ -312,6 +321,16 @@ Codes are never translated. See [UX copy](UX_COPY.md) for the voice.
   1. Look at the TV: another app or cast may have taken over the screen.
   2. Stop casting to this TV from other devices, then try again.
   3. Try again once the TV shows its home screen.
+
+<a id="errors-cast-stream-server-failed"></a>
+## `cast.stream_server_failed`
+
+- Severity: error; retryable: yes
+- Message: The SmoothCast streaming server could not start.
+- Try:
+  1. Retry the action.
+  2. Restart SmoothCast.
+  3. Check that a firewall is not blocking local ports.
 
 <a id="errors-cast-command-invalid"></a>
 ## `cast.command_invalid`
