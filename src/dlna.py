@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import atexit
 from collections import OrderedDict
-from concurrent.futures import Future, ThreadPoolExecutor, wait
+from concurrent.futures import Future, wait
 from dataclasses import dataclass
 import hashlib
 from http.client import HTTPConnection, HTTPException
@@ -25,6 +25,7 @@ import socket
 import subprocess
 import tempfile
 import threading
+import task_runtime
 import time
 from typing import IO, Iterable
 from urllib.parse import urljoin, urlsplit
@@ -42,7 +43,6 @@ import video_policy
 import hdr_tonemap
 import aspect_override
 import media_tools
-import task_runtime
 
 
 SSDP_ADDRESS = ("239.255.255.250", 1900)
@@ -55,7 +55,6 @@ MAX_DESCRIPTION = 512 * 1024
 MAX_SOAP_RESPONSE = 128 * 1024
 SOAP_TIMEOUT_S = 5.0
 MAX_RENDERERS = 64
-MAX_DISCOVERY_WORKERS = 8
 PROTOCOL_CACHE_SECONDS = 30.0
 MAX_PROTOCOL_CACHE_ENTRIES = MAX_RENDERERS
 CHUNK = 128 * 1024
@@ -260,6 +259,9 @@ def discover(timeout: float = 4.0) -> list[Renderer]:
     started = time.monotonic()
     deadline = started + budget
     ssdp_end = started + min(2.0, budget * 0.5)
+    # Plan: share bounded network workers, retain this scan deadline, cancel leftovers on return.
+    runtime = task_runtime.shared()
+    scope = runtime.scope(deadline=budget)
 
     def inspect(location: str, sender: str) -> Renderer | None:
         remaining = deadline - time.monotonic()
@@ -272,8 +274,7 @@ def discover(timeout: float = 4.0) -> list[Renderer]:
             return None
         return renderer if time.monotonic() <= deadline else None
 
-    pending: dict[str, Future[Renderer | None]] = {}
-    pool = ThreadPoolExecutor(max_workers=MAX_DISCOVERY_WORKERS)
+    pending: dict[str, Future[Renderer | None | BaseException]] = {}
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
             sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 2)
@@ -302,7 +303,17 @@ def discover(timeout: float = 4.0) -> list[Renderer]:
                 except DlnaError:
                     continue
                 if location not in pending:
-                    pending[location] = pool.submit(inspect, location, sender)
+                    def inspect_scoped(_scope: task_runtime.Scope,
+                                       target: str = location,
+                                       host: str = sender) -> Renderer | None | BaseException:
+                        try:
+                            return inspect(target, host)
+                        except Exception as exc:  # noqa: BLE001 - report only a sanitized failure count
+                            return exc
+
+                    future = runtime.submit("network", scope, inspect_scoped)
+                    if future is not None:
+                        pending[location] = future
     except OSError as exc:
         raise errors.coded(DlnaError(f"SSDP multicast discovery failed: {exc}"), "discovery.failed") from exc
 
@@ -312,10 +323,14 @@ def discover(timeout: float = 4.0) -> list[Renderer]:
     finally:
         # Do not wait for unresponsive receivers. Each outstanding GET still
         # has a bounded socket timeout; its result is deliberately discarded.
-        pool.shutdown(wait=False, cancel_futures=True)
+        scope.cancel()
+        for future in pending.values():
+            future.cancel()
 
 
-def _collect_responsive_renderers(completed: Iterable[Future[Renderer | None]]) -> list[Renderer]:
+def _collect_responsive_renderers(
+    completed: Iterable[Future[Renderer | None | BaseException]],
+) -> list[Renderer]:
     """Isolate broken LAN responders; report unexpected inspection failures once.
 
     Never log responder-provided URLs, titles or XML (untrusted LAN data).
@@ -329,6 +344,9 @@ def _collect_responsive_renderers(completed: Iterable[Future[Renderer | None]]) 
         except Exception:  # noqa: BLE001 - one broken LAN responder must not abort the sweep
             # Never surface the exception: its message may carry untrusted
             # responder URLs, titles or tokens. Only the count is logged.
+            failed += 1
+            continue
+        if isinstance(item, BaseException):
             failed += 1
             continue
         if item is not None and (item.host, item.transport_url) not in seen:
