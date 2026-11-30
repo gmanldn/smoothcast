@@ -122,6 +122,26 @@ def test_parse_envelope_rejects_invalid_audio_track(track):
     assert error.value.status == 400
 
 
+@pytest.mark.parametrize("track", [-1, 0, 4096])
+def test_parse_envelope_accepts_bounded_subtitle_track(track):
+    body = {"client_id": "phone", "command_id": "cmd",
+            "expected_session_id": SESSION, "expected_revision": 2,
+            "action": "subtitle_track", "payload": {"value": track}}
+    parsed = commands.parse_envelope(body)
+    assert parsed is not None
+    assert parsed.action == "subtitle_track" and parsed.payload == {"value": track}
+
+
+@pytest.mark.parametrize("track", [True, -2, 4097, 1.5, "1"])
+def test_parse_envelope_rejects_invalid_subtitle_track(track):
+    body = {"client_id": "phone", "command_id": "cmd",
+            "expected_session_id": SESSION, "expected_revision": 0,
+            "action": "subtitle_track", "payload": {"value": track}}
+    with pytest.raises(commands.CommandError) as error:
+        commands.parse_envelope(body)
+    assert error.value.status == 400
+
+
 @pytest.mark.parametrize("position", [10**400, -(10**400), 86401, -1])
 def test_seek_out_of_range_is_a_safe_client_error(position):
     body = {"client_id": "phone", "command_id": "cmd",
@@ -372,6 +392,57 @@ def test_run_mutation_rejects_audio_track_when_current_media_is_not_selectable(c
     with pytest.raises(commands.CommandError) as error:
         commands.run_mutation(
             window, fence, envelope(action="audio_track", payload={"value": 0},
+                                    session_id=session_id, revision=revision))
+
+    assert error.value.status == 409
+    assert selected == []
+
+
+def test_run_mutation_applies_subtitle_track_to_the_fenced_current_media():
+    fence = commands.CommandFence()
+    window = FakeWindow(fence)
+    window.session = SimpleNamespace(
+        state=SimpleNamespace(file="/media/movie.mkv"), mode="transcode")
+    window.media = SimpleNamespace(
+        path="/media/movie.mkv",
+        subtitle_tracks=[SimpleNamespace(index=0, is_supported=True)])
+    selected = []
+    window._apply_subtitle_track_choice = lambda index: selected.append(index) or True
+    session_id, revision, _ = fence.snapshot()
+
+    receipt = commands.run_mutation(
+        window, fence, envelope(action="subtitle_track", payload={"value": 0},
+                                session_id=session_id, revision=revision))
+
+    assert selected == [0]
+    assert receipt.command_id == "cmd"
+    assert "Subtitle-track change requested" in receipt.message
+
+
+@pytest.mark.parametrize("change", ["external", "busy", "dlna", "different_media"])
+def test_run_mutation_rejects_subtitle_track_when_current_media_is_not_selectable(change):
+    fence = commands.CommandFence()
+    window = FakeWindow(fence)
+    window.session = SimpleNamespace(
+        state=SimpleNamespace(file="/media/movie.mkv"), mode="transcode")
+    window.media = SimpleNamespace(
+        path="/media/movie.mkv",
+        subtitle_tracks=[SimpleNamespace(index=0, is_supported=True)])
+    selected = []
+    window._apply_subtitle_track_choice = lambda index: selected.append(index) or True
+    if change == "external":
+        window.external = True
+    elif change == "busy":
+        window.busy = True
+    elif change == "dlna":
+        window.session.mode = "dlna"
+    else:
+        window.media.path = "/media/other.mkv"
+    session_id, revision, _ = fence.snapshot()
+
+    with pytest.raises(commands.CommandError) as error:
+        commands.run_mutation(
+            window, fence, envelope(action="subtitle_track", payload={"value": 0},
                                     session_id=session_id, revision=revision))
 
     assert error.value.status == 409

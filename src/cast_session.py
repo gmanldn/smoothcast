@@ -425,6 +425,7 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
 
     def _restart_at(self, session, target: float, *, speed_override: float | None = None,
                     audio_track_override: int | None = None,
+                    embedded_subtitle_override: int | None = None,
                     resume_after_pause: bool = False,
                     feedback_label: str | None = None) -> None:
         if getattr(self, "external", False):
@@ -494,7 +495,8 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
                 return None
             if media is None:
                 media = streamer.ffprobe(file_path)
-            captions = subtitle_restart.validate_restart(state, media, delay)
+            captions = subtitle_restart.validate_restart(
+                state, media, delay, embedded_subtitle_override)
             streamer.require_compatible_ffmpeg()
             if not restart_is_current():
                 return None

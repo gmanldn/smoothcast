@@ -139,6 +139,11 @@ def _payload(action: str, value: object) -> dict:
         if type(track) is not int or not -1 <= track <= 4096:
             raise CommandError(400, "Audio track selection is invalid")
         return {"value": track}
+    if action == "subtitle_track":
+        track = value.get("value")
+        if type(track) is not int or not -1 <= track <= 4096:
+            raise CommandError(400, "Subtitle track selection is invalid")
+        return {"value": track}
     if action == "subtitle_delay":
         direction = value.get("value")
         if type(direction) is not int or direction not in (-1, 0, 1):
@@ -550,6 +555,16 @@ def run_mutation(controller: object, fence: CommandFence,
             raise CommandError(409, "Audio-track selection is unavailable for this playback",
                                revision=revision)
         message = "Soundtrack change requested; the dashboard will refresh with receiver state."
+    elif action == "subtitle_track":
+        media = getattr(controller, "media", None)
+        if not action_state.can_select_subtitle_track(
+                controller.session, controller.external, controller.busy, media):
+            raise CommandError(409, "Subtitle-track selection is unavailable for this playback",
+                               revision=revision)
+        if not controller._apply_subtitle_track_choice(envelope.payload["value"]):
+            raise CommandError(409, "Subtitle-track selection is unavailable for this playback",
+                               revision=revision)
+        message = "Subtitle-track change requested; the dashboard will refresh with receiver state."
     elif action in ("subtitle_delay", "subtitle_toggle"):
         can_delay, can_toggle = subtitle_capabilities(controller)
         if action == "subtitle_delay" and can_delay:
