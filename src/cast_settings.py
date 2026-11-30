@@ -82,14 +82,14 @@ class SettingsCardController:
         w.loudness_dropdown = dropdown_row(
             "Loudness normalisation",
             ["Off", "Programme (-16 LUFS)", "Album (-18 LUFS)"],
-            w.cfg.get("audio_loudness", "off"),
+            settings.AudioSettings.from_config(w.cfg).loudness,
             "EBU R128 loudness with true-peak limiting — applies on the next (re)start",
         )
-        w.loudness_dropdown.set_selected({"off": 0, "programme": 1, "album": 2}.get(w.cfg.get("audio_loudness", "off"), 0))
+        w.loudness_dropdown.set_selected({"off": 0, "programme": 1, "album": 2}.get(settings.AudioSettings.from_config(w.cfg).loudness, 0))
         w.loudness_dropdown.connect("notify::selected", self._on_loudness)
 
         w.music_autogain_switch = music_autogain.add_settings_switch(
-            body, Gtk, bool(w.cfg.get("music_autogain", False)),
+            body, Gtk, settings.AudioSettings.from_config(w.cfg).music_autogain,
             self._on_music_autogain,
         )
 
@@ -208,7 +208,7 @@ class SettingsCardController:
         if w._syncing:
             return
         value = {0: "off", 1: "programme", 2: "album"}.get(dropdown.get_selected(), "off")
-        if value != w.cfg.get("audio_loudness", "off"):
+        if value != settings.AudioSettings.from_config(w.cfg).loudness:
             w.cfg["audio_loudness"] = value
             save_config(w.cfg)
             w.toast(f"Loudness: {loudness.label(value)} (restart to apply)")
@@ -220,7 +220,7 @@ class SettingsCardController:
         if w._syncing:
             return
         active = bool(switch.get_active())
-        if active != bool(w.cfg.get("music_autogain", False)):
+        if active != settings.AudioSettings.from_config(w.cfg).music_autogain:
             w.cfg["music_autogain"] = active
             save_config(w.cfg)
             w.toast("Music autogain enabled (applies on the next cast or restart)"
