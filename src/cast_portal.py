@@ -379,7 +379,7 @@ class PortalController:
             if accepted_uploads is None:
                 accepted_uploads = w._portal_accepted_uploads = set()
             if upload_id in accepted_uploads:
-                return "Upload received; casting started."
+                return "Cast request already submitted. Check Now Playing for receiver status."
             target = payload.get("cast_target")
             if target is not None and w._portal_upload_target()["target_id"] != target:
                 raise PortalRequestError(409, "Casting target changed. The upload has not been sent to another receiver.")
@@ -425,5 +425,5 @@ class PortalController:
                 raise
             finally:
                 w._portal_early = False
-            return "Upload received; casting started."
+            return "Cast request submitted; receiver confirmation is pending."
         raise PortalRequestError(400, "Unsupported action")

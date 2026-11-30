@@ -99,6 +99,7 @@ def _build_window(tmp_path, *, idle_add=None):
     window._portal_apply_music_autogain = room._portal_apply_music_autogain
     window._reconcile_portal_casts = recovery.reconcile
     window._retry_portal_cast = recovery.retry
+    window._portal_reset_queue_status_projection = lambda: None
     saved = []
     window.busy = False
     window.now_playing = None
@@ -159,13 +160,14 @@ def test_early_dispatch_tracks_the_cast_and_dedupes_finalize(tmp_path):
     partial.write_bytes(b"abcd")
     payload = {"path": str(partial), "name": "film.mkv", "upload_id": upload_id}
     assert window._portal_handle("cast_upload", {**payload, "early": True}) == (
-        "Upload received; casting started.")
+        "Cast request submitted; receiver confirmation is pending.")
     assert window.casts == [(str(partial), 0)]
     assert window.early_flags == [True]  # forced transcode, never direct-cast
     assert upload_id in window._portal_cast_uploads
     assert upload_id in window._portal_accepted_uploads
     # The finalize dispatch for the same upload is deduped, not cast again.
-    window._portal_handle("cast_upload", {**payload, "early": False})
+    assert window._portal_handle("cast_upload", {**payload, "early": False}) == (
+        "Cast request already submitted. Check Now Playing for receiver status.")
     assert window.casts == [(str(partial), 0)]
 
 
