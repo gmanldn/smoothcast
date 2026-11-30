@@ -38,7 +38,13 @@ def test_crc_mismatch_stops_at_the_corrupt_record(tmp_path):
         journal.append(event, f"k{event.seq}")
     data = path.read_bytes()
     path.write_bytes(data[:-3] + bytes([data[-3] ^ 0x01]) + data[-2:])
+    damaged = path.read_bytes()
     assert journal.recover() == _events(2)
+    assert journal.recovery_error == "journal_record_corrupt"
+    assert not journal.append(_events(3)[2], "k3")
+    with pytest.raises(room_journal.JournalRecoveryError, match="journal_record_corrupt"):
+        room_journal.open_store(path)
+    assert path.read_bytes() == damaged
 
 
 def test_unrecognised_header_is_quarantined(tmp_path):
@@ -61,7 +67,11 @@ def test_non_monotonic_sequence_stops_at_the_prefix(tmp_path):
     journal = room_journal.RoomJournal(path)
     journal.append(_events(1)[0], "k1")
     journal.append(room_store.Event(3, room_store.ADD, "gap", "", -1), "k3")   # seq jumps
+    before = path.read_bytes()
     assert journal.recover() == _events(1)
+    with pytest.raises(room_journal.JournalRecoveryError, match="journal_record_corrupt"):
+        room_journal.open_store(path)
+    assert path.read_bytes() == before
 
 
 def test_oversized_record_is_rejected(tmp_path):
@@ -282,3 +292,28 @@ def test_quarantine_syncs_parent(tmp_path, monkeypatch):
     assert journal.recover() == []
     assert calls == ["parent"]
     assert path.with_name("journal.log.corrupt").exists()
+
+
+def test_corrupt_middle_record_preserves_all_following_bytes(tmp_path):
+    path = tmp_path / "journal.log"
+    journal = room_journal.RoomJournal(path)
+    for event in _events(3):
+        assert journal.append(event, f"k{event.seq}")
+    damaged = path.read_bytes().replace(b"Title 1", b"Title X", 1)
+    path.write_bytes(damaged)
+    assert journal.recover() == _events(1)
+    with pytest.raises(room_journal.JournalRecoveryError, match="journal_record_corrupt"):
+        room_journal.open_store(path)
+    assert path.read_bytes() == damaged
+
+
+def test_oversized_tail_is_not_mistaken_for_torn_eof(tmp_path):
+    path = tmp_path / "journal.log"
+    journal = room_journal.RoomJournal(path)
+    assert journal.append(_events(1)[0], "k1")
+    with path.open("ab") as handle:
+        handle.write(b"x" * (room_journal.MAX_RECORD_BYTES + 1))
+    before = path.read_bytes()
+    with pytest.raises(room_journal.JournalRecoveryError, match="journal_record_oversized"):
+        room_journal.open_store(path)
+    assert path.read_bytes() == before
