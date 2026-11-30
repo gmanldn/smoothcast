@@ -19,6 +19,8 @@ import room_store
 
 SCHEMA = 1
 MAX_RECORD_BYTES = 4096
+MAX_RECOVERY_RECORDS = 100_000
+MAX_JOURNAL_BYTES = 64 * 1024 * 1024
 _FIELDS = ("seq", "kind", "item", "title", "index", "key")
 _HEADER = b"# smoothcast room journal schema 1\n"
 _HEADER_RE = re.compile(rb"# smoothcast room journal schema (\d+)\n")
@@ -84,6 +86,8 @@ class RoomJournal:
                              | getattr(os, "O_NOFOLLOW", 0), 0o600)
                 try:
                     size = os.fstat(fd).st_size
+                    if size + len(line) + (len(_HEADER) if not size else 0) > MAX_JOURNAL_BYTES:
+                        return False
                     if size and os.read(fd, len(_HEADER)) != _HEADER:
                         return False
                     try:
@@ -118,36 +122,54 @@ class RoomJournal:
         rewriting it; an unrecognised header is quarantined aside rather than
         silently reset.
         """
-        try:
-            data = self.path.read_bytes()
-        except OSError:
-            return []
-        if not data:
-            return []
-        match = _HEADER_RE.match(data)
-        if match is None:
-            self._quarantine()
-            return []
-        if int(match.group(1)) != SCHEMA:
-            if int(match.group(1)) > SCHEMA:
+        with self._lock:
+            try:
+                with self.path.open("rb") as handle:
+                    size = os.fstat(handle.fileno()).st_size
+                    if not size:
+                        return []
+                    if size > MAX_JOURNAL_BYTES:
+                        self._write_uncertain = True
+                        return []
+                    header = handle.readline(128)
+                    match = _HEADER_RE.fullmatch(header)
+                    if match is None or int(match.group(1)) < SCHEMA:
+                        invalid_header = True
+                        records: list[tuple[room_store.Event, str]] = []
+                        consumed = size
+                    elif int(match.group(1)) > SCHEMA:
+                        self._write_uncertain = True
+                        return []
+                    else:
+                        invalid_header = False
+                        records = []
+                        consumed = handle.tell()
+                        while consumed < size:
+                            if len(records) >= MAX_RECOVERY_RECORDS:
+                                # Capacity exhaustion is not corruption. Never
+                                # truncate valid committed history to fit RAM.
+                                self._write_uncertain = True
+                                return []
+                            line = handle.readline(MAX_RECORD_BYTES + 1)
+                            if not line.endswith(b"\n") or len(line) > MAX_RECORD_BYTES:
+                                break
+                            parsed = _decode(line[:-1])
+                            if parsed is None or parsed[0].seq != len(records) + 1:
+                                break
+                            records.append(parsed)
+                            consumed = handle.tell()
+                if invalid_header:
+                    self._quarantine()
+                    self._write_uncertain = True
+                    return []
+                if consumed != size:
+                    self._truncate(consumed)
+                return records
+            except FileNotFoundError:
                 return []
-            self._quarantine()
-            return []
-        records: list[tuple[room_store.Event, str]] = []
-        consumed = pos = len(_HEADER)
-        while pos < len(data):
-            newline = data.find(b"\n", pos)
-            if newline < 0:
-                break                          # torn tail: no terminating newline
-            parsed = _decode(data[pos:newline])
-            pos = newline + 1
-            if parsed is None or parsed[0].seq != len(records) + 1:
-                break                          # corrupt or non-monotonic: keep the prefix
-            records.append(parsed)
-            consumed = pos
-        if consumed != len(data):
-            self._truncate(consumed)
-        return records
+            except (OSError, ValueError, RecursionError):
+                self._write_uncertain = True
+                return []
 
     def recover(self) -> list[room_store.Event]:
         """The longest valid committed prefix; a torn or corrupt tail is truncated."""
@@ -157,8 +179,10 @@ class RoomJournal:
         try:
             with open(self.path, "r+b") as handle:
                 handle.truncate(size)
+                handle.flush()
+                os.fsync(handle.fileno())
         except OSError:
-            pass
+            self._write_uncertain = True
 
     def _quarantine(self) -> None:
         try:
