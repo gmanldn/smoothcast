@@ -327,6 +327,9 @@ class QueueController:
 
     def _rebuild_queue(self) -> None:
         w = self.w
+        invalidate_status = getattr(w, "_portal_invalidate_queue_status", None)
+        if callable(invalidate_status):
+            invalidate_status()
         prune = getattr(w, "_portal_prune_queue_provenance", None)
         if callable(prune):
             prune()
@@ -335,16 +338,19 @@ class QueueController:
             if w.selected_index is not None and 0 <= w.selected_index < len(w.queue)
             else None
         )
-        old_items = [w.queue_store.get_item(i) for i in range(w.queue_store.get_n_items())]
-        old_paths = [item.path for item in old_items]
+        old_paths = getattr(w, "_queue_model_paths", None)
+        if not isinstance(old_paths, list):
+            old_paths = [w.queue_store.get_item(i).path
+                         for i in range(w.queue_store.get_n_items())]
+            w._queue_model_paths = old_paths
         existing = w._queue_items_by_path
         new_paths = set(w.queue)
         w._queue_model_updating = True
         for position, removed, added in queue_splice.splice_ops(old_paths, w.queue):
-            removed_items = [w.queue_store.get_item(position + i) for i in range(removed)]
-            for item in removed_items:
-                if item.path not in new_paths:
-                    existing.pop(item.path, None)
+            removed_paths = old_paths[position:position + removed]
+            for path in removed_paths:
+                if path not in new_paths:
+                    existing.pop(path, None)
             items = []
             for path in added:
                 item = existing.get(path)
@@ -353,6 +359,7 @@ class QueueController:
                     existing[path] = item
                 items.append(item)
             w.queue_store.splice(position, removed, items)
+            old_paths[position:position + removed] = added
         w.selected_index = w.queue.index(selected) if selected in w.queue else None
         w._queue_model_updating = False
         if w.selected_index is not None:

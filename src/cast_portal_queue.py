@@ -42,6 +42,24 @@ class PortalQueueController:
         self.w = window
         self._media_reader = (queue_metadata.DisplayMediaReader(metadata_submit)
                               if metadata_submit is not None else None)
+        self._queue_status_cache: tuple[list[dict], object] | None = None
+        self._queue_status_rows_by_path: dict[str, dict] | None = None
+        self._queue_status_source_paths: tuple[str, ...] | None = None
+        self._queue_status_media: object | None = None
+
+    def _portal_invalidate_queue_status(self) -> None:
+        """Discard ordering while retaining rows reusable across removals and moves."""
+        current_paths = tuple(self.w.queue)
+        if self._queue_status_source_paths == current_paths:
+            self._queue_status_rows_by_path = None
+        self._queue_status_cache = None
+
+    def _portal_reset_queue_status_projection(self) -> None:
+        """Discard metadata rows when a title or contribution changes."""
+        self._queue_status_cache = None
+        self._queue_status_rows_by_path = None
+        self._queue_status_source_paths = tuple(self.w.queue)
+        self._queue_status_media = None
 
     def _portal_observe_queue(self) -> int:
         """Return the main-thread queue revision, advancing on any ordered change."""
@@ -82,6 +100,7 @@ class PortalQueueController:
             display_names = {}
             w._portal_queue_display_names = display_names
         display_names[str(path)] = name
+        self._portal_reset_queue_status_projection()
 
     def _portal_record_contribution(self, path: str, contributor: str | None,
                                     source: str) -> None:
@@ -89,6 +108,7 @@ class PortalQueueController:
         w.__dict__.setdefault("_portal_queue_provenance", {})[path] = {
             "contributor": contributor, "source_kind": source,
         }
+        self._portal_reset_queue_status_projection()
 
     def _portal_enqueue_contributed(self, path: str, contributor: str | None,
                                     source: str) -> None:
@@ -101,6 +121,15 @@ class PortalQueueController:
 
     def _portal_queue_status(self) -> list[dict]:
         w = self.w
+        # Phone status polls can arrive in bursts. The GTK-installed reader
+        # keeps this expensive metadata projection until a queue or metadata
+        # refresh invalidates it; headless compatibility hosts stay uncached.
+        if self._media_reader is not None and self._queue_status_cache is not None:
+            cached_rows, cached_metadata = self._queue_status_cache
+            if (cached_metadata is self._media_reader._verified
+                    and (not cached_metadata
+                         or self._media_reader._clock() < self._media_reader._expires)):
+                return cached_rows
         w._portal_prune_queue_provenance()
         display_names = getattr(w, "_portal_queue_display_names", {})
         provenance = getattr(w, "_portal_queue_provenance", {})
@@ -108,6 +137,20 @@ class PortalQueueController:
         cache = getattr(w, "_media_cache", {})
         # Send the complete authoritative order; the browser limits DOM rows.
         visible = list(w.queue)
+        source_paths = tuple(visible)
+        metadata_current = (
+            self._media_reader is not None
+            and self._queue_status_media is self._media_reader._verified
+            and (not self._media_reader._verified
+                 or self._media_reader._clock() < self._media_reader._expires)
+        )
+        if (metadata_current and self._queue_status_rows_by_path is not None
+                and source_paths != self._queue_status_source_paths
+                and all(path in self._queue_status_rows_by_path for path in visible)):
+            rows = [self._queue_status_rows_by_path[path] for path in visible]
+            self._queue_status_source_paths = source_paths
+            self._queue_status_cache = (rows, self._media_reader._verified)
+            return rows
         verified = self._media_reader.get(cache, visible) if self._media_reader is not None else None
         for path in visible:
             name = display_names.get(path)
@@ -133,6 +176,13 @@ class PortalQueueController:
                 **provenance.get(path, {}),
             })
         w._portal_observe_queue()
+        self._queue_status_rows_by_path = {path: row for path, row in zip(visible, rows)}
+        self._queue_status_source_paths = source_paths
+        if self._media_reader is not None:
+            self._queue_status_media = self._media_reader._verified
+            # DisplayMediaReader swaps this mapping when background
+            # fingerprint validation completes, invalidating stale titles.
+            self._queue_status_cache = (rows, self._media_reader._verified)
         return rows
 
     def _portal_upload_path(self, payload: dict) -> pathlib.Path:
@@ -397,7 +447,7 @@ class PortalQueueController:
         return controller
 
 
-PORTAL_QUEUE_METHODS = ('_portal_observe_queue', '_portal_prune_queue_provenance', '_portal_contributor', '_portal_note_display_name', '_portal_record_contribution', '_portal_enqueue_contributed', '_portal_queue_status', '_portal_upload_path', '_portal_library_path', '_portal_run_async', '_portal_copy_status', '_portal_fetch_remote', '_portal_queue_index', '_portal_media_info', '_portal_queue_action', '_portal_check_queue_revision')
+PORTAL_QUEUE_METHODS = ('_portal_observe_queue', '_portal_prune_queue_provenance', '_portal_contributor', '_portal_note_display_name', '_portal_record_contribution', '_portal_invalidate_queue_status', '_portal_enqueue_contributed', '_portal_queue_status', '_portal_upload_path', '_portal_library_path', '_portal_run_async', '_portal_copy_status', '_portal_fetch_remote', '_portal_queue_index', '_portal_media_info', '_portal_queue_action', '_portal_check_queue_revision')
 
 
 class PortalQueueMixin:
