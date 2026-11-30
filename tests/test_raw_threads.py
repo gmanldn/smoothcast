@@ -12,7 +12,7 @@ ALLOWED = {
     "cast_control.py": 1,
     "cast_lifecycle.py": 1,
     "cast_mesh.py": 0,
-    "cast_portal.py": 1,
+    "cast_portal.py": 0,
     "config_control.py": 1,
     "dlna.py": 1,
     "link_sandbox_probe.py": 1,
