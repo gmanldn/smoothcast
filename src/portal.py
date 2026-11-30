@@ -3221,6 +3221,13 @@ function setLocalUploads(files){
   localUploads=Array.from(files||[],f=>({name:f.name,size:f.size,received:0,stage:"waiting"}));
   localUploadIndex=0;paintIncomingSoon();
 }
+function retireLocalUpload(index){
+  // Keep batch indices stable. The host owns accepted queue/playback rows.
+  if(localUploads[index]){
+    localUploads[index]=null;
+    paintIncomingSoon();
+  }
+}
 function localUploadProgress(phase,received,total,note){
   if(!localUploads.length)return;
   if(phase==="choose"){if(!(total>0)){localUploads=[];paintIncomingSoon()}return}
@@ -3243,7 +3250,7 @@ function paintIncoming(){
   for(const r of serverTransfers)rows.push({id:"s"+r.id,cls:"incoming",title:r.title||"Incoming media",stage:r.stage,
     received:Number(r.received)||0,size:Number(r.size)||0,
     note:[r.batch_total>1?"File "+r.batch_index+" of "+r.batch_total:"",r.intent==="queue"?"Up Next":"Play now"].filter(Boolean).join(" · ")});
-  localUploads.forEach((l,i)=>{if(!names.has(l.name))rows.push({id:"l"+i+"|"+l.name,cls:"incoming",title:l.name,stage:l.stage,
+  localUploads.forEach((l,i)=>{if(l&&!names.has(l.name))rows.push({id:"l"+i+"|"+l.name,cls:"incoming",title:l.name,stage:l.stage,
     received:l.received,size:l.size,note:"From this device"})});
   const old=new Map(Array.from(q.querySelectorAll(":scope > li.pinned"),li=>[li.dataset.incomingId,li]));
   const empty=q.querySelector(":scope > li.empty");
@@ -4552,6 +4559,7 @@ $("uploadButton").addEventListener("click",async()=>{
       for(const step of $("transferSteps").children){step.classList.add("done");step.classList.remove("active");step.removeAttribute("aria-current");}
       $("transferStage").textContent=queueOnly?"Added to shared Up Next":"Play requested — waiting for the TV or speaker";
       $("transferEta").textContent="Complete";
+      retireLocalUpload(batchIndex);
       await clearPendingUpload();
       batchIndex++;
       batchAdded++;
@@ -4575,6 +4583,7 @@ $("uploadButton").addEventListener("click",async()=>{
       await clearPendingUpload();
       showError("uploadStatus",error.message+" Select the upload button to start this file again.");
     }else if(error.status===422||(error.status===413&&!pendingUpload)){
+      retireLocalUpload(batchIndex);
       await clearPendingUpload();
       batchIndex++;
       if(batchFiles&&batchIndex>=batchFiles.length){
@@ -4641,7 +4650,7 @@ $("videoFile").addEventListener("change",()=>{
     $("uploadQueue").checked=false;
   }
   updateUploadControls();
-  if(file)setLocalUploads($("videoFile").files);
+  setLocalUploads($("videoFile").files);
   if(file)transferView("choose",0,file.size,($("videoFile").files.length>1?$("videoFile").files.length+" files":"Ready"));
   if(quick&&file&&!$("uploadButton").disabled)$("uploadButton").click();
 });
