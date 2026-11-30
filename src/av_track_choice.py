@@ -6,6 +6,7 @@ budget. GTK-free logic against the window; the caller owns the GTK thread.
 from __future__ import annotations
 
 from cast_widgets import save_config
+from settings import TrackSettings
 
 
 def apply_audio_track_choice(w, choice: int) -> bool:
@@ -24,9 +25,7 @@ def apply_audio_track_choice(w, choice: int) -> bool:
             type(getattr(track, "index", None)) is int
             and track.index == choice for track in tracks):
         return False
-    saved = w.cfg.get("audio_track_by_file")
-    if not isinstance(saved, dict):
-        saved = {}
+    saved = dict(TrackSettings.from_config(w.cfg).audio_by_file)
     if (saved.get(path, -1) == choice
             and getattr(state, "audio_track_index", -1) == choice):
         return True
@@ -60,9 +59,7 @@ def apply_subtitle_track_choice(w, choice: int) -> bool:
             type(getattr(track, "index", None)) is int
             and track.index == choice for track in tracks):
         return False
-    saved = w.cfg.get("subtitle_track_by_file")
-    if not isinstance(saved, dict):
-        saved = {}
+    saved = dict(TrackSettings.from_config(w.cfg).subtitle_by_file)
     if (saved.get(path, -1) == choice
             and getattr(state, "embedded_subtitle_index", -1) == choice):
         return True

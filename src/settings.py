@@ -10,7 +10,7 @@ migrate; never read these keys by literal outside this module.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import math
 
 UPDATE_CHANNELS = ("develop", "main")
@@ -125,6 +125,31 @@ class PlaybackSettings:
                    loop=_flag(cfg, "loop", False), loop_all=_flag(cfg, "loop_all", False))
 
 
+def _track_map(value: object) -> dict[str, int]:
+    """Keep only path→index entries with a bounded integer index."""
+    if not isinstance(value, dict):
+        return {}
+    result = {}
+    for name, index in value.items():
+        if (isinstance(name, str) and name
+                and type(index) is int and -1 <= index <= 4096):
+            result[name] = index
+    return result
+
+
+@dataclass(frozen=True)
+class TrackSettings:
+    """Per-file audio and embedded-subtitle track choices (#635)."""
+
+    audio_by_file: dict[str, int] = field(default_factory=dict)
+    subtitle_by_file: dict[str, int] = field(default_factory=dict)
+
+    @classmethod
+    def from_config(cls, cfg: dict) -> "TrackSettings":
+        return cls(audio_by_file=_track_map(cfg.get("audio_track_by_file")),
+                   subtitle_by_file=_track_map(cfg.get("subtitle_track_by_file")))
+
+
 @dataclass(frozen=True)
 class NotificationsSettings:
     enabled: bool = True  # in-app toasts only; never OS desktop notifications
@@ -194,6 +219,7 @@ class Settings:
     room: RoomSettings = RoomSettings()
     targets: TargetSettings = TargetSettings()
     notifications: NotificationsSettings = NotificationsSettings()
+    tracks: TrackSettings = TrackSettings()
 
     @classmethod
     def from_config(cls, cfg: object) -> "Settings":
@@ -202,4 +228,5 @@ class Settings:
                    audio=AudioSettings.from_config(data), playback=PlaybackSettings.from_config(data),
                    appearance=AppearanceSettings.from_config(data),
                    room=RoomSettings.from_config(data), targets=TargetSettings.from_config(data),
-                   notifications=NotificationsSettings.from_config(data))
+                   notifications=NotificationsSettings.from_config(data),
+                   tracks=TrackSettings.from_config(data))
