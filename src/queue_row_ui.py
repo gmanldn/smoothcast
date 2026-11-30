@@ -81,6 +81,7 @@ class QueueRowController:
         view.connect("activate", w._on_queue_activated)
         w.queue_selection.connect("selection-changed", w._on_queue_selection_changed)
         w._queue_items_by_path = {}
+        w._queue_model_paths = []
         w._queue_model_updating = False
         return view
 
