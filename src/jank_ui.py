@@ -9,13 +9,19 @@ from __future__ import annotations
 import sys
 import threading
 import time
-from typing import Callable
+from typing import Callable, Protocol, cast
 
 import jank_watchdog
+import task_runtime
 
 BEAT_MS = 50
 POLL_MS = 200
 SMOKE_STALL_MS = 250.0
+
+
+class _Watchdog(Protocol):
+    def beat(self) -> None: ...
+    def poll(self) -> jank_watchdog.Stall | None: ...
 
 
 class JankMonitor:
@@ -25,7 +31,7 @@ class JankMonitor:
                  beat_ms: int = BEAT_MS, poll_ms: int = POLL_MS,
                  timeout_add: Callable[[int, Callable[[], bool]], int] | None = None,
                  source_remove: Callable[[int], None] | None = None,
-                 watchdog: object | None = None,
+                 watchdog: _Watchdog | None = None,
                  clock: Callable[[], float] = time.monotonic) -> None:
         if timeout_add is None or source_remove is None:
             from gi.repository import GLib
@@ -36,35 +42,46 @@ class JankMonitor:
         self._beat_ms = int(beat_ms)
         self._poll_s = max(int(poll_ms), 1) / 1000.0
         self._clock = clock
-        self.watchdog = (watchdog if watchdog is not None
-                         else jank_watchdog.JankWatchdog(threshold_ms=threshold_ms,
-                                                         clock=clock))
+        self.watchdog: _Watchdog = (watchdog if watchdog is not None
+                                    else jank_watchdog.JankWatchdog(threshold_ms=threshold_ms,
+                                                                    clock=clock))
         self.max_lag_ms = 0.0
         self._beat_source: int | None = None
-        self._stopped = threading.Event()
+        self._stopped = False
         self._thread: threading.Thread | None = None
+        self._scope: task_runtime.Scope | None = None
 
     def start(self) -> None:
         """Begin monitoring; safe to call once."""
-        if self._stopped.is_set():
+        if self._stopped:
             return
-        jank_watchdog.install(self.watchdog)
+        jank_watchdog.install(cast(jank_watchdog.JankWatchdog, self.watchdog))
         if self._thread is None:
-            self._thread = threading.Thread(target=self._run, name="jank-monitor",
-                                            daemon=True)
-            self._thread.start()
+            runtime = task_runtime.shared()
+            self._scope = runtime.scope()
+            self._thread = runtime.spawn_daemon(
+                "jank-monitor", self._scope, self._run, thread_name="jank-monitor",
+            )
+            if self._thread is None:
+                self._scope.cancel()
+                self._scope = None
+                raise RuntimeError("jank monitor task could not start")
         if self._beat_source is None:
             self._beat_source = self._timeout_add(self._beat_ms, self._beat)
 
     def stop(self) -> None:
         """Stop the monitor and release the registry; never raises."""
-        self._stopped.set()
+        self._stopped = True
+        if self._scope is not None:
+            self._scope.cancel()
         if self._beat_source is not None:
             try:
                 self._source_remove(self._beat_source)
             except Exception:  # noqa: BLE001 - best-effort source removal
                 pass
             self._beat_source = None
+        if self._thread is not None:
+            self._thread.join(timeout=0.5)
         if jank_watchdog.current() is self.watchdog:
             jank_watchdog.install(None)
 
@@ -74,10 +91,10 @@ class JankMonitor:
 
     def _beat(self) -> bool:
         self.watchdog.beat()
-        return not self._stopped.is_set()
+        return not self._stopped
 
-    def _run(self) -> None:
-        while not self._stopped.wait(self._poll_s):
+    def _run(self, scope: task_runtime.Scope) -> None:
+        while not scope.wait(self._poll_s):
             stall = self.watchdog.poll()
             if stall is not None:
                 self.max_lag_ms = max(self.max_lag_ms, float(stall.lag_ms))

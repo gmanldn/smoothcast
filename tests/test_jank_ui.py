@@ -60,6 +60,8 @@ def test_the_monitor_thread_records_stalls_and_stop_clears_everything():
     assert removed == [7]
     assert jank_watchdog.current() is None
     assert scheduled[0][1]() is False
+    assert monitor._thread is not None and not monitor._thread.is_alive()
+    assert monitor._scope is not None and monitor._scope.cancelled
 
 
 def test_a_stall_below_the_smoke_limit_is_not_a_smoke_stall():
