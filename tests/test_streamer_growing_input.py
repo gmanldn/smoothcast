@@ -58,7 +58,7 @@ def test_early_upload_uses_readable_growing_range_input_for_hls(tmp_path, monkey
 
         acknowledgements = []
 
-        def acknowledge(device, matches):
+        def acknowledge(device, matches, cancel=None):
             assert device == "TV"
             expected_url = f"http://192.168.1.9:{session.port}/{session._playlist_name}"
             assert matches({"player_state": "PLAYING", "content_id": expected_url,

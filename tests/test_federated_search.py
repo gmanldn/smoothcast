@@ -177,13 +177,17 @@ def test_origin_entry_route_revalidates_shared_content(tmp_path):
     try:
         harness.server.library_replication = lr.Replication(idx)
         status, body, _ = harness.request("GET", f"/mesh/library/entry/{key}?revalidate=1")
-        assert status == 200 and body == {"ok": True, "size": (tmp_path / "study" / "Alien (1979).mkv").stat().st_size}
+        assert status == 200 and body == {
+            "ok": True,
+            "size": (tmp_path / "study" / "Alien (1979).mkv").stat().st_size,
+            "duration": None,
+        }
         status, _, _ = harness.request("GET", f"/mesh/library/entry/{key}")
         assert status == 400
         media = tmp_path / "study" / "Alien (1979).mkv"
         media.write_bytes(b"changed content")
         status, _, _ = harness.request("GET", f"/mesh/library/entry/{key}?revalidate=1")
-        assert status == 404
+        assert status == 409  # content changed under a still-resolvable key
     finally:
         harness.close()
 
