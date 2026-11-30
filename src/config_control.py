@@ -290,6 +290,10 @@ def _fsync_directory(path: Path) -> None:
 
 
 def _atomic_write(path: Path, cfg: dict) -> None:
+    # Deliberate Store exemption: config save merges only locally changed keys
+    # under its sidecar lock, protects unreadable/newer-schema files, and
+    # fsyncs the directory after replacement. Store does not yet provide that
+    # complete transaction contract.
     """Durably replace a config without sharing a temporary pathname."""
     fd, tmp_name = tempfile.mkstemp(
         prefix=f".{path.name}.", suffix=".tmp", dir=path.parent,

@@ -13,6 +13,8 @@ ROOT = Path(__file__).resolve().parents[1]
 ALLOWED = {
     "cache_privacy.py": 1,
     "cast_app_lifecycle.py": 1,
+    # Config saves merge per-key edits under the cross-process lock, preserve
+    # corrupt/newer-schema files, and fsync the directory after replacement.
     "config_control.py": 1,
     "diagnostics.py": 1,
     # 1 = the prepared-DLNA-cache publish: an atomic media-file move (staging ->
