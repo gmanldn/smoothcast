@@ -10,10 +10,6 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 import pathlib
 
-import sys
-
-import threading
-
 import time
 
 import castctl
@@ -27,6 +23,7 @@ import dlna
 import streamer
 
 import audio_monitor
+import task_runtime
 
 import screenshot
 
@@ -883,14 +880,19 @@ class AvController:
         if mon is not None:
             # Stopping FFmpeg and joining its reader can take several seconds.
             # Never do that on GTK's main event loop during seek/pause/close.
-            def dispose():
+            runtime = task_runtime.shared()
+            scope = runtime.scope(deadline=4.0)
+            w._monitor_cleanup_scope = scope
+
+            def dispose(_scope: task_runtime.Scope) -> None:
                 try:
                     mon.stop()
                 except Exception as exc:  # noqa: BLE001 - meter cleanup failure is reported to stderr
-                    print(f"SmoothCast: meter cleanup failed: {exc}", file=sys.stderr)
-            threading.Thread(
-                target=dispose, name="smoothcast-meter-stop", daemon=False,
-            ).start()
+                    runtime.errors.append(("audio-monitor-stop", exc))
+
+            if runtime.submit("media", scope, dispose) is None:
+                runtime.errors.append(("audio-monitor-stop", RuntimeError(
+                    "task runtime rejected meter cleanup")))
         if reset and w.meter is not None:
             w.meter.reset()
         w._sync_ui_timers()
