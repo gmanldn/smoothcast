@@ -38,7 +38,6 @@ BASELINE = {
     "src/library_folders.py": 1,
     "src/link_diagnostics.py": 1,
     "src/mesh_acquisition_app.py": 1,
-    "src/notifications.py": 1,
     "src/panel_ui.py": 1,
     "src/preferences_tracks_ui.py": 3,
     "src/preferences_ui.py": 4,

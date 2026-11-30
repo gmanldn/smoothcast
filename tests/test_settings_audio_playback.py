@@ -52,3 +52,9 @@ def test_room_and_target_settings_validate_and_bound_picker_state():
     assert settings.targets.device == ""
     assert settings.targets.last_used == (("TV", 5.0),)
     assert settings.targets.favourites == ("TV", "Speaker")
+
+
+def test_notifications_default_on_and_non_boolean_falls_back():
+    assert st.Settings.from_config({}).notifications.enabled is True
+    assert st.Settings.from_config({"notifications": False}).notifications.enabled is False
+    assert st.Settings.from_config({"notifications": "no"}).notifications.enabled is True
