@@ -7,7 +7,7 @@ within the readability budget; ``MainWindow`` composes both mixins.
 """
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import wait as wait_futures
 
 import pathlib
 import threading
@@ -37,6 +37,7 @@ import streamer
 import subtitle_delay
 import subtitle_style
 import watch_history
+import task_runtime
 
 
 class CastPathMixin:
@@ -144,25 +145,66 @@ class CastPathMixin:
             # These bounded, read-only checks do not depend on one another.
             # Collect in their former order so simultaneous failures keep a
             # predictable user-facing cause.
-            with ThreadPoolExecutor(max_workers=3, thread_name_prefix="cast-preflight") as workers:
-                subs_future = workers.submit(
-                    self._resolve_subs, path, config=cfg,
-                ) if subs_mode == "auto" else None
-                media_future = workers.submit(
-                    queue_metadata.media_for_cast, prewarmed_entry, path,
-                    lambda source: streamer.ffprobe(source, cancel=cancel),
-                )
-                ffmpeg_future = workers.submit(streamer.require_compatible_ffmpeg)
+            runtime = task_runtime.shared()
+            scope = runtime.scope(deadline=35.0)
+
+            def guarded(function):
                 try:
-                    subs_path = subs_future.result() if subs_future is not None else picked_subs_path
-                    resolved_subs = str(subs_path) if subs_path else None
-                    media, prewarm_fingerprint = media_future.result()
-                    ffmpeg_future.result()
-                except Exception:  # noqa: BLE001 - cancel the sibling checks, then re-raise
-                    for future in (subs_future, media_future, ffmpeg_future):
-                        if future is not None:
-                            future.cancel()
-                    raise
+                    scope.check()
+                    if cancel.is_set():
+                        raise streamer.StreamError("Cast cancelled before receiver handoff")
+                    return function(), None
+                except Exception as exc:  # noqa: BLE001 - preserve ordered preflight failures
+                    return None, exc
+
+            def collect(future):
+                if future is None:
+                    raise streamer.StreamError("Cast preflight runtime is unavailable")
+                while not future.done():
+                    if cancel.is_set():
+                        scope.cancel()
+                        raise streamer.StreamError("Cast cancelled before receiver handoff")
+                    if scope.cancelled:
+                        scope.cancel()
+                        raise streamer.StreamError("Cast preflight exceeded its 35 second deadline")
+                    wait_futures((future,), timeout=0.05)
+                if scope.cancelled:
+                    raise streamer.StreamError("Cast preflight exceeded its 35 second deadline")
+                value, error = future.result()
+                if error is not None:
+                    raise error
+                if scope.cancelled:
+                    raise streamer.StreamError("Cast preflight exceeded its 35 second deadline")
+                return value
+
+            subs_future = runtime.submit(
+                "disk", scope,
+                lambda _scope: guarded(lambda: self._resolve_subs(path, config=cfg)),
+            ) if subs_mode == "auto" else None
+            media_future = runtime.submit(
+                "cpu", scope,
+                lambda _scope: guarded(lambda: queue_metadata.media_for_cast(
+                    prewarmed_entry, path,
+                    lambda source: streamer.ffprobe(source, cancel=cancel),
+                )),
+            )
+            ffmpeg_future = runtime.submit(
+                "disk", scope,
+                lambda _scope: guarded(streamer.require_compatible_ffmpeg),
+            )
+            try:
+                subs_path = collect(subs_future) if subs_future is not None else picked_subs_path
+                resolved_subs = str(subs_path) if subs_path else None
+                media, prewarm_fingerprint = collect(media_future)
+                collect(ffmpeg_future)
+            except Exception:  # noqa: BLE001 - cancel the sibling checks, then re-raise
+                for future in (subs_future, media_future, ffmpeg_future):
+                    if future is not None:
+                        future.cancel()
+                scope.cancel()
+                raise
+            finally:
+                scope.cancel()
             if cancel.is_set():
                 raise streamer.StreamError("Cast cancelled before receiver handoff")
             burn = subs_path is not None and (
