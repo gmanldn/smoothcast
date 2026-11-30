@@ -17,6 +17,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+import attempt_log
 import paths
 import version
 
@@ -320,6 +321,21 @@ def record_successful_activation(*, app_version: str | None = None,
         connection.close()
 
 
+def _redact_value(value: Any) -> Any:
+    """Strip paths and credential-like tokens from a detail value (#822).
+
+    Producers must still send only allowlisted fields; this is a last guard so a
+    mistake cannot persist a media path or token in the local activity store.
+    """
+    if isinstance(value, str):
+        return attempt_log.redact(value)
+    if isinstance(value, dict):
+        return {key: _redact_value(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_redact_value(item) for item in value]
+    return value
+
+
 def append_activity(event_type: str, details: dict[str, Any] | None = None,
                     *, path: Path | None = None, limit: int = ACTIVITY_LIMIT) -> int:
     """Append one compact event, trim oldest rows, and return its row id."""
@@ -327,8 +343,8 @@ def append_activity(event_type: str, details: dict[str, Any] | None = None,
         raise ValueError("event_type must contain 1 to 64 characters")
     if limit < 1:
         raise ValueError("limit must be positive")
-    payload = json.dumps(details or {}, ensure_ascii=True, separators=(",", ":"),
-                         sort_keys=True)
+    payload = json.dumps(_redact_value(details or {}), ensure_ascii=True,
+                         separators=(",", ":"), sort_keys=True)
     if len(payload) > DETAIL_LIMIT:
         raise ValueError(f"activity details exceed {DETAIL_LIMIT} characters")
     target = Path(path) if path is not None else database_path()
