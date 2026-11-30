@@ -1,4 +1,6 @@
 """Casts start sooner with an initial readrate burst, never on a growing upload (#686)."""
+import json
+
 import ffmpeg_compat
 import streamer
 
@@ -14,6 +16,23 @@ def test_burst_needs_a_verified_ffmpeg_6_1(monkeypatch):
 
 def test_guest_uploads_never_burst(monkeypatch, tmp_path):
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    monkeypatch.setattr(streamer.paths, "config_dir", lambda: tmp_path / "config")
     upload = tmp_path / streamer.paths.APP_DIR / "portal-uploads" / "a.mkv"
+    assert streamer._may_still_be_arriving(upload) is True
+    assert streamer._may_still_be_arriving(tmp_path / "Films" / "a.mkv") is False
+
+
+def test_configured_guest_uploads_never_burst(monkeypatch, tmp_path):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    monkeypatch.setattr(streamer.paths, "config_dir", lambda: tmp_path / "config")
+    config_dir = tmp_path / "config"
+    config_dir.mkdir()
+    requested = tmp_path / "external-storage"
+    requested.mkdir()
+    (config_dir / "config.json").write_text(
+        json.dumps({"storage_folder": str(requested)}), encoding="utf-8",
+    )
+
+    upload = requested / "smoothcast-storage" / "portal-uploads" / "a.mkv"
     assert streamer._may_still_be_arriving(upload) is True
     assert streamer._may_still_be_arriving(tmp_path / "Films" / "a.mkv") is False

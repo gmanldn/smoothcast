@@ -57,6 +57,7 @@ import subtitle_encoding
 import subtitle_style
 import streamer_generation
 import picture_adjustments
+import storage_folder
 import video_policy
 import aspect_override
 import media_tools
@@ -780,7 +781,9 @@ def _may_still_be_arriving(path: pathlib.Path) -> bool:
     """A guest upload may be cast while it is still arriving; only -readrate
     keeps FFmpeg behind the transfer, so such a file must not burst-read."""
     cache = os.environ.get("XDG_CACHE_HOME") or str(pathlib.Path.home() / ".cache")
-    root = pathlib.Path(cache) / paths.APP_DIR / "portal-uploads"
+    selected = storage_folder.configured(pathlib.Path(__file__).resolve().parents[1])
+    root = ((selected if selected is not None else pathlib.Path(cache) / paths.APP_DIR)
+            / "portal-uploads")
     try:
         return pathlib.Path(path).resolve().is_relative_to(root.resolve())
     except (OSError, ValueError, RuntimeError):
