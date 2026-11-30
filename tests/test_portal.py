@@ -1516,7 +1516,9 @@ def test_streamable_upload_starts_casting_before_it_finishes(tmp_path):
             content_type="application/octet-stream")
         body = decode(raw)
         assert status == 200 and body["ready_to_cast"] is True
-        assert body["early_cast_accepted"] is True
+        assert body["early_cast_pending"] is True
+        assert rig.server._early_cast_slot.acquire(timeout=2)
+        rig.server._early_cast_slot.release()
         assert "cast_path" not in body  # host-only staged path must stay private
         action, payload = rig.calls[-1]
         assert action == "cast_upload" and payload["early"] is True
@@ -1846,13 +1848,17 @@ def test_slow_host_early_cast_succeeds_on_a_later_chunk_over_http(tmp_path):
         with mock.patch.object(rig.server, "dispatch",
                                side_effect=portal.PortalRequestError(503, "SmoothCast did not respond in time")):
             first = put(b"abc", "bytes 0-2/12")
-        assert first["ready_to_cast"] is True and first["early_cast_accepted"] is False
+            assert rig.server._early_cast_slot.acquire(timeout=2)
+            rig.server._early_cast_slot.release()
+        assert first["ready_to_cast"] is True and first["early_cast_pending"] is True
         # A fast next chunk must not flood the busy host with another cast.
         fast = put(b"def", "bytes 3-5/12")
         assert fast["ready_to_cast"] is False and fast["received"] == 6
         now[0] += portal_uploads.EARLY_CAST_RETRY_INTERVAL
         second = put(b"ghi", "bytes 6-8/12")
-        assert second["ready_to_cast"] is True and second["early_cast_accepted"] is True
+        assert second["ready_to_cast"] is True and second["early_cast_pending"] is True
+        assert rig.server._early_cast_slot.acquire(timeout=2)
+        rig.server._early_cast_slot.release()
         assert rig.calls[-1][1]["early"] is True
         assert uploads.by_id(second["id"])["phase"] == "casting"
     finally:
@@ -1876,9 +1882,11 @@ def test_upload_receipt_reports_declined_early_cast_without_leaking_path(tmp_pat
                 "PUT", path, b"abc", **auth,
                 extra_headers={"Content-Range": "bytes 0-2/6"},
                 content_type="application/octet-stream")
+            assert rig.server._early_cast_slot.acquire(timeout=2)
+            rig.server._early_cast_slot.release()
         receipt = decode(raw)
         assert status == 200 and receipt["received"] == 3
-        assert receipt["early_cast_accepted"] is False
+        assert receipt["early_cast_pending"] is True
         assert "cast_path" not in receipt
         assert uploads.by_id(receipt["id"])["phase"] == "receiving"
         status, raw, _ = rig.request("PUT", path, b"def", **auth,
@@ -1888,6 +1896,51 @@ def test_upload_receipt_reports_declined_early_cast_without_leaking_path(tmp_pat
         assert rig.request("POST", path + "/complete", {}, **auth)[0] == 202
         assert rig.calls[-1][0] == "cast_upload"
     finally:
+        rig.close()
+        uploads.close()
+
+
+def test_upload_chunks_continue_while_early_cast_dispatch_is_blocked(tmp_path):
+    import portal_uploads
+
+    uploads = portal_uploads.UploadManager(tmp_path / "uploads", early_cast_min_bytes=1)
+    rig = PortalRig(uploads)
+    entered, release = threading.Event(), threading.Event()
+    original = rig.server.dispatch
+
+    def dispatch(action, payload):
+        if action == "cast_upload" and payload["early"]:
+            entered.set()
+            if not release.wait(5):
+                raise RuntimeError("test did not release early cast")
+        return original(action, payload)
+
+    rig.server.dispatch = dispatch
+    try:
+        _, guest, cookie = login(rig)
+        auth = {"cookie": cookie, "csrf": guest["csrf"], "origin": f"http://{rig.host}"}
+        status, raw, _ = rig.request("POST", "/api/uploads",
+                                     {"name": "clip.mkv", "size": 6, "queue": False}, **auth)
+        assert status == 201
+        path = "/api/uploads/" + decode(raw)["id"]
+
+        def put(body, rng):
+            return rig.request("PUT", path, body, **auth,
+                               extra_headers={"Content-Range": rng},
+                               content_type="application/octet-stream")
+
+        status, raw, _ = put(b"abc", "bytes 0-2/6")
+        assert status == 200 and decode(raw)["early_cast_pending"] is True
+        assert entered.wait(2)
+        status, raw, _ = put(b"def", "bytes 3-5/6")
+        assert status == 200 and decode(raw)["received"] == 6
+        assert rig.request("POST", path + "/complete", {}, **auth)[0] == 409
+        release.set()
+        assert rig.server._early_cast_slot.acquire(timeout=2)
+        rig.server._early_cast_slot.release()
+        assert rig.request("POST", path + "/complete", {}, **auth)[0] == 202
+    finally:
+        release.set()
         rig.close()
         uploads.close()
 
