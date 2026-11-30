@@ -719,21 +719,37 @@ def defer_managed_switch(installed: Path, tip: str, *, log=print) -> bool | None
 
 
 def install_update(installed: Path, stage: Path, tip: str, *, log=print) -> bool:
-    """Install a qualified candidate: managed generation when compatible, else bootstrap copy.
+    """Activate a qualified generation; only flat installs may use bootstrap fallback.
 
-    The managed path (#579/#581) never mutates the flat tree; the bootstrap
-    installer remains the compatibility path for candidates the install-owned
-    runtime cannot run yet, such as a build that adds a dependency.
+    A managed install must never report a successful flat copy while its
+    launcher still selects a different active generation. Runtime repairs for
+    managed installs require an explicit compatible activation transaction.
     """
     import checkout_refresh
-    if checkout_refresh.installed_revision(Path(installed)) == tip:
+    import managed_activation
+    installed = Path(installed)
+    try:
+        active = managed_activation.read_active(installed)["current"]
+    except (managed_activation.ActivationError, OSError):
+        log("SmoothCast update: unreadable activation reference; refusing flat fallback.")
+        return False
+    if active is None and checkout_refresh.installed_revision(installed) == tip:
         return install_build(installed, stage, tip, log=log)
     try:
         if install_generation(installed, stage, tip, log=log):
             return True
-    except Exception as exc:  # noqa: BLE001 - managed refusal must never break flat installs
-        log("SmoothCast update: managed activation failed safely "
-            f"({type(exc).__name__}); using the bootstrap installer.")
+    except Exception as exc:  # noqa: BLE001 - an activation failure must preserve the current build
+        log(f"SmoothCast update: managed activation failed ({type(exc).__name__}).")
+    # Activation may have changed the reference before returning or raising.
+    # Do not copy underneath any active generation or unresolved transaction.
+    try:
+        current = managed_activation.read_active(installed)["current"]
+        pending = managed_activation.pending_transaction(installed)
+    except (managed_activation.ActivationError, OSError):
+        return False
+    if active is not None or current is not None or pending is not None:
+        log("SmoothCast update: managed switch refused; keeping the existing generation.")
+        return False
     return install_build(installed, stage, tip, log=log)
 
 
