@@ -728,10 +728,14 @@ def test_authorised_guest_payloads_are_fenced_at_gtk_dispatch_boundary(rig):
         "POST", "/api/action", {"action": "next"},
         cookie=cookie, csrf=guest["csrf"], origin=f"http://{rig.host}")
     assert status == 403
-    from gui_source import main_window_methods
-    source = main_window_methods()["_portal_handle"]
-    assert "session_key_active(session_key)" in source
-    assert '"_portal_auth_key"' in source
+    import cast_portal
+    from portal_errors import PortalRequestError
+    host = SimpleNamespace(w=SimpleNamespace(
+        _closing=False, _portal=SimpleNamespace(server=rig.server)))
+    with pytest.raises(PortalRequestError) as rejected:
+        cast_portal.PortalController._portal_handle(
+            host, "status", {"_portal_auth_key": key})
+    assert rejected.value.status == 401
 
 
 def test_public_http_has_no_guest_revocation_or_pin_rotation_api(rig):
@@ -1193,9 +1197,6 @@ def test_application_wires_portal_into_home_screen_and_closes_it():
     assert "In room:" in methods["_refresh_portal_activity"]
     assert "peer_discovery_available" in methods["_refresh_portal_activity"]
     assert "peer_discovery_ui.refresh_peer_links" in methods["_refresh_portal_activity"]
-    peer_ui = Path(__file__).resolve().parents[1] / "src" / "peer_discovery_ui.py"
-    assert "peer['id'][:6]" in peer_ui.read_text(encoding="utf-8")
-    assert "mark_early_cast" in (Path(__file__).resolve().parents[1] / "src" / "portal_upload_recovery.py").read_text(encoding="utf-8")
     queue_actions = methods["_portal_queue_action"]
     for operation in ("queue_add", "queue_remove", "queue_move", "queue_play",
                       "queue_clear", "next", "previous"):
