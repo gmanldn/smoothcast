@@ -2,8 +2,8 @@
 
 The authoritative room store's committed event prefix persists as an
 append-only, checksummed, schema-versioned log. Recovery reads the longest
-valid prefix and truncates a torn or corrupt tail instead of guessing, so a
-crash mid-append can never rewrite or corrupt already-committed history.
+valid prefix and repairs a bounded incomplete EOF tail. Complete corrupt
+records are preserved for explicit recovery, never silently discarded.
 Pure and GTK-free; callers serialize writes.
 """
 from __future__ import annotations
@@ -145,9 +145,9 @@ class RoomJournal:
     def recover_records(self) -> list[tuple[room_store.Event, str]]:
         """The longest valid committed prefix as (event, key) pairs.
 
-        A torn or corrupt tail is truncated; a newer schema is refused without
-        rewriting it; an unrecognised header is quarantined aside rather than
-        silently reset.
+        Only a bounded incomplete EOF tail is repaired. Complete corrupt
+        records and unsupported schemas are preserved and fence the writer;
+        an unrecognised header is quarantined rather than silently reset.
         """
         with self._lock:
             try:
@@ -185,11 +185,20 @@ class RoomJournal:
                                 self._write_uncertain = True
                                 return []
                             line = handle.readline(MAX_RECORD_BYTES + 1)
-                            if not line.endswith(b"\n") or len(line) > MAX_RECORD_BYTES:
-                                break
+                            if len(line) > MAX_RECORD_BYTES:
+                                self.recovery_error = "journal_record_oversized"
+                                self._write_uncertain = True
+                                return records
+                            if not line.endswith(b"\n"):
+                                break  # bounded incomplete EOF tail only
                             parsed = _decode(line[:-1])
                             if parsed is None or parsed[0].seq != len(records) + 1:
-                                break
+                                # A complete record may have been acknowledged
+                                # before storage corruption. Never roll back
+                                # committed history based on a checksum failure.
+                                self.recovery_error = "journal_record_corrupt"
+                                self._write_uncertain = True
+                                return records
                             records.append(parsed)
                             consumed = handle.tell()
                 if invalid_header:
@@ -208,7 +217,7 @@ class RoomJournal:
                 return []
 
     def recover(self) -> list[room_store.Event]:
-        """The longest valid committed prefix; a torn or corrupt tail is truncated."""
+        """Diagnostic valid prefix; only an incomplete EOF tail is repaired."""
         return [event for event, _key in self.recover_records()]
 
     def _truncate(self, size: int) -> None:
