@@ -316,17 +316,19 @@ class RoomService:
             state = self.playback.state
             if self._queue_backend is not None:
                 queue = self._queue_backend.snapshot()
-                queue_revision = queue.revision
-                # The shared desktop queue stores host paths; snapshots expose
-                # only stable opaque IDs so a later adapter cannot leak them.
+            else:
+                queue = self.queue.snapshot()
+            # The shared desktop queue stores host paths; snapshots expose
+            # only stable opaque IDs so a later adapter cannot leak them.
+            if self._queue_backend is not None:
                 queue_items = [{"item": hashlib.sha256(item.encode("utf-8")).hexdigest()[:12],
                                 "title": ""}
                                for item in queue.items]
             else:
-                queue_revision = self.queue.revision
-                queue_items = [{"item": i, "title": t} for i, t in self.queue.queue]
+                queue_items = [{"item": item, "title": title}
+                               for item, title in queue.items]
             return {
-                "queue": {"revision": queue_revision, "items": queue_items},
+                "queue": {"revision": queue.revision, "items": queue_items},
                 "playback": {"revision": state.revision, "owner": state.owner,
                              "status": state.status, "item": state.media,
                              "position": state.position, "poller": state.poller},

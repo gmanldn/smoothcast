@@ -39,6 +39,14 @@ class Result:
     duplicate: bool = False
 
 
+@dataclass(frozen=True)
+class Snapshot:
+    """Immutable queue contents and revision from the same event prefix."""
+
+    items: tuple[tuple[str, str], ...]
+    revision: int
+
+
 def apply(queue: list[tuple[str, str]], event: Event) -> list[tuple[str, str]]:
     """Pure transition; replay is a fold of this over the event log."""
     q = list(queue)
@@ -77,6 +85,10 @@ class RoomStore:
     @property
     def queue(self) -> list[tuple[str, str]]:
         return replay(self.events)
+
+    def snapshot(self) -> Snapshot:
+        """Publish one detached view without exposing mutable replay state."""
+        return Snapshot(tuple(self.queue), self.revision)
 
     def events_since(self, seq: int) -> list[Event]:
         """Events a client at revision ``seq`` is missing (rejoin / catch-up)."""
