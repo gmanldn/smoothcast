@@ -10,8 +10,9 @@ single-use nonce, so replays, spoofed identities and moved endpoints fail.
 from __future__ import annotations
 
 import hashlib
-import json
 from pathlib import Path
+
+import store
 
 SCOPES = ("media_read", "incoming_copy", "receiver_control")
 MAX_NONCES = 512
@@ -32,13 +33,14 @@ class Trust:
         self._pending: dict[str, dict] = {}
         self._nonces: list[str] = []
         if self.path:
-            try:
-                data = json.loads(self.path.read_text("utf-8"))
-                for fp, p in data.get("peers", {}).items():
+            data = store.Store(self.path).read()
+            peers = data.get("peers", {})
+            if isinstance(peers, dict):
+                for fp, p in peers.items():
+                    if not isinstance(p, dict):
+                        continue
                     self.peers[fp] = {"name": str(p.get("name", ""))[:40], "endpoint": str(p.get("endpoint", "")),
                                       "scopes": [s for s in p.get("scopes", []) if s in SCOPES]}
-            except (OSError, ValueError, AttributeError):
-                pass
 
     # ---- pairing -------------------------------------------------------
     def begin(self, peer_fp: str, name: str, endpoint: str) -> dict | None:
@@ -97,6 +99,5 @@ class Trust:
     def _save(self) -> None:
         if not self.path:
             return
-        import store  # atomic, fsynced, owner-only (#701)
         if not store.Store(self.path).write({"peers": self.peers}):
             raise OSError(f"could not save {self.path}")

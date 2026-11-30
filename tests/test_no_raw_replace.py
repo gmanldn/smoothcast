@@ -23,7 +23,6 @@ ALLOWED = {
     "low_end_policy.py": 1,
     "mesh_acquisition_store.py": 2,
     "mesh_acquisition_transfer.py": 1,
-    "node_trust.py": 1,
     "participant_panel.py": 1,
     "presence.py": 1,  # test_presence pins exact bytes (<120) so Store framing cannot be used
     # 1 = the finished-upload rename (a file move, not state). 1 = the queue-upload
