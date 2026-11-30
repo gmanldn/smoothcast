@@ -173,9 +173,11 @@ def test_probe_queue_is_bounded_and_cannot_starve_regular_requests(rpc):
     assert results == [(None, "busy")]
     transport._runtime.tasks["network_probe"][0][1].set_result((None, "timeout"))
     transport.request("127.0.0.1:8888", b'pingreq\n{}', callback)
-    assert len(transport._runtime.tasks["network_probe"]) == mesh_http.MAX_PROBE_PENDING + 1
+    assert len(transport._runtime.tasks["network_probe"]) == mesh_http.MAX_PROBE_PENDING
     loop.drain()
-    assert results[-1] == (None, "timeout")
+    assert results[-2:] == [(None, "timeout"), (None, "busy")]
+    transport.request("127.0.0.1:8888", b'pingreq\n{}', callback)
+    assert len(transport._runtime.tasks["network_probe"]) == mesh_http.MAX_PROBE_PENDING + 1
 
 
 def test_close_cancels_pending_probe_work_and_fences_its_callbacks(rpc):
@@ -278,3 +280,45 @@ def test_urgent_loop_rejection_releases_probe_slot(rpc, monkeypatch):
     monkeypatch.setattr(loop, "call_soon_urgent", lambda run: (run(), True)[1])
     transport.set_handler(lambda _source, _payload: b"{}")
     assert transport._call("127.0.0.1", b"ping\n{}") == b"{}"
+
+
+
+def test_completed_probe_uses_urgent_lane_before_normal_results(rpc, monkeypatch):
+    transport, loop = rpc
+    seen, urgent = [], []
+    monkeypatch.setattr(loop, "call_soon_urgent", lambda run: (urgent.append(run), True)[1])
+    transport.request("127.0.0.1:8888", b"sync\n{}", lambda *_: seen.append("normal"))
+    transport.request("127.0.0.1:8888", b"ping\n{}", lambda *_: seen.append("probe"))
+    transport._runtime.tasks["network"][0][1].set_result((b"{}", None))
+    transport._runtime.tasks["network_probe"][0][1].set_result((b"{}", None))
+    assert len(urgent) == len(loop.callbacks) == 1
+    urgent.pop()()
+    loop.drain()
+    assert seen == ["probe", "normal"]
+
+
+def test_probe_completion_falls_back_without_losing_reply(rpc, monkeypatch):
+    transport, loop = rpc
+    seen = []
+    monkeypatch.setattr(loop, "call_soon_urgent", lambda _run: False)
+    transport.request("127.0.0.1:8888", b"ping\n{}", lambda *args: seen.append(args))
+    transport._runtime.tasks["network_probe"][0][1].set_result((b"ok", None))
+    assert len(loop.callbacks) == 1
+    loop.drain()
+    assert seen == [(b"ok", None)]
+
+
+def test_completed_ordinary_calls_hold_admission_until_delivery(rpc):
+    transport, loop = rpc
+    seen = []
+    for _ in range(mesh_http.MAX_CLIENT_PENDING):
+        transport.request("127.0.0.1:8888", b"sync\n{}", lambda *args: seen.append(args))
+    for _work, future, _scope in transport._runtime.tasks["network"]:
+        future.set_result((b"ok", None))
+    transport.request("127.0.0.1:8888", b"sync\n{}", lambda *args: seen.append(args))
+    assert len(transport._runtime.tasks["network"]) == mesh_http.MAX_CLIENT_PENDING
+    loop.drain()
+    assert seen.count((b"ok", None)) == mesh_http.MAX_CLIENT_PENDING
+    assert seen[-1] == (None, "busy")
+    transport.request("127.0.0.1:8888", b"sync\n{}", lambda *args: seen.append(args))
+    assert len(transport._runtime.tasks["network"]) == mesh_http.MAX_CLIENT_PENDING + 1
