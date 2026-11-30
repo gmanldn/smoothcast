@@ -530,3 +530,22 @@ def test_note_shutdown_never_raises_when_the_store_is_down(monkeypatch):
     monkeypatch.setattr(install_store, "flush_activity", boom)
     install_store.note_shutdown()                                 # must not raise
 
+
+
+def test_repeated_activation_retries_do_not_duplicate_the_committed_event(tmp_path):
+    target = tmp_path / "install.sqlite3"
+    install_store.initialize(target)
+    for _ in range(3):
+        install_store.record_successful_activation(
+            path=target, app_version="2.3.99", build_revision="b" * 40, channel="develop")
+    events = [row["event_type"] for row in install_store.recent_activity(path=target, limit=10)]
+    assert events.count("activation_success") == 1
+
+
+def test_a_new_committed_revision_records_another_activation_event(tmp_path):
+    target = tmp_path / "install.sqlite3"
+    install_store.initialize(target)
+    install_store.record_successful_activation(path=target, build_revision="a" * 40)
+    install_store.record_successful_activation(path=target, build_revision="b" * 40)
+    events = [row["event_type"] for row in install_store.recent_activity(path=target, limit=10)]
+    assert events.count("activation_success") == 2
