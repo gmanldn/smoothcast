@@ -958,14 +958,14 @@ def prepare_mp4(media, output: Path, *, subtitle_file: Path | None = None,
     """
     from streamer import Session
     if muxer not in {"mp4", "mpegts"}:
-        raise DlnaError("Unsupported DLNA output container")
+        raise errors.coded(DlnaError("Unsupported DLNA output container"), "dlna.output_unsupported")
     if cancel is not None and cancel.is_set():
         raise DlnaError("DLNA preparation cancelled")
     source = Path(media.path)
     if not source.is_file():
-        raise DlnaError("Local film no longer exists")
+        raise errors.coded(DlnaError("Local film no longer exists"), "media.unavailable")
     if subtitle_file is not None and not subtitle_file.is_file():
-        raise DlnaError("Selected subtitle file is missing")
+        raise errors.coded(DlnaError("Selected subtitle file is missing"), "subtitle.unavailable")
     if embedded_subtitle_index is not None:
         track = next((t for t in media.subtitle_tracks if t.index == embedded_subtitle_index), None)
         if track is None or not track.is_supported:
@@ -973,7 +973,9 @@ def prepare_mp4(media, output: Path, *, subtitle_file: Path | None = None,
     output.parent.mkdir(parents=True, exist_ok=True)
     free = shutil.disk_usage(output.parent).free
     if free < max(512 * 1024 * 1024, source.stat().st_size * 2):
-        raise DlnaError("Not enough free space to prepare DLNA-compatible output")
+        raise errors.coded(
+            DlnaError("Not enough free space to prepare DLNA-compatible output"),
+            "media.disk_full")
     # The cap counts scratch held in the temp root, so *accounting_dir* (the
     # session scratch) is subtracted rather than the durable output directory.
     used_parent = output.parent if accounting_dir is None else Path(accounting_dir)
@@ -989,7 +991,9 @@ def prepare_mp4(media, output: Path, *, subtitle_file: Path | None = None,
     if audio_track < 0 or (
         media.audio_streams and selected_audio is None
     ) or (audio_track != 0 and not media.audio_streams):
-        raise DlnaError("Selected DLNA audio track is no longer available")
+        raise errors.coded(
+            DlnaError("Selected DLNA audio track is no longer available"),
+            "media.audio_track_missing")
     # media.acodec describes a default/first stream; it is *not* necessarily
     # the soundtrack selected from the UI. Copying selected DTS/FLAC into
     # a receiver-compatible container can fail or omit the selected dialogue.
