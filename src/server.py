@@ -217,18 +217,18 @@ _health_written = 0.0
 _MEDIA_SUFFIX = re.compile(r"\.(?:ts|m4s|mp4|aac)$", re.IGNORECASE)
 
 
-def record_segment(path: str, code: object) -> None:
-    """Count one served/failed media segment; ignore playlists and other paths."""
-    name = _url_path(path)
-    if not _MEDIA_SUFFIX.search(name):
+def record_segment(path: str, ok: bool, elapsed_ms: float, delivered_bytes: int) -> None:
+    """Count authorised media GET outcomes, not response headers or probes."""
+    if not _MEDIA_SUFFIX.search(_url_path(path)):
         return
-    try:
-        ok = int(str(code)) < 400
-    except (TypeError, ValueError):
-        ok = False
     global _health_written
     with _HEALTH_LOCK:
-        STREAM_HEALTH.segment(ok, name.rsplit("/", 1)[-1])
+        # Never include the capability-bearing HLS filename in diagnostics.
+        STREAM_HEALTH.segment(ok, "" if ok else "media_transfer_failed")
+        if ok:
+            STREAM_HEALTH.latency(elapsed_ms)
+            if elapsed_ms > 0:
+                STREAM_HEALTH.throughput(delivered_bytes * 8 / elapsed_ms)
         now = time.monotonic()
         # Publish at most every 2 s (or at once on a failure) for the GTK process.
         if ok and now - _health_written < 2.0:
@@ -297,7 +297,6 @@ class H(SimpleHTTPRequestHandler):
 
     def log_request(self, code="-", size="-") -> None:
         # A film is thousands of 200 responses; log only failed requests.
-        record_segment(getattr(self, "path", ""), code)
         try:
             failed = int(code) >= 400
         except (TypeError, ValueError):
@@ -378,6 +377,21 @@ class H(SimpleHTTPRequestHandler):
             self.send_error(404, "Not found")
 
     def _serve_media(self, head: bool, *, cors: bool = False) -> None:
+        """Measure completed server writes, not inferred receiver playback."""
+        measured = not head and bool(_MEDIA_SUFFIX.search(_url_path(self.path)))
+        started = time.monotonic() if measured else 0.0
+        ok, delivered = False, 0
+        try:
+            ok, delivered = self._serve_media_body(head, cors=cors)
+        except OSError:
+            # A failed body/header write must not leave a reusable connection.
+            self.close_connection = True
+        finally:
+            if measured:
+                record_segment(self.path, ok, (time.monotonic() - started) * 1000,
+                               delivered)
+
+    def _serve_media_body(self, head: bool, *, cors: bool = False) -> tuple[bool, int]:
         """Serve one allow-listed HLS file with ranges and cache validators."""
         path = _url_path(self.path).lstrip("/")
         target = ROOT / path
@@ -390,12 +404,12 @@ class H(SimpleHTTPRequestHandler):
             fd = os.open(target, flags)
         except OSError:
             self.send_error(404, "Not found")
-            return
+            return False, 0
         try:
             info = os.fstat(fd)
             if not stat.S_ISREG(info.st_mode):
                 self.send_error(404, "Not found")
-                return
+                return False, 0
             size = info.st_size
             etag = etag_for(info)
             last_modified = self.date_time_string(info.st_mtime)
@@ -411,7 +425,7 @@ class H(SimpleHTTPRequestHandler):
                 self.send_header("Content-Length", "0")
                 self.send_header("Accept-Ranges", "bytes")
                 self.end_headers()
-                return
+                return False, 0
             start, end = requested if requested is not None else (0, size - 1)
             length = max(0, end - start + 1)
             status = 206 if requested is not None else 200
@@ -428,15 +442,18 @@ class H(SimpleHTTPRequestHandler):
                 self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
             self.end_headers()
             if head or length == 0:
-                return
+                return False, 0
             os.lseek(fd, start, os.SEEK_SET)
             remaining = length
             while remaining > 0:
                 chunk = os.read(fd, min(64 * 1024, remaining))
                 if not chunk:
-                    break
+                    # The advertised Content-Length can no longer be met.
+                    self.close_connection = True
+                    return False, length - remaining
                 self.wfile.write(chunk)
                 remaining -= len(chunk)
+            return True, length
         finally:
             os.close(fd)
 
