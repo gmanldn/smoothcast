@@ -43,6 +43,31 @@ class NodeState:
     writer: bool = False
     owns_active_receiver: bool = False
     sole_source: bool = False
+    log_index: int = 0
+
+
+@dataclass(frozen=True)
+class Successor:
+    node_id: str
+    log_index: int
+
+
+def choose_successor(nodes: tuple[NodeState, ...], *, writer_id: str,
+                     committed_index: int) -> Successor | None:
+    """Pick the most caught-up healthy voter to take over from the writer.
+
+    A successor must be a healthy voter, distinct from the writer, with a log
+    index at least ``committed_index`` so no committed entry is lost. Ties
+    break on ``node_id`` so every node agrees. Returns None when no eligible
+    voter exists; this never transfers leadership itself.
+    """
+    eligible = [node for node in nodes
+                if node.voter and node.healthy and node.node_id != writer_id
+                and node.log_index >= committed_index]
+    if not eligible:
+        return None
+    best = min(eligible, key=lambda node: (-node.log_index, node.node_id))
+    return Successor(best.node_id, best.log_index)
 
 
 @dataclass(frozen=True)

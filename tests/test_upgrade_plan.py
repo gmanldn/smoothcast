@@ -3,14 +3,14 @@ from __future__ import annotations
 
 import pytest
 
-from upgrade_plan import NodeState, admit_step
+from upgrade_plan import NodeState, admit_step, choose_successor
 
 SHA = "a" * 40
 
 
 def node(node_id, *, healthy=True, staged=SHA, voter=True,
-         writer=False, receiver=False, sole=False):
-    return NodeState(node_id, healthy, staged, voter, writer, receiver, sole)
+         writer=False, receiver=False, sole=False, log=0):
+    return NodeState(node_id, healthy, staged, voter, writer, receiver, sole, log)
 
 
 def admit(nodes, target_id="n2", **kwargs):
@@ -81,3 +81,27 @@ def test_writer_is_deferred_until_leadership_transfer():
 ])
 def test_safe_override_never_bypasses_a_hard_refusal(nodes, target_id, expected):
     assert admit(nodes, target_id=target_id, safe_override=True).code == expected
+
+
+def test_successor_is_the_most_caught_up_healthy_voter():
+    nodes = [node("n1", log=9), node("n2", log=7), node("n3", log=5)]
+    assert choose_successor(nodes, writer_id="n1", committed_index=5).node_id == "n2"
+
+
+def test_successor_ties_break_on_node_id():
+    nodes = [node("n3", log=8), node("n1", log=8)]
+    assert choose_successor(nodes, writer_id="n9", committed_index=0).node_id == "n1"
+
+
+def test_successor_excludes_writer_unhealthy_non_voters_and_stale_nodes():
+    nodes = [node("writer", log=10), node("down", log=10, healthy=False),
+             node("cnode", log=10, voter=False), node("stale", log=4),
+             node("good", log=6)]
+    assert choose_successor(nodes, writer_id="writer", committed_index=5).node_id == "good"
+
+
+def test_successor_is_none_without_an_eligible_voter():
+    nodes = [node("writer", log=10), node("stale", log=1)]
+    assert choose_successor(nodes, writer_id="writer", committed_index=5) is None
+    assert choose_successor([node("writer", log=10)], writer_id="writer",
+                            committed_index=0) is None
