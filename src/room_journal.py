@@ -61,6 +61,10 @@ def _decode(line: bytes) -> tuple[room_store.Event, str] | None:
     return event, fields["key"]
 
 
+class JournalRecoveryError(RuntimeError):
+    """Recovery could not establish a usable local journal."""
+
+
 class RoomJournal:
     """Append-only committed-event log with bounded recovery."""
 
@@ -68,6 +72,7 @@ class RoomJournal:
         self.path = Path(path)
         self._lock = threading.Lock()
         self._write_uncertain = False
+        self.recovery_error: str | None = None
 
     def append(self, event: room_store.Event, key: str) -> bool:
         """Durably append one committed event and its idempotency key; False on failure.
@@ -129,6 +134,7 @@ class RoomJournal:
                     if not size:
                         return []
                     if size > MAX_JOURNAL_BYTES:
+                        self.recovery_error = "journal_byte_limit"
                         self._write_uncertain = True
                         return []
                     header = handle.readline(128)
@@ -138,6 +144,7 @@ class RoomJournal:
                         records: list[tuple[room_store.Event, str]] = []
                         consumed = size
                     elif int(match.group(1)) > SCHEMA:
+                        self.recovery_error = "journal_schema_unsupported"
                         self._write_uncertain = True
                         return []
                     else:
@@ -148,6 +155,7 @@ class RoomJournal:
                             if len(records) >= MAX_RECOVERY_RECORDS:
                                 # Capacity exhaustion is not corruption. Never
                                 # truncate valid committed history to fit RAM.
+                                self.recovery_error = "journal_record_limit"
                                 self._write_uncertain = True
                                 return []
                             line = handle.readline(MAX_RECORD_BYTES + 1)
@@ -160,6 +168,7 @@ class RoomJournal:
                             consumed = handle.tell()
                 if invalid_header:
                     self._quarantine()
+                    self.recovery_error = "journal_header_invalid"
                     self._write_uncertain = True
                     return []
                 if consumed != size:
@@ -168,6 +177,7 @@ class RoomJournal:
             except FileNotFoundError:
                 return []
             except (OSError, ValueError, RecursionError):
+                self.recovery_error = "journal_read_failed"
                 self._write_uncertain = True
                 return []
 
@@ -182,6 +192,7 @@ class RoomJournal:
                 handle.flush()
                 os.fsync(handle.fileno())
         except OSError:
+            self.recovery_error = "journal_repair_failed"
             self._write_uncertain = True
 
     def _quarantine(self) -> None:
@@ -195,6 +206,8 @@ def open_store(path) -> room_store.RoomStore:
     """Recover a durable store from ``path``; new committed events are journaled there."""
     journal = RoomJournal(path)
     records = journal.recover_records()
+    if journal.recovery_error is not None:
+        raise JournalRecoveryError(journal.recovery_error)
     store = room_store.RoomStore(events=[event for event, _key in records], journal=journal)
     store.restore_keys(records)
     return store
