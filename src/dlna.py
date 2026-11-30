@@ -11,10 +11,12 @@ import atexit
 from collections import OrderedDict
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
+import hashlib
 from http.client import HTTPConnection, HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import ipaddress
 import logging
+import os
 from pathlib import Path
 import re
 import secrets
@@ -34,6 +36,7 @@ import errors
 import audio_delay
 import audio_downmix
 import cache_policy
+import paths
 import process_priority
 import video_policy
 import hdr_tonemap
@@ -64,6 +67,16 @@ _live_encoders: set[subprocess.Popen] = set()
 _encoder_lock = threading.Lock()
 _protocol_cache: OrderedDict[tuple, tuple[float, frozenset[str]]] = OrderedDict()
 _protocol_cache_lock = threading.Lock()
+
+# Completed DLNA preparations are reused across sessions so an immediate replay
+# of the same title and options never re-runs FFmpeg (#818). Entries live in the
+# durable cache (not the per-session scratch), are published atomically so a
+# partial file is never served, and stay bounded by count and total bytes.
+PREPARED_CACHE_SUFFIXES = (".mp4", ".ts")
+PREPARED_STAGING_MARKER = ".staging"
+MAX_PREPARED_CACHE_ENTRIES = 8
+MAX_PREPARED_CACHE_BYTES = 8 * 1024 * 1024 * 1024
+STAGING_LEFT_OVER_SECONDS = 3600.0
 
 
 def _stop_encoders_on_exit() -> None:
@@ -769,13 +782,159 @@ def _downmix(track, profile: str) -> str | None:
     return audio_downmix.downmix_filter(track.channels, track.layout, profile)
 
 
+def prepared_cache_root() -> Path:
+    """Durable directory holding completed, reusable DLNA preparations."""
+    return paths.cache_dir() / "dlna-prepared"
+
+
+def _source_stamp(source: Path) -> str:
+    try:
+        stat = source.stat()
+        return f"{source.resolve()}\x1f{stat.st_size}\x1f{stat.st_mtime_ns}"
+    except OSError:
+        return str(source)
+
+
+def prepared_cache_key(media, *, muxer: str, audio_track: int, audio_profile: str,
+                       audio_delay_ms: int, subtitle_file: Path | None,
+                       embedded_subtitle_index: int | None, subtitle_delay_ms: int,
+                       aspect_mode: str) -> str:
+    """A stable identity for one prepared output.
+
+    Covers the source file (path, size, mtime) and every option that changes the
+    produced bytes, so a replay of the same request hits the cache while any
+    change (track, profile, delay, subtitles, container or aspect) misses it.
+    """
+    subtitle = ""
+    if subtitle_file is not None:
+        subtitle = _source_stamp(Path(subtitle_file))
+    options = "\x1f".join([
+        muxer, str(int(audio_track)), audio_profile, str(int(audio_delay_ms)),
+        "" if embedded_subtitle_index is None else str(int(embedded_subtitle_index)),
+        str(int(subtitle_delay_ms)), aspect_override.normalize(aspect_mode), subtitle,
+    ])
+    digest = hashlib.sha256(f"{_source_stamp(Path(media.path))}\x1e{options}"
+                            .encode("utf-8", "replace")).hexdigest()
+    return digest[:40]
+
+
+def _is_complete_entry(path: Path) -> bool:
+    """A published entry only: non-empty and already in its final cache name."""
+    try:
+        return path.is_file() and path.stat().st_size > 0
+    except OSError:
+        return False
+
+
+def _safe_mtime(path: Path) -> float:
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return 0.0
+
+
+def prune_prepared_cache(directory: Path, *, keep: Path | None = None,
+                         max_entries: int | None = None,
+                         max_bytes: int | None = None) -> None:
+    """Keep the newest bounded set of completed preparations; drop stale parts."""
+    if max_entries is None:
+        max_entries = MAX_PREPARED_CACHE_ENTRIES
+    if max_bytes is None:
+        max_bytes = MAX_PREPARED_CACHE_BYTES
+    try:
+        items = list(directory.iterdir())
+    except OSError:
+        return
+    completed: list[Path] = []
+    for item in items:
+        if not item.is_file():
+            continue
+        if PREPARED_STAGING_MARKER in item.name:
+            # An interrupted build; never served, reclaimed once clearly stale.
+            try:
+                if time.time() - item.stat().st_mtime > STAGING_LEFT_OVER_SECONDS:
+                    item.unlink()
+            except OSError:
+                pass
+            continue
+        if item.name.endswith(PREPARED_CACHE_SUFFIXES):
+            completed.append(item)
+    completed.sort(key=_safe_mtime, reverse=True)
+    kept = 0
+    total = 0
+    if keep is not None and _is_complete_entry(keep):
+        kept, total = 1, keep.stat().st_size
+    for item in completed:
+        if item == keep:
+            continue
+        try:
+            size = item.stat().st_size
+        except OSError:
+            continue
+        if kept >= max_entries or total + size > max_bytes:
+            try:
+                item.unlink()
+            except OSError:
+                pass
+        else:
+            kept += 1
+            total += size
+
+
+def prepared_or_build(media, *, suffix: str, scratch_dir: Path, muxer: str,
+                      subtitle_file: Path | None, embedded_subtitle_index: int | None,
+                      audio_track: int, subtitle_delay_ms: int, audio_delay_ms: int,
+                      audio_profile: str, aspect_mode: str,
+                      cancel: threading.Event | None,
+                      scratch_lease_fd: int | None) -> Path:
+    """Return a completed compatible preparation, reusing a cached one if possible."""
+    def build(target: Path) -> Path:
+        return prepare_mp4(
+            media, target, subtitle_file=subtitle_file,
+            embedded_subtitle_index=embedded_subtitle_index, audio_track=audio_track,
+            subtitle_delay_ms=subtitle_delay_ms, audio_delay_ms=audio_delay_ms,
+            audio_profile=audio_profile, cancel=cancel, scratch_lease_fd=scratch_lease_fd,
+            muxer=muxer, aspect_mode=aspect_mode, accounting_dir=scratch_dir)
+
+    try:
+        root = prepared_cache_root()
+        root.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        # A durable cache is an optimisation; fall back to the session scratch.
+        return build(scratch_dir / f"movie{suffix}")
+    key = prepared_cache_key(
+        media, muxer=muxer, audio_track=audio_track, audio_profile=audio_profile,
+        audio_delay_ms=audio_delay_ms, subtitle_file=subtitle_file,
+        embedded_subtitle_index=embedded_subtitle_index,
+        subtitle_delay_ms=subtitle_delay_ms, aspect_mode=aspect_mode)
+    cached = root / f"{key}{suffix}"
+    if _is_complete_entry(cached):
+        try:
+            os.utime(cached, None)
+        except OSError:
+            pass
+        return cached
+    staging = root / f"{key}.{os.getpid()}.{secrets.token_hex(4)}{PREPARED_STAGING_MARKER}{suffix}"
+    built = build(staging)
+    if not _is_complete_entry(built):
+        raise DlnaError("DLNA preparation produced no output")
+    try:
+        os.replace(built, cached)
+        result = cached
+    except OSError:
+        result = built
+    prune_prepared_cache(root, keep=result)
+    return result
+
+
 def prepare_mp4(media, output: Path, *, subtitle_file: Path | None = None,
                 embedded_subtitle_index: int | None = None,
                 audio_track: int = 0, subtitle_delay_ms: int = 0,
                 cancel: threading.Event | None = None,
                 scratch_lease_fd: int | None = None,
                 audio_delay_ms: int = 0, audio_profile: str = "original",
-                muxer: str = "mp4", aspect_mode: str = "original") -> Path:
+                muxer: str = "mp4", aspect_mode: str = "original",
+                accounting_dir: Path | None = None) -> Path:
     """Prepare complete progressive MP4 or MPEG-TS; never expose partial output.
 
     Compatible MKVs are remuxed without video loss. Other codecs, subtitle
@@ -799,9 +958,12 @@ def prepare_mp4(media, output: Path, *, subtitle_file: Path | None = None,
     free = shutil.disk_usage(output.parent).free
     if free < max(512 * 1024 * 1024, source.stat().st_size * 2):
         raise DlnaError("Not enough free space to prepare DLNA-compatible output")
+    # The cap counts scratch held in the temp root, so *accounting_dir* (the
+    # session scratch) is subtracted rather than the durable output directory.
+    used_parent = output.parent if accounting_dir is None else Path(accounting_dir)
     blocked = cache_policy.conversion_blocker(
         source.stat().st_size * 2, cache_policy.configured_cap_mb(),
-        cache_policy.scratch_in_use(Path(tempfile.gettempdir())) - cache_policy.directory_size(output.parent),
+        cache_policy.scratch_in_use(Path(tempfile.gettempdir())) - cache_policy.directory_size(used_parent),
     )
     if blocked:
         raise DlnaError(blocked)
@@ -992,16 +1154,16 @@ class Session:
             )
             if not direct:
                 suffix = ".mp4" if media_type == MEDIA_TYPE else ".ts"
-                path = prepare_mp4(
-                    media, Path(self.tmp.name) / f"movie{suffix}",
+                path = prepared_or_build(
+                    media, suffix=suffix, scratch_dir=Path(self.tmp.name),
+                    muxer="mp4" if media_type == MEDIA_TYPE else "mpegts",
                     subtitle_file=subtitle_file,
                     embedded_subtitle_index=embedded_subtitle_index,
                     audio_track=audio_track, subtitle_delay_ms=subtitle_delay_ms,
-                    audio_delay_ms=audio_delay_ms, audio_profile=audio_profile, cancel=cancel,
+                    audio_delay_ms=audio_delay_ms, audio_profile=audio_profile,
+                    aspect_mode=aspect_mode, cancel=cancel,
                     scratch_lease_fd=(self._scratch_lease.fileno()
                                       if self._scratch_lease is not None else None),
-                    muxer="mp4" if media_type == MEDIA_TYPE else "mpegts",
-                    **({"aspect_mode": aspect_mode} if aspect_mode != "original" else {}),
                 )
             if cancel is not None and cancel.is_set():
                 raise DlnaError("DLNA preparation cancelled")
