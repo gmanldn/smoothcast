@@ -2164,7 +2164,14 @@ main{max-width:1120px;padding:clamp(12px,3vw,28px)}
 #queuePanel .queue-actions{justify-content:flex-start;row-gap:6px}
 #queuePanel .queue-actions button{min-height:44px;padding:7px 11px;white-space:nowrap}
 #queueFeedback{min-height:1.4em;padding:7px 10px;border-radius:8px;background:var(--input)}
-#queuePanel .queue-item{padding:13px 0;gap:10px}
+#queuePanel #queue{display:grid;gap:8px;padding:0;list-style:none}
+#queuePanel #queue > .queue-item{box-sizing:border-box;min-width:0;padding:12px;gap:10px;border:1px solid var(--border);border-radius:10px;background:var(--input)}
+#queuePanel #queue > .queue-item:first-child{border-top:1px solid var(--border)}
+#queuePanel #queue > .queue-item.now{border-left:4px solid var(--accent)}
+#queuePanel #queue > .queue-item.incoming{border-style:dashed}
+#queuePanel #queue > .queue-item strong{white-space:normal;overflow-wrap:anywhere;line-height:1.35}
+#queuePanel #queue > .queue-item:not(.pinned) .queue-actions{border-top:1px solid var(--line);padding-top:8px}
+#queuePanel #queue > .queue-item:not(.pinned) .chip{font-variant-numeric:tabular-nums}
 @media(min-width:560px){#queuePanel .queue-item{grid-template-columns:minmax(0,1fr)}#queuePanel .queue-actions{justify-content:flex-start}}
 @media(max-width:380px){.transfer-journey{padding:10px}.transfer-steps{gap:2px}.transfer-steps li{font-size:.62rem}.stage-dot{width:23px;height:23px}}
 
