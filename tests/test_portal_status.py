@@ -130,3 +130,34 @@ def test_readers_complete_while_replacement_is_prepared(monkeypatch):
     value = snapshot.read()
     assert value["snapshot_version"] == 2
     assert value["queue"] == [{"title": "New"}] and value["target"] == "B"
+
+
+def test_event_key_reports_action_and_queue_feedback_without_playhead_churn():
+    from portal import _Handler
+
+    snapshot = portal_status.PublishedStatus()
+    room = SimpleNamespace(seq=1)
+    handler = SimpleNamespace(server=SimpleNamespace(
+        status_peek=snapshot.peek, uploads=None, room=room, link_jobs=None))
+    key = lambda: _Handler._event_key(handler)
+    before = key()
+    room.seq += 1
+    assert key() != before  # presence even before desktop status is available
+
+    state = {"queue": [{"id": "a", "title": "Film", "contributor": "Ann"}],
+             "position": 1, "preparing": False, "cast_feedback": None}
+    snapshot.publish(state)
+    before = key()
+    state["position"] = 2
+    snapshot.publish(state)
+    assert key() == before
+    for name, value in (
+        ("preparing", True),
+        ("cast_feedback", {"state": "failed", "message": "Receiver unavailable"}),
+        ("library_copies", [{"id": "copy", "stage": "ready"}]),
+        ("queue", [{"id": "a", "title": "Film", "contributor": "Ben"}]),
+    ):
+        before = key()
+        state[name] = value
+        snapshot.publish(state)
+        assert key() != before, name

@@ -973,16 +973,19 @@ class _Handler(BaseHTTPRequestHandler):
         peeked = self.server.status_peek() if self.server.status_peek is not None else None
         uploads = self.server.uploads
         transfers = tuple(tuple(row.values()) for row in uploads.room_transfers()) if uploads is not None else ()
-        if peeked is None:
-            return (transfers,)
-        state = peeked[1]
-        queue = state.get("queue") if isinstance(state.get("queue"), list) else []
-        items = tuple((q.get("id"), q.get("title")) for q in queue if isinstance(q, dict))
+        # PublishedStatus.peek returns a detached, immutable-by-contract tree.
+        # Compare complete queue rows rather than re-projecting every item on
+        # every client tick; contributor and media metadata changes matter too.
+        state = peeked[1] if peeked is not None else {}
+        items = state.get("queue")
         fields = tuple(state.get(k) for k in (
             "title", "state", "receiver", "duration", "volume", "can_seek", "active", "busy",
-            "session_id", "revision", "queue_revision", "music_autogain",
+            "session_id", "revision", "queue_revision", "queue_total", "music_autogain",
             "can_delay_subtitles", "can_toggle_subtitles",
-            "length_label", "media_size", "media_details"))
+            "length_label", "media_size", "media_details", "media_kind",
+            "preparing", "cast_feedback", "library_copies",
+            "can_stop", "can_play_pause", "audio_tracks", "selected_audio_track",
+            "can_select_audio_track", "accent"))
         rec = state.get("recovery")
         recovery = (rec.get("stage"), rec.get("detail")) if isinstance(rec, dict) else None
         jobs = self.server.link_jobs
