@@ -2200,6 +2200,7 @@ main{max-width:1120px;padding:clamp(12px,3vw,28px)}
 #queuePanel .queue-actions button[data-queue-action="remove"]{border:1px solid var(--line)}
 #queuePanel .queue-actions{justify-content:flex-start;row-gap:6px}
 #queuePanel .queue-actions button{min-height:44px;padding:7px 11px;white-space:nowrap}
+#queuePanel .queue-select{width:20px;height:20px;vertical-align:middle;margin:0 8px 0 0;accent-color:var(--accent)}
 #queueFeedback{min-height:1.4em;padding:7px 10px;border-radius:8px;background:var(--input)}
 #queuePanel #queue{display:grid;gap:8px;padding:0;list-style:none}
 #queuePanel #queue > .queue-item{box-sizing:border-box;min-width:0;padding:12px;gap:10px;border:1px solid var(--border);border-radius:10px;background:var(--input)}
@@ -2485,6 +2486,7 @@ __SC_ROOM_GLANCE__
 <p class="section-desc">Choose <strong>Play now</strong> to request immediate room playback, or <strong>Next</strong> to put an item first in line without stopping the current film. Everyone here can reorder or remove waiting items.</p>
 <p id="queueFeedback" class="field-hint" role="status" aria-live="polite">Queue changes appear here once the SmoothCast computer accepts them.</p>
 
+<button id="removeSelectedQueue" class="secondary tiny" type="button" disabled>Remove selected (0)</button>
 <button id="clearQueue" class="secondary tiny" type="button" title="Remove waiting items without stopping what is playing" disabled>Clear Up Next</button>
 <ul id="queue" aria-label="Shared Up Next queue" tabindex="-1"><li class="empty">Up Next is empty. Find something to play and add it; everyone in the room will see it.</li></ul>
 <section id="queueIncomingPanel" aria-labelledby="queueIncomingHeading" hidden><h3 id="queueIncomingHeading">Incoming media</h3><ul id="queueIncomingRows" aria-label="Files arriving before queue acceptance"></ul><p class="field-hint">Files appear here immediately, then move into playback or Up Next when accepted.</p></section>
@@ -2785,8 +2787,61 @@ function trackPlayhead(s){
 }
 function paintPlayhead(){if(!playhead)return;const pos=projectPosition(playhead.s,playhead.age,performance.now()-playhead.at);const dur=Number(playhead.s.duration)||0;if(Math.abs(pos-paintedAt)<0.2&&!(dur>0&&pos>=dur&&paintedAt<dur))return;paintedAt=pos;const value=Math.min(pos,dur||pos),pr=$("progress");if(dur>0||playhead.s.state!=="PLAYING"){if(pr.value!==value||pr.hasAttribute?.("value")===false)pr.value=value}if(!editingControls.has("seek")){const elapsed=$("elapsed"),seek=$("seek"),label=clock(pos);if(elapsed.textContent!==label)elapsed.textContent=label;if(Number(seek.value)!==value)$("seek").value=value}}
 let queueRenderKey=null,queuePressed=false,deferredQueue=null,queueState=[],queueLimit=100;
+const selectedQueueIds=new Set();
+let queueBulkRemoving=false;
 let pendingQueueAnnouncement=null;
 const queueElement=$("queue");
+function updateQueueBulkControls(){
+  const button=$("removeSelectedQueue");
+  if(!button)return;
+  const count=selectedQueueIds.size;
+  button.disabled=queueBulkRemoving||count===0;
+  const label=queueBulkRemoving?"Removing selected…":`Remove selected (${count})`;
+  if(button.textContent!==label)button.textContent=label;
+}
+queueElement.addEventListener("change",event=>{
+  const checkbox=event.target;
+  const row=checkbox?.closest?.("[data-queue-id]");
+  const id=checkbox?.dataset?.queueSelect;
+  if(!row||!id)return;
+  if(checkbox.checked)selectedQueueIds.add(id);
+  else selectedQueueIds.delete(id);
+  updateQueueBulkControls();
+});
+$("removeSelectedQueue").addEventListener("click",()=>void removeSelectedQueueItems());
+async function removeSelectedQueueItems(){
+  const ids=Array.from(selectedQueueIds).filter(id=>queueState.some(item=>String(item.id)===id));
+  if(!ids.length||queueBulkRemoving||!csrf||stalePage)return;
+  if(!window.confirm(`Remove ${ids.length} selected item${ids.length===1?"":"s"} from Up Next for everyone? Current playback is unchanged.`))return;
+  queueBulkRemoving=true;
+  updateQueueBulkControls();
+  let removed=0;
+  try{
+    for(const id of ids){
+      const response=await fetch("/api/status",{credentials:"same-origin",cache:"no-store"});
+      const snapshot=await response.json();
+      if(!response.ok||!snapshot.ok||!snapshot.state)throw Error(snapshot.error||"Could not refresh Up Next before removing items.");
+      if(applyStatus(snapshot)===false)throw Error("Room state changed; reconnect before removing more items.");
+      if(!queueState.some(item=>String(item.id)===id)){
+        selectedQueueIds.delete(id);
+        continue;
+      }
+      await post("/api/action",{
+        action:"queue_remove",id,queue_revision:queueRevision,
+        queue_command_id:"bulk-"+Date.now().toString(36)+"-"+(++queueCommandSeq).toString(36)
+      });
+      selectedQueueIds.delete(id);
+      removed++;
+    }
+    $("queueFeedback").textContent=`Removed ${removed} selected item${removed===1?"":"s"} from Up Next.`;
+  }catch(_error){
+    $("queueFeedback").textContent=(removed?`Removed ${removed}; `:"")+"Up Next changed before the remaining items could be removed. Refresh the queue and retry.";
+  }finally{
+    queueBulkRemoving=false;
+    updateQueueBulkControls();
+    void refresh();
+  }
+}
 function announceQueueMove(){
   const pending=pendingQueueAnnouncement;
   if(!pending||!pending.accepted||!pending.updated)return;
@@ -2851,6 +2906,9 @@ function renderQueue(items,revision=queueRevision){
   if(queuePressed){deferredQueue={rows,revision};return}
   queueRevision=revision;
   queueState=rows;
+  const queueIds=new Set(rows.map(item=>String(item.id)));
+  for(const id of selectedQueueIds)if(!queueIds.has(id))selectedQueueIds.delete(id);
+  updateQueueBulkControls();
   if(pendingQueueAnnouncement&&revision>pendingQueueAnnouncement.revision){
     const position=rows.findIndex(item=>String(item.id)===pendingQueueAnnouncement.id);
     if(position>=0&&position!==pendingQueueAnnouncement.position)
@@ -2895,6 +2953,11 @@ function renderQueue(items,revision=queueRevision){
         actions.append(button);
       }
       li.append(text,actions);
+      const select=document.createElement("input");
+      select.type="checkbox";
+      select.className="queue-select";
+      select.dataset.queueSelect=id;
+      text.append(select);
     }
     attr(li,"aria-posinset",String(index+1));
     attr(li,"aria-setsize",String(rows.length));
@@ -2905,6 +2968,10 @@ function renderQueue(items,revision=queueRevision){
       +" · "+(item.contributor?"Added by "+item.contributor:"Contributor not recorded")
       +({upload:" · File upload",library:" · Shared library",link:" · Link download",local:" · Local media"}[item.source_kind]||""));
     set(li.children[0].children[2],"textContent",index===0?"Up next":"Queued");
+    const selector=li.children[0].children[3];
+    selector.dataset.queueSelect=id;
+    attr(selector,"aria-label","Select "+itemTitle+" for removal");
+    selector.checked=selectedQueueIds.has(id);
     const buttons=li.children[1].children;
     const labels=[
       (item.voted?"Remove vote for":"Vote for")+" "+itemTitle,
