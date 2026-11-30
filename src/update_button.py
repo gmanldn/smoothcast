@@ -1,7 +1,7 @@
 """Front-page update control for the desktop window (#138).
 
 Always visible in the app header. Checks run off the GTK thread at most every
-ten minutes; a ready candidate is named before the user confirms Upgrade & Restart.
+two minutes (one minute while awaiting qualification); a ready candidate is named before the user confirms Upgrade & Restart.
 """
 from __future__ import annotations
 
@@ -10,13 +10,15 @@ import time
 
 from gi.repository import Gtk
 
-CHECK_EVERY_S = 600.0
+CHECK_EVERY_S = 120.0
+WAITING_CHECK_EVERY_S = 60.0
 UPDATE_TOOLTIP = "Check for a verified upgrade, review it, then install and restart."
 
 
 def should_check(state: str, last_check: float, now: float) -> bool:
     """Only an idle or settled runner is re-checked, and not more often than the interval."""
-    return state in ("idle", "current", "blocked", "failed", "available", "waiting") and now - last_check >= CHECK_EVERY_S
+    interval = WAITING_CHECK_EVERY_S if state == "waiting" else CHECK_EVERY_S
+    return state in ("idle", "current", "blocked", "failed", "available", "waiting") and now - last_check >= interval
 
 
 def label_for(state: str) -> str | None:
@@ -136,6 +138,8 @@ class UpdateButton:
             self._check_done(True)
 
     def _check_done(self, error) -> bool:
+        # A slow staging operation must not immediately trigger another check.
+        self._last = time.monotonic()
         self._pending = False
         self.refresh()
         if error:
