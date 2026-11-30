@@ -213,3 +213,34 @@ def test_open_store_refuses_failed_tail_repair(tmp_path, monkeypatch):
     monkeypatch.setattr(room_journal.os, "fsync", fail)
     with pytest.raises(room_journal.JournalRecoveryError, match="journal_repair_failed"):
         room_journal.open_store(path)
+
+
+def test_quarantine_fences_new_instances_and_prevents_empty_bootstrap(tmp_path):
+    path = tmp_path / "journal.log"
+    original = b"not a smoothcast journal\n"
+    path.write_bytes(original)
+    with pytest.raises(room_journal.JournalRecoveryError, match="journal_header_invalid"):
+        room_journal.open_store(path)
+    quarantine = path.with_name(path.name + ".corrupt")
+    assert quarantine.read_bytes() == original
+    assert not path.exists()
+    for _ in range(2):
+        with pytest.raises(room_journal.JournalRecoveryError, match="journal_quarantined"):
+            room_journal.open_store(path)
+        assert not room_journal.RoomJournal(path).append(_events(1)[0], "k1")
+    assert not path.exists()
+    assert quarantine.read_bytes() == original
+
+
+def test_quarantine_fences_existing_live_path_without_overwriting_evidence(tmp_path):
+    path = tmp_path / "journal.log"
+    journal = room_journal.RoomJournal(path)
+    assert journal.append(_events(1)[0], "k1")
+    before = path.read_bytes()
+    quarantine = path.with_name(path.name + ".corrupt")
+    quarantine.write_bytes(b"previous evidence")
+    with pytest.raises(room_journal.JournalRecoveryError, match="journal_quarantined"):
+        room_journal.open_store(path)
+    assert not journal.append(_events(2)[1], "k2")
+    assert path.read_bytes() == before
+    assert quarantine.read_bytes() == b"previous evidence"
