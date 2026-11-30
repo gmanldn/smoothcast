@@ -117,7 +117,13 @@ def load_checkpoint(path: Path) -> LoadResult:
             media = Path(value)
             # A completed progressive upload has a final-name hard link,
             # published only after all bytes arrive. Never restore a raw partial.
-            if media.resolve().suffix.lower() == ".partial":
+            resolved = media.resolve()
+            if media.suffix.lower() == ".partial" or resolved.suffix.lower() == ".partial":
+                # Never use a symlink to disguise an interrupted upload or
+                # to manufacture a completed-upload alias.
+                if media.is_symlink() or media.suffix.lower() != ".partial":
+                    unavailable += 1
+                    continue
                 label = names.get(value)
                 suffix = Path(label).suffix.lower() if isinstance(label, str) else ""
                 if (not re.fullmatch(r"[A-Za-z0-9_-]{32}", media.stem)
