@@ -106,7 +106,8 @@ class PortalQueueController:
         provenance = getattr(w, "_portal_queue_provenance", {})
         rows = []
         cache = getattr(w, "_media_cache", {})
-        visible = w.queue[:100]
+        # Send the complete authoritative order; the browser limits DOM rows.
+        visible = list(w.queue)
         verified = self._media_reader.get(cache, visible) if self._media_reader is not None else None
         for path in visible:
             name = display_names.get(path)
