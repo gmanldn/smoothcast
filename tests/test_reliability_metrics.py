@@ -197,3 +197,15 @@ def test_malformed_records_do_not_hide_valid_reliability_samples(tmp_path):
     assert len(json.loads(path.read_text(encoding="utf-8"),
                           parse_constant=lambda value: (_ for _ in ()).throw(ValueError(value))
                           )["sessions"]) == 3
+
+
+def test_corrupt_store_is_quarantined_and_the_next_sample_recovers(tmp_path):
+    path = tmp_path / "reliability.json"
+    path.write_text("{not json", encoding="utf-8")
+    assert metrics.recent(path) == []  # corrupt reads as empty, never raises
+    assert (tmp_path / "reliability.json.corrupt").exists()
+    summary = metrics.SessionMetrics(
+        "cast", started=1, wall_time=1_700_000_000,
+    ).finish("completed", now=2)
+    metrics.append(summary, path)
+    assert metrics.dashboard_summary(path, now=1_700_000_010)["sample_count"] == 1
