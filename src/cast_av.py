@@ -33,8 +33,6 @@ import screenshot
 import picture_adjustments
 
 import subtitle_search
-import av_track_choice
-import av_picture_choice
 from video_settings import VideoSettings
 
 from cast_widgets import save_config, Async, fmt_time
@@ -244,6 +242,7 @@ class AvController:
 
     def _apply_audio_track_choice(self, choice: int) -> bool:
         """Apply a web-selected stream index to the exact active local session."""
+        import av_track_choice
         return av_track_choice.apply_audio_track_choice(self.w, choice)
 
 
@@ -272,11 +271,13 @@ class AvController:
 
     def _apply_subtitle_track_choice(self, choice: int) -> bool:
         """Apply a web-selected embedded subtitle index to the exact active local session."""
+        import av_track_choice
         return av_track_choice.apply_subtitle_track_choice(self.w, choice)
 
 
     def _apply_picture_choice(self, key: str, value) -> bool:
         """Apply a web-selected colour adjustment to the exact active local session."""
+        import av_picture_choice
         return av_picture_choice.apply_picture_choice(self.w, key, value)
 
 
