@@ -305,31 +305,48 @@ class CastPathMixin:
                     and (aspect_mode == "original" or getattr(media, "is_audio_only", False)))
                 if receiver_memory.should_try_direct(
                         direct_eligible, learned, receiver_key, codec_key):
-                    session.start_direct(
-                        media, device=device, subs_file=subs_path,
-                        subs_disabled=(subs_mode == "off"), title=title,
-                        offset=offset,
-                    )
+                    direct_error = None
+                    try:
+                        session.start_direct(
+                            media, device=device, subs_file=subs_path,
+                            subs_disabled=(subs_mode == "off"), title=title,
+                            offset=offset,
+                        )
+                    except streamer.StreamPreparationError as exc:
+                        if exc.code not in {
+                            "cast.command_failed", "cast.playback_unconfirmed",
+                        }:
+                            raise
+                        direct_error = exc
                     outcome = direct_probe.verify_direct_start(device, title)
+                    if direct_error is not None and outcome != "rejected":
+                        raise direct_error
                     if outcome == "rejected":
                         if receiver_key:
                             learned.record(receiver_key, codec_key, "direct", False)
-                        raise streamer.StreamError("Receiver stayed idle after the direct Cast.")
-                    if outcome == "accepted":
-                        # Retain the exact receiver URL so later Stop can be
-                        # fenced against another app taking over the dongle.
-                        try:
-                            observed = castctl.info(device, timeout=2)
-                        except (OSError, ValueError, TypeError, TimeoutError):
-                            observed = None
-                        content_id = str((observed or {}).get("content_id") or "").strip()
-                        if (content_id and playback_state.direct_session_matches(
-                                observed, title)):
-                            session._smoothcast_direct_content_id = content_id
-                    stop_if_cancelled_after_start()
-                    if outcome == "accepted" and receiver_key:
-                        learned.record(receiver_key, codec_key, "direct", True)
-                    return session, media
+                        failed_session, session = session, None
+                        failed_session.stop(device, send_stop=False)
+                        if (cancel.is_set()
+                                or attempt is not getattr(self, "_playback_attempt", None)):
+                            raise streamer.StreamError(
+                                "Cast cancelled before the HLS fallback started.")
+                        session = streamer.Session()
+                    else:
+                        if outcome == "accepted":
+                            # Retain the exact receiver URL so later Stop can be
+                            # fenced against another app taking over the dongle.
+                            try:
+                                observed = castctl.info(device, timeout=2)
+                            except (OSError, ValueError, TypeError, TimeoutError):
+                                observed = None
+                            content_id = str((observed or {}).get("content_id") or "").strip()
+                            if (content_id and playback_state.direct_session_matches(
+                                    observed, title)):
+                                session._smoothcast_direct_content_id = content_id
+                        stop_if_cancelled_after_start()
+                        if outcome == "accepted" and receiver_key:
+                            learned.record(receiver_key, codec_key, "direct", True)
+                        return session, media
                 try:
                     session.start_transcode(
                         media, offset, device=device,
@@ -362,10 +379,11 @@ class CastPathMixin:
                 return session, media
             except Exception:  # noqa: BLE001 - cleanup must not mask the primary cast-start failure
                 # Preserve the startup failure; cleanup must not replace it.
-                try:
-                    session.stop(device, send_stop=False)
-                except Exception:  # noqa: BLE001 - cleanup cannot mask startup failure
-                    pass
+                if session is not None:
+                    try:
+                        session.stop(device, send_stop=False)
+                    except Exception:  # noqa: BLE001 - cleanup cannot mask startup failure
+                        pass
                 raise
 
         def done(result):
