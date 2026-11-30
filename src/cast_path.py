@@ -119,7 +119,7 @@ class CastPathMixin:
         speed = typed.playback.speed
         rotation = streamer.normalize_rotation(cfg.get("rotation", 0))
         aspect_mode = cfg.get("aspect_override", "original")
-        saved_audio = cfg.get("audio_track_by_file")
+        saved_audio = typed.tracks.audio_by_file
         requested_audio = (saved_audio.get(str(path), -1)
                            if isinstance(saved_audio, dict) else -1)
         audio_track = requested_audio if type(requested_audio) is int and requested_audio >= 0 else -1
@@ -185,7 +185,7 @@ class CastPathMixin:
                 path, media, audio_track, self, cfg)
             embedded = None
             if subs_mode == "embedded" or (subs_mode == "auto" and subs_path is None):
-                saved = cfg.get("subtitle_track_by_file") or {}
+                saved = typed.tracks.subtitle_by_file
                 requested = saved.get(str(path), -1) if isinstance(saved, dict) and subs_mode == "embedded" else -1
                 embedded = streamer.preferred_embedded_subtitle(media, requested)
                 if subs_mode == "embedded" and embedded is None:
