@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 import unittest
 from dataclasses import replace
+from types import SimpleNamespace
 from unittest import mock
 
 import dlna
@@ -839,6 +840,35 @@ class DlnaPrepareTests(unittest.TestCase):
                     dlna.prepare_mp4(media, output, cancel=cancel)
             process.terminate.assert_called_once()
             self.assertFalse(output.exists())
+
+    def test_preparation_faults_carry_catalogue_codes(self):
+        with tempfile.TemporaryDirectory() as dirname:
+            root = Path(dirname)
+            source = root / "film.mkv"
+            source.write_bytes(b"fake video")
+            output = root / "prepared" / "out.mp4"
+            media = streamer.MediaInfo(
+                path=source, vcodec="h264", acodec="aac", pix_fmt="yuv420p",
+                width=1280, height=720, fps=24, duration=85,
+            )
+            with self.assertRaises(dlna.DlnaError) as caught:
+                dlna.prepare_mp4(media, output, muxer="mkv")
+            self.assertEqual(getattr(caught.exception, "code", None), "dlna.output_unsupported")
+
+            gone = replace(media, path=root / "gone.mkv")
+            with self.assertRaises(dlna.DlnaError) as caught:
+                dlna.prepare_mp4(gone, output)
+            self.assertEqual(getattr(caught.exception, "code", None), "media.unavailable")
+
+            with self.assertRaises(dlna.DlnaError) as caught:
+                dlna.prepare_mp4(media, output, subtitle_file=root / "missing.srt")
+            self.assertEqual(getattr(caught.exception, "code", None), "subtitle.unavailable")
+
+            with mock.patch.object(dlna.shutil, "disk_usage",
+                                   return_value=SimpleNamespace(free=0)):
+                with self.assertRaises(dlna.DlnaError) as caught:
+                    dlna.prepare_mp4(media, output)
+            self.assertEqual(getattr(caught.exception, "code", None), "media.disk_full")
 
 
 class DlnaSessionStartTests(unittest.TestCase):

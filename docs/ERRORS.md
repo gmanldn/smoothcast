@@ -449,6 +449,24 @@ Codes are never translated. See [UX copy](UX_COPY.md) for the voice.
   1. Choose supported media (MP4 or MPEG-TS).
   2. Try a Google Cast target instead.
 
+<a id="errors-dlna-output-unsupported"></a>
+## `dlna.output_unsupported`
+
+- Severity: warning; retryable: no
+- Message: SmoothCast cannot produce a file this receiver can play.
+- Try:
+  1. Choose another receiver.
+  2. Try a Google Cast target instead.
+
+<a id="errors-media-disk-full"></a>
+## `media.disk_full`
+
+- Severity: error; retryable: yes
+- Message: Not enough free disk space to prepare this film.
+- Try:
+  1. Free some disk space on the drive holding SmoothCast.
+  2. Retry the action.
+
 <a id="errors-network-port-in-use"></a>
 ## `network.port_in_use`
 
