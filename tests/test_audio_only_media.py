@@ -280,6 +280,7 @@ class AudioOnlyMediaTests(unittest.TestCase):
         namespace = {
             "pathlib": pathlib,
             "playback_state": __import__("playback_state"),
+            "settings": __import__("settings"),
             "reliability_metrics": reliability_metrics,
             "Async": type("Async", (), {
                 "run": staticmethod(lambda work, done=None, failed=None, **_kw:

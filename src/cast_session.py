@@ -521,7 +521,7 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
                     subtitle_delay_ms=captions.delay_ms,
                     subtitle_preset=subtitle_style.from_config(self.cfg),
                     audio_delay_ms=audio_delay.get(self.cfg, file_path),
-                    music_autogain=bool(self.cfg.get("music_autogain", False)),
+                    music_autogain=settings.AudioSettings.from_config(self.cfg).music_autogain,
                     picture_config=picture_config,
                 )
             except Exception:  # noqa: BLE001 - preserve the primary restart-startup failure after best-effort teardown
@@ -608,7 +608,7 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
 
     def _toggle_loop(self) -> None:
         """The Loop menu action changes only repeat-one, never playlist I/O."""
-        self.cfg["loop"] = not bool(self.cfg.get("loop", False))
+        self.cfg["loop"] = not settings.PlaybackSettings.from_config(self.cfg).loop
         save_config(self.cfg)
         self.toast("Repeat current video on" if self.cfg["loop"] else "Repeat off")
 
@@ -650,10 +650,11 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
         # Block new commands until the old HLS server and media are cleaned up.
         self.busy = session is not None
         self._refresh_controls()
+        playback = settings.PlaybackSettings.from_config(self.cfg)
         following = playback_state.next_media(
-            item, self.queue, repeat_current=bool(self.cfg.get("loop")),
+            item, self.queue, repeat_current=playback.loop,
             auto_next=bool(self.cfg.get("autonext")),
-            repeat_all=bool(self.cfg.get("loop_all")),
+            repeat_all=playback.loop_all,
         )
         if following:
             next_path = pathlib.Path(following)
