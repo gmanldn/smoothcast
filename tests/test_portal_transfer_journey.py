@@ -277,3 +277,35 @@ const fetch=async()=>({status:200,ok:true,json:async()=>({state:{queue_revision:
 """
     subprocess.run(["node", "-"], input=harness+helper+checks,
                    check=True, timeout=10, text=True)
+
+
+def test_accepted_and_skipped_upload_placeholders_retire_without_shifting_batch():
+    if not shutil.which("node"):
+        pytest.skip("Node.js needed for headless browser contract")
+    script = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
+    helper = script[script.index("function setLocalUploads("):
+                    script.index("function paintIncomingSoon(")]
+    harness = """
+const assert=require("node:assert/strict");
+let localUploads=[],localUploadIndex=0,paints=0;
+function paintIncomingSoon(){paints++}
+"""
+    checks = """
+setLocalUploads([{name:"first.mp4",size:100},{name:"second.mp4",size:200}]);
+localUploadProgress("deliver",100,100,"");
+retireLocalUpload(0);
+assert.equal(localUploads[0],null);
+assert.equal(localUploads[1].stage,"waiting");
+localUploadProgress("prepare",0,200,"File 2 of 2");
+localUploadProgress("transfer",50,200,"");
+assert.equal(localUploads[1].received,50);
+assert.equal(localUploads[1].stage,"receiving");
+retireLocalUpload(1);
+assert.deepEqual(localUploads,[null,null]);
+retireLocalUpload(1);
+setLocalUploads([]);
+assert.deepEqual(localUploads,[]);
+assert(paints>0);
+"""
+    subprocess.run(["node", "-"], input=harness+helper+checks,
+                   check=True, timeout=10, text=True)
