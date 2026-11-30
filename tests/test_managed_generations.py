@@ -185,6 +185,27 @@ def test_staging_refuses_hard_link_without_copying_private_target(tmp_path):
     assert not list((root / "releases").glob(".staging-*"))
 
 
+def test_windows_reparse_component_guard_is_exercised_off_windows(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    source = tmp_path / "source" / "src" / "entry.py"
+    source.parent.mkdir(parents=True)
+    source.write_text("private content")
+    reparse_directory = source.parent
+    monkeypatch.setattr(mg, "os", SimpleNamespace(name="nt"))
+    monkeypatch.setattr(type(source), "is_symlink", lambda _path: False)
+
+    def fake_lstat(path):
+        if path == reparse_directory:
+            return SimpleNamespace(st_file_attributes=0x400)
+        return SimpleNamespace(st_file_attributes=0)
+
+    monkeypatch.setattr(type(source), "lstat", fake_lstat)
+    with pytest.raises(mg.StageError, match="symbolic-link component"):
+        mg._copy_one(source, tmp_path / "out" / "entry.py",
+                     len(b"private content"), hashlib.sha256(b"private content").hexdigest())
+
+
 @pytest.mark.skipif(os.name != "nt", reason="Windows junction regression")
 def test_staging_refuses_windows_reparse_directory(tmp_path):
     source, root, files = sample(tmp_path)
