@@ -27,6 +27,17 @@ def test_ring_wrap_and_dedupe():
     assert len(telemetry.encode(ring)) <= telemetry.MAX_BYTES
 
 
+def test_snapshot_uses_loaded_runtime_revision(monkeypatch):
+    monkeypatch.setattr(telemetry.install_store, "activity_summary",
+                        lambda **_kw: {"by_type": {"application_start": 3}})
+    monkeypatch.setattr(telemetry.error_tail, "read_records", lambda _log: [])
+    monkeypatch.setattr(telemetry.version, "RUNNING_REVISION", "c" * 40)
+    monkeypatch.setattr(telemetry.error_tail, "resolve_build_sha",
+                        lambda: "d" * 40)
+
+    assert telemetry.snapshot()["build_sha"] == "c" * 40
+
+
 def test_reject_unapproved_fields():
     ring = {"schema": 1, "snapshots": []}
     with pytest.raises(ValueError):

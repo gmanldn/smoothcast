@@ -16,6 +16,7 @@ import error_tail  # noqa: E402
 import errors  # noqa: E402
 import install_store  # noqa: E402
 import store  # noqa: E402
+import version  # noqa: E402
 
 REPO = "gmanldn/smoothcast-runner"
 BRANCH = "diagnostics"
@@ -36,7 +37,9 @@ def snapshot(db=None, log=None):
     for record in records:
         for code in set(error_tail._codes_in(record)):
             codes[code] = codes.get(code, 0) + 1
-    sha = error_tail.resolve_build_sha()
+    # Attribute telemetry to the code this process loaded at startup. The
+    # checkout may have been replaced while this scheduled process was alive.
+    sha = version.RUNNING_REVISION
     return {"observed_at": int(time.time()),
             "build_sha": sha if re.fullmatch(r"[0-9a-f]{40}", sha) else "",
             "activity": {k: min(2000, v) for k, v in counts.items() if k in EVENTS},
