@@ -17,7 +17,7 @@ TIP = "b" * 40
 
 
 @pytest.mark.parametrize("state", ["current", "signed", "unsigned", "offline", "moved"])
-def test_only_pinned_signed_tip_reaches_installer(tmp_path, monkeypatch, state):
+def test_only_pinned_signed_tip_reaches_installer(tmp_path, monkeypatch, state, capsys):
     monkeypatch.setattr(updater.checkout_refresh, "installed_revision",
                         lambda _: TIP if state == "current" else "a" * 40)
     apply = Mock(return_value=0)
@@ -46,6 +46,9 @@ def test_only_pinned_signed_tip_reaches_installer(tmp_path, monkeypatch, state):
         command.assert_called_once()
     if state in {"unsigned", "moved"}:
         assert all("reset" not in call.args for call in command.call_args_list)
+    if state == "unsigned":
+        message = capsys.readouterr().err
+        assert "git switch develop" in message and "git pull" in message
 
 
 def test_current_remote_tip_is_reported_as_latest(tmp_path, monkeypatch):

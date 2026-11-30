@@ -113,7 +113,11 @@ def refresh(installed: Path, target: str, running) -> int:
                     # develop checkout may supply the exact pinned tip instead.
                     local_source = _local_source_at_tip(installed, tip)
                     if local_source is None:
-                        raise managed_source.SourceError("develop build has no trusted signature") from None
+                        raise managed_source.SourceError(
+                            "develop has no trusted signature, and no clean local develop "
+                            "checkout matches the exact commit; if this checkout is detached "
+                            "or behind, run `git switch develop` then `git pull` and retry"
+                        ) from None
                     print("SmoothCast: using the clean local develop checkout for the "
                           f"pinned build {tip[:12]}.", file=sys.stderr, flush=True)
                     code = checkout_refresh.refresh(
