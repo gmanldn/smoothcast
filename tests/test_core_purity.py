@@ -14,7 +14,7 @@ CORE = [
     "action_state", "api_spec", "audio_delay", "hw_encoder_state", "paths", "picture_adjustments",
     "playback_state", "room_layout", "store", "settings", "stream_health", "subtitle_style",
     "ui_tokens", "shutdown_plan", "errors", "settings_catalog",
-    "capability_plan", "cast_recovery", "mesh_ports", "progress_model", "room_events",
+    "capability_plan", "cast_recovery", "ffmpeg_version", "mesh_ports", "progress_model", "room_events",
 ]
 
 
