@@ -94,6 +94,22 @@ def _number(cfg: dict, key: str, default: float, lo: float, hi: float) -> float:
     return min(hi, max(lo, float(value)))
 
 
+def _deadline(cfg: dict, key: str) -> float:
+    """An armed wall-clock deadline (>0), or 0.0 when disabled/invalid.
+
+    Mirrors idle_timers.active_deadline and playback_state.timer_expired: a
+    disabled or corrupt value is simply "not armed".
+    """
+    raw = cfg.get(key)
+    if isinstance(raw, bool) or not isinstance(raw, (int, float, str)):
+        return 0.0
+    try:
+        value = float(raw)
+    except (TypeError, ValueError, OverflowError):
+        return 0.0
+    return value if math.isfinite(value) and value > 0 else 0.0
+
+
 LOUDNESS_MODES = ("off", "programme", "album")
 
 
@@ -115,6 +131,7 @@ class AudioSettings:
 class PlaybackSettings:
     speed: float = 1.0
     sleep_fade_seconds: int = 30   # 0 = off (#270)
+    sleep_deadline: float = 0.0    # 0 = unarmed; wall-clock expiry (#268)
     loop: bool = False
     loop_all: bool = False
 
@@ -122,6 +139,7 @@ class PlaybackSettings:
     def from_config(cls, cfg: dict) -> "PlaybackSettings":
         return cls(speed=_number(cfg, "playback_speed", 1.0, 0.25, 4.0),
                    sleep_fade_seconds=int(_number(cfg, "sleep_fade_seconds", 30, 0, 600)),
+                   sleep_deadline=_deadline(cfg, "sleep_timer_deadline"),
                    loop=_flag(cfg, "loop", False), loop_all=_flag(cfg, "loop_all", False))
 
 

@@ -17,6 +17,7 @@ from gui_source import main_window_methods
 import castctl
 import idle_slate
 import playback_state
+import settings
 import streamer
 import url_control
 
@@ -35,6 +36,7 @@ def extracted(*names, async_runs):
         "castctl": castctl,
         "idle_slate": idle_slate,
         "url_control": url_control,
+        "settings": settings,
         "time": time,
         "Async": SimpleNamespace(run=lambda work, done=None, failed=None, **_kwargs:
                                  async_runs.append((work, done, failed))),
