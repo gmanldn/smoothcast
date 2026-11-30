@@ -41,6 +41,7 @@ def extracted(*names, async_runs):
         "Async": SimpleNamespace(run=lambda work, done=None, failed=None, **_kwargs:
                                  async_runs.append((work, done, failed))),
         "save_config": lambda _cfg: None,
+        "install_store": SimpleNamespace(record_event=lambda *_a, **_k: None),
     }
     exec(compile(code, "<hls-adoption-handlers>", "exec"), namespace)
     return namespace["Methods"]

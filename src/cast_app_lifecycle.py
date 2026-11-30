@@ -106,6 +106,7 @@ class AppLifecycleMixin:
         def work(_scope) -> None:
             try:
                 install_store.initialize()
+                install_store.start_activity_recorder()
                 install_store.record_successful_activation(build_revision=commit)
             except Exception as exc:  # noqa: BLE001 - a failed store must not undo activation
                 print(f"Install state activation record unavailable: {exc}", file=sys.stderr)

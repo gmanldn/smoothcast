@@ -179,6 +179,7 @@ def handler_globals() -> dict:
 
     import capability_gate
     import fingerprint
+    import install_store
     import low_end_policy
     import picture_adjustments
     import receiver_memory
@@ -192,6 +193,7 @@ def handler_globals() -> dict:
     return {
         "capability_gate": capability_gate,
         "fingerprint": fingerprint,
+        "install_store": install_store,
         "room_events": room_events,
         "secrets": secrets,
         "low_end_policy": low_end_policy,

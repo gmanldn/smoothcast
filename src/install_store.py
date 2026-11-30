@@ -26,6 +26,7 @@ ACTIVITY_MAX_AGE_S = 30 * 24 * 60 * 60
 DETAIL_LIMIT = 2_048
 BUSY_TIMEOUT_MS = 1_500
 SCHEMA_VERSION = 2
+_recorder: object | None = None      # bounded off-foreground activity recorder (#822)
 # Switching a fresh database to WAL takes an exclusive lock that SQLite's busy
 # handler does not always cover, so two simultaneous first-time opens can raise
 # "database is locked". Retry briefly; writers stay serialized either way by
@@ -370,6 +371,36 @@ def clear_activity(*, path: Path | None = None) -> int:
         raise
     finally:
         connection.close()
+
+
+def start_activity_recorder(*, runtime=None) -> None:
+    """Start the bounded off-foreground activity recorder once (idempotent, never raises)."""
+    global _recorder
+    if _recorder is not None:
+        return
+    try:
+        import activity_recorder
+        _recorder = activity_recorder.start(
+            lambda event_type, details: append_activity(event_type, details),
+            **({} if runtime is None else {"runtime": runtime}))
+    except Exception:  # noqa: BLE001 - diagnostics must never affect activation or playback
+        _recorder = None
+
+
+def record_event(event_type: str, details: dict[str, Any] | None = None) -> bool:
+    """Enqueue one bounded activity event; never blocks and never raises (#822)."""
+    try:
+        return _recorder.record(event_type, details) if _recorder is not None else False
+    except Exception:  # noqa: BLE001 - diagnostics must never affect playback
+        return False
+
+
+def flush_activity() -> int:
+    """Drain queued activity to the store; best-effort, never raises."""
+    try:
+        return _recorder.drain() if _recorder is not None else 0
+    except Exception:  # noqa: BLE001 - diagnostics must never affect playback
+        return 0
 
 
 def recent_activity(*, path: Path | None = None, limit: int = 100) -> list[dict[str, Any]]:

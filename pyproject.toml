@@ -53,6 +53,7 @@ py-modules = [
     "action_state",
     "actions",
     "activity_feed",
+    "activity_recorder",
     "address_policy",
     "api_spec",
     "art_source",

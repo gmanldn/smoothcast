@@ -21,6 +21,7 @@ import time
 import cast_recovery
 import castctl
 import command_trace
+import install_store
 
 import dlna
 
@@ -104,6 +105,7 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
             self._refresh_controls()
             return
         self._record_watch("stop")
+        install_store.record_event("cast_stop")
         self.busy = True
         self._refresh_controls()
         device = self._device()
@@ -952,6 +954,8 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
 
     def _cast_failed(self, message: str) -> None:
         self._playback_attempt = object()
+        # A controlled result vocabulary only: never the raw message (may hold a path).
+        install_store.record_event("cast_failure")
         # Observe before the tracker is cleared; never alters the failure path.
         self._recovery_plan = cast_recovery.plan_for_window(self, message)
         try:  # remember this failed (receiver, mode) so the planner never re-offers it
