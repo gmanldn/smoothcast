@@ -186,7 +186,11 @@ def _main(argv: list[str] | None = None) -> int:
     try:
         import install_location
 
-        _wait_install_idle(install_location, ROOT)
+        # The updater owns its transaction lock until the replacement GUI
+        # acknowledges first paint. Its marked child must not wait for that
+        # same lock, but must still honour the independent source-copy lock.
+        _wait_install_idle(install_location, ROOT,
+                           allow_update=os.environ.get("SMOOTHCAST_UPDATE_APPLIED") == "1")
         if fresh and not _headless(args):
             # Explicit full reset after the installer-idle check, so a busy
             # install never costs the user their window. Stops every window and
