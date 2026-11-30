@@ -549,3 +549,25 @@ def test_a_new_committed_revision_records_another_activation_event(tmp_path):
     install_store.record_successful_activation(path=target, build_revision="b" * 40)
     events = [row["event_type"] for row in install_store.recent_activity(path=target, limit=10)]
     assert events.count("activation_success") == 2
+
+
+def test_fake_time_ages_out_and_keeps_order_across_a_restart(tmp_path, monkeypatch):
+    """#822: retention is by age, order is newest-first, and a restart preserves both."""
+    target = tmp_path / "install.sqlite3"
+    clock = {"now": 1_000_000.0}
+    monkeypatch.setattr(install_store.time, "time", lambda: clock["now"])
+
+    install_store.initialize(target)
+    install_store.append_activity("old", {"n": 1}, path=target)
+    clock["now"] += install_store.ACTIVITY_MAX_AGE_S - 10
+    install_store.append_activity("edge", {"n": 2}, path=target)
+
+    # A launch after the retention window: the aged row is pruned, the rest survive.
+    clock["now"] += 20
+    install_store.initialize(target)
+    install_store.append_activity("fresh", {"n": 3}, path=target)
+
+    events = [row["event_type"] for row in install_store.recent_activity(path=target, limit=10)]
+    assert "old" not in events                       # past the 30-day window
+    assert "edge" in events and "fresh" in events
+    assert events[0] == "fresh"                      # newest first after the restart
