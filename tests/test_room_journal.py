@@ -14,7 +14,7 @@ def test_round_trip_recovers_the_committed_prefix(tmp_path):
     journal = room_journal.RoomJournal(tmp_path / "journal.log")
     events = _events(5)
     for event in events:
-        assert journal.append(event)
+        assert journal.append(event, f"k{event.seq}")
     assert journal.recover() == events
 
 
@@ -22,7 +22,7 @@ def test_torn_tail_is_truncated_to_the_valid_prefix(tmp_path):
     path = tmp_path / "journal.log"
     journal = room_journal.RoomJournal(path)
     for event in _events(3):
-        journal.append(event)
+        journal.append(event, f"k{event.seq}")
     with open(path, "ab") as handle:
         handle.write(b'deadbeef {"seq":4,')          # a partial record, no newline
     assert journal.recover() == _events(3)
@@ -33,7 +33,7 @@ def test_crc_mismatch_stops_at_the_corrupt_record(tmp_path):
     path = tmp_path / "journal.log"
     journal = room_journal.RoomJournal(path)
     for event in _events(3):
-        journal.append(event)
+        journal.append(event, f"k{event.seq}")
     data = path.read_bytes()
     path.write_bytes(data[:-3] + bytes([data[-3] ^ 0x01]) + data[-2:])
     assert journal.recover() == _events(2)
@@ -57,14 +57,14 @@ def test_newer_schema_is_refused_without_rewriting(tmp_path):
 def test_non_monotonic_sequence_stops_at_the_prefix(tmp_path):
     path = tmp_path / "journal.log"
     journal = room_journal.RoomJournal(path)
-    journal.append(_events(1)[0])
-    journal.append(room_store.Event(3, room_store.ADD, "gap", "", -1))   # seq jumps
+    journal.append(_events(1)[0], "k1")
+    journal.append(room_store.Event(3, room_store.ADD, "gap", "", -1), "k3")   # seq jumps
     assert journal.recover() == _events(1)
 
 
 def test_oversized_record_is_rejected(tmp_path):
     journal = room_journal.RoomJournal(tmp_path / "journal.log")
-    assert not journal.append(room_store.Event(1, room_store.ADD, "i", "x" * 9000, -1))
+    assert not journal.append(room_store.Event(1, room_store.ADD, "i", "x" * 9000, -1), "k1")
     assert not (tmp_path / "journal.log").exists()
 
 
@@ -79,8 +79,19 @@ def test_open_store_journals_and_recovers(tmp_path):
 
 
 def test_journal_failure_blocks_the_commit():
-    failing = type("J", (), {"append": staticmethod(lambda event: False)})()
+    failing = type("J", (), {"append": staticmethod(lambda event, key: False)})()
     store = room_store.RoomStore(journal=failing)
     result = store.submit(room_store.Command(room_store.ADD, "k", "a", "A"))
     assert result == room_store.Result(False, "journal_unavailable")
     assert store.revision == 0 and store.queue == []
+
+
+def test_recovered_store_dedupes_a_replayed_command(tmp_path):
+    path = tmp_path / "journal.log"
+    store = room_journal.open_store(path)
+    assert store.submit(room_store.Command(room_store.ADD, "k1", "a", "A")).ok
+    recovered = room_journal.open_store(path)
+    replay = recovered.submit(room_store.Command(room_store.ADD, "k1", "a", "A"))
+    assert replay.ok and replay.duplicate
+    assert recovered.revision == 1
+    assert recovered.queue == [("a", "A")]
