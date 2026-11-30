@@ -254,3 +254,30 @@ def test_explicit_stop_allows_new_generation():
         assert second is not first and second.running
     finally:
         sc_core.stop(window)
+
+
+def test_process_neutral_ports_do_not_require_window():
+    starts = []
+    closing = [False]
+    mesh = {"state": "running", "activities": ["playing"]}
+    cast = {"active": True}
+    ports = sc_core.CorePorts(lambda: closing[0], starts.append,
+                             lambda: mesh, lambda: cast)
+    c = sc_core.ScCore(ports=ports, resolve=lambda: "192.168.1.10")
+    c.tick()
+    assert starts == ["192.168.1.10"]
+    mesh["activities"].clear()
+    cast["active"] = False
+    assert c.snapshot()["mesh"]["activities"] == ["playing"]
+    assert c.snapshot()["cast"]["active"] is True
+    closing[0] = True
+    c.tick()
+    assert len(starts) == 1
+
+
+def test_core_requires_exactly_one_adapter():
+    ports = sc_core.CorePorts(lambda: False, lambda _: None, dict, dict)
+    with pytest.raises(ValueError):
+        sc_core.ScCore()
+    with pytest.raises(ValueError):
+        sc_core.ScCore(FakeWindow(), ports=ports)
