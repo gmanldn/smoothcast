@@ -178,6 +178,14 @@ def _load_journal(root: Path) -> dict | None:
     return data
 
 
+def activation_outcome(root: Path) -> tuple[str | None, str | None]:
+    """Return the validated last activation state and target for retry policy."""
+    journal = _load_journal(Path(root))
+    if journal is None:
+        return None, None
+    return journal["state"], journal["to"]
+
+
 def read_active(root: Path) -> dict:
     """Return ``{"current","previous","seq","runtime"}``; flat installs are empty."""
     data = _read(Path(root) / ACTIVE)

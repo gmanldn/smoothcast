@@ -413,6 +413,10 @@ def run_once(installed: Path, *, stage_root: Path, facts, flip, apply, enabled: 
     if tip is None:
         log("SmoothCast update: could not resolve develop; will retry next cycle.")
         return "none"
+    if (f.get("activation_state") == "rolled_back"
+            and f.get("activation_target") == tip):
+        log("SmoothCast update: this build was rolled back; waiting for a newer revision.")
+        return "none"
     if tip == f.get("running_commit"):
         log(f"SmoothCast update: build {tip[:12]} is current.")
         return "none"
@@ -448,6 +452,10 @@ def run_once(installed: Path, *, stage_root: Path, facts, flip, apply, enabled: 
     except Exception as exc:  # noqa: BLE001 - unknown live state must defer activation
         log(f"SmoothCast update: staged; live safety check failed ({type(exc).__name__}).")
         return "wait"
+    if (f.get("activation_state") == "rolled_back"
+            and f.get("activation_target") == tip):
+        log("SmoothCast update: this build was rolled back; waiting for a newer revision.")
+        return "none"
     action, message = decide_flip(
         installed=True, enabled=enabled, staged_commit=tip, running_commit=f.get("running_commit"),
         primaries=f.get("primaries", 1), playback=bool(f.get("playback", True)),
@@ -498,7 +506,15 @@ def qualified_handoff(installed: Path) -> bool:
 
 
 def gather_facts(installed: Path) -> dict:
-    out = {"running_commit": None, "primaries": 1, "playback": True, "handoff_ok": False, "transfers": None}
+    out = {"running_commit": None, "primaries": 1, "playback": True,
+           "handoff_ok": False, "transfers": None,
+           "activation_state": None, "activation_target": None}
+    try:
+        import managed_activation
+        out["activation_state"], out["activation_target"] = (
+            managed_activation.activation_outcome(installed))
+    except Exception:  # noqa: BLE001 - unreadable journal must not authorize suppression or activation
+        pass
     try:
         import checkout_refresh
         import launch

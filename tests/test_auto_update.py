@@ -349,6 +349,16 @@ def test_cycle_is_quiet_offline_current_failed_stage_or_disabled(tmp_path):
     assert action == "none" and events == []
 
 
+def test_cycle_does_not_retry_a_rolled_back_tip_until_develop_advances(tmp_path):
+    failed = {"activation_state": "rolled_back", "activation_target": TIP}
+    action, events, log = _cycle(tmp_path, facts=failed)
+    assert action == "none" and events == []
+    assert any("waiting for a newer revision" in line for line in log)
+
+    action, events, _ = _cycle(tmp_path, tip="c" * 40, facts=failed)
+    assert action == "flip" and [event[0] for event in events] == ["stage", "flip"]
+
+
 def test_disabled_consent_skips_host_facts_and_network_check(tmp_path):
     calls = []
     result = A.run_once(
