@@ -957,7 +957,7 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
         import install_store  # deferred: keep the SQLite activity store out of the GUI start path (#463)
         self._playback_attempt = object()
         # A controlled result vocabulary only: never the raw message (may hold a path).
-        install_store.record_event("cast_failure")
+        install_store.record_event("cast_failed")
         # Observe before the tracker is cleared; never alters the failure path.
         self._recovery_plan = cast_recovery.plan_for_window(self, message)
         try:  # remember this failed (receiver, mode) so the planner never re-offers it

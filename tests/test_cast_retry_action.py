@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cast_failure_code
 import cast_recovery
 import cast_retry_ui
+import install_store
 import retry_component
 from gui_source import main_window_methods
 
@@ -80,8 +81,10 @@ def fail(window, message="Receiver is offline", path="/media/film.mkv"):
 
 def test_failure_toast_gets_one_try_again_button_with_the_saved_place():
     w = make_window()
-    message, error, action = fail(w)
+    with mock.patch.object(install_store, "record_event") as record_event:
+        message, error, action = fail(w)
     assert message == "Cast failed: Receiver is offline" and error is True
+    record_event.assert_called_once_with("cast_failed")
     label, callback = action
     assert label == "Try again"
     callback()
