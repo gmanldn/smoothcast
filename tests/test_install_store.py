@@ -328,3 +328,12 @@ def test_clear_activity_on_a_missing_store_is_a_noop(tmp_path):
     target = tmp_path / "absent.sqlite3"
     assert install_store.clear_activity(path=target) == 0
     assert not target.exists()
+
+
+def test_system_snapshot_is_allowlisted_and_unknown_safe(tmp_path):
+    facts = install_store.initialize(tmp_path / "install.sqlite3")
+    assert facts["runtime"] and facts["logical_cores"].isdigit()
+    assert facts["memory_bucket"] in ("<=2GiB", "<=4GiB", "<=8GiB", "<=16GiB", ">16GiB", "unknown")
+    datetime.fromisoformat(facts["observed_at"])              # a real UTC timestamp
+    for key in ("os_name", "architecture", "runtime", "install_kind", "memory_bucket"):
+        assert "/" not in facts[key] and "\\" not in facts[key]
