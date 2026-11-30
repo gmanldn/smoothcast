@@ -84,7 +84,9 @@ def test_recovery_change_pushes_an_event_immediately_not_after_the_resend_interv
     for rec in (None, {"stage": "suspect", "detail": "slow"}, {"stage": "recovering", "detail": "x"}):
         h.server.status_peek = lambda r=rec: (0, {"recovery": r, "queue": []})
         keys.append(portal._Handler._event_key(h))
-    assert len(set(keys)) == 3
+    assert keys[0] != keys[1]
+    assert keys[0] != keys[2]
+    assert keys[1] != keys[2]
 
 
 def test_recovery_changes_reach_the_activity_console():
