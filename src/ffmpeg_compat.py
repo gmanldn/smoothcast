@@ -9,20 +9,12 @@ assumed compatible.
 from __future__ import annotations
 
 import os
-import re
 import shutil
 import subprocess
 
 from async_jobs import UserFacingError
+from ffmpeg_version import MINIMUM, parse_version
 import media_tools
-
-
-MINIMUM = (5, 0)
-_HEADER = re.compile(
-    r"^ffmpeg version n?(?P<major>[0-9]+)\.(?P<minor>[0-9]+)"
-    r"(?:\.[0-9]+)?(?:[-+~][^\s]+)?(?:\s|$)",
-    re.IGNORECASE,
-)
 
 
 # A loaded host can take seconds to start ffmpeg; the answer for one binary
@@ -48,15 +40,6 @@ def initial_burst_args(seconds: int = 10) -> list[str]:
     if not _verified or min(_verified.values()) < BURST_MINIMUM:
         return []
     return ["-readrate_initial_burst", str(int(seconds))]
-
-
-def parse_version(output: str) -> tuple[int, int] | None:
-    """Read the actual binary banner; never guess from a filename or package."""
-    if not isinstance(output, str):
-        return None
-    first = output.splitlines()[0].strip() if output.splitlines() else ""
-    match = _HEADER.match(first)
-    return (int(match["major"]), int(match["minor"])) if match else None
 
 
 def require_supported_ffmpeg(*, run=None) -> tuple[int, int]:

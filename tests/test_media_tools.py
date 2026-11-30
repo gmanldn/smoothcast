@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ast
+import sys
 from pathlib import Path
 
 import pytest
@@ -132,7 +133,8 @@ def _fake_run(outputs):
     return run
 
 
-def test_report_checks_versions_without_paths(frozen_windows):
+def test_report_checks_versions_without_paths(frozen_windows, monkeypatch):
+    monkeypatch.setitem(sys.modules, "ffmpeg_compat", None)
     _ship(frozen_windows, "ffmpeg", "ffprobe", "ffplay")
     run = _fake_run({"ffmpeg": (0, "ffmpeg version 6.1.1-gyan Copyright\nmore"),
                      "ffprobe": (0, "ffprobe version 6.1.1"), "ffplay": (0, "ffplay version 6.1.1")})

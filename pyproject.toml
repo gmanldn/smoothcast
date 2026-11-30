@@ -154,6 +154,7 @@ py-modules = [
     "failure_boundary",
     "federated_search",
     "ffmpeg_compat",
+    "ffmpeg_version",
     "find_results",
     "find_ui",
     "fingerprint",
