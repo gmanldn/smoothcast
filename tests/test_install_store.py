@@ -299,3 +299,26 @@ def test_activation_record_failure_never_blocks_publication(tmp_path, monkeypatc
     host._publish_activation_ready()
 
     assert ready.read_text(encoding="ascii") == "d" * 40
+
+
+def test_activity_older_than_retention_is_pruned_on_write(tmp_path):
+    target = tmp_path / "install.sqlite3"
+    install_store.initialize(target)
+    install_store.append_activity("recent", {"n": 1}, path=target)
+    with sqlite3.connect(target) as connection:
+        connection.execute("UPDATE activity SET occurred_at = ?",
+                           (time.time() - install_store.ACTIVITY_MAX_AGE_S - 60,))
+    install_store.append_activity("fresh", {}, path=target)
+    assert [row["event_type"] for row in install_store.recent_activity(path=target)] == ["fresh"]
+
+
+def test_clear_activity_removes_history_but_keeps_install_identity(tmp_path):
+    target = tmp_path / "install.sqlite3"
+    install_store.initialize(target)
+    install_store.append_activity("a", {}, path=target)
+    install_store.append_activity("b", {}, path=target)
+    install_id = install_store.metadata(target)["install_id"]
+    removed = install_store.clear_activity(path=target)
+    assert removed >= 2
+    assert install_store.recent_activity(path=target) == []
+    assert install_store.metadata(target)["install_id"] == install_id

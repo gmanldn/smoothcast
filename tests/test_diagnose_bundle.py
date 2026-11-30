@@ -43,3 +43,15 @@ def test_write_default_names_file_and_redacts(tmp_path):
     out = db.write_default(root, tmp_path / "home", now=123)
     assert out.name == "smoothcast-diagnostics-123.json"
     assert "secret.mkv" not in out.read_text()
+
+
+def test_activity_history_is_included_and_redacted(tmp_path):
+    out = db.write_bundle(tmp_path, tmp_path / "d.json", activity=[
+        {"event_type": "cast_start", "details": {"note": "/home/alice/secret.mkv"}}])
+    data = json.loads(out.read_text())
+    assert data["activity"][0]["event_type"] == "cast_start"
+    assert "alice" not in out.read_text()
+
+
+def test_activity_defaults_to_empty(tmp_path):
+    assert json.loads(db.write_bundle(tmp_path, tmp_path / "d.json").read_text())["activity"] == []

@@ -24,8 +24,13 @@ def _redact_tree(value):
     return value
 
 
-def collect(root: Path, *, app_version: str = "", capabilities: dict | None = None, latency=None) -> dict:
-    """``latency`` is an optional ``latency_stats.Stats``; its percentiles and buckets ride along (numbers only)."""
+def collect(root: Path, *, app_version: str = "", capabilities: dict | None = None,
+            latency=None, activity: list | None = None) -> dict:
+    """``latency`` is an optional ``latency_stats.Stats``; its percentiles and buckets ride along (numbers only).
+
+    ``activity`` is the bounded local install activity history (already allowlisted
+    by ``install_store``); it is re-redacted here as a last guard.
+    """
     return _redact_tree({
         "latency": {"summary": latency.summary(), **latency.snapshot()} if latency is not None else {},
         "app_version": app_version,
@@ -33,6 +38,7 @@ def collect(root: Path, *, app_version: str = "", capabilities: dict | None = No
         "platform": platform.system(),
         "capabilities": capabilities or {},
         "attempts": attempt_log.bundle(root),
+        "activity": activity or [],
     })
 
 
@@ -53,5 +59,11 @@ def write_default(root: Path, dest_dir: Path, *, now: float | None = None) -> Pa
     import time
     import latency_stats
     import version
+    try:
+        import install_store
+        activity = install_store.recent_activity(limit=100)
+    except Exception:  # noqa: BLE001 - an unavailable diagnostics store must not block the bundle
+        activity = []
     dest = Path(dest_dir) / f"smoothcast-diagnostics-{int(now if now is not None else time.time())}.json"
-    return write_bundle(root, dest, app_version=version.__version__, latency=latency_stats.load(Path(root)))
+    return write_bundle(root, dest, app_version=version.__version__,
+                        latency=latency_stats.load(Path(root)), activity=activity)
