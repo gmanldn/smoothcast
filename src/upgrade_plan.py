@@ -7,21 +7,23 @@ active playback owner or a committed writer. It never performs the step and
 never asserts readiness; an unsafe step is refused with a stable code.
 
 ``safe_override`` is an explicit owner acknowledgement for a genuinely safe
-brief unavailability (e.g. a singleton maintenance window). It never bypasses
-an unknown node, an unhealthy node or an unverified build.
+brief singleton maintenance window. It never bypasses ownership, source,
+receiver, multi-voter quorum or verification fences.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
+import re
 from typing import Literal
 
 Code = Literal[
     "allowed", "unknown_node", "node_unhealthy", "sha_not_verified",
     "quorum_at_risk", "active_receiver_owned", "sole_source",
-    "writer_needs_transfer", "schema_regression",
+    "writer_needs_transfer", "schema_regression", "invalid_mesh_view",
 ]
 _MESSAGES = {
     "allowed": "The node may be drained and activated.",
+    "invalid_mesh_view": "The mesh membership view is invalid; refresh before updating.",
     "unknown_node": "That node is not part of this mesh view.",
     "node_unhealthy": "Wait for the node to become healthy before updating it.",
     "sha_not_verified": "The staged build has not been verified for this node.",
@@ -47,6 +49,24 @@ class NodeState:
     log_index: int = 0
 
 
+def _valid_view(nodes: tuple[NodeState, ...]) -> bool:
+    ids: set[str] = set()
+    for node in nodes:
+        if (not isinstance(node, NodeState) or not isinstance(node.node_id, str)
+                or not node.node_id or node.node_id in ids
+                or any(type(flag) is not bool for flag in (
+                    node.healthy, node.voter, node.writer,
+                    node.owns_active_receiver, node.sole_source))
+                or type(node.log_index) is not int or node.log_index < 0):
+            return False
+        ids.add(node.node_id)
+    return sum(node.writer for node in nodes) <= 1
+
+
+def _valid_sha(value: object) -> bool:
+    return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{40}", value) is not None
+
+
 @dataclass(frozen=True)
 class Successor:
     node_id: str
@@ -62,6 +82,8 @@ def choose_successor(nodes: tuple[NodeState, ...], *, writer_id: str,
     break on ``node_id`` so every node agrees. Returns None when no eligible
     voter exists; this never transfers leadership itself.
     """
+    if not _valid_view(nodes) or type(committed_index) is not int or committed_index < 0:
+        return None
     eligible = [node for node in nodes
                 if node.voter and node.healthy and node.node_id != writer_id
                 and node.log_index >= committed_index]
@@ -88,29 +110,31 @@ def admit_step(nodes: tuple[NodeState, ...], target_id: str, *,
 
     A voter may only be taken down while the *remaining* healthy voters still
     form a strict majority of the committed configuration, so a one- or
-    two-voter group can never roll one node at a time without an explicit
-    ``safe_override``.
+    two-voter group cannot roll a voter without losing quorum. Only a singleton
+    maintenance window may explicitly waive that availability constraint.
     """
+    if not _valid_view(nodes):
+        return _result("invalid_mesh_view")
     target = next((node for node in nodes if node.node_id == target_id), None)
     if target is None:
         return _result("unknown_node")
     if not target.healthy:
         return _result("node_unhealthy")
-    if not expected_sha or target.staged_sha != expected_sha:
+    if not _valid_sha(expected_sha) or target.staged_sha != expected_sha:
         return _result("sha_not_verified")
 
     if target.voter:
         total = sum(1 for node in nodes if node.voter)
         remaining = sum(1 for node in nodes
                         if node.voter and node.node_id != target_id and node.healthy)
-        if remaining <= total // 2 and not safe_override:
+        if remaining <= total // 2 and not (safe_override is True and total == 1):
             return _result("quorum_at_risk")
 
-    if target.owns_active_receiver and not safe_override:
+    if target.owns_active_receiver:
         return _result("active_receiver_owned")
-    if target.sole_source and not safe_override:
+    if target.sole_source:
         return _result("sole_source")
-    if target.writer and not safe_override:
+    if target.writer:
         # The current committed writer transfers leadership first (a later
         # slice); admitting it here would risk two writers during the step.
         return _result("writer_needs_transfer")
@@ -134,10 +158,11 @@ def verify_staged(build: StagedBuild | None, *, expected_sha: str,
     older on-disk schema than the running build (which could not read forward
     data). An equal or newer schema is allowed; migration happens on activation.
     """
-    if (not isinstance(expected_sha, str) or not expected_sha
+    if (not _valid_sha(expected_sha)
             or not isinstance(build, StagedBuild)
             or not isinstance(build.sha, str) or build.sha != expected_sha
-            or type(build.schema) is not int or type(committed_schema) is not int):
+            or type(build.schema) is not int or type(committed_schema) is not int
+            or build.schema < 0 or committed_schema < 0):
         return _result("sha_not_verified")
     if build.schema < committed_schema:
         return _result("schema_regression")
