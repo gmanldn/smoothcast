@@ -32,11 +32,12 @@ def can_play_pause(device_state: str, session: object, external: bool,
 
 
 def can_stop(device_state: str, session: object, external: bool, preview_path: object,
-             busy: bool, dlna_cancel: object) -> bool:
+             busy: bool, dlna_cancel: object, *, restart_pending: bool = False) -> bool:
+    if busy:
+        return dlna_cancel is not None or (restart_pending and session is not None and not external)
     active = playback_active(session, external)
     local = local_preview_ready(preview_path, session, external)
-    return (not busy and ((receiver_online(device_state) and active) or local)) or (
-        busy and dlna_cancel is not None)
+    return (receiver_online(device_state) and active) or local
 
 
 def can_volume(device_state: str, volume_available: bool) -> bool:

@@ -75,3 +75,9 @@ def test_can_seek_needs_a_live_known_duration_stream():
     assert not action_state.can_seek(_session(), False, False, False, 120)
     assert not action_state.can_seek(_session(), False, True, True, 120)
     assert not action_state.can_seek(_session(), False, True, False, 0)
+
+
+def test_stop_during_restart_requires_an_owned_session():
+    assert action_state.can_stop("PLAYING", _session(), False, None, True, None, restart_pending=True)
+    assert not action_state.can_stop("PLAYING", _session(), True, None, True, None, restart_pending=True)
+    assert not action_state.can_stop("PLAYING", None, False, None, True, None, restart_pending=True)

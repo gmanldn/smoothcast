@@ -360,7 +360,8 @@ class PortalController:
                 "preparing": bool(w.busy and getattr(w, "_dlna_cancel", None) is not None),
                 "can_stop": action_state.can_stop(
                     w.device_state, w.session, w.external, None,
-                    w.busy, getattr(w, "_dlna_cancel", None)),
+                    w.busy, getattr(w, "_dlna_cancel", None),
+                    restart_pending=getattr(w, "_restart_token", None) is not None),
                 "can_play_pause": active and action_state.can_play_pause(
                     w.device_state, w.session, w.external, None, w.busy),
                 "can_seek": can_seek,
