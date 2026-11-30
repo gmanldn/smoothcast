@@ -12,6 +12,8 @@ import secrets
 import threading
 import time
 
+import growing_http
+
 from browser_range_source import BLOCK_BYTES, BrowserRangeSource
 from growing_file import Cancelled, Stalled
 
@@ -38,7 +40,17 @@ class RangeSession:
         self._condition = threading.Condition()
         self._pending: _Request | None = None
         self._closed = False
+        self._input_url: str | None = None
         self.source = BrowserRangeSource(total, self.fetch)
+
+    def input_url(self) -> str:
+        """Return a stable, loopback-only decoder URL for this generation."""
+        with self._condition:
+            if self._closed:
+                raise Cancelled()
+            if self._input_url is None:
+                self._input_url = growing_http.publish(self.source)
+            return self._input_url
 
     def owns(self, owner_key: str) -> bool:
         return isinstance(owner_key, str) and hmac.compare_digest(self.owner_key, owner_key)
@@ -100,8 +112,11 @@ class RangeSession:
     def close(self) -> None:
         with self._condition:
             self._closed = True
+            url, self._input_url = self._input_url, None
             self._condition.notify_all()
         self.source.cancel()
+        if url is not None:
+            growing_http.unpublish(url)
 
 
 class RangeRegistry:

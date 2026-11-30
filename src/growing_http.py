@@ -271,9 +271,29 @@ def is_arriving(path) -> bool:
         return str(path) in _ARRIVING
 
 
+def _publish_locked(source) -> str:
+    global _shared
+    if _shared is None:
+        _shared = GrowingServer()
+        _shared.start()
+    return _shared.add(source)
+
+
+def publish(source) -> str:
+    """Expose a source whose lifetime is owned by the caller."""
+    with _lock:
+        return _publish_locked(source)
+
+
+def unpublish(url: str) -> None:
+    """Refuse new reads through a retired source URL."""
+    with _lock:
+        if _shared is not None:
+            _shared.remove(url)
+
+
 def input_for(path) -> str:
     """URL ffmpeg should read for *path* while it arrives, else the path itself."""
-    global _shared
     with _lock:
         key = str(path)
         source = _ARRIVING.get(key)
@@ -282,10 +302,6 @@ def input_for(path) -> str:
         existing = _INPUT_URLS.get(key)
         if existing is not None:
             return existing
-        if _shared is None:
-            _shared = GrowingServer()
-            _shared.start()
-        server = _shared
-        url = server.add(source)
+        url = _publish_locked(source)
         _INPUT_URLS[key] = url
         return url
