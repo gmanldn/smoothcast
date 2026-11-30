@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import settings_catalog
 
-API_VERSION = "1.6"  # bumped only when the HTTP contract changes
+API_VERSION = "1.7"  # bumped only when the HTTP contract changes
 
 JSON = "application/json"
 ERR = {"description": "Error", "content": {JSON: {"schema": {"$ref": "#/components/schemas/Error"}}}}
@@ -94,6 +94,11 @@ PATHS: dict[str, dict] = {
                                          tag="mesh")},
     "/api/update": {"get": _op("One-click update availability (host only)"),
                     "post": _op("Start the one-click update (host only)", csrf=True)},
+    "/api/browser-source/{id}/poll": {"get": _op(
+        "Poll the decoder range requested from this browser source", params=[_p("id", "path")], tag="uploads")},
+    "/api/browser-source/{id}/{request}": {"put": _op(
+        "Reply with the exact requested binary range", params=[_p("id", "path"), _p("request", "path")],
+        csrf=True, tag="uploads")},
     "/api/uploads": {"post": _op("Start a resumable upload", csrf=True, method_body="UploadStart",
                                  tag="uploads")},
     "/api/uploads/{id}": {
@@ -192,6 +197,8 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str | None] = {
     ("/api/screens/{id}/command", "post"): "room:write",
     ("/api/update", "post"): "room:write",
     # Uploads.
+    ("/api/browser-source/{id}/poll", "get"): "uploads:manage",
+    ("/api/browser-source/{id}/{request}", "put"): "uploads:manage",
     ("/api/uploads", "post"): "uploads:create",
     ("/api/uploads/{id}", "put"): "uploads:manage",
     ("/api/uploads/{id}", "delete"): "uploads:manage",
