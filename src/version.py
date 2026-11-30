@@ -17,7 +17,7 @@ import commit_identity
 
 MAJOR = 2
 MINOR = 3
-PATCH = 726
+PATCH = 727
 
 __version__ = f"{MAJOR}.{MINOR}.{PATCH}"
 
