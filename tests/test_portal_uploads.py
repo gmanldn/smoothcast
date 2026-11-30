@@ -264,6 +264,24 @@ def test_unreadable_checkpoint_defers_disk_reclamation(tmp_path):
         uploads.close()
 
 
+def test_live_queue_pin_closes_sweep_handoff_until_checkpoint(tmp_path):
+    root = tmp_path / "uploads"
+    root.mkdir()
+    uploads = portal_uploads.UploadManager(root, clock=lambda: 2_000_000.0)
+    media = root / ("d" * 32 + ".mkv")
+    media.write_bytes(b"media")
+    os.utime(media, (1, 1))
+    try:
+        assert uploads.pin_queue_paths([str(media)])
+        uploads.sweep_stale(force=True)
+        assert media.exists()
+        uploads.confirm_queue_checkpoint()
+        uploads.sweep_stale(force=True)
+        assert not media.exists()
+    finally:
+        uploads.close()
+
+
 def test_periodic_sweep_preserves_live_progressive_source_and_completed_alias(tmp_path):
     now = [2_000_000.0]
     uploads = portal_uploads.UploadManager(
