@@ -1139,6 +1139,32 @@ def apply_staged(installed: Path, tip: str, *, wait_pid: int | None = None, stag
     return _launch_after_install(Path(installed), tip, previous, snapshot, ok, launch_app, log=log)
 
 
+def dispatch_managed_timer(installed: Path, *, execve=os.execve) -> None:
+    """Delegate a timer cycle to the verified active generation, before locking.
+
+    The stable flat launcher remains the systemd entry point. The child uses
+    the active release's modules but the original installation's update lock
+    and state. An already-delegated process must not dispatch again.
+    """
+    import sys
+
+    installed = Path(installed).resolve()
+    if Path(__file__).resolve() != installed / "setup" / "auto_update.py":
+        return
+    commit = managed_running_commit(installed)
+    if not commit:
+        return
+    release = installed / "releases" / commit
+    runner = release / "setup" / "auto_update.py"
+    if not runner.is_file() or runner.is_symlink():
+        raise OSError("verified managed updater entry point unavailable")
+    env = dict(os.environ)
+    env["PYTHONPATH"] = os.pathsep.join((str(release / "setup"), str(release / "src")))
+    env.pop("PYTHONHOME", None)
+    execve(sys.executable, [sys.executable, str(runner), "--run", "--installed",
+                            str(installed)], env)
+
+
 def main(argv: list[str] | None = None) -> int:
     import argparse
     import sys
@@ -1164,6 +1190,12 @@ def main(argv: list[str] | None = None) -> int:
             print(f"SmoothCast update: wrote {path}")
         print("SmoothCast update: timer enabled and active; automatic installation requires consent.")
         return 0
+    if args.run and not args.apply:
+        try:
+            dispatch_managed_timer(installed)
+        except OSError as exc:
+            print(f"SmoothCast update: managed updater unavailable ({exc}); current build kept.")
+            return 1
     if args.run or args.apply:
         import install_location
 
