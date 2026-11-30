@@ -164,3 +164,42 @@ def test_cli_symbols_bounds_output_and_never_loads_the_handbook(tmp_path, monkey
     assert len(captured.out.encode("utf-8")) <= 400
     assert "src/cast_queue.py" in captured.out
     assert "unindexed" in captured.out  # broken.py is reported, not hidden
+
+
+def test_broad_query_resolves_calls_only_for_visible_matches(tmp_path, monkeypatch):
+    (tmp_path / "src").mkdir()
+    source = "\n".join(f"def handler_{n}():\n    work()" for n in range(1000))
+    (tmp_path / "src" / "many.py").write_text(source, encoding="utf-8")
+    result = _search(tmp_path, "handler_")
+    resolved = []
+
+    def calls(entry, root):
+        resolved.append(entry["symbol"])
+        return ["work"]
+
+    monkeypatch.setattr(router, "_calls_for", calls)
+    output = router.render_symbols(result)
+    visible = [line for line in output.splitlines() if line.startswith("src/")]
+    assert result["total"] == 1000
+    assert 0 < len(visible) < 100
+    assert len(output.encode("utf-8")) <= 3000
+    assert len(resolved) <= len(visible)
+    assert all(any(f"def {symbol}(" in line for line in visible) for symbol in resolved)
+    assert f"omitted {1000 - len(visible)} of 1000" in output
+
+
+def test_compact_signature_retains_qualified_name_and_no_duplicate(tmp_path):
+    output = router.render_symbols(_search(_tree(tmp_path), "CastQueue.move"))
+    line = next(line for line in output.splitlines() if line.startswith("src/"))
+    assert "def CastQueue.move(self, item)" in line
+    assert "def move(" not in line
+    assert "calls: _flush, notify" in line
+
+
+def test_minimum_budget_preserves_accounting_with_long_unicode_query(tmp_path):
+    result = _search(_tree(tmp_path), "界" * 1000, max_bytes=200)
+    output = router.render_symbols(result)
+    assert len(output.encode("utf-8")) <= 200
+    assert "0 match(es)" in output
+    assert "omitted 0 of 0" in output
+    assert "1 file(s) unindexed" in output
