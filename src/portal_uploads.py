@@ -686,6 +686,7 @@ class UploadManager:
                     "complete": upload.complete_path is not None and upload.directory_synced,
                     "queue_only": upload.queue_only,
                     "ready_to_cast": upload.early_cast in {"requested", "active"},
+                    "early_cast_state": upload.early_cast,
                     "dispatch_state": ("accepted" if upload.cast_submitted else
                                        "pending" if upload.dispatch_pending else "not_submitted")}
 
@@ -930,6 +931,7 @@ class UploadManager:
                     "committed": upload.committed,
                     "complete": upload.received == upload.size,
                     "ready_to_cast": ready,
+                    "early_cast_state": upload.early_cast,
                     "cast_path": str(upload.partial_path) if ready else None,
                     "client": upload.client}
 
