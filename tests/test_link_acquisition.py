@@ -1183,6 +1183,17 @@ def test_setup_and_qualify_reports_unsupported_without_writing(monkeypatch, tmp_
     assert not link_provision.wrapper_path().exists()
 
 
+def test_start_setup_reports_rejected_admission(monkeypatch):
+    import link_setup
+    import task_runtime
+    runtime = task_runtime.Runtime()
+    runtime.shutdown()
+    monkeypatch.setattr(task_runtime, "shared", lambda: runtime)
+    got = []
+    link_setup.start_setup(lambda ok, text: got.append((ok, text)))
+    assert got and got[0][0] is False and "shutting down" in got[0][1]
+
+
 def test_setup_and_qualify_failed_probe_stays_off(monkeypatch, tmp_path):
     import link_provision
     import link_setup

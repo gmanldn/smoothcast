@@ -251,6 +251,39 @@ def test_mesh_probe_uses_generation_runtime_and_delivers_on_loop(tmp_path, monke
     assert delivered == [result]
 
 
+def test_probe_rejection_releases_observer_slot(tmp_path, monkeypatch):
+    service = make(tmp_path, "probe-rejected")
+    assert service.start()
+
+    class ClosedRuntime:
+        def scope(self, **_kw):
+            return object()
+
+        def submit(self, *_a, **_kw):
+            return None
+
+        def shutdown(self, **_kw):
+            return True
+
+    monkeypatch.setattr(service, "_probe_runtime", ClosedRuntime())
+    delivered, called = [], threading.Event()
+    service._thread_prober(
+        mv.Discovered("probe", "cast", "Probe", time.monotonic(), probe=(LOOP, 8009)),
+        lambda value: (delivered.append(value), called.set()))
+    assert called.wait(1.0)
+    assert delivered == [(False, None, "no_route")]
+    service.stop()
+
+
+def test_probe_without_runtime_delivers_immediately(tmp_path):
+    service = make(tmp_path, "probe-idle")
+    delivered = []
+    service._thread_prober(
+        mv.Discovered("probe", "cast", "Probe", time.monotonic(), probe=(LOOP, 8009)),
+        delivered.append)
+    assert delivered == [(False, None, "no_route")]
+
+
 def test_startup_failures_are_contained(tmp_path):
     bad = svc.MeshService(svc.MeshConfig(bind_ip="8.8.8.8", enabled=True, state_dir=tmp_path))
     assert bad.start() is False
