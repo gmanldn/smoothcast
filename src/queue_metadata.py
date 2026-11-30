@@ -57,7 +57,7 @@ class DisplayMediaReader:
 
     def get(self, cache: Mapping[str, tuple], paths: Iterable[str]) -> dict[str, object]:
         now = self._clock()
-        candidates = {}
+        candidates: dict[str, tuple] = {}
         for path in paths:
             if len(candidates) >= 100:
                 break
