@@ -128,6 +128,79 @@ verified-ticket metrics exist (AGENT-EFF-01).
   nearly finished item, finish the missing runtime checks instead of
   rewriting functioning code.
 
+## 3.0.0 release triage — 30 November 2026
+
+Owner-approved direction: [strategy #511](https://github.com/gmanldn/smoothcast/issues/511)
+and [3.0.0 architecture #1227](https://github.com/gmanldn/smoothcast/issues/1227).
+This is policy, not a second live backlog. A dated baseline of 200 open issues
+(57 P0, 86 P1, 8 P2, 41 P3, 8 without a priority title) includes coordination
+epics and unfinished verification; do not interpret it as 200 new features.
+
+### Scheduling and release scope
+
+Priority in the title describes severity/importance; scheduling labels describe
+when work is useful. Use exactly one scheduling label for implementation issues
+when triaging: [now](https://github.com/gmanldn/smoothcast/issues?q=is%3Aissue+is%3Aopen+label%3Anow),
+[next](https://github.com/gmanldn/smoothcast/issues?q=is%3Aissue+is%3Aopen+label%3Anext),
+[later](https://github.com/gmanldn/smoothcast/issues?q=is%3Aissue+is%3Aopen+label%3Alater),
+or [icebox](https://github.com/gmanldn/smoothcast/issues?q=is%3Aissue+is%3Aopen+label%3Aicebox).
+Preserve all unrelated labels, especially needs-human, needs-split, verification
+and live-claim information. Old wave-1/wave-2 labels are historical guidance.
+Epics coordinate; never select them as implementation tickets. A now label
+does not override a dependency, live lease, or required native/hardware evidence.
+
+- NOW: production mesh integration, current cast/upload/queue defects, release
+  qualification, safe updates and essential platform/distribution work.
+- NEXT: dependent warm-path and diagnostic improvements, further architectural
+  work and polishing as capacity permits; promote only a bounded unblocked slice.
+- LATER: optional receivers, new playback effects, broader reach and discretionary
+  features. Keep existing supported paths working; safety regressions can bypass.
+- ICEBOX: P3 household extensions. Keep history; reactivate explicitly. The
+  partition-healing proposal #421 cannot permit competing authoritative room writes.
+
+### Order and resource guidance
+
+| Focus | Suggested share | Principal tickets |
+| --- | ---: | --- |
+| Mesh integration | 40% | #1228–#1236, #1242–#1246, #1311, #1328 |
+| Cast responsiveness and reliability | 25% | #202, #324, #568, #570–#573, #768, #769, #900, #1171 |
+| Verification and safety | 15% | #208, #209, #699, #700, #702, #961, #1236, #1246 |
+| Rolling updates | 10% | #579–#582, #626, #711, #1245 |
+| UI and installation polish | 10% | #350, #635, #708–#710, #265, #529–#538 |
+
+Shares are planning guidance, not measured labour or mutually exclusive ticket
+counts. Keep the existing core-playback, Windows distribution/licensing and
+release-evidence gates in #511. P0 safety and current regressions override
+allocation. Avoid speculative features and duplicate tickets.
+
+Dependency order: authority contract and election (#1228, #1229, #1311);
+durable quorum journal, independent supervised coordinator, fenced executor
+(#1231–#1233); canonical UI feed and latest-intent execution (#1234, #1242);
+worker budgets, physical-link pacing, durable media and safe rolling upgrades
+(#1235, #1243–#1245). Control isolation (#1230), baseline measurement (#1236),
+model checking (#1246), guest upload/queue fixes and CI can proceed in parallel.
+Warm paths and diagnostics (#1247, #1248) follow dependencies. Never activate
+competing writers; no quorum means no authoritative shared mutation.
+
+Release targets on the defined healthy LAN baseline: p95 visible pending ACK
+under 50 ms, control receipt under 100 ms, committed state rendered on every
+healthy subscribed surface under 250 ms. Pending, committed and receiver-confirmed
+are distinct. Verify fault recovery, mixed versions, active playback and native
+platforms on exact SHAs. The owner alone approves 3.0.0 and main promotion.
+
+### Burn-down and reconciliation
+
+Use the lease-aware coordinator, not raw direct pushes or an old static
+strategy table. Pick finite ready work; split larger tickets before claiming
+and hand back durable evidence promptly. Prefer finishing an existing ticket
+over opening a new one. Reconcile created, completed, reopened, not-planned
+and net open counts; separately report actionable now/next, epics, needs-human,
+needs-split and verification debt. A PR merged or PATCH incremented is not
+a completed ticket. Run SHA-bound verification and review acceptance before
+closing; record native/physical gaps separately. No automatic closure merely
+from labels or a commit. When triaging, avoid editing active work briefs or
+invalidating pending verification receipts without necessity.
+
 ## Required issue content
 
 Each improvement issue should contain:
