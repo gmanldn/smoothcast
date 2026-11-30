@@ -15,8 +15,8 @@ from pathlib import Path
 SRC = Path(__file__).resolve().parents[1] / "src"
 SETTINGS = SRC / "settings.py"
 KEY = re.compile(r"""\bcfg\.get\(\s*["']([A-Za-z0-9_]+)["']""")
-# Runtime/legacy keys written by features that predate the defaults table.
-UNDECLARED = {"auto_update_installed", "screenshot_dir", "verify_updates"}
+# Legacy key intentionally ignored for consent (#138); it has no schema default.
+UNDECLARED = {"verify_updates"}
 
 BASELINE = {
     "src/bookmark_ui.py": 9,

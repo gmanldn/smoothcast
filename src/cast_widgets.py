@@ -101,6 +101,7 @@ DEFAULTS: dict = {
     "window_y": -1,
     "update_channel": "develop",  # Source update channel; available choices: develop / main (#579).
     "check_release_updates": False,  # New opt-in; legacy auto_update is ignored (#138).
+    "auto_update_installed": False,  # Desktop toggle: developer-channel auto staging installed.
     "release_check_verify": True,  # Fresh consent; legacy verify_updates is ignored (#138).
     "hls_port": 8767,  # Preferred HLS port; a free one is used if taken (#231).
     "portal_port": 0,  # Choose one random high room port and persist it (#456).
@@ -111,6 +112,7 @@ DEFAULTS: dict = {
     "auto_crop": False,  # Detect and crop black bars before casting (#54).
     "auto_deinterlace": False,  # Deinterlace only when the film is clearly interlaced (#54).
     "cache_cap_mb": 8192,  # Scratch cap per DLNA conversion; 0 = unlimited (#277).
+    "screenshot_dir": "",  # Last frame-capture folder; empty falls back to Pictures.
 }
 
 
