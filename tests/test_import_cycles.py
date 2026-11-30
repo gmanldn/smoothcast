@@ -1,26 +1,12 @@
-"""Cycle ratchet (ARCH-02, #690): no new two-way top-level import between src modules.
-
-Lazy (in-function) imports are the sanctioned way to break a cycle and are not counted.
-Cycles that exist today are frozen in ``KNOWN`` and may only shrink.
-"""
+"""Reject import-time cycles of any length between flat src modules (#690)."""
 from __future__ import annotations
+
+from graphlib import TopologicalSorter
 
 from test_core_purity import SRC, _imports
 
-KNOWN: set[frozenset[str]] = set()
 
-
-def cycles() -> set[frozenset[str]]:
-    mods = {p.stem for p in SRC.glob("*.py")}
-    graph = {m: {i for i in _imports(SRC / f"{m}.py") if i in mods and i != m} for m in mods}
-    return {frozenset((a, b)) for a, deps in graph.items() for b in deps if a in graph[b]}
-
-
-def test_no_new_two_way_imports():
-    new = cycles() - KNOWN
-    assert not new, f"new import cycles (import lazily or extract the shared part): {sorted(map(sorted, new))}"
-
-
-def test_known_cycles_only_shrink():
-    fixed = KNOWN - cycles()
-    assert not fixed, f"remove from KNOWN, fixed: {sorted(map(sorted, fixed))}"
+def test_source_import_time_dependencies_are_acyclic():
+    modules = {path.stem: path for path in sorted(SRC.glob("*.py"))}
+    graph = {name: sorted(_imports(path) & modules.keys()) for name, path in modules.items()}
+    list(TopologicalSorter(graph).static_order())

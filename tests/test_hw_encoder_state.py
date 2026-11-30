@@ -13,6 +13,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import cli
 import hw_encoder_state as hw
+import paths
 import streamer
 import media_tools
 
@@ -93,7 +94,8 @@ class StateTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)
             hw.record_failure(root / hw.STATE_NAME, KEY)
-            with mock.patch.object(streamer, "ROOT", root), \
+            with mock.patch.object(paths, "hls_cache_dir", return_value=root), \
+                 mock.patch.dict(sys.modules, {"streamer": None}), \
                  mock.patch.object(sys, "argv", ["smoothcast", "--reprobe-encoder"]):
                 self.assertEqual(cli.main(), 0)
             self.assertFalse((root / hw.STATE_NAME).exists())

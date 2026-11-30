@@ -18,6 +18,8 @@ from pathlib import Path
 import platform
 import time
 
+import paths
+
 STATE_NAME = "hw_encoder.json"
 MAX_AGE_SECONDS = 14 * 24 * 3600
 _SCHEMA = 1
@@ -99,8 +101,7 @@ def clear(path: Path) -> bool:
 
 def main(argv: list[str] | None = None) -> int:
     """``smoothcast --reprobe-encoder``: re-test hardware encoding next cast."""
-    from streamer import ROOT
-    removed = clear(ROOT / STATE_NAME)
+    removed = clear(paths.hls_cache_dir() / STATE_NAME)
     print("Hardware encoder failure record cleared; VAAPI will be tried again on the next cast."
           if removed else "No hardware encoder failure was recorded; nothing to clear.")
     return 0
