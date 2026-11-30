@@ -23,6 +23,18 @@ def test_valid_values_pass_through():
     assert (s.audio.loudness, s.playback.speed, s.playback.loop_all) == ("album", 1.5, True)
 
 
+def test_track_settings_validate_and_copy_maps():
+    assert st.TrackSettings.from_config({}) == st.TrackSettings()
+    source = {"/films/a.mkv": 2, "/films/bad.mkv": "two", "": 1, 3: 0}
+    cfg = {"audio_track_by_file": source, "subtitle_track_by_file": "nonsense"}
+    tracks = st.Settings.from_config(cfg).tracks
+    assert tracks.audio_by_file == {"/films/a.mkv": 2}
+    assert tracks.subtitle_by_file == {}
+    # A returned map is a fresh copy, so read-modify-write never aliases cfg.
+    tracks.audio_by_file["/films/c.mkv"] = 0
+    assert source == {"/films/a.mkv": 2, "/films/bad.mkv": "two", "": 1, 3: 0}
+
+
 def test_appearance_settings_normalize_choices_and_validate_switch():
     defaults = st.AppearanceSettings.from_config({})
     assert defaults == st.AppearanceSettings()

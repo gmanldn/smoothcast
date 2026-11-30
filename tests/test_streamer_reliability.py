@@ -31,10 +31,15 @@ class StreamerReliabilityTests(unittest.TestCase):
             def instrumented_open(file, *args, **kwargs):
                 handle = real_open(file, *args, **kwargs)
                 read = handle.read
+                # Session() may read ambient config (configured_hls_port); only
+                # measure the bounded suffix read of the log itself so suite
+                # order cannot add unrelated reads to the assertion.
+                tracked = os.fspath(file) == os.fspath(path)
 
                 def measure(size=-1):
                     data = read(size)
-                    read_lengths.append(len(data))
+                    if tracked:
+                        read_lengths.append(len(data))
                     return data
 
                 handle.read = measure
