@@ -581,12 +581,25 @@ def main(argv: list[str] | None = None, *, prechecked: bool = False) -> int:
     # Direct shortcut/launcher calls reach the same isolated demo as sc.py (#523):
     # before any single-instance check, so a real running SmoothCast is untouched.
     if any(arg == "--demo" or arg.startswith("--demo=") for arg in args):
-        sys.path.insert(0, str(ROOT / "src"))
-        import demo_launch
         if args != ["--demo"]:
-            return demo_launch.run(args)
+            print("smoothcast --demo takes no other arguments; no receiver was contacted.",
+                  file=sys.stderr)
+            return 2
         try:
-            return demo_launch.run(args, str(python_path()), runtime_environment())
+            env = runtime_environment()
+            src = str(ROOT / "src")
+            env["PYTHONPATH"] = os.pathsep.join(
+                part for part in (src, env.get("PYTHONPATH", "")) if part
+            )
+            # Load demo_launch in the selected interpreter. Its source modules
+            # are available through this child-only environment, so the
+            # launcher process never changes its import path.
+            return subprocess.call(
+                [str(python_path()), "-c",
+                 "import sys; import demo_launch; "
+                 "raise SystemExit(demo_launch.run(sys.argv[1:]))", *args],
+                cwd=ROOT, env=env,
+            )
         except (OSError, RuntimeError) as exc:
             print(f"SmoothCast demo could not start: {exc}", file=sys.stderr)
             return 1
