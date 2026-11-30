@@ -14,7 +14,6 @@ ALLOWED = {
     "cast_lifecycle.py": 1,
     "cast_mesh.py": 4,
     "cast_portal.py": 1,
-    "castctl.py": 1,
     "config_control.py": 1,
     "dlna.py": 1,
     "jank_ui.py": 1,
@@ -32,8 +31,17 @@ ALLOWED = {
 }
 
 
+def _counts() -> dict[str, int]:
+    return {p.name: p.read_text(encoding="utf-8").count("threading.Thread(")
+            for p in SRC.glob("*.py") if p.name != "task_runtime.py"}
+
+
 def test_no_new_raw_threads():
-    found = {p.name: p.read_text(encoding="utf-8").count("threading.Thread(")
-             for p in SRC.glob("*.py") if p.name != "task_runtime.py"}
-    worse = {n: (c, ALLOWED.get(n, 0)) for n, c in found.items() if c > ALLOWED.get(n, 0)}
+    worse = {n: (c, ALLOWED.get(n, 0)) for n, c in _counts().items() if c > ALLOWED.get(n, 0)}
     assert not worse, f"use task_runtime.Runtime instead of a new raw thread (found, allowed): {worse}"
+
+
+def test_allowlist_only_shrinks():
+    found = _counts()
+    fixed = {n: a for n, a in ALLOWED.items() if found.get(n, 0) < a}
+    assert not fixed, f"lower or delete these entries; the raw threads are gone: {fixed}"
