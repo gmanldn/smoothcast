@@ -380,3 +380,79 @@ def test_membership_budgets_are_reported_by_the_harness():
 def test_seeded_random_churn_with_full_membership_holds_for_40_seeds():
     failures = ms.run_seeds(range(40), factory=MemberNode)
     assert failures == [], failures[:2]
+
+
+@pytest.mark.parametrize("fresh", ["restart", "beat", "move", "wake"])
+@pytest.mark.parametrize("reply_kind", ["failure", "old_ack"])
+def test_fresh_membership_evidence_fences_old_probe(monkeypatch, fresh, reply_kind):
+    w = settled(3)
+    a, b = w.running()[:2]
+    membership = a.node.membership
+    member = membership.member(b.node_id)
+    old_boot, old_inc = member.boot_id, member.incarnation
+    held = []
+    monkeypatch.setattr(membership._rpc, "call",
+                        lambda _address, _kind, _body, callback, _timeout: held.append(callback))
+    membership._begin_probe(member)
+    assert member.probing and len(held) == 1
+    if fresh == "restart":
+        new_boot = "f" * 32 if old_boot != "f" * 32 else "e" * 32
+        membership.on_beacon_event(mb.PeerSeen(
+            member.node_id, new_boot, member.address, member.port,
+            0, 0, member.boot_epoch + 1, "restart"))
+    elif fresh == "beat":
+        membership.on_beacon_event(mb.PeerBeat(
+            member.node_id, old_boot, member.address, old_inc, member.rev, False,
+            member.port, member.boot_epoch))
+    elif fresh == "move":
+        membership.on_beacon_event(mb.PeerSeen(
+            member.node_id, old_boot, "192.168.1.222", member.port,
+            old_inc, member.rev, member.boot_epoch, "moved"))
+    else:
+        membership.notify_wake()
+    assert member.status == mem.ALIVE and not member.probing
+    expected = (member.boot_id, member.incarnation, member.last_heard)
+    if reply_kind == "failure":
+        held[0](None, "timeout")
+    else:
+        held[0]({"node_id": member.node_id, "boot_id": old_boot,
+                 "incarnation": old_inc + 99}, None)
+    assert (member.boot_id, member.incarnation, member.last_heard) == expected
+    assert member.status == mem.ALIVE and not member.probing
+    assert membership.stats.suspicions == membership.stats.downs == 0
+
+
+@pytest.mark.parametrize("goodbye", [False, True])
+def test_busy_probe_is_not_evidence_of_peer_failure(monkeypatch, goodbye):
+    w = settled(3)
+    a, b = w.running()[:2]
+    membership = a.node.membership
+    member = membership.member(b.node_id)
+    heard = member.last_heard
+    held = []
+    monkeypatch.setattr(membership._rpc, "call",
+                        lambda _address, _kind, _body, callback, _timeout: held.append(callback))
+
+    def probe():
+        if goodbye:
+            membership.on_beacon_event(mb.PeerGone(
+                member.node_id, member.boot_id, member.address))
+        else:
+            membership._begin_probe(member)
+
+    probe()
+    held.pop(0)(None, "busy")
+    assert member.status == mem.ALIVE and not member.probing
+    assert member.last_heard == heard
+    assert membership.stats.probe_busy == 1
+    assert membership.stats.probe_failures == 0
+    assert membership.stats.downs == membership.stats.suspicions == 0
+
+    probe()
+    held.pop(0)(None, "timeout")
+    assert membership.stats.probe_failures == 1
+    if goodbye:
+        assert membership.member(b.node_id) is None
+        assert membership.tombstone(b.node_id).reason == "goodbye"
+    else:
+        assert member.status == mem.SUSPECT
