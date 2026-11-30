@@ -4548,10 +4548,11 @@ $("uploadButton").addEventListener("click",async()=>{
           casting=true;
           monitorText("transferDelivery","Early playback requested — not confirmed");
           transferEvent("Early playback scheduled; continuing transfer");
-        }else if(state.ready_to_cast&&state.early_cast_pending===false){
+        }else if((state.ready_to_cast&&state.early_cast_pending===false)||
+                 (casting&&["idle","declined"].includes(state.early_cast_state))){
           casting=false;
-            monitorText("transferDelivery","Early cast not started yet — will retry, otherwise plays when the upload finishes");
-            transferEvent("Early playback not started yet; continuing the upload");
+          monitorText("transferDelivery","Early cast not started yet — continuing the upload");
+          transferEvent("Early playback not started yet; continuing the upload");
         }
         const reached=Math.floor(state.received*4/file.size);
         if(reached>milestone){
