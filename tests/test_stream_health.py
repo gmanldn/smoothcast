@@ -89,3 +89,25 @@ def test_snapshot_reader_rejects_late_sample_and_oversized_file(tmp_path):
     assert reader.get(lambda: tmp_path, submit) is None
     (tmp_path / health.SNAPSHOT_NAME).write_text(" " * 65_537)
     assert health.read_snapshot(tmp_path) is None
+
+
+def test_counter_generation_survives_updates_but_not_replacement(tmp_path):
+    import re
+    import stream_health as health
+
+    first = StreamHealth()
+    generation = first.snapshot()["counter_generation"]
+    assert re.fullmatch(r"[0-9a-f]{32}", generation)
+    first.segment(True)
+    first.recovered()
+    assert first.snapshot()["counter_generation"] == generation
+
+    # A replacement can overtake old counters before the next observation.
+    replacement = StreamHealth()
+    for _ in range(3):
+        replacement.segment(True)
+    snapshot = replacement.snapshot()
+    assert snapshot["segments_ok"] > first.snapshot()["segments_ok"]
+    assert snapshot["counter_generation"] != generation
+    health.write_snapshot(tmp_path, snapshot, now=100.0)
+    assert health.read_snapshot(tmp_path, now=101.0)["counter_generation"] == snapshot["counter_generation"]
