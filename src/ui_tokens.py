@@ -38,9 +38,9 @@ ROOM_GLANCE_FIELDS = (
 # Room sections on both surfaces (#708). ``web`` is the browser panel id, ``gtk`` the
 # panel key; None means the surface lacks it, which must be a stated gap.
 ROOM_SECTIONS = (
-    {"key": "queue", "label": "Queue", "icon": "view-list-symbolic", "web": "queuePanel", "gtk": "queue"},
-    {"key": "devices", "label": "Devices", "icon": "video-display-symbolic", "web": "screensPanel", "gtk": "devices"},
-    {"key": "people", "label": "Room", "icon": "network-workgroup-symbolic", "web": "peoplePanel", "gtk": "room"},
+    {"key": "queue", "label": "Queue", "icon": "view-list-symbolic", "web": "queuePanel", "gtk": "queue", "web_nav": False},
+    {"key": "devices", "label": "Devices", "web_label": "Screens", "icon": "video-display-symbolic", "web": "screensPanel", "gtk": "devices"},
+    {"key": "people", "label": "Room", "web_label": "People", "icon": "network-workgroup-symbolic", "web": "peoplePanel", "gtk": "room"},
     {"key": "mesh", "label": "Mesh", "icon": "network-server-symbolic", "web": "meshPanel", "gtk": "room"},
     {"key": "settings", "label": "Settings", "icon": "preferences-system-symbolic", "web": "advancedPanel", "gtk": "settings"},
     {"key": "home", "label": "Home", "icon": "go-home-symbolic", "web": "homePanel", "gtk": None, "gap": "GTK opens on the queue tab, no separate home panel"},
@@ -61,6 +61,19 @@ def gtk_panel_tabs() -> tuple[tuple[str, str, str], ...]:
             tabs.append((key, item["label"], item["icon"]))
             seen.add(key)
     return tuple(tabs)
+
+
+def web_room_nav_html() -> str:
+    """Generate browser room navigation from the shared room-section model."""
+    links = []
+    for item in ROOM_SECTIONS:
+        target = item["web"]
+        if not target or item.get("web_nav", True) is False:
+            continue
+        label = escape(item.get("web_label", item["label"]))
+        link_id = ' id="meshNavLink"' if item["key"] == "mesh" else ""
+        links.append(f'<a{link_id} href="#{escape(target, quote=True)}">{label}</a>')
+    return '<nav aria-label="Jump to room section">' + "".join(links) + "</nav>"
 
 
 def web_css() -> str:
