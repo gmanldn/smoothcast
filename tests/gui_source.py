@@ -61,6 +61,7 @@ GUI_MODULES = (
     "portal_upload_recovery.py",
     "cast_portal_room.py",
     "cast_portal.py",
+    "portal_dispatch.py",
     "cast_subtitles.py",
     "cast_audio_sync.py",
     "cast_control.py",
