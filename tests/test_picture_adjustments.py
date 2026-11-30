@@ -206,6 +206,7 @@ def test_restart_passes_the_selected_film_picture_settings(tmp_path):
     host.media = SimpleNamespace(path=media_path, duration=120.0)
     host.device_state = "PLAYING"
     host.tracker = SimpleNamespace(known=False, playing=True)
+    host._refresh_controls = mock.Mock()
     host._device = mock.Mock(return_value="Living Room")
     host._device_host = mock.Mock(return_value="192.0.2.4")
     jobs = []

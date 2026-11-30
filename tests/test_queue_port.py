@@ -93,7 +93,7 @@ def test_host_selection_adds_through_queue_port():
         queue=[], selected_index=None,
         queue_list=SimpleNamespace(get_row_at_index=lambda _index: None),
         now_playing=None, busy=True, external=False, session=None,
-        _rebuild_queue=Mock(), _refresh_controls=Mock(),
+        _rebuild_queue=Mock(), _refresh_controls=Mock(), _select_queue_path=Mock(),
     )
     QueueController(window).set_selection("/media/film.mkv")
 
@@ -115,7 +115,7 @@ def test_host_selection_uses_the_room_service_queue_facade():
         queue=paths, selected_index=None, _room_service=service,
         queue_list=SimpleNamespace(get_row_at_index=lambda _index: None),
         now_playing=None, busy=True, external=False, session=None,
-        _rebuild_queue=Mock(), _refresh_controls=Mock(),
+        _rebuild_queue=Mock(), _refresh_controls=Mock(), _select_queue_path=Mock(),
     )
 
     QueueController(window).set_selection("/private/film.mkv")

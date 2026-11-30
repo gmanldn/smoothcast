@@ -69,7 +69,7 @@ class MediaCatalogue:
             db.execute("PRAGMA synchronous=FULL")
             if db.execute("PRAGMA user_version").fetchone() != (SCHEMA_VERSION,):
                 raise ValueError("unsupported media catalogue schema")
-        except BaseException:
+        except BaseException:  # noqa: BLE001 - close the descriptor before re-raising
             db.close()
             raise
         return db
@@ -99,7 +99,7 @@ class MediaCatalogue:
                     os.fsync(descriptor)
                 finally:
                     os.close(descriptor)
-        except BaseException:
+        except BaseException:  # noqa: BLE001 - preserve partial bootstrap state, then re-raise
             # Leave partial bootstrap state in place. Never silently reset it.
             raise
 

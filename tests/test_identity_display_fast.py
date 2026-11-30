@@ -131,6 +131,8 @@ def test_gtk_header_uses_full_identity_and_wraps_instead_of_truncating():
         "Gtk": gtk,
         "Pango": SimpleNamespace(EllipsizeMode=SimpleNamespace(MIDDLE="middle")),
         "PLAYER_MAX_WIDTH": 1000,
+        "update_button": SimpleNamespace(
+            UpdateButton=lambda _window: SimpleNamespace(button=Widget())),
         "demo_mode": SimpleNamespace(active=lambda: False),
         "idle_chrome": SimpleNamespace(IdleChrome=lambda *_args: object()),
         "smoothcast_assets": SimpleNamespace(icon_path=lambda: MissingIcon(), ICON_NAME="smoothcast"),
