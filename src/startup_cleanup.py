@@ -97,7 +97,7 @@ def discover_portable() -> list[Process]:
             if (info := inspect_portable(candidate.pid)) is not None:
                 result.append(info)
         return result
-    except Exception:  # Permission failures cannot authorise termination.
+    except Exception:  # noqa: BLE001 - an unreadable or permission-denied process must not authorise termination
         return []
 
 
