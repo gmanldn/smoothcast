@@ -164,6 +164,10 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
 
         def done(sent_remote_stop):
             if not current():
+                if not sent_remote_stop and not self._closing:
+                    self.toast(
+                        "Stop of previous playback was not confirmed", error=True,
+                    )
                 if self.external:
                     self.busy = False
                     self._refresh_controls()
@@ -187,6 +191,8 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
 
         def failed(message):
             if not current():
+                if not self._closing:
+                    self.toast(f"Stop of previous playback failed: {message}", error=True)
                 if self.external:
                     self.busy = False
                     self._refresh_controls()
