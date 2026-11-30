@@ -1,7 +1,7 @@
 """Front-page update control for the desktop window (#138).
 
 Always visible in the app header. Checks run off the GTK thread at most every
-ten minutes; a ready candidate is named before the user confirms Update & Restart.
+ten minutes; a ready candidate is named before the user confirms Upgrade & Restart.
 """
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ import time
 from gi.repository import GLib, Gtk
 
 CHECK_EVERY_S = 600.0
+UPDATE_TOOLTIP = "Check for a verified upgrade, review it, then install and restart."
 
 
 def should_check(state: str, last_check: float, now: float) -> bool:
@@ -44,7 +45,7 @@ class UpdateButton:
         self._pending = False
         self.button = Gtk.Button(label="Checking update service…", visible=True, sensitive=False)
         self.button.add_css_class("suggested-action")
-        self.button.set_tooltip_text("Pull the latest SmoothCast and restart it")
+        self.button.set_tooltip_text(UPDATE_TOOLTIP)
         self.button.connect("clicked", self._clicked)
 
     def refresh(self) -> None:
@@ -157,8 +158,8 @@ class UpdateButton:
         runner = self._window.update_runner
         if result.get("needs_confirmation"):
             self.button.set_label("Confirm restart…")
-            dialog = Gtk.AlertDialog(message="Update & Restart now?", detail=result["message"],
-                                     buttons=["Cancel", "Update & Restart"], cancel_button=0,
+            dialog = Gtk.AlertDialog(message="Restart to finish the upgrade?", detail=result["message"],
+                                     buttons=["Cancel", "Upgrade & Restart"], cancel_button=0,
                                      default_button=0)
 
             def answered(dlg, res) -> None:

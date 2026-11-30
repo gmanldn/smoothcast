@@ -16,6 +16,7 @@ def test_check_cadence_and_labels():
 def test_failed_update_is_visible():
     assert ub.label_for("failed") == "Retry update check"
     assert ub.should_check("failed", 0, 1000)
+    assert ub.UPDATE_TOOLTIP == "Check for a verified upgrade, review it, then install and restart."
 
 
 def test_available_button_names_target_version():
@@ -143,6 +144,41 @@ def test_available_click_shows_version_before_update_and_restart(monkeypatch):
     work, complete = queued[0][2:]
     complete(work(None), None)
     assert applies == [{"confirmed": False}]
+
+
+def test_playback_confirmation_explains_restart_finishes_upgrade(monkeypatch):
+    from types import SimpleNamespace
+
+    dialogs = []
+
+    class Alert:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+            dialogs.append(self)
+
+        def choose(self, _window, _cancellable, callback):
+            self.callback = callback
+
+        def choose_finish(self, result):
+            return result
+
+    button = SimpleNamespace(set_sensitive=lambda _value: None,
+                             set_label=lambda _value: None,
+                             set_visible=lambda _value: None,
+                             set_tooltip_text=lambda _value: None)
+    runner = SimpleNamespace(snapshot=lambda: {"state": "available", "message": "Playback is active."})
+    ui = ub.UpdateButton.__new__(ub.UpdateButton)
+    ui._window = SimpleNamespace(update_runner=runner)
+    ui.button, ui._pending, ui._last = button, True, 1.0
+    monkeypatch.setattr(ub.Gtk, "AlertDialog", Alert)
+    monkeypatch.setattr(ub.time, "monotonic", lambda: 1.0)
+
+    ui._done({"needs_confirmation": True, "message": "Playback is active."})
+
+    assert dialogs[0].kwargs["message"] == "Restart to finish the upgrade?"
+    assert dialogs[0].kwargs["buttons"] == ["Cancel", "Upgrade & Restart"]
+    dialogs[0].callback(dialogs[0], 0)
+    assert not ui._pending
 
 
 def test_automatic_check_is_single_flight_until_completion(monkeypatch):
