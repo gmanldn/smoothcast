@@ -310,3 +310,46 @@ def test_stopped_loop_discards_urgent_work_and_refuses_new_admission():
     loop.stop()
     assert not loop._urgent
     assert not loop.call_soon_urgent(lambda: pytest.fail("late urgent callback ran"))
+
+
+def test_timing_diagnostics_bounded_buckets_and_detached_snapshot(monkeypatch):
+    from types import SimpleNamespace
+
+    loop = mesh_udp.MeshLoop("smoothcast-mesh-timing-test")
+    try:
+        # Monotonic instants are injected without sleeping or changing the
+        # process-wide time module.
+        ticks = iter([1.0, 1.02, 2.0, 2.30, 3.0, 3.005])
+        monkeypatch.setattr(mesh_udp, "time", SimpleNamespace(monotonic=lambda: next(ticks)))
+        loop._guard(lambda: None, lane="urgent", due=0.875)
+        loop._guard(lambda: None, lane="normal", due=2.0)
+        loop._guard(lambda: None, lane="reader")
+        diag = loop.timing_diagnostics()
+        assert diag["bucket_upper_ms"] == [10, 50, 100, 250]
+        hist = diag["histograms"]
+        assert hist["urgent_wait"]["counts"] == [0, 0, 0, 1, 0]
+        assert hist["urgent_run"]["counts"] == [0, 1, 0, 0, 0]
+        assert hist["normal_lateness"]["counts"] == [1, 0, 0, 0, 0]
+        assert hist["normal_run"]["counts"] == [0, 0, 0, 0, 1]
+        assert hist["reader_run"]["counts"] == [1, 0, 0, 0, 0]
+        assert hist["urgent_wait"]["max_ms"] == 125
+        hist["urgent_wait"]["counts"][3] = 999
+        assert loop.timing_diagnostics()["histograms"]["urgent_wait"]["counts"][3] == 1
+    finally:
+        loop.stop()
+
+
+def test_urgent_loop_records_real_callbacks_and_pending_depth():
+    loop = mesh_udp.MeshLoop("smoothcast-mesh-urgent-timing")
+    done = threading.Event()
+    try:
+        assert loop.call_soon_urgent(done.set)
+        assert loop.timing_diagnostics()["pending"]["urgent"] == 1
+        loop.start()
+        assert done.wait(2)
+        assert wait_for(lambda: sum(loop.timing_diagnostics()["histograms"]["urgent_run"]["counts"]) == 1)
+        diag = loop.timing_diagnostics()
+        assert diag["pending"]["urgent"] == 0
+        assert sum(diag["histograms"]["urgent_wait"]["counts"]) == 1
+    finally:
+        loop.stop()

@@ -12,10 +12,12 @@ GTK-free. The simulator in ``tests/mesh_sim.py`` stands in for both in tests.
 """
 from __future__ import annotations
 
+from bisect import bisect_left
 from collections import deque
 from collections.abc import Callable
 import heapq
 import itertools
+import math
 import selectors
 import socket
 import struct
@@ -34,6 +36,8 @@ MAX_TIMERS_PER_TURN = 64
 MAX_URGENT_PENDING = 16
 MAX_URGENT_PER_TURN = 8
 HEALTH_STALL_S = 5.0
+_LATENCY_BUCKETS_MS = (10, 50, 100, 250)
+_LANES = ("urgent_wait", "normal_lateness", "urgent_run", "normal_run", "reader_run")
 
 
 class _Timer:
@@ -56,7 +60,12 @@ class MeshLoop:
         self._lock = threading.Lock()
         self._heap: list[tuple[float, int, _Timer, Callable[[], None]]] = []
         self._counter = itertools.count()
-        self._urgent: deque[Callable[[], None]] = deque()
+        self._urgent: deque[tuple[float, Callable[[], None]]] = deque()
+        # Fixed-size, process-generation counters; no callback identities or
+        # retained samples. Separate lock keeps diagnostic reads independent.
+        self._timing_lock = threading.Lock()
+        self._timing = {lane: [0] * (len(_LATENCY_BUCKETS_MS) + 1) for lane in _LANES}
+        self._timing_max = dict.fromkeys(_LANES, 0)
         self._selector = selectors.DefaultSelector()
         self._wake_r, self._wake_w = socket.socketpair()
         self._wake_r.setblocking(False)
@@ -96,7 +105,7 @@ class MeshLoop:
             if (self._closed or (self._thread is not None and not self._running)
                     or len(self._urgent) >= MAX_URGENT_PENDING):
                 return False
-            self._urgent.append(callback)
+            self._urgent.append((time.monotonic(), callback))
         self._wake()
         return True
 
@@ -195,9 +204,9 @@ class MeshLoop:
                             return
                         if not self._urgent:
                             break
-                        callback = self._urgent.popleft()
+                        enqueued, callback = self._urgent.popleft()
                     if self._running:
-                        self._guard(callback)
+                        self._guard(callback, lane="urgent", due=enqueued)
                 for key, _mask in events:
                     if not self._running:
                         return
@@ -207,7 +216,7 @@ class MeshLoop:
                         except (BlockingIOError, OSError):
                             pass
                         continue
-                    self._guard(key.data)
+                    self._guard(key.data, lane="reader")
                 now = time.monotonic()
                 # Yield to socket readers between batches of due timers.
                 # Leave remaining timers in the heap; their due time forces
@@ -220,7 +229,7 @@ class MeshLoop:
                             break
                         _when, _n, timer, callback = heapq.heappop(self._heap)
                     if self._running and not timer.cancelled:
-                        self._guard(callback)
+                        self._guard(callback, lane="normal", due=_when)
         finally:
             self._running = False
 
@@ -232,13 +241,41 @@ class MeshLoop:
             except Exception:  # noqa: BLE001 - an error callback must not raise
                 pass
 
-    def _guard(self, callback: Callable[[], None]) -> None:
+    def _observe(self, lane: str, duration: float) -> None:
+        ms = max(0.0, duration * 1000)
+        bucket = bisect_left(_LATENCY_BUCKETS_MS, ms)
+        with self._timing_lock:
+            self._timing[lane][bucket] += 1
+            self._timing_max[lane] = max(self._timing_max[lane], math.ceil(ms))
+
+    def timing_diagnostics(self) -> dict:
+        """Redacted cumulative histograms; reset on each loop generation.
+
+        Normal lateness excludes intentional timer delay. Neither wait metric
+        measures network transit or receiver execution.
+        """
+        with self._lock:
+            pending = {"urgent": len(self._urgent), "normal": len(self._heap)}
+        with self._timing_lock:
+            return {"bucket_upper_ms": list(_LATENCY_BUCKETS_MS),
+                    "pending": pending,
+                    "histograms": {lane: {"counts": list(counts),
+                                          "max_ms": self._timing_max[lane]}
+                                   for lane, counts in self._timing.items()}}
+
+    def _guard(self, callback: Callable[[], None], *, lane: str = "normal",
+               due: float | None = None) -> None:
+        started = time.monotonic()
+        if due is not None:
+            self._observe("urgent_wait" if lane == "urgent" else "normal_lateness",
+                          started - due)
         try:
             callback()
         except Exception as exc:  # noqa: BLE001 - one bad callback never stops the loop; counted
             self._record_error(exc)
         finally:
             self._last_progress = time.monotonic()
+            self._observe(lane + "_run", self._last_progress - started)
 
 
 def _split(address: str, default_port: int) -> tuple[str, int]:

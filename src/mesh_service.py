@@ -681,6 +681,7 @@ class MeshService:
             rpc={"errors": self.rpc.errors, "denied": self.rpc.denied,
                  "rate_limited": self.rpc.rate_limited},
             bytes={"sent": self._udp.sent_bytes, "received": self._udp.recv_bytes},
+            control_timing=self._loop.timing_diagnostics() if self._loop is not None else {},
             cache=self.cache.counts() if self.cache is not None else {},
             threads=sorted(t.name for t in threading.enumerate()
                            if t.name.startswith("smoothcast-mesh")))
