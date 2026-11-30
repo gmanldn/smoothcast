@@ -456,6 +456,7 @@ py-modules = [
     "visual_diff",
     "volume_ceiling",
     "wake_on_lan",
+    "warm_observations",
     "warm_registry",
     "watch_history",
     "win_console",
