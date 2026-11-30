@@ -88,6 +88,13 @@ def test_unknown_code_is_treated_as_unexpected_with_everything_offered():
     assert kinds(plan) == ["retry", "alternate_encoding", "alternate_target"]
 
 
+def test_receiver_command_timeout_uses_receiver_recovery_not_encoding_retry():
+    code = cr.classify_message("The receiver did not respond in time.")
+    assert code == "cast.receiver_offline"
+    plan = plan_recovery(FailureContext("TV", error_code=code, targets=("Den",)))
+    assert kinds(plan) == ["retry", "alternate_target"]
+
+
 @pytest.mark.parametrize("position,duration,expected", [
     (None, None, 0.0), (-5, None, 0.0), (float("nan"), 100, 0.0), (float("inf"), 100, 0.0),
     ("12", 100, 0.0), (True, 100, 0.0), (50, 100, 50.0), (500, 100, 100.0), (500, None, 500.0),
