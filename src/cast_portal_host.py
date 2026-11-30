@@ -364,5 +364,10 @@ class PortalHostController:
             Async.run(lambda: mesh.observe_peers(peer_list), domain="background")
         w._reconcile_portal_casts()
         import cast_mesh
+        try:
+            import mesh_ui
+            mesh_ui.refresh(w)
+        except Exception:  # noqa: BLE001 - UI refresh must not block mesh publication
+            pass
         cast_mesh.push_clients(w)
         return True

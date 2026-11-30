@@ -8,6 +8,7 @@ from pathlib import Path
 import sys
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -368,12 +369,15 @@ def test_app_hook_is_inert_when_disabled_and_never_raises(monkeypatch, tmp_path)
                         lambda path=None: {"enabled": False, "strict": False, "seeds": ()})
     window = FakeWindow()
     before = mesh_threads()
+    ui_refreshes = []
+    monkeypatch.setitem(sys.modules, "mesh_ui", SimpleNamespace(refresh=ui_refreshes.append))
     cast_mesh.start(window, LOOP)
     cast_mesh.push_clients(window)
     cast_mesh.stop(window)
     cast_mesh.stop(object())                      # no attributes at all
     cast_mesh.start(object(), LOOP)               # missing portal: still no raise
     assert getattr(window, "_mesh", None) is None and mesh_threads() == before
+    assert ui_refreshes == []
 
 
 class FakeEntry:
