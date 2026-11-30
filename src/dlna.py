@@ -152,9 +152,9 @@ def _url(url: str, *, expected_host: str = "") -> tuple[str, int, str]:
     try:
         port = parts.port or 80
     except ValueError as exc:
-        raise DlnaError("Invalid DLNA service port") from exc
+        raise errors.coded(DlnaError("Invalid DLNA service port"), "dlna.port_invalid") from exc
     if not (1 <= port <= 65535):
-        raise DlnaError("Invalid DLNA service port")
+        raise errors.coded(DlnaError("Invalid DLNA service port"), "dlna.port_invalid")
     target = (parts.path or "/") + (("?" + parts.query) if parts.query else "")
     return host, port, target
 
@@ -496,7 +496,9 @@ def negotiate_media_type(renderer: Renderer) -> str:
     for media_type in (MPEG_TS_MEDIA_TYPE, "video/mp2t", "video/vnd.dlna.mpeg-tts"):
         if media_type in formats:
             return media_type
-    raise DlnaError("The receiver advertises no supported MP4 or MPEG-TS HTTP format")
+    raise errors.coded(
+        DlnaError("The receiver advertises no supported MP4 or MPEG-TS HTTP format"),
+        "dlna.format_unsupported")
 
 
 def _seconds(clock: str) -> float:
@@ -640,7 +642,7 @@ class ProgressiveFileServer:
         self.bind_ip = bind_ip
         self.receiver_ip = receiver_ip
         if media_type != MEDIA_TYPE and media_type not in MPEG_TS_TYPES:
-            raise DlnaError("Unsupported DLNA media type")
+            raise errors.coded(DlnaError("Unsupported DLNA media type"), "dlna.media_unsupported")
         self.media_type = media_type
         self.token = secrets.token_urlsafe(24)
         source = self.path
@@ -1143,7 +1145,7 @@ class Session:
               media_type: str = MEDIA_TYPE, aspect_mode: str = "original") -> None:
         from streamer import SessionState
         if media_type != MEDIA_TYPE and media_type not in MPEG_TS_TYPES:
-            raise DlnaError("Unsupported DLNA media type")
+            raise errors.coded(DlnaError("Unsupported DLNA media type"), "dlna.media_unsupported")
         self.tmp = tempfile.TemporaryDirectory(prefix="smoothcast-dlna-")
         self.renderer = renderer
         # Ownership begins only once SetAVTransportURI succeeds, so a failure

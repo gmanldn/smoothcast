@@ -145,6 +145,25 @@ class DlnaCapabilityTests(unittest.TestCase):
             with self.assertRaisesRegex(dlna.DlnaError, "no supported MP4 or MPEG-TS"):
                 dlna.negotiate_media_type(renderer)
 
+    def test_port_and_format_faults_carry_catalogue_codes(self):
+        with self.assertRaises(dlna.DlnaError) as caught:
+            dlna._url("http://192.168.12.25:99999/desc.xml")
+        self.assertEqual(getattr(caught.exception, "code", None), "dlna.port_invalid")
+        renderer = dlna.parse_renderer(DESCRIPTION, LOCATION, "192.168.12.25")
+        with mock.patch.object(dlna, "advertised_http_formats", return_value={"video/webm"}):
+            with self.assertRaises(dlna.DlnaError) as caught:
+                dlna.negotiate_media_type(renderer)
+        self.assertEqual(getattr(caught.exception, "code", None), "dlna.format_unsupported")
+
+    def test_unsupported_media_type_carries_catalogue_code(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            media = Path(tmp) / "clip.mp4"
+            media.write_bytes(b"x")
+            with self.assertRaises(dlna.DlnaError) as caught:
+                dlna.ProgressiveFileServer(media, receiver_ip="192.168.12.25",
+                                           media_type="video/webm")
+            self.assertEqual(getattr(caught.exception, "code", None), "dlna.media_unsupported")
+
     def test_mixed_sink_entries_choose_compatible_http_video_in_every_order(self):
         from dataclasses import replace
         from itertools import permutations
