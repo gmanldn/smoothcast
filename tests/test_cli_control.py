@@ -376,5 +376,20 @@ class RoutingAndIsolationTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
 
 
+class HistoryClearTests(unittest.TestCase):
+    def test_clear_history_reports_the_removed_count(self):
+        with mock.patch("install_store.clear_activity", return_value=3) as cleared:
+            code, out, _err = run("clear-history")
+        self.assertEqual(code, 0)
+        cleared.assert_called_once_with()
+        self.assertIn("3", out)
+
+    def test_clear_history_reports_a_store_failure_without_a_traceback(self):
+        with mock.patch("install_store.clear_activity", side_effect=OSError("locked")):
+            code, _out, err = run("clear-history")
+        self.assertEqual(code, cc.EXIT_FAILED)
+        self.assertIn("could not clear local history", err)
+
+
 if __name__ == "__main__":
     unittest.main()

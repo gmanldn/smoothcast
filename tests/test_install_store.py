@@ -322,3 +322,9 @@ def test_clear_activity_removes_history_but_keeps_install_identity(tmp_path):
     assert removed >= 2
     assert install_store.recent_activity(path=target) == []
     assert install_store.metadata(target)["install_id"] == install_id
+
+
+def test_clear_activity_on_a_missing_store_is_a_noop(tmp_path):
+    target = tmp_path / "absent.sqlite3"
+    assert install_store.clear_activity(path=target) == 0
+    assert not target.exists()
