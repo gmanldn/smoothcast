@@ -1987,7 +1987,9 @@ class Portal:
         self._unadvertise()
         if self.thread.is_alive():
             self.server.shutdown()
-        self._server_scope.cancel()
+        scope = getattr(self, "_server_scope", None)
+        if scope is not None:
+            scope.cancel()
         if self.thread.is_alive():
             self.thread.join(timeout=2)
         self.server.server_close()
