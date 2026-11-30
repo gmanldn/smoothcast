@@ -12,10 +12,12 @@ GTK-free. The simulator in ``tests/mesh_sim.py`` stands in for both in tests.
 """
 from __future__ import annotations
 
+from bisect import bisect_left
 from collections import deque
 from collections.abc import Callable
 import heapq
 import itertools
+import math
 import selectors
 import socket
 import struct
@@ -241,11 +243,10 @@ class MeshLoop:
 
     def _observe(self, lane: str, duration: float) -> None:
         ms = max(0.0, duration * 1000)
-        bucket = next((i for i, limit in enumerate(_LATENCY_BUCKETS_MS)
-                       if ms <= limit), len(_LATENCY_BUCKETS_MS))
+        bucket = bisect_left(_LATENCY_BUCKETS_MS, ms)
         with self._timing_lock:
             self._timing[lane][bucket] += 1
-            self._timing_max[lane] = max(self._timing_max[lane], int(ms + 0.999999))
+            self._timing_max[lane] = max(self._timing_max[lane], math.ceil(ms))
 
     def timing_diagnostics(self) -> dict:
         """Redacted cumulative histograms; reset on each loop generation.
