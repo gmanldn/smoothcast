@@ -1,0 +1,108 @@
+"""Pure latest-intent-wins reducer for per-target cast intent (MESH2-10, #1242 slice 1).
+
+Pure and GTK-free: no threads, no I/O and no receiver access. The pnode assigns a
+monotonic intent sequence per target; this module decides, for a new intent,
+whether it dispatches, coalesces into an undispatched preparation, supersedes
+older undispatched work, or is stale. Callers own execution and reconciliation
+(#1233): a receiver action already dispatched is never undone by a later intent.
+
+Rules (from #1242):
+  * key by (room_id, target_id); queue edits key by (room_id, "queue") and are independent.
+  * explicit Cast Now supersedes an older *undispatched* preparation for the target.
+  * Stop invalidates earlier same-target work.
+  * seek and volume coalesce only within the same session generation.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+CAST_NOW = "cast_now"
+STOP = "stop"
+SEEK = "seek"
+VOLUME = "volume"
+QUEUE = "queue"
+_TARGET_KINDS = (CAST_NOW, STOP, SEEK, VOLUME)
+_COALESCING = (SEEK, VOLUME)
+
+DISPATCH = "dispatch"
+COALESCE = "coalesce"
+SUPERSEDE = "supersede"
+INDEPENDENT = "independent"
+STALE = "stale"
+
+
+@dataclass(frozen=True)
+class Intent:
+    room_id: str
+    kind: str
+    command_id: str
+    target_id: str = ""
+    session_id: str = ""
+    term: int = 0
+    sequence: int = 0        # monotonic per target, assigned at the pnode
+
+
+@dataclass(frozen=True)
+class Decision:
+    action: str
+    intent: Intent
+    superseded: Intent | None = None
+
+
+@dataclass
+class _Target:
+    dispatched: Intent | None = None
+    pending: Intent | None = None
+
+
+class IntentReducer:
+    """Latest-intent-wins state machine over per-target intent sequences."""
+
+    def __init__(self) -> None:
+        self._targets: dict[tuple[str, str], _Target] = {}
+
+    def propose(self, intent: Intent) -> Decision:
+        """Record a new intent and report what the caller should do with it."""
+        if intent.kind == QUEUE:
+            return Decision(INDEPENDENT, intent)
+        if intent.kind not in _TARGET_KINDS:
+            raise ValueError(f"unknown intent kind: {intent.kind!r}")
+        if not intent.target_id:
+            raise ValueError("target intents require a target_id")
+        target = self._targets.setdefault((intent.room_id, intent.target_id), _Target())
+        newest = target.pending or target.dispatched
+        if newest is not None and intent.sequence <= newest.sequence:
+            return Decision(STALE, intent)
+        superseded = None
+        action = DISPATCH
+        if target.pending is not None:
+            if (intent.kind in _COALESCING and target.pending.kind == intent.kind
+                    and target.pending.session_id == intent.session_id):
+                action = COALESCE
+            else:
+                action = SUPERSEDE
+            superseded = target.pending
+        target.pending = intent
+        return Decision(action, intent, superseded)
+
+    def dispatched(self, intent: Intent) -> None:
+        """Record that the intent has been sent to the receiver (caller-side)."""
+        target = self._targets.setdefault((intent.room_id, intent.target_id), _Target())
+        if target.pending is not None and target.pending.command_id == intent.command_id:
+            target.pending = None
+        target.dispatched = intent
+
+    def settled(self, intent: Intent) -> None:
+        """Record that a dispatched intent reached a terminal outcome."""
+        target = self._targets.get((intent.room_id, intent.target_id))
+        if (target is not None and target.dispatched is not None
+                and target.dispatched.command_id == intent.command_id):
+            target.dispatched = None
+
+    def pending_for(self, room_id: str, target_id: str) -> Intent | None:
+        target = self._targets.get((room_id, target_id))
+        return target.pending if target is not None else None
+
+    def dispatched_for(self, room_id: str, target_id: str) -> Intent | None:
+        target = self._targets.get((room_id, target_id))
+        return target.dispatched if target is not None else None
