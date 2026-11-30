@@ -30,7 +30,7 @@ BASELINE = {
     "src/cast_portal_room.py": 5,
     "src/cast_queue.py": 1,
     "src/cast_retry_ui.py": 4,
-    "src/cast_session.py": 8,
+    "src/cast_session.py": 4,
     "src/cast_session_controls.py": 2,
     "src/cast_settings.py": 2,
     "src/cast_subtitle_files.py": 4,
