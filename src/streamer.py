@@ -59,6 +59,7 @@ import picture_adjustments
 import video_policy
 import aspect_override
 import media_tools
+import task_runtime
 
 ROOT = paths.hls_cache_dir()
 SERVER_SCRIPT = pathlib.Path(__file__).resolve().parent / "server.py"
@@ -1589,6 +1590,7 @@ class Session:
         self._segments_snapshot = 0
         self._sampler_stop = threading.Event()
         self._sampler: threading.Thread | None = None
+        self._sampler_scope: task_runtime.Scope | None = None
         # Private directory holding fonts extracted from the current source's
         # MKV attachments. Removed when the session stops or restarts.
         self._fonts_dir: pathlib.Path | None = None
@@ -1727,6 +1729,9 @@ class Session:
         self._stop_sampler()
         stop = threading.Event()
         self._sampler_stop = stop
+        runtime = task_runtime.shared()
+        scope = runtime.scope()
+        self._sampler_scope = scope
         # Bind the paths now so a session created inside a patched test
         # environment cannot later read the real cache.
         progress_path = PROGRESS_FILE
@@ -1741,25 +1746,32 @@ class Session:
             self._segments_snapshot = segments
 
         def pump():
-            while not stop.is_set():
+            while not stop.is_set() and not scope.cancelled:
                 progress = self._read_progress(progress_path)
-                if stop.is_set():
+                if stop.is_set() or scope.cancelled:
                     return
                 segments = self._count_segments(root, pattern, playlist)
                 with self._snapshot_lock:
                     # A timed-out join does not let this worker publish to
                     # a replacement cast once its disk read returns.
-                    if stop.is_set():
+                    if stop.is_set() or scope.cancelled:
                         return
                     self._progress_snapshot = progress
                     self._segments_snapshot = segments
-                stop.wait(0.5)
+                scope.wait(0.5)
 
-        self._sampler = threading.Thread(target=pump, daemon=True)
-        self._sampler.start()
+        self._sampler = runtime.spawn_daemon(
+            "stream-progress-sampler", scope, lambda _scope: pump(),
+            thread_name="smoothcast-progress-sampler")
+        if self._sampler is None:
+            scope.cancel()
 
     def _stop_sampler(self) -> None:
         self._sampler_stop.set()
+        scope = self._sampler_scope
+        self._sampler_scope = None
+        if scope is not None:
+            scope.cancel()
         thread = self._sampler
         self._sampler = None
         if thread is not None:
