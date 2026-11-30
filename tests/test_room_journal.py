@@ -1,6 +1,8 @@
 """Durable committed room journal: append, bounded recovery and commit boundaries (#1231)."""
 from __future__ import annotations
 
+import pytest
+
 import room_journal
 import room_store
 
@@ -148,8 +150,8 @@ def test_recovery_record_limit_preserves_history_and_fences_writer(tmp_path, mon
         assert journal.append(event, f"k{event.seq}")
     before = path.read_bytes()
     monkeypatch.setattr(room_journal, "MAX_RECOVERY_RECORDS", 2)
-    recovered = room_journal.open_store(path)
-    assert not recovered.submit(room_store.Command(room_store.ADD, "new", "other")).ok
+    with pytest.raises(room_journal.JournalRecoveryError, match="journal_record_limit"):
+        room_journal.open_store(path)
     assert path.read_bytes() == before
 
 
@@ -178,3 +180,36 @@ def test_failed_tail_repair_fences_writer(tmp_path, monkeypatch):
         patch.setattr(room_journal.os, "fsync", fail)
         assert journal.recover() == _events(1)
     assert not journal.append(_events(2)[1], "k2")
+
+
+def test_open_store_distinguishes_missing_from_unreadable_journal(tmp_path):
+    missing = tmp_path / "missing.log"
+    assert room_journal.open_store(missing).revision == 0
+    directory = tmp_path / "directory"
+    directory.mkdir()
+    with pytest.raises(room_journal.JournalRecoveryError, match="journal_read_failed"):
+        room_journal.open_store(directory)
+
+
+def test_open_store_refuses_newer_schema_without_modifying_it(tmp_path):
+    path = tmp_path / "journal.log"
+    original = b"# smoothcast room journal schema 2\n"
+    path.write_bytes(original)
+    with pytest.raises(room_journal.JournalRecoveryError, match="journal_schema_unsupported"):
+        room_journal.open_store(path)
+    assert path.read_bytes() == original
+
+
+def test_open_store_refuses_failed_tail_repair(tmp_path, monkeypatch):
+    path = tmp_path / "journal.log"
+    journal = room_journal.RoomJournal(path)
+    assert journal.append(_events(1)[0], "k1")
+    with path.open("ab") as handle:
+        handle.write(b"torn")
+
+    def fail(_fd):
+        raise OSError("injected repair sync failure")
+
+    monkeypatch.setattr(room_journal.os, "fsync", fail)
+    with pytest.raises(room_journal.JournalRecoveryError, match="journal_repair_failed"):
+        room_journal.open_store(path)
