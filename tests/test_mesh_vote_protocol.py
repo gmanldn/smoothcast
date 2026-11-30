@@ -44,6 +44,7 @@ def test_vote_reply_is_bound_to_authenticated_voter_and_exact_request():
     ({"config_epoch": True}, "invalid_config_epoch"),
     ({"term": 0}, "invalid_term"),
     ({"term": 2**53}, "invalid_term"),
+    ({"term": 1}, "invalid_log_term"),          # log entry term cannot exceed the term
     ({"candidate": "not-an-id"}, "invalid_candidate"),
 ])
 def test_vote_request_rejects_bad_required_fields(changes, code):
