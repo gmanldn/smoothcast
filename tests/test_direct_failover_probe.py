@@ -258,6 +258,23 @@ def test_cancel_after_direct_rejection_starts_zero_hls_encoders():
     assert window._test_streamer.Session.call_count == 1
 
 
+@pytest.mark.parametrize("direct", [True, False])
+def test_cast_entry_passes_cancel_event_to_receiver_readiness(direct):
+    window, work, _done = cast_worker(
+        status="accepted", cfg_extra={"direct": direct}, include_completion=True,
+    )
+    first, _second = window._test_sessions
+    info = {"player_state": "PLAYING", "title": "film",
+            "content_id": "http://192.168.1.10:8767/movie.m3u8"}
+    with mock.patch.object(castctl, "info", return_value=info):
+        selected, _media = work()
+
+    assert selected is first
+    start = first.start_direct if direct else first.start_transcode
+    start.assert_called_once()
+    assert start.call_args.kwargs["cancel"] is window._dlna_cancel
+
+
 def test_nonzero_resume_selects_hls_before_issuing_load():
     work, first, _, probe, _ = cast_worker(status="accepted", offset=41.25)
     selected, _ = work()

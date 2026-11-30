@@ -1986,6 +1986,7 @@ class Session:
         audio_delay_ms: int = 0,
         music_autogain: bool = False,
         picture_config: dict | None = None,
+        cancel: threading.Event | None = None,
     ) -> None:
         if not device.strip():
             raise StreamError(castctl.NO_DEVICE_MESSAGE)
@@ -2243,6 +2244,7 @@ class Session:
                     subtitle_delay_ms=subtitle_delay_ms,
                     audio_delay_ms=audio_delay_ms,
                     music_autogain=music_autogain,
+                    cancel=cancel,
                 )
                 return
             raise errors.coded(StreamError(
@@ -2269,7 +2271,10 @@ class Session:
             self._await_receiver(
                 device,
                 lambda info: playback_state.hls_session_matches(info, url, title),
+                cancel=cancel,
             )
+            if cancel is not None and cancel.is_set():
+                raise StreamError("Cast cancelled while waiting for receiver readiness")
         except Exception as exc:  # noqa: BLE001 - record the attempt outcome, then re-raise
             self._end_attempt("failed", f"receiver did not accept the stream: {exc}")
             if self.caster is not None:
@@ -2335,6 +2340,7 @@ class Session:
         self, device: str, matches: Callable[[dict | None], bool], *,
         timeout: float = 40.0, interval: float = 0.25,
         reject_repeated_idle: bool = False,
+        cancel: threading.Event | None = None,
     ) -> None:
         """Confirm the receiver plays our media before a cast is treated as started.
 
@@ -2349,6 +2355,7 @@ class Session:
             self._confirm_receiver(
                 device, matches, deadline, interval, None,
                 reject_repeated_idle=reject_repeated_idle,
+                cancel=cancel,
             )
             return
         updates = _ReceiverUpdates()
@@ -2360,7 +2367,8 @@ class Session:
                 subscribed = False
             self._confirm_receiver(device, matches, deadline, interval,
                                    updates if subscribed else None,
-                                   reject_repeated_idle=reject_repeated_idle)
+                                   reject_repeated_idle=reject_repeated_idle,
+                                   cancel=cancel)
         finally:
             watch.close()
 
@@ -2368,6 +2376,7 @@ class Session:
         self, device: str, matches: Callable[[dict | None], bool],
         deadline: float, interval: float, updates: _ReceiverUpdates | None, *,
         reject_repeated_idle: bool = False,
+        cancel: threading.Event | None = None,
     ) -> None:
         observed = False
         known_state = False
@@ -2376,6 +2385,8 @@ class Session:
         route_reset = False
         idle_count = 0
         while True:
+            if cancel is not None and cancel.is_set():
+                raise StreamError("Cast cancelled while waiting for receiver readiness")
             if self.caster is not None and self.caster.poll() not in (None, 0):
                 raise StreamPreparationError(
                     "Cast helper failed to start playback. Check the receiver connection.",
@@ -2393,6 +2404,8 @@ class Session:
                     newer = updates.take()
                     if newer is not None:
                         info = newer
+            if cancel is not None and cancel.is_set():
+                raise StreamError("Cast cancelled while waiting for receiver readiness")
             if isinstance(info, dict) and info:
                 observed = True
                 last_status = info
@@ -2515,6 +2528,7 @@ class Session:
         subs_disabled: bool,
         title: str,
         offset: float = 0.0,
+        cancel: threading.Event | None = None,
     ) -> None:
         if not device.strip():
             raise StreamError(castctl.NO_DEVICE_MESSAGE)
@@ -2538,7 +2552,10 @@ class Session:
             device,
             lambda info: playback_state.direct_session_matches(info, title),
             reject_repeated_idle=True,
+            cancel=cancel,
         )
+        if cancel is not None and cancel.is_set():
+            raise StreamError("Cast cancelled while waiting for receiver readiness")
         # A previously watched file must resume on the TV, not merely report
         # its old position in the GUI. Fail the direct attempt if the receiver
         # cannot seek, so the caller can recover using an offset transcoder.

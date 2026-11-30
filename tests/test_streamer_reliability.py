@@ -760,3 +760,41 @@ def test_direct_load_repeated_idle_is_rejected_before_confirmation_timeout():
     assert len(calls) == 3
     assert clock[0] == 0.5
 
+
+def test_cancel_between_receiver_polls_ignores_late_ready_and_allows_retry():
+    import pytest
+
+    session = streamer.Session()
+    statuses = [
+        {"player_state": "BUFFERING"},
+        {"player_state": "PLAYING", "content_id": "ours"},
+    ]
+    calls = []
+    clock = [0.0]
+    cancel = threading.Event()
+
+    def info(_device, *, timeout):
+        calls.append(timeout)
+        return statuses.pop(0)
+
+    def wait(delay):
+        clock[0] += delay
+        cancel.set()
+
+    def matcher(status):
+        return bool(status and status.get("content_id") == "ours")
+
+    with mock.patch.object(streamer.castctl, "supports_push_status", return_value=False), \
+         mock.patch.object(streamer.castctl, "info", side_effect=info), \
+         mock.patch.object(streamer.time, "monotonic", side_effect=lambda: clock[0]), \
+         mock.patch.object(streamer.time, "sleep", side_effect=wait):
+        with pytest.raises(streamer.StreamError, match="cancelled while waiting"):
+            session._await_receiver("TV", matcher, timeout=5.0, cancel=cancel)
+        assert len(calls) == 1
+        assert clock[0] == 0.25
+
+        session._await_receiver("TV", matcher, timeout=5.0, cancel=threading.Event())
+
+    assert len(calls) == 2
+    assert statuses == []
+

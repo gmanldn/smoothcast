@@ -310,7 +310,7 @@ class CastPathMixin:
                         session.start_direct(
                             media, device=device, subs_file=subs_path,
                             subs_disabled=(subs_mode == "off"), title=title,
-                            offset=offset,
+                            offset=offset, cancel=cancel,
                         )
                     except streamer.StreamPreparationError as exc:
                         if exc.code not in {
@@ -365,6 +365,7 @@ class CastPathMixin:
                         audio_delay_ms=adelay,
                         music_autogain=music_enabled,
                         picture_config=picture_config,
+                        cancel=cancel,
                     )
                 except streamer.StreamError as exc:
                     failure = cast_failure_code.user_facing(exc)
