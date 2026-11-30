@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 import stream_watchdog
+import ab_repeat
 
 
 @dataclass
@@ -19,3 +20,4 @@ class PlaybackStatusState:
     stream_watchdog: stream_watchdog.StreamWatchdog = field(
         default_factory=stream_watchdog.StreamWatchdog
     )
+    ab_repeat: ab_repeat.ABRepeat = field(default_factory=ab_repeat.ABRepeat)
