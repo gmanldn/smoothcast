@@ -32,7 +32,6 @@ ALLOWED = {
     "portal_uploads.py": 2,
     "receiver_memory.py": 2,
     "reliability_metrics.py": 1,
-    "resident_profiles.py": 1,
     "server.py": 1,
     "store.py": 2,
     "stream_health.py": 1,
