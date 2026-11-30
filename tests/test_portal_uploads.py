@@ -727,6 +727,70 @@ def test_stale_pending_final_dispatch_keeps_cast_lane(tmp_path):
     uploads.close()
 
 
+def _recovered_queue_upload(tmp_path, clock=lambda: 100.0, *, monkeypatch=None):
+    if monkeypatch is not None:
+        monkeypatch.setattr(portal_uploads, "CHECKPOINT_BYTES", 3)
+    previous = "p" * 43
+    created = portal_uploads.UploadManager(
+        tmp_path / "uploads", clock=clock,
+        disk_usage=lambda _: SimpleNamespace(free=10 * 1024**3))
+    upload_id = created.create(previous, "resume.mkv", 6, queue_only=True)["id"]
+    created.append(previous, upload_id, "bytes 0-2/6", 3, BytesIO(b"abc"))
+    # Simulate process loss: close() deliberately cleans up queue-only files.
+    del created
+    recovered = portal_uploads.UploadManager(
+        tmp_path / "uploads", clock=clock,
+        disk_usage=lambda _: SimpleNamespace(free=10 * 1024**3))
+    return recovered, upload_id, previous
+
+
+def test_rebind_metadata_failure_keeps_recovered_upload_with_previous_owner(tmp_path, monkeypatch):
+    uploads, upload_id, previous = _recovered_queue_upload(tmp_path, monkeypatch=monkeypatch)
+    replacement = "n" * 43
+
+    def fail_metadata(_upload):
+        raise OSError("metadata storage unavailable")
+
+    with patch.object(uploads, "_write_metadata", fail_metadata):
+        assert uploads.rebind_recovered_owner(previous, replacement) == 0
+
+    assert uploads.status(previous, upload_id)["received"] == 3
+    with pytest.raises(portal_uploads.UploadError, match="Upload not found"):
+        uploads.status(replacement, upload_id)
+    assert uploads._uploads[upload_id].recovered is True
+    uploads.close()
+
+
+def test_concurrent_rebind_has_single_winner_and_preserves_upload_access(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    uploads, upload_id, previous = _recovered_queue_upload(tmp_path, monkeypatch=monkeypatch)
+    replacement = "n" * 43
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(
+            lambda _: uploads.rebind_recovered_owner(previous, replacement), range(2)))
+
+    assert sorted(results) == [0, 1]
+    assert uploads.status(replacement, upload_id)["received"] == 3
+    with pytest.raises(portal_uploads.UploadError, match="Upload not found"):
+        uploads.status(previous, upload_id)
+    uploads.close()
+
+
+def test_expired_recovered_upload_is_not_rebound(tmp_path, monkeypatch):
+    now = [100.0]
+    uploads, upload_id, previous = _recovered_queue_upload(
+        tmp_path, clock=lambda: now[0], monkeypatch=monkeypatch)
+    now[0] += portal_uploads.PARTIAL_TTL_SECONDS + 1
+
+    assert uploads.rebind_recovered_owner(previous, "n" * 43) == 0
+    assert uploads.status(previous, upload_id)["received"] == 3
+    with pytest.raises(portal_uploads.UploadError, match="Upload not found"):
+        uploads.status("n" * 43, upload_id)
+    assert uploads._uploads[upload_id].recovered is True
+    uploads.close()
+
+
 def test_announced_batch_is_visible_then_consumed(tmp_path):
     manager = portal_uploads.UploadManager(tmp_path)
     assert manager.announce("tok", [{"name": "a.mp4", "size": 5}, {"name": "b.mp3", "size": 6},
