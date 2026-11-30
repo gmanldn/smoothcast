@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import room_events
-from room_events import QueuePort, QueueState, QueueStore
+from room_events import QueuePort, QueueSnapshot, QueueState, QueueStore
 
 
 class FakeQueue:
@@ -13,6 +13,13 @@ class FakeQueue:
     def __init__(self):
         self.state = QueueState([], 0)
         self._seen = {}
+
+    @property
+    def revision(self):
+        return self.state.revision
+
+    def snapshot(self):
+        return QueueSnapshot(tuple(self.state.items), self.revision)
 
     def submit(self, command_id, kind, *args, expected_revision=None):
         if command_id in self._seen:
@@ -52,31 +59,31 @@ def port(request) -> QueuePort:
 def test_add_dedupes_and_orders(port):
     port.submit("1", "add", ["a", "b"])
     port.submit("2", "add", ["b", "c"])
-    assert list(port.state.items) == ["a", "b", "c"]
+    assert list(port.snapshot().items) == ["a", "b", "c"]
 
 
 def test_move_remove_clear(port):
     port.submit("1", "add", ["a", "b", "c"])
     port.submit("2", "move", 2, 0)
-    assert list(port.state.items) == ["c", "a", "b"]
+    assert list(port.snapshot().items) == ["c", "a", "b"]
     port.submit("3", "remove", 1)
-    assert list(port.state.items) == ["c", "b"]
+    assert list(port.snapshot().items) == ["c", "b"]
     port.submit("4", "clear")
-    assert list(port.state.items) == []
+    assert list(port.snapshot().items) == []
 
 
 def test_command_ids_are_idempotent(port):
     port.submit("1", "add", ["a"])
     port.submit("1", "add", ["z"])
-    assert list(port.state.items) == ["a"]
+    assert list(port.snapshot().items) == ["a"]
 
 
 def test_revision_fence_rejects_stale_edit(port):
     port.submit("1", "add", ["a"])
-    rev = port.state.revision
+    rev = port.snapshot().revision
     port.submit("2", "add", ["b"])
     assert port.submit("3", "clear", expected_revision=rev) == ()
-    assert list(port.state.items) == ["a", "b"]
+    assert list(port.snapshot().items) == ["a", "b"]
 
 
 def test_host_selection_adds_through_queue_port():
