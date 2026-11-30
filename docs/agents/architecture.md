@@ -128,7 +128,14 @@ cross-generation stale requests, narrow allowlists, encoder arguments and
 finalised recovery with mock encoders and ephemeral local servers; it never
 launches GTK or controls a real receiver.
 
+## HLS cache root migration (#701)
+
+`paths.hls_cache_dir()` stays at the historical root until migration is safe.
+The lossless, idempotent startup plan and its test matrix are in
+[HLS cache migration](../HLS_CACHE_MIGRATION.md).
+
 ## Cast diagnostics and workers
+
 
 <!-- invariant: INV-007, INV-010 -->
 
