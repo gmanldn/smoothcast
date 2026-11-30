@@ -40,7 +40,7 @@ import state_labels
 import streamer
 
 EXIT_OK, EXIT_FAILED, EXIT_USAGE, EXIT_UNREACHABLE, EXIT_MEDIA = 0, 1, 2, 3, 4
-COMMANDS = ("cast", "pause", "resume", "stop", "seek", "status", "diagnose")
+COMMANDS = ("cast", "pause", "resume", "stop", "seek", "status", "diagnose", "clear-history")
 DEVICE_ENV = "SMOOTHCAST_DEVICE"
 _ERROR_NAMES = {EXIT_FAILED: "failed", EXIT_USAGE: "usage",
                 EXIT_UNREACHABLE: "unreachable", EXIT_MEDIA: "media"}
@@ -260,8 +260,20 @@ def cmd_diagnose(args: argparse.Namespace) -> dict:
     return {"path": str(written), "message": f"wrote {written} (paths and tokens removed; nothing was sent)"}
 
 
+def cmd_clear_history(args: argparse.Namespace) -> dict:
+    """Delete the local activity history; install identity and metadata are kept."""
+    import install_store
+    try:
+        removed = install_store.clear_activity()
+    except Exception as exc:  # noqa: BLE001 - report a clear diagnostic, never a traceback
+        raise CliError(EXIT_FAILED, f"could not clear local history: {type(exc).__name__}") from exc
+    return {"removed": removed,
+            "message": f"cleared {removed} local activity row(s); install identity kept"}
+
+
 HANDLERS = {"cast": cmd_cast, "pause": cmd_pause, "resume": cmd_resume,
-            "stop": cmd_stop, "seek": cmd_seek, "status": cmd_status, "diagnose": cmd_diagnose}
+            "stop": cmd_stop, "seek": cmd_seek, "status": cmd_status, "diagnose": cmd_diagnose,
+            "clear-history": cmd_clear_history}
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -287,6 +299,8 @@ def build_parser() -> argparse.ArgumentParser:
         sub.add_parser(name, parents=[common], help=text)
     diag = sub.add_parser("diagnose", parents=[common], help="write a redacted support bundle (nothing is sent)")
     diag.add_argument("--out", help="file to write (default: ./smoothcast-diagnostics-<time>.json)")
+    sub.add_parser("clear-history", parents=[common],
+                   help="delete the local activity history (never install identity)")
     seek = sub.add_parser("seek", parents=[common], help="seek to a position")
     seek.add_argument("time", help="seconds, MM:SS or HH:MM:SS")
     return parser

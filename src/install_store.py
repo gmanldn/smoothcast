@@ -335,6 +335,8 @@ def append_activity(event_type: str, details: dict[str, Any] | None = None,
 def clear_activity(*, path: Path | None = None) -> int:
     """Delete every local activity row (never install identity) and return the count."""
     target = Path(path) if path is not None else database_path()
+    if not target.exists():
+        return 0
     connection = _connect(target)
     try:
         connection.execute("BEGIN IMMEDIATE")
