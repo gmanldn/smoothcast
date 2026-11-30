@@ -132,6 +132,84 @@ def test_stop_ui_reports_actual_receiver_acknowledgement(stop_result, expected_t
     window.toast.assert_called_once_with(expected_toast)
 
 
+def test_late_stop_completion_keeps_replacement_playback_and_resources():
+    window = make_window(True)
+    stopped_session = window.session
+    window.stop_stream()
+    work, done, _failed = window.jobs.pop()
+    result = work()
+
+    replacement = SimpleNamespace(stop=mock.Mock())
+    window._playback_attempt = object()
+    window.session = replacement
+    window.now_playing = "next-film.mp4"
+    window.busy = True
+    done(result)
+
+    stopped_session.stop.assert_called_once_with("TV", send_stop=False)
+    assert window.session is replacement
+    assert window.now_playing == "next-film.mp4"
+    assert window.busy is True
+    window.tracker.clear.assert_not_called()
+    window._stop_monitor.assert_not_called()
+    replacement.stop.assert_not_called()
+    window.toast.assert_not_called()
+
+
+def test_late_failed_stop_reports_a_outcome_without_mutating_b():
+    window = make_window(False)
+    stopped_session = window.session
+    window.stop_stream()
+    work, done, _failed = window.jobs.pop()
+    result = work()
+
+    replacement = SimpleNamespace(stop=mock.Mock())
+    window._playback_attempt = object()
+    window.session = replacement
+    window.now_playing = "next-film.mp4"
+    window.busy = True
+    done(result)
+
+    stopped_session.stop.assert_called_once_with("TV", send_stop=False)
+    window.toast.assert_called_once_with(
+        "Stop of previous playback was not confirmed", error=True,
+    )
+    assert window.session is replacement
+    assert window.now_playing == "next-film.mp4"
+    assert window.busy is True
+    window.tracker.clear.assert_not_called()
+    window._stop_monitor.assert_not_called()
+    replacement.stop.assert_not_called()
+
+
+def test_late_stop_worker_error_is_reported_without_mutating_b():
+    window = make_window(False)
+    stopped_session = window.session
+    stopped_session.stop.side_effect = RuntimeError("receiver timed out")
+    window.stop_stream()
+    work, _done, failed = window.jobs.pop()
+    with pytest.raises(RuntimeError, match="receiver timed out"):
+        work()
+
+    replacement = SimpleNamespace(stop=mock.Mock())
+    window._playback_attempt = object()
+    window.session = replacement
+    window.now_playing = "next-film.mp4"
+    window.busy = True
+    failed("receiver timed out")
+
+    stopped_session.stop.assert_called_once_with("TV", send_stop=False)
+    window.toast.assert_called_once_with(
+        "Stop of previous playback failed: receiver timed out", error=True,
+    )
+    assert window.session is replacement
+    assert window.now_playing == "next-film.mp4"
+    assert window.busy is True
+    window.tracker.clear.assert_not_called()
+    window._stop_monitor.assert_not_called()
+    replacement.stop.assert_not_called()
+
+
 @pytest.mark.parametrize(("receiver_content_id", "expected_remote_stop"), [
     ("http://smoothcast/movie.mp4", True),
     ("https://other-app/movie.mp4", False),
