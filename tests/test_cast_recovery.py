@@ -66,6 +66,7 @@ def test_a_pair_that_failed_twice_is_never_offered_again():
     ("cast.no_supported_format", ["alternate_target"]),
     ("cast.settings_unsupported", ["alternate_target"]),
     ("cast.command_in_progress", ["retry"]),
+    ("cast.playback_unconfirmed", ["retry"]),
     ("ffmpeg.decoder_timeout", ["retry", "alternate_encoding"]),
     ("ffmpeg.decoder_failed", []),
     ("media.unavailable", []),
@@ -93,6 +94,20 @@ def test_receiver_command_timeout_uses_receiver_recovery_not_encoding_retry():
     assert code == "cast.receiver_offline"
     plan = plan_recovery(FailureContext("TV", error_code=code, targets=("Den",)))
     assert kinds(plan) == ["retry", "alternate_target"]
+
+
+def test_timeout_rejection_and_uncertain_acknowledgement_are_distinguished():
+    targets = ("Den",)
+    timeout = plan_recovery(FailureContext("TV", error_code="cast.receiver_offline", targets=targets))
+    rejection = plan_recovery(FailureContext("TV", error_code="cast.no_supported_format", targets=targets))
+    uncertain = plan_recovery(FailureContext("TV", error_code="cast.playback_unconfirmed", targets=targets))
+    # No response: retry (bounded) and offer another receiver.
+    assert kinds(timeout) == ["retry", "alternate_target"]
+    # Explicit rejection: never retry this receiver; move the cast instead.
+    assert kinds(rejection) == ["alternate_target"]
+    # Uncertain acknowledgement: verify on the TV and retry; do not convert or move.
+    assert kinds(uncertain) == ["retry"]
+    assert uncertain.steps == errors.CATALOGUE["cast.playback_unconfirmed"].steps
 
 
 @pytest.mark.parametrize("position,duration,expected", [
