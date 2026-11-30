@@ -20,8 +20,9 @@ MAX_DEPTH = 6
 MAX_ITEMS = 256
 _HEX = re.compile(r"[0-9a-f]{32}")
 _TOKEN = re.compile(r"[A-Za-z0-9:_.-]{1,128}")
-_PHASES = frozenset({"pending", "committed", "dispatched", "confirmed",
-                     "rejected", "uncertain"})
+_PRECOMMIT_PHASES = frozenset({"pending", "admitted"})
+_COMMITTED_PHASES = frozenset({"committed", "dispatched", "confirmed", "failed", "uncertain"})
+_PHASES = _PRECOMMIT_PHASES | _COMMITTED_PHASES | {"rejected", "superseded"}
 
 
 class AuthorityError(ValueError):
@@ -179,26 +180,32 @@ class Receipt:
     phase: str
     commit_index: int | None
     reason: str
+    canonical: str
+
+    def wire(self) -> dict:
+        return json.loads(self.canonical)
 
 
 def parse_receipt(raw: object) -> Receipt:
-    """Pending is not committed; confirmed is not inferred from dispatch."""
-    _canonical(raw)
+    """Validate one receipt and preserve its additive wire fields."""
+    canonical = _canonical(raw)
     if _counter(raw.get("v"), "version", 1) != 1:
         raise AuthorityError("unsupported_version")
     phase = raw.get("phase")
     if not isinstance(phase, str) or phase not in _PHASES:
         raise AuthorityError("invalid_phase")
-    index = raw.get("commit_index")
+    if "commit_index" not in raw:
+        raise AuthorityError("missing_commit_index")
+    index = raw["commit_index"]
     if index is not None:
         index = _counter(index, "commit_index", 1)
-    if phase in {"committed", "dispatched", "confirmed", "uncertain"} and index is None:
+    if phase in _COMMITTED_PHASES and index is None:
         raise AuthorityError("commit_required")
-    if phase == "pending" and index is not None:
-        raise AuthorityError("pending_not_committed")
+    if phase in _PRECOMMIT_PHASES and index is not None:
+        raise AuthorityError(f"{phase}_not_committed")
     return Receipt(
         _token(raw.get("command_id"), "command_id"),
         _counter(raw.get("term"), "term", 1),
         _counter(raw.get("config_epoch"), "config_epoch", 1),
-        phase, index, _token(raw.get("reason"), "reason"),
+        phase, index, _token(raw.get("reason"), "reason"), canonical,
     )

@@ -95,8 +95,9 @@ def test_replay_is_receipt_only_even_after_term_changes():
 
 
 @pytest.mark.parametrize("phase,index", [
-    ("pending", None), ("committed", 8), ("dispatched", 8),
-    ("confirmed", 8), ("rejected", None), ("uncertain", 8),
+    ("pending", None), ("admitted", None), ("committed", 8), ("dispatched", 8),
+    ("confirmed", 8), ("rejected", None), ("rejected", 8), ("failed", 8),
+    ("uncertain", 8), ("superseded", None), ("superseded", 8),
 ])
 def test_receipt_phases(phase, index):
     raw = dict(v=1, command_id="op-1", term=3, config_epoch=2,
@@ -106,7 +107,8 @@ def test_receipt_phases(phase, index):
 
 
 @pytest.mark.parametrize("phase,index", [
-    ("pending", 8), ("committed", None), ("dispatched", None),
+    ("pending", 8), ("admitted", 8), ("failed", None),
+    ("committed", None), ("dispatched", None),
     ("confirmed", None), ("uncertain", None), ("confirmed", True),
     ("committed", 0), ("unknown", 1),
 ])
@@ -114,3 +116,23 @@ def test_receipt_cannot_claim_impossible_phase(phase, index):
     with pytest.raises(AuthorityError):
         parse_receipt(dict(v=1, command_id="op-1", term=3, config_epoch=2,
                            phase=phase, commit_index=index, reason="ok"))
+
+
+def test_receipt_requires_explicit_nullable_commit_index():
+    with pytest.raises(AuthorityError, match="missing_commit_index"):
+        parse_receipt(dict(v=1, command_id="op-1", term=3, config_epoch=2,
+                           phase="pending", reason="ok"))
+
+
+def test_receipt_canonical_wire_retains_detached_additive_fields():
+    raw = dict(v=1, command_id="op-1", term=3, config_epoch=2,
+               phase="confirmed", commit_index=8, reason="ok", future={"flag": True})
+    receipt = parse_receipt(raw)
+    assert receipt.canonical == (
+        '{"command_id":"op-1","commit_index":8,"config_epoch":2,'
+        '"future":{"flag":true},"phase":"confirmed","reason":"ok","term":3,"v":1}'
+    )
+    assert parse_receipt(receipt.wire()) == receipt
+    receipt.wire()["future"]["flag"] = False
+    raw["future"]["flag"] = False
+    assert receipt.wire()["future"] == {"flag": True}

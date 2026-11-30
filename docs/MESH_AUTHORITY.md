@@ -43,17 +43,26 @@ authenticated room ingress; a browser is not a voting node.
 
 ## Receipts and replay
 
-A receipt includes v, command_id, term, config_epoch, phase, commit_index
-(nullable), and a stable opaque reason code. Scope responses to the
-authenticated request and room, and never infer physical playback from
-a dispatch acknowledgement.
+A receipt includes `v`, `command_id`, `term`, `config_epoch`, `phase`,
+an explicit `commit_index` (positive integer or null), and a stable opaque
+`reason` code. Scope responses to the authenticated request and room.
+Unknown additive fields survive a canonical round trip without changing
+the meaning of the known fields.
 
-- pending: accepted for consideration, no commit index.
-- committed: authoritative durable log index, not receiver success.
-- dispatched: committed command sent to its fenced executor.
-- confirmed: actual matching outcome observed.
-- rejected: admission or execution refused; index if already committed.
-- uncertain: committed action with ambiguous external outcome; never blindly retry.
+| Phase | Commit index | Meaning |
+| --- | --- | --- |
+| `pending` | Null | Submitted for consideration |
+| `admitted` | Null | Passed admission and awaits durable commit |
+| `committed` | Required | Stored in the authoritative durable log |
+| `dispatched` | Required | Sent to the fenced executor |
+| `confirmed` | Required | Matching outcome observed |
+| `failed` | Required | A committed execution has an observed failure |
+| `uncertain` | Required | A committed action has an ambiguous outcome and requires reconciliation before retry |
+| `rejected` | If committed | Admission or execution refused |
+| `superseded` | If committed | A newer intent replaced the action before execution |
+
+Commit and dispatch acknowledgements convey progress. Only a matching observed
+outcome supports confirmation.
 
 Look up replay by (room, authenticated sender, command ID) in the durable
 journal. Identical fingerprints return the stored receipt without side
