@@ -439,6 +439,7 @@ py-modules = [
     "transfer_metrics",
     "transfer_progress",
     "transfer_session",
+    "ui_dispatcher",
     "ui_theme",
     "ui_tokens",
     "update_action",

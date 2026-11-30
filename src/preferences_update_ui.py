@@ -127,8 +127,8 @@ class UpdatePreferencesMixin:
                 return runner.check()["message"]
 
             def finished(text, error) -> None:
-                GLib.idle_add(done, "The update check failed. Please try again." if error else text)
-                GLib.idle_add(self._show_install, runner.snapshot()["can_update"])
+                done("The update check failed. Please try again." if error else text)
+                self._show_install(runner.snapshot()["can_update"])
             if task_runtime.shared().submit("network", scope, run_check, finished) is None:
                 GLib.idle_add(done, "The update check could not start. Please try again.")
             return

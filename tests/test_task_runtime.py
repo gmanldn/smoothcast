@@ -4,6 +4,7 @@ import time
 import pytest
 
 import task_runtime as tr
+from ui_dispatcher import CoalescingDispatcher
 
 
 def test_result_is_delivered_through_the_dispatcher():
@@ -13,6 +14,59 @@ def test_result_is_delivered_through_the_dispatcher():
     rt.submit("network", scope, lambda s: 42, lambda r, e: got.append((r, e))).result(2)
     assert got == [(42, None)] and dispatched
     rt.shutdown()
+
+
+def test_configure_updates_an_existing_runtime_dispatcher(monkeypatch):
+    callbacks, got = [], []
+    rt = tr.Runtime()
+    monkeypatch.setattr(tr, "_SHARED", rt)
+    assert tr.configure(callbacks.append) is rt
+    future = rt.submit("network", rt.scope(), lambda _scope: 7,
+                       lambda result, _error: got.append(result))
+    assert future is not None
+    future.result(2)
+    assert got == [] and len(callbacks) == 1
+    callbacks.pop()()
+    assert got == [7]
+    rt.shutdown()
+
+
+def test_coalescing_dispatcher_batches_callbacks_and_respects_batch_limit():
+    scheduled, seen = [], []
+    dispatcher = CoalescingDispatcher(scheduled.append, batch_size=2)
+    for value in range(5):
+        dispatcher(lambda value=value: seen.append(value))
+    assert len(scheduled) == 1
+    assert scheduled.pop(0)() is False
+    assert seen == [0, 1] and len(scheduled) == 1
+    assert scheduled.pop(0)() is False
+    assert seen == [0, 1, 2, 3] and len(scheduled) == 1
+    assert scheduled.pop(0)() is False
+    assert seen == [0, 1, 2, 3, 4] and not scheduled
+
+
+def test_coalescing_dispatcher_discards_callbacks_after_shutdown():
+    scheduled, seen = [], []
+    dispatcher = CoalescingDispatcher(scheduled.append)
+    dispatcher(lambda: seen.append("pending"))
+    dispatcher.shutdown()
+    scheduled.pop(0)()
+    dispatcher(lambda: seen.append("late"))
+    assert seen == [] and not scheduled
+
+
+def test_coalescing_dispatcher_keeps_draining_after_a_callback_error():
+    scheduled, seen = [], []
+    dispatcher = CoalescingDispatcher(scheduled.append)
+
+    def fail():
+        raise ValueError("bad UI callback")
+
+    dispatcher(fail)
+    dispatcher(lambda: seen.append("still delivered"))
+    scheduled.pop()()
+    assert seen == ["still delivered"]
+    assert [str(error) for error in dispatcher.errors] == ["bad UI callback"]
 
 
 def test_errors_reach_the_owner_not_the_void():
@@ -45,12 +99,13 @@ def test_stress_slow_tasks_bound_threads_and_leave_no_workers():
     rt = tr.Runtime(limits={"network": 2})
     release = threading.Event()
     started = threading.Event()
-    live, peak, lock = [0], [0], threading.Lock()
+    live, peak, lock, worker_ids = [0], [0], threading.Lock(), set()
 
     def work(_scope):
         with lock:
             live[0] += 1
             peak[0] = max(peak[0], live[0])
+            worker_ids.add(threading.get_ident())
             if live[0] == 2:
                 started.set()
         release.wait(3)
@@ -61,18 +116,17 @@ def test_stress_slow_tasks_bound_threads_and_leave_no_workers():
         futures = [rt.submit("network", rt.scope(), work) for _ in range(100)]
         assert all(future is not None for future in futures)
         assert started.wait(2)
-        workers = [thread for thread in threading.enumerate()
-                   if thread.name.startswith("sc-network")]
-        assert len(workers) <= 2
+        assert len(worker_ids) <= 2
         release.set()
         assert all(future.result(5) is None for future in futures)
         assert peak[0] <= 2
         assert rt.shutdown(budget=1.0)
         deadline = time.monotonic() + 1.0
         while time.monotonic() < deadline and any(
-                thread.name.startswith("sc-network") for thread in threading.enumerate()):
+                thread.ident in worker_ids and thread.is_alive() for thread in threading.enumerate()):
             time.sleep(0.01)
-        assert not any(thread.name.startswith("sc-network") for thread in threading.enumerate())
+        assert not any(thread.ident in worker_ids and thread.is_alive()
+                       for thread in threading.enumerate())
     finally:
         release.set()
         rt.shutdown(budget=1.0)

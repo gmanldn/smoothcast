@@ -81,7 +81,6 @@ def test_pending_apply_disables_refresh_and_duplicate_clicks(monkeypatch):
     runtime = SimpleNamespace(scope=lambda: object(),
                               submit=lambda *args: queued.append(args) or object())
     monkeypatch.setattr(ub.task_runtime, "shared", lambda: runtime)
-    monkeypatch.setattr(ub.GLib, "idle_add", lambda fn, *args: fn(*args))
     monkeypatch.setattr(ub.Gtk, "AlertDialog", Alert)
 
     ui._clicked()
@@ -131,7 +130,6 @@ def test_available_click_shows_version_before_update_and_restart(monkeypatch):
                               submit=lambda *args: queued.append(args) or object())
     monkeypatch.setattr(ub.Gtk, "AlertDialog", Alert)
     monkeypatch.setattr(ub.task_runtime, "shared", lambda: runtime)
-    monkeypatch.setattr(ub.GLib, "idle_add", lambda fn, *args: fn(*args))
 
     ui._clicked()
 
@@ -197,7 +195,6 @@ def test_automatic_check_is_single_flight_until_completion(monkeypatch):
     runtime = SimpleNamespace(scope=lambda: object(),
                               submit=lambda *args: queued.append(args) or object())
     monkeypatch.setattr(ub.task_runtime, "shared", lambda: runtime)
-    monkeypatch.setattr(ub.GLib, "idle_add", lambda fn, *args: fn(*args))
 
     ui.refresh()
     ui.refresh()

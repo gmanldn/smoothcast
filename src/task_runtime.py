@@ -72,6 +72,11 @@ class Runtime:
                 self._scopes.add(scope)
         return scope
 
+    def configure_delivery(self, deliver: Callable[[Callable[[], None]], None]) -> None:
+        """Route future results through the application's main-context dispatcher."""
+        with self._lock:
+            self._deliver = deliver
+
     def submit(self, work_class: str, scope: Scope, fn: Callable[[Scope], object],
                on_done: Callable[[object, BaseException | None], None] | None = None) -> Future | None:
         """Run ``fn(scope)`` off-thread; ``on_done(result, error)`` is delivered via the dispatcher."""
@@ -85,8 +90,14 @@ class Runtime:
             if on_done is not None and not scope.cancelled and not self._closed:
                 def deliver():
                     if not scope.cancelled and not self._closed:
-                        on_done(result, error)
-                self._deliver(deliver)
+                        try:
+                            on_done(result, error)
+                        except Exception as exc:  # noqa: BLE001 - callback failures stay with the runtime owner
+                            self.errors.append(("delivery", exc))
+                try:
+                    self._deliver(deliver)
+                except Exception as exc:  # noqa: BLE001 - dispatcher failure is observable by the owner
+                    self.errors.append(("dispatcher", exc))
 
         with self._lock:
             if self._closed or scope.cancelled:
@@ -194,9 +205,11 @@ def shared() -> Runtime:
 
 
 def configure(deliver: Callable[[Callable[[], None]], None]) -> Runtime:
-    """Install the shared runtime with a UI dispatcher (idempotent: replaces only an unused default)."""
+    """Install or update the process runtime's result dispatcher."""
     global _SHARED
     with _SHARED_LOCK:
         if _SHARED is None:
             _SHARED = Runtime(deliver)
+        else:
+            _SHARED.configure_delivery(deliver)
         return _SHARED

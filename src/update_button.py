@@ -8,7 +8,7 @@ from __future__ import annotations
 import task_runtime
 import time
 
-from gi.repository import GLib, Gtk
+from gi.repository import Gtk
 
 CHECK_EVERY_S = 600.0
 UPDATE_TOOLTIP = "Check for a verified upgrade, review it, then install and restart."
@@ -128,7 +128,7 @@ class UpdateButton:
         rt = task_runtime.shared()
 
         def complete(_result, error):
-            GLib.idle_add(self._check_done, error)
+            self._check_done(error)
 
         # The runner owns bounded I/O; an expiring task scope could suppress
         # completion after staging took longer than the UI's former deadline.
@@ -150,8 +150,8 @@ class UpdateButton:
         rt = task_runtime.shared()
         failed = {"ok": False, "message": "The update failed."}
         if rt.submit("network", rt.scope(), lambda _s: runner.apply(confirmed=confirmed),
-                     lambda result, error: GLib.idle_add(
-                         self._done, failed if error or result is None else result)) is None:
+                     lambda result, error: self._done(
+                         failed if error or result is None else result)) is None:
             self._done(failed)
 
     def _done(self, result: dict) -> bool:
