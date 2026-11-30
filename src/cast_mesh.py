@@ -15,6 +15,7 @@ import entry_name
 import mesh_acquisition_app
 import mesh_discovery
 import mesh_service
+import task_runtime
 from version import __version__
 
 
@@ -72,17 +73,27 @@ def start(window: object, address: str) -> None:
         window._mesh = service                       # type: ignore[attr-defined]
         window._mesh_sig = None                      # type: ignore[attr-defined]
 
-        def run() -> None:
+        def run(scope: task_runtime.Scope) -> None:
+            if scope.cancelled or getattr(window, "_mesh", None) is not service:
+                return
             started = service.start()
+            if scope.cancelled or getattr(window, "_mesh", None) is not service:
+                return
             if started and remote is not None:
                 try:
                     remote.reconcile()  # stop-or-confirm workers a previous run may have left running
                 except Exception:  # noqa: BLE001 - best-effort reconcile of leftover workers
                     pass
-            if started:
+            if started and not scope.cancelled:
                 _attach_feed(window, service, portal)
 
-        threading.Thread(target=run, name="smoothcast-mesh-start", daemon=True).start()
+        runtime = task_runtime.shared()
+        scope = runtime.scope(deadline=30.0)
+        window._mesh_start_scope = scope        # type: ignore[attr-defined]
+        if runtime.spawn_daemon("mesh-start", scope, run,
+                                thread_name="smoothcast-mesh-start") is None:
+            scope.cancel()
+            stop(window)
     except Exception:  # noqa: BLE001 - mesh start must never break the app
         return
 
@@ -169,6 +180,10 @@ def stop(window: object, *, graceful: bool | None = None) -> None:
         except Exception:  # noqa: BLE001 - unknown means the normal goodbye
             graceful = True
     try:
+        start_scope = getattr(window, "_mesh_start_scope", None)
+        if start_scope is not None:
+            start_scope.cancel()
+            window._mesh_start_scope = None        # type: ignore[attr-defined]
         service = getattr(window, "_mesh", None)
         if service is not None:
             service.retire()

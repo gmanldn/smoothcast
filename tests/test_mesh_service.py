@@ -410,6 +410,78 @@ def test_app_hook_runs_the_mesh_attaches_the_feed_and_publishes_clients(monkeypa
     assert wait_for(lambda: not mesh_threads())
 
 
+def test_stop_cancels_pending_mesh_start_scope(monkeypatch, tmp_path):
+    import cast_mesh
+
+    class Scope:
+        cancelled = False
+
+        def cancel(self):
+            self.cancelled = True
+
+    class Runtime:
+        def __init__(self):
+            self.scope_value = Scope()
+            self.worker = None
+
+        def scope(self, *, deadline):
+            assert deadline == 30.0
+            return self.scope_value
+
+        def spawn_daemon(self, _name, _scope, fn, *, thread_name):
+            assert thread_name == "smoothcast-mesh-start"
+            self.worker = fn
+            return object()
+
+    class Service:
+        def __init__(self, _config):
+            self.state = "starting"
+            self.node_id = "node"
+            self.primary_listeners = []
+            self.stopped = threading.Event()
+            self.started = False
+
+        def start(self):
+            self.started = True
+            return True
+
+        def retire(self):
+            pass
+
+        def stop(self, **_kwargs):
+            self.stopped.set()
+
+    class Entry:
+        def __init__(self, *_args):
+            self.closed = threading.Event()
+
+        def close(self):
+            self.closed.set()
+
+        def apply(self, _primary):
+            pass
+
+    runtime = Runtime()
+    monkeypatch.setattr(cast_mesh.task_runtime, "shared", lambda: runtime)
+    monkeypatch.setattr(cast_mesh.mesh_service, "MeshService", Service)
+    monkeypatch.setattr(cast_mesh.entry_name, "EntryName", Entry)
+    monkeypatch.setattr(cast_mesh.mesh_service, "config_path", lambda: tmp_path / "config.json")
+    monkeypatch.setattr(cast_mesh.mesh_service, "load_settings", lambda: {
+        "enabled": True, "strict": False, "seeds": (),
+        "remote_acquisition": False, "accept_acquisition": False,
+    })
+
+    window = FakeWindow()
+    cast_mesh.start(window, LOOP)
+    service, entry = window._mesh, window._entry_name
+    cast_mesh.stop(window)
+    assert runtime.scope_value.cancelled
+    runtime.worker(runtime.scope_value)
+    assert not service.started
+    assert service.stopped.wait(2) and entry.closed.wait(2)
+    assert window._mesh is None and window._mesh_start_scope is None
+
+
 def test_mesh_reuses_an_app_owned_entry_name_and_never_closes_it(monkeypatch, tmp_path):
     import cast_mesh
     monkeypatch.setattr(svc, "load_settings",
