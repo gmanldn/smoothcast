@@ -830,3 +830,37 @@ def test_early_cast_rate_excludes_browser_preparation(tmp_path):
         assert receipt["received"] == size < total
     finally:
         uploads.close()
+
+
+def test_configured_storage_folder_routes_new_upload_managers(tmp_path, monkeypatch):
+    import storage_folder
+
+    chosen = tmp_path / "big"
+    chosen.mkdir()
+    monkeypatch.setattr(storage_folder, "configured",
+                        lambda app_root, config_file=None: chosen)
+    first = portal_uploads.UploadManager(
+        disk_usage=lambda _path: SimpleNamespace(free=10 * 1024**3))
+    assert first.root == chosen / "portal-uploads"
+
+    other = tmp_path / "other"
+    other.mkdir()
+    monkeypatch.setattr(storage_folder, "configured",
+                        lambda app_root, config_file=None: other)
+    # An already-created manager keeps the root it started with.
+    assert first.root == chosen / "portal-uploads"
+    second = portal_uploads.UploadManager(
+        disk_usage=lambda _path: SimpleNamespace(free=10 * 1024**3))
+    assert second.root == other / "portal-uploads"
+
+
+def test_unset_storage_folder_uses_the_cache_default(tmp_path, monkeypatch):
+    import paths
+    import storage_folder
+
+    monkeypatch.setattr(storage_folder, "configured",
+                        lambda app_root, config_file=None: None)
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    uploads = portal_uploads.UploadManager(
+        disk_usage=lambda _path: SimpleNamespace(free=10 * 1024**3))
+    assert uploads.root == tmp_path / "cache" / paths.APP_DIR / "portal-uploads"
