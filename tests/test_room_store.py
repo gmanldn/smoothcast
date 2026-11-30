@@ -20,6 +20,18 @@ def test_commands_emit_ordered_events_and_replay_to_the_same_queue():
     assert replay(s.events) == s.queue
 
 
+def test_snapshot_is_immutable_and_revision_is_from_same_event_prefix():
+    s = RoomStore()
+    add(s, "k1", "a")
+    before = s.snapshot()
+    add(s, "k2", "b")
+    assert before.items == (("a", "A"),)
+    assert before.revision == 1
+    after = s.snapshot()
+    assert after.items == (("a", "A"), ("b", "B"))
+    assert after.revision == 2
+
+
 def test_retry_with_same_key_is_idempotent():
     s = RoomStore()
     first = add(s, "k1", "a")
