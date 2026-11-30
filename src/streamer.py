@@ -1055,12 +1055,82 @@ def _ffprobe_cancellable(args: list[str], cancel: threading.Event, timeout: floa
             continue
 
 
+class _SharedProbe:
+    """One in-flight ffprobe shared by simultaneous consumers of the same file."""
+
+    __slots__ = ("event", "data", "_users")
+
+    def __init__(self) -> None:
+        self.event = threading.Event()
+        self.data: dict | None = None
+        self._users = 1  # the owning probe; each joining consumer adds one
+
+
+_PROBE_LOCK = threading.Lock()
+_PROBE_PENDING: dict[tuple, _SharedProbe] = {}
+
+
+def _probe_identity(path: pathlib.Path) -> tuple | None:
+    """Identity for sharing one cold probe; a changed file is a different identity."""
+    try:
+        stat = path.stat()
+    except OSError:
+        return None  # probing below reports the real failure
+    return (str(path), stat.st_dev, stat.st_ino, stat.st_size,
+            stat.st_mtime_ns, stat.st_ctime_ns)
+
+
+def _leave_probe(identity: tuple, shared: _SharedProbe) -> None:
+    """Drop the shared entry once the last consumer of this identity is done."""
+    with _PROBE_LOCK:
+        shared._users -= 1
+        if shared._users == 0:
+            _PROBE_PENDING.pop(identity, None)
+
+
 def ffprobe(path: pathlib.Path, *, cancel: threading.Event | None = None) -> MediaInfo:
-    """Probe an ordinary local file without changing its existing input policy."""
+    """Probe an ordinary local file without changing its existing input policy.
+
+    Simultaneous consumers of the same unchanged file share one ffprobe run.
+    A changed file, or a retry after a failed probe, probes again.
+    """
     media = MediaInfo(path=path)
     with contextlib.suppress(OSError):  # size is informational; probing below reports real failures
         media.size = path.stat().st_size
-    return _probe_media(media, str(path), cancel=cancel)
+    identity = _probe_identity(path)
+    if identity is None:
+        return _probe_media(media, str(path), cancel=cancel)
+    while True:
+        with _PROBE_LOCK:
+            shared = _PROBE_PENDING.get(identity)
+            if shared is None:
+                shared = _SharedProbe()
+                _PROBE_PENDING[identity] = shared
+                owner = True
+            else:
+                shared._users += 1
+                owner = False
+        if owner:
+            break
+        shared.event.wait()
+        data = shared.data
+        _leave_probe(identity, shared)
+        if data is not None:
+            _read_probe_into(media, data)
+            return media
+        # The shared probe failed; this consumer retries it as a fresh owner.
+    try:
+        data = _run_ffprobe_json(str(path), cancel=cancel)
+        _read_probe_into(media, data)
+    except Exception:
+        shared.event.set()  # wake waiting consumers so they can retry
+        _leave_probe(identity, shared)
+        raise
+    with _PROBE_LOCK:
+        shared.data = data
+    shared.event.set()
+    _leave_probe(identity, shared)
+    return media
 
 
 def ffprobe_browser(source, name: str, *, cancel: threading.Event | None = None) -> MediaInfo:
@@ -1100,8 +1170,8 @@ def _browser_encoder_input(media: MediaInfo) -> list[str]:
     return [*_browser_demuxer_args(), "-i", media.browser_source.input_url()]
 
 
-def _probe_media(media: MediaInfo, input_name: str, *,
-                 cancel: threading.Event | None, browser: bool = False) -> MediaInfo:
+def _run_ffprobe_json(input_name: str, *, cancel: threading.Event | None,
+                      browser: bool = False) -> dict:
     try:
         args = [media_tools.resolve_media_tool("ffprobe"), "-v", "error"]
         if browser:
@@ -1122,11 +1192,23 @@ def _probe_media(media: MediaInfo, input_name: str, *,
         data = json.loads(result.stdout or "{}")
         if not isinstance(data, dict):
             raise ValueError("ffprobe JSON is not an object")
-        _read_probe(media, data)
     except (ValueError, TypeError, AttributeError, ArithmeticError, RecursionError) as exc:
         # ffprobe output is untrusted (damaged file, replaced binary): any
         # malformed shape is one clear error, never a crash in the GTK thread.
         raise StreamError("ffprobe returned unusable data for this file") from exc
+    return data
+
+
+def _read_probe_into(media: MediaInfo, data: dict) -> None:
+    try:
+        _read_probe(media, data)
+    except (ValueError, TypeError, AttributeError, ArithmeticError, RecursionError) as exc:
+        raise StreamError("ffprobe returned unusable data for this file") from exc
+
+
+def _probe_media(media: MediaInfo, input_name: str, *,
+                 cancel: threading.Event | None, browser: bool = False) -> MediaInfo:
+    _read_probe_into(media, _run_ffprobe_json(input_name, cancel=cancel, browser=browser))
     return media
 
 
