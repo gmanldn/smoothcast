@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 ALLOWED = {
     "cache_privacy.py": 1,
+    # One-shot launcher receipt is exact ASCII commit data, not a Store record.
     "cast_app_lifecycle.py": 1,
     # Config saves merge per-key edits under the cross-process lock, preserve
     # corrupt/newer-schema files, and fsync the directory after replacement.
