@@ -581,6 +581,33 @@ def launched_app(installed: Path) -> Path:
     return Path(installed) / "src" / "cast_control.py"
 
 
+def prepare_generation(installed: Path, stage: Path, tip: str, *, log=print) -> bool:
+    """Export the immutable release without changing the active reference."""
+    import managed_activation
+    import managed_generations
+    import managed_source
+
+    installed = Path(installed)
+    release = installed / "releases" / tip
+    try:
+        if release.exists() or release.is_symlink():
+            managed_activation.verify_release(installed, tip)
+        else:
+            stamp = managed_source.commit_display_date(Path(stage), tip)
+            if stamp is None:
+                raise managed_source.SourceError("candidate commit date could not be verified")
+            with tempfile.TemporaryDirectory(prefix="smoothcast-generation-") as scratch:
+                entries = managed_source.export_manifest(Path(stage), tip, Path(scratch))
+                managed_source.require_free_space(installed, entries)
+                managed_generations.stage_local_snapshot(
+                    installed, Path(scratch) / "tree", tip, entries, commit_date=stamp)
+        return True
+    except (managed_activation.ActivationError, managed_source.SourceError,
+            managed_generations.StageError, OSError) as exc:
+        log(f"SmoothCast update: could not prepare the managed generation ({exc}).")
+        return False
+
+
 def install_generation(installed: Path, stage: Path, tip: str, *, log=print) -> bool:
     """Stage the candidate as a managed generation and activate it on the shared runtime.
 
@@ -591,10 +618,7 @@ def install_generation(installed: Path, stage: Path, tip: str, *, log=print) -> 
     current build (``install_update`` then uses the bootstrap installer).
     """
     import managed_activation
-    import managed_generations
     import managed_probe
-    import managed_source
-    import tempfile
     installed = Path(installed)
     runtime = managed_probe.install_runtime(installed)
     if runtime is None:
@@ -609,19 +633,8 @@ def install_generation(installed: Path, stage: Path, tip: str, *, log=print) -> 
                 return True
         except managed_activation.ActivationError:
             return False
-    else:
-        try:
-            stamp = managed_source.commit_display_date(Path(stage), tip)
-            if stamp is None:
-                raise managed_source.SourceError("candidate commit date could not be verified")
-            with tempfile.TemporaryDirectory(prefix="smoothcast-generation-") as scratch:
-                entries = managed_source.export_manifest(Path(stage), tip, Path(scratch))
-                managed_source.require_free_space(installed, entries)
-                managed_generations.stage_local_snapshot(
-                    installed, Path(scratch) / "tree", tip, entries, commit_date=stamp)
-        except (managed_source.SourceError, managed_generations.StageError, OSError) as exc:
-            log(f"SmoothCast update: could not stage the managed generation ({exc}).")
-            return False
+    if not prepare_generation(installed, stage, tip, log=log):
+        return False
     try:
         managed_activation.activate(
             installed, tip,
@@ -956,6 +969,12 @@ def handoff_and_install(installed: Path, stage: Path, tip: str, *, log=print, ti
     if previous and snapshot is None:
         log("SmoothCast update: rollback copy unavailable; leaving the running node untouched.")
         return False
+    if install is None and not prepare_generation(installed, stage, tip, log=log):
+        return False
+    # Preparing may take time. Do not ask a replacement primary to quit.
+    if install is None and pids != launch.gui_instances(all_installations=True):
+        log("SmoothCast update: primary changed while preparing; restart deferred.")
+        return False
     restart_intent.write(cache, pids[0])
     if quit_app is None:
         def quit_app():
@@ -1112,6 +1131,8 @@ def apply_staged(installed: Path, tip: str, *, wait_pid: int | None = None, stag
     snapshot = snapshot_install(Path(installed), paths.cache_dir(), log=log) if previous else None
     if previous and snapshot is None:
         log("SmoothCast update: rollback copy unavailable; current build kept.")
+        return False
+    if install is None and not prepare_generation(installed, stage, tip, log=log):
         return False
     if ready is not None:
         try:
