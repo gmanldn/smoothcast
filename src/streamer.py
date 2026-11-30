@@ -937,6 +937,32 @@ def _terminate(proc) -> None:
             pass
 
 
+# Plan (#822): record transcode start/stop/failure as typed local activity at
+# the boundaries that already exist -- the per-attempt outcome in
+# ``_end_attempt`` and the session teardown in ``stop``. Only a controlled
+# result word and a bounded duration are sent; the free-form attempt reason is
+# never forwarded, so no path, URL or receiver identifier can reach the store.
+def _transcode_outcome_event(outcome: str) -> tuple[str, str]:
+    """Map an attempt outcome to a controlled (event_type, result) pair."""
+    if outcome == "started":
+        return "transcode_start", "started"
+    if outcome == "stalled-retry-software":
+        return "transcode_failure", "stalled"
+    return "transcode_failure", "failed"
+
+
+def _record_transcode_event(event_type: str, result: str, *, duration_ms: int = 0) -> None:
+    """Best-effort transcode lifecycle activity event (#822); never raises."""
+    try:
+        import install_store
+        details = {"result": result}
+        if duration_ms > 0:
+            details["duration_ms"] = duration_ms
+        install_store.record_event(event_type, details)
+    except Exception as exc:  # noqa: BLE001 - diagnostics must never affect playback
+        _ATTEMPT_LOG.debug("transcode activity event dropped: %s", exc)
+
+
 def _duration_seconds(raw: object) -> float:
     """Parse FFprobe format/stream duration, including MKV DURATION tags."""
     if raw is None:
@@ -1739,6 +1765,7 @@ class Session:
             thread.join(timeout=1.0)
 
     _attempt = None  # per-attempt artifact folder for the encoder start in flight (#698)
+    _attempt_started = 0.0  # monotonic-ish wall clock of the current attempt (#822)
 
     def _begin_attempt(self, args: list[str], software: bool) -> str:
         """Open an attempt folder (argv, plan reason); returns the plan reason. Never raises."""
@@ -1747,6 +1774,7 @@ class Session:
                 "software encode" if software else
                 "hardware encode (VAAPI), software fallback on stall")
         self._attempt = None
+        self._attempt_started = time.time()
         try:
             import attempt_log
             self._attempt = attempt_log.begin(paths.cache_dir(), argv=[str(a) for a in args],
@@ -1758,6 +1786,9 @@ class Session:
 
     def _end_attempt(self, outcome: str, reason: str = "") -> None:
         """Keep this attempt's ffmpeg stderr tail before a retry truncates ffmpeg.log."""
+        started = getattr(self, "_attempt_started", 0.0)
+        duration_ms = max(0, int((time.time() - started) * 1000)) if started else 0
+        _record_transcode_event(*_transcode_outcome_event(outcome), duration_ms=duration_ms)
         attempt, self._attempt = self._attempt, None
         if attempt is None:
             return
@@ -1788,6 +1819,11 @@ class Session:
 
     def stop(self, device: str, *, send_stop: bool = True) -> bool:
         remote_stopped = False
+        state = self.state
+        if state is not None and state.mode == "transcode":
+            started = state.started_at
+            duration_ms = max(0, int((time.time() - started) * 1000)) if started else 0
+            _record_transcode_event("transcode_stop", "stopped", duration_ms=duration_ms)
         self._stop_sampler()
         _terminate(self.caster)
         _terminate(self.ffmpeg)
