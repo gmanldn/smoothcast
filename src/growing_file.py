@@ -46,6 +46,10 @@ class Growing:
                 raise Superseded("source changed")
             if self.cancelled:
                 raise Cancelled()
+            if self.superseded:
+                raise Superseded("source changed")
+            if offset < 0:
+                raise ValueError("negative offset")
             if offset > self.mark:
                 raise ValueError(f"gap: have {self.mark}, got offset {offset}")
             skip = self.mark - offset
@@ -57,9 +61,11 @@ class Growing:
                     f.seek(self.mark)
                     f.write(data)
                 self.mark += len(data)
-            self.last_write = self.clock()
-            self.complete = self.mark == self.total
-            self.cv.notify_all()
+                # Retransmissions are not new progress. Do not extend the
+                # stall deadline or wake readers unless the watermark moves.
+                self.last_write = self.clock()
+                self.complete = self.mark == self.total
+                self.cv.notify_all()
             return self.mark
 
     def cancel(self) -> None:
