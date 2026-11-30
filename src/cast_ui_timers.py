@@ -13,6 +13,7 @@ import castctl
 import idle_timers
 import playback_state
 import portal_status
+import settings
 import sleep_fade
 import stream_watchdog
 import streamer
@@ -140,12 +141,13 @@ class UiTimerController:
         w = self.w
         if not getattr(w, "_timers_enabled", False) or w._closing:
             return
-        sleep_armed = idle_timers.active_deadline(w.cfg.get("sleep_timer_deadline"))
+        playback = settings.PlaybackSettings.from_config(w.cfg)
+        sleep_armed = idle_timers.active_deadline(playback.sleep_deadline)
         schedule = idle_timers.timer_plan(
             mapped=bool(w.get_mapped()), playing=w._ui_playing(),
             monitoring=w.monitor is not None, foreground=bool(w.is_active()),
             has_sleep=sleep_armed,
-            fade_enabled=bool(sleep_fade.valid_seconds(w.cfg.get("sleep_fade_seconds"))),
+            fade_enabled=bool(sleep_fade.valid_seconds(playback.sleep_fade_seconds)),
             fade_active=w._sleep_fader.phase is not None,
             transcoding=bool(w.session and getattr(w.session, "mode", None) == "transcode"
                              and getattr(w.session, "state", None)),
@@ -189,7 +191,8 @@ class UiTimerController:
     def _scheduled_sleep_tick(self) -> bool:
         w = self.w
         w._sleep_tick()
-        if idle_timers.active_deadline(w.cfg.get("sleep_timer_deadline")):
+        playback = settings.PlaybackSettings.from_config(w.cfg)
+        if idle_timers.active_deadline(playback.sleep_deadline):
             return True
         w._timer_ids.pop("sleep", None)
         w._timer_periods["sleep"] = None
@@ -198,8 +201,9 @@ class UiTimerController:
     def _scheduled_fade_tick(self) -> bool:
         w = self.w
         w._sleep_fade_tick()
-        armed = idle_timers.active_deadline(w.cfg.get("sleep_timer_deadline"))
-        fade = bool(sleep_fade.valid_seconds(w.cfg.get("sleep_fade_seconds")))
+        playback = settings.PlaybackSettings.from_config(w.cfg)
+        armed = idle_timers.active_deadline(playback.sleep_deadline)
+        fade = bool(sleep_fade.valid_seconds(playback.sleep_fade_seconds))
         if (armed and fade) or w._sleep_fader.phase is not None:
             return True
         w._timer_ids.pop("fade", None)
@@ -234,7 +238,7 @@ class UiTimerController:
 
     def _sleep_tick(self) -> bool:
         w = self.w
-        deadline = w.cfg.get("sleep_timer_deadline", 0.0)
+        deadline = settings.PlaybackSettings.from_config(w.cfg).sleep_deadline
         if not playback_state.timer_expired(deadline, time.time()):
             return True
         if w.busy:

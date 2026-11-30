@@ -132,7 +132,8 @@ def test_real_window_timer_callbacks_under_fake_glib_clock():
     )
     clock = Clock()
     namespace = {"GLib": clock, "idle_timers": idle_timers, "sleep_fade": sleep_fade,
-                 "stream_watchdog": __import__("stream_watchdog")}
+                 "stream_watchdog": __import__("stream_watchdog"),
+                 "settings": __import__("settings")}
     exec(compile(code, "<headless-timers>", "exec"), namespace)  # noqa: S102
     window = namespace["Window"]()
     window.w = window

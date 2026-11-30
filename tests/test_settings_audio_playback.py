@@ -13,6 +13,14 @@ def test_corrupt_values_fall_back_instead_of_crashing():
     assert s.audio == st.AudioSettings() and s.playback == st.PlaybackSettings()
 
 
+def test_sleep_deadline_is_armed_only_for_a_finite_positive_value():
+    assert st.Settings.from_config({}).playback.sleep_deadline == 0.0
+    for bad in (None, "x", float("nan"), float("inf"), -5, 0, True):
+        assert st.PlaybackSettings.from_config({"sleep_timer_deadline": bad}).sleep_deadline == 0.0
+    assert st.PlaybackSettings.from_config({"sleep_timer_deadline": "1700000000"}).sleep_deadline == 1700000000.0
+    assert st.PlaybackSettings.from_config({"sleep_timer_deadline": 42}).sleep_deadline == 42.0
+
+
 def test_out_of_range_values_are_clamped():
     s = st.Settings.from_config({"playback_speed": 99, "audio_gain": -5, "sleep_fade_seconds": 9999})
     assert (s.playback.speed, s.audio.gain, s.playback.sleep_fade_seconds) == (4.0, 0.0, 600)
