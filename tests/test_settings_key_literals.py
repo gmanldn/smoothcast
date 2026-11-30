@@ -1,0 +1,98 @@
+"""Ratchet: new config reads go through the typed ``settings`` groups (#693).
+
+``settings.py`` owns the declared config keys and their defaults. New call sites
+must read a group instead of another string-literal ``cfg.get("...")``; existing
+offenders are counted here and may only go down. The count is not lower-bounded
+so concurrent migrations can remove entries without breaking this gate.
+"""
+from __future__ import annotations
+
+import ast
+import re
+import sys
+from pathlib import Path
+
+SRC = Path(__file__).resolve().parents[1] / "src"
+SETTINGS = SRC / "settings.py"
+KEY = re.compile(r"""\bcfg\.get\(\s*["']([A-Za-z0-9_]+)["']""")
+
+BASELINE = {
+    "src/bookmark_ui.py": 9,
+    "src/cast_av.py": 10,
+    "src/cast_control.py": 3,
+    "src/cast_discovery.py": 8,
+    "src/cast_lifecycle.py": 3,
+    "src/cast_path.py": 5,
+    "src/cast_portal.py": 4,
+    "src/cast_portal_host.py": 1,
+    "src/cast_portal_room.py": 5,
+    "src/cast_queue.py": 1,
+    "src/cast_retry_ui.py": 4,
+    "src/cast_session.py": 8,
+    "src/cast_session_controls.py": 2,
+    "src/cast_settings.py": 7,
+    "src/cast_subtitle_files.py": 6,
+    "src/cast_ui_timers.py": 6,
+    "src/idle_slate.py": 2,
+    "src/join_slate_ui.py": 1,
+    "src/library_folders.py": 1,
+    "src/link_diagnostics.py": 1,
+    "src/mesh_acquisition_app.py": 1,
+    "src/notifications.py": 1,
+    "src/panel_ui.py": 1,
+    "src/preferences_tracks_ui.py": 3,
+    "src/preferences_ui.py": 4,
+    "src/preferences_update_ui.py": 3,
+    "src/queue_prewarm_ui.py": 3,
+    "src/streamer.py": 5,
+    "src/update_facts.py": 1,
+    "src/video_settings.py": 1,
+    "src/watch_history.py": 2,
+}
+
+
+def _literal_keys(path: Path) -> list[str]:
+    return KEY.findall(path.read_text(encoding="utf-8"))
+
+
+def _code_literal_keys(path: Path) -> list[str]:
+    """Literal ``cfg.get("...")`` keys in executable code (ignores comments/docstrings)."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    keys = []
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "get"
+                and isinstance(node.func.value, ast.Name)
+                and node.func.value.id == "cfg"):
+            continue
+        if (node.args and isinstance(node.args[0], ast.Constant)
+                and isinstance(node.args[0].value, str)):
+            keys.append(node.args[0].value)
+    return keys
+
+
+def _counts() -> dict[str, int]:
+    found = {}
+    for path in sorted(SRC.rglob("*.py")):
+        if path == SETTINGS:
+            continue
+        count = len(_literal_keys(path))
+        if count:
+            found[path.relative_to(SRC.parent).as_posix()] = count
+    return found
+
+
+def test_no_new_cfg_get_key_literals():
+    grown = {name: count for name, count in _counts().items()
+             if count > BASELINE.get(name, 0)}
+    assert not grown, (
+        "read these keys through a settings group instead of cfg.get(\"...\"): "
+        f"{grown}")
+
+
+def test_settings_groups_only_read_declared_defaults():
+    sys.path.insert(0, str(SRC))
+    import cast_widgets
+
+    unknown = sorted(set(_code_literal_keys(SETTINGS)) - set(cast_widgets.DEFAULTS))
+    assert not unknown, f"settings.py reads undeclared defaults: {unknown}"
