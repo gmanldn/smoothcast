@@ -6,6 +6,7 @@ are explicit so callers can run disk work in an existing background worker.
 from __future__ import annotations
 
 import paths
+import store
 from collections.abc import Mapping
 from datetime import datetime, timezone
 import json
@@ -14,7 +15,6 @@ import os
 from pathlib import Path
 import statistics
 import sys
-import tempfile
 import threading
 import time
 
@@ -163,16 +163,18 @@ def _safe_summary(value: object) -> dict | None:
 
 
 def recent(path: str | Path | None = None, *, now: float | None = None) -> list[dict]:
-    """Load bounded, allow-listed recent summaries; invalid files return empty."""
+    """Load bounded, allow-listed recent summaries; invalid files return empty.
+
+    Reads go through ``store.Store``: a missing, corrupt or foreign-schema file
+    reads as ``{}`` (never raises), and a corrupt one is quarantined.
+    """
     target = Path(path) if path is not None else default_path()
     try:
         if target.stat().st_size > MAX_FILE_BYTES:
             return []
-        document = json.loads(target.read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, json.JSONDecodeError):
+    except OSError:
         return []
-    if not isinstance(document, dict) or document.get("schema") != SCHEMA_VERSION:
-        return []
+    document = store.Store(target, SCHEMA_VERSION).read()
     rows = document.get("sessions")
     if not isinstance(rows, list):
         return []
@@ -226,20 +228,9 @@ def _append_locked(summary: Mapping, path: str | Path | None, *, now: float | No
     encoded = json.dumps(document, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
     if len(encoded) > MAX_FILE_BYTES:
         raise ValueError("Reliability summary store exceeds its size limit")
-    target.parent.mkdir(parents=True, exist_ok=True)
-    handle = tempfile.NamedTemporaryFile(mode="wb", prefix=".reliability-", suffix=".tmp",
-                                         dir=target.parent, delete=False)
-    temporary = Path(handle.name)
-    try:
-        with handle:
-            handle.write(encoded)
-            handle.flush()
-            os.fsync(handle.fileno())
-        if os.name != "nt":
-            os.chmod(temporary, 0o600)
-        os.replace(temporary, target)
-    finally:
-        temporary.unlink(missing_ok=True)
+    # Atomic, fsynced, owner-only write with _schema framing (#701).
+    if not store.Store(target, SCHEMA_VERSION).write(document):
+        raise OSError(f"could not write reliability store {target}")
     return target
 
 
