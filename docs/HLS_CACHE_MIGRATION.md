@@ -10,15 +10,17 @@ is `paths.cache_dir()` (XDG-aware on POSIX, `LOCALAPPDATA` on Windows).
    when no HLS generation is marked active. A live session keeps the legacy
    root for its whole lifetime.
 2. Probe both roots. If the target already holds a migration marker, stop.
-   Otherwise build the target beside it and rename the legacy tree when both
-   are on one filesystem; across filesystems copy to a temp sibling, fsync
-   files and the directory, verify byte sizes and file digests, then rename.
-3. Write the marker last, containing schema, source path, completion time and
-   the verified digest. Re-running after an interruption resumes from the temp
-   sibling; a failed copy leaves the legacy tree intact and usable.
-4. Keep the legacy tree until one successful startup and session use the
-   target; only then remove it. Never follow symlinks or junctions and keep
-   0700/0600 ownership on both platforms.
+   Otherwise copy the legacy tree into a temp sibling, fsync files and the
+   directory, verify byte sizes and file digests, then rename the temp sibling
+   onto the target. Copy-only keeps an active playlist readable at the legacy
+   path for the whole compatibility window.
+3. Write the marker last, containing schema, source path, completion time,
+   digest and file count. Re-running after an interruption discards the
+   incomplete temp sibling and retries; a failed copy leaves the legacy tree
+   intact and usable. The source is never deleted.
+4. Keep the legacy tree until a later retirement slice proves a successful
+   startup and session on the target. Never follow symlinks or junctions and
+   keep 0700/0600 ownership on both platforms.
 5. Roll back to the legacy root if the target cannot be created or verified.
 
 ## Tests
