@@ -431,6 +431,7 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
             return
         restart_token = object()
         self._restart_token = restart_token
+        self._refresh_controls()
         attempt = getattr(self, "_playback_attempt", None)
 
         def restart_is_current() -> bool:

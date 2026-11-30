@@ -497,13 +497,14 @@ def run_mutation(controller: object, fence: CommandFence,
                 owner=controller._device())
     command_trace.stage("fenced")
     revision = fence.snapshot()[1]
-    # A cancellable cast preparation is the one busy operation Stop may interrupt.
+    action = envelope.action
+    dlna_cancel = getattr(controller, "_dlna_cancel", None)
+    restart_pending = getattr(controller, "_restart_token", None) is not None
     if getattr(controller, "busy", False) and not (
-            envelope.action == "stop" and getattr(controller, "_dlna_cancel", None) is not None):
+            action == "stop" and (dlna_cancel is not None or restart_pending)):
         raise CommandError(409, "SmoothCast is finishing another command",
                            revision=revision, code="cast.command_in_progress")
     command_trace.stage("dispatched")
-    action = envelope.action
     # Preconditions come from controller state, never from the desktop's GTK
     # widget sensitivity: a stale control must not reject a remote command.
     preview_path = getattr(controller, "_preview_path", None)
@@ -516,7 +517,7 @@ def run_mutation(controller: object, fence: CommandFence,
     elif action == "stop":
         if not action_state.can_stop(controller.device_state, controller.session,
                                      controller.external, preview_path, controller.busy,
-                                     getattr(controller, "_dlna_cancel", None)):
+                                     dlna_cancel, restart_pending=restart_pending):
             raise CommandError(409, "Nothing SmoothCast can stop right now", revision=revision)
         controller.stop_stream()
         message = "Stop requested; the dashboard will refresh with receiver state."

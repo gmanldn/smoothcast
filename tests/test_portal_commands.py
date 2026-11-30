@@ -483,11 +483,12 @@ def test_per_participant_command_cap_preserves_a_second_guests_admission():
         release.set()
         dispatcher.close()
 
-def test_busy_cast_preparation_accepts_stop_but_not_other_transport():
+@pytest.mark.parametrize("cancel_attribute", ["_dlna_cancel", "_restart_token"])
+def test_busy_cancellable_operation_accepts_stop_but_not_other_transport(cancel_attribute):
     fence = commands.CommandFence()
     window = FakeWindow(fence)
     window.busy = True
-    window._dlna_cancel = threading.Event()
+    setattr(window, cancel_attribute, object())
     session_id, revision, _ = fence.snapshot()
     for action in ("play_pause", "seek"):
         with pytest.raises(commands.CommandError) as error:

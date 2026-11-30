@@ -204,6 +204,8 @@ def test_invalid_saved_choice_keeps_original_cast_running(kind, tmp_path):
     session.start_transcode.assert_not_called()
     assert window.session is session
     assert window.tracker.playing is True
+    window._refresh_controls.assert_called_once()
+    window._refresh_controls.reset_mock()
     window.busy = True
     failed(str(problem.value))
     assert window.busy is False

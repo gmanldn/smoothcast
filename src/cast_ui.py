@@ -1474,7 +1474,9 @@ class UiMixin(PanelMixin, BookmarkUiMixin):
         else:
             self.cast_button.remove_css_class("primary-action")
             self.open_button.add_css_class("primary-action")
-        self.stop_tv_button.set_sensitive(active and not busy)
+        restart_pending = getattr(self, "_restart_token", None) is not None
+        self.stop_tv_button.set_sensitive(
+            (active and not busy) or (restart_pending and self.session is not None and not self.external))
         local_ready = action_state.local_preview_ready(
             self._preview_path, self.session, self.external)
         can_play = action_state.can_play_pause(
@@ -1486,7 +1488,7 @@ class UiMixin(PanelMixin, BookmarkUiMixin):
         self.play_button.set_sensitive(can_play)
         self.stop_button.set_sensitive(action_state.can_stop(
             self.device_state, self.session, self.external, self._preview_path,
-            busy, self._dlna_cancel))
+            busy, self._dlna_cancel, restart_pending=restart_pending))
         can_seek = not busy and ((online and not self.external and self.tracker.known and active)
                                  or (local_ready and bool(self.media and self.media.duration)))
         for button in (self.start_button, self.back10_button, self.back30_button,
