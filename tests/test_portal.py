@@ -1829,13 +1829,15 @@ def test_cast_upload_keeps_the_guest_filename_in_the_queue(tmp_path):
 def test_slow_host_early_cast_succeeds_on_a_later_chunk_over_http(tmp_path):
     import portal_uploads
 
-    uploads = portal_uploads.UploadManager(tmp_path / "uploads", early_cast_min_bytes=1)
+    now = [1000.0]
+    uploads = portal_uploads.UploadManager(tmp_path / "uploads", early_cast_min_bytes=1,
+                                           clock=lambda: now[0])
     rig = PortalRig(uploads)
     try:
         _, guest, cookie = login(rig)
         auth = {"cookie": cookie, "csrf": guest["csrf"], "origin": f"http://{rig.host}"}
         status, raw, _ = rig.request("POST", "/api/uploads",
-                                     {"name": "clip.mkv", "size": 9, "queue": False}, **auth)
+                                     {"name": "clip.mkv", "size": 12, "queue": False}, **auth)
         path = "/api/uploads/" + decode(raw)["id"]
         def put(body, rng):
             return decode(rig.request(
@@ -1843,9 +1845,13 @@ def test_slow_host_early_cast_succeeds_on_a_later_chunk_over_http(tmp_path):
                 content_type="application/octet-stream")[1])
         with mock.patch.object(rig.server, "dispatch",
                                side_effect=portal.PortalRequestError(503, "SmoothCast did not respond in time")):
-            first = put(b"abc", "bytes 0-2/9")
+            first = put(b"abc", "bytes 0-2/12")
         assert first["ready_to_cast"] is True and first["early_cast_accepted"] is False
-        second = put(b"def", "bytes 3-5/9")
+        # A fast next chunk must not flood the busy host with another cast.
+        fast = put(b"def", "bytes 3-5/12")
+        assert fast["ready_to_cast"] is False and fast["received"] == 6
+        now[0] += portal_uploads.EARLY_CAST_RETRY_INTERVAL
+        second = put(b"ghi", "bytes 6-8/12")
         assert second["ready_to_cast"] is True and second["early_cast_accepted"] is True
         assert rig.calls[-1][1]["early"] is True
         assert uploads.by_id(second["id"])["phase"] == "casting"
