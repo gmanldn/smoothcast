@@ -27,6 +27,7 @@ from typing import Callable
 
 import action_state
 import actions
+import portal_tracks
 import command_trace
 import picture_adjustments
 
@@ -136,15 +137,17 @@ def _payload(action: str, value: object) -> dict:
             raise CommandError(400, "Volume must be from 0 to 100")
         return {"value": level}
     if action == "audio_track":
-        track = value.get("value")
-        if type(track) is not int or not -1 <= track <= 4096:
+        track_id = value.get("track_id")
+        if not isinstance(track_id, str) or not (
+                track_id == "off" or re.fullmatch(r"t[0-9a-f]{12}", track_id)):
             raise CommandError(400, "Audio track selection is invalid")
-        return {"value": track}
+        return {"track_id": track_id}
     if action == "subtitle_track":
-        track = value.get("value")
-        if type(track) is not int or not -1 <= track <= 4096:
+        track_id = value.get("track_id")
+        if not isinstance(track_id, str) or not (
+                track_id == "off" or re.fullmatch(r"t[0-9a-f]{12}", track_id)):
             raise CommandError(400, "Subtitle track selection is invalid")
-        return {"value": track}
+        return {"track_id": track_id}
     if action == "picture":
         key = value.get("key")
         setting = value.get("value")
@@ -559,21 +562,37 @@ def run_mutation(controller: object, fence: CommandFence,
         message = "Mute change requested; the dashboard will refresh with receiver state."
     elif action == "audio_track":
         media = getattr(controller, "media", None)
-        if not action_state.can_select_audio_track(
-                controller.session, controller.external, controller.busy, media):
-            raise CommandError(409, "Audio-track selection is unavailable for this playback",
+        can_change = action_state.can_select_audio_track(
+            controller.session, controller.external, controller.busy, media)
+        state = getattr(getattr(controller, "session", None), "state", None)
+        media_matches = bool(media is not None and state is not None
+                             and str(getattr(media, "path", "")) == state.file)
+        index, reason = portal_tracks.resolve_choice(
+            media, media_matches, media_key=str(getattr(media, "path", "")),
+            generation=envelope.expected_session_id, kind="audio",
+            requested=envelope.payload["track_id"], can_change=can_change)
+        if index == -1:
+            raise CommandError(409, reason or "Audio-track selection is unavailable for this playback",
                                revision=revision)
-        if not controller._apply_audio_track_choice(envelope.payload["value"]):
+        if not controller._apply_audio_track_choice(-1 if index is None else index):
             raise CommandError(409, "Audio-track selection is unavailable for this playback",
                                revision=revision)
         message = "Soundtrack change requested; the dashboard will refresh with receiver state."
     elif action == "subtitle_track":
         media = getattr(controller, "media", None)
-        if not action_state.can_select_subtitle_track(
-                controller.session, controller.external, controller.busy, media):
-            raise CommandError(409, "Subtitle-track selection is unavailable for this playback",
+        can_change = action_state.can_select_subtitle_track(
+            controller.session, controller.external, controller.busy, media)
+        state = getattr(getattr(controller, "session", None), "state", None)
+        media_matches = bool(media is not None and state is not None
+                             and str(getattr(media, "path", "")) == state.file)
+        index, reason = portal_tracks.resolve_choice(
+            media, media_matches, media_key=str(getattr(media, "path", "")),
+            generation=envelope.expected_session_id, kind="subtitle",
+            requested=envelope.payload["track_id"], can_change=can_change)
+        if index == -1:
+            raise CommandError(409, reason or "Subtitle-track selection is unavailable for this playback",
                                revision=revision)
-        if not controller._apply_subtitle_track_choice(envelope.payload["value"]):
+        if not controller._apply_subtitle_track_choice(-1 if index is None else index):
             raise CommandError(409, "Subtitle-track selection is unavailable for this playback",
                                revision=revision)
         message = "Subtitle-track change requested; the dashboard will refresh with receiver state."

@@ -296,14 +296,23 @@ class PortalController:
             session_state = getattr(w.session, "state", None) if w.session is not None else None
             media_matches = bool(media is not None and session_state is not None
                                  and str(getattr(media, "path", "")) == session_state.file)
-            audio_tracks = portal_tracks.audio_tracks(media, media_matches)
+            fence = getattr(w, "_portal_fence", None)
+            track_generation = fence.snapshot()[0] if fence is not None else ""
+            media_key = str(getattr(media, "path", "")) if media is not None else ""
+            raw_audio_tracks = portal_tracks.audio_tracks(media, media_matches)
             can_select_audio_track = bool(
-                audio_tracks and action_state.can_select_audio_track(
+                raw_audio_tracks and action_state.can_select_audio_track(
                     w.session, w.external, w.busy, media))
-            subtitle_tracks = portal_tracks.subtitle_tracks(media, media_matches)
+            raw_subtitle_tracks = portal_tracks.subtitle_tracks(media, media_matches)
             can_select_subtitle_track = bool(
-                subtitle_tracks and action_state.can_select_subtitle_track(
+                raw_subtitle_tracks and action_state.can_select_subtitle_track(
                     w.session, w.external, w.busy, media))
+            track_set = portal_tracks.choices(
+                media, media_matches, media_key=media_key, generation=track_generation,
+                audio_selected=(getattr(session_state, "audio_track_index", -1)
+                                if session_state is not None else -1),
+                subtitle_selected=(getattr(session_state, "embedded_subtitle_index", -1)
+                                   if session_state is not None else -1))
             picture, picture_bounds, can_adjust_picture = portal_picture.picture_state(
                 w, media, media_matches)
             kind = ("video" if getattr(media, "has_video", False) else
@@ -338,13 +347,11 @@ class PortalController:
                 "can_play_pause": active and action_state.can_play_pause(
                     w.device_state, w.session, w.external, None, w.busy),
                 "can_seek": can_seek,
-                "audio_tracks": audio_tracks,
-                "selected_audio_track": (getattr(session_state, "audio_track_index", -1)
-                                          if session_state is not None else -1),
+                "audio_tracks": track_set["audio"],
+                "selected_audio_track": next((t["id"] for t in track_set["audio"] if t["selected"]), "off"),
                 "can_select_audio_track": can_select_audio_track,
-                "subtitle_tracks": subtitle_tracks,
-                "selected_subtitle_track": (getattr(session_state, "embedded_subtitle_index", -1)
-                                            if session_state is not None else -1),
+                "subtitle_tracks": track_set["subtitle"],
+                "selected_subtitle_track": next((t["id"] for t in track_set["subtitle"] if t["selected"]), "off"),
                 "can_select_subtitle_track": can_select_subtitle_track,
                 "picture": picture,
                 "picture_bounds": picture_bounds,
