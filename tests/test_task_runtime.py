@@ -104,6 +104,20 @@ def test_concurrency_is_bounded_per_class():
     rt.shutdown()
 
 
+def test_reserved_network_probe_lane_is_independent_of_regular_network_load():
+    rt = tr.Runtime(limits={"network": 1, "network_probe": 1})
+    release = threading.Event()
+    probe_started = threading.Event()
+    try:
+        rt.submit("network", rt.scope(), lambda _scope: release.wait(2))
+        probe = rt.submit("network_probe", rt.scope(), lambda _scope: probe_started.set())
+        assert probe is not None and probe.result(1) is None
+        assert probe_started.is_set()
+    finally:
+        release.set()
+        rt.shutdown()
+
+
 def test_stress_slow_tasks_bound_threads_and_leave_no_workers():
     rt = tr.Runtime(limits={"network": 2})
     release = threading.Event()

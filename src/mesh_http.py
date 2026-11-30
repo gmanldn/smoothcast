@@ -2,7 +2,7 @@
 
 Implements the ``request`` half of ``mesh_ports.Transport`` for production:
 a tiny stdlib HTTP server bound to the private interface (``POST /mesh/v1/rpc``)
-and a small thread pool for outgoing calls, so the mesh loop never blocks on a
+and scoped shared-runtime workers for outgoing calls, so the mesh loop never blocks on a
 socket. Incoming payloads are handed to the mesh loop thread and answered from
 there, keeping every mesh callback serial. Only private-LAN sources are served;
 bodies are capped; concurrency is capped. Pinned-certificate HTTPS for users who
@@ -11,7 +11,7 @@ want it is the optional ``mesh_transport`` path (#358). GTK-free.
 from __future__ import annotations
 
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future
 import http.client
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import threading
@@ -77,6 +77,9 @@ class HttpRpc:
         self._inbound_probe_slots = threading.BoundedSemaphore(MAX_INBOUND_PROBE_PENDING)
         self._client_slots = threading.BoundedSemaphore(MAX_CLIENT_PENDING)
         self._probe_slots = threading.BoundedSemaphore(MAX_PROBE_PENDING)
+        self._client_lock = threading.Lock()
+        self._client_scopes: dict[Future, task_runtime.Scope] = {}
+        self._pending_client_scopes: set[task_runtime.Scope] = set()
         self._closed = False
         outer = self
 
@@ -134,10 +137,6 @@ class HttpRpc:
             self._server.server_close()
             raise RuntimeError("mesh HTTP server runtime is closed")
         self._thread = thread
-        self._pool = ThreadPoolExecutor(max_workers=CLIENT_WORKERS,
-                                        thread_name_prefix="smoothcast-mesh-rpc")
-        self._probe_pool = ThreadPoolExecutor(max_workers=PROBE_WORKERS,
-                                              thread_name_prefix="smoothcast-mesh-probe")
 
     # -- server side ---------------------------------------------------------
     def set_handler(self, handler: Callable[[str, bytes], bytes | None] | None) -> None:
@@ -196,8 +195,6 @@ class HttpRpc:
                 callback: Callable[[bytes | None, str | None], None],
                 timeout: float = 3.0) -> None:
         host, _, port = address.partition(":")
-        if self._closed:
-            return
         if not port.isdigit() or not mesh_model.is_lan_address(host):
             self._post_result(callback, None, "unreachable")
             return
@@ -208,8 +205,15 @@ class HttpRpc:
         # this grants no additional network permission or authority.
         probe = payload.startswith(_PROBE_PREFIXES)
         slots = self._probe_slots if probe else self._client_slots
-        pool = self._probe_pool if probe else self._pool
-        if not slots.acquire(blocking=False):
+        work_class = "network_probe" if probe else "network"
+        with self._client_lock:
+            if self._closed:
+                return
+            accepted = slots.acquire(blocking=False)
+            if accepted:
+                scope = self._runtime.scope(deadline=max(0.01, timeout))
+                self._pending_client_scopes.add(scope)
+        if not accepted:
             self._post_result(callback, None, "busy")
             return
         deadline = time.monotonic() + timeout
@@ -238,30 +242,59 @@ class HttpRpc:
             finally:
                 conn.close()
 
-        def deliver(future: object) -> None:
+        def guarded(_scope: task_runtime.Scope) -> tuple[bytes | None, str | None]:
+            try:
+                return work()
+            except Exception:  # noqa: BLE001 - transport exceptions become a failed reply
+                return None, "failed"
+
+        def deliver(future: Future) -> None:
+            with self._client_lock:
+                completed_scope = self._client_scopes.pop(future, None)
+            if completed_scope is not None:
+                completed_scope.cancel()
             slots.release()
             try:
-                reply, error = future.result()          # type: ignore[attr-defined]
+                result = future.result()
+                reply, error = result if result is not None else (
+                    None, "closed" if self._closed else "timeout")
             except Exception:  # noqa: BLE001 - future failure becomes a failed reply
                 reply, error = None, "failed"
             self._post_result(callback, reply, error)
 
-        try:
-            future = pool.submit(work)
-        except RuntimeError:
+        future = self._runtime.submit(work_class, scope, guarded)
+        if future is None:
+            with self._client_lock:
+                self._pending_client_scopes.discard(scope)
+            scope.cancel()
             slots.release()
             self._post_result(callback, None, "closed")
         else:
+            with self._client_lock:
+                self._pending_client_scopes.discard(scope)
+                if not self._closed:
+                    self._client_scopes[future] = scope
+                else:
+                    scope.cancel()
+                    future.cancel()
             future.add_done_callback(deliver)
 
     def close(self) -> None:
         if self._closed:
             return
-        self._closed = True
+        with self._client_lock:
+            if self._closed:
+                return
+            self._closed = True
+            active = tuple(self._client_scopes.items())
+            pending = tuple(self._pending_client_scopes)
         self._handler = None
         self._server.shutdown()
         self._server_scope.cancel()
         self._server.server_close()
         self._thread.join(2)
-        self._pool.shutdown(wait=False, cancel_futures=True)
-        self._probe_pool.shutdown(wait=False, cancel_futures=True)
+        for scope in pending:
+            scope.cancel()
+        for future, scope in active:
+            scope.cancel()
+            future.cancel()

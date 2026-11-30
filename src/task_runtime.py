@@ -14,7 +14,7 @@ import weakref
 from concurrent.futures import Future, ThreadPoolExecutor
 from typing import Callable
 
-LIMITS = {"network": 4, "disk": 2, "cpu": 2, "media": 2}
+LIMITS = {"network": 4, "network_probe": 2, "disk": 2, "cpu": 2, "media": 2}
 
 
 class Cancelled(Exception):
