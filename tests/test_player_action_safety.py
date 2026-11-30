@@ -120,7 +120,7 @@ class PlayerActionSafetyTests(unittest.TestCase):
         self.assertIn('app.loop-all', self.methods["_build_menu"])
         self.assertIn('app.shuffle-queue', self.methods["_build_menu"])
         self.assertIn(
-            'repeat_all=bool(self.cfg.get("loop_all"))',
+            "repeat_all=playback.loop_all",
             self.methods["_on_finished"],
         )
         shuffle = self.methods["_shuffle_queue"]
