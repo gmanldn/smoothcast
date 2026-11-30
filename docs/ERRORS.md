@@ -377,6 +377,50 @@ Codes are never translated. See [UX copy](UX_COPY.md) for the voice.
   2. Restart the receiver if it keeps failing.
   3. Choose a Google Cast target instead.
 
+<a id="errors-dlna-renderer-malformed"></a>
+## `dlna.renderer_malformed`
+
+- Severity: warning; retryable: yes
+- Message: That DLNA receiver address is not valid.
+- Try:
+  1. Choose the receiver again from the list.
+  2. If you typed an address, check it for typos.
+
+<a id="errors-dlna-renderer-untrusted"></a>
+## `dlna.renderer_untrusted`
+
+- Severity: warning; retryable: no
+- Message: SmoothCast will not use a receiver address outside your local network.
+- Try:
+  1. Choose a receiver on the same local network.
+  2. Turn off any VPN that changes your network.
+
+<a id="errors-dlna-description-invalid"></a>
+## `dlna.description_invalid`
+
+- Severity: warning; retryable: yes
+- Message: The DLNA receiver sent a description SmoothCast could not read.
+- Try:
+  1. Retry the action.
+  2. Restart the receiver if it keeps failing.
+  3. Choose another receiver.
+
+<a id="errors-dlna-not-renderer"></a>
+## `dlna.not_renderer`
+
+- Severity: warning; retryable: no
+- Message: That device is not a DLNA media renderer.
+- Try:
+  1. Choose a media renderer from the receiver list.
+
+<a id="errors-dlna-no-transport"></a>
+## `dlna.no_transport`
+
+- Severity: warning; retryable: no
+- Message: The receiver does not support DLNA playback control (AVTransport).
+- Try:
+  1. Choose another receiver.
+
 <a id="errors-network-port-in-use"></a>
 ## `network.port_in_use`
 
