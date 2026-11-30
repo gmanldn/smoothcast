@@ -13,6 +13,7 @@ from typing import Callable
 
 import command_trace
 import failure_boundary
+import task_runtime
 
 # (workers, waiting jobs).  Short control/status work cannot queue behind
 # FFmpeg conversion or library scanning.  No new runtime dependency.
@@ -102,6 +103,8 @@ class WorkDomains:
             raise ValueError("Every work domain needs workers >= 1 and queue >= workers")
         self._queues = {name: Queue(maxsize=pending) for name, (_, pending) in specs.items()}
         self._workers = {name: [] for name in specs}
+        self._worker_scopes = {name: [] for name in specs}
+        self._runtime = task_runtime.shared()
         self._limits = specs
         self._lock = threading.Lock()
         self._closed = False
@@ -145,10 +148,13 @@ class WorkDomains:
         except Exception as exc:  # noqa: BLE001 - dispatch failure is logged
             self._report_failure("main-context dispatch", exc, trace_id)
 
-    def _worker(self, domain: str) -> None:
+    def _worker(self, domain: str, scope: task_runtime.Scope) -> None:
         tasks = self._queues[domain]
-        while True:
-            job = tasks.get()
+        while not scope.cancelled:
+            try:
+                job = tasks.get(timeout=0.1)
+            except Empty:
+                continue
             try:
                 if job is _STOP:
                     return
@@ -184,23 +190,35 @@ class WorkDomains:
             # serviced even when a worker must first acquire the GIL.
             if not self._workers[domain]:
                 for index in range(self._limits[domain][0]):
-                    thread = threading.Thread(
-                        target=self._worker, args=(domain,),
-                        name=f"smoothcast-{domain}-{index + 1}", daemon=True,
+                    name = f"smoothcast-{domain}-{index + 1}"
+                    scope = self._runtime.scope()
+                    thread = self._runtime.spawn_daemon(
+                        f"async-{domain}-{index + 1}", scope,
+                        lambda task_scope, work_domain=domain: self._worker(work_domain, task_scope),
+                        thread_name=name,
                     )
-                    thread.start()
+                    if thread is None:
+                        scope.cancel()
+                        for started_scope in self._worker_scopes[domain]:
+                            started_scope.cancel()
+                        self._worker_scopes[domain].clear()
+                        self._workers[domain].clear()
+                        rejection = "Background work runtime is closed"
+                        break
                     self._workers[domain].append(thread)
-            try:
-                queue.put_nowait(_Job(
-                    command_trace.propagate(work) or work,
-                    command_trace.propagate(done),
-                    command_trace.propagate(failed),
-                    valid,
-                    command_trace.current_id(),
-                ))
-                command_trace.stage("worker_queued")
-            except Full:
-                rejection = f"{domain.capitalize()} work queue is busy; retry shortly"
+                    self._worker_scopes[domain].append(scope)
+            if rejection is None:
+                try:
+                    queue.put_nowait(_Job(
+                        command_trace.propagate(work) or work,
+                        command_trace.propagate(done),
+                        command_trace.propagate(failed),
+                        valid,
+                        command_trace.current_id(),
+                    ))
+                    command_trace.stage("worker_queued")
+                except Full:
+                    rejection = f"{domain.capitalize()} work queue is busy; retry shortly"
         if rejection is not None:
             self._log(rejection)
             self._schedule(failed, rejection, valid, command_trace.current_id())
@@ -214,6 +232,8 @@ class WorkDomains:
                 return
             self._closed = True
             for domain, tasks in self._queues.items():
+                for scope in self._worker_scopes[domain]:
+                    scope.cancel()
                 while True:
                     try:
                         tasks.get_nowait()

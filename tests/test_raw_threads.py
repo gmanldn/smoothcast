@@ -7,7 +7,7 @@ from pathlib import Path
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 ALLOWED = {
-    "async_jobs.py": 1,
+    "async_jobs.py": 0,
     "cast_av.py": 0,
     "cast_control.py": 0,
     "cast_lifecycle.py": 0,

@@ -210,6 +210,7 @@ def test_shutdown_discards_pending_jobs_and_already_scheduled_callbacks():
         assert started.wait(2)
         assert pool.submit(lambda: ran.append("pending"), domain="media")
         pool.shutdown()
+        assert all(scope.cancelled for scope in pool._worker_scopes["media"])
         release.set()
         assert pool.submit(lambda: ran.append("late"), domain="media") is False
         pool._workers["media"][0].join(timeout=2)
