@@ -86,6 +86,8 @@ class AppLifecycleMixin:
                 out.write(commit)
                 out.flush()
                 os.fsync(out.fileno())
+            # This one-shot launcher receipt is the exact ASCII commit, not
+            # JSON state; Store framing would make acknowledgement fail.
             os.replace(tmp, path)
         except OSError:
             try:
