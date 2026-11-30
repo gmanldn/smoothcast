@@ -309,3 +309,81 @@ assert(paints>0);
 """
     subprocess.run(["node", "-"], input=harness+helper+checks,
                    check=True, timeout=10, text=True)
+
+
+def test_browser_range_source_serves_only_requested_file_bytes():
+    if not shutil.which("node"):
+        pytest.skip("Node.js needed for the headless JS contract")
+    script = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
+    helper = script[script.index("async function runBrowserRangeSource("):
+                    script.index("async function uploadRequest(")]
+    harness = """
+const assert=require("node:assert/strict");
+let csrf="authenticated",stalePage=false,clientHeaders={};
+const sourceId="s".repeat(32),requestId="r".repeat(32);
+const controller=new AbortController();
+const reads=[],requests=[];
+const file={size:1000000000,slice(a,b){reads.push([a,b]);return {size:b-a}}};
+let polls=0;
+async function fetch(path,options){
+  requests.push({path,options});
+  assert.equal(options.credentials,"same-origin");
+  assert.equal(options.headers["X-CSRF-Token"],"authenticated");
+  if(options.method==="GET"){
+    polls++;
+    return {status:200,ok:true,json:async()=>({ok:true,request:{
+      id:requestId,offset:999999900,length:100}})};
+  }
+  assert.equal(options.body.size,100);
+  return {status:200,ok:true,json:async()=>({ok:true})};
+}
+"""
+    checks = """
+(async()=>{
+  const result=await runBrowserRangeSource(file,sourceId,controller.signal,n=>{
+    assert.equal(n,100);
+    controller.abort();
+  });
+  assert.equal(result,"cancelled");
+  assert.deepEqual(reads,[[999999900,1000000000]]);
+  assert.equal(polls,1);
+  assert.equal(requests.length,2);
+  assert.equal(requests[1].path,"/api/browser-source/"+sourceId+"/"+requestId);
+})().catch(e=>{console.error(e);process.exitCode=1});
+"""
+    subprocess.run(["node", "-"], input=harness+helper+checks,
+                   check=True, timeout=10, text=True)
+
+
+def test_browser_range_source_rejects_out_of_bounds_and_expired_session():
+    if not shutil.which("node"):
+        pytest.skip("Node.js needed for the headless JS contract")
+    script = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
+    helper = script[script.index("async function runBrowserRangeSource("):
+                    script.index("async function uploadRequest(")]
+    harness = """
+const assert=require("node:assert/strict");
+let csrf="authenticated",stalePage=false,clientHeaders={};
+const sourceId="s".repeat(32),requestId="r".repeat(32);
+const file={size:8,slice(){throw Error("must not read")}};
+let expired=false,calls=0;
+async function fetch(path,options){
+  calls++;
+  if(expired)return {status:403,ok:false};
+  return {status:200,ok:true,json:async()=>({ok:true,request:{
+    id:requestId,offset:7,length:2}})};
+}
+"""
+    checks = """
+(async()=>{
+  await assert.rejects(runBrowserRangeSource(file,sourceId,new AbortController().signal),
+                       /Invalid decoder byte range/);
+  assert.equal(calls,1);
+  expired=true;
+  assert.equal(await runBrowserRangeSource(file,sourceId,new AbortController().signal),
+               "source-ended");
+  assert.equal(calls,2);
+})().catch(e=>{console.error(e);process.exitCode=1});
+"""
+    subprocess.run(["node", "-"], input=harness+helper+checks,
+                   check=True, timeout=10, text=True)
