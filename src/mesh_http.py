@@ -24,11 +24,16 @@ from mesh_udp import MeshLoop
 PATH = "/mesh/v1/rpc"
 SERVE_TIMEOUT_S = 3.0
 MAX_CONCURRENT = 16
+MAX_INBOUND_PENDING = 8
 CLIENT_WORKERS = 4
 MAX_CLIENT_PENDING = 2 * CLIENT_WORKERS
 PROBE_WORKERS = 2
 MAX_PROBE_PENDING = 2 * PROBE_WORKERS
 _PROBE_PREFIXES = (b"ping\n", b"pingreq\n")
+
+
+class _InboundBusy(Exception):
+    """The mesh loop has no remaining inbound admission capacity."""
 
 
 class _Server(ThreadingHTTPServer):
@@ -64,6 +69,9 @@ class HttpRpc:
             raise ValueError("bind_ip must be a private LAN IPv4 address")
         self._loop = loop
         self._handler: Callable[[str, bytes], bytes | None] | None = None
+        # Retain admission until the queued callback actually retires, even
+        # when its HTTP waiter has already timed out.
+        self._inbound_slots = threading.BoundedSemaphore(MAX_INBOUND_PENDING)
         self._client_slots = threading.BoundedSemaphore(MAX_CLIENT_PENDING)
         self._probe_slots = threading.BoundedSemaphore(MAX_PROBE_PENDING)
         self._closed = False
@@ -100,7 +108,10 @@ class HttpRpc:
                 payload = self.rfile.read(length)
                 if len(payload) != length:
                     return self._reply(400)
-                reply = outer._call(source, payload)
+                try:
+                    reply = outer._call(source, payload)
+                except _InboundBusy:
+                    return self._reply(503)
                 if reply is None:
                     return self._reply(204)
                 self._reply(200, reply)
@@ -126,6 +137,8 @@ class HttpRpc:
     def _call(self, source: str, payload: bytes) -> bytes | None:
         if self._closed:
             return None
+        if not self._inbound_slots.acquire(blocking=False):
+            raise _InboundBusy()
         done = threading.Event()
         box: list[bytes | None] = []
         deadline = time.monotonic() + SERVE_TIMEOUT_S
@@ -141,9 +154,14 @@ class HttpRpc:
             except Exception:  # noqa: BLE001 - handler failure becomes an empty reply
                 box.append(None)
             finally:
+                self._inbound_slots.release()
                 done.set()
 
-        self._loop.call_soon_threadsafe(run)
+        try:
+            self._loop.call_soon_threadsafe(run)
+        except Exception:
+            self._inbound_slots.release()
+            raise
         if not done.wait(max(0.0, deadline - time.monotonic())):
             return None
         return box[0] if box else None
@@ -196,6 +214,8 @@ class HttpRpc:
                 body = response.read(MAX_RPC_BYTES + 1)
                 if response.status == 200 and len(body) <= MAX_RPC_BYTES:
                     return body, None
+                if response.status == 503:
+                    return None, "busy"
                 return None, "refused" if response.status in {204, 403} else "failed"
             except TimeoutError:
                 return None, "timeout"

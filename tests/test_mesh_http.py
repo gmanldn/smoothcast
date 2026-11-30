@@ -169,3 +169,33 @@ def test_close_cancels_pending_probe_work_and_fences_its_callbacks(rpc):
     assert second.cancelled()
     loop.drain()
     assert results == []
+
+
+def test_timed_out_inbound_callbacks_retain_bounded_admission(rpc, monkeypatch):
+    transport, loop = rpc
+    calls = []
+    transport.set_handler(lambda *args: calls.append(args))
+    monkeypatch.setattr(mesh_http, "SERVE_TIMEOUT_S", 0)
+    for _ in range(mesh_http.MAX_INBOUND_PENDING):
+        assert transport._call("127.0.0.1", b"x") is None
+    for _ in range(100):
+        with pytest.raises(mesh_http._InboundBusy):
+            transport._call("127.0.0.1", b"x")
+    assert len(loop.callbacks) == mesh_http.MAX_INBOUND_PENDING
+    loop.drain()
+    assert calls == []
+    assert transport._call("127.0.0.1", b"x") is None
+    assert len(loop.callbacks) == 1
+    loop.drain()
+
+
+def test_inbound_submission_failure_returns_slot(rpc, monkeypatch):
+    transport, loop = rpc
+    def fail(_callback):
+        raise RuntimeError("loop unavailable")
+
+    monkeypatch.setattr(loop, "call_soon_threadsafe", fail)
+    for _ in range(mesh_http.MAX_INBOUND_PENDING + 1):
+        with pytest.raises(RuntimeError, match="loop unavailable"):
+            transport._call("127.0.0.1", b"x")
+    assert not loop.callbacks
