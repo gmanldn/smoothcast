@@ -12,7 +12,6 @@ import time
 from concurrent.futures import Future
 from pathlib import Path
 from types import SimpleNamespace
-from concurrent.futures import ThreadPoolExecutor
 import unittest
 from unittest import mock
 
@@ -166,20 +165,28 @@ class DeadlineTests(unittest.TestCase):
                                ssdp_reply(fast_b, "192.168.12.20")])
         delayed = {}
 
-        class Pool:
-            def __init__(self, **_kwargs):
-                pass
+        class Scope:
+            cancelled = False
 
-            def submit(self, work, location, sender):
+            def cancel(self):
+                self.cancelled = True
+
+        class Runtime:
+            def scope(self, *, deadline):
+                self.task_scope = Scope()
+                return self.task_scope
+
+            def submit(self, _kind, scope, work):
                 future = Future()
+                location, sender = work.__defaults__
                 if location == slow:
-                    delayed.update(future=future, work=work, location=location, sender=sender)
+                    future.set_running_or_notify_cancel()
+                    delayed.update(future=future, work=work, scope=scope)
                 else:
-                    future.set_result(work(location, sender))
+                    future.set_result(work(scope))
                 return future
 
-            def shutdown(self, **_kwargs):
-                pass
+        runtime = Runtime()
 
         def deadline_wait(futures, *, timeout):
             assert timeout == 0.4
@@ -197,7 +204,7 @@ class DeadlineTests(unittest.TestCase):
         with (
             mock.patch.object(dlna.socket, "socket", return_value=fake),
             mock.patch.object(dlna, "time", SimpleNamespace(monotonic=clock.monotonic)),
-            mock.patch.object(dlna, "ThreadPoolExecutor", Pool),
+            mock.patch.object(dlna.task_runtime, "shared", return_value=runtime),
             mock.patch.object(dlna, "wait", side_effect=deadline_wait),
             mock.patch.object(dlna, "_http_get", return_value=DESCRIPTION),
             mock.patch.object(dlna, "parse_renderer", side_effect=parse),
@@ -206,8 +213,9 @@ class DeadlineTests(unittest.TestCase):
 
         self.assertEqual([(device.name, device.host) for device in found],
                          [("Fast TV", "192.168.12.20")])
+        self.assertTrue(runtime.task_scope.cancelled)
         before_late_completion = list(found)
-        delayed_result = delayed["work"](delayed["location"], delayed["sender"])
+        delayed_result = delayed["work"](delayed["scope"])
         delayed["future"].set_result(delayed_result)
         self.assertEqual(found, before_late_completion)
 
@@ -216,6 +224,20 @@ class RescanOwnershipTests(unittest.TestCase):
     def make_window(self, *, cast_scan=None, dlna_discover=None):
         code = main_window_methods()["scan_devices"]
         callbacks = []
+
+        class InlineScope:
+            def cancel(self):
+                pass
+
+        class InlineRuntime:
+            def scope(self, **_kwargs):
+                return InlineScope()
+
+            def submit(self, _kind, scope, work):
+                future = Future()
+                future.set_result(work(scope))
+                return future
+
         class Async:
             @staticmethod
             def run(work, done=None, failed=None, **_kwargs):
@@ -223,7 +245,7 @@ class RescanOwnershipTests(unittest.TestCase):
         namespace = {"Async": Async,
                      "castctl": SimpleNamespace(scan=cast_scan or (lambda: [])),
                      "dlna": SimpleNamespace(discover=dlna_discover or (lambda: [])),
-                     "ThreadPoolExecutor": ThreadPoolExecutor,
+                     "task_runtime": SimpleNamespace(shared=lambda: InlineRuntime()),
                      "errors": errors, "UserFacingError": UserFacingError}
         exec(compile("class Window:\n" + textwrap.indent(code, "    "), "<scanning-test>", "exec"), namespace)
         window = namespace["Window"]()
