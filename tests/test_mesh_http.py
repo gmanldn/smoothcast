@@ -76,6 +76,17 @@ def test_close_fences_already_queued_rpc_completions(rpc):
     assert results == []
 
 
+def test_server_loop_is_owned_and_cancelled_on_close(rpc):
+    transport, _loop = rpc
+    thread = transport._thread
+    scope = transport._server_scope
+    assert thread is not None and thread.is_alive()
+    assert not scope.cancelled
+    transport.close()
+    assert scope.cancelled
+    assert not thread.is_alive()
+
+
 def test_inbound_timed_out_callback_cannot_mutate_mesh(rpc, monkeypatch):
     transport, loop = rpc
     calls = []
