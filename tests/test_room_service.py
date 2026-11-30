@@ -62,6 +62,28 @@ def test_live_room_queue_facade_shares_desktop_store_and_hides_paths():
     assert stale["reason"] == "stale_revision" and paths[0] == "/private/two.mkv"
 
 
+def test_live_queue_reconciles_desktop_edit_before_checking_browser_revision():
+    paths = ["/media/first.mkv"]
+    queue = room_events.QueueStore(paths)
+    room = svc.RoomService(queue_store=queue)
+    initial_revision = room.queue_revision()
+
+    paths.append("/media/second.mkv")
+    command = {"kind": "clear", "key": "browser-clear", "base_revision": initial_revision}
+    assert room.command(command) == {
+        "ok": False, "reason": "stale_revision", "duplicate": False,
+        "revision": initial_revision + 1,
+    }
+    assert paths == ["/media/first.mkv", "/media/second.mkv"]
+    assert room_events.replay(queue.log).items == paths
+
+    command["base_revision"] += 1
+    assert room.command(command)["ok"]
+    assert paths == []
+    assert room.command(command)["duplicate"]
+    assert room.queue_revision() == initial_revision + 2
+
+
 def test_second_controller_cannot_take_a_held_receiver():
     r = svc.RoomService()
     r.command({"kind": "claim", "key": "k1", "owner": "gui", "receiver": "tv"})

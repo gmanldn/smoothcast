@@ -254,6 +254,7 @@ class RoomService:
         """Translate the JSON queue command to the app's shared path-list store."""
         queue = self._queue_backend
         items = queue.state.items
+        queue.sync(items)
         duplicate = queue.has_command(key)
         if duplicate:
             return types.SimpleNamespace(ok=True, reason="duplicate", duplicate=True)
