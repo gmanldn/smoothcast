@@ -47,7 +47,8 @@ _HELPS: dict[str, frozenset[Kind]] = {
 }
 _KEYWORDS = (
     ("cast.receiver_offline", ("offline", "unreachable", "not reachable", "connection refused",
-                               "no route", "timed out connecting")),
+                               "no route", "timed out connecting",
+                               "receiver did not respond in time")),
     ("cast.no_supported_format", ("no supported format", "unsupported format", "unsupported media",
                                   "codec not supported")),
     ("ffmpeg.decoder_timeout", ("probe timed out", "took too long")),
