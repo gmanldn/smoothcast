@@ -53,6 +53,7 @@ class Decision:
 class _Target:
     dispatched: Intent | None = None
     pending: Intent | None = None
+    watermark: tuple[int, int] = (-1, -1)
 
 
 class IntentReducer:
@@ -69,15 +70,20 @@ class IntentReducer:
             raise ValueError(f"unknown intent kind: {intent.kind!r}")
         if not intent.target_id:
             raise ValueError("target intents require a target_id")
+        if (type(intent.term) is not int or intent.term < 0
+                or type(intent.sequence) is not int or intent.sequence < 0):
+            raise ValueError("invalid intent term or sequence")
         target = self._targets.setdefault((intent.room_id, intent.target_id), _Target())
-        newest = target.pending or target.dispatched
-        if newest is not None and intent.sequence <= newest.sequence:
+        position = (intent.term, intent.sequence)
+        if position <= target.watermark:
             return Decision(STALE, intent)
+        target.watermark = position
         superseded = None
         action = DISPATCH
         if target.pending is not None:
             if (intent.kind in _COALESCING and target.pending.kind == intent.kind
-                    and target.pending.session_id == intent.session_id):
+                    and target.pending.session_id == intent.session_id
+                    and target.pending.term == intent.term):
                 action = COALESCE
             else:
                 action = SUPERSEDE
@@ -85,18 +91,26 @@ class IntentReducer:
         target.pending = intent
         return Decision(action, intent, superseded)
 
-    def dispatched(self, intent: Intent) -> None:
-        """Record that the intent has been sent to the receiver (caller-side)."""
-        target = self._targets.setdefault((intent.room_id, intent.target_id), _Target())
-        if target.pending is not None and target.pending.command_id == intent.command_id:
-            target.pending = None
+    def dispatched(self, intent: Intent) -> bool:
+        """Claim the current pending intent immediately before receiver dispatch.
+
+        Callers serialize this transition with proposal/settlement and must
+        not send when it returns False. External authority and receiver
+        ownership checks remain mandatory; this is only a local intent fence.
+        """
+        target = self._targets.get((intent.room_id, intent.target_id))
+        if (target is None or target.pending != intent
+                or target.dispatched is not None):
+            return False
+        target.pending = None
         target.dispatched = intent
+        return True
 
     def settled(self, intent: Intent) -> None:
         """Record that a dispatched intent reached a terminal outcome."""
         target = self._targets.get((intent.room_id, intent.target_id))
         if (target is not None and target.dispatched is not None
-                and target.dispatched.command_id == intent.command_id):
+                and target.dispatched == intent):
             target.dispatched = None
 
     def pending_for(self, room_id: str, target_id: str) -> Intent | None:
