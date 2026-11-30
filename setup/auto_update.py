@@ -375,6 +375,22 @@ def decide_flip(*, installed: bool, enabled: bool, running_commit: str | None, s
 
 # ---- one automatic cycle -------------------------------------------------------------------
 
+def automatic_retry_blocked(installed: Path, tip: str) -> bool:
+    """Do not repeatedly restart into the exact generation that rolled back.
+
+    The activation journal is local, durable and scoped to this installation.
+    Explicit manual apply is unaffected; a different commit is not blocked.
+    Unreadable activation state must not trigger an unattended restart.
+    """
+    import managed_activation
+
+    try:
+        journal = managed_activation._load_journal(Path(installed))
+    except (managed_activation.ActivationError, OSError):
+        return True
+    return bool(journal and journal["state"] == "rolled_back" and journal["to"] == tip)
+
+
 def run_once(installed: Path, *, stage_root: Path, facts, flip, apply, enabled: bool = True,
              tip_fn=latest_tip, stage_fn=stage_candidate, verdict_fn=None,
              probe_fn=health_probe, validate_fn=None, log=print) -> str:
@@ -400,6 +416,10 @@ def run_once(installed: Path, *, stage_root: Path, facts, flip, apply, enabled: 
     if tip == f.get("running_commit"):
         log(f"SmoothCast update: build {tip[:12]} is current.")
         return "none"
+    if automatic_retry_blocked(installed, tip):
+        log(f"SmoothCast update: automatic activation of {tip[:12]} deferred after rollback "
+            "or unreadable activation state; check manually or wait for another build.")
+        return "wait"
     try:
         stage = stage_fn(Path(stage_root), tip)
     except StageError as exc:
