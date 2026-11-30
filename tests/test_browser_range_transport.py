@@ -175,7 +175,28 @@ def test_ffprobe_reads_faststart_mp4_without_transferring_full_source(tmp_path, 
             result = probe.result()
             assert (result.vcodec, result.width, result.size) == ("mpeg4", 64, session.total)
             assert result.path == Path("faststart.mp4")
+            assert result.browser_source is session
+            assert not result.direct_ok
             assert 0 < sent < session.total // 10
+
+            # Exercise the actual input arguments shared by the HLS encoder.
+            encode = pool.submit(
+                subprocess.run,
+                [ffmpeg, "-v", "error", *streamer._browser_encoder_input(result),
+                 "-frames:v", "1", "-f", "null", "-"],
+                check=True, capture_output=True, timeout=10,
+            )
+            while not encode.done():
+                request = session.poll(OWNER)
+                if request is None:
+                    time.sleep(0.005)
+                    continue
+                source.seek(request["offset"])
+                data = source.read(request["length"])
+                assert session.reply(OWNER, request["id"], data)
+                sent += len(data)
+            encode.result()
+            assert sent < session.total // 10
         finally:
             registry.close()
 
@@ -192,5 +213,29 @@ def test_browser_probe_rejects_unregistered_url_and_unsupported_container():
             streamer.ffprobe_browser(session, "../film.mp4")
         with pytest.raises(streamer.StreamPreparationError):
             streamer.ffprobe_browser(session, "film.mkv")
+    finally:
+        registry.close()
+
+
+def test_browser_media_rejects_direct_and_complete_file_features_before_start():
+    import streamer
+
+    registry = RangeRegistry()
+    try:
+        source = registry.create(OWNER, 8)
+        media = streamer.MediaInfo(path=Path("movie.mp4"), browser_source=source)
+        # No encoder, server, or receiver is constructed for these refusals.
+        session = streamer.Session.__new__(streamer.Session)
+        with pytest.raises(streamer.StreamPreparationError, match="HLS relay"):
+            session.start_direct(media, device="TV", subs_file=None,
+                                 subs_disabled=True, title="movie")
+        with pytest.raises(streamer.StreamPreparationError, match="completed upload"):
+            session.start_transcode(media, 0, device="TV", quality="balanced",
+                                    audio_profile="original", subs_file=Path("movie.srt"),
+                                    burn_subs=True, title="movie")
+        assert streamer._browser_encoder_input(media)[-1] == source.input_url()
+        registry.remove(source.id)
+        with pytest.raises(Cancelled):
+            streamer._browser_encoder_input(media)
     finally:
         registry.close()
