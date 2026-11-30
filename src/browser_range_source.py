@@ -27,6 +27,9 @@ class BrowserRangeSource:
                 or not block_bytes <= cache_bytes <= CACHE_BYTES):
             raise ValueError("invalid browser range source limits")
         self.total = total
+        # The loopback relay must not turn an open-ended decoder Range into a
+        # whole-file response. A decoder can explicitly request the next window.
+        self.http_range_window = block_bytes
         self._fetch = fetch
         self._block = block_bytes
         self._capacity = cache_bytes // block_bytes

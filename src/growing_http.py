@@ -48,6 +48,7 @@ class _Handler(BaseHTTPRequestHandler):
         total = int(src.total)
         start, end = 0, total - 1
         status = 200
+        range_window = getattr(src, "http_range_window", None)
         header = self.headers.get("Range")
         if header:
             m = _RANGE.match(header.strip())
@@ -66,6 +67,12 @@ class _Handler(BaseHTTPRequestHandler):
                 self.end_headers()
                 return
             end = min(total - 1, requested_end)
+            status = 206
+        if (type(range_window) is int and range_window > 0
+                and end - start + 1 > range_window):
+            end = start + range_window - 1
+            # A bounded browser response is a real partial response, even
+            # when the decoder omitted an end offset (or the Range header).
             status = 206
         self.send_response(status)
         self.send_header("Content-Type", "application/octet-stream")
