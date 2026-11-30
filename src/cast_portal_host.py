@@ -118,7 +118,8 @@ class PortalHostController:
                     preflight=lambda tip: (
                         auto_update.validate_staged(stage_root / tip[:12], tip, version.RUNNING_REVISION)
                         and auto_update.health_probe(stage_root / tip[:12], installed=install_root)),
-                    spawn_apply=lambda tip, pid: update_installed.spawn_apply(install_root, tip, pid))
+                    spawn_apply=lambda tip, pid: update_installed.spawn_apply(
+                        install_root, tip, pid, code_root=root))
                 return
         repo, bounce = root, None
 
