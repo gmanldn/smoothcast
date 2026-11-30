@@ -142,11 +142,13 @@ def _url(url: str, *, expected_host: str = "") -> tuple[str, int, str]:
         parts = urlsplit(url)
         host = parts.hostname or ""
     except ValueError as exc:  # e.g. "http://[" from a broken or hostile device
-        raise DlnaError("Renderer URL is malformed") from exc
+        raise errors.coded(DlnaError("Renderer URL is malformed"), "dlna.renderer_malformed") from exc
     if (parts.scheme != "http" or not _private_host(host)
             or (expected_host and host != expected_host)
             or parts.username is not None or parts.password is not None):
-        raise DlnaError("Renderer URLs must use a private LAN HTTP IPv4 address")
+        raise errors.coded(
+            DlnaError("Renderer URLs must use a private LAN HTTP IPv4 address"),
+            "dlna.renderer_untrusted")
     try:
         port = parts.port or 80
     except ValueError as exc:
@@ -191,13 +193,13 @@ def parse_renderer(xml: bytes, location: str, sender_host: str) -> Renderer:
     try:
         root = ET.fromstring(xml)
     except ET.ParseError as exc:
-        raise DlnaError("Invalid DLNA receiver XML") from exc
+        raise errors.coded(DlnaError("Invalid DLNA receiver XML"), "dlna.description_invalid") from exc
     devices = [node for node in root.iter() if _local(node.tag) == "device"]
     device = next((d for d in devices
                    if _child_text(d, "deviceType").startswith(
                        "urn:schemas-upnp-org:device:MediaRenderer:")), None)
     if device is None:
-        raise DlnaError("Description is not a UPnP MediaRenderer")
+        raise errors.coded(DlnaError("Description is not a UPnP MediaRenderer"), "dlna.not_renderer")
     # UPnP URLBase is a document-root property, not a MediaRenderer service.
     # It can specify a different same-host port/path from the description URL.
     # Validate before joining *any* control URLs to avoid off-LAN SSRF.
@@ -222,7 +224,8 @@ def parse_renderer(xml: bytes, location: str, sender_host: str) -> Renderer:
         elif service_type.startswith(SERVICE_PREFIX + "ConnectionManager:"):
             connection = (endpoint, service_type)
     if transport is None:
-        raise DlnaError("UPnP MediaRenderer has no AVTransport service")
+        raise errors.coded(
+            DlnaError("UPnP MediaRenderer has no AVTransport service"), "dlna.no_transport")
     name = _child_text(device, "friendlyName") or sender_host
     return Renderer(
         name=name[:120], host=sender_host, location=location,

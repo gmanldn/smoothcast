@@ -236,6 +236,29 @@ class DlnaDiscoveryTests(unittest.TestCase):
         with self.assertRaisesRegex(dlna.DlnaError, "private LAN HTTP"):
             dlna.parse_renderer(malicious, LOCATION, "192.168.12.25")
 
+    def test_receiver_description_faults_carry_catalogue_codes(self):
+        cases = (
+            (DESCRIPTION.replace(b"/upnp/control/av", b"http://192.168.12.99/x"),
+             "dlna.renderer_untrusted", "private LAN HTTP"),
+            (b"<not-xml", "dlna.description_invalid", "Invalid DLNA receiver XML"),
+            (DESCRIPTION.replace(b"MediaRenderer:1", b"MediaServer:1"),
+             "dlna.not_renderer", "not a UPnP MediaRenderer"),
+            (DESCRIPTION.replace(b"AVTransport:1", b"AVTransportX:1"),
+             "dlna.no_transport", "no AVTransport service"),
+        )
+        for xml, code, message in cases:
+            with self.assertRaises(dlna.DlnaError) as caught:
+                dlna.parse_renderer(xml, LOCATION, "192.168.12.25")
+            self.assertIn(message, str(caught.exception))
+            self.assertEqual(getattr(caught.exception, "code", None), code)
+
+    def test_renderer_url_faults_carry_catalogue_codes(self):
+        for url, code in (("http://[", "dlna.renderer_malformed"),
+                          ("http://192.168.12.9:1400/desc.xml", "dlna.renderer_untrusted")):
+            with self.assertRaises(dlna.DlnaError) as caught:
+                dlna._url(url, expected_host="192.168.12.25")
+            self.assertEqual(getattr(caught.exception, "code", None), code)
+
     def test_urlbase_same_host_different_port_and_relative_controls(self):
         location = "http://192.168.12.25:1400/devices/desc.xml"
         base = b"http://192.168.12.25:1520/upnp/root/"
