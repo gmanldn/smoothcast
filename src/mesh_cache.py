@@ -311,6 +311,59 @@ class MeshCache:
             return {r[0] for r in self._conn().execute("SELECT target_id FROM targets")}
 
 
+def persist_control_timing(read: Callable[[], dict], generation: str, *,
+                           db_path: Path | None = None) -> bool:
+    """Developer-enrolled local snapshot only; call on the cache worker.
+
+    The installed process supplies its own revision, not the publisher's
+    checkout identity. A single atomic file replaces the previous sample.
+    """
+    import re
+    import install_store
+    import store
+    import version
+
+    target = db_path if db_path is not None else install_store.database_path()
+    marker = target.with_name("developer-telemetry.enabled")
+    if marker.is_symlink() or not marker.is_file():
+        return False
+    if not re.fullmatch(r"[0-9a-f]{16}", generation):
+        return False
+    timing = read()
+    lanes = ("urgent_wait", "normal_lateness", "urgent_run", "normal_run", "reader_run")
+    buckets = [10, 50, 100, 250]
+
+    def bounded(value):
+        return type(value) is int and 0 <= value < 2**53
+
+    if not isinstance(timing, dict) or timing.get("bucket_upper_ms") != buckets:
+        return False
+    pending, hist = timing.get("pending"), timing.get("histograms")
+    if not isinstance(pending, dict) or not isinstance(hist, dict):
+        return False
+    if any(not bounded(pending.get(key)) for key in ("urgent", "normal")):
+        return False
+    clean = {}
+    for lane in lanes:
+        item = hist.get(lane)
+        if not isinstance(item, dict):
+            return False
+        counts, maximum = item.get("counts"), item.get("max_ms")
+        if (not isinstance(counts, list) or len(counts) != len(buckets) + 1
+                or not all(bounded(n) for n in counts) or not bounded(maximum)):
+            return False
+        clean[lane] = {"counts": list(counts), "max_ms": maximum}
+    revision = version.RUNNING_REVISION
+    return store.Store(target.with_name("control-timing.json")).write({
+        "observed_at": int(time.time()),
+        "build_sha": revision if re.fullmatch(r"[0-9a-f]{40}", revision or "") else "",
+        "generation": generation,
+        "bucket_upper_ms": buckets,
+        "pending": {key: pending[key] for key in ("urgent", "normal")},
+        "histograms": clean,
+    })
+
+
 class CacheWriter:
     """One generation-owned writer, with at most one pending view and primary.
 
@@ -319,9 +372,11 @@ class CacheWriter:
     Closing discards pending advisory metadata and the worker owns final close.
     """
 
-    def __init__(self, cache: MeshCache, on_error: Callable[[BaseException], None]) -> None:
+    def __init__(self, cache: MeshCache, on_error: Callable[[BaseException], None], *,
+                 sample_control: Callable[[], bool] | None = None) -> None:
         self._cache = cache
         self._on_error = on_error
+        self._sample_control = sample_control
         self._condition = threading.Condition()
         self._view: MeshView | None = None
         self._primary: str | None = None
@@ -370,6 +425,8 @@ class CacheWriter:
                     self._view = self._primary = None
                 if view is not None:
                     self._write(lambda: self._cache.record_view(view))
+                    if self._sample_control is not None and not scope.cancelled:
+                        self._write(self._sample_control)
                 if primary is not None:
                     with self._condition:
                         if self._closed:
