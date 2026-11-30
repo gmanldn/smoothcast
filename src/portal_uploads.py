@@ -327,6 +327,9 @@ class UploadManager:
             return  # an upload holds the lock; retry on a later request
         try:
             self._last_sweep = now
+            # Expire tracked transfers using their own activity/ownership,
+            # not filesystem timestamps (a paused decoder may not touch disk).
+            self._expire_uploads()
             self._remove_expired_partials()
             self._remove_stale_completed()
         finally:
@@ -482,24 +485,48 @@ class UploadManager:
             if (path.suffix.lower() not in VIDEO_SUFFIXES | AUDIO_SUFFIXES
                     or not _UPLOAD_STEM.fullmatch(path.stem)):
                 continue
+            upload = self._uploads.get(path.stem)
+            if upload is not None and not upload.lock.acquire(blocking=False):
+                continue
             try:
+                if upload is not None and (upload.complete_path is None
+                        or not upload.directory_synced or not upload.cast_submitted
+                        or upload.dispatch_pending
+                        or upload.early_cast in {"requested", "active"}):
+                    continue
                 info = path.lstat()
                 if stat.S_ISREG(info.st_mode) and max(info.st_mtime, info.st_atime) < cutoff:
                     path.unlink()
                     self._remove_metadata(path.stem)
             except OSError:
                 continue
+            finally:
+                if upload is not None:
+                    upload.lock.release()
 
     def _remove_expired_partials(self) -> None:
         cutoff = self._clock() - PARTIAL_TTL_SECONDS
         for path in self.root.glob("*.partial"):
+            upload = self._uploads.get(path.stem)
+            if upload is not None and not upload.lock.acquire(blocking=False):
+                continue
             try:
+                if upload is not None and (upload.complete_path is None
+                        or not upload.directory_synced or not upload.cast_submitted
+                        or upload.dispatch_pending
+                        or upload.early_cast in {"requested", "active"}
+                        or (upload.keep_partial and
+                            (self.root / f"{upload.upload_id}{upload.suffix}").exists())):
+                    continue
                 info = path.lstat()
                 if path.is_file() and not path.is_symlink() and info.st_mtime < cutoff:
                     path.unlink()
-                    self._remove_metadata(path.stem.removesuffix(".partial"))
+                    self._remove_metadata(path.stem)
             except OSError:
                 continue
+            finally:
+                if upload is not None:
+                    upload.lock.release()
 
     def _expire_uploads(self) -> None:
         # Called under the manager lock. An active chunk owns its upload lock.
@@ -523,6 +550,7 @@ class UploadManager:
                         continue
                     self._remove_metadata(upload_id)
                     _cancel_progress(upload)
+                    growing_http.unregister(upload.partial_path)
                     self._uploads.pop(upload_id)
             finally:
                 upload.lock.release()
