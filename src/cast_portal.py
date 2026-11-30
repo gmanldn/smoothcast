@@ -27,6 +27,17 @@ import network_activity
 from cast_widgets import save_config
 from gi.repository import GLib
 
+
+def _status_log(message: str) -> None:
+    """Write an optional console message without breaking service callbacks."""
+    try:
+        print(message, flush=True)
+    except BrokenPipeError:
+        # A GUI can outlive the terminal that launched it. Console output must
+        # never abort portal startup, recovery, or shutdown in that case.
+        pass
+
+
 class PortalController:
     """Composition replacement for PortalMixin (#691); all state stays on the window."""
 
@@ -58,8 +69,7 @@ class PortalController:
             return True
         w._stop_portal()
         if not address:
-            print("SmoothCast web GUI unavailable: no private LAN IPv4 address.",
-                  flush=True)
+            _status_log("SmoothCast web GUI unavailable: no private LAN IPv4 address.")
             w.portal_status_label.set_text("LAN portal unavailable: no private IPv4 address found.")
             w._set_room_join_link(None, "Room unavailable — connect to a private LAN")
             return True
@@ -87,8 +97,7 @@ class PortalController:
                                                             if w.cfg.get("portal_link_" + kind) is True))
         except (OSError, portal.PortalError):
             retry.failed()
-            print("SmoothCast web GUI unavailable: room server could not bind.",
-                  flush=True)
+            _status_log("SmoothCast web GUI unavailable: room server could not bind.")
             w._portal = None
             w._portal_ip = None
             w.portal_status_label.set_text(
@@ -100,14 +109,14 @@ class PortalController:
         service.start()
         w._portal_service = service
         retry.recovered()
-        print(f"SmoothCast web GUI: {w._portal.url}", flush=True)
+        _status_log(f"SmoothCast web GUI: {w._portal.url}")
         entry = entry_name.EntryName(address, w._portal.port)
         entry.apply(True)
         w._entry_name = entry
         w._portal.attach_entry(entry)
         join_url = w._portal.join_url()
         if join_url != w._portal.url:
-            print(f"SmoothCast room link: {join_url}", flush=True)
+            _status_log(f"SmoothCast room link: {join_url}")
         w._portal_qr_url = join_url
         w._portal_ip = address
         old_port = w.cfg.get("portal_port", 0)
@@ -152,7 +161,7 @@ class PortalController:
                     try:
                         entry.close()
                     except Exception as exc:  # noqa: BLE001 - entry-name shutdown is best-effort and logged
-                        print(f"SmoothCast entry-name shutdown failed: {type(exc).__name__}", flush=True)
+                        _status_log(f"SmoothCast entry-name shutdown failed: {type(exc).__name__}")
 
                 deadline = time.monotonic() + 0.3
                 goodbye = threading.Thread(target=close_entry, name="smoothcast-entry-goodbye", daemon=True)
@@ -177,14 +186,14 @@ class PortalController:
                 stop = service.stop if service is not None else current.stop
                 finished, error = bounded(stop, 3.0, name="stop-portal")
                 if error is not None:
-                    print(f"SmoothCast portal shutdown failed: {type(error).__name__}", flush=True)
+                    _status_log(f"SmoothCast portal shutdown failed: {type(error).__name__}")
                 elif not finished:
-                    print("SmoothCast portal shutdown timed out after 3 seconds", flush=True)
+                    _status_log("SmoothCast portal shutdown timed out after 3 seconds")
         finally:
             if goodbye is not None:
                 goodbye.join(max(0.0, deadline - time.monotonic()))
                 if goodbye.is_alive():
-                    print("SmoothCast entry-name shutdown timed out", flush=True)
+                    _status_log("SmoothCast entry-name shutdown timed out")
         if hasattr(w, "portal_url_label"):
             w.portal_status_label.set_text("Portal stopped")
             w.portal_copy_button.set_sensitive(False)
