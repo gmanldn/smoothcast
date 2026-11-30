@@ -342,3 +342,36 @@ def test_handoff_child_receives_marker_and_arguments(monkeypatch, tmp_path):
     cmd, kw = calls[0]
     assert cmd[-1] == "a b.mkv" and kw["env"]["SMOOTHCAST_HANDOFF"] == "1"
     assert kw["env"]["SMOOTHCAST_LAUNCH_SOURCE"] == str(module.ROOT.resolve())
+
+
+def test_updater_child_can_launch_under_parent_update_lock(entry, tmp_path, monkeypatch):
+    import install_location
+
+    module, runtime = entry
+    installed = tmp_path / "installed"
+    monkeypatch.setattr(module, "ROOT", installed)
+    module._installed_root.return_value = installed
+    monkeypatch.setenv("SMOOTHCAST_UPDATE_APPLIED", "1")
+    wait = install_location.wait_install_idle
+    monkeypatch.setattr(install_location, "wait_install_idle",
+                        lambda destination, **kw: wait(destination, timeout=0, **kw))
+    with install_location.update_lock(installed):
+        assert module.main([]) == 0
+    runtime.main.assert_called_once_with([], prechecked=True)
+    sys.modules["installed_update"].refresh.assert_not_called()
+
+
+def test_updater_child_still_respects_source_copy_lock(entry, tmp_path, monkeypatch):
+    import install_location
+
+    module, runtime = entry
+    installed = tmp_path / "installed"
+    monkeypatch.setattr(module, "ROOT", installed)
+    module._installed_root.return_value = installed
+    monkeypatch.setenv("SMOOTHCAST_UPDATE_APPLIED", "1")
+    wait = install_location.wait_install_idle
+    monkeypatch.setattr(install_location, "wait_install_idle",
+                        lambda destination, **kw: wait(destination, timeout=0, **kw))
+    with install_location._transaction_lock(installed):
+        assert module.main([]) == 1
+    runtime.main.assert_not_called()
