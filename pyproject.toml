@@ -85,6 +85,7 @@ py-modules = [
     "cast_control",
     "cast_discovery",
     "cast_failure_code",
+    "cast_intent",
     "cast_lifecycle",
     "cast_lifecycle_actions",
     "cast_mesh",
