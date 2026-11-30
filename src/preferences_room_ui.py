@@ -49,6 +49,7 @@ class RoomPreferencesMixin:
         room_port_row.set_activatable_widget(self.portal_port_spin)
         self.portal_port_spin.connect("value-changed", self._change_portal_port)
         room.add(room_port_row)
+        self._build_storage_row(room)
 
     def _apply_room_name(self, row) -> None:
         name = clean_room_name(row.get_text())
@@ -59,3 +60,69 @@ class RoomPreferencesMixin:
             save_config(self.owner.cfg)
             self.owner._publish_portal_status()
             self.owner.toast("Room name updated")
+
+    def _build_storage_row(self, group) -> None:
+        """Buffering/upload storage folder: show the current path, choose or reset (#767)."""
+        self.storage_row = Adw.ActionRow(
+            title="Buffering & upload storage",
+            subtitle="Where the room keeps guest uploads and progressive-cast buffers.",
+        )
+        choose = Gtk.Button(label="Choose folder…")
+        choose.set_valign(Gtk.Align.CENTER)
+        choose.connect("clicked", lambda _button: self._choose_storage_folder())
+        self.storage_row.add_suffix(choose)
+        reset = Gtk.Button(label="Reset to default")
+        reset.set_valign(Gtk.Align.CENTER)
+        reset.connect("clicked", lambda _button: self._reset_storage_folder())
+        self.storage_row.add_suffix(reset)
+        group.add(self.storage_row)
+        self._show_storage_folder()
+
+    def _storage_app_root(self):
+        from pathlib import Path
+
+        return Path(__file__).resolve().parents[1]
+
+    def _show_storage_folder(self) -> None:
+        import paths
+        import storage_folder
+
+        root = storage_folder.configured(self._storage_app_root())
+        if root is None:
+            root = paths.cache_dir()
+        self.storage_row.set_subtitle(f"Current: {root / 'portal-uploads'}")
+
+    def _choose_storage_folder(self) -> None:
+        dialog = Gtk.FileDialog(title="Choose buffering & upload storage folder")
+        dialog.select_folder(self, None, self._storage_folder_chosen)
+
+    def _storage_folder_chosen(self, dialog, result) -> None:
+        try:
+            chosen = dialog.select_folder_finish(result)
+        except Exception:  # noqa: BLE001 - cancelled dialog or portal failure: keep the old folder
+            return
+        path = chosen.get_path() if chosen is not None else None
+        if path:
+            self._apply_storage_folder(path)
+
+    def _apply_storage_folder(self, requested) -> None:
+        """Validate and persist *requested*; a rejected choice keeps the current folder."""
+        import storage_folder
+
+        choice = storage_folder.choose(requested, app_root=self._storage_app_root())
+        if not choice.ok:
+            self.owner.toast(choice.reason, error=True)
+            return
+        self.owner.cfg[storage_folder.CONFIG_KEY] = str(choice.folder.parent)
+        save_config(self.owner.cfg)
+        self._show_storage_folder()
+        self.owner.toast(choice.warning or "Storage folder updated")
+
+    def _reset_storage_folder(self) -> None:
+        import storage_folder
+
+        if storage_folder.CONFIG_KEY in self.owner.cfg:
+            self.owner.cfg.pop(storage_folder.CONFIG_KEY, None)
+            save_config(self.owner.cfg)
+            self._show_storage_folder()
+            self.owner.toast("Storage folder reset to default")
