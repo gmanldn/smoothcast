@@ -90,9 +90,11 @@ class FederatedSearch:
             futures: dict[Future, str] = {}
             self._active[scope] = set()
             for origin_id in targets:
+                def work(_scope: task_runtime.Scope, oid: str = origin_id) -> list[dict]:
+                    return self._ask(oid, text, limit)
+
                 future = self._runtime.submit(
-                    "network", scope,
-                    lambda _scope, oid=origin_id: self._ask(oid, text, limit))
+                    "network", scope, work)
                 if future is not None:
                     futures[future] = origin_id
                     self._active[scope].add(future)
