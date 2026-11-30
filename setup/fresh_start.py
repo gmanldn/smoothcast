@@ -11,10 +11,13 @@ redirect it.
 from __future__ import annotations
 
 from collections.abc import Callable
+import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import time
+from types import SimpleNamespace
 
 try:  # psutil is a runtime dependency; without it we fail closed.
     import psutil
@@ -78,11 +81,20 @@ def stop_processes(pids: list[int], *, grace: float = 4.0,
 
 
 def reap_helpers(src_dir: Path, *, keep_streaming: bool):
-    """Run the shared helper/stale-file cleanup (an explicit reset keeps nothing)."""
-    if str(src_dir) not in sys.path:
-        sys.path.insert(0, str(src_dir))
-    import startup_cleanup
-    return startup_cleanup.cleanup_before_window(keep_streaming=keep_streaming)
+    """Run the shared cleanup in the app source directory without path mutation."""
+    code = (
+        "import json, startup_cleanup, sys; "
+        "r = startup_cleanup.cleanup_before_window(keep_streaming=sys.argv[1] == '1'); "
+        "print(json.dumps({'stopped': r.stopped, 'files_removed': r.files_removed}))"
+    )
+    try:
+        result = subprocess.run(
+            [sys.executable, "-c", code, "1" if keep_streaming else "0"],
+            cwd=src_dir, capture_output=True, text=True, check=True,
+        )
+    except subprocess.CalledProcessError as exc:
+        raise RuntimeError((exc.stderr or "").strip() or str(exc)) from exc
+    return SimpleNamespace(**json.loads(result.stdout))
 
 
 def reset(pids: list[int], src_dir: Path, *, keep_streaming: bool = False,
