@@ -3757,11 +3757,12 @@ document.querySelectorAll("[data-subtitle-delay]").forEach(button=>{
 
 async function act(action,value,extra={}){
   if(!csrf||stalePage){showError("errorDash","Reconnect to control this room");return}
-  // A delayed positional edit must retain the revision on which it was made.
-  if(["queue_remove","queue_move","queue_next","queue_clear"].includes(action)&&extra.queue_revision===undefined){
+  // Queue edits are revision-fenced on the server, independently of transport.
+  const queueEdit=["queue_remove","queue_move","queue_next","queue_clear"].includes(action);
+  if(queueEdit&&extra.queue_revision===undefined){
     extra={...extra,queue_revision:queueRevision};
   }
-  if(busy){
+  if(busy&&!queueEdit){
     // Stop supersedes waiting playback changes, not unrelated queue edits.
     if(action==="stop")for(const [key,pending] of pendingControls){
       if(["queue_play","play_pause","seek","next","previous"].includes(pending.action))pendingControls.delete(key);
@@ -3780,12 +3781,12 @@ async function act(action,value,extra={}){
     showError("errorDash","Too many controls at once. Try again shortly.");
     return;
   }
-  busy=true;
+  if(!queueEdit)busy=true;
   showError("errorDash",action==="stop"?"Requesting Stop…":action==="queue_play"?"Requesting playback…":"Sending command…");
-  statusRequest?.abort("superseded");
+  if(!queueEdit)statusRequest?.abort("superseded");
   try{
     const body={action,...extra};
-    if(["queue_remove","queue_move","queue_next","queue_clear"].includes(action)){
+    if(queueEdit){
       body.queue_revision=extra.queue_revision;
       body.queue_command_id="q"+Date.now().toString(36)+"-"+(++queueCommandSeq).toString(36);
     }
@@ -3807,13 +3808,17 @@ async function act(action,value,extra={}){
        pendingQueueAnnouncement.id===String(extra.id||""))pendingQueueAnnouncement=null;
   }
   finally{
-    busy=false;
+    if(queueEdit){
+      void refresh();
+    }else{
+      busy=false;
     if(pendingControls.size&&csrf&&!stalePage){
       const first=pendingControls.has("stop:")?"stop:":pendingControls.keys().next().value;
       const next=pendingControls.get(first);
       pendingControls.delete(first);
       if(next)void act(next.action,next.value,next.extra);
     }else refresh();
+    }
   }
 }
 function confirmClearQueue(){
