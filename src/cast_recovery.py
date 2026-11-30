@@ -35,6 +35,9 @@ _HELPS: dict[str, frozenset[Kind]] = {
     "cast.receiver_offline": frozenset({"retry", "alternate_target"}),
     "cast.command_in_progress": frozenset({"retry"}),
     "cast.playback_changed": frozenset({"retry"}),
+    # An uncertain acknowledgement means the TV may already be playing (or another
+    # app took over): verify on the TV and retry — never convert or move the cast.
+    "cast.playback_unconfirmed": frozenset({"retry"}),
     "cast.no_supported_format": frozenset({"alternate_target"}),
     "cast.settings_unsupported": frozenset({"alternate_target"}),
     "cast.audio_only_unverified": frozenset({"alternate_target"}),
