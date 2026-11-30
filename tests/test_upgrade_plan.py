@@ -62,19 +62,19 @@ def test_three_voter_group_refuses_when_a_peer_is_down():
 def test_active_receiver_owner_is_refused_until_handed_over():
     nodes = [node("n1"), node("n2", receiver=True), node("n3")]
     assert admit(nodes).code == "active_receiver_owned"
-    assert admit(nodes, safe_override=True).allowed
+    assert admit(nodes, safe_override=True).code == "active_receiver_owned"
 
 
 def test_sole_source_is_refused_until_handed_over():
     nodes = [node("n1"), node("n2", sole=True), node("n3")]
     assert admit(nodes).code == "sole_source"
-    assert admit(nodes, safe_override=True).allowed
+    assert admit(nodes, safe_override=True).code == "sole_source"
 
 
 def test_writer_is_deferred_until_leadership_transfer():
     nodes = [node("n1"), node("n2", writer=True), node("n3")]
     assert admit(nodes).code == "writer_needs_transfer"
-    assert admit(nodes, safe_override=True).allowed
+    assert admit(nodes, safe_override=True).code == "writer_needs_transfer"
 
 
 @pytest.mark.parametrize("nodes,target_id,expected", [
@@ -129,3 +129,36 @@ def test_staged_build_with_an_older_schema_is_refused():
                          committed_schema=3).code == "sha_not_verified"
     assert verify_staged(StagedBuild(SHA, 2), expected_sha=SHA,
                          committed_schema=3).code == "schema_regression"
+
+
+def test_duplicate_voter_cannot_inflate_majority():
+    nodes = [node("n1"), node("n2"), node("n3", healthy=False), node("n1")]
+    assert admit(nodes).code == "invalid_mesh_view"
+    assert choose_successor(nodes, writer_id="n2", committed_index=0) is None
+
+
+def test_multiple_writers_are_not_a_valid_view():
+    nodes = [node("n1", writer=True), node("n2"), node("n3", writer=True)]
+    assert admit(nodes).code == "invalid_mesh_view"
+
+
+def test_only_singleton_maintenance_can_waive_quorum():
+    assert admit([node("n2")], safe_override=True).allowed
+    assert admit([node("n1"), node("n2")], safe_override=True).code == "quorum_at_risk"
+    assert admit([node("n2", writer=True)], safe_override=True).code == "writer_needs_transfer"
+    assert admit([node("n2")], safe_override="yes").code == "quorum_at_risk"
+
+
+@pytest.mark.parametrize("bad", [node("", log=0), node("n1", healthy=1),
+                                  node("n1", log=-1), node("n1", log=True)])
+def test_malformed_membership_is_refused(bad):
+    assert admit([bad, node("n2"), node("n3")]).code == "invalid_mesh_view"
+
+
+def test_matching_but_invalid_sha_cannot_admit_upgrade():
+    assert admit_step((node("n2", staged="invalid"),), "n2",
+                      expected_sha="invalid", safe_override=True).code == "sha_not_verified"
+    assert not verify_staged(StagedBuild("invalid", 3), expected_sha="invalid",
+                             committed_schema=3).allowed
+    assert not verify_staged(StagedBuild(SHA, -1), expected_sha=SHA,
+                             committed_schema=-1).allowed
