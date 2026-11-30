@@ -4,7 +4,7 @@
     "dlna.py": 0,
     "growing_http.py": 0,
     "mesh_http.py": 0,
-    "startup_cleanup.py": 1,
+    "startup_cleanup.py": 0,
     "streamer.py": 3
  }
 }
