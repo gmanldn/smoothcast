@@ -82,7 +82,7 @@ def parse_vote_request(raw: object, *, authenticated_sender: str) -> VoteRequest
     sender = _identity(authenticated_sender, "authenticated_sender")
     if candidate != sender:
         raise VoteProtocolError("candidate_sender_mismatch")
-    return VoteRequest(
+    request = VoteRequest(
         room,
         _counter(value["config_epoch"], "config_epoch", minimum=1),
         _counter(value["term"], "term", minimum=1),
@@ -90,6 +90,11 @@ def parse_vote_request(raw: object, *, authenticated_sender: str) -> VoteRequest
         _counter(value["last_log_term"], "last_log_term"),
         _counter(value["last_log_index"], "last_log_index"),
     )
+    # A log entry's term can never exceed the current term; reject the impossible
+    # claim at the wire boundary exactly as vote_request_wire refuses to produce it.
+    if request.last_log_term > request.term:
+        raise VoteProtocolError("invalid_log_term")
+    return request
 
 
 def vote_request_wire(request: VoteRequest) -> dict:
