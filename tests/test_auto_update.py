@@ -1339,3 +1339,42 @@ def test_idle_install_waits_for_a_primary_before_commit(tmp_path, monkeypatch):
                                         clock=lambda: future)
     managed_activation.acknowledge(installed, journal["txn"], tip, clock=lambda: future)
     assert managed_activation.read_active(installed)["current"] == tip
+
+
+def test_second_managed_update_targets_running_generation(monkeypatch, tmp_path):
+    """The first managed switch leaves the original flat executable in place."""
+    import types
+
+    st = _fake_world(monkeypatch, tmp_path, [111])
+    active = "b" * 40
+    selected = tmp_path / "releases" / active / "src" / "cast_control.py"
+    monkeypatch.setattr(A, "managed_running_commit", lambda _root: active)
+    monkeypatch.setitem(sys.modules, "launch", types.SimpleNamespace(
+        gui_instances=lambda **kw: list(st["pids"])
+        if kw.get("all_installations") or kw.get("target") == selected else []))
+    monkeypatch.setitem(sys.modules, "checkout_refresh", types.SimpleNamespace(
+        installed_revision=lambda _root: None))
+
+    def quit_app():
+        st["events"].append("quit")
+        st["pids"].clear()
+        return True
+
+    assert A.handoff_and_install(
+        tmp_path, tmp_path / "stage", TIP, quit_app=quit_app,
+        install=lambda *args: st["events"].append("install") or True,
+        launch_app=lambda _root: st["events"].append("launch"), log=lambda _m: None)
+    assert st["events"] == ["quit", "install", "launch"]
+
+
+def test_update_baseline_prefers_selected_generation_over_flat_fallback(monkeypatch, tmp_path):
+    import types
+
+    flat = "a" * 40
+    active = "b" * 40
+    monkeypatch.setitem(sys.modules, "checkout_refresh", types.SimpleNamespace(
+        installed_revision=lambda _root: flat))
+    monkeypatch.setattr(A, "managed_running_commit", lambda _root: active)
+    assert A.selected_revision(tmp_path) == active
+    monkeypatch.setattr(A, "managed_running_commit", lambda _root: None)
+    assert A.selected_revision(tmp_path) == flat
