@@ -737,9 +737,12 @@ class ProgressSamplerTests(unittest.TestCase):
                                return_value=progress_model.Progress(speed=2.0)), \
              mock.patch.object(session, "_count_segments", return_value=3):
             session._start_sampler()
+            scope = session._sampler_scope
+            self.assertIsNotNone(scope)
             self.assertEqual(session.progress(), progress_model.Progress(speed=2.0))
             self.assertEqual(session.segment_count(), 3)
             session._stop_sampler()
+        self.assertTrue(scope.cancelled)
         self.assertIsNone(session._sampler)
 
 def test_receiver_confirmation_allows_slow_connection_and_bounds_each_poll():

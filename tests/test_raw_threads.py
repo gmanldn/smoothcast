@@ -22,7 +22,7 @@ ALLOWED = {
     "mesh_http.py": 0,
     "portal.py": 1,
     "shutdown_plan.py": 1,
-    "streamer.py": 1,
+    "streamer.py": 0,
     "supervisor.py": 1,
 }
 
