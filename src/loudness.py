@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from collections import OrderedDict
 import paths
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import Future
 from dataclasses import asdict, dataclass
 import hashlib
 import json
@@ -24,6 +24,7 @@ import threading
 
 import cache_privacy
 import media_tools
+import task_runtime
 
 # ``loudnorm`` measures integrated loudness, loudness range and true peak while
 # it runs, so a single pass is already EBU R128 based rather than a fixed gain.
@@ -196,8 +197,8 @@ def analyze(path: str | os.PathLike, track: int, profile: str,
     return analysis
 
 
-_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="music-loudness")
 _SCHEDULED: OrderedDict[str, Future] = OrderedDict()
+_SCHEDULE_SCOPES: dict[str, task_runtime.Scope] = {}
 _SCHEDULE_LOCK = threading.RLock()
 
 
@@ -219,17 +220,30 @@ def schedule_analysis(path: str | os.PathLike, track: int, profile: str,
             for old_key, old_future in tuple(_SCHEDULED.items()):
                 if not old_future.running() and old_future.cancel():
                     _SCHEDULED.pop(old_key, None)
+                    old_scope = _SCHEDULE_SCOPES.pop(old_key, None)
+                    if old_scope is not None:
+                        old_scope.cancel()
                     break
             if len(_SCHEDULED) >= 4:
                 return None
-        future = _EXECUTOR.submit(
-            analyze, path, track, profile, downmix=downmix,
-            pre_filters=pre_filters)
+        runtime = task_runtime.shared()
+        scope = runtime.scope(deadline=65.0)
+        future = runtime.submit(
+            "cpu", scope,
+            lambda _scope: analyze(path, track, profile, downmix=downmix,
+                                   pre_filters=pre_filters))
+        if future is None:
+            scope.cancel()
+            return None
         _SCHEDULED[key] = future
+        _SCHEDULE_SCOPES[key] = scope
 
         def finished(_future):
             with _SCHEDULE_LOCK:
                 _SCHEDULED.pop(key, None)
+                completed_scope = _SCHEDULE_SCOPES.pop(key, None)
+            if completed_scope is not None:
+                completed_scope.cancel()
 
         future.add_done_callback(finished)
         return future
