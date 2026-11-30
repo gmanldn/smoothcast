@@ -9,8 +9,6 @@ never affected. No GTK imports.
 """
 from __future__ import annotations
 
-import threading
-
 import entry_name
 import mesh_acquisition_app
 import mesh_discovery
@@ -193,7 +191,6 @@ def stop(window: object, *, graceful: bool | None = None) -> None:
         if remote is not None:
             if getattr(remote, "jobs", None) is not None and getattr(remote, "original_provider", None):
                 remote.jobs.provider = remote.original_provider
-            threading.Thread(target=remote.close, name="smoothcast-acq-stop", daemon=True).start()
         entry = getattr(window, "_entry_name", None)
         owned = bool(getattr(window, "_mesh_entry_owned", False))
         window._mesh_entry_owned = False             # type: ignore[attr-defined]
@@ -201,19 +198,42 @@ def stop(window: object, *, graceful: bool | None = None) -> None:
             # Only release an address this hook created; an app-owned entry
             # survives mesh restarts and is closed by the portal.
             window._entry_name = None                # type: ignore[attr-defined]
-            if entry is not None:
-                threading.Thread(target=entry.close, name="smoothcast-entry-stop", daemon=True).start()
         if service is None:
+            if remote is not None or (owned and entry is not None):
+                _submit_mesh_cleanup(window, remote, entry if owned else None, None, graceful)
             return
         portal = getattr(window, "_portal", None)
         if portal is not None:
             portal.server.mesh_feed = None
             portal.server.mesh_heartbeat = None
             portal.server.mesh_acquisition_activity = None
-        threading.Thread(target=lambda: service.stop(graceful=graceful),
-                         name="smoothcast-mesh-stop", daemon=True).start()
+        _submit_mesh_cleanup(window, remote, entry if owned else None, service, graceful)
     except Exception:  # noqa: BLE001 - mesh stop must never break the app
         return
+
+
+def _submit_mesh_cleanup(window: object, remote: object, entry: object,
+                         service: object, graceful: bool) -> None:
+    """Run independent, bounded mesh cleanup steps under one cancellable owner scope."""
+    runtime = task_runtime.shared()
+    scope = runtime.scope(deadline=10.0)
+    window._mesh_cleanup_scope = scope            # type: ignore[attr-defined]
+    steps = []
+    if remote is not None:
+        steps.append(("mesh-acquisition-stop", remote.close))
+    if entry is not None:
+        steps.append(("mesh-entry-stop", entry.close))
+    if service is not None:
+        steps.append(("mesh-stop", lambda: service.stop(graceful=graceful)))
+    for name, close in steps:
+        def run(_scope: task_runtime.Scope, *, name=name, close=close) -> None:
+            try:
+                close()
+            except Exception as exc:  # noqa: BLE001 - independent cleanup must continue
+                runtime.errors.append((name, exc))
+
+        if runtime.submit("network", scope, run) is None:
+            runtime.errors.append((name, RuntimeError("task runtime rejected mesh cleanup")))
 
 
 def push_clients(window: object) -> None:

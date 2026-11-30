@@ -11,7 +11,7 @@ ALLOWED = {
     "cast_av.py": 1,
     "cast_control.py": 1,
     "cast_lifecycle.py": 1,
-    "cast_mesh.py": 3,
+    "cast_mesh.py": 0,
     "cast_portal.py": 1,
     "config_control.py": 1,
     "dlna.py": 1,

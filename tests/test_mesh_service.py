@@ -421,16 +421,24 @@ def test_stop_cancels_pending_mesh_start_scope(monkeypatch, tmp_path):
 
     class Runtime:
         def __init__(self):
-            self.scope_value = Scope()
+            self.scopes = []
             self.worker = None
 
         def scope(self, *, deadline):
-            assert deadline == 30.0
-            return self.scope_value
+            assert deadline in {10.0, 30.0}
+            scope = Scope()
+            self.scopes.append(scope)
+            return scope
 
-        def spawn_daemon(self, _name, _scope, fn, *, thread_name):
+        def spawn_daemon(self, _name, scope, fn, *, thread_name):
             assert thread_name == "smoothcast-mesh-start"
             self.worker = fn
+            self.start_scope = scope
+            return object()
+
+        @staticmethod
+        def submit(_work_class, scope, fn):
+            fn(scope)
             return object()
 
     class Service:
@@ -475,8 +483,8 @@ def test_stop_cancels_pending_mesh_start_scope(monkeypatch, tmp_path):
     cast_mesh.start(window, LOOP)
     service, entry = window._mesh, window._entry_name
     cast_mesh.stop(window)
-    assert runtime.scope_value.cancelled
-    runtime.worker(runtime.scope_value)
+    assert runtime.start_scope.cancelled
+    runtime.worker(runtime.start_scope)
     assert not service.started
     assert service.stopped.wait(2) and entry.closed.wait(2)
     assert window._mesh is None and window._mesh_start_scope is None
