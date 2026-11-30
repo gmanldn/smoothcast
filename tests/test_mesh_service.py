@@ -155,6 +155,8 @@ def test_diagnostics_are_redacted_and_report_health(pair):
     assert diag["peers"] == 1 and diag["join_latency_s"] is not None
     assert diag["bytes"]["sent"] > 0 and diag["bytes"]["received"] > 0
     assert diag["beacon"]["received"] > 0 and diag["replication"]["syncs"] >= 1
+    assert diag["control_timing"]["bucket_upper_ms"] == [10, 50, 100, 250]
+    assert sum(diag["control_timing"]["histograms"]["normal_run"]["counts"]) > 0
     assert "smoothcast-mesh" in diag["threads"]
     assert any(t.startswith("smoothcast-mesh") for t in diag["threads"])
 
