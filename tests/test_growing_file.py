@@ -120,3 +120,34 @@ def test_cleanup_waits_for_consumers_and_recover_never_completes_partial(tmp_pat
     g.append(b"cd", 2, "id")
     assert G.recover(g.path, 4, 4) == "complete" and G.recover(g.path, 4, 0) == "partial"
     assert G.cleanup(g, 0) and not os.path.exists(g.path) and G.recover(g.path, 4, 4) == "missing"
+
+
+def test_duplicate_retries_do_not_mask_stall(tmp_path):
+    c = Clk()
+    g = G.Growing(str(tmp_path / "retry"), 10, "id", clock=c)
+    g.append(b"abc", 0, "id")
+    for instant in (5, 15, 31):
+        c.t = instant
+        assert g.append(b"abc", 0, "id") == 3
+        assert g.append(b"", 3, "id") == 3
+        assert g.last_write == 0
+    assert g.state()["waiting_for_source"]
+    with pytest.raises(G.Stalled):
+        g.read(3, 1, wait=0.1)
+    assert g.append(b"cdef", 2, "id") == 6
+    assert g.last_write == 31
+    assert not g.state()["waiting_for_source"]
+    assert g.read(3, 3) == b"def"
+
+
+def test_negative_offset_and_superseded_writer_cannot_advance(tmp_path):
+    g = G.Growing(str(tmp_path / "invalid"), 10, "id")
+    g.append(b"abc", 0, "id")
+    with pytest.raises(ValueError, match="negative offset"):
+        g.append(b"0123456789", -1, "id")
+    with pytest.raises(G.Superseded):
+        g.append(b"d", 3, "different")
+    with pytest.raises(G.Superseded):
+        g.append(b"d", 3, "id")
+    assert g.mark == 3
+    assert open(g.path, "rb").read() == b"abc"
