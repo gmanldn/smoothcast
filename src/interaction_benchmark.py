@@ -39,6 +39,7 @@ class InteractionBenchmarkMixin:
         self.selftest = False   # the benchmark replaces the scripted journey
         try:
             interaction_probe.require_isolated()
+            self._verify_queue_remove_controls()
             samples = self._collect_interaction_samples()
             interaction_probe.write_samples(target, samples)
             print(f"INTERACTION: samples written to {target}")
@@ -63,6 +64,74 @@ class InteractionBenchmarkMixin:
             samples.update(interaction_probe.measure({name: action}, spin=spin,
                                                     rounds=ROUNDS))
         return samples
+
+    def _verify_queue_remove_controls(self) -> None:
+        """Exercise real GTK click signals for row and multi-select removal."""
+        window = self._window()
+        active = "/library/bench/current.mp3"
+        row_remove = "/library/bench/row-remove.mp3"
+        bulk_remove = "/library/bench/bulk-remove.mp3"
+        # Queue restoration, shuffle, and lifecycle reset replace this list in
+        # normal GTK flows; the room store must follow that replacement.
+        window.queue = [active, row_remove, bulk_remove]
+        window.now_playing = active
+        window.external = True
+        window._rebuild_queue()
+        self._spin_frame(window)
+
+        button, path = self._find_queue_button(
+            window.queue_list, "Remove", expected_path=row_remove)
+        button_state = (button.get_visible(), button.get_sensitive())
+        remove_call = []
+        remove_queue = window._remove_queue
+
+        def track_remove(*args, **kwargs):
+            result = remove_queue(*args, **kwargs)
+            remove_call.append((args, kwargs, result))
+            return result
+
+        window._remove_queue = track_remove
+        button.emit("clicked")
+        self._spin_frame(window)
+        if window.queue != [active, bulk_remove]:
+            raise AssertionError(
+                f"row Remove click failed: target={path!r}, button={button_state}, "
+                f"calls={remove_call!r}, queue={window.queue!r}")
+        window._remove_queue = remove_queue
+
+        check = window._queue_check_buttons_by_path.get(bulk_remove)
+        if check is None:
+            raise AssertionError("bulk-removal checkbox was not bound")
+        check.set_active(True)
+        remove_selected = window.queue_remove_selected_button
+        if not remove_selected.get_sensitive():
+            raise AssertionError("Remove (1) stayed disabled after selecting an episode")
+        remove_selected.emit("clicked")
+        self._spin_frame(window)
+        if window.queue != [active]:
+            raise AssertionError("Remove selected click did not remove its episode")
+        if active not in window.queue:
+            raise AssertionError("queue removal deleted the current playback item")
+        print("QUEUE REMOVE CONTROLS OK")
+
+    @staticmethod
+    def _find_queue_button(root, tooltip: str, *, expected_path: str | None = None):
+        pending = [root]
+        while pending:
+            widget = pending.pop()
+            get_tooltip = getattr(widget, "get_tooltip_text", None)
+            if callable(get_tooltip) and get_tooltip() == tooltip:
+                row = widget.get_parent()
+                while row is not None and getattr(row, "queue_item", None) is None:
+                    row = row.get_parent()
+                item = getattr(row, "queue_item", None) if row is not None else None
+                if item is not None and (expected_path is None or item.path == expected_path):
+                    return widget, item.path
+            child = widget.get_first_child()
+            while child is not None:
+                pending.append(child)
+                child = child.get_next_sibling()
+        raise AssertionError(f"visible queue button {tooltip!r} was not found")
 
     def _seed_interaction_queue(self, window: object) -> None:
         window.queue[:] = [f"/library/bench/track-{index:04d}.mp3"
