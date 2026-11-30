@@ -27,7 +27,8 @@ FETCH_TIMEOUT = 30.0
 
 
 def _git(*args: str, timeout: float = 15.0) -> subprocess.CompletedProcess | None:
-    env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_ASKPASS="true", LC_ALL="C")
+    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    env.update(GIT_TERMINAL_PROMPT="0", GIT_ASKPASS="true", LC_ALL="C")
     try:
         return subprocess.run(["git", "-C", str(ROOT), *args], capture_output=True, text=True,
                               timeout=timeout, env=env, check=False)
