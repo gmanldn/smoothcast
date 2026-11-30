@@ -86,3 +86,36 @@ def test_negative_control_losing_durable_vote_detects_split_brain():
     examined, conflict = conflicting_majorities(3, forget_vote=True)
     assert examined > 0
     assert conflict is not None
+
+
+@pytest.mark.parametrize("count", [1, 2, 3, 5, 20])
+def test_asymmetric_delivery_has_no_conflicting_same_term_majorities(count):
+    """Deterministic partition schedule exercises required voter-set sizes.
+
+    Voters see candidates in different orders, and selected requests are lost.
+    Each vote transition persists before the next delivery, as on restart.
+    This is a focused schedule check, not the exhaustive cross-product model.
+    """
+    config, voters, requests = scenario(count)
+    candidates = list(dict.fromkeys(request.candidate for request in requests
+                                    if request.term == 1))
+    receipts = {candidate: [] for candidate in candidates}
+    for voter_index, voter in enumerate(voters):
+        state = VoteState(config.room_id, config.epoch)
+        order = candidates if voter_index % 2 == 0 else list(reversed(candidates))
+        for candidate_index, candidate in enumerate(order):
+            # Simulate asymmetric packet loss without changing voter state.
+            if (voter_index + candidate_index) % 4 == 0:
+                continue
+            request = next(r for r in requests
+                           if r.term == 1 and r.candidate == candidate)
+            state, granted = consider_vote(
+                config, state, request, local_voter=voter,
+                authenticated_sender=candidate, local_log_term=0, local_log_index=0)
+            if granted:
+                receipts[candidate].append((voter, request))
+
+    winners = [candidate for candidate, grants in receipts.items()
+               if election_majority(config, next(
+                   r for r in requests if r.term == 1 and r.candidate == candidate), grants)]
+    assert len(winners) <= 1, (count, receipts)
