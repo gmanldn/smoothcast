@@ -177,6 +177,37 @@ def _wait_for(predicate):
     assert predicate(), "acquisition did not reach expected state"
 
 
+def test_close_before_worker_starts_cancels_scope_and_releases_journal(monkeypatch, tmp_path):
+    class DeferredRuntime:
+        def scope(self):
+            self.owner_scope = acquisition.task_runtime.Scope()
+            return self.owner_scope
+
+        def spawn_daemon(self, _name, _scope, fn, *, thread_name=None):
+            self.worker = fn
+            self.thread_name = thread_name
+            return object()
+
+    runtime = DeferredRuntime()
+    monkeypatch.setattr(acquisition.task_runtime, "shared", lambda: runtime)
+    provider = FakeProvider()
+    jobs = acquisition.LinkJobs(tmp_path, provider, lambda *args: None, lambda owner: True)
+    jobs.submit("owner", YOUTUBE, "request")
+    jobs.close()
+
+    assert runtime.owner_scope.cancelled
+    assert runtime.thread_name == "room-link-acquisition"
+    reopened = acquisition.LinkJobs(tmp_path, FakeProvider(), lambda *args: None,
+                                    lambda owner: True)
+    try:
+        assert reopened.storage_available()
+        assert reopened.snapshot()[0]["stage"] == "cancelled"
+        runtime.worker(runtime.owner_scope)
+        assert provider.calls == []
+    finally:
+        reopened.close()
+
+
 def test_room_jobs_progress_dedup_privacy_and_verified_queue_delivery(tmp_path):
     provider = FakeProvider()
     deliveries = []
