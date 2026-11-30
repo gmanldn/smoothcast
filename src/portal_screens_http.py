@@ -18,6 +18,7 @@ import portal_join
 import portal_media
 import portal_screen_page
 import portal_screens
+import portal_routing
 
 _SCREEN_ROUTE = re.compile(r"^/api/screens/([a-f0-9]{8})(?:/(poll|report|command))?$")
 _MEDIA_ROUTE = re.compile(r"^/api/media/([A-Za-z0-9_-]{1,64})$")
@@ -102,35 +103,56 @@ def route(handler, method: str, path: str) -> bool:
         return True
     if path == "/api/screens" and method in {"GET", "POST"}:
         _guarded(handler, lambda: _list(handler) if method == "GET"
-                 else _register(handler), csrf=method == "POST")
+                 else _register(handler), method=method, path=path,
+                 csrf=method == "POST")
         return True
     match = _SCREEN_ROUTE.fullmatch(path)
     if match is not None:
         screen_id, verb = match.groups()
         if verb == "poll" and method == "GET":
-            _guarded(handler, lambda: _poll(handler, screen_id))
+            _guarded(handler, lambda: _poll(handler, screen_id), method=method, path=path)
         elif verb == "report" and method == "POST":
-            _guarded(handler, lambda: _report(handler, screen_id), csrf=True)
+            _guarded(handler, lambda: _report(handler, screen_id), method=method,
+                     path=path, csrf=True)
         elif verb == "command" and method == "POST":
-            _guarded(handler, lambda: _command(handler, screen_id), csrf=True)
+            _guarded(handler, lambda: _command(handler, screen_id), method=method,
+                     path=path, csrf=True)
         elif verb is None and method == "DELETE":
-            _guarded(handler, lambda: _remove(handler, screen_id), csrf=True)
+            _guarded(handler, lambda: _remove(handler, screen_id), method=method,
+                     path=path, csrf=True)
         else:
             handler._error(405, "Method not allowed")
         return True
     match = _MEDIA_ROUTE.fullmatch(path)
     if match is not None and method in {"GET", "HEAD"}:
-        _guarded(handler, lambda: _media(handler, match.group(1), method == "HEAD"))
+        _guarded(handler, lambda: _media(handler, match.group(1), method == "HEAD"),
+                 method=method, path=path)
         return True
     return False
 
 
-def _guarded(handler, action, *, csrf: bool = False) -> None:
-    if not handler._authenticated(csrf=csrf):
-        status = 403 if csrf else 401
-        message = (guest_messages.SESSION_ENDED if csrf
-                   else "Enter the PIN shown in SmoothCast")
-        return handler._error(status, message)
+def _guarded(handler, action, *, method: str, path: str, csrf: bool = False) -> None:
+    policy = portal_routing.match(method, path)
+    if policy is None:
+        if not handler._authenticated(csrf=csrf):
+            status = 403 if csrf else 401
+            message = (guest_messages.SESSION_ENDED if csrf
+                       else "Enter the PIN shown in SmoothCast")
+            return handler._error(status, message)
+    else:
+        if policy.auth:
+            authorize = getattr(handler, "_authorized", None)
+            if callable(authorize):
+                if not authorize(path, method, csrf=policy.csrf):
+                    return
+            elif not handler._authenticated(csrf=policy.csrf):
+                status = 403 if policy.csrf else 401
+                message = (guest_messages.SESSION_ENDED if policy.csrf
+                           else "Enter the PIN shown in SmoothCast")
+                return handler._error(status, message)
+        # POST is throttled by do_POST; GET and DELETE arrive here first.
+        if method != "POST" and policy.throttle and handler._throttle(policy.throttle):
+            return
     try:
         action()
     except portal_screens.ScreenError as exc:
