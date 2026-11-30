@@ -634,6 +634,54 @@ class ProgressSamplerTests(unittest.TestCase):
                 session._stop_sampler()
                 old_worker.join(2)
 
+    def test_stopped_sampler_never_publishes_to_the_next_session(self):
+        # #800: pause sampler A inside its read, stop A (bounded), start B,
+        # then release A — A must not surface its stale metrics over B's.
+        session = streamer.Session()
+        old_blocked = threading.Event()
+        release_old = threading.Event()
+        new_published = threading.Event()
+        old_threads = []
+        a_progress = progress_model.Progress(speed=1.0)
+        b_progress = progress_model.Progress(speed=3.0)
+
+        def read_progress(_path):
+            worker = threading.current_thread()
+            if worker is threading.main_thread():
+                return b_progress
+            if not old_threads:
+                old_threads.append(worker)
+            if worker is old_threads[0]:
+                old_blocked.set()
+                release_old.wait(5)  # A hangs inside its disk read
+                return a_progress
+            new_published.set()
+            return b_progress
+
+        with (
+            mock.patch.object(session, "_read_progress", side_effect=read_progress),
+            mock.patch.object(session, "_count_segments", return_value=2),
+        ):
+            session._start_sampler()
+            a_worker = session._sampler
+            try:
+                self.assertTrue(old_blocked.wait(2))
+                session._stop_sampler()
+                # Bounded stop: it returned although A is still stuck in its read.
+                self.assertFalse(release_old.is_set())
+                self.assertTrue(a_worker.is_alive())
+                session._start_sampler()
+                self.assertTrue(new_published.wait(2))  # normal B progress reported
+                release_old.set()
+                a_worker.join(1.0)
+                self.assertFalse(a_worker.is_alive())
+                self.assertEqual(session.progress(), b_progress)  # B never holds A data
+                self.assertEqual(session.segment_count(), 2)
+            finally:
+                release_old.set()
+                session._stop_sampler()
+                a_worker.join(2)
+
     def test_restore_direct_does_not_start_an_hls_sampler_or_read_its_files(self):
         session = streamer.Session()
         state = streamer.SessionState(file="film.mp4", mode="direct", offset=0,
