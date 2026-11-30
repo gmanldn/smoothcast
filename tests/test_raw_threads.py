@@ -16,7 +16,7 @@ ALLOWED = {
     "config_control.py": 1,
     "dlna.py": 1,
     "link_sandbox_probe.py": 1,
-    "mesh_acquisition_bridge.py": 1,
+    "mesh_acquisition_bridge.py": 0,
     "mesh_acquisition_executor.py": 1,
     "mesh_acquisition_transfer.py": 1,
     "mesh_http.py": 1,
