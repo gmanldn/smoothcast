@@ -26,6 +26,9 @@ SERVE_TIMEOUT_S = 3.0
 MAX_CONCURRENT = 16
 CLIENT_WORKERS = 4
 MAX_CLIENT_PENDING = 2 * CLIENT_WORKERS
+PROBE_WORKERS = 2
+MAX_PROBE_PENDING = 2 * PROBE_WORKERS
+_PROBE_PREFIXES = (b"ping\n", b"pingreq\n")
 
 
 class _Server(ThreadingHTTPServer):
@@ -62,6 +65,7 @@ class HttpRpc:
         self._loop = loop
         self._handler: Callable[[str, bytes], bytes | None] | None = None
         self._client_slots = threading.BoundedSemaphore(MAX_CLIENT_PENDING)
+        self._probe_slots = threading.BoundedSemaphore(MAX_PROBE_PENDING)
         self._closed = False
         outer = self
 
@@ -112,6 +116,8 @@ class HttpRpc:
         self._thread.start()
         self._pool = ThreadPoolExecutor(max_workers=CLIENT_WORKERS,
                                         thread_name_prefix="smoothcast-mesh-rpc")
+        self._probe_pool = ThreadPoolExecutor(max_workers=PROBE_WORKERS,
+                                              thread_name_prefix="smoothcast-mesh-probe")
 
     # -- server side ---------------------------------------------------------
     def set_handler(self, handler: Callable[[str, bytes], bytes | None] | None) -> None:
@@ -165,7 +171,13 @@ class HttpRpc:
             return
         # ThreadPoolExecutor caps running tasks, not its pending queue.
         # Reject overload rather than accumulate obsolete RPCs behind slow peers.
-        if not self._client_slots.acquire(blocking=False):
+        # Failure detection must not wait behind replication/acquisition RPCs.
+        # Classify only locally generated existing membership message kinds;
+        # this grants no additional network permission or authority.
+        probe = payload.startswith(_PROBE_PREFIXES)
+        slots = self._probe_slots if probe else self._client_slots
+        pool = self._probe_pool if probe else self._pool
+        if not slots.acquire(blocking=False):
             self._post_result(callback, None, "busy")
             return
         deadline = time.monotonic() + timeout
@@ -193,7 +205,7 @@ class HttpRpc:
                 conn.close()
 
         def deliver(future: object) -> None:
-            self._client_slots.release()
+            slots.release()
             try:
                 reply, error = future.result()          # type: ignore[attr-defined]
             except Exception:  # noqa: BLE001 - future failure becomes a failed reply
@@ -201,9 +213,9 @@ class HttpRpc:
             self._post_result(callback, reply, error)
 
         try:
-            future = self._pool.submit(work)
+            future = pool.submit(work)
         except RuntimeError:
-            self._client_slots.release()
+            slots.release()
             self._post_result(callback, None, "closed")
         else:
             future.add_done_callback(deliver)
@@ -217,3 +229,4 @@ class HttpRpc:
         self._server.server_close()
         self._thread.join(2)
         self._pool.shutdown(wait=False, cancel_futures=True)
+        self._probe_pool.shutdown(wait=False, cancel_futures=True)
