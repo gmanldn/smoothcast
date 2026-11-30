@@ -1,5 +1,6 @@
 import hashlib
 import os
+import sqlite3
 
 import pytest
 
@@ -66,3 +67,64 @@ def test_digest_file_streams_and_returns_length(tmp_path):
     digest, length = MediaCatalogue.digest_file(path)
     assert digest == hashlib.sha256(path.read_bytes()).hexdigest()
     assert length == path.stat().st_size
+
+
+def test_reopen_with_an_unsupported_schema_fails_closed(tmp_path):
+    """An older reader must never reset or write a newer schema (#1328)."""
+    path = tmp_path / "catalogue.sqlite3"
+    catalogue = MediaCatalogue(path)
+    catalogue.create()
+    catalogue.put(record())
+    with sqlite3.connect(path) as db:
+        db.execute("PRAGMA user_version=99")
+
+    reopened = MediaCatalogue(path)
+    with pytest.raises(ValueError, match="unsupported"):
+        reopened.get("media:1")
+    with pytest.raises(ValueError, match="unsupported"):
+        reopened.put(record(state="verified"))
+
+    with sqlite3.connect(path) as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 99
+        assert db.execute(
+            "SELECT state FROM media WHERE media_id='media:1'").fetchone()[0] == "receiving"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="symlink creation needs privilege on Windows")
+def test_symlinked_database_is_refused(tmp_path):
+    """The catalogue never follows a symlink to another file (#1328)."""
+    real = tmp_path / "real.sqlite3"
+    MediaCatalogue(real).create()
+    link = tmp_path / "link.sqlite3"
+    link.symlink_to(real)
+    with pytest.raises(ValueError, match="symlink"):
+        MediaCatalogue(link).get("media:1")
+
+
+def test_complete_rejects_an_unknown_media_id(tmp_path):
+    catalogue = MediaCatalogue(tmp_path / "catalogue.sqlite3")
+    catalogue.create()
+    with pytest.raises(ValueError, match="unknown media id"):
+        catalogue.complete("media:2", hashlib.sha256(b"data").hexdigest(), 4)
+
+
+def test_invalid_media_ids_are_rejected_on_read_and_write(tmp_path):
+    catalogue = MediaCatalogue(tmp_path / "catalogue.sqlite3")
+    catalogue.create()
+    with pytest.raises(ValueError, match="invalid media id"):
+        catalogue.get("../escape")
+    with pytest.raises(ValueError, match="invalid media id"):
+        catalogue.put(MediaRecord("../escape", hashlib.sha256(b"data").hexdigest(), 4,
+                                  "film.mkv", "receiving", "loc:1"))
+
+
+def test_corrupt_stored_row_is_rejected_on_read(tmp_path):
+    """A row that bypassed validation is never served as a valid record (#1328)."""
+    path = tmp_path / "catalogue.sqlite3"
+    catalogue = MediaCatalogue(path)
+    catalogue.create()
+    with sqlite3.connect(path) as db:
+        db.execute("INSERT INTO media VALUES ('media:1', 'not-a-digest', 4, 'film.mkv', "
+                   "'receiving', 'loc:1')")
+    with pytest.raises(ValueError, match="invalid media digest"):
+        catalogue.get("media:1")
