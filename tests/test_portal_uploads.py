@@ -163,6 +163,52 @@ def test_busy_host_retries_by_time_not_chunk_count(tmp_path):
         uploads.close()
 
 
+def test_transient_early_cast_retry_keeps_published_reader(tmp_path):
+    import growing_http
+
+    now = [1000.0]
+    uploads = portal_uploads.UploadManager(
+        tmp_path / "uploads", clock=lambda: now[0], early_cast_min_bytes=1,
+        disk_usage=lambda _path: SimpleNamespace(free=10 * 1024**3))
+    uid = uploads.create("owner", "film.mkv", 12)["id"]
+    try:
+        first = uploads.append("owner", uid, "bytes 0-2/12", 3, BytesIO(b"abc"))
+        assert first["ready_to_cast"]
+        path = first["cast_path"]
+        reader = growing_http._ARRIVING[path]
+        # Model a decoder that opened the source before a transient refusal.
+        with patch.dict(growing_http._INPUT_URLS, {path: "http://127.0.0.1/source"}):
+            uploads.mark_early_cast(uid, accepted=False, transient=True)
+            now[0] += portal_uploads.EARLY_CAST_RETRY_INTERVAL
+            second = uploads.append("owner", uid, "bytes 3-5/12", 3, BytesIO(b"def"))
+            assert second["ready_to_cast"]
+            assert growing_http._ARRIVING[path] is reader
+    finally:
+        uploads.close()
+
+
+def test_early_cast_retries_when_reader_capacity_becomes_available(tmp_path):
+    import growing_http
+
+    now = [1000.0]
+    uploads = portal_uploads.UploadManager(
+        tmp_path / "uploads", clock=lambda: now[0], early_cast_min_bytes=1,
+        disk_usage=lambda _path: SimpleNamespace(free=10 * 1024**3))
+    uid = uploads.create("owner", "film.mkv", 12)["id"]
+    try:
+        with patch.object(growing_http, "register", return_value=False) as register:
+            first = uploads.append("owner", uid, "bytes 0-2/12", 3, BytesIO(b"abc"))
+            assert not first["ready_to_cast"]
+            second = uploads.append("owner", uid, "bytes 3-5/12", 3, BytesIO(b"def"))
+            assert not second["ready_to_cast"]
+            assert register.call_count == 1
+        now[0] += portal_uploads.EARLY_CAST_RETRY_INTERVAL
+        third = uploads.append("owner", uid, "bytes 6-8/12", 3, BytesIO(b"ghi"))
+        assert third["ready_to_cast"]
+    finally:
+        uploads.close()
+
+
 def test_early_cast_starts_once_for_a_streamable_container_and_keeps_the_path(tmp_path):
     uploads = manager(tmp_path, early_cast_min_bytes=1)
     created = uploads.create("owner", "film.mkv", 6, "192.168.1.5")
