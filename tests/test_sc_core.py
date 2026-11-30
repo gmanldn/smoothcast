@@ -176,3 +176,45 @@ def test_core_delegates_recovery_without_replacing_owner():
     c.tick()
     assert service.requests == 1
     assert window._mesh is service and calls == []
+
+
+def test_snapshot_nested_values_are_detached():
+    c = core(FakeWindow(mesh=FakeMesh(beat={"activities": ["playing"]})))
+    c.tick()
+    first = c.snapshot()
+    first["mesh"]["activities"].clear()
+    first["cast"]["active"] = True
+    assert c.snapshot()["mesh"]["activities"] == ["playing"]
+    assert c.snapshot()["cast"]["active"] is False
+
+
+def test_timed_out_stop_does_not_replace_live_coordinator(monkeypatch):
+    import threading
+
+    window = FakeWindow()
+    c = core(window)
+    entered = threading.Event()
+    release = threading.Event()
+    original = c.tick
+
+    def blocked_tick():
+        entered.set()
+        release.wait(5)
+
+    monkeypatch.setattr(sc_core, "JOIN_TIMEOUT_S", 0.01)
+    window._sc_core = c
+    c.start()
+    thread = c._thread
+    try:
+        c.tick = blocked_tick
+        assert entered.wait(4)
+        assert sc_core.start(window) is c
+        assert c.running and c._thread is thread
+        assert window._sc_core is c
+    finally:
+        release.set()
+        if thread is not None:
+            thread.join(2)
+        c.tick = original
+        sc_core.stop(window)
+    assert window._sc_core is None

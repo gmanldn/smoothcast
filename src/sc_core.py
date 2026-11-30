@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 import secrets
+from copy import deepcopy
 import threading
 import time
 from typing import Any
@@ -75,12 +76,16 @@ class ScCore:
     def stop(self) -> None:
         if self._scope is not None:
             self._scope.cancel()
-        thread, self._thread = self._thread, None
+        thread = self._thread
         if thread is not None and thread is not threading.current_thread():
             try:
                 thread.join(JOIN_TIMEOUT_S)
             except (RuntimeError, ValueError):
                 pass
+        # Keep the retiring generation attached while it can still execute.
+        # A timed-out join must not be mistaken for a completed stop.
+        if thread is not None and not thread.is_alive():
+            self._thread = None
 
     @property
     def running(self) -> bool:
@@ -91,7 +96,7 @@ class ScCore:
     def snapshot(self) -> dict[str, Any]:
         """Detached house snapshot with a monotonic age since the last tick."""
         with self._lock:
-            beat = dict(self._snapshot)
+            beat = deepcopy(self._snapshot)
         at = beat.pop("_at", None)
         beat["age_ms"] = (max(0, int((self._clock() - at) * 1000))
                           if isinstance(at, (int, float)) else 0)
@@ -165,6 +170,9 @@ class ScCore:
 def start(window: object) -> ScCore:
     """Start the always-on coordinator for *window* (restarting any previous one)."""
     stop(window)
+    retiring = getattr(window, "_sc_core", None)
+    if retiring is not None:
+        return retiring
     core = ScCore(window)
     window._sc_core = core                  # type: ignore[attr-defined]
     return core.start()
@@ -173,12 +181,14 @@ def start(window: object) -> ScCore:
 def stop(window: object) -> None:
     """Stop the coordinator for *window*; never raises."""
     core = getattr(window, "_sc_core", None)
-    window._sc_core = None                  # type: ignore[attr-defined]
     if core is not None:
         try:
             core.stop()
-        except Exception:  # noqa: BLE001 - best-effort stop
-            pass
+        except Exception:  # noqa: BLE001 - retain owner on uncertain stop
+            return
+        if core.running:
+            return
+    window._sc_core = None                  # type: ignore[attr-defined]
 
 
 def snapshot(window: object) -> dict[str, Any] | None:
