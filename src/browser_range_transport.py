@@ -1,0 +1,150 @@
+"""Owner-bound request/reply transport for browser-backed decoder reads.
+
+The portal authenticates the owner at each request. Each registered source
+represents one selected file and generation; do not rebind it to a new file.
+No receiver control, filesystem paths, or unbounded queues belong here.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import hmac
+import secrets
+import threading
+import time
+
+from browser_range_source import BLOCK_BYTES, BrowserRangeSource
+from growing_file import Cancelled, Stalled
+
+MAX_SOURCES = 8
+MAX_WAIT = 20.0
+
+
+@dataclass
+class _Request:
+    id: str
+    offset: int
+    length: int
+    deadline: float
+    data: bytes | None = None
+
+
+class RangeSession:
+    """One source generation and at most one outstanding decoder fetch."""
+
+    def __init__(self, owner_key: str, total: int) -> None:
+        self.id = secrets.token_urlsafe(24)
+        self.owner_key = owner_key
+        self.total = total
+        self._condition = threading.Condition()
+        self._pending: _Request | None = None
+        self._closed = False
+        self.source = BrowserRangeSource(total, self.fetch)
+
+    def owns(self, owner_key: str) -> bool:
+        return isinstance(owner_key, str) and hmac.compare_digest(self.owner_key, owner_key)
+
+    def fetch(self, offset: int, length: int, timeout: float) -> bytes:
+        if (type(offset) is not int or type(length) is not int or offset < 0
+                or not 0 < length <= BLOCK_BYTES or offset + length > self.total):
+            raise ValueError("invalid decoder range")
+        deadline = time.monotonic() + min(MAX_WAIT, timeout)
+        request = _Request(secrets.token_urlsafe(24), offset, length, deadline)
+        with self._condition:
+            if self._closed:
+                raise Cancelled()
+            if self._pending is not None:
+                raise Stalled()
+            self._pending = request
+            self._condition.notify_all()
+            try:
+                while True:
+                    if self._closed:
+                        raise Cancelled()
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise Stalled()
+                    if request.data is not None:
+                        return request.data
+                    self._condition.wait(remaining)
+            finally:
+                self._pending = None
+                self._condition.notify_all()
+
+    def poll(self, owner_key: str) -> dict | None:
+        """Return an outstanding range only to the authenticated source owner."""
+        if not self.owns(owner_key):
+            raise PermissionError("unknown source")
+        with self._condition:
+            if self._closed:
+                raise Cancelled()
+            request = self._pending
+            if (request is None or request.data is not None
+                    or time.monotonic() >= request.deadline):
+                return None
+            return {"id": request.id, "offset": request.offset, "length": request.length}
+
+    def reply(self, owner_key: str, request_id: str, data: bytes) -> bool:
+        """Accept one exact reply; late, duplicate, or wrong-generation data fails."""
+        if not self.owns(owner_key):
+            raise PermissionError("unknown source")
+        with self._condition:
+            request = self._pending
+            if (self._closed or request is None or request.id != request_id
+                    or request.data is not None or time.monotonic() >= request.deadline
+                    or type(data) is not bytes or len(data) != request.length):
+                return False
+            request.data = data
+            self._condition.notify_all()
+            return True
+
+    def close(self) -> None:
+        with self._condition:
+            self._closed = True
+            self._condition.notify_all()
+        self.source.cancel()
+
+
+class RangeRegistry:
+    """Bound the number of live sources; trusted route planner creates sessions."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._sessions: dict[str, RangeSession] = {}
+        self._closed = False
+
+    def create(self, owner_key: str, total: int) -> RangeSession:
+        if (not isinstance(owner_key, str) or len(owner_key) != 64
+                or any(c not in "0123456789abcdef" for c in owner_key)):
+            raise ValueError("invalid source owner")
+        with self._lock:
+            if self._closed or len(self._sessions) >= MAX_SOURCES:
+                raise Stalled()
+            session = RangeSession(owner_key, total)
+            self._sessions[session.id] = session
+            return session
+
+    def get(self, owner_key: str, source_id: str) -> RangeSession | None:
+        with self._lock:
+            session = self._sessions.get(source_id)
+            return session if session is not None and session.owns(owner_key) else None
+
+    def remove(self, source_id: str) -> None:
+        with self._lock:
+            session = self._sessions.pop(source_id, None)
+        if session is not None:
+            session.close()
+
+    def retain_owner_keys(self, active) -> None:
+        with self._lock:
+            expired = [self._sessions.pop(key) for key, session in
+                       tuple(self._sessions.items()) if not active(session.owner_key)]
+        for session in expired:
+            session.close()
+
+    def close(self) -> None:
+        with self._lock:
+            self._closed = True
+            sessions = tuple(self._sessions.values())
+            self._sessions.clear()
+        for session in sessions:
+            session.close()

@@ -57,6 +57,8 @@ ROUTES: tuple[Route, ...] = (
     _get("/mesh/file/", "mesh_file", prefix=True, auth=False),  # peer bytes by content key, no session
     _get("/api/events", "events"),
     _get("/api/status", "status", throttle="read"),
+    _get("/api/browser-source/", "browser_range_poll", prefix=True, throttle="upload"),
+    _put("/api/browser-source/", "browser_range_reply", prefix=True, throttle="upload", body_schema="none"),
     _post("/api/login", "login", auth=False, csrf=False, body_schema="Login"),
     _post("/api/uploads/target", "upload_target", throttle="upload", body_schema="none"),
     _post("/api/uploads/announce", "upload_announce", throttle="upload", body_schema="debt"),
