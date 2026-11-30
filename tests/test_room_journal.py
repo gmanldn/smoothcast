@@ -95,3 +95,47 @@ def test_recovered_store_dedupes_a_replayed_command(tmp_path):
     assert replay.ok and replay.duplicate
     assert recovered.revision == 1
     assert recovered.queue == [("a", "A")]
+
+
+def test_short_writes_are_completed_before_ack(tmp_path, monkeypatch):
+    journal = room_journal.RoomJournal(tmp_path / "journal.log")
+    original = room_journal.os.write
+    monkeypatch.setattr(room_journal.os, "write",
+                        lambda fd, data: original(fd, data[:7]))
+    assert journal.append(_events(1)[0], "k1")
+    assert journal.recover() == _events(1)
+
+
+def test_failed_sync_rolls_back_without_poisoning_next_append(tmp_path, monkeypatch):
+    path = tmp_path / "journal.log"
+    journal = room_journal.RoomJournal(path)
+    first, second = _events(2)
+    assert journal.append(first, "k1")
+    before = path.read_bytes()
+    sync = room_journal.os.fsync
+    calls = 0
+
+    def fail_once(fd):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise OSError("injected fsync failure")
+        sync(fd)
+
+    monkeypatch.setattr(room_journal.os, "fsync", fail_once)
+    assert not journal.append(second, "k2")
+    assert path.read_bytes() == before
+    assert journal.append(second, "k2")
+    assert journal.recover() == [first, second]
+
+
+def test_uncertain_rollback_disables_writer(tmp_path, monkeypatch):
+    journal = room_journal.RoomJournal(tmp_path / "journal.log")
+
+    def fail(_fd):
+        raise OSError("injected sync failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(room_journal.os, "fsync", fail)
+        assert not journal.append(_events(1)[0], "k1")
+    assert not journal.append(_events(1)[0], "k1")
