@@ -84,6 +84,34 @@ class PortHelperTests(unittest.TestCase):
             with self.assertRaises(KeyboardInterrupt):
                 server.main(["--port", "9100", "--bind", "127.0.0.1"])
         self.assertEqual(factory.call_args.args[0], ("127.0.0.1", 9100))
+        fake.shutdown.assert_called_once_with()
+        fake.server_close.assert_called_once_with()
+
+    def test_server_main_owns_and_stops_extra_address_loop(self):
+        first, primary = mock.MagicMock(), mock.MagicMock()
+        started = threading.Event()
+        first.serve_forever.side_effect = started.set
+
+        def stop_primary():
+            if not started.wait(2):
+                raise AssertionError("extra address loop did not start")
+            raise KeyboardInterrupt
+
+        primary.serve_forever.side_effect = stop_primary
+        with tempfile.TemporaryDirectory() as work, \
+             mock.patch.object(server, "ROOT", Path(work)), \
+             mock.patch.object(server, "_listen_addresses",
+                               return_value=["127.0.0.1", "127.0.0.2"]), \
+             mock.patch.object(server, "ThreadingHTTPServer",
+                               side_effect=[first, primary]), \
+             mock.patch.object(server, "log_event"):
+            with self.assertRaises(KeyboardInterrupt):
+                server.main(["--port", "9100"])
+        first.serve_forever.assert_called_once_with()
+        first.shutdown.assert_called_once_with()
+        first.server_close.assert_called_once_with()
+        primary.shutdown.assert_called_once_with()
+        primary.server_close.assert_called_once_with()
 
     def test_real_probe_identifies_our_server_on_any_port(self):
         httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.H)

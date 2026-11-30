@@ -24,6 +24,7 @@ import pid_probe
 import stream_health
 from stream_health import StreamHealth
 import paths
+import task_runtime
 
 ROOT = paths.hls_cache_dir()
 PORT = 8767
@@ -538,9 +539,9 @@ def _idle_exit_due(stopped: bool) -> bool:
     return _orphaned(os.getpid()) and (stopped or not _session_encoder_alive(ROOT))
 
 
-def _idle_watchdog(servers: list[ThreadingHTTPServer], *, interval: float = 60.0) -> None:
-    while True:
-        time.sleep(interval)
+def _idle_watchdog(servers: list[ThreadingHTTPServer], scope: task_runtime.Scope,
+                   *, interval: float = 60.0) -> None:
+    while not scope.wait(interval):
         if time.monotonic() - _last_media_request < IDLE_STOP_SECONDS:
             continue
         stopped = False
@@ -557,7 +558,7 @@ def _idle_watchdog(servers: list[ThreadingHTTPServer], *, interval: float = 60.0
         if _idle_exit_due(stopped):
             log_event("idle with no app; server exiting")
             for httpd in servers:
-                threading.Thread(target=httpd.shutdown, daemon=True).start()
+                httpd.shutdown()
             return
 
 
@@ -581,17 +582,47 @@ def main(argv: list[str] | None = None) -> None:
         log_event(f"cannot listen on {addresses} port {port}", exc_info=True)
         raise
     log_event(f"listening on {', '.join(addresses)} port {port}")
+    runtime = task_runtime.Runtime(limits={"network": max(1, len(servers))})
+    scope = runtime.scope()
+    serving: list[ThreadingHTTPServer] = []
+
+    def serve_extra(httpd: ThreadingHTTPServer, index: int) -> None:
+        try:
+            httpd.serve_forever()
+        except Exception:
+            log_event(f"HLS server {index} stopped unexpectedly", exc_info=True)
+            raise
+
+    def run_watchdog(owner_scope: task_runtime.Scope) -> None:
+        try:
+            _idle_watchdog(servers, owner_scope)
+        except Exception:
+            log_event("HLS idle watchdog stopped unexpectedly", exc_info=True)
+            raise
+
     try:
-        for extra in servers[:-1]:
-            threading.Thread(target=extra.serve_forever, daemon=True).start()
+        for index, extra in enumerate(servers[:-1]):
+            thread = runtime.spawn_daemon(
+                f"hls-server-{index}", scope,
+                lambda _scope, httpd=extra, server_index=index:
+                    serve_extra(httpd, server_index),
+            )
+            if thread is None:
+                raise RuntimeError("HLS server task could not start")
+            serving.append(extra)
         if sys.platform.startswith("linux"):
-            threading.Thread(target=_idle_watchdog, args=(servers,),
-                             name="hls-idle-watchdog", daemon=True).start()
+            runtime.spawn_daemon("hls-idle-watchdog", scope, run_watchdog)
+        serving.append(servers[-1])
         servers[-1].serve_forever()
     except Exception:  # noqa: BLE001 - log the unexpected stop
         log_event("server stopped unexpectedly", exc_info=True)
         raise
     finally:
+        scope.cancel()
+        for httpd in serving:
+            httpd.shutdown()
+        if not runtime.shutdown(budget=1.0):
+            log_event("server background tasks exceeded the 1s shutdown budget")
         for httpd in servers:
             httpd.server_close()
 
