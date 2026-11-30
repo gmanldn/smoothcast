@@ -1464,3 +1464,30 @@ def test_relaunch_drops_outgoing_generation_environment(tmp_path, monkeypatch):
         "PYTHONPATH", "PYTHONHOME", "SMOOTHCAST_ACTIVATION_READY",
         "SMOOTHCAST_LAUNCH_SOURCE", "SMOOTHCAST_HANDOFF",
         "SMOOTHCAST_LATEST_DEVELOP_TIP"))
+
+
+def test_automatic_cycle_does_not_retry_exact_rolled_back_build(tmp_path):
+    import json
+    import managed_activation
+
+    journal = tmp_path / managed_activation.JOURNAL
+    journal.write_text(json.dumps({
+        "txn": "testrollback", "state": "rolled_back", "to": TIP,
+        "from": None, "prev_before": None,
+        "runtime": None, "runtime_before": None,
+    }), encoding="utf-8")
+    for _ in range(2):
+        action, events, messages = _cycle(tmp_path)
+        assert action == "wait" and events == []
+        assert any("rollback" in message for message in messages)
+    action, events, _ = _cycle(tmp_path, tip="c" * 40)
+    assert action == "flip" and [event[0] for event in events] == ["stage", "flip"]
+
+
+def test_automatic_cycle_defers_if_activation_journal_is_corrupt(tmp_path):
+    import managed_activation
+
+    (tmp_path / managed_activation.JOURNAL).write_text("{broken", encoding="utf-8")
+    action, events, messages = _cycle(tmp_path)
+    assert action == "wait" and events == []
+    assert any("unreadable activation state" in message for message in messages)
