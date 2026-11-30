@@ -21,7 +21,7 @@ import shortcut_map
 NOT_PLAYBACK = {
     "mpris": {"Raise", "Quit", "OpenUri"},
     "desktop": {"help", "open", "add-files", "shortcuts", "preferences", "quit"},
-    "cli": {"cast", "status", "diagnose"},  # diagnose writes a support bundle
+    "cli": {"cast", "status", "diagnose", "clear-history"},  # diagnose/clear-history are local diagnostics
 }
 
 KNOWN_GAPS = {
