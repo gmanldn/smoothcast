@@ -26,7 +26,6 @@ ALLOWED = {
     "low_end_policy.py": 1,
     "mesh_acquisition_store.py": 2,
     "mesh_acquisition_transfer.py": 1,
-    "participant_panel.py": 1,
     "presence.py": 1,  # test_presence pins exact bytes (<120) so Store framing cannot be used
     # 1 = the finished-upload rename (a file move, not state). 1 = the queue-upload
     # checkpoint writer, which needs O_NOFOLLOW, short-write handling, a compact ASCII
@@ -40,11 +39,17 @@ ALLOWED = {
 }
 
 
+def _counts() -> dict[str, int]:
+    return {path.name: path.read_text(encoding="utf-8").count("os.replace(")
+            for path in (ROOT / "src").glob("*.py")}
+
+
 def test_no_new_raw_os_replace_writers():
-    found = {}
-    for path in (ROOT / "src").glob("*.py"):
-        count = path.read_text(encoding="utf-8").count("os.replace(")
-        if count:
-            found[path.name] = count
-    worse = {n: (c, ALLOWED.get(n, 0)) for n, c in found.items() if c > ALLOWED.get(n, 0)}
+    worse = {n: (c, ALLOWED.get(n, 0)) for n, c in _counts().items() if c > ALLOWED.get(n, 0)}
     assert not worse, f"use store.Store instead of a new os.replace writer (found, allowed): {worse}"
+
+
+def test_allowlist_only_shrinks():
+    found = _counts()
+    fixed = {n: a for n, a in ALLOWED.items() if found.get(n, 0) < a}
+    assert not fixed, f"lower or delete these entries; the writers are gone: {fixed}"
