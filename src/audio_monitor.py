@@ -26,7 +26,9 @@ import subprocess
 import tempfile
 import threading
 from dataclasses import dataclass
+from typing import TextIO
 import media_tools
+import task_runtime
 
 FLOOR_DB = -60.0
 # 4096 samples per window ~= 93 ms at 44.1 kHz: responsive without exploding the
@@ -90,7 +92,7 @@ class _Reader:
 
     def __init__(self, path: pathlib.Path) -> None:
         self.path = path
-        self._fh = None
+        self._fh: TextIO | None = None
         self._pending = ""
         self.records: list[dict] = []
         self._current: dict | None = None
@@ -159,7 +161,7 @@ class AudioMonitor:
     def __init__(self) -> None:
         self._proc: subprocess.Popen | None = None
         self._thread: threading.Thread | None = None
-        self._stop = threading.Event()
+        self._scope: task_runtime.Scope | None = None
         self._rin: _Reader | None = None
         self._rout: _Reader | None = None
         self._dir: pathlib.Path | None = None
@@ -180,7 +182,6 @@ class AudioMonitor:
 
     def start(self, media_path, chain, *, offset: float = 0.0, audio_track_index: int = 0) -> None:
         self.stop()
-        self._stop.clear()
         self._offset = max(0.0, offset)
         for seq in (self._times, self._in_l, self._in_r, self._out_l, self._out_r,
                     self._in_rms, self._out_rms, self._in_peak, self._out_peak):
@@ -218,12 +219,18 @@ class AudioMonitor:
             return
         self._rin = _Reader(in_path)
         self._rout = _Reader(out_path)
-        self._thread = threading.Thread(target=self._pump, daemon=True)
-        self._thread.start()
+        runtime = task_runtime.shared()
+        scope = runtime.scope()
+        self._scope = scope
+        self._thread = runtime.spawn_daemon(
+            "audio-monitor", scope, self._pump, thread_name="audio-monitor",
+        )
+        if self._thread is None:
+            self.stop()
 
-    def _pump(self) -> None:
+    def _pump(self, scope: task_runtime.Scope) -> None:
         try:
-            while not self._stop.is_set():
+            while not scope.cancelled:
                 proc = self._proc
                 done = proc is not None and proc.poll() is not None
                 if self._rin is not None:
@@ -241,7 +248,7 @@ class AudioMonitor:
                         self._rout.finish()
                     self._pair()
                     return
-                self._stop.wait(0.05)
+                scope.wait(0.05)
         except Exception:  # noqa: BLE001 - the meter is best-effort and must never break playback
             return
 
@@ -314,7 +321,9 @@ class AudioMonitor:
         return self._proc is not None or self._thread is not None
 
     def stop(self) -> None:
-        self._stop.set()
+        if self._scope is not None:
+            self._scope.cancel()
+            self._scope = None
         proc = self._proc
         if proc is not None and proc.poll() is None:
             proc.terminate()

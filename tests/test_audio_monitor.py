@@ -14,8 +14,7 @@ class AudioMonitorAudioSelectionTests(unittest.TestCase):
         from tempfile import TemporaryDirectory
         with TemporaryDirectory() as folder:
             monitor = AudioMonitor()
-            with mock.patch.object(audio_monitor.subprocess, "Popen") as popen, \
-                 mock.patch.object(audio_monitor.threading, "Thread"):
+            with mock.patch.object(audio_monitor.subprocess, "Popen") as popen:
                 popen.return_value.poll.return_value = 0
                 monitor.start(Path(folder) / "movie.mkv", [], offset=33,
                               audio_track_index=1)
@@ -24,6 +23,23 @@ class AudioMonitorAudioSelectionTests(unittest.TestCase):
                 self.assertIn("[0:a:1]aformat=", filtergraph)
                 self.assertIn("-ss", args)
                 monitor.stop()
+
+    def test_stop_cancels_and_joins_the_owned_sampler(self):
+        from task_runtime import Runtime
+
+        monitor = AudioMonitor()
+        runtime = Runtime()
+        with mock.patch.object(audio_monitor.subprocess, "Popen") as popen, \
+             mock.patch.object(audio_monitor.task_runtime, "shared", return_value=runtime):
+            popen.return_value.poll.return_value = None
+            monitor.start("unused.mkv", [])
+            thread, scope = monitor._thread, monitor._scope
+            self.assertIsNotNone(thread)
+            self.assertIsNotNone(scope)
+            monitor.stop()
+            self.assertTrue(scope.cancelled)
+            self.assertFalse(thread.is_alive())
+        self.assertTrue(runtime.shutdown())
 
 
 class AudioMonitorPairingTests(unittest.TestCase):
