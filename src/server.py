@@ -213,7 +213,9 @@ _LOGS_LOCK = threading.Lock()
 # Measured segment outcomes for this server process (#49); never inferred.
 STREAM_HEALTH = StreamHealth()
 _HEALTH_LOCK = threading.Lock()
-_health_written = 0.0
+_health_pending = False
+_health_observed_at = 0.0
+_HEALTH_PUBLISH_INTERVAL = 1.0
 _MEDIA_SUFFIX = re.compile(r"\.(?:ts|m4s|mp4|aac)$", re.IGNORECASE)
 
 
@@ -221,7 +223,7 @@ def record_segment(path: str, ok: bool, elapsed_ms: float, delivered_bytes: int)
     """Count authorised media GET outcomes, not response headers or probes."""
     if not _MEDIA_SUFFIX.search(_url_path(path)):
         return
-    global _health_written
+    global _health_pending, _health_observed_at
     with _HEALTH_LOCK:
         # Never include the capability-bearing HLS filename in diagnostics.
         STREAM_HEALTH.segment(ok, "" if ok else "media_transfer_failed")
@@ -229,13 +231,29 @@ def record_segment(path: str, ok: bool, elapsed_ms: float, delivered_bytes: int)
             STREAM_HEALTH.latency(elapsed_ms)
             if elapsed_ms > 0:
                 STREAM_HEALTH.throughput(delivered_bytes * 8 / elapsed_ms)
-        now = time.monotonic()
-        # Publish at most every 2 s (or at once on a failure) for the GTK process.
-        if ok and now - _health_written < 2.0:
+        # Coalesce all observations into one pending snapshot. Never touch
+        # disk (including advisory locks and fsync) on a media request thread.
+        _health_observed_at = time.time()
+        _health_pending = True
+
+
+def _publish_health_if_dirty() -> None:
+    """Called by the single runtime-owned writer, never an HTTP handler."""
+    global _health_pending
+    with _HEALTH_LOCK:
+        if not _health_pending:
             return
-        _health_written = now
         snapshot = STREAM_HEALTH.snapshot()
-    stream_health.write_snapshot(ROOT, snapshot)
+        observed_at = _health_observed_at
+        _health_pending = False
+    # I/O outside the aggregate lock; newer events remain pending. Preserve
+    # observation time, not write time, so stalled storage cannot fake freshness.
+    stream_health.write_snapshot(ROOT, snapshot, now=observed_at)
+
+
+def _health_writer(scope: task_runtime.Scope) -> None:
+    while not scope.wait(_HEALTH_PUBLISH_INTERVAL):
+        _publish_health_if_dirty()
 
 
 def stream_health_snapshot() -> dict:
@@ -626,6 +644,8 @@ def main(argv: list[str] | None = None) -> None:
             raise
 
     try:
+        if runtime.spawn_daemon("hls-health-writer", scope, _health_writer) is None:
+            log_event("HLS health writer unavailable")
         for index, extra in enumerate(servers[:-1]):
             thread = runtime.spawn_daemon(
                 f"hls-server-{index}", scope,
