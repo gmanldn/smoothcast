@@ -1122,7 +1122,7 @@ def ffprobe(path: pathlib.Path, *, cancel: threading.Event | None = None) -> Med
     try:
         data = _run_ffprobe_json(str(path), cancel=cancel)
         _read_probe_into(media, data)
-    except Exception:
+    except Exception:  # noqa: BLE001 - wake waiting consumers and release the probe, then re-raise
         shared.event.set()  # wake waiting consumers so they can retry
         _leave_probe(identity, shared)
         raise
