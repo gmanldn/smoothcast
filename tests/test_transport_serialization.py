@@ -10,17 +10,22 @@ import textwrap
 from types import SimpleNamespace
 from unittest import mock
 
+import pytest
 from gui_source import handler_globals, main_window_methods
+import audio_delay
 import hls_pause_recovery
+import subtitle_delay
+import subtitle_restart
+import subtitle_style
 import playback_state
 
 
-def fixture(mode="direct", *, paused=False, real_deferred_seek=False):
+def fixture(mode="direct", *, paused=False, real_deferred_seek=False, real_restart=False):
     methods = main_window_methods()
     source = "class Transport:\n" + "\n\n".join(
         textwrap.indent(textwrap.dedent(methods[name]), "    ")
         for name in ("toggle_play", "seek_to", "stop_stream", "_defer_seek",
-                     "_retry_deferred_seek", "_detect_external")
+                     "_retry_deferred_seek", "_detect_external", "_restart_at")
     )
     jobs = []
     timers = []
@@ -35,6 +40,13 @@ def fixture(mode="direct", *, paused=False, real_deferred_seek=False):
             run=lambda work, done=None, failed=None, **_kwargs: jobs.append((work, done, failed))
         ),
         "castctl": cast,
+        "streamer": mock.Mock(),
+        "audio_delay": audio_delay,
+        "subtitle_delay": subtitle_delay,
+        "subtitle_style": subtitle_style,
+        "subtitle_restart": subtitle_restart,
+        "reliability_metrics": mock.Mock(),
+        "save_config": mock.Mock(),
         "hls_pause_recovery": hls_pause_recovery,
         "playback_state": playback_state,
         "dlna": dlna,
@@ -76,7 +88,26 @@ def fixture(mode="direct", *, paused=False, real_deferred_seek=False):
             self._resume_monitor = mock.Mock()
             self._stop_monitor = mock.Mock()
             self.toast = mock.Mock()
-            self._restart_at = mock.Mock()
+            if real_restart:
+                self.cfg = {"audio": "original", "quality": "balanced"}
+                self.tracker.value.return_value = None
+                self.tracker.known = False
+                self.media = SimpleNamespace(path=pathlib.Path("/film.mkv"), duration=120.0)
+                namespace["streamer"].monitor_summary.return_value = None, ""
+                self.session.state.speed = 1.0
+                self.session.state.audio_track_index = -1
+                self.session.state.audio_gain_db = 0.0
+                self.encoder_position = 0
+                self.session.stop = mock.Mock(
+                    side_effect=lambda *_a, **_kw: setattr(self, "encoder_position", None))
+                self.session.start_transcode = mock.Mock(
+                    side_effect=lambda _media, target, **_kw: self._start_test_encoder(target))
+                self._dlna_cancel = None
+                for name in ("_update_audio_choices", "_start_monitor", "_set_levels_hint",
+                             "_record_watch", "_console", "_rebuild_queue"):
+                    setattr(self, name, mock.Mock())
+            else:
+                self._restart_at = mock.Mock()
             self._toggle_local_preview = mock.Mock()
             self._cast_path = mock.Mock()
             self._queue_preview = mock.Mock()
@@ -88,8 +119,15 @@ def fixture(mode="direct", *, paused=False, real_deferred_seek=False):
             self.remaining_label = mock.Mock()
             self._join_slate_showing = lambda _info: False
 
+        def _start_test_encoder(self, target):
+            assert self.encoder_position is None
+            self.encoder_position = target
+
         def _device(self):
             return self._current_device
+
+        def _device_host(self, _device):
+            return None
 
         def _dlna_renderer(self, device=None):
             return SimpleNamespace(key="renderer A") if mode == "dlna" else None
@@ -527,6 +565,45 @@ def test_startup_scrub_is_discarded_when_stop_cancels_playback_attempt():
     assert window._retry_deferred_seek() is False
     assert not jobs
     cast.seek.assert_not_called()
+
+
+def test_long_transcode_restart_retains_latest_seek():
+    window, jobs, _, _ = fixture("transcode", real_deferred_seek=True, real_restart=True)
+    session = window.session
+    window.seek_to(30)
+    window.seek_to(60)
+    window.seek_to(90)
+    assert len(jobs) == 1
+    for _ in range(155):
+        assert window._retry_deferred_seek() is True
+    run_job(jobs)
+    window._retry_deferred_seek()
+    run_job(jobs)
+    assert [call.args[1] for call in session.start_transcode.call_args_list] == [30, 90]
+    assert session.stop.call_count == 2
+    assert window.tracker.start.call_args.args[0] == window.encoder_position == 90
+    assert not jobs
+
+
+@pytest.mark.parametrize("encoder_started", [False, True])
+def test_stop_during_transcode_restart_retires_encoder_and_queued_seek(encoder_started):
+    window, jobs, cast, _ = fixture("transcode", real_deferred_seek=True, real_restart=True)
+    session = window.session
+    cast.info.return_value = window.device_info
+    window.seek_to(30)
+    work, done, _ = jobs.pop()
+    result = work() if encoder_started else None
+    window.seek_to(90)
+    window.stop_stream()
+    done(result if encoder_started else work())
+    window._retry_deferred_seek()
+    assert len(jobs) == 1
+    run_job(jobs)
+    assert window.session is None
+    assert window.encoder_position is None
+    assert session.start_transcode.call_count == int(encoder_started)
+    assert session.stop.call_count == 1 + int(encoder_started)
+    assert not jobs
 
 
 def test_local_preview_seek_shows_the_nearest_cached_frame_before_decoding():

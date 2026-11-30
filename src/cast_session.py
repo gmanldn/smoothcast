@@ -82,6 +82,10 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
             self.cfg.setdefault("positions", {})[str(self.media.path)] = pos
             save_config(self.cfg)
         if self.busy:
+            restart_token = getattr(self, "_restart_token", None)
+            if restart_token is not None:
+                self._restart_stop_token = restart_token
+                return
             if self._dlna_cancel is not None:
                 self._dlna_cancel.set()
                 self.toast("Cancelling cast setup before receiver handoff…")
@@ -401,9 +405,10 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
         self._deferred_seek_ticks = getattr(self, "_deferred_seek_ticks", 0) + 1
         current_attempt = getattr(self, "_playback_attempt", None)
         if (target is not None and attempt is current_attempt and self.busy
-                and self._deferred_seek_ticks < 150
+                and (getattr(self, "_restart_token", None) is not None
+                     or self._deferred_seek_ticks < 150)
                 and not getattr(self, "_closing", False)):
-            return True  # still finishing the previous command (about 15 s at most)
+            return True  # owned restarts may outlast the ordinary transport timeout
         self._deferred_seek = None
         self._deferred_seek_attempt = None
         self._deferred_seek_timer = 0
@@ -426,13 +431,28 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
             return
         restart_token = object()
         self._restart_token = restart_token
+        attempt = getattr(self, "_playback_attempt", None)
 
         def restart_is_current() -> bool:
             current_session = getattr(self, "session", session)
             return (getattr(self, "_restart_token", None) is restart_token
+                    and getattr(self, "_playback_attempt", None) is attempt
                     and not getattr(self, "external", False)
                     and not getattr(self, "_closing", False)
                     and current_session is session)
+
+        def stop_after_restart() -> bool:
+            if getattr(self, "_restart_stop_token", None) is not restart_token:
+                return False
+            self._restart_stop_token = None
+            if (getattr(self, "_restart_token", None) is not restart_token
+                    or self.session is not session or self.external or self._closing
+                    or self._device() != device):
+                return False
+            self._restart_token = None
+            self.busy = False
+            self.stop_stream()
+            return True
 
         device = self._device()
         device_ip = self._device_host(device)
@@ -501,7 +521,7 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
                 except Exception:  # noqa: BLE001 - cleanup cannot mask startup failure
                     pass
                 raise
-            if was_paused:
+            if was_paused and restart_is_current():
                 # Preserve pause.
                 try:
                     castctl.pause(device)
@@ -510,6 +530,8 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
             return session, media
 
         def done(result):
+            if stop_after_restart():
+                return
             if result is None or not restart_is_current():
                 if getattr(self, "session", session) is session:
                     self.busy = False
@@ -536,6 +558,8 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
             self._poll_device()
 
         def failed(message):
+            if stop_after_restart():
+                return
             if not restart_is_current():
                 if getattr(self, "session", session) is session:
                     self.busy = False
