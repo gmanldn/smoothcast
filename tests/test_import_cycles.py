@@ -33,3 +33,14 @@ def test_cast_adapter_runtime_imports_are_one_way():
     graph = {name: sorted(_runtime_imports(SRC / f"{name}.py") & set(names)) for name in names}
     assert "castctl" not in graph["pychromecast_backend"]
     list(TopologicalSorter(graph).static_order())
+
+
+def test_doctor_runtime_imports_are_one_way():
+    # doctor lazily imports its checks; the checks used to import doctor back.
+    # The shared result contract breaks that cycle (#690).
+    names = ("doctor", "doctor_contract", "doctor_firewall", "doctor_ssdp",
+             "doctor_storage", "doctor_vpn")
+    graph = {name: sorted(_runtime_imports(SRC / f"{name}.py") & set(names)) for name in names}
+    for check in ("doctor_firewall", "doctor_ssdp", "doctor_storage", "doctor_vpn"):
+        assert "doctor" not in graph[check]
+    list(TopologicalSorter(graph).static_order())
