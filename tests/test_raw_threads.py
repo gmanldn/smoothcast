@@ -41,3 +41,13 @@ def test_allowlist_only_shrinks():
     found = _counts()
     fixed = {n: a for n, a in ALLOWED.items() if found.get(n, 0) < a}
     assert not fixed, f"lower or delete these entries; the raw threads are gone: {fixed}"
+
+
+def test_thread_pools_are_created_only_by_the_task_runtime():
+    offenders = {
+        path.name: path.read_text(encoding="utf-8").count("ThreadPoolExecutor(")
+        for path in SRC.glob("*.py")
+        if path.name != "task_runtime.py"
+        and "ThreadPoolExecutor(" in path.read_text(encoding="utf-8")
+    }
+    assert not offenders, f"use task_runtime.Runtime pools instead of private executors: {offenders}"
