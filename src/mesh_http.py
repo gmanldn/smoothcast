@@ -20,6 +20,7 @@ import time
 import mesh_model
 from mesh_rpc import MAX_RPC_BYTES
 from mesh_udp import MeshLoop
+import task_runtime
 
 PATH = "/mesh/v1/rpc"
 SERVE_TIMEOUT_S = 3.0
@@ -121,10 +122,15 @@ class HttpRpc:
 
         self._server = _Server((bind_ip, port), Handler)
         self.port = int(self._server.server_address[1])
-        self._thread = threading.Thread(target=self._server.serve_forever,
-                                        kwargs={"poll_interval": 0.1},
-                                        name="smoothcast-mesh-http", daemon=True)
-        self._thread.start()
+        self._runtime = task_runtime.shared()
+        self._server_scope = self._runtime.scope()
+        self._thread = self._runtime.spawn_daemon(
+            "mesh-http-server", self._server_scope,
+            lambda _scope: self._server.serve_forever(poll_interval=0.1),
+            thread_name="smoothcast-mesh-http")
+        if self._thread is None:
+            self._server.server_close()
+            raise RuntimeError("mesh HTTP server runtime is closed")
         self._pool = ThreadPoolExecutor(max_workers=CLIENT_WORKERS,
                                         thread_name_prefix="smoothcast-mesh-rpc")
         self._probe_pool = ThreadPoolExecutor(max_workers=PROBE_WORKERS,
@@ -246,6 +252,7 @@ class HttpRpc:
         self._closed = True
         self._handler = None
         self._server.shutdown()
+        self._server_scope.cancel()
         self._server.server_close()
         self._thread.join(2)
         self._pool.shutdown(wait=False, cancel_futures=True)
