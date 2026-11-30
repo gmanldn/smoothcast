@@ -29,6 +29,16 @@ def served(server, tmp_path, data=DATA, job="job-00000001"):
     return job, server.register(job, path, len(data)), path
 
 
+def test_server_loop_is_owned_and_cancelled_on_close(server):
+    thread = server._thread
+    scope = server._server_scope
+    assert thread.is_alive()
+    assert not scope.cancelled
+    server.close()
+    assert scope.cancelled
+    assert not thread.is_alive()
+
+
 def test_fetch_downloads_verifies_and_publishes_atomically(server, tmp_path):
     job, token, _ = served(server, tmp_path)
     out = transfer.fetch("127.0.0.1", server.port, job, token, tmp_path / "in" / "x.mp4",

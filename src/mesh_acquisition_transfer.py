@@ -28,6 +28,7 @@ import time
 import mesh_acquisition_assignment as core
 import mesh_acquisition_rpc as wire
 import mesh_model
+import task_runtime
 
 TICKET_SECONDS = 900.0
 MAX_CONCURRENT = 2
@@ -123,10 +124,16 @@ class TransferServer:
 
         self._server = _Server((bind_ip, port), Handler)
         self.port = int(self._server.server_address[1])
-        self._thread = threading.Thread(target=self._server.serve_forever,
-                                        kwargs={"poll_interval": 0.1},
-                                        name="smoothcast-acq-transfer", daemon=True)
-        self._thread.start()
+        self._runtime = task_runtime.shared()
+        self._server_scope = self._runtime.scope()
+        thread = self._runtime.spawn_daemon(
+            "mesh-acquisition-transfer", self._server_scope,
+            lambda _scope: self._server.serve_forever(poll_interval=0.1),
+            thread_name="smoothcast-acq-transfer")
+        if thread is None:
+            self._server.server_close()
+            raise RuntimeError("acquisition transfer runtime is closed")
+        self._thread = thread
 
     def register(self, job: str, path: Path, size: int) -> str:
         """Offer exactly this file for this job; returns the ticket token."""
@@ -155,6 +162,7 @@ class TransferServer:
 
     def close(self) -> None:
         self._server.shutdown()
+        self._server_scope.cancel()
         self._server.server_close()
         self._thread.join(2)
 
