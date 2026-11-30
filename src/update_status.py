@@ -43,6 +43,7 @@ class UpdateFacts:
     staged_commit: str | None = None      # independently verified staged generation
     pinned: bool = False                  # flat install staging the pinned exact develop SHA
     qualified: bool | None = None         # last exact-SHA verdict for a pinned stage
+    journal_target: str | None = None     # exact target of the last activation transaction
 
 
 @dataclass(frozen=True)
@@ -99,10 +100,13 @@ def describe(f: UpdateFacts) -> UpdateStatus:
         retry = ("check_now",) if f.fault == "bad_signature" else ("retry", "check_now")
         return make("fault", "Update not installed", FAULTS[f.fault], *retry)
     if (f.phase not in PHASES or f.journal_state not in
-            (None, "planned", "probed", "switched", "acked", "rolled_back", "aborted")):
+            (None, "planned", "probed", "switched", "awaiting_launch", "acked", "rolled_back", "aborted")):
         return make("unconfirmed", "Update status not confirmed",
                     "The saved update state was not recognised. Check again before restarting.", "check_now")
-    if f.journal_state == "rolled_back" and f.phase == "idle":
+    journal_target = _exact(f.journal_target)
+    same_failed_stage = (f.phase == "staged" and journal_target is not None
+                         and journal_target == candidate_id == staged_id)
+    if f.journal_state == "rolled_back" and (f.phase == "idle" or same_failed_stage):
         # active.json's previous is the pre-existing rollback reference,
         # not necessarily the generation that was just restored.
         detail = (
@@ -110,6 +114,8 @@ def describe(f: UpdateFacts) -> UpdateStatus:
             if active_id is not None and active_id == running_id
             else "The previous generation was selected, but its running build is not confirmed."
         )
+        if journal_target:
+            detail = f"Build {short(journal_target)} did not activate. " + detail
         return make("rolled_back", "Update rolled back", detail, "check_now")
     if f.journal_state == "aborted" and f.phase == "idle":
         return make("aborted", "Update cancelled", "Nothing was changed. The current version keeps running.",
@@ -117,6 +123,9 @@ def describe(f: UpdateFacts) -> UpdateStatus:
     if f.journal_state in {"planned", "probed"}:
         return make("preparing", "Preparing the switch…", "The current version keeps running until it is ready.",
                     "cancel")
+    if f.journal_state == "awaiting_launch":
+        return make("awaiting_launch", "Update installed, awaiting launch",
+                    "The selected build has not confirmed startup yet. It is not a verified running update.")
     if f.journal_state == "switched":
         return make("confirming", "Waiting for the new version to confirm…",
                     "If it does not confirm, SmoothCast returns to the previous version.")
