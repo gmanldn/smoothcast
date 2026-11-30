@@ -146,7 +146,7 @@ SYMBOL_EXCLUDED_DIRS = frozenset({
 })
 SYMBOL_MAX_FILE_BYTES = 1_000_000
 SYMBOL_MAX_CALLS = 8
-SYMBOL_DEFAULT_BYTES = 6000
+SYMBOL_DEFAULT_BYTES = 3000
 SYMBOL_MIN_BYTES = 200
 
 
@@ -350,32 +350,57 @@ def search_symbols(query: str, index: dict, max_bytes: int = SYMBOL_DEFAULT_BYTE
             "skipped": index["skipped"], "max_bytes": max_bytes, "index": index}
 
 
-def _symbol_line(entry: dict, root: Path) -> str:
-    calls = _calls_for(entry, root) if entry["kind"] == "def" else []
-    return (f"{entry['path']}:{entry['start']}-{entry['end']}  "
-            f"{entry['kind']} {entry['symbol']}  {entry['signature']}"
-            + (f"  calls: {', '.join(calls)}" if calls else ""))
+def _symbol_line(entry: dict) -> str:
+    leaf = entry["symbol"].rsplit(".", 1)[-1]
+    signature = entry["signature"].replace(
+        f"{entry['kind']} {leaf}", f"{entry['kind']} {entry['symbol']}", 1)
+    return f"{entry['path']}:{entry['start']}-{entry['end']}  {signature}"
 
 
 def render_symbols(result: dict) -> str:
-    """Bounded UTF-8 bytes; every omitted match is counted, never hidden."""
-    head = (f"# symbols {result['query']!r}: {result['total']} match(es); "
-            "references are approximate, source is authoritative")
+    """Pack ranked ranges first; resolve call hints only for visible matches."""
+    total, budget = result["total"], result["max_bytes"]
     root = result["index"]["root"]
-    lines = [_symbol_line(entry, root) for _score, entry in result["ranked"]]
-    while True:
-        shown = len(lines)
-        omitted = result["total"] - shown
-        foot = (f"# omitted {omitted} of {result['total']}; inspect exact source with "
-                f"rg -n {result['query']!r} <path> or read the listed line ranges")
+    head = (f"# symbols {result['query'][:60]!r}: {total} match(es); "
+            "references are approximate, source is authoritative")
+
+    def footer(omitted: int) -> str:
+        foot = (f"# omitted {omitted} of {total}; inspect with rg -n "
+                "or read the listed line ranges")
         if result["skipped"]:
             foot += f"; {result['skipped']} file(s) unindexed"
-        body = "\n".join([head, *lines, foot]) + "\n"
-        if len(body.encode("utf-8")) <= result["max_bytes"]:
-            return body
-        if not lines:
-            return body.encode("utf-8")[:result["max_bytes"]].decode("utf-8", "ignore")
-        lines.pop()
+        return foot
+
+    def size(line: str) -> int:
+        return len(line.encode("utf-8")) + 1
+
+    # Reserve the longest footer before selecting rows. A very long query
+    # must not crowd out omission/error accounting at the minimum budget.
+    if size(head) + size(footer(total)) > budget:
+        head = f"# symbols: {total} match(es); references approximate"
+    used = size(head) + size(footer(total))
+    lines, selected = [], []
+    for _score, entry in result["ranked"]:
+        line = _symbol_line(entry)
+        cost = size(line)
+        if used + cost > budget:
+            break
+        lines.append(line)
+        selected.append(entry)
+        used += cost
+
+    # Spend remaining space on useful call hints, never on hidden rows.
+    for i, entry in enumerate(selected):
+        if entry["kind"] != "def" or budget - used < len("  calls: x"):
+            continue
+        calls = _calls_for(entry, root)
+        if calls:
+            hint = "  calls: " + ", ".join(calls)
+            cost = len(hint.encode("utf-8"))
+            if used + cost <= budget:
+                lines[i] += hint
+                used += cost
+    return "\n".join([head, *lines, footer(total - len(lines))]) + "\n"
 
 
 def route_hint(words: list[str]) -> str:
