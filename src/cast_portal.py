@@ -3,9 +3,9 @@ from __future__ import annotations
 
 import guest_messages
 import pathlib
-import threading
 import time
 from typing import Any
+from concurrent.futures import TimeoutError as FutureTimeoutError
 
 import action_state
 import castctl
@@ -24,6 +24,7 @@ import settings
 import settings_catalog
 import peer_discovery_ui
 import network_activity
+import task_runtime
 from cast_widgets import save_config
 from gi.repository import GLib
 
@@ -164,8 +165,12 @@ class PortalController:
                         _status_log(f"SmoothCast entry-name shutdown failed: {type(exc).__name__}")
 
                 deadline = time.monotonic() + 0.3
-                goodbye = threading.Thread(target=close_entry, name="smoothcast-entry-goodbye", daemon=True)
-                goodbye.start()
+                runtime = task_runtime.shared()
+                scope = runtime.scope(deadline=0.3)
+                w._entry_close_scope = scope
+                goodbye = runtime.submit("network", scope, lambda _scope: close_entry())
+                if goodbye is None:
+                    _status_log("SmoothCast entry-name shutdown could not start")
             else:
                 entry.close()
         w._portal_ip = None
@@ -191,8 +196,9 @@ class PortalController:
                     _status_log("SmoothCast portal shutdown timed out after 3 seconds")
         finally:
             if goodbye is not None:
-                goodbye.join(max(0.0, deadline - time.monotonic()))
-                if goodbye.is_alive():
+                try:
+                    goodbye.result(timeout=max(0.0, deadline - time.monotonic()))
+                except FutureTimeoutError:
                     _status_log("SmoothCast entry-name shutdown timed out")
         if hasattr(w, "portal_url_label"):
             w.portal_status_label.set_text("Portal stopped")

@@ -18,6 +18,7 @@ from gui_source import main_window_methods
 from portal import Portal
 import reliability_metrics
 import shutdown_plan
+import task_runtime
 
 METHODS = main_window_methods()
 
@@ -59,6 +60,8 @@ def lifecycle_type():
         "peer_discovery_ui": mock.Mock(),
         "restart_intent": mock.Mock(grant=lambda *_a: False), "paths": mock.Mock(), "os": os,
         "_status_log": cast_portal._status_log,
+        "task_runtime": task_runtime,
+        "FutureTimeoutError": cast_portal.FutureTimeoutError,
         # Close now flushes the local activity store; a no-op double keeps it offline (#822).
         "_record_activity_shutdown": lambda: None,
     }
