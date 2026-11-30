@@ -106,6 +106,24 @@ def _connect_reader(path: Path) -> sqlite3.Connection:
     return connection
 
 
+def _memory_bucket() -> str:
+    """A coarse total-RAM bucket; 'unknown' where the platform will not report it."""
+    sysconf = getattr(os, "sysconf", None)
+    if sysconf is None:
+        return "unknown"
+    try:
+        total = sysconf("SC_PHYS_PAGES") * sysconf("SC_PAGE_SIZE")
+    except (ValueError, OSError):
+        return "unknown"
+    if total <= 0:
+        return "unknown"
+    for ceiling, label in ((2 << 30, "<=2GiB"), (4 << 30, "<=4GiB"),
+                           (8 << 30, "<=8GiB"), (16 << 30, "<=16GiB")):
+        if total <= ceiling:
+            return label
+    return ">16GiB"
+
+
 def _system_facts() -> dict[str, str]:
     """A fixed allowlist; never read arbitrary environment or user content."""
     return {
@@ -113,8 +131,12 @@ def _system_facts() -> dict[str, str]:
         "os_release": platform.release()[:128],
         "architecture": platform.machine()[:64],
         "python_version": platform.python_version()[:32],
+        "runtime": platform.python_implementation()[:32],
         "sqlite_version": sqlite3.sqlite_version[:32],
+        "logical_cores": str(os.cpu_count() or 0),
+        "memory_bucket": _memory_bucket(),
         "install_kind": "frozen" if getattr(sys, "frozen", False) else "source",
+        "observed_at": _utc_now(),
     }
 
 
