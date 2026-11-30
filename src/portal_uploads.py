@@ -22,6 +22,7 @@ from typing import BinaryIO
 import cache_privacy
 import early_cast_policy
 import growing_http
+import room_checkpoint
 
 # Larger HTTP chunks amortise request and sync costs while 64 KiB reads keep RAM bounded.
 # Coalesced durable checkpoint: fsync every N bytes or T seconds instead of per chunk.
@@ -299,8 +300,13 @@ class UploadManager:
     """
 
     def __init__(self, root: Path | None = None, *, disk_usage=shutil.disk_usage,
-                 clock=time.time, early_cast_min_bytes: int = EARLY_CAST_MIN_BYTES) -> None:
+                 clock=time.time, early_cast_min_bytes: int = EARLY_CAST_MIN_BYTES,
+                 checkpoint: Path | None = None) -> None:
         self.root = Path(root or default_upload_root())
+        # Explicit staging roots (tests/isolated rooms) must not inherit the
+        # host room checkpoint unless their caller supplies it.
+        self._checkpoint = (Path(checkpoint) if checkpoint is not None else
+                            paths.config_dir() / "room-checkpoint.json" if root is None else None)
         cache_privacy.ensure_private_directory(self.root)
         self._disk_usage = disk_usage
         self._clock = clock
@@ -330,10 +336,35 @@ class UploadManager:
             # Expire tracked transfers using their own activity/ownership,
             # not filesystem timestamps (a paused decoder may not touch disk).
             self._expire_uploads()
-            self._remove_expired_partials()
-            self._remove_stale_completed()
+            pinned = self._checkpoint_pins()
+            if pinned is not None:
+                self._remove_expired_partials(pinned)
+                self._remove_stale_completed(pinned)
         finally:
             self._lock.release()
+
+    def _checkpoint_pins(self) -> frozenset[str] | None:
+        """Protect queued upload identities, including completed partial aliases.
+
+        None means the durable authority is unreadable: fail closed on disk
+        reclamation until the next successful checkpoint read.
+        """
+        if self._checkpoint is None:
+            return frozenset()
+        result = room_checkpoint.load_checkpoint(self._checkpoint)
+        if result.error is not None:
+            return None
+        try:
+            root = self.root.resolve()
+            pinned = set()
+            for item in result.items:
+                media = Path(item).resolve()
+                if (media.parent == root and _UPLOAD_STEM.fullmatch(media.stem)
+                        and media.suffix.lower() in VIDEO_SUFFIXES | AUDIO_SUFFIXES):
+                    pinned.add(media.stem)
+            return frozenset(pinned)
+        except (OSError, RuntimeError, ValueError):
+            return None
 
     def _metadata_path(self, upload_id: str) -> Path:
         return self.root / f"{upload_id}{_UPLOAD_META_SUFFIX}"
@@ -475,7 +506,7 @@ class UploadManager:
                 except OSError:
                     pass
 
-    def _remove_stale_completed(self) -> None:
+    def _remove_stale_completed(self, pinned: frozenset[str] = frozenset()) -> None:
         cutoff = self._clock() - COMPLETED_TTL_SECONDS
         try:
             paths = list(self.root.iterdir())
@@ -483,7 +514,7 @@ class UploadManager:
             return
         for path in paths:
             if (path.suffix.lower() not in VIDEO_SUFFIXES | AUDIO_SUFFIXES
-                    or not _UPLOAD_STEM.fullmatch(path.stem)):
+                    or not _UPLOAD_STEM.fullmatch(path.stem) or path.stem in pinned):
                 continue
             upload = self._uploads.get(path.stem)
             if upload is not None and not upload.lock.acquire(blocking=False):
@@ -504,9 +535,11 @@ class UploadManager:
                 if upload is not None:
                     upload.lock.release()
 
-    def _remove_expired_partials(self) -> None:
+    def _remove_expired_partials(self, pinned: frozenset[str] = frozenset()) -> None:
         cutoff = self._clock() - PARTIAL_TTL_SECONDS
         for path in self.root.glob("*.partial"):
+            if path.stem in pinned:
+                continue
             upload = self._uploads.get(path.stem)
             if upload is not None and not upload.lock.acquire(blocking=False):
                 continue

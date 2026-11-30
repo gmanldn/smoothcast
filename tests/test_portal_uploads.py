@@ -209,6 +209,61 @@ def test_early_cast_retries_when_reader_capacity_becomes_available(tmp_path):
         uploads.close()
 
 
+def test_startup_sweep_preserves_checkpoint_media_until_queue_removal(tmp_path):
+    import room_checkpoint
+
+    root = tmp_path / "uploads"
+    root.mkdir()
+    checkpoint = tmp_path / "room.json"
+    completed = root / ("a" * 32 + ".mkv")
+    partial = root / ("b" * 32 + ".partial")
+    alias = partial.with_suffix(".mkv")
+    orphan = root / ("c" * 32 + ".mkv")
+    for path in (completed, partial, orphan):
+        path.write_bytes(b"media")
+        os.utime(path, (1, 1))
+    os.link(partial, alias)
+    room_checkpoint.write_checkpoint(
+        checkpoint, [str(completed), str(partial)],
+        display_names={str(partial): "film.mkv"})
+    uploads = portal_uploads.UploadManager(
+        root, checkpoint=checkpoint, clock=lambda: 2_000_000.0)
+    try:
+        assert completed.exists()
+        assert alias.samefile(partial)
+        assert not orphan.exists()
+        assert room_checkpoint.load_checkpoint(checkpoint).items == (
+            str(completed), str(alias))
+        room_checkpoint.write_checkpoint(checkpoint, [])
+        uploads.sweep_stale(force=True)
+        assert not completed.exists()
+        assert not partial.exists()
+        assert not alias.exists()
+    finally:
+        uploads.close()
+
+
+def test_unreadable_checkpoint_defers_disk_reclamation(tmp_path):
+    import room_checkpoint
+
+    root = tmp_path / "uploads"
+    root.mkdir()
+    media = root / ("a" * 32 + ".mp4")
+    media.write_bytes(b"media")
+    os.utime(media, (1, 1))
+    checkpoint = tmp_path / "room.json"
+    checkpoint.write_text("{broken")
+    uploads = portal_uploads.UploadManager(
+        root, checkpoint=checkpoint, clock=lambda: 2_000_000.0)
+    try:
+        assert media.exists()
+        room_checkpoint.write_checkpoint(checkpoint, [])
+        uploads.sweep_stale(force=True)
+        assert not media.exists()
+    finally:
+        uploads.close()
+
+
 def test_periodic_sweep_preserves_live_progressive_source_and_completed_alias(tmp_path):
     now = [2_000_000.0]
     uploads = portal_uploads.UploadManager(
