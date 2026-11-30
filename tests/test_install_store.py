@@ -118,6 +118,33 @@ def test_newer_schema_is_refused_without_writing_or_resetting(tmp_path):
         connection.close()
 
 
+def test_older_reader_inspects_a_newer_schema_without_writing(tmp_path):
+    target = tmp_path / "install.sqlite3"
+    install_store.initialize(target)
+    # Present a database written by a newer build in the default journal mode,
+    # so any journal-mode switch by a reader would be observable on disk.
+    connection = sqlite3.connect(target)
+    try:
+        connection.execute("PRAGMA journal_mode=DELETE")
+        connection.execute("PRAGMA user_version=99")
+        connection.commit()
+    finally:
+        connection.close()
+    for sidecar in ("install.sqlite3-wal", "install.sqlite3-shm"):
+        (tmp_path / sidecar).unlink(missing_ok=True)
+    original = target.read_bytes()
+
+    assert install_store.metadata(target)["schema_version"] == str(install_store.SCHEMA_VERSION)
+    assert install_store.installed_state(target)["install_id"]
+    assert install_store.recent_activity(
+        path=target, limit=1)[0]["event_type"] == "application_start"
+
+    assert target.read_bytes() == original
+    assert _user_version(target) == 99
+    assert not (tmp_path / "install.sqlite3-wal").exists()
+    assert not (tmp_path / "install.sqlite3-shm").exists()
+
+
 def test_record_activation_requires_an_initialized_schema(tmp_path):
     target = tmp_path / "install.sqlite3"
     with pytest.raises(RuntimeError, match="not initialized"):

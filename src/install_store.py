@@ -67,6 +67,20 @@ def _connect(path: Path) -> sqlite3.Connection:
     return connection
 
 
+def _connect_reader(path: Path) -> sqlite3.Connection:
+    """Open without switching journal mode or writing to the file.
+
+    An older build must be able to inspect a newer schema without resetting it,
+    so readers never change ``journal_mode`` (which alone rewrites the file) and
+    forbid writes with ``query_only``. The database must already exist.
+    """
+    connection = sqlite3.connect(path, timeout=BUSY_TIMEOUT_MS / 1000,
+                                 isolation_level=None)
+    connection.execute(f"PRAGMA busy_timeout={BUSY_TIMEOUT_MS}")
+    connection.execute("PRAGMA query_only=ON")
+    return connection
+
+
 def _system_facts() -> dict[str, str]:
     """A fixed allowlist; never read arbitrary environment or user content."""
     return {
@@ -180,14 +194,14 @@ def initialize(path: Path | None = None) -> dict[str, str]:
 def metadata(path: Path | None = None) -> dict[str, str]:
     """Return persisted metadata without triggering a migration."""
     target = Path(path) if path is not None else database_path()
-    with _connect(target) as connection:
+    with _connect_reader(target) as connection:
         return dict(connection.execute("SELECT key, value FROM metadata"))
 
 
 def installed_state(path: Path | None = None) -> dict[str, str | None]:
     """Return the last acknowledged installed identity without guessing from the running build."""
     target = Path(path) if path is not None else database_path()
-    with _connect(target) as connection:
+    with _connect_reader(target) as connection:
         row = connection.execute("""SELECT install_id, first_installed_at,
             installed_version, installed_revision, package_family, update_channel,
             last_successful_activation_at FROM installed_state WHERE singleton=1""").fetchone()
@@ -292,7 +306,7 @@ def recent_activity(*, path: Path | None = None, limit: int = 100) -> list[dict[
     if not 1 <= limit <= ACTIVITY_LIMIT:
         raise ValueError(f"limit must be between 1 and {ACTIVITY_LIMIT}")
     target = Path(path) if path is not None else database_path()
-    with _connect(target) as connection:
+    with _connect_reader(target) as connection:
         rows = connection.execute(
             "SELECT id, occurred_at, event_type, details_json FROM activity "
             "ORDER BY occurred_at DESC, id DESC LIMIT ?", (limit,),
