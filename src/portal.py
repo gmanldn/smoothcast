@@ -2786,7 +2786,7 @@ function trackPlayhead(s){
   else schedulePlayhead();
 }
 function paintPlayhead(){if(!playhead)return;const pos=projectPosition(playhead.s,playhead.age,performance.now()-playhead.at);const dur=Number(playhead.s.duration)||0;if(Math.abs(pos-paintedAt)<0.2&&!(dur>0&&pos>=dur&&paintedAt<dur))return;paintedAt=pos;const value=Math.min(pos,dur||pos),pr=$("progress");if(dur>0||playhead.s.state!=="PLAYING"){if(pr.value!==value||pr.hasAttribute?.("value")===false)pr.value=value}if(!editingControls.has("seek")){const elapsed=$("elapsed"),seek=$("seek"),label=clock(pos);if(elapsed.textContent!==label)elapsed.textContent=label;if(Number(seek.value)!==value)$("seek").value=value}}
-let queueRenderKey=null,queuePressed=false,deferredQueue=null,queueState=[],queueLimit=100;
+let queueRenderKey=null,queuePressed=false,deferredQueue=null,queueState=[],queueLimit=100,queueTotal=0;
 const selectedQueueIds=new Set();
 let queueBulkRemoving=false;
 let pendingQueueAnnouncement=null;
@@ -3005,6 +3005,7 @@ function renderQueue(items,revision=queueRevision){
       queueLimit+=100;
       queueRenderKey=null;
       renderQueue(queueState,queueRevision);
+      renderQueueCount();
       queueElement.querySelectorAll("[data-queue-id]")[queueLimit-100]?.querySelector("button")?.focus();
       $("queueFeedback").textContent="Showing "+Math.min(queueLimit,queueState.length)+" of "+queueState.length+" Up Next items.";
       });
@@ -3458,16 +3459,24 @@ function renderNetworkActivity(entries){
   });
   while(activityRows.children.length>projected.length)activityRows.lastElementChild.remove();
 }
+function renderQueueCount(){
+  const rows=Array.isArray(queueState)?queueState:[];
+  const total=Math.max(rows.length,queueTotal);
+  const shown=Math.min(queueLimit,rows.length);
+  const text=rows.length?(shown<total?`${shown} of ${total} shown`:`${total} waiting`):"";
+  const count=$("queueCount");
+  if(count&&count.textContent!==text)count.textContent=text;
+}
 function renderSharedQueue(s){
   const revision=Number.isSafeInteger(s.queue_revision)?s.queue_revision:0;
   renderQueue(s.queue,revision);
-  const qTotal=Number.isSafeInteger(s.queue_total)&&s.queue&&s.queue_total>s.queue.length?s.queue_total:0;
-  const count=$("queueCount"),clear=$("clearQueue");
-  const text=s.queue&&s.queue.length?(qTotal?`${s.queue.length} of ${qTotal} shown`:`${s.queue.length} waiting`):"";
-  if(count.textContent!==text)count.textContent=text;
-  const empty=!s.queue||!s.queue.length;
+  const rows=Array.isArray(s.queue)?s.queue:[];
+  queueTotal=Number.isSafeInteger(s.queue_total)?Math.max(rows.length,s.queue_total):rows.length;
+  renderQueueCount();
+  const total=queueTotal,clear=$("clearQueue");
+  const empty=!rows.length;
   if(clear.disabled!==empty)clear.disabled=empty;
-  renderGlanceQueue(s.queue,qTotal||undefined);
+  renderGlanceQueue(rows,total);
 }
 function applyStatus(d){
   if(!matchingBuild(d))return false;
