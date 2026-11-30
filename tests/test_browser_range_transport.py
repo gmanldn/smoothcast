@@ -101,6 +101,7 @@ def test_registry_capacity_and_close_are_bounded():
 def test_loopback_decoder_url_reads_only_requested_blocks_and_expires():
     from http.client import HTTPConnection
     from urllib.parse import urlsplit
+    from browser_range_source import BLOCK_BYTES
 
     registry = RangeRegistry()
     total = 64 * 1024 * 1024
@@ -119,6 +120,15 @@ def test_loopback_decoder_url_reads_only_requested_blocks_and_expires():
         finally:
             conn.close()
 
+    def read_open_range():
+        conn = HTTPConnection(target.hostname, target.port, timeout=3)
+        try:
+            conn.request("GET", target.path, headers={"Range": "bytes=0-"})
+            with conn.getresponse() as response:
+                return response.status, response.getheader("Content-Range"), response.read()
+        finally:
+            conn.close()
+
     with ThreadPoolExecutor(max_workers=1) as pool:
         try:
             pending = pool.submit(read_tail)
@@ -128,6 +138,15 @@ def test_loopback_decoder_url_reads_only_requested_blocks_and_expires():
             block = bytes(request["length"] - 4) + b"tail"
             assert session.reply(OWNER, request["id"], block)
             assert pending.result(timeout=2) == (206, b"tail")
+
+            pending = pool.submit(read_open_range)
+            request = request_for(session)
+            assert (request["offset"], request["length"]) == (0, BLOCK_BYTES)
+            assert session.reply(OWNER, request["id"], b"x" * BLOCK_BYTES)
+            status, content_range, body = pending.result(timeout=2)
+            assert status == 206
+            assert content_range == f"bytes 0-{BLOCK_BYTES - 1}/{total}"
+            assert len(body) == BLOCK_BYTES
         finally:
             registry.remove(session.id)
     assert read_tail()[0] == 404
