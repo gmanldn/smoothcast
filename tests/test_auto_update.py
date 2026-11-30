@@ -1443,3 +1443,24 @@ def test_managed_preparation_precedes_automatic_quit(tmp_path, monkeypatch):
         quit_app=lambda: st["events"].append("quit") or True)
     assert st["events"] == ["prepare"]
     assert not st["intent"]
+
+
+def test_relaunch_drops_outgoing_generation_environment(tmp_path, monkeypatch):
+    for name in ("PYTHONPATH", "PYTHONHOME", "SMOOTHCAST_ACTIVATION_READY",
+                 "SMOOTHCAST_LAUNCH_SOURCE", "SMOOTHCAST_HANDOFF",
+                 "SMOOTHCAST_LATEST_DEVELOP_TIP"):
+        monkeypatch.setenv(name, "/obsolete-release")
+    monkeypatch.setenv("DISPLAY", ":9")
+    calls = []
+    monkeypatch.setattr(A.subprocess, "Popen",
+                        lambda args, **kw: calls.append((args, kw)))
+    A.relaunch(tmp_path)
+    args, kw = calls[0]
+    assert args == [sys.executable, str(tmp_path / "sc.py")]
+    assert kw["cwd"] == str(tmp_path)
+    assert kw["env"]["SMOOTHCAST_UPDATE_APPLIED"] == "1"
+    assert kw["env"]["DISPLAY"] == ":9"
+    assert not any(name in kw["env"] for name in (
+        "PYTHONPATH", "PYTHONHOME", "SMOOTHCAST_ACTIVATION_READY",
+        "SMOOTHCAST_LAUNCH_SOURCE", "SMOOTHCAST_HANDOFF",
+        "SMOOTHCAST_LATEST_DEVELOP_TIP"))
