@@ -1,13 +1,13 @@
 """Receiver discovery, status polling and selection for the main window."""
 from __future__ import annotations
 import gi
+import task_runtime
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 
 from gi.repository import GLib, Gtk
 import time
-from concurrent.futures import ThreadPoolExecutor
 import castctl
 import state_labels
 import dlna
@@ -42,21 +42,35 @@ class DeviceDiscoveryController:
             # These are independent network protocols. Start both while this
             # bounded discovery worker is active, then merge only their
             # results here; GTK state remains owned by the completion callback.
-            with ThreadPoolExecutor(max_workers=2, thread_name_prefix="receiver-discovery") as pool:
-                cast_future = pool.submit(castctl.scan)
-                dlna_future = pool.submit(dlna.discover)
+            runtime = task_runtime.shared()
+            scope = runtime.scope(deadline=31.0)
+
+            def guarded(scan):
                 try:
-                    cast_devices = cast_future.result()
-                except Exception as exc:  # noqa: BLE001 - boundary: recorded as discovery.failed, other protocol continues
-                    cast_devices = None
-                    failures.append(f"Cast discovery: {exc}")
-                    errors.record("discovery.failed", {"protocol": "cast"})
-                try:
-                    dlna_devices = dlna_future.result()
-                except Exception as exc:  # noqa: BLE001 - boundary: recorded as discovery.failed, other protocol continues
-                    dlna_devices = None
-                    failures.append(f"DLNA discovery: {exc}")
-                    errors.record("discovery.failed", {"protocol": "dlna"})
+                    return scan(), None
+                except Exception as exc:  # noqa: BLE001 - isolate one protocol failure
+                    return None, exc
+
+            try:
+                cast_future = runtime.submit("network", scope, lambda _scope: guarded(castctl.scan))
+                dlna_future = runtime.submit("network", scope, lambda _scope: guarded(dlna.discover))
+                for label, future in (("Cast", cast_future), ("DLNA", dlna_future)):
+                    try:
+                        if future is None:
+                            raise RuntimeError("discovery runtime is unavailable")
+                        devices, error = future.result(timeout=31.0)
+                        if error is not None:
+                            raise error
+                    except Exception as exc:  # noqa: BLE001 - boundary: other protocol continues
+                        devices = None
+                        failures.append(f"{label} discovery: {exc}")
+                        errors.record("discovery.failed", {"protocol": label.lower()})
+                    if label == "Cast":
+                        cast_devices = devices
+                    else:
+                        dlna_devices = devices
+            finally:
+                scope.cancel()
             if cast_devices is None and dlna_devices is None:
                 spec = errors.CATALOGUE["discovery.failed"]
                 raise UserFacingError(
@@ -132,26 +146,27 @@ class DeviceDiscoveryController:
             w.cfg.get("device_favourites", []),
             w.cfg.get("device_last_used"),
         )
-        selected = cast_targets.select_index(names, w.cfg["device"])
+        selected_index = cast_targets.select_index(names, w.cfg["device"])
         model = w.device_dropdown.get_model()
         same_names = (model is not None and model.get_n_items() == len(names)
                       and all(model.get_string(i) == name for i, name in enumerate(names)))
-        if not same_names or w.device_dropdown.get_selected() != selected:
+        if not same_names or w.device_dropdown.get_selected() != selected_index:
             w._syncing = True
             try:
                 if not same_names:
                     w.device_dropdown.set_model(Gtk.StringList.new(names))
-                if w.device_dropdown.get_selected() != selected:
-                    w.device_dropdown.set_selected(selected)
+                if w.device_dropdown.get_selected() != selected_index:
+                    w.device_dropdown.set_selected(selected_index)
             finally:
                 w._syncing = False
-        selected = next((d for d in cast_devices if d.name == w.cfg["device"]), None)
+        selected_device = next((d for d in cast_devices if d.name == w.cfg["device"]), None)
         # Migrate older configurations when the selected display name itself
         # is unique. Do not adopt a duplicate name or overwrite a saved UUID.
-        if cast_fresh and not saved_uuid and selected is not None and selected.uuid:
-            unique = castctl.uniquely_named_device(selected.uuid, cast_devices)
-            if unique is selected:
-                w.cfg["device_uuid"] = selected.uuid
+        if cast_fresh and not saved_uuid and selected_device is not None and selected_device.uuid:
+            selected_uuid = selected_device.uuid
+            unique = castctl.uniquely_named_device(selected_uuid, cast_devices)
+            if unique is selected_device and selected_uuid:
+                w.cfg["device_uuid"] = selected_uuid
                 save_config(w.cfg)
         dlna_selected = w._dlna_renderer()
         if ((w._device().startswith("DLNA · ") and not dlna_fresh)
@@ -163,9 +178,9 @@ class DeviceDiscoveryController:
                 f"DLNA/UPnP · {dlna_selected.model or 'MediaRenderer'} · {dlna_selected.host}"
             )
             w._set_device_badge("DLNA FOUND")
-        elif selected is not None:
+        elif selected_device is not None:
             w.device_detail.set_text(
-                f"{selected.model or 'Google Cast receiver'} · {selected.manufacturer or 'Unknown maker'} · {selected.host}"
+                f"{selected_device.model or 'Google Cast receiver'} · {selected_device.manufacturer or 'Unknown maker'} · {selected_device.host}"
             )
             w._set_device_badge("FOUND ON LAN")
         elif w.cfg["device"] in w.cfg.get("cast_targets", []):
@@ -400,13 +415,13 @@ class DeviceDiscoveryController:
             w._volume_target = None
             w.cfg["device"] = name
             matches = [d for d in w.devices if d.name == name and d.uuid]
-            w.cfg["device_uuid"] = (
-                matches[0].uuid if name not in w._dlna_by_key
-                and name not in w.cfg.get("cast_targets", [])
-                and len(matches) == 1
-                and castctl.uniquely_named_device(matches[0].uuid, w.devices)
-                    is matches[0] else ""
-            )
+            uuid = ""
+            if len(matches) == 1 and name not in w._dlna_by_key and name not in w.cfg.get("cast_targets", []):
+                candidate = matches[0]
+                candidate_uuid = getattr(candidate, "uuid", "")
+                if candidate_uuid and castctl.uniquely_named_device(candidate_uuid, w.devices) is candidate:
+                    uuid = candidate_uuid
+            w.cfg["device_uuid"] = uuid
             save_config(w.cfg)
             w.title_widget.set_subtitle(name)
             w.toast(f"Now controlling {name}")
