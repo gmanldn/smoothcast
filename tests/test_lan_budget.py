@@ -76,3 +76,39 @@ def test_rate_is_always_within_bounds():
 def test_invalid_bounds_raise(kwargs):
     with pytest.raises(ValueError):
         PeerBudget(**kwargs)
+
+
+def test_max_min_share_splits_equally_until_demand_is_met():
+    from lan_budget import max_min_share
+
+    assert max_min_share({}, 1000) == {}
+    assert max_min_share({"a": 0}, 1000) == {"a": 0}
+    assert max_min_share({"a": 100, "b": 100}, 10) == {"a": 5, "b": 5}
+
+
+def test_max_min_share_satisfies_small_demand_and_redistributes():
+    from lan_budget import max_min_share
+
+    result = max_min_share({"small": 3, "big": 100}, 10)
+    assert result == {"small": 3, "big": 7}
+    assert sum(result.values()) <= 10
+
+
+def test_max_min_share_remainder_is_deterministic_and_bounded():
+    from lan_budget import max_min_share
+
+    assert max_min_share({"b": 3, "a": 3}, 5) == {"a": 3, "b": 2}   # sorted keys get the unit
+    for ceiling in range(0, 40):
+        result = max_min_share({"a": 7, "b": 5, "c": 100}, ceiling)
+        assert sum(result.values()) <= ceiling
+        assert result["a"] <= 7 and result["b"] <= 5 and result["c"] <= 100
+
+
+@pytest.mark.parametrize("demands,ceiling", [
+    ({"a": 1}, -1), ({"a": -1}, 10), ({"a": "x"}, 10), ({"a": 1}, 1.5),
+])
+def test_max_min_share_rejects_invalid_input(demands, ceiling):
+    from lan_budget import max_min_share
+
+    with pytest.raises(ValueError):
+        max_min_share(demands, ceiling)
