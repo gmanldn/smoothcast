@@ -1406,3 +1406,40 @@ def test_timer_without_verified_generation_remains_on_flat_updater(tmp_path, mon
     calls = []
     A.dispatch_managed_timer(tmp_path, execve=lambda *args: calls.append(args))
     assert not calls
+
+
+def test_prepare_generation_does_not_switch_active_reference(tmp_path, monkeypatch):
+    import managed_activation
+
+    repo, tip = _candidate_repo(tmp_path)
+    installed, _runtime = _managed_install(tmp_path)
+    _green_probe(monkeypatch)
+    assert A.prepare_generation(installed, repo, tip)
+    assert (installed / "releases" / tip / "stage-manifest.json").is_file()
+    assert not (installed / "active.json").exists()
+    assert A.prepare_generation(installed, repo, tip)
+    assert not (installed / "active.json").exists()
+    assert A.install_generation(installed, repo, tip)
+    assert managed_activation.read_active(installed)["current"] == tip
+
+
+def test_failed_preparation_never_acknowledges_restart(tmp_path, monkeypatch):
+    events = []
+    monkeypatch.setattr(A, "prepare_generation",
+                        lambda *args, **kw: events.append("prepare") or False)
+    assert not A.apply_staged(
+        tmp_path / "app", TIP, wait_pid=42, stage_root=_stage_dir(tmp_path),
+        probe_fn=lambda _: True, ready=lambda: events.append("ready"),
+        alive=lambda _: events.append("wait") or False)
+    assert events == ["prepare"]
+
+
+def test_managed_preparation_precedes_automatic_quit(tmp_path, monkeypatch):
+    st = _fake_world(monkeypatch, tmp_path, [111])
+    monkeypatch.setattr(A, "prepare_generation",
+                        lambda *args, **kw: st["events"].append("prepare") or False)
+    assert not A.handoff_and_install(
+        tmp_path, tmp_path / "stage", TIP,
+        quit_app=lambda: st["events"].append("quit") or True)
+    assert st["events"] == ["prepare"]
+    assert not st["intent"]
