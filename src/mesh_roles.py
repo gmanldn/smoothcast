@@ -138,7 +138,8 @@ class VoterConfig:
     voters: frozenset[str]
 
     def __post_init__(self) -> None:
-        if (not self.room_id or type(self.epoch) is not int or self.epoch < 1
+        if (not isinstance(self.room_id, str) or not self.room_id
+                or type(self.epoch) is not int or not 1 <= self.epoch <= 2**53 - 1
                 or not isinstance(self.voters, frozenset) or not self.voters
                 or len(self.voters) > 64
                 or any(not isinstance(v, str) or not v for v in self.voters)):
@@ -175,7 +176,9 @@ def consider_vote(config: VoterConfig, state: VoteState, request: VoteRequest, *
     write must never produce a grant. This fixed-config slice does not confer
     a leader lease, activate authority or implement reconfiguration.
     """
-    if (state.room_id, state.config_epoch) != (config.room_id, config.epoch):
+    if (type(state.config_epoch) is not int
+            or (state.room_id, state.config_epoch) != (config.room_id, config.epoch)
+            or (state.voted_for is not None and state.voted_for not in config.voters)):
         raise ValueError("vote state belongs to another configuration")
     counters = (state.term, request.term, request.config_epoch,
                 request.last_log_term, request.last_log_index,
@@ -185,6 +188,7 @@ def consider_vote(config: VoterConfig, state: VoteState, request: VoteRequest, *
             or local_log_term > state.term):
         return state, False
     if (local_voter not in config.voters
+            or not isinstance(request.candidate, str)
             or request.candidate != authenticated_sender
             or request.candidate not in config.voters
             or (request.room_id, request.config_epoch) != (config.room_id, config.epoch)
@@ -208,11 +212,15 @@ def election_majority(config: VoterConfig, request: VoteRequest,
     Election majority is not proof of a current commit quorum or receiver lease.
     """
     if ((request.room_id, request.config_epoch) != (config.room_id, config.epoch)
-            or type(request.term) is not int or request.term < 1
-            or request.candidate not in config.voters):
+            or any(type(n) is not int or not 0 <= n <= 2**53 - 1 for n in (
+                request.config_epoch, request.term, request.last_log_term, request.last_log_index))
+            or request.term < 1 or request.last_log_term > request.term
+            or not isinstance(request.candidate, str) or request.candidate not in config.voters):
         return False
     voters = {voter for voter, granted in persisted_grants
-              if voter in config.voters and granted == request}
+              if voter in config.voters and granted == request
+              and all(type(n) is int for n in (granted.config_epoch, granted.term,
+                                                granted.last_log_term, granted.last_log_index))}
     return len(voters) > len(config.voters) // 2
 
 
