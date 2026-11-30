@@ -16,6 +16,15 @@ def test_result_is_delivered_through_the_dispatcher():
     rt.shutdown()
 
 
+def test_future_can_expose_non_ui_work_result():
+    rt = tr.Runtime()
+    try:
+        future = rt.submit("network", rt.scope(), lambda _scope: 42)
+        assert future.result(2) == 42
+    finally:
+        rt.shutdown()
+
+
 def test_configure_updates_an_existing_runtime_dispatcher(monkeypatch):
     callbacks, got = [], []
     rt = tr.Runtime()

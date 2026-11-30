@@ -81,6 +81,33 @@ def test_fanout_adds_late_hits_and_slow_peers_never_block_cached_results():
     assert result["partial"] is True
 
 
+def test_close_cancels_active_fanout_scope():
+    started = threading.Event()
+    release = threading.Event()
+    origins = {"slow": {"name": "Slow", "state": "stale", "last_synced_at": 1}}
+
+    def fetch(*_args):
+        started.set()
+        release.wait(2)
+        return 200, {"entries": []}
+
+    svc = make(origins=origins, fetch=fetch, deadline=3)
+    caller = threading.Thread(target=lambda: svc.search("film"))
+    try:
+        caller.start()
+        assert started.wait(1)
+        with svc._lock:
+            scope = next(iter(svc._active))
+        svc.close()
+        assert scope.cancelled
+    finally:
+        release.set()
+        caller.join(2)
+        svc.close()
+    assert not caller.is_alive()
+    assert svc._active == {}
+
+
 def test_stream_emits_results_then_more_then_done():
     origins = {"p": {"name": "P", "state": "stale", "last_synced_at": None}}
     svc = make(local=[row("k1", "Local")], origins=origins,

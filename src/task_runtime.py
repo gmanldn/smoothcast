@@ -79,7 +79,10 @@ class Runtime:
 
     def submit(self, work_class: str, scope: Scope, fn: Callable[[Scope], object],
                on_done: Callable[[object, BaseException | None], None] | None = None) -> Future | None:
-        """Run ``fn(scope)`` off-thread; ``on_done(result, error)`` is delivered via the dispatcher."""
+        """Run ``fn(scope)`` off-thread; ``on_done`` is delivered via the dispatcher.
+
+        ``Future.result()`` returns the value produced by ``fn``.
+        """
         def run():
             result, error = None, None
             try:
@@ -98,6 +101,7 @@ class Runtime:
                     self._deliver(deliver)
                 except Exception as exc:  # noqa: BLE001 - dispatcher failure is observable by the owner
                     self.errors.append(("dispatcher", exc))
+            return result
 
         with self._lock:
             if self._closed or scope.cancelled:
