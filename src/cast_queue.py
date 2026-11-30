@@ -23,7 +23,7 @@ import room_events
 import secrets
 import queue_metadata
 import queue_splice
-from queue_component import QueueComponent
+import queue_visibility
 import room_checkpoint
 from queue_row_ui import QueueItem
 
@@ -390,26 +390,7 @@ class QueueController:
 
 
     def _refresh_queue_visibility(self) -> None:
-        w = self.w
-        query = w.queue_search.get_text()
-        # Use the same rendered rows and predicate as GTK's filter. No
-        # metadata re-probe or filesystem access on each keystroke.
-        visible = [path for path in w.queue if w._queue_row_matches(path)] if query.strip() else w.queue
-        has_queue = bool(w.queue)
-        w.queue_search.set_visible(has_queue)
-        w.queue_empty.set_visible(not has_queue)
-        w.queue_no_matches.set_visible(has_queue and not visible)
-        w.queue_scroller.set_visible(bool(visible))
-        w.queue_summary.set_visible(has_queue)
-        if has_queue:
-            total, known = QueueComponent.total_duration(w.queue_durations, visible)
-            count = len(visible)
-            label = f"{count} item{'s' if count != 1 else ''}"
-            if query.strip():
-                label += f" of {len(w.queue)} in queue"
-            if total > 0:
-                label += f" · {fmt_time(total)}{'' if known else '+'}"
-            w.queue_summary.set_text(label)
+        queue_visibility.refresh_queue_visibility(self.w)
 
 
     def _on_queue_search(self, _entry) -> None:

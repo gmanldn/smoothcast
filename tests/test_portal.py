@@ -1188,7 +1188,7 @@ def test_application_wires_portal_into_home_screen_and_closes_it():
     assert "portal_pin_label" in card and "portal_activity_label" in card
     assert "portal_peers_box" in card
     assert "local network" in card
-    assert "GLib.idle_add(run)" in methods["_portal_dispatch"]
+    assert "portal_dispatch.dispatch(self.w" in methods["_portal_dispatch"]
     assert "w._refresh_portal()" in methods["_start_window_timers"]
     assert "self._refresh_portal()" not in methods["__init__"]
     assert 'plan.run("portal", w._stop_portal)' in methods["_on_close"]

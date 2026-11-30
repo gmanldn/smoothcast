@@ -21,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import command_trace
 import media_source
 import portal_commands
+import portal_dispatch
 import peer_discovery_ui
 import paths
 import portal_uploads
@@ -74,6 +75,7 @@ def _build_window(tmp_path, *, idle_add=None):
         "command_trace": command_trace,
         "media_source": media_source,
         "portal_commands": portal_commands,
+        "portal_dispatch": portal_dispatch,
         "portal_uploads": portal_uploads,
         "save_config": lambda cfg: saved.append(dict(cfg)),
         "pathlib": pathlib, "os": os, "stat": stat, "time": time,
@@ -82,6 +84,10 @@ def _build_window(tmp_path, *, idle_add=None):
         "GLib": SimpleNamespace(
             idle_add=idle_add or (lambda fn, *args: idle.append((fn, args)))),
     }
+    # _portal_dispatch delegates to portal_dispatch.dispatch, which reads its own
+    # GLib/PortalRequestError globals; point them at this harness's fakes.
+    portal_dispatch.GLib = namespace["GLib"]
+    portal_dispatch.PortalRequestError = _PortalRequestError
     exec(compile("class Window:\n" + code, "<portal-handle-test>", "exec"), namespace)
     window = namespace["Window"]()
     window.w = window
