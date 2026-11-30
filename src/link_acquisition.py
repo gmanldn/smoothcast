@@ -30,6 +30,7 @@ import time
 from urllib.parse import parse_qs, quote, urlencode, urlsplit
 from typing import Callable
 import media_tools
+import task_runtime
 
 MAX_LINK = 1500
 MAX_BYTES = 2 * 1024**3
@@ -694,9 +695,21 @@ class CommandProvider:
                         progress(done, total)
             except (OSError, ValueError):
                 return
-        reader = threading.Thread(target=read_progress, daemon=True)
-        reader.start()
+
+        runtime = task_runtime.shared()
+        reader_scope = runtime.scope(deadline=max(0.0, deadline - time.monotonic()))
+
+        def read_progress_task(_scope: task_runtime.Scope) -> None:
+            read_progress()
+
+        reader = None
         try:
+            reader = runtime.spawn_daemon(
+                "link-acquisition-progress", reader_scope, read_progress_task,
+                thread_name="link-acquisition-progress",
+            )
+            if reader is None:
+                raise LinkError(503, guest_messages.LINK_DOWNLOADS_UNAVAILABLE)
             while process.poll() is None:
                 if cancelled():
                     raise LinkError(409, guest_messages.DOWNLOAD_CANCELLED)
@@ -719,7 +732,9 @@ class CommandProvider:
                 except OSError:
                     pass
                 process.wait(timeout=5)
-            reader.join(timeout=1)
+            reader_scope.cancel()
+            if reader is not None:
+                reader.join(timeout=1)
             if process.stdout is not None:
                 process.stdout.close()
 
