@@ -263,6 +263,67 @@ class StreamServerTests(unittest.TestCase):
         self.assertEqual((status, body), (200, b""))
 
 
+class TransferOutcomeTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        (self.root / "segment-00000.ts").write_bytes(b"mpeg-ts")
+        root_patch = mock.patch.object(server, "ROOT", self.root)
+        root_patch.start()
+        self.addCleanup(root_patch.stop)
+        self.handler = object.__new__(server.H)
+        self.handler.path = "/segment-00000.ts"
+        self.handler.headers = {}
+        self.handler.close_connection = False
+        self.handler.send_response = mock.Mock()
+        self.handler.send_header = mock.Mock()
+        self.handler.end_headers = mock.Mock()
+        self.handler.send_error = mock.Mock()
+        self.handler.wfile = mock.Mock()
+
+    def test_completed_get_counts_bytes_and_head_does_not_count(self):
+        with mock.patch.object(server, "record_segment") as record:
+            self.handler._serve_media(True)
+            record.assert_not_called()
+            self.handler.wfile.write.assert_not_called()
+            self.handler._serve_media(False)
+        self.handler.wfile.write.assert_called_once_with(b"mpeg-ts")
+        path, ok, elapsed, delivered = record.call_args.args
+        self.assertEqual((path, ok, delivered), (self.handler.path, True, 7))
+        self.assertGreaterEqual(elapsed, 0)
+
+    def test_short_body_closes_connection_and_counts_failure(self):
+        with mock.patch.object(server.os, "read", side_effect=[b"mp", b""]), \
+             mock.patch.object(server, "record_segment") as record:
+            self.handler._serve_media(False)
+        self.assertTrue(self.handler.close_connection)
+        self.assertEqual(record.call_args.args[1], False)
+        self.assertEqual(record.call_args.args[3], 2)
+
+    def test_socket_error_closes_connection_and_counts_failure(self):
+        self.handler.wfile.write.side_effect = BrokenPipeError()
+        with mock.patch.object(server, "record_segment") as record:
+            self.handler._serve_media(False)
+        self.assertTrue(self.handler.close_connection)
+        self.assertEqual(record.call_args.args[1], False)
+
+    def test_transfer_metrics_omit_capability_filename(self):
+        health = server.StreamHealth()
+        token = "a" * 32
+        path = f"/segment-{token}-00000.m4s"
+        with mock.patch.object(server, "STREAM_HEALTH", health), \
+             mock.patch.object(server, "_health_written", 0.0), \
+             mock.patch.object(server.stream_health, "write_snapshot"):
+            server.record_segment(path, True, 10.0, 1000)
+            server.record_segment(path, False, 20.0, 0)
+        data = health.snapshot()
+        self.assertEqual((data["segments_ok"], data["segments_failed"]), (1, 1))
+        self.assertEqual(data["latency_ms"]["last"], 10.0)
+        self.assertEqual(data["throughput_kbps"]["last"], 800.0)
+        self.assertNotIn(token, str(data))
+
+
 class ListenLifecycleTests(unittest.TestCase):
     def test_partial_multibind_failure_closes_first_socket_before_retry(self):
         with tempfile.TemporaryDirectory() as work:
