@@ -1,6 +1,7 @@
 """Optional EBU R128 loudness normalisation (no GTK, FFmpeg or network)."""
 from pathlib import Path
 import sys
+import threading
 import unittest
 from unittest import mock
 
@@ -30,6 +31,35 @@ class LoudnessChoiceTests(unittest.TestCase):
             ("Album (-18 LUFS)", "album"),
         ])
         self.assertEqual(loudness.label("album"), "Album (-18 LUFS)")
+
+    def test_scheduled_analysis_uses_scoped_runtime_and_coalesces(self):
+        runtime = loudness.task_runtime.Runtime(limits={"cpu": 1})
+        started = threading.Event()
+        release = threading.Event()
+
+        def analyze(*_args, **_kwargs):
+            started.set()
+            release.wait(2)
+            return None
+
+        key = "scheduled-analysis-test"
+        try:
+            with mock.patch.object(loudness.task_runtime, "shared", return_value=runtime), \
+                 mock.patch.object(loudness, "cache_key", return_value=key), \
+                 mock.patch.object(loudness, "get_cached", return_value=None), \
+                 mock.patch.object(loudness, "analyze", side_effect=analyze):
+                first = loudness.schedule_analysis("file", 0, "programme")
+                self.assertIsNotNone(first)
+                self.assertTrue(started.wait(1))
+                self.assertIs(loudness.schedule_analysis("file", 0, "programme"), first)
+                self.assertIn(key, loudness._SCHEDULE_SCOPES)
+                self.assertIsNotNone(loudness._SCHEDULE_SCOPES[key]._deadline)
+                release.set()
+                self.assertIsNone(first.result(timeout=1))
+                self.assertNotIn(key, loudness._SCHEDULE_SCOPES)
+        finally:
+            release.set()
+            runtime.shutdown(budget=1)
 
 
 class StreamerChainTests(unittest.TestCase):
