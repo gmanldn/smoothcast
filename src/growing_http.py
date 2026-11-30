@@ -292,6 +292,23 @@ def unpublish(url: str) -> None:
             _shared.remove(url)
 
 
+def shutdown() -> None:
+    """Stop the shared loopback server and drop every registered source.
+
+    The server is process-wide (one listener for all arriving uploads and
+    browser ranges), so it must be stopped explicitly on full exit and between
+    tests; otherwise a listener outlives the work that started it. Idempotent:
+    the next ``publish`` starts a fresh server.
+    """
+    global _shared
+    with _lock:
+        server, _shared = _shared, None
+        _ARRIVING.clear()
+        _INPUT_URLS.clear()
+    if server is not None:
+        server.close()
+
+
 def input_for(path) -> str:
     """URL ffmpeg should read for *path* while it arrives, else the path itself."""
     with _lock:
