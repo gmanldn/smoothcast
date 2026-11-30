@@ -11,7 +11,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 ALLOWED = {
-    "rooms_zones.py": 1,
     "cache_privacy.py": 1,
     "cast_app_lifecycle.py": 1,
     "config_control.py": 1,
