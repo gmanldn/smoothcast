@@ -39,6 +39,7 @@ GUI_MODULES = (
     "preferences_room_ui.py",
     "library_folders_ui.py",
     "cast_queue.py",
+    "queue_visibility.py",
     "cast_discovery.py",
     "queue_row_ui.py",
     "playlist_ui.py",

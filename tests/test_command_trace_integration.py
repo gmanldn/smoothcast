@@ -129,9 +129,11 @@ def test_receiver_confirmation_error_log_and_diagnostics_share_one_command_id(tm
 
 def test_cross_context_wiring_and_desktop_handler_boundaries_are_explicit():
     files = {name: (ROOT / "src" / name).read_text(encoding="utf-8")
-             for name in ("cast_portal.py", "async_jobs.py", "cast_session.py",
+             for name in ("portal_dispatch.py", "async_jobs.py", "cast_session.py",
                           "cast_av.py", "cli_control.py", "control_api.py")}
-    assert "command_trace.propagate(run)" in files["cast_portal.py"]
+    # The portal's GTK-marshalling dispatch moved out of cast_portal.py (#700);
+    # trace propagation must travel with it across the portal boundary.
+    assert "command_trace.propagate(run)" in files["portal_dispatch.py"]
     assert "command_trace.propagate(work)" in files["async_jobs.py"]
     assert '@command_trace.traced("desktop", "stop")' in files["cast_session.py"]
     assert '@command_trace.traced("desktop", "play_pause")' in files["cast_session.py"]
