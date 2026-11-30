@@ -32,6 +32,8 @@ SUPERSEDE = "supersede"
 INDEPENDENT = "independent"
 STALE = "stale"
 BLOCKED = "blocked"
+CAPACITY = "capacity"
+MAX_TARGETS = 1024
 
 
 @dataclass(frozen=True)
@@ -63,7 +65,10 @@ class _Target:
 class IntentReducer:
     """Latest-intent-wins state machine over per-target intent sequences."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, max_targets: int = MAX_TARGETS) -> None:
+        if type(max_targets) is not int or not 1 <= max_targets <= MAX_TARGETS:
+            raise ValueError("invalid target capacity")
+        self._max_targets = max_targets
         self._targets: dict[tuple[str, str], _Target] = {}
         self._lock = Lock()
 
@@ -82,7 +87,12 @@ class IntentReducer:
             return self._propose_locked(intent)
 
     def _propose_locked(self, intent: Intent) -> Decision:
-        target = self._targets.setdefault((intent.room_id, intent.target_id), _Target())
+        key = (intent.room_id, intent.target_id)
+        target = self._targets.get(key)
+        if target is None:
+            if len(self._targets) >= self._max_targets:
+                return Decision(CAPACITY, intent)
+            target = self._targets[key] = _Target()
         position = (intent.term, intent.sequence)
         if position <= target.watermark:
             return Decision(STALE, intent)
@@ -156,3 +166,22 @@ class IntentReducer:
         with self._lock:
             target = self._targets.get((intent.room_id, intent.target_id))
             return target is not None and target.pending == intent
+
+    def cancel_preparation(self, intent: Intent) -> bool:
+        """Cancel only the exact pending intent, retaining its replay fence.
+
+        Already dispatched effects must be reconciled, not cancelled here.
+        A cancelled lifecycle intent does not establish a new active session.
+        """
+        with self._lock:
+            target = self._targets.get((intent.room_id, intent.target_id))
+            if target is None or target.pending != intent:
+                return False
+            target.pending = None
+            if target.lifecycle == intent:
+                # Fail closed for subsequent controls until a new lifecycle
+                # command establishes the intended session.
+                target.lifecycle = Intent(intent.room_id, STOP, intent.command_id,
+                                          intent.target_id, intent.session_id,
+                                          intent.term, intent.sequence)
+            return True
