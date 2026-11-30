@@ -257,7 +257,20 @@ class MainWindow(UiMixin, SessionMixin, Adw.ApplicationWindow):
 
     @queue.setter
     def queue(self, value: list[str]) -> None:
+        # RoomService and GTK share the QueueStore; update its live-list pointer
+        # under the same lock used by room commands when restore/shuffle replaces it.
+        lock = getattr(getattr(self, "_room_service", None), "_lock", None)
+        if lock is not None:
+            with lock:
+                self._queue_component.paths = value
+                store = getattr(self, "_queue_store", None)
+                if store is not None:
+                    store.sync(value)
+            return
         self._queue_component.paths = value
+        store = getattr(self, "_queue_store", None)
+        if store is not None:
+            store.sync(value)
 
     @property
     def queue_durations(self) -> dict[str, float]:
