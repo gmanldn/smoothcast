@@ -235,3 +235,37 @@ def test_concurrent_proposals_retain_highest_sequence():
     with ThreadPoolExecutor(max_workers=8) as pool:
         list(pool.map(reducer.propose, reversed(intents)))
     assert reducer.pending_for("room", "tv") == intents[-1]
+
+
+def test_target_capacity_retains_replay_fences_and_existing_target_access():
+    reducer = IntentReducer(max_targets=1)
+    first = _intent(cast_intent.CAST_NOW)
+    reducer.propose(first)
+    assert reducer.dispatched(first)
+    reducer.settled(first)
+    assert reducer.propose(_intent(cast_intent.CAST_NOW, target="other")).action == cast_intent.CAPACITY
+    assert reducer.propose(first).action == cast_intent.STALE
+    assert reducer.propose(_intent(cast_intent.STOP, sequence=2)).action == cast_intent.DISPATCH
+
+
+def test_cancel_preparation_preserves_watermark_and_blocks_stale_controls():
+    reducer = IntentReducer()
+    first = _intent(cast_intent.CAST_NOW, sequence=1)
+    second = _intent(cast_intent.CAST_NOW, sequence=2)
+    reducer.propose(first)
+    reducer.propose(second)
+    assert not reducer.cancel_preparation(first)
+    assert reducer.cancel_preparation(second)
+    assert not reducer.dispatched(second)
+    assert reducer.propose(second).action == cast_intent.STALE
+    assert reducer.propose(_intent(cast_intent.SEEK, sequence=3)).action == cast_intent.BLOCKED
+    third = _intent(cast_intent.CAST_NOW, sequence=4)
+    assert reducer.propose(third).action == cast_intent.DISPATCH
+    assert reducer.dispatched(third)
+    assert not reducer.cancel_preparation(third)
+
+
+@pytest.mark.parametrize("capacity", [0, -1, True, 1025])
+def test_invalid_target_capacity(capacity):
+    with pytest.raises(ValueError):
+        IntentReducer(max_targets=capacity)
