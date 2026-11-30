@@ -1,4 +1,4 @@
-"""Offline coverage for cold-start develop updates."""
+"""Cold starts delegate to the install-owned qualified remote updater."""
 from pathlib import Path
 import os
 import subprocess
@@ -13,91 +13,61 @@ import installed_update as updater
 pytestmark = pytest.mark.skipif(
     not Path("/proc/self/cmdline").is_file(), reason="Linux source refresh"
 )
-TIP = "b" * 40
 
 
-@pytest.mark.parametrize("state", ["current", "signed", "unsigned", "offline", "moved"])
-def test_only_pinned_signed_tip_reaches_installer(tmp_path, monkeypatch, state, capsys):
-    monkeypatch.setattr(updater.checkout_refresh, "installed_revision",
-                        lambda _: TIP if state == "current" else "a" * 40)
-    apply = Mock(return_value=0)
-    monkeypatch.setattr(updater.checkout_refresh, "refresh", apply)
-
-    def git(repo, action, *args, timeout=30):
-        assert repo.resolve() != tmp_path.resolve()
-        if action == "ls-remote":
-            assert args == ("--exit-code", updater.ORIGIN, updater.BRANCH)
-            if state == "offline":
-                raise subprocess.TimeoutExpired(action, timeout)
-            return f"{TIP}\t{updater.BRANCH}"
-        if action == "clone":
-            assert "--no-checkout" in args
-        if action == "rev-parse":
-            return "c" * 40 if state == "moved" else TIP
-        if action == "verify-commit" and state == "unsigned":
-            raise subprocess.CalledProcessError(1, action)
-        return ""
-
-    command = Mock(side_effect=git)
-    monkeypatch.setattr(updater, "_git", command)
-    assert updater.refresh(tmp_path, "linux", lambda: []) == 0
-    assert apply.call_count == (state == "signed")
-    if state in {"current", "offline"}:
-        command.assert_called_once()
-    if state in {"unsigned", "moved"}:
-        assert all("reset" not in call.args for call in command.call_args_list)
-    if state == "unsigned":
-        message = capsys.readouterr().err
-        assert "installed remote updater" in message
-        assert "git pull" not in message
+def _installed(tmp_path):
+    root = tmp_path / "installed"
+    (root / "setup").mkdir(parents=True)
+    (root / "src").mkdir()
+    python = root / ".venv/bin/python"
+    python.parent.mkdir(parents=True)
+    python.touch()
+    (root / "setup/auto_update.py").touch()
+    return root
 
 
-def test_current_remote_tip_is_reported_as_latest(tmp_path, monkeypatch):
-    monkeypatch.setattr(updater.checkout_refresh, "installed_revision", lambda _: TIP)
-    monkeypatch.setattr(updater, "_git", lambda _repo, *_args, **_kwargs:
-                        f"{TIP}\t{updater.BRANCH}")
-    monkeypatch.setenv(updater.LATEST_TIP_ENV, "")
-
-    assert updater.refresh(tmp_path, "linux", lambda: []) == 0
-    assert os.environ[updater.LATEST_TIP_ENV] == TIP
-
-
-@pytest.mark.parametrize("signature", ["signed", "unsigned"])
-@pytest.mark.parametrize("local_state", ["clean", "dirty", "behind", "detached", "missing"])
-def test_installed_update_ignores_developer_checkout(
-        tmp_path, monkeypatch, signature, local_state):
-    source = tmp_path / local_state
-    if local_state != "missing":
+@pytest.mark.parametrize("checkout", ["clean", "dirty", "detached", "deleted"])
+def test_refresh_runs_only_the_installed_remote_updater(tmp_path, monkeypatch, checkout):
+    installed = _installed(tmp_path)
+    source = tmp_path / checkout
+    if checkout != "deleted":
         source.mkdir()
         (source / ".git").mkdir()
     monkeypatch.setenv("SMOOTHCAST_LAUNCH_SOURCE", str(source))
-    monkeypatch.setenv(updater.LATEST_TIP_ENV, "")
-    registered = Mock(side_effect=AssertionError("developer checkout consulted"))
-    monkeypatch.setattr(updater.checkout_refresh, "installed_source", registered)
-    monkeypatch.setattr(updater.checkout_refresh, "installed_revision", lambda _: "a" * 40)
-    apply = Mock(return_value=0)
-    monkeypatch.setattr(updater.checkout_refresh, "refresh", apply)
+    monkeypatch.setenv("PYTHONPATH", str(source))
+    monkeypatch.setenv("GIT_DIR", str(source / ".git"))
+    run = Mock(return_value=subprocess.CompletedProcess([], 0, "", ""))
+    monkeypatch.setattr(updater.subprocess, "run", run)
 
-    def git(repo, action, *args, timeout=30):
-        assert repo != source and source not in repo.parents
-        if action == "ls-remote":
-            assert args == ("--exit-code", updater.ORIGIN, updater.BRANCH)
-            return f"{TIP}\t{updater.BRANCH}"
-        if action == "rev-parse":
-            return TIP
-        if action == "verify-commit" and signature == "unsigned":
-            raise subprocess.CalledProcessError(1, action)
-        return ""
-
-    monkeypatch.setattr(updater, "_git", git)
-    installed = tmp_path / "installed"
     assert updater.refresh(installed, "linux", lambda: []) == 0
-    assert "SMOOTHCAST_LAUNCH_SOURCE" not in os.environ
-    registered.assert_not_called()
-    if signature == "unsigned":
-        apply.assert_not_called()
-    else:
-        apply.assert_called_once()
-        args, kwargs = apply.call_args
-        assert args[0] != source and args[0].name == "source"
-        assert args[1] == installed and kwargs == {"verified_tip": TIP}
+
+    args, kwargs = run.call_args
+    assert args[0] == [str(installed / ".venv/bin/python"),
+                       str(installed / "setup/auto_update.py"), "--run",
+                       "--installed", str(installed)]
+    assert kwargs["env"]["PYTHONPATH"] == os.pathsep.join(
+        (str(installed / "setup"), str(installed / "src")))
+    assert "SMOOTHCAST_LAUNCH_SOURCE" not in kwargs["env"]
+    assert "GIT_DIR" not in kwargs["env"]
+    assert kwargs["timeout"] == 1800 and kwargs["check"] is False
+
+
+@pytest.mark.parametrize("target,running", [("macos", False), ("windows", False),
+                                              ("linux", True)])
+def test_refresh_skips_non_linux_or_live_install(tmp_path, monkeypatch, target, running):
+    monkeypatch.setattr(updater.subprocess, "run", Mock())
+    assert updater.refresh(tmp_path, target, lambda: [1] if running else []) == 0
+    updater.subprocess.run.assert_not_called()
+
+
+def test_unavailable_updater_preserves_the_current_install(tmp_path, capsys):
+    assert updater.refresh(tmp_path, "linux", lambda: []) == 0
+    assert "updater unavailable" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("failure", [OSError("offline"), subprocess.TimeoutExpired("updater", 1)])
+def test_updater_failure_keeps_existing_runtime_startable(tmp_path, monkeypatch, failure, capsys):
+    installed = _installed(tmp_path)
+    monkeypatch.setattr(updater.subprocess, "run", Mock(side_effect=failure))
+    assert updater.refresh(installed, "linux", lambda: []) == 0
+    assert "loading installed build" in capsys.readouterr().err
