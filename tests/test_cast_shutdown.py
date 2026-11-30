@@ -204,10 +204,16 @@ class GuardTests(unittest.TestCase):
         self.assertIsNone(obj._entry_name)
         self.assertIsNone(obj._portal)
 
-    def test_portal_quit_completes_two_250_ms_goodbyes_within_350_ms(self):
+    def test_portal_quit_runs_the_two_goodbyes_concurrently(self):
         entry_zeroconf, portal_zeroconf = mock.Mock(), mock.Mock()
+        starts: list[float] = []
+
+        def unregister(_info):
+            starts.append(time.monotonic())
+            time.sleep(0.25)
+
         for zeroconf in (entry_zeroconf, portal_zeroconf):
-            zeroconf.unregister_service.side_effect = lambda _info: time.sleep(0.25)
+            zeroconf.unregister_service.side_effect = unregister
 
         entry = EntryName("127.0.0.1", 12345,
                           zeroconf_factory=lambda _ip: entry_zeroconf,
@@ -223,11 +229,14 @@ class GuardTests(unittest.TestCase):
         obj._entry_name, obj._portal = entry, portal
 
         with mock.patch("cast_mesh.stop"):
-            start = time.monotonic()
             obj._stop_portal()
-            elapsed = time.monotonic() - start
 
-        self.assertLess(elapsed, 0.35, f"Portal shutdown took {elapsed * 1000:.1f} ms")
+        # Both 250 ms goodbyes must begin together, not one after the other
+        # (which would start the second ~250 ms later). Compare start times, not
+        # total wall time, so machine load cannot make the check flaky.
+        self.assertEqual(len(starts), 2)
+        self.assertLess(abs(starts[1] - starts[0]), 0.1,
+                        f"goodbyes were serialised: {abs(starts[1] - starts[0]) * 1000:.1f} ms apart")
         self.assertIsNone(entry.name)
         for zeroconf in (entry_zeroconf, portal_zeroconf):
             zeroconf.unregister_service.assert_called_once()
