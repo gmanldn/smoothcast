@@ -997,7 +997,8 @@ class _Handler(BaseHTTPRequestHandler):
             "preparing", "cast_feedback", "library_copies",
             "can_stop", "can_play_pause", "audio_tracks", "selected_audio_track",
             "can_select_audio_track", "subtitle_tracks", "selected_subtitle_track",
-            "can_select_subtitle_track", "accent"))
+            "can_select_subtitle_track", "picture", "picture_bounds",
+            "can_adjust_picture", "accent"))
         rec = state.get("recovery")
         recovery = (rec.get("stage"), rec.get("detail")) if isinstance(rec, dict) else None
         jobs = self.server.link_jobs
@@ -2426,6 +2427,16 @@ __SC_ROOM_GLANCE__
 <p id="subtitleFeedback" role="status"></p>
 <form method="dialog"><button type="submit" class="secondary">Done</button></form>
 </dialog>
+<dialog id="pictureDialog" aria-labelledby="pictureHeading">
+<h2 id="pictureHeading">Picture</h2>
+<p>Colour adjustments for the current film.</p>
+<label for="pictureBrightness">Brightness</label><input id="pictureBrightness" type="range" step="0.05" data-picture-key="picture_brightness" disabled>
+<label for="pictureContrast">Contrast</label><input id="pictureContrast" type="range" step="0.05" data-picture-key="picture_contrast" disabled>
+<label for="pictureSaturation">Saturation</label><input id="pictureSaturation" type="range" step="0.05" data-picture-key="picture_saturation" disabled>
+<label for="pictureHue">Hue</label><input id="pictureHue" type="range" step="5" data-picture-key="picture_hue" disabled>
+<p id="pictureFeedback" role="status"></p>
+<form method="dialog"><button type="submit" class="secondary">Done</button></form>
+</dialog>
 <div class="home-workspace"><div class="home-player-column">
 <section id="quickCastCard" aria-labelledby="quickCastHeading">
 <h2 id="quickCastHeading">Cast or add media</h2>
@@ -2440,7 +2451,7 @@ __SC_ROOM_GLANCE__
 <label for="seek">Playback position</label><p id="seekHelp" class="field-hint">Seeking needs a connected TV or speaker and a known length.</p>
 <input id="seek" type="range" min="0" max="1" value="0" aria-describedby="seekHelp" title="Seek within the current film or track" disabled>
 <div class="actions"><button data-action="play_pause" title="Play or pause for everyone watching this TV or speaker">Play / pause</button><button class="secondary" data-action="stop" title="Stop playing on the TV or speaker">Stop</button><button class="secondary" data-action="previous" title="Go to the previous item for everyone">Previous</button><button class="secondary" data-action="next" title="Skip to the next item for everyone">Next</button></div>
-<div id="chapterRow" hidden><label for="chapterJump">Chapter</label><select id="chapterJump" disabled title="Jump to a chapter of the current film"></select></div><div id="audioTrackRow" hidden><label for="audioTrackJump">Soundtrack</label><select id="audioTrackJump" disabled title="Change the soundtrack on the current TV or speaker"></select></div><div id="subtitleTrackRow" hidden><label for="subtitleTrackJump">Subtitles</label><select id="subtitleTrackJump" disabled title="Choose an embedded subtitle track for the current film"></select></div><div class="actions" role="group" aria-label="Fine playback controls"><button id="seekBackTen" type="button" class="secondary" disabled aria-label="Seek back 10 seconds">−10 s</button><button id="seekForwardTen" type="button" class="secondary" disabled aria-label="Seek forward 10 seconds">+10 s</button><button id="toggleMute" type="button" class="secondary" disabled>Toggle mute</button><button id="subtitlesOpen" type="button" class="secondary">Subtitles</button></div>
+<div id="chapterRow" hidden><label for="chapterJump">Chapter</label><select id="chapterJump" disabled title="Jump to a chapter of the current film"></select></div><div id="audioTrackRow" hidden><label for="audioTrackJump">Soundtrack</label><select id="audioTrackJump" disabled title="Change the soundtrack on the current TV or speaker"></select></div><div id="subtitleTrackRow" hidden><label for="subtitleTrackJump">Subtitles</label><select id="subtitleTrackJump" disabled title="Choose an embedded subtitle track for the current film"></select></div><div class="actions" role="group" aria-label="Fine playback controls"><button id="seekBackTen" type="button" class="secondary" disabled aria-label="Seek back 10 seconds">−10 s</button><button id="seekForwardTen" type="button" class="secondary" disabled aria-label="Seek forward 10 seconds">+10 s</button><button id="toggleMute" type="button" class="secondary" disabled>Toggle mute</button><button id="subtitlesOpen" type="button" class="secondary">Subtitles</button><button id="pictureOpen" type="button" class="secondary" disabled>Picture</button></div>
 <label for="volume">TV or speaker volume</label><span class="field-hint" id="volumeHelp" hidden>Changes the volume on the TV or speaker, not this device.</span>
 <input id="volume" type="range" min="0" max="100" value="0" aria-describedby="volumeHelp" title="Change the TV or speaker volume" disabled><p id="volumeText" class="muted">—</p>
 <details class="help"><summary>Explain playback controls</summary><div class="help-body"><p><strong>Play / pause</strong> resumes or pauses the TV or speaker. <strong>Stop</strong> ends its current playback. <strong>Previous</strong> and <strong>Next</strong> change what everybody hears or sees.</p><p><strong>Seek</strong> changes the current position without changing the shared queue. If a control is dimmed, the TV or speaker is not ready or cannot do that.</p></div></details>
@@ -3663,6 +3674,7 @@ function renderExtraTransport(state){
   renderChapters(state);
   renderAudioTracks(state);
   renderSubtitleTracks(state);
+  renderPicture(state);
   const valid=state&&typeof state.session_id==="string"&&/^[a-f0-9]{32}$/.test(state.session_id)&&
     Number.isSafeInteger(state.revision)&&state.revision>=0;
   for(const [id,action] of extraTransportControls){
@@ -3732,6 +3744,22 @@ function renderSubtitleTracks(state){
   const next=Array.from(pick.options).findIndex(option=>Number(option.value)===selected);
   if(next>=0&&pick.selectedIndex!==next)pick.selectedIndex=next;
 }
+function renderPicture(state){
+  const open=$("pictureOpen"),dialog=$("pictureDialog");if(!open||!dialog)return;
+  const bounds=state&&state.picture_bounds&&typeof state.picture_bounds==="object"?state.picture_bounds:{};
+  const values=state&&state.picture&&typeof state.picture==="object"?state.picture:{};
+  const can=Boolean(state&&state.can_adjust_picture);
+  if(open.disabled===can)open.disabled=!can;
+  dialog.querySelectorAll("input[data-picture-key]").forEach(input=>{
+    const key=input.dataset.pictureKey,range=bounds[key];
+    if(Array.isArray(range)&&range.length===2&&Number.isFinite(range[0])&&Number.isFinite(range[1])){
+      input.min=String(range[0]);input.max=String(range[1]);
+    }
+    if(input.disabled===can)input.disabled=!can;
+    const value=Number(values[key]);
+    if(Number.isFinite(value)&&input.value!==String(value))input.value=String(value);
+  });
+}
 $("chapterJump")?.addEventListener("change",()=>{
   const pick=$("chapterJump"),state=shortcutState;
   if(busy||stalePage||!csrf||!state||!pick||pick.disabled||typeof state.session_id!=="string"||!Number.isSafeInteger(state.revision))return;
@@ -3767,6 +3795,18 @@ $("subtitleTrackJump")?.addEventListener("change",()=>{
   if(pick.dataset.sig!==signature)return;
   void act("subtitle_track",undefined,{client_id:extraTransportClient,command_id:"control-"+(++extraTransportSequence),
     expected_session_id:state.session_id,expected_revision:state.revision,payload:{value}});
+});
+$("pictureOpen")?.addEventListener("click",()=>$("pictureDialog").showModal());
+$("pictureDialog")?.addEventListener("change",event=>{
+  const input=event.target,state=shortcutState;
+  if(!(input instanceof HTMLInputElement)||!input.dataset.pictureKey)return;
+  if(busy||stalePage||!csrf||!state||!state.can_adjust_picture||
+    typeof state.session_id!=="string"||!Number.isSafeInteger(state.revision))return;
+  const key=input.dataset.pictureKey,value=Number(input.value);
+  const range=state.picture_bounds&&state.picture_bounds[key];
+  if(!Array.isArray(range)||!Number.isFinite(value)||value<range[0]||value>range[1])return;
+  void act("picture",undefined,{client_id:extraTransportClient,command_id:"control-"+(++extraTransportSequence),
+    expected_session_id:state.session_id,expected_revision:state.revision,payload:{key,value}});
 });
 for(const [id,action] of extraTransportControls){
   $(id)?.addEventListener("click",()=>{

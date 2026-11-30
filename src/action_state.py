@@ -68,3 +68,11 @@ def can_select_subtitle_track(session: object, external: bool, busy: bool, media
     return bool(session is not None and state is not None and not external and not busy
                 and getattr(session, "mode", None) != "dlna" and text
                 and str(getattr(media, "path", "")) == getattr(state, "file", None))
+
+
+def can_adjust_picture(session: object, external: bool, busy: bool, media: object) -> bool:
+    """Colour adjustment needs the exact active, restartable local session."""
+    state = getattr(session, "state", None)
+    return bool(session is not None and state is not None and not external and not busy
+                and getattr(session, "mode", None) != "dlna" and media is not None
+                and str(getattr(media, "path", "")) == getattr(state, "file", None))

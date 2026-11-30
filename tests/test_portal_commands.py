@@ -142,6 +142,36 @@ def test_parse_envelope_rejects_invalid_subtitle_track(track):
     assert error.value.status == 400
 
 
+@pytest.mark.parametrize("key,value", [
+    ("picture_brightness", 0.2), ("picture_contrast", 1.2),
+    ("picture_saturation", 0.5), ("picture_hue", -30.0)])
+def test_parse_envelope_accepts_bounded_picture(key, value):
+    body = {"client_id": "phone", "command_id": "cmd",
+            "expected_session_id": SESSION, "expected_revision": 2,
+            "action": "picture", "payload": {"key": key, "value": value}}
+    parsed = commands.parse_envelope(body)
+    assert parsed is not None
+    assert parsed.action == "picture"
+    assert parsed.payload == {"key": key, "value": float(value)}
+
+
+@pytest.mark.parametrize("payload", [
+    {"key": "picture_brightness", "value": 0.9},
+    {"key": "picture_hue", "value": 400},
+    {"key": "picture_contrast", "value": 0.4},
+    {"key": "nope", "value": 0},
+    {"key": "picture_contrast", "value": True},
+    {"key": "picture_contrast", "value": "1"},
+])
+def test_parse_envelope_rejects_invalid_picture(payload):
+    body = {"client_id": "phone", "command_id": "cmd",
+            "expected_session_id": SESSION, "expected_revision": 0,
+            "action": "picture", "payload": payload}
+    with pytest.raises(commands.CommandError) as error:
+        commands.parse_envelope(body)
+    assert error.value.status == 400
+
+
 @pytest.mark.parametrize("position", [10**400, -(10**400), 86401, -1])
 def test_seek_out_of_range_is_a_safe_client_error(position):
     body = {"client_id": "phone", "command_id": "cmd",
@@ -447,6 +477,55 @@ def test_run_mutation_rejects_subtitle_track_when_current_media_is_not_selectabl
 
     assert error.value.status == 409
     assert selected == []
+
+
+def test_run_mutation_applies_picture_to_the_fenced_current_media():
+    fence = commands.CommandFence()
+    window = FakeWindow(fence)
+    window.session = SimpleNamespace(
+        state=SimpleNamespace(file="/media/movie.mkv"), mode="transcode")
+    window.media = SimpleNamespace(path="/media/movie.mkv")
+    applied = []
+    window._apply_picture_choice = lambda key, value: applied.append((key, value)) or True
+    session_id, revision, _ = fence.snapshot()
+
+    receipt = commands.run_mutation(
+        window, fence, envelope(action="picture",
+                                payload={"key": "picture_hue", "value": 30.0},
+                                session_id=session_id, revision=revision))
+
+    assert applied == [("picture_hue", 30.0)]
+    assert receipt.command_id == "cmd"
+    assert "Picture change requested" in receipt.message
+
+
+@pytest.mark.parametrize("change", ["external", "busy", "dlna", "different_media"])
+def test_run_mutation_rejects_picture_when_current_media_is_not_selectable(change):
+    fence = commands.CommandFence()
+    window = FakeWindow(fence)
+    window.session = SimpleNamespace(
+        state=SimpleNamespace(file="/media/movie.mkv"), mode="transcode")
+    window.media = SimpleNamespace(path="/media/movie.mkv")
+    applied = []
+    window._apply_picture_choice = lambda key, value: applied.append((key, value)) or True
+    if change == "external":
+        window.external = True
+    elif change == "busy":
+        window.busy = True
+    elif change == "dlna":
+        window.session.mode = "dlna"
+    else:
+        window.media.path = "/media/other.mkv"
+    session_id, revision, _ = fence.snapshot()
+
+    with pytest.raises(commands.CommandError) as error:
+        commands.run_mutation(
+            window, fence, envelope(action="picture",
+                                    payload={"key": "picture_hue", "value": 0.0},
+                                    session_id=session_id, revision=revision))
+
+    assert error.value.status == 409
+    assert applied == []
 
 
 def test_run_mutation_rejects_stale_session_before_effects():

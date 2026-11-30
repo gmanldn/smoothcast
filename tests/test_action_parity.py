@@ -33,6 +33,9 @@ KNOWN_GAPS = {
     ("audio_track", "cli"): "CLI has no audio-track selection command",
     ("subtitle_track", "mpris"): "MPRIS has no embedded-subtitle selection method",
     ("subtitle_track", "cli"): "CLI has no embedded-subtitle selection command",
+    ("picture", "desktop"): "a Preferences colour page, not a named action",
+    ("picture", "mpris"): "MPRIS has no colour-adjustment method",
+    ("picture", "cli"): "CLI has no colour-adjustment command",
     ("next", "cli"): "the CLI controls a receiver, not the room queue",
     ("previous", "cli"): "the CLI controls a receiver, not the room queue",
     **{(name, surface): "queue editing exists as widgets on the desktop and in the room API only"
