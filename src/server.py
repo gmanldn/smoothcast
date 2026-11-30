@@ -24,6 +24,7 @@ import pid_probe
 import stream_health
 from stream_health import StreamHealth
 import paths
+from store import Store
 import task_runtime
 
 ROOT = paths.hls_cache_dir()
@@ -182,19 +183,21 @@ def client_allowed(address: str, policy: AccessPolicy) -> bool:
 
 def write_policy(root: Path, policy: AccessPolicy) -> None:
     """Atomically publish *policy* for a running server to pick up."""
-    root.mkdir(parents=True, exist_ok=True)
     target = root / POLICY_NAME
-    temp = root / f".{POLICY_NAME}.{os.getpid()}.tmp"
-    temp.write_text(json.dumps({
+    record = Store(target, schema=1)
+    if not record.write({
         "hosts": sorted(policy.hosts), "any_private": policy.any_private,
         "token": policy.token,
-    }), "utf-8")
-    os.replace(temp, target)
+    }):
+        # A stale policy may authorize the previous receiver or stream. Keep
+        # the existing fail-visible write contract instead of serving it as
+        # though publication succeeded.
+        raise OSError(f"Could not publish server access policy ({record.last_error or 'io_error'})")
 
 
 def load_policy(root: Path) -> AccessPolicy:
     try:
-        data = json.loads((root / POLICY_NAME).read_text("utf-8"))
+        data = Store(root / POLICY_NAME, schema=1).read()
         hosts = frozenset(
             str(ip) for ip in map(_normalise, data.get("hosts", ())) if ip is not None)
         token = data.get("token", "")
