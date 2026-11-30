@@ -585,6 +585,46 @@ def test_overlapping_cast_uploads_reserve_one_lane_and_queue_the_rest(tmp_path):
     uploads.close()
 
 
+def test_confirmed_new_cast_supersedes_only_unsubmitted_same_target(tmp_path):
+    uploads = manager(tmp_path, early_cast_min_bytes=2)
+    try:
+        old = uploads.create("old", "old.mkv", 12, cast_target="target")
+        uploads.append("old", old["id"], "bytes 0-0/12", 1, BytesIO(b"a"))
+        new = uploads.create("new", "new.mkv", 12, cast_target="target",
+                             supersede_pending=True)
+        assert not new["queue_only"]
+        status = uploads.status("old", old["id"])
+        assert status["queue_only"]
+        assert status["queue_reason"] == "superseded_cast"
+        assert uploads.cast_target("old", old["id"]) is None
+        receipt = uploads.append("old", old["id"], "bytes 1-2/12", 2, BytesIO(b"bc"))
+        assert receipt["queue_only"] and not receipt["ready_to_cast"]
+        assert receipt["received"] == 3
+        receipt = uploads.append("new", new["id"], "bytes 0-2/12", 3, BytesIO(b"abc"))
+        assert receipt["ready_to_cast"]
+        newer = uploads.create("newer", "newer.mkv", 12, cast_target="target",
+                               supersede_pending=True)
+        assert newer["queue_only"] and newer["queue_reason"] == "cast_lane_busy"
+    finally:
+        uploads.close()
+
+
+def test_confirmed_cast_cannot_supersede_different_target_or_locked_upload(tmp_path):
+    uploads = manager(tmp_path)
+    try:
+        old = uploads.create("old", "old.mkv", 12, cast_target="target")
+        other = uploads.create("other", "other.mkv", 12, cast_target="different",
+                               supersede_pending=True)
+        assert other["queue_only"]
+        with uploads._get("old", old["id"]).lock:
+            newer = uploads.create("new", "new.mkv", 12, cast_target="target",
+                                   supersede_pending=True)
+            assert newer["queue_only"]
+        assert not uploads.status("old", old["id"])["queue_only"]
+    finally:
+        uploads.close()
+
+
 def test_cancelled_cast_reservation_releases_lane(tmp_path):
     uploads = manager(tmp_path)
     first = uploads.create("a", "first.mkv", 6)

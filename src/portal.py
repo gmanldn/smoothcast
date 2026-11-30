@@ -1413,7 +1413,7 @@ class _Handler(BaseHTTPRequestHandler):
                 created = self.server.uploads.create(
                     token, body.get("name"), body.get("size"),
                     self.client_address[0], queue_only=queue_only, cast_target=cast_target if not queue_only else None,
-                    batch=batch)
+                    batch=batch, supersede_pending=bool(cast_target and not queue_only))
                 key = self.server._session_key(token)
                 if not self.server.session_key_active(key):
                     self.server.uploads.revoke_owner_keys({key})
@@ -1441,6 +1441,10 @@ class _Handler(BaseHTTPRequestHandler):
                 key = self.server._session_key(token)
                 media_path, name, dispatch = self.server.uploads.finalize(
                     token, upload_id, queue_only=queue_only)
+                # A newer confirmation may have superseded the reservation
+                # before finalize acquired the upload lock. After finalization
+                # no further reservation change is permitted.
+                queue_only = queue_only or self.server.uploads.is_queue_only(token, upload_id)
                 if not self.server.session_key_active(key):
                     if dispatch:
                         self.server.uploads.finish_dispatch(token, upload_id, accepted=False)
@@ -4686,6 +4690,12 @@ $("uploadButton").addEventListener("click",async()=>{
         const elapsed=Math.max(1,performance.now()-started);
         if(!validUploadProgress(state.received,file.size)||state.received!==end)
           throw Error("The SmoothCast computer reported an unexpected position. Resume to check where the upload got to.");
+        if(state.queue_only===true&&!queueOnly){
+          queueOnly=true;pendingUpload.queueOnly=true;casting=false;
+          const reason=state.queue_reason==="superseded_cast"?"A newer Cast Now request took priority":"Playback lane unavailable";
+          transferEvent(reason+"; continuing this file into Up Next");
+          monitorText("transferDelivery","Up Next — "+reason);
+        }
         chunkSize=nextUploadChunkSize(chunkSize,end-offset,elapsed,serverLimit);
         pendingUpload.chunkSize=chunkSize;
         pendingUpload.received=state.received;
