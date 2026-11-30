@@ -496,3 +496,37 @@ def test_sustained_rollover_keeps_the_store_within_the_on_disk_budget(tmp_path, 
     assert rows[0]["details"]["duration_ms"] == overfill - 1    # newest first
     assert rows[-1]["details"]["duration_ms"] == overfill - install_store.ACTIVITY_LIMIT
     assert _on_disk_bytes(target) <= 4 * 1024 * 1024            # db + journal sidecars
+
+
+def test_note_shutdown_flushes_the_queue_then_records_the_stop(tmp_path, monkeypatch):
+    import activity_recorder
+
+    target = tmp_path / "install.sqlite3"
+    install_store.initialize(target)
+    monkeypatch.setattr(install_store, "database_path", lambda *a, **k: target)
+    monkeypatch.setattr(install_store, "_recorder", activity_recorder.ActivityRecorder(
+        lambda event_type, details: install_store.append_activity(event_type, details, path=target)))
+    install_store.record_event("cast_stop", {"reason": "user"})
+
+    install_store.note_shutdown()
+
+    rows = install_store.recent_activity(path=target, limit=5)
+    assert rows[0]["event_type"] == "application_stop"           # newest first
+    assert rows[0]["details"] == {}
+    assert any(row["event_type"] == "cast_stop" for row in rows)  # queue flushed first
+
+
+def test_note_shutdown_is_a_noop_without_an_initialized_store(tmp_path, monkeypatch):
+    target = tmp_path / "absent.sqlite3"
+    monkeypatch.setattr(install_store, "database_path", lambda *a, **k: target)
+    install_store.note_shutdown()
+    assert not target.exists()
+
+
+def test_note_shutdown_never_raises_when_the_store_is_down(monkeypatch):
+    def boom(*_args, **_kwargs):
+        raise RuntimeError("store down")
+
+    monkeypatch.setattr(install_store, "flush_activity", boom)
+    install_store.note_shutdown()                                 # must not raise
+

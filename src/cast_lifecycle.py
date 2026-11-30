@@ -26,6 +26,12 @@ from cast_lifecycle_actions import LifecycleActionsController
 from cast_widgets import save_config, flush_config, fmt_time, Async
 
 
+def _record_activity_shutdown() -> None:
+    """Flush and note the local activity stop on close; never raises (#822)."""
+    import install_store
+    install_store.note_shutdown()
+
+
 class LifecycleController(LifecycleActionsController):
     """Composition replacement for LifecycleMixin (#691); all state stays on the window."""
 
@@ -108,6 +114,7 @@ class LifecycleController(LifecycleActionsController):
             device = w._device()
             thread = threading.Thread(target=lambda: session.stop(device), daemon=False)
             thread.start()
+        plan.run("activity", _record_activity_shutdown)
         w._finish_shutdown()
         return False
 
