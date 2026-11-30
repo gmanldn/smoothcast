@@ -59,6 +59,8 @@ def lifecycle_type():
         "peer_discovery_ui": mock.Mock(),
         "restart_intent": mock.Mock(grant=lambda *_a: False), "paths": mock.Mock(), "os": os,
         "_status_log": cast_portal._status_log,
+        # Close now flushes the local activity store; a no-op double keeps it offline (#822).
+        "_record_activity_shutdown": lambda: None,
     }
     exec(compile(code, "<lifecycle-test>", "exec"), namespace)
     namespace["Lifecycle"].w = property(lambda self: self)   # controller methods read ``self.w``
