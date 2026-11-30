@@ -10,7 +10,6 @@ gi.require_version("Adw", "1")
 import os
 import pathlib
 
-import threading
 import diagnostics
 import reliability_metrics
 
@@ -21,6 +20,7 @@ import restart_intent
 
 import screenshot
 import settings
+import task_runtime
 
 
 from cast_lifecycle_actions import LifecycleActionsController
@@ -113,8 +113,9 @@ class LifecycleController(LifecycleActionsController):
         if w.session is not None and (not keep or w.session.mode == "dlna"):
             session, w.session = w.session, None
             device = w._device()
-            thread = threading.Thread(target=lambda: session.stop(device), daemon=False)
-            thread.start()
+            runtime = task_runtime.shared()
+            runtime.submit("media", runtime.scope(),
+                           lambda _scope: session.stop(device))
         plan.run("activity", _record_activity_shutdown)
         w._finish_shutdown()
         return False
