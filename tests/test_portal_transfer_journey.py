@@ -219,3 +219,61 @@ const fetch=async()=>({status:503,ok:false,headers:{get:()=>null},
 """
     subprocess.run(["node", "-"], input=harness+formatter+validator+monitor+checks,
                    check=True, timeout=10, text=True)
+
+
+def test_batch_announcement_does_not_own_live_upload_controller():
+    if not shutil.which("node"):
+        pytest.skip("Node.js needed for headless browser contract")
+    script = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
+    helper = script[script.index("function announceBatch("):
+                    script.index("function finishUpload(")]
+    harness = """
+const assert=require("node:assert/strict");
+let csrf="session",batchQueueOnly=false;
+const clientHeaders={"X-SmoothCast-Client-Build":"build"};
+const live=new AbortController();
+let activeUploadController=live, sent;
+function uploadRequest(){throw Error("announcement must not use live upload request")}
+const fetch=async(path,options)=>{sent={path,options};return {ok:true}};
+"""
+    checks = """
+announceBatch([{name:"a.mp4",size:10},{name:"b.mp4",size:20}],1);
+assert.equal(activeUploadController,live);
+assert.notEqual(sent.options.signal,live.signal);
+assert.equal(sent.path,"/api/uploads/announce");
+assert.equal(sent.options.headers["X-CSRF-Token"],"session");
+assert.deepEqual(JSON.parse(sent.options.body),{files:[{name:"b.mp4",size:20,queue:true}]});
+live.abort();
+assert.equal(sent.options.signal.aborted,false);
+"""
+    subprocess.run(["node", "-"], input=harness+helper+checks,
+                   check=True, timeout=10, text=True)
+
+
+def test_status_poll_applies_queue_snapshot_during_transport_command():
+    if not shutil.which("node"):
+        pytest.skip("Node.js needed for headless browser contract")
+    script = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
+    helper = script[script.index("async function refresh()"):
+                    script.index("function initials(")]
+    harness = """
+const assert=require("node:assert/strict");
+let csrf="session",stalePage=false,busy=true,statusRequest=null,statusTimer=null;
+let applied=0,scheduled=0;
+const document={hidden:false};
+const roomEvents={start(){}};
+function scheduleRefresh(){scheduled++}
+function applyStatus(d){assert.equal(d.state.queue_revision,17);applied++;return true}
+const fetch=async()=>({status:200,ok:true,json:async()=>({state:{queue_revision:17}})});
+"""
+    checks = """
+(async()=>{
+  await refresh();
+  assert.equal(applied,1);
+  assert.equal(scheduled,1);
+  assert.equal(statusRequest,null);
+  assert.equal(busy,true);
+})().catch(e=>{console.error(e);process.exitCode=1});
+"""
+    subprocess.run(["node", "-"], input=harness+helper+checks,
+                   check=True, timeout=10, text=True)
