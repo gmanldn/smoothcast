@@ -7,6 +7,10 @@ description ([api/openapi.json](api/openapi.json), also served at
 `/api/openapi.json`). Trust model: the home LAN ([VISION.md](VISION.md)); every
 node refuses clients outside private, link-local and loopback ranges.
 
+The planned 3.0.0 room control lane has its own negotiated
+[authority contract](MESH_AUTHORITY.md). Library replication and file streaming
+remain separate data-plane operations.
+
 ## Library replication (`search.v1`)
 
 Each node owns its index; peers hold read-only replicas

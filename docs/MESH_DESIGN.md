@@ -1,9 +1,10 @@
 # SmoothCast mesh — design
 
-Status: **design only** (planned in tickets #394–#405, M1–M12, under epic #352). Nothing in
-this document is implemented yet except what `src/peer_discovery.py`,
-`src/mesh_transport.py` and the room portal already do. Where this page and a
-ticket disagree, the ticket's acceptance criteria win; update both.
+This page covers per-node inventory and discovery under #352. The
+[implementation table](#implementation-status) records the deployed layers;
+the original M1–M12 sketches below describe their design. SmoothCast 3.0.0
+room coordination follows the [approved architecture in #1227](https://github.com/gmanldn/smoothcast/issues/1227)
+and the [room authority wire contract](MESH_AUTHORITY.md).
 
 > **Trust model update (21 Nov 2026).** [VISION.md](VISION.md#trust-model-the-trusted-home-lan)
 > adopts a *trusted home LAN*: nodes on the LAN join the mesh automatically and
@@ -25,7 +26,8 @@ ticket disagree, the ticket's acceptance criteria win; update both.
 | Cache, web clients and live feed | `src/mesh_cache.py`, `src/mesh_clients.py`, `src/portal_mesh_http.py` | done (#401, #402) |
 | Abuse resistance | `src/mesh_policy.py`, `docs/MESH_SECURITY.md` | done (#404) |
 | Runtime, HTTP request channel, app hook | `src/mesh_service.py`, `src/mesh_http.py`, `src/cast_mesh.py` | done (#405), **on by default on a private LAN** (VISION trusted home LAN) |
-| Always-on coordinator ("sc-core") | `src/sc_core.py` | done — keeps the mesh alive and publishes a bounded house snapshot |
+| In-process mesh observer | `src/sc_core.py` | Publishes a bounded house snapshot |
+| Independent coordinator daemon | [#1232](https://github.com/gmanldn/smoothcast/issues/1232) | Planned for 3.0.0 |
 | Network UI (desktop popover + browser card) | `src/mesh_view_model.py`, `src/mesh_ui.py`, `src/portal_mesh_panel.py` | done (#403) |
 
 Deviations from the sketch below, decided while implementing: indirect probes are
@@ -43,17 +45,16 @@ every Cast/DLNA/browser target that any node can see, plus who can reach what.
 The picture evolves live as devices join, leave, sleep or change network, and
 it never interrupts playback.
 
-The first node on the network is the **primary media node**. Other nodes may
-host their own rooms and media; the primary only provides defaults and
-tie-breaking (see below). The mesh has **no single point of failure**: losing
-any node, including the primary, never blocks the others.
+Each node owns its own inventory records. Peers replicate them and derive
+visibility from local membership observations. A room's queue and playback
+coordination have a separate ownership and recovery contract.
 
 ## Design principles
 
-1. **Leaderless data, deterministic roles.** State is replicated by gossip with
-   one writer per record, so there are no conflicts to resolve. The "primary" is
-   computed identically by every node from the same membership view; there is no
-   election protocol to fail.
+1. **Leaderless inventory, single writer per record.** Nodes gossip their own
+   records and reconcile replicas after reconnecting. A membership view can
+   suggest room defaults. Room authority requires the separate control plane.
+
 2. **Discovery is a hint; the trusted home LAN is the boundary.** Beacons and mDNS
    carry identity and capabilities only. A compatible SmoothCast node on the LAN
    joins the mesh automatically (setting
@@ -81,7 +82,7 @@ any node, including the primary, never blocks the others.
  ───────────────────────────────────────────────────
  Replication: delta-state anti-entropy               M5
  Visibility: targets seen, edges, candidates         M7
- Roles: primary succession                           M6
+ Roles: advisory room default                           M6
  ───────────────────────────────────────────────────
  Membership + failure detector (SWIM-style)          M4
  ───────────────────────────────────────────────────
@@ -169,9 +170,9 @@ record is large). Pushes are coalesced to 50–100 ms; each node also pulls from
 one random peer every 5–10 s to repair losses. Transport: pinned HTTPS for paired
 peers; unpaired peers receive only the public identity tier (see Security).
 
-## Primary media node
+## Legacy advisory primary
 
-The primary is `min(started_order)` over `alive` full nodes, where
+The legacy advisory primary is `min(started_order)` over `alive` full nodes, where
 `started_order = (boot_epoch, node_id)` and `boot_epoch` is each node's own
 announced start time. Because only the order of announced values is compared,
 clock skew between machines affects only *which* node is first, never
@@ -184,6 +185,38 @@ The primary:
 - names the mesh and breaks ties for advisory fields (`owner` display);
 - owns **nothing else**: it does not own other nodes' rooms, queues, receivers or
   media. Handover on loss is automatic and silent; existing rooms continue.
+
+## Planned room authority in SmoothCast 3.0.0
+
+Each full node runs a per-user coordinator independently of desktop, portal
+and media workers. The pnode orders shared queue and playback commands for its
+room and leadership term. Cnodes submit commands, subscribe to committed
+state, and may serve permitted media directly. Only the assigned executor
+controls the receiver, under a fenced ownership lease.
+
+| Participant | Discover | Observe room state | Vote | Authoritative mutation | Execute delegated receiver actions |
+| --- | --- | --- | --- | --- | --- |
+| Legacy or authority-incompatible node | Inventory | Legacy views via existing interfaces | — | — | — |
+| Browser client | Via its host | Authorized feed | — | Submit intent via host | — |
+| Compatible full node outside the voting configuration | Inventory | Authorized feed | — | Submit intent | Only with a valid executor lease |
+| Compatible cnode in the committed voting configuration | Inventory | Authorized feed | Eligible vote | Submit intent | Only with a valid executor lease |
+| Eligible pnode in the current term | Inventory | Authorized feed | Eligible vote | Commit with quorum | Only with a valid executor lease |
+
+The table describes the planned behavior after integration. Discovery and
+observation continue during mixed-version rollout. Both peers explicitly
+negotiate the capability, and each action still requires authorization.
+Membership, heartbeats and the advisory default confer no voting, write or
+execution rights. Activation depends on durable ordering, safe elections and
+receiver fencing. Deploy and negotiate the new lane before routing production
+mutations through it. A room has only one authoritative writer in a term.
+
+During a partition, a minority stays visible and read-only for shared state.
+Current playback may continue while its owner and media route remain safe.
+Promotion requires a quorum of the committed voting configuration and an
+eligible, up-to-date successor. If two configured voters lose contact,
+promotion needs a safe witness or explicit fenced recovery. A returning
+coordinator rejoins as a cnode, recovers committed state and receipts, and
+revalidates receiver ownership before becoming eligible again.
 
 ## Target visibility
 

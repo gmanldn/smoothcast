@@ -122,9 +122,9 @@ revocation-as-tidiness — and drop the gatekeeping):
 
 ## Design principles
 
-1. **One house, many doors.** Every node serves the same UI and the same state.
-   The entry name `smoothcast.local` is held by whichever node is primary and
-   moves automatically when it sleeps.
+1. **One house, many doors.** Clients can enter through any available node
+   and subscribe to the room's committed state. The planned `smoothcast.local`
+   entry name follows an available entry node.
 2. **Media flows to where it plays.** The node nearest the target (or the
    fastest transcoder) does the work; the file's home node streams bytes to it.
    Residents never copy files to make playback possible.
@@ -132,7 +132,10 @@ revocation-as-tidiness — and drop the gatekeeping):
    departure is a *handoff*, not a failure: work drains or migrates, and what is
    playing keeps playing.
 4. **Local-first, partition-tolerant.** If the Wi-Fi splits the house in two,
-   both halves keep working and merge cleanly when they meet again.
+   per-node inventory reconciles on reconnect. For shared room state the
+   [3.0.0 authority design](MESH_DESIGN.md#planned-room-authority-in-smoothcast-300)
+   allows writes only with quorum. A minority can observe and continue owned
+   playback where its media route remains available.
 5. **The phone is the remote; any screen is a screen.** No installs. Modern web
    platform features (PWA, Media Session, Wake Lock, Web Share Target, MSE)
    make the browser feel native.
@@ -190,9 +193,9 @@ epic #436 (trust-model changes: #416, #417, #418). Each new item is scoped so it
 
 - **#416 — Open join.** Default room access needs no PIN: display name only,
   remembered per browser. Optional house PIN for people who want it.
-- **#419 — `smoothcast.local` that always works.** The primary node advertises
-  `smoothcast.local` and an `_smoothcast._tcp` mDNS service; on primary loss the
-  next node claims the name within 3 s. Every node also answers on its own
+- **#419 — `smoothcast.local` that always works.** The entry node advertises
+  `smoothcast.local` and an `_smoothcast._tcp` mDNS service. The proposal's
+  handoff target for the name is 3 s. Every node also answers on its own
   address and redirects to the same UI. Fallback page lists live nodes when mDNS
   is blocked (some Android/iOS setups).
 - **#420 — TV-side QR everywhere.** Every screen (Cast idle slate, `/screen`
@@ -201,17 +204,17 @@ epic #436 (trust-model changes: #416, #417, #418). Each new item is scoped so it
 
 ### 2. One mesh, controlled as one
 
-- Live membership, failure detection and primary succession (#352, MESH_DESIGN).
+- Live membership, failure detection and advisory room defaults (#352).
+- Term-based room coordination and fenced receiver execution ([#1227](https://github.com/gmanldn/smoothcast/issues/1227)).
 - Mixed-version compatibility via protocol versions and capabilities (#387).
 - One house library across all nodes (#367) with content fingerprints (#366);
   shared-nothing replicated search is designed in [MESH_SEARCH.md](MESH_SEARCH.md).
 - Rooms instead of device names (#370), group presets (#371, deferred: rooms are independent, with no cross-room sync promise), private rooms
   (#376), quiet hours (#375).
 - House health at a glance (#386).
-- **#421 — Partition healing.** The shared queue and room state become
-  op-based, mergeable records (sequence CRDT for Up Next, last-writer-wins
-  registers for settings) so a split house merges without lost edits. Today's
-  revision fencing stays for live transport commands.
+- **Partition healing.** The 3.0.0 plan supersedes the shared queue CRDT
+  proposal in #421. Rooms recover from a committed snapshot and ordered log;
+  inventory continues to reconcile independently by record owner.
 
 ### 3. Media flows to where it plays
 
