@@ -58,3 +58,13 @@ def can_select_audio_track(session: object, external: bool, busy: bool, media: o
     return bool(session is not None and state is not None and not external and not busy
                 and getattr(session, "mode", None) != "dlna" and tracks
                 and str(getattr(media, "path", "")) == getattr(state, "file", None))
+
+
+def can_select_subtitle_track(session: object, external: bool, busy: bool, media: object) -> bool:
+    """Embedded-subtitle selection needs cached text tracks for the exact active session."""
+    state = getattr(session, "state", None)
+    tracks = getattr(media, "subtitle_tracks", ()) if media is not None else ()
+    text = [track for track in tracks if getattr(track, "is_supported", False)]
+    return bool(session is not None and state is not None and not external and not busy
+                and getattr(session, "mode", None) != "dlna" and text
+                and str(getattr(media, "path", "")) == getattr(state, "file", None))

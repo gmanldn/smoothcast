@@ -31,6 +31,8 @@ KNOWN_GAPS = {
     ("mute", "cli"): "no headless mute command yet",
     ("audio_track", "mpris"): "MPRIS has no audio-track selection method",
     ("audio_track", "cli"): "CLI has no audio-track selection command",
+    ("subtitle_track", "mpris"): "MPRIS has no embedded-subtitle selection method",
+    ("subtitle_track", "cli"): "CLI has no embedded-subtitle selection command",
     ("next", "cli"): "the CLI controls a receiver, not the room queue",
     ("previous", "cli"): "the CLI controls a receiver, not the room queue",
     **{(name, surface): "queue editing exists as widgets on the desktop and in the room API only"
@@ -86,6 +88,10 @@ def real_identifiers() -> dict[str, set[str]]:
             and 'connect("notify::selected", w._on_audio_track)' in settings_source
             and "def _apply_audio_track_choice(" in audio_source):
         desktop.add("audio_track_dropdown")
+    if ('w.embedded_dropdown = Gtk.DropDown.new_from_strings' in settings_source
+            and 'connect("notify::selected", w._on_embedded_track)' in settings_source
+            and "def _apply_subtitle_track_choice(" in audio_source):
+        desktop.add("embedded_dropdown")
     mpris = set(re.findall(r'<method name="([A-Za-z]+)"', (ROOT / "src/mpris.py").read_text(encoding="utf-8")))
     cli = _tuple_assignment(ROOT / "src/cli_control.py", "COMMANDS")
     found = {"web": web, "desktop": desktop, "mpris": mpris, "cli": cli}

@@ -996,7 +996,8 @@ class _Handler(BaseHTTPRequestHandler):
             "length_label", "media_size", "media_details", "media_kind",
             "preparing", "cast_feedback", "library_copies",
             "can_stop", "can_play_pause", "audio_tracks", "selected_audio_track",
-            "can_select_audio_track", "accent"))
+            "can_select_audio_track", "subtitle_tracks", "selected_subtitle_track",
+            "can_select_subtitle_track", "accent"))
         rec = state.get("recovery")
         recovery = (rec.get("stage"), rec.get("detail")) if isinstance(rec, dict) else None
         jobs = self.server.link_jobs
@@ -2439,7 +2440,7 @@ __SC_ROOM_GLANCE__
 <label for="seek">Playback position</label><p id="seekHelp" class="field-hint">Seeking needs a connected TV or speaker and a known length.</p>
 <input id="seek" type="range" min="0" max="1" value="0" aria-describedby="seekHelp" title="Seek within the current film or track" disabled>
 <div class="actions"><button data-action="play_pause" title="Play or pause for everyone watching this TV or speaker">Play / pause</button><button class="secondary" data-action="stop" title="Stop playing on the TV or speaker">Stop</button><button class="secondary" data-action="previous" title="Go to the previous item for everyone">Previous</button><button class="secondary" data-action="next" title="Skip to the next item for everyone">Next</button></div>
-<div id="chapterRow" hidden><label for="chapterJump">Chapter</label><select id="chapterJump" disabled title="Jump to a chapter of the current film"></select></div><div id="audioTrackRow" hidden><label for="audioTrackJump">Soundtrack</label><select id="audioTrackJump" disabled title="Change the soundtrack on the current TV or speaker"></select></div><div class="actions" role="group" aria-label="Fine playback controls"><button id="seekBackTen" type="button" class="secondary" disabled aria-label="Seek back 10 seconds">−10 s</button><button id="seekForwardTen" type="button" class="secondary" disabled aria-label="Seek forward 10 seconds">+10 s</button><button id="toggleMute" type="button" class="secondary" disabled>Toggle mute</button><button id="subtitlesOpen" type="button" class="secondary">Subtitles</button></div>
+<div id="chapterRow" hidden><label for="chapterJump">Chapter</label><select id="chapterJump" disabled title="Jump to a chapter of the current film"></select></div><div id="audioTrackRow" hidden><label for="audioTrackJump">Soundtrack</label><select id="audioTrackJump" disabled title="Change the soundtrack on the current TV or speaker"></select></div><div id="subtitleTrackRow" hidden><label for="subtitleTrackJump">Subtitles</label><select id="subtitleTrackJump" disabled title="Choose an embedded subtitle track for the current film"></select></div><div class="actions" role="group" aria-label="Fine playback controls"><button id="seekBackTen" type="button" class="secondary" disabled aria-label="Seek back 10 seconds">−10 s</button><button id="seekForwardTen" type="button" class="secondary" disabled aria-label="Seek forward 10 seconds">+10 s</button><button id="toggleMute" type="button" class="secondary" disabled>Toggle mute</button><button id="subtitlesOpen" type="button" class="secondary">Subtitles</button></div>
 <label for="volume">TV or speaker volume</label><span class="field-hint" id="volumeHelp" hidden>Changes the volume on the TV or speaker, not this device.</span>
 <input id="volume" type="range" min="0" max="100" value="0" aria-describedby="volumeHelp" title="Change the TV or speaker volume" disabled><p id="volumeText" class="muted">—</p>
 <details class="help"><summary>Explain playback controls</summary><div class="help-body"><p><strong>Play / pause</strong> resumes or pauses the TV or speaker. <strong>Stop</strong> ends its current playback. <strong>Previous</strong> and <strong>Next</strong> change what everybody hears or sees.</p><p><strong>Seek</strong> changes the current position without changing the shared queue. If a control is dimmed, the TV or speaker is not ready or cannot do that.</p></div></details>
@@ -3661,6 +3662,7 @@ const extraTransportControls=[["seekBackTen","seek_back"],["seekForwardTen","see
 function renderExtraTransport(state){
   renderChapters(state);
   renderAudioTracks(state);
+  renderSubtitleTracks(state);
   const valid=state&&typeof state.session_id==="string"&&/^[a-f0-9]{32}$/.test(state.session_id)&&
     Number.isSafeInteger(state.revision)&&state.revision>=0;
   for(const [id,action] of extraTransportControls){
@@ -3709,6 +3711,27 @@ function renderAudioTracks(state){
   const next=Array.from(pick.options).findIndex(option=>Number(option.value)===selected);
   if(next>=0&&pick.selectedIndex!==next)pick.selectedIndex=next;
 }
+function renderSubtitleTracks(state){
+  const row=$("subtitleTrackRow"),pick=$("subtitleTrackJump");if(!row||!pick)return;
+  const tracks=state&&Array.isArray(state.subtitle_tracks)?state.subtitle_tracks.filter(t=>
+    t&&Number.isSafeInteger(t.index)&&t.index>=0&&t.index<=4096&&typeof t.label==="string"):[];
+  const valid=typeof state?.session_id==="string"&&/^[a-f0-9]{32}$/.test(state.session_id)&&
+    Number.isSafeInteger(state.revision)&&state.revision>=0;
+  const hidden=!tracks.length,disabled=hidden||!valid||!state.can_select_subtitle_track||state.busy;
+  if(row.hidden!==hidden)row.hidden=hidden;
+  if(pick.disabled!==disabled)pick.disabled=disabled;
+  const sig=JSON.stringify([state?.session_id||"",tracks.map(t=>[t.index,t.label])]);
+  const changed=pick.dataset.sig!==sig;
+  if(changed){
+    pick.dataset.sig=sig;pick.textContent="";
+    const automatic=document.createElement("option");automatic.value="-1";automatic.textContent="Auto (file default)";pick.append(automatic);
+    tracks.forEach(track=>{const option=document.createElement("option");option.value=String(track.index);option.textContent=track.label;pick.append(option)});
+  }
+  if(hidden||(!changed&&pick===document.activeElement))return;
+  const selected=Number.isSafeInteger(state.selected_subtitle_track)?state.selected_subtitle_track:-1;
+  const next=Array.from(pick.options).findIndex(option=>Number(option.value)===selected);
+  if(next>=0&&pick.selectedIndex!==next)pick.selectedIndex=next;
+}
 $("chapterJump")?.addEventListener("change",()=>{
   const pick=$("chapterJump"),state=shortcutState;
   if(busy||stalePage||!csrf||!state||!pick||pick.disabled||typeof state.session_id!=="string"||!Number.isSafeInteger(state.revision))return;
@@ -3730,6 +3753,19 @@ $("audioTrackJump")?.addEventListener("change",()=>{
   const signature=JSON.stringify([state.session_id,tracks.filter(t=>t&&Number.isSafeInteger(t.index)&&t.index>=0&&t.index<=4096&&typeof t.label==="string").map(t=>[t.index,t.label])]);
   if(pick.dataset.sig!==signature)return;
   void act("audio_track",undefined,{client_id:extraTransportClient,command_id:"control-"+(++extraTransportSequence),
+    expected_session_id:state.session_id,expected_revision:state.revision,payload:{value}});
+});
+$("subtitleTrackJump")?.addEventListener("change",()=>{
+  const pick=$("subtitleTrackJump"),state=shortcutState;
+  if(busy||stalePage||!csrf||!state||!pick||pick.disabled||!state.can_select_subtitle_track||
+    typeof state.session_id!=="string"||!Number.isSafeInteger(state.revision))return;
+  const value=Number(pick.value);
+  if(!Number.isSafeInteger(value)||value < -1 || value > 4096)return;
+  const tracks=Array.isArray(state.subtitle_tracks)?state.subtitle_tracks:[];
+  if(value!==-1&&!tracks.some(track=>track&&track.index===value))return;
+  const signature=JSON.stringify([state.session_id,tracks.filter(t=>t&&Number.isSafeInteger(t.index)&&t.index>=0&&t.index<=4096&&typeof t.label==="string").map(t=>[t.index,t.label])]);
+  if(pick.dataset.sig!==signature)return;
+  void act("subtitle_track",undefined,{client_id:extraTransportClient,command_id:"control-"+(++extraTransportSequence),
     expected_session_id:state.session_id,expected_revision:state.revision,payload:{value}});
 });
 for(const [id,action] of extraTransportControls){

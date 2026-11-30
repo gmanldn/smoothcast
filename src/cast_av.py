@@ -33,6 +33,7 @@ import screenshot
 import picture_adjustments
 
 import subtitle_search
+import av_track_choice
 from video_settings import VideoSettings
 
 from cast_widgets import save_config, Async, fmt_time
@@ -242,38 +243,7 @@ class AvController:
 
     def _apply_audio_track_choice(self, choice: int) -> bool:
         """Apply a web-selected stream index to the exact active local session."""
-        w = self.w
-        if (type(choice) is not int or not -1 <= choice <= 4096
-                or w._syncing or w.media is None or w.external or w.busy):
-            return False
-        session = w.session
-        state = getattr(session, "state", None)
-        path = str(w.media.path)
-        if (session is None or state is None or state.file != path
-                or session.mode == "dlna"):
-            return False
-        tracks = getattr(w.media, "audio_streams", ())
-        if choice != -1 and not any(
-                type(getattr(track, "index", None)) is int
-                and track.index == choice for track in tracks):
-            return False
-        saved = w.cfg.get("audio_track_by_file")
-        if not isinstance(saved, dict):
-            saved = {}
-        if (saved.get(path, -1) == choice
-                and getattr(state, "audio_track_index", -1) == choice):
-            return True
-        saved[path] = choice
-        w.cfg["audio_track_by_file"] = saved
-        save_config(w.cfg)
-        w._refresh_direct_note()
-        position = w.tracker.value() or 0.0
-        w.busy = True
-        w._refresh_controls()
-        w.tracker.device_update(position, w.media.duration)
-        w._restart_at(session, position, audio_track_override=choice)
-        w.toast("Switching audio track at current film position…")
-        return True
+        return av_track_choice.apply_audio_track_choice(self.w, choice)
 
 
     def _update_audio_choices(self, media: streamer.MediaInfo | None) -> None:
@@ -297,6 +267,11 @@ class AvController:
             picker.set_sensitive(bool(tracks))
         finally:
             w._syncing = False
+
+
+    def _apply_subtitle_track_choice(self, choice: int) -> bool:
+        """Apply a web-selected embedded subtitle index to the exact active local session."""
+        return av_track_choice.apply_subtitle_track_choice(self.w, choice)
 
 
     def _on_embedded_track(self, dropdown, _param) -> None:
@@ -994,4 +969,4 @@ class AvController:
         return controller
 
 
-AV_CONTROLLER_METHODS = ('_on_volume_changed', '_apply_volume_icon', '_commit_volume', '_reject_volume', '_nudge_volume', '_on_mute', 'toggle_mute', '_on_gain', '_on_audio', '_on_audio_track', '_apply_audio_track_choice', '_update_audio_choices', '_on_embedded_track', '_update_embedded_choices', '_on_subs_mode', '_resolve_subs', '_active_subs', '_cached_subs', '_subs_status_text', '_on_quality', '_on_rotation', '_on_cc_toggled', '_restore_cc_toggle', '_start_preview', '_thumbnail_identity', '_refresh_thumbnail_strip', '_on_thumbnail_clicked', '_show_nearest_preview', '_queue_preview', '_toggle_local_preview', '_local_stream', '_preview_monitor_chain', '_start_local_meter', '_stop_local_meter', '_meter_position', '_play_locally', '_selected_path', '_current_media', '_on_local_prepared', '_on_local_error', '_unload_local_video', '_start_monitor', '_stop_monitor', '_resume_monitor', '_meter_tick', 'action_benchmark')
+AV_CONTROLLER_METHODS = ('_on_volume_changed', '_apply_volume_icon', '_commit_volume', '_reject_volume', '_nudge_volume', '_on_mute', 'toggle_mute', '_on_gain', '_on_audio', '_on_audio_track', '_apply_audio_track_choice', '_apply_subtitle_track_choice', '_update_audio_choices', '_on_embedded_track', '_update_embedded_choices', '_on_subs_mode', '_resolve_subs', '_active_subs', '_cached_subs', '_subs_status_text', '_on_quality', '_on_rotation', '_on_cc_toggled', '_restore_cc_toggle', '_start_preview', '_thumbnail_identity', '_refresh_thumbnail_strip', '_on_thumbnail_clicked', '_show_nearest_preview', '_queue_preview', '_toggle_local_preview', '_local_stream', '_preview_monitor_chain', '_start_local_meter', '_stop_local_meter', '_meter_position', '_play_locally', '_selected_path', '_current_media', '_on_local_prepared', '_on_local_error', '_unload_local_video', '_start_monitor', '_stop_monitor', '_resume_monitor', '_meter_tick', 'action_benchmark')

@@ -23,12 +23,15 @@ class RestartSubtitles:
 
 
 def validate_restart(state: Any, media: streamer.MediaInfo,
-                     delay_ms: int | None = None) -> RestartSubtitles:
+                     delay_ms: int | None = None,
+                     embedded_override: int | None = None) -> RestartSubtitles:
     """Resolve exactly the previous caption choice without choosing another.
 
-    Missing/invalid explicit tracks are errors *before* the active session is
-    torn down. The source's currently-preferred or forced track is not
-    substituted for a saved selection because doing so alters the film.
+    An explicit ``embedded_override`` (a web/desktop track switch) wins over the
+    saved subtitle mode; otherwise the previous choice is preserved. Missing or
+    invalid explicit tracks are errors *before* the active session is torn down.
+    The source's currently-preferred or forced track is not substituted for a
+    saved selection because doing so alters the film.
     """
     if state is None:
         return RestartSubtitles(None, False, None)
@@ -36,8 +39,10 @@ def validate_restart(state: Any, media: streamer.MediaInfo,
     delay = subtitle_delay.normalize(
         getattr(state, "subtitle_delay_ms", 0) if delay_ms is None else delay_ms)
     # Never normalise the filename: spaces are legal subtitle path bytes.
-    saved = str(getattr(state, "subs", "") or "")
-    selected = getattr(state, "embedded_subtitle_index", -1)
+    saved = ("" if embedded_override is not None
+             else str(getattr(state, "subs", "") or ""))
+    selected = (embedded_override if embedded_override is not None
+                else getattr(state, "embedded_subtitle_index", -1))
     if type(selected) is not int or selected < -1:
         raise streamer.StreamError("Saved embedded subtitle index is invalid; select a track again")
     if saved and selected >= 0:
