@@ -7,9 +7,9 @@ import cast_intent
 from cast_intent import Intent, IntentReducer
 
 
-def _intent(kind, *, target="tv", session="s1", sequence=1, command="c1", room="room"):
+def _intent(kind, *, target="tv", session="s1", sequence=1, command="c1", room="room", term=0):
     return Intent(room_id=room, kind=kind, command_id=command, target_id=target,
-                  session_id=session, sequence=sequence)
+                  session_id=session, sequence=sequence, term=term)
 
 
 def test_cast_now_supersedes_an_undispatched_preparation():
@@ -95,3 +95,63 @@ def test_unknown_kind_and_missing_target_are_rejected():
         reducer.propose(_intent("teleport", sequence=1))
     with pytest.raises(ValueError):
         reducer.propose(_intent(cast_intent.CAST_NOW, target="", sequence=1))
+
+
+def test_settlement_does_not_reset_intent_watermark():
+    reducer = IntentReducer()
+    intent = _intent(cast_intent.CAST_NOW, sequence=5)
+    reducer.propose(intent)
+    assert reducer.dispatched(intent)
+    reducer.settled(intent)
+    assert reducer.propose(intent).action == cast_intent.STALE
+    assert reducer.propose(_intent(cast_intent.STOP, sequence=4)).action == cast_intent.STALE
+    assert reducer.pending_for("room", "tv") is None
+
+
+def test_superseded_preparation_cannot_claim_dispatch():
+    reducer = IntentReducer()
+    first = _intent(cast_intent.CAST_NOW, sequence=1, command="a")
+    stop = _intent(cast_intent.STOP, sequence=2, command="b")
+    reducer.propose(first)
+    reducer.propose(stop)
+    assert not reducer.dispatched(first)
+    assert reducer.pending_for("room", "tv") == stop
+    assert reducer.dispatched_for("room", "tv") is None
+    assert reducer.dispatched(stop)
+
+
+def test_inflight_action_cannot_be_overwritten_or_settled_by_stale_callback():
+    reducer = IntentReducer()
+    first = _intent(cast_intent.CAST_NOW, sequence=1, command="same")
+    second = _intent(cast_intent.CAST_NOW, sequence=2, command="same")
+    reducer.propose(first)
+    assert reducer.dispatched(first)
+    reducer.propose(second)
+    assert not reducer.dispatched(second)
+    reducer.settled(second)
+    assert reducer.dispatched_for("room", "tv") == first
+    reducer.settled(first)
+    assert reducer.dispatched(second)
+    reducer.settled(first)
+    assert reducer.dispatched_for("room", "tv") == second
+
+
+def test_new_term_accepts_reset_sequence_and_rejects_old_term():
+    reducer = IntentReducer()
+    old = _intent(cast_intent.SEEK, term=1, sequence=99)
+    new = _intent(cast_intent.SEEK, term=2, sequence=1)
+    reducer.propose(old)
+    assert reducer.propose(new).action == cast_intent.SUPERSEDE
+    assert reducer.propose(_intent(cast_intent.STOP, term=1, sequence=100)).action == cast_intent.STALE
+    assert not reducer.dispatched(old)
+    assert reducer.dispatched(new)
+
+
+@pytest.mark.parametrize("field,value", [("term", True), ("sequence", -1), ("term", 1.5)])
+def test_invalid_intent_counters_rejected(field, value):
+    from dataclasses import replace
+
+    reducer = IntentReducer()
+    intent = replace(_intent(cast_intent.CAST_NOW), **{field: value})
+    with pytest.raises(ValueError):
+        reducer.propose(intent)
