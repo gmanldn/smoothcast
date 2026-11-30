@@ -157,3 +157,98 @@ def test_agreement_holds_across_seeded_random_churn_for_60_seeds():
         w.run(8)
         live = {h.node_id for h in w.running()}
         assert len(primaries(w)) == 1 and primaries(w) <= live, (seed, primaries(w))
+
+
+# Fixed-config authoritative vote foundation. The old discovery tracker tests
+# above remain unchanged; a discovered primary is not an elected authority.
+def _vote_fixture(count=3):
+    voters = frozenset(f"{i:032x}" for i in range(1, count + 1))
+    config = roles.VoterConfig("a" * 32, 1, voters)
+    candidate = min(voters)
+    request = roles.VoteRequest(config.room_id, config.epoch, 2, candidate, 1, 5)
+    state = roles.VoteState(config.room_id, config.epoch, 1)
+    return config, state, request
+
+
+def _consider(config, state, request, **kwargs):
+    return roles.consider_vote(config, state, request, **(
+        dict(local_voter=min(config.voters), authenticated_sender=request.candidate,
+             local_log_term=1, local_log_index=5) | kwargs))
+
+
+def test_vote_is_idempotent_and_persisted_state_blocks_second_candidate():
+    from dataclasses import replace
+
+    config, state, request = _vote_fixture()
+    persisted, grant = _consider(config, state, request)
+    assert grant and persisted.term == 2 and persisted.voted_for == request.candidate
+    assert _consider(config, persisted, request) == (persisted, True)
+    competing = replace(request, candidate=max(config.voters))
+    assert _consider(config, persisted, competing) == (persisted, False)
+    newer = replace(competing, term=3)
+    updated, grant = _consider(config, persisted, newer)
+    assert grant and updated.term == 3 and updated.voted_for == competing.candidate
+    assert _consider(config, updated, request) == (updated, False)
+
+
+def test_stale_log_cannot_win_even_at_higher_term():
+    from dataclasses import replace
+
+    config, state, request = _vote_fixture()
+    for stale in (replace(request, last_log_term=0, last_log_index=100),
+                  replace(request, last_log_index=4)):
+        updated, grant = _consider(config, state, stale)
+        assert not grant and updated.term == 2 and updated.voted_for is None
+
+
+def test_wrong_room_epoch_sender_and_nonvoter_never_get_vote():
+    from dataclasses import replace
+
+    config, state, request = _vote_fixture()
+    for bad in (replace(request, room_id="b" * 32),
+                replace(request, config_epoch=2),
+                replace(request, term=True),
+                replace(request, candidate="f" * 32)):
+        assert _consider(config, state, bad) == (state, False)
+    assert _consider(config, state, request, authenticated_sender="f" * 32) == (state, False)
+    assert _consider(config, state, request, local_voter="f" * 32) == (state, False)
+    with pytest.raises(ValueError):
+        _consider(config, replace(state, config_epoch=2), request)
+
+
+@pytest.mark.parametrize("count", [1, 2, 3, 5, 20])
+def test_majority_uses_committed_voters_not_discovery_or_duplicate_grants(count):
+    from dataclasses import replace
+
+    config, _, request = _vote_fixture(count)
+    voters = sorted(config.voters)
+    majority = count // 2 + 1
+    grants = [(v, request) for v in voters[:majority]]
+    assert roles.election_majority(config, request, grants)
+    minority = grants[:-1]
+    invalid = [("f" * 32, request),
+               (voters[-1], replace(request, term=1)),
+               (voters[-1], replace(request, config_epoch=2))]
+    assert not roles.election_majority(config, request, minority * 5 + invalid)
+
+
+@pytest.mark.parametrize("count", [1, 2, 3, 5])
+def test_two_candidates_cannot_both_collect_majority_in_one_term(count):
+    from dataclasses import replace
+    from itertools import product
+
+    config, state, first = _vote_fixture(count)
+    second = replace(first, candidate=max(config.voters))
+    if first == second:
+        return  # singleton cannot have a competing voter
+    voters = sorted(config.voters)
+    for order in product((False, True), repeat=count):
+        grants = {first: [], second: []}
+        for voter, reverse in zip(voters, order):
+            persisted = state
+            for request in ((second, first) if reverse else (first, second)):
+                persisted, grant = _consider(config, persisted, request, local_voter=voter)
+                if grant:
+                    grants[request].append((voter, request))
+        assert sum(roles.election_majority(config, request, votes)
+                   for request, votes in grants.items()) <= 1

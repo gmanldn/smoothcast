@@ -125,4 +125,104 @@ class PrimaryTracker:
         return self.primary == self._own
 
 
-__all__ = ["Candidate", "PrimaryChanged", "PrimaryTracker", "choose_primary"]
+
+
+# Authoritative election foundation (#1229). The existing PrimaryTracker
+# above is advisory only and must never be used to grant write authority.
+@dataclass(frozen=True)
+class VoterConfig:
+    """One already-committed configuration; discovery cannot change it."""
+
+    room_id: str
+    epoch: int
+    voters: frozenset[str]
+
+    def __post_init__(self) -> None:
+        if (not isinstance(self.room_id, str) or not self.room_id
+                or type(self.epoch) is not int or not 1 <= self.epoch <= 2**53 - 1
+                or not isinstance(self.voters, frozenset) or not self.voters
+                or len(self.voters) > 64
+                or any(not isinstance(v, str) or not v for v in self.voters)):
+            raise ValueError("invalid voter configuration")
+
+
+@dataclass(frozen=True)
+class VoteState:
+    """Persistent state of one voter in one room/configuration."""
+
+    room_id: str
+    config_epoch: int
+    term: int = 0
+    voted_for: str | None = None
+
+
+@dataclass(frozen=True)
+class VoteRequest:
+    room_id: str
+    config_epoch: int
+    term: int
+    candidate: str
+    last_log_term: int
+    last_log_index: int
+
+
+def consider_vote(config: VoterConfig, state: VoteState, request: VoteRequest, *,
+                  local_voter: str, authenticated_sender: str,
+                  local_log_term: int, local_log_index: int) -> tuple[VoteState, bool]:
+    """Propose a vote-state transition, not an externally visible vote.
+
+    Caller must serialize transitions, validate wire messages/eligibility and
+    persist the returned state before returning any grant. A failed durable
+    write must never produce a grant. This fixed-config slice does not confer
+    a leader lease, activate authority or implement reconfiguration.
+    """
+    if (type(state.config_epoch) is not int
+            or (state.room_id, state.config_epoch) != (config.room_id, config.epoch)
+            or (state.voted_for is not None and state.voted_for not in config.voters)):
+        raise ValueError("vote state belongs to another configuration")
+    counters = (state.term, request.term, request.config_epoch,
+                request.last_log_term, request.last_log_index,
+                local_log_term, local_log_index)
+    if (any(type(n) is not int or not 0 <= n <= 2**53 - 1 for n in counters)
+            or request.term == 0 or request.last_log_term > request.term
+            or local_log_term > state.term):
+        return state, False
+    if (local_voter not in config.voters
+            or not isinstance(request.candidate, str)
+            or request.candidate != authenticated_sender
+            or request.candidate not in config.voters
+            or (request.room_id, request.config_epoch) != (config.room_id, config.epoch)
+            or request.term < state.term):
+        return state, False
+    if request.term > state.term:
+        state = VoteState(config.room_id, config.epoch, request.term)
+    if ((request.last_log_term, request.last_log_index) <
+            (local_log_term, local_log_index)):
+        return state, False
+    if state.voted_for not in (None, request.candidate):
+        return state, False
+    return VoteState(config.room_id, config.epoch, state.term, request.candidate), True
+
+
+def election_majority(config: VoterConfig, request: VoteRequest,
+                      persisted_grants: Iterable[tuple[str, VoteRequest]]) -> bool:
+    """Count distinct authenticated grants bound to this exact election.
+
+    The caller supplies grants only after remote durable-vote acknowledgement.
+    Election majority is not proof of a current commit quorum or receiver lease.
+    """
+    if ((request.room_id, request.config_epoch) != (config.room_id, config.epoch)
+            or any(type(n) is not int or not 0 <= n <= 2**53 - 1 for n in (
+                request.config_epoch, request.term, request.last_log_term, request.last_log_index))
+            or request.term < 1 or request.last_log_term > request.term
+            or not isinstance(request.candidate, str) or request.candidate not in config.voters):
+        return False
+    voters = {voter for voter, granted in persisted_grants
+              if voter in config.voters and granted == request
+              and all(type(n) is int for n in (granted.config_epoch, granted.term,
+                                                granted.last_log_term, granted.last_log_index))}
+    return len(voters) > len(config.voters) // 2
+
+
+__all__ = ["Candidate", "PrimaryChanged", "PrimaryTracker", "choose_primary",
+           "VoterConfig", "VoteState", "VoteRequest", "consider_vote", "election_majority"]
