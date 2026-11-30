@@ -50,6 +50,8 @@ import portal_mesh_http
 import portal_update_http
 import portal_mesh_panel
 import portal_queue_http
+import portal_browser_ranges
+from browser_range_transport import RangeRegistry
 import settings_catalog
 import portal_routing
 import portal_screens_http
@@ -218,6 +220,7 @@ class _PortalHTTPServer(ThreadingHTTPServer):
         self.status_peek: Callable[[], tuple[int, dict] | None] | None = None
         self.stopping = threading.Event()
         self._early_cast_slot = threading.BoundedSemaphore(1)
+        self.browser_ranges = RangeRegistry()
         self._event_lock = threading.Lock()
         self._event_streams: dict[str, int] = {}
         self.room_events = room_event_replay.RoomEventLedger()
@@ -342,6 +345,9 @@ class _PortalHTTPServer(ThreadingHTTPServer):
         if stopping is not None:
             stopping.set()
         try:
+            browser_ranges = getattr(self, "browser_ranges", None)
+            if browser_ranges is not None:
+                browser_ranges.close()
             jobs = getattr(self, "link_jobs", None)
             if jobs is not None:
                 jobs.close()
@@ -360,6 +366,7 @@ class _PortalHTTPServer(ThreadingHTTPServer):
             self._expire_sessions(self.clock())
             live = frozenset(self._sessions)
         self.screens.retain_owner_keys(live.__contains__)
+        self.browser_ranges.retain_owner_keys(live.__contains__)
         self.room.expire_inactive(self.clock())
 
     def host_allowed(self, host: str) -> bool:
@@ -441,6 +448,7 @@ class _PortalHTTPServer(ThreadingHTTPServer):
                 self.fence.rotate()
         if keys:
             self.screens.drop_owner_keys(set(keys))
+            self.browser_ranges.retain_owner_keys(lambda key: key not in keys)
             if self.mesh_feed is not None:
                 self.mesh_feed.close_keys(keys)
         if keys and self.uploads is not None:
@@ -471,6 +479,7 @@ class _PortalHTTPServer(ThreadingHTTPServer):
             self._lockouts.clear()
             self.fence.rotate()
         self.screens.drop_owner_keys(owner_keys)
+        self.browser_ranges.retain_owner_keys(lambda key: key not in owner_keys)
         if self.mesh_feed is not None:
             self.mesh_feed.close_keys(owner_keys)
         if owner_keys and self.uploads is not None:
@@ -1307,6 +1316,8 @@ class _Handler(BaseHTTPRequestHandler):
             handler = self._PUBLIC_GET.get(public.handler)
             if handler is not None:
                 return handler(self)
+        if portal_browser_ranges.route(self, "GET", path):
+            return
         if portal_screens_http.route(self, "GET", path):
             return
         if portal_update_http.route(self, "GET", path):
@@ -1746,6 +1757,8 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_PUT(self) -> None:  # noqa: N802
         path = self._path()
+        if portal_browser_ranges.route(self, "PUT", path):
+            return
         route = portal_routing.match("PUT", path)
         if route is None:
             return self._error(404, "Not found")
