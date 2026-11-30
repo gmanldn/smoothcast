@@ -1225,6 +1225,25 @@ def test_start_setup_reports_rejected_admission(monkeypatch):
     assert got and got[0][0] is False and "shutting down" in got[0][1]
 
 
+def test_start_setup_scopes_qualification_to_its_process_timeout(monkeypatch):
+    import link_setup
+    import task_runtime
+
+    class Runtime:
+        def scope(self, *, deadline):
+            self.deadline = deadline
+            return object()
+
+        def submit(self, work_class, _scope, _work, _done):
+            assert work_class == "disk"
+            return object()
+
+    runtime = Runtime()
+    monkeypatch.setattr(task_runtime, "shared", lambda: runtime)
+    link_setup.start_setup(lambda *_: None)
+    assert runtime.deadline == 35.0
+
+
 def test_setup_and_qualify_failed_probe_stays_off(monkeypatch, tmp_path):
     import link_provision
     import link_setup
