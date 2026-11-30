@@ -124,13 +124,14 @@ class HttpRpc:
         self.port = int(self._server.server_address[1])
         self._runtime = task_runtime.shared()
         self._server_scope = self._runtime.scope()
-        self._thread = self._runtime.spawn_daemon(
+        thread = self._runtime.spawn_daemon(
             "mesh-http-server", self._server_scope,
             lambda _scope: self._server.serve_forever(poll_interval=0.1),
             thread_name="smoothcast-mesh-http")
-        if self._thread is None:
+        if thread is None:
             self._server.server_close()
             raise RuntimeError("mesh HTTP server runtime is closed")
+        self._thread = thread
         self._pool = ThreadPoolExecutor(max_workers=CLIENT_WORKERS,
                                         thread_name_prefix="smoothcast-mesh-rpc")
         self._probe_pool = ThreadPoolExecutor(max_workers=PROBE_WORKERS,
