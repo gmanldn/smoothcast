@@ -129,6 +129,10 @@ class ReceiverMemory:
         self.clock = clock
         self._lock = threading.RLock()
 
+    # Deliberate Store exemption: reads enforce MAX_FILE_BYTES before parsing
+    # and validate this nested, digest-only schema. Until Store can run those
+    # checks inside a bounded read-modify-write transaction, this paired
+    # quarantine and writer must remain together to preserve corrupt evidence.
     def _quarantine(self) -> None:
         try:
             os.replace(self.path, self.path.with_name(self.path.name + ".corrupt"))

@@ -31,8 +31,9 @@ ALLOWED = {
     # checkpoint writer, which needs O_NOFOLLOW, short-write handling, a compact ASCII
     # record the recovery reader parses and directory-fsync ordering that Store lacks (#568).
     "portal_uploads.py": 2,
+    # Receiver memory keeps a pre-parse byte cap plus nested digest validation;
+    # its semantic quarantine and read-modify-write need a bounded Store hook.
     "receiver_memory.py": 2,
-    "server.py": 1,
     "store.py": 2,
     "streamer_generation.py": 1,
     "subtitle_encoding.py": 1,
