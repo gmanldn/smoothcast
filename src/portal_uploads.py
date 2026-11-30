@@ -265,6 +265,7 @@ class _Upload:
     mp4_index_cursor: _Mp4IndexCursor = field(default_factory=_Mp4IndexCursor)
     keep_partial: bool = False
     queue_only: bool = False
+    queue_reason: str = ""
     audio_only: bool = False
     recovered: bool = False
     cast_target: str | None = None
@@ -528,7 +529,8 @@ class UploadManager:
 
     def create(self, owner: str, name_value: object, size_value: object,
                client: str = "", *, queue_only: bool = False,
-               cast_target: str | None = None, batch: tuple[int, int] | None = None) -> dict:
+               cast_target: str | None = None, batch: tuple[int, int] | None = None,
+               supersede_pending: bool = False) -> dict:
         name, suffix, audio_only = _safe_name(name_value)
         if type(size_value) is not int or not 0 < size_value <= MAX_UPLOAD_BYTES:
             raise UploadError(413, "The selected file size is invalid or too large")
@@ -538,19 +540,18 @@ class UploadManager:
             raise UploadError(401, "Sign in to upload a file")
         with self._lock:
             self._expire_uploads()
-            # The first overlapping Play now request owns the ingress cast lane.
-            # Later arrivals can transfer immediately, but may never replace it
-            # merely because their upload finishes faster.
+            # Keep the receiver lane exclusive. A newly confirmed request may
+            # replace only an older, as-yet unsubmitted same-target reservation.
             now = self._clock()
-            cast_reserved = any(
+            reservations = [row for row in self._uploads.values() if (
                 not row.cancelled and not row.queue_only
                 and not (row.cast_submitted and row.directory_synced)
                 and (row.early_cast in {"requested", "active"}
                      or row.dispatch_pending
                      or now - row.last_at <= PARTIAL_TTL_SECONDS)
-                for row in self._uploads.values()
-            )
-            queue_only = bool(queue_only or audio_only or cast_reserved)
+            )]
+            requested_queue = bool(queue_only or audio_only)
+            queue_only = bool(requested_queue or reservations)
             pending = [upload for upload in self._uploads.values()
                        if not upload.cancelled and upload.complete_path is None]
             if len(pending) >= MAX_ACTIVE_UPLOADS:
@@ -571,6 +572,22 @@ class UploadManager:
                 break
             else:
                 raise UploadError(503, "Could not reserve a private upload file")
+            # Nonblocking acquisition avoids inverting the upload/manager lock
+            # order. Never interrupt an in-flight write or submitted decoder.
+            previous = None
+            if (supersede_pending and not requested_queue and cast_target
+                    and len(reservations) == 1):
+                candidate = reservations[0]
+                if candidate.lock.acquire(blocking=False):
+                    if (not candidate.cancelled and not candidate.queue_only
+                            and candidate.cast_target == cast_target
+                            and candidate.early_cast in {"idle", "declined"}
+                            and not candidate.keep_partial and not candidate.dispatch_pending
+                            and not candidate.cast_submitted and candidate.complete_path is None):
+                        previous = candidate
+                        queue_only = False
+                    else:
+                        candidate.lock.release()
             owner_key = hashlib.sha256(owner.encode("utf-8")).hexdigest()
             now = self._clock()
             upload = _Upload(upload_id, owner_key, name, suffix, size_value, partial,
@@ -578,11 +595,19 @@ class UploadManager:
                              last_progress=now,
                              last_checkpoint=now,
                              queue_only=bool(queue_only or audio_only),
+                             queue_reason="cast_lane_busy" if queue_only and not requested_queue else "",
                              audio_only=audio_only, cast_target=cast_target if not (queue_only or audio_only) else None)
             if batch and 1 <= batch[0] <= batch[1] <= 500:
                 upload.batch_index, upload.batch_total = batch
             try:
                 self._write_metadata(upload)
+                self._uploads[upload_id] = upload
+                if previous is not None:
+                    # Recovery already restores all partials as queue-only.
+                    # The next checkpoint will also persist this demotion.
+                    previous.queue_only = True
+                    previous.cast_target = None
+                    previous.queue_reason = "superseded_cast"
             except OSError:
                 self._remove_metadata(upload_id)
                 try:
@@ -590,7 +615,9 @@ class UploadManager:
                 except OSError:
                     pass
                 raise UploadError(507, "The host could not save the upload checkpoint") from None
-            self._uploads[upload_id] = upload
+            finally:
+                if previous is not None:
+                    previous.lock.release()
             held = self._announced.get(owner_key)
             if held:
                 for index, row in enumerate(held[1]):
@@ -602,7 +629,8 @@ class UploadManager:
                 else:
                     self._announced[owner_key] = (now + ANNOUNCE_TTL_SECONDS, held[1])
         return {"id": upload_id, "name": name, "size": size_value,
-                "received": 0, "chunk_size": CHUNK_SIZE, "queue_only": upload.queue_only}
+                "received": 0, "chunk_size": CHUNK_SIZE, "queue_only": upload.queue_only,
+                "queue_reason": upload.queue_reason}
 
     def _get(self, owner: str, upload_id: str) -> _Upload:
         if not isinstance(upload_id, str) or not _UPLOAD_ID.fullmatch(upload_id):
@@ -685,7 +713,7 @@ class UploadManager:
                     "received": upload.received, "committed": upload.committed,
                     "chunk_size": CHUNK_SIZE,
                     "complete": upload.complete_path is not None and upload.directory_synced,
-                    "queue_only": upload.queue_only,
+                    "queue_only": upload.queue_only, "queue_reason": upload.queue_reason,
                     "ready_to_cast": upload.early_cast in {"requested", "active"},
                     "early_cast_state": upload.early_cast,
                     "dispatch_state": ("accepted" if upload.cast_submitted else
@@ -931,6 +959,7 @@ class UploadManager:
                     "size": upload.size, "received": upload.received,
                     "committed": upload.committed,
                     "complete": upload.received == upload.size,
+                    "queue_only": upload.queue_only, "queue_reason": upload.queue_reason,
                     "ready_to_cast": ready,
                     "early_cast_state": upload.early_cast,
                     "cast_path": str(upload.partial_path) if ready else None,
