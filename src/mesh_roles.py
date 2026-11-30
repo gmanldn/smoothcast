@@ -230,6 +230,59 @@ def election_majority(config: VoterConfig, request: VoteRequest,
 
 
 
+@dataclass(frozen=True)
+class VoterTransition:
+    """A proposed joint-consensus transition between committed voter sets."""
+
+    room_id: str
+    old_epoch: int
+    new_epoch: int
+    old_voters: frozenset[str]
+    new_voters: frozenset[str]
+
+    def __post_init__(self) -> None:
+        if (not isinstance(self.room_id, str) or not self.room_id
+                or type(self.old_epoch) is not int
+                or not 1 <= self.old_epoch < 2**53 - 1
+                or type(self.new_epoch) is not int
+                or self.new_epoch != self.old_epoch + 1
+                or not isinstance(self.old_voters, frozenset)
+                or not self.old_voters or len(self.old_voters) > 64
+                or any(not isinstance(v, str) or len(v) != 32
+                       or any(c not in "0123456789abcdef" for c in v)
+                       for v in self.old_voters)
+                or not isinstance(self.new_voters, frozenset)
+                or not self.new_voters or len(self.new_voters) > 64
+                or any(not isinstance(v, str) or len(v) != 32
+                       or any(c not in "0123456789abcdef" for c in v)
+                       for v in self.new_voters)
+                or self.old_voters == self.new_voters):
+            raise ValueError("invalid voter transition")
+
+
+def begin_transition(committed: VoterConfig, *, new_voters: frozenset[str],
+                     next_epoch: int, authorized_by: Iterable[str]) -> VoterTransition:
+    """Validate proposal against the exact committed old configuration.
+
+    Authorization must already be derived from authenticated, durably committed
+    old-config acknowledgements by the caller. This function cannot prove those
+    acknowledgements or make the proposal committed.
+    """
+    if (type(next_epoch) is not int or next_epoch != committed.epoch + 1
+            or frozenset(authorized_by) != committed.voters):
+        raise ValueError("transition is not authorized by the committed configuration")
+    return VoterTransition(committed.room_id, committed.epoch, next_epoch,
+                           committed.voters, new_voters)
+
+
+def transition_quorum(transition: VoterTransition, acknowledgements: Iterable[str]) -> bool:
+    """Require simultaneous majorities of both configurations during transition."""
+    ack = frozenset(acknowledgements)
+    return (len(ack & transition.old_voters) > len(transition.old_voters) // 2
+            and len(ack & transition.new_voters) > len(transition.new_voters) // 2)
+
+
+
 class DurableVoter:
     """Fixed-config durable vote adapter; call on a disk worker, not the control loop.
 
@@ -325,4 +378,4 @@ class DurableVoter:
 
 
 __all__ = ["Candidate", "PrimaryChanged", "PrimaryTracker", "choose_primary",
-           "VoterConfig", "VoteState", "VoteRequest", "consider_vote", "election_majority", "DurableVoter"]
+           "VoterConfig", "VoteState", "VoteRequest", "consider_vote", "election_majority", "DurableVoter", "VoterTransition", "begin_transition", "transition_quorum"]
