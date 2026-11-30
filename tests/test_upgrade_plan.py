@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import pytest
 
-from upgrade_plan import NodeState, admit_step, choose_successor
+from upgrade_plan import (
+    NodeState, StagedBuild, admit_step, choose_successor, verify_staged,
+)
 
 SHA = "a" * 40
 
@@ -105,3 +107,25 @@ def test_successor_is_none_without_an_eligible_voter():
     assert choose_successor(nodes, writer_id="writer", committed_index=5) is None
     assert choose_successor([node("writer", log=10)], writer_id="writer",
                             committed_index=0) is None
+
+
+def test_staged_build_is_verified_by_exact_sha_and_schema():
+    assert verify_staged(StagedBuild(SHA, 3), expected_sha=SHA,
+                         committed_schema=3).allowed
+    assert verify_staged(StagedBuild(SHA, 4), expected_sha=SHA,
+                         committed_schema=3).allowed          # forward migration
+
+
+@pytest.mark.parametrize("build,expected_sha", [
+    (None, SHA), ("not-a-build", SHA), (None, None), (None, ""),
+])
+def test_unverifiable_staged_build_is_refused(build, expected_sha):
+    assert verify_staged(build, expected_sha=expected_sha,
+                         committed_schema=3).code == "sha_not_verified"
+
+
+def test_staged_build_with_an_older_schema_is_refused():
+    assert verify_staged(StagedBuild("b" * 40, 2), expected_sha=SHA,
+                         committed_schema=3).code == "sha_not_verified"
+    assert verify_staged(StagedBuild(SHA, 2), expected_sha=SHA,
+                         committed_schema=3).code == "schema_regression"
