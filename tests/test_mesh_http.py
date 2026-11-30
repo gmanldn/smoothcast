@@ -8,6 +8,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import mesh_http
+import task_runtime
 
 
 class QueuedLoop:
@@ -22,23 +23,26 @@ class QueuedLoop:
             self.callbacks.pop(0)()
 
 
-class HeldPool:
-    def __init__(self, **_kwargs):
-        self.tasks = []
+class HeldRuntime:
+    def __init__(self, delegate):
+        self.delegate = delegate
+        self.tasks = {"network": [], "network_probe": []}
 
-    def submit(self, work):
+    def scope(self, **kwargs):
+        return self.delegate.scope(**kwargs)
+
+    def spawn_daemon(self, *args, **kwargs):
+        return self.delegate.spawn_daemon(*args, **kwargs)
+
+    def submit(self, work_class, scope, work):
         future = Future()
-        self.tasks.append((work, future))
+        self.tasks[work_class].append((lambda: work(scope), future, scope))
         return future
-
-    def shutdown(self, **_kwargs):
-        for _, future in self.tasks:
-            future.cancel()
-
 
 @pytest.fixture
 def rpc(monkeypatch):
-    monkeypatch.setattr(mesh_http, "ThreadPoolExecutor", HeldPool)
+    runtime = HeldRuntime(task_runtime.shared())
+    monkeypatch.setattr(mesh_http.task_runtime, "shared", lambda: runtime)
     loop = QueuedLoop()
     transport = mesh_http.HttpRpc(loop, "127.0.0.1")
     try:
@@ -55,21 +59,24 @@ def test_outbound_queue_is_bounded_and_releases_completed_capacity(rpc):
 
     for _ in range(mesh_http.MAX_CLIENT_PENDING + 1):
         transport.request("127.0.0.1:8888", b"x", callback)
-    assert len(transport._pool.tasks) == mesh_http.MAX_CLIENT_PENDING
+    assert len(transport._runtime.tasks["network"]) == mesh_http.MAX_CLIENT_PENDING
+    assert not hasattr(transport, "_pool") and not hasattr(transport, "_probe_pool")
     loop.drain()
     assert results == [(None, "busy")]
-    transport._pool.tasks[0][1].set_result((b"ok", None))
+    _work, future, scope = transport._runtime.tasks["network"][0]
+    future.set_result((b"ok", None))
+    assert scope.cancelled and future not in transport._client_scopes
     loop.drain()
     assert results[-1] == (b"ok", None)
     transport.request("127.0.0.1:8888", b"x", callback)
-    assert len(transport._pool.tasks) == mesh_http.MAX_CLIENT_PENDING + 1
+    assert len(transport._runtime.tasks["network"]) == mesh_http.MAX_CLIENT_PENDING + 1
 
 
 def test_close_fences_already_queued_rpc_completions(rpc):
     transport, loop = rpc
     results = []
     transport.request("127.0.0.1:8888", b"x", lambda *args: results.append(args))
-    transport._pool.tasks[0][1].set_result((b"ok", None))
+    transport._runtime.tasks["network"][0][1].set_result((b"ok", None))
     assert loop.callbacks
     transport.close()
     loop.drain()
@@ -100,7 +107,7 @@ def test_inbound_timed_out_callback_cannot_mutate_mesh(rpc, monkeypatch):
 def test_expired_queued_request_never_opens_socket(rpc, monkeypatch):
     transport, _ = rpc
     transport.request("127.0.0.1:8888", b"x", lambda *_: None, timeout=0)
-    work, _future = transport._pool.tasks[0]
+    work, _future, _scope = transport._runtime.tasks["network"][0]
     monkeypatch.setattr(mesh_http.http.client, "HTTPConnection",
                         lambda *_a, **_k: pytest.fail("expired request opened socket"))
     assert work() == (None, "timeout")
@@ -137,11 +144,11 @@ def test_membership_probes_have_reserved_capacity_under_replication_load(rpc):
     transport.request("127.0.0.1:8888", b'push\n{}', callback)
     transport.request("127.0.0.1:8888", b'ping\n{}', callback)
     transport.request("127.0.0.1:8888", b'pingreq\n{}', callback)
-    assert len(transport._pool.tasks) == mesh_http.MAX_CLIENT_PENDING
-    assert len(transport._probe_pool.tasks) == 2
+    assert len(transport._runtime.tasks["network"]) == mesh_http.MAX_CLIENT_PENDING
+    assert len(transport._runtime.tasks["network_probe"]) == 2
     loop.drain()
     assert results == [(None, "busy")]
-    transport._probe_pool.tasks[0][1].set_result((b'{}', None))
+    transport._runtime.tasks["network_probe"][0][1].set_result((b'{}', None))
     loop.drain()
     assert results[-1] == (b'{}', None)
 
@@ -156,13 +163,13 @@ def test_probe_queue_is_bounded_and_cannot_starve_regular_requests(rpc):
         transport.request("127.0.0.1:8888", b'ping\n{}', callback)
     # An unknown kind beginning with "ping" is not a membership probe.
     transport.request("127.0.0.1:8888", b'pingother\n{}', callback)
-    assert len(transport._probe_pool.tasks) == mesh_http.MAX_PROBE_PENDING
-    assert len(transport._pool.tasks) == 1
+    assert len(transport._runtime.tasks["network_probe"]) == mesh_http.MAX_PROBE_PENDING
+    assert len(transport._runtime.tasks["network"]) == 1
     loop.drain()
     assert results == [(None, "busy")]
-    transport._probe_pool.tasks[0][1].set_result((None, "timeout"))
+    transport._runtime.tasks["network_probe"][0][1].set_result((None, "timeout"))
     transport.request("127.0.0.1:8888", b'pingreq\n{}', callback)
-    assert len(transport._probe_pool.tasks) == mesh_http.MAX_PROBE_PENDING + 1
+    assert len(transport._runtime.tasks["network_probe"]) == mesh_http.MAX_PROBE_PENDING + 1
     loop.drain()
     assert results[-1] == (None, "timeout")
 
@@ -173,11 +180,13 @@ def test_close_cancels_pending_probe_work_and_fences_its_callbacks(rpc):
     for _ in range(2):
         transport.request("127.0.0.1:8888", b'ping\n{}',
                           lambda *args: results.append(args))
-    first, second = (future for _, future in transport._probe_pool.tasks)
+    first, second = (future for _, future, _scope in transport._runtime.tasks["network_probe"])
+    second_scope = transport._runtime.tasks["network_probe"][1][2]
     first.set_result((b'{}', None))
     assert loop.callbacks
     transport.close()
     assert second.cancelled()
+    assert second_scope.cancelled
     loop.drain()
     assert results == []
 
