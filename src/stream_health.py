@@ -14,6 +14,8 @@ import time
 from collections import deque
 from dataclasses import dataclass, field
 
+import store
+
 WINDOW = 60                # samples kept per series
 EVENT_WINDOW = 200         # events kept
 DECODER_STATES = ("unknown", "idle", "buffering", "playing", "paused", "error")
@@ -84,11 +86,8 @@ def write_snapshot(directory, snapshot: dict, *, now: float | None = None) -> No
     """Best-effort atomic publish for another process; never raises."""
     try:
         target = os.path.join(os.fspath(directory), SNAPSHOT_NAME)
-        tmp = f"{target}.{os.getpid()}.tmp"
         payload = {"at": time.time() if now is None else now, "snapshot": snapshot}
-        with open(tmp, "w", encoding="utf-8") as handle:
-            json.dump(payload, handle)
-        os.replace(tmp, target)
+        store.Store(target).write(payload)
     except (OSError, TypeError, ValueError):
         pass
 
