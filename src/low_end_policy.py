@@ -16,7 +16,6 @@ import os
 from pathlib import Path
 import platform
 import subprocess
-import tempfile
 import threading
 import time
 from typing import Any
@@ -25,6 +24,7 @@ import benchmark
 import process_priority
 import task_runtime
 import media_tools
+from store import Store
 
 SCHEMA = 1
 HEADROOM = 1.3
@@ -96,30 +96,15 @@ def persist(speed: float | None, *, path: Path | None = None,
             identity: str | None = None, now: float | None = None) -> bool:
     """Atomic private-cache write. Never damage an existing valid measurement."""
     dest = path or state_path()
-    directory = dest.parent
     fps = _valid_fps(speed)
     if speed is not None and fps is None:
         return False
-    staged: str | None = None
-    try:
-        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-        fd, staged = tempfile.mkstemp(prefix=".low-end-", dir=directory)
-        with os.fdopen(fd, "w", encoding="utf-8") as output:
-            json.dump({"schema": SCHEMA, "machine": identity or machine_key(),
-                       "fps": fps, "at": time.time() if now is None else now},
-                      output, separators=(",", ":"))
-            output.flush()
-            os.fsync(output.fileno())
-        os.replace(staged, dest)
-        return True
-    except OSError:
-        return False
-    finally:
-        if staged is not None:
-            try:
-                Path(staged).unlink(missing_ok=True)
-            except OSError:
-                pass
+    return Store(dest, schema=SCHEMA).write({
+        "schema": SCHEMA,
+        "machine": identity or machine_key(),
+        "fps": fps,
+        "at": time.time() if now is None else now,
+    })
 
 
 def choose_tier(speed: float | None, source: Any) -> str:

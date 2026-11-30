@@ -25,7 +25,6 @@ ALLOWED = {
     "hls_cache_migration.py": 1,
     "house_fetch.py": 1,
     "link_provision.py": 1,
-    "low_end_policy.py": 1,
     "mesh_acquisition_store.py": 2,
     "mesh_acquisition_transfer.py": 1,
     "presence.py": 1,  # test_presence pins exact bytes (<120) so Store framing cannot be used
