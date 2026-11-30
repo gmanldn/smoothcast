@@ -22,6 +22,14 @@ class Event:
     cid: str = ""  # command id that produced it ("" for outside edits), kept so idempotency survives a rejoin
 
 
+@dataclass(frozen=True)
+class QueueSnapshot:
+    """Queue items and revision from the same point in the event log."""
+
+    items: tuple[str, ...]
+    revision: int
+
+
 @dataclass
 class QueueState:
     items: list[str] = field(default_factory=list)
@@ -68,7 +76,10 @@ class QueuePort(Protocol):
     """What the portal, mesh and window need from a queue: commands in, state out (#691).
 
     ``QueueStore`` is the real implementation; tests use a fake with the same surface."""
-    state: QueueState
+    @property
+    def revision(self) -> int: ...
+
+    def snapshot(self) -> QueueSnapshot: ...
 
     def submit(self, command_id: str, kind: str, *args, expected_revision: int | None = None) -> tuple: ...
     def has_command(self, command_id: str) -> bool: ...
@@ -82,7 +93,7 @@ class QueueStore:
         self.state = QueueState(items if items is not None else [])
         self.log: list[Event] = []
         self._seen: dict[str, tuple[Event, ...]] = {}
-        self._snapshot: tuple[str, ...] = ()
+        self._snapshot = QueueSnapshot((), 0)
         self.sync(self.state.items)  # adopting a non-empty list starts the log with its contents
 
     @classmethod
@@ -94,18 +105,29 @@ class QueueStore:
             store.log.append(event)
             if event.cid:
                 store._seen[event.cid] = store._seen.get(event.cid, ()) + (event,)
-        store._snapshot = tuple(store.state.items)
+        store._snapshot = QueueSnapshot(tuple(store.state.items), store.state.revision)
         return store
 
     def sync(self, live: list[str]) -> None:
         """Record edits made outside the store (or a replaced list) as one ``replaced`` event."""
-        if live is self.state.items and tuple(live) == self._snapshot:
+        items = tuple(live)
+        if live is self.state.items and items == self._snapshot.items:
             return
-        event = Event(self.state.revision + 1, "replaced", tuple(live))
+        event = Event(self.state.revision + 1, "replaced", items)
         self.state.items = live
         self.state.revision = event.seq
         self.log.append(event)
-        self._snapshot = tuple(live)
+        self._snapshot = QueueSnapshot(items, event.seq)
+
+    @property
+    def revision(self) -> int:
+        """Revision of the events already applied to the store."""
+        return self._snapshot.revision
+
+    def snapshot(self) -> QueueSnapshot:
+        """Reconcile any legacy edits, then return the current committed view."""
+        self.sync(self.state.items)
+        return self._snapshot
 
     def submit(self, command_id: str, kind: str, *args,
                expected_revision: int | None = None) -> tuple[Event, ...]:
@@ -119,7 +141,7 @@ class QueueStore:
         for event in events:
             apply(self.state, event)
             self.log.append(event)
-        self._snapshot = tuple(self.state.items)
+        self._snapshot = QueueSnapshot(tuple(self.state.items), self.state.revision)
         self._seen[command_id] = events
         return events
 

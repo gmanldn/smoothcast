@@ -88,3 +88,21 @@ def test_outside_edits_and_rebinds_are_logged_so_replay_matches_live_queue():
     store.submit("r", "remove", 0)
     assert replay(store.log).items == window.queue == ["y"]
     assert replay(store.log).revision == store.state.revision
+
+
+
+def test_queue_snapshot_keeps_items_and_revision_together():
+    live = ["first"]
+    store = QueueStore(live)
+    before = store.snapshot()
+
+    live.append("second")
+    after = store.snapshot()
+    assert before.items == ("first",)
+    assert after.items == ("first", "second")
+    assert after.revision == before.revision + 1
+
+    store.submit("clear-1", "clear", expected_revision=after.revision)
+    assert after.items == ("first", "second")
+    assert store.snapshot().items == ()
+    assert store.revision == after.revision + 1
