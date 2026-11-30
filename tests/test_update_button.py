@@ -204,3 +204,43 @@ def test_automatic_check_is_single_flight_until_completion(monkeypatch):
     complete(work(None), None)
     assert not ui._pending and button.sensitive
     assert len(queued) == 1
+
+
+def test_qualification_rechecks_sooner_than_normal_poll():
+    assert not ub.should_check("waiting", 0, 59.9)
+    assert ub.should_check("waiting", 0, 60)
+    assert not ub.should_check("available", 0, 119.9)
+    assert ub.should_check("available", 0, 120)
+
+
+def test_slow_check_completion_does_not_immediately_requeue(monkeypatch):
+    from types import SimpleNamespace
+
+    clock = [0.0]
+    queued = []
+    button = SimpleNamespace(set_sensitive=lambda value: None,
+                             set_label=lambda value: None,
+                             set_visible=lambda value: None,
+                             set_tooltip_text=lambda value: None)
+    runner = SimpleNamespace(snapshot=lambda: {"state": "waiting", "message": "waiting"},
+                             check=lambda: {"state": "waiting"})
+    ui = ub.UpdateButton.__new__(ub.UpdateButton)
+    ui._window = SimpleNamespace(update_runner=runner)
+    ui.button, ui._pending, ui._last = button, False, float("-inf")
+    runtime = SimpleNamespace(scope=lambda: object(),
+                              submit=lambda *args: queued.append(args) or object())
+    monkeypatch.setattr(ub.task_runtime, "shared", lambda: runtime)
+    monkeypatch.setattr(ub.time, "monotonic", lambda: clock[0])
+
+    ui.refresh()
+    assert len(queued) == 1
+    clock[0] = 240.0
+    work, complete = queued[0][2:]
+    complete(work(None), None)
+    assert len(queued) == 1 and not ui._pending
+    clock[0] = 299.0
+    ui.refresh()
+    assert len(queued) == 1
+    clock[0] = 300.0
+    ui.refresh()
+    assert len(queued) == 2
