@@ -3,7 +3,10 @@
 SmoothCast uses `src/async_jobs.py::WorkDomains`, via
 `cast_widgets.Async.run(work, done=…, failed=…, domain=…, valid=…)`.
 Workers are lazily created **daemon** threads with bounded queues and
-explicit, non-blocking overload responses. The original `Async.run`
+explicit, non-blocking overload responses. They are created and cancelled by
+`task_runtime.Runtime` scopes. `Async.run` results and shared-runtime results use
+one coalescing GLib dispatcher, which batches up to 64 callbacks per idle source
+and fences queued callbacks during application shutdown. The original `Async.run`
 call shape remains supported; unspecified work uses `background`.
 
 | Domain | Workers | Waiting | Intended work |
@@ -32,7 +35,8 @@ timeout/cancellation checks.
 - Polling, discovery, transport and media have separate queues. A slow HLS
   conversion cannot starve receiver status reports.
 - The `GApplication` shutdown signal calls `Async.shutdown()`: queued
-  work is dropped, new submissions rejected and late callbacks discarded.
+  work is dropped, new submissions rejected, shared task scopes are cancelled
+  within a bounded shutdown wait, and late callbacks are discarded.
   Running daemon tasks cannot keep the user interface process alive, but
   they must retain independent FFmpeg/TV cleanup and bounded timeouts.
 - Do not automatically retry a receiver command that may already have

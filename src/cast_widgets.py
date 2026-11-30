@@ -22,6 +22,10 @@ import audio_monitor
 import ui_theme
 import error_log
 import async_jobs
+import task_runtime
+
+_UI_DISPATCHER = task_runtime.CoalescingDispatcher(GLib.idle_add)
+task_runtime.configure(_UI_DISPATCHER)
 
 
 APP_ID = "local.cast-control"
@@ -146,7 +150,7 @@ class Async:
         with cls._lock:
             if cls._domains is None:
                 cls._domains = async_jobs.WorkDomains(
-                    GLib.idle_add, on_error=error_log.log,
+                    _UI_DISPATCHER, on_error=error_log.log,
                 )
             domains = cls._domains
         return domains.submit(
@@ -155,11 +159,15 @@ class Async:
 
     @classmethod
     def shutdown(cls):
-        """Cancel pending jobs and suppress late GTK callbacks on app exit."""
+        """Cancel pending jobs and runtime tasks, then suppress late GTK callbacks."""
         with cls._lock:
             domains = cls._domains
         if domains is not None:
             domains.shutdown()
+        runtime = task_runtime.shared()
+        if not runtime.shutdown(budget=0.75):
+            error_log.log("Task runtime did not stop within its shutdown budget", exc_info=False)
+        _UI_DISPATCHER.shutdown()
 
 
 class SeekBar(Gtk.DrawingArea):

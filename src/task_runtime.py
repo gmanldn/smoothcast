@@ -11,6 +11,7 @@ from __future__ import annotations
 import threading
 import time
 import weakref
+from collections import deque
 from concurrent.futures import Future, ThreadPoolExecutor
 from typing import Callable
 
@@ -50,6 +51,64 @@ class Scope:
             raise Cancelled()
 
 
+class CoalescingDispatcher:
+    """Batch cross-thread UI deliveries behind one scheduled main-loop callback."""
+
+    def __init__(self, schedule: Callable[[Callable[[], bool]], object], *, batch_size: int = 64):
+        if batch_size < 1:
+            raise ValueError("dispatcher batch size must be positive")
+        self._schedule = schedule
+        self._batch_size = batch_size
+        self._pending: deque[Callable[[], object]] = deque()
+        self._lock = threading.Lock()
+        self._scheduled = False
+        self._closed = False
+        self.errors: list[BaseException] = []
+
+    def __call__(self, callback: Callable[[], object]) -> None:
+        schedule = False
+        with self._lock:
+            if self._closed:
+                return
+            self._pending.append(callback)
+            if not self._scheduled:
+                self._scheduled = True
+                schedule = True
+        if schedule:
+            self._schedule_flush()
+
+    def _schedule_flush(self) -> None:
+        try:
+            self._schedule(self._flush)
+        except Exception:
+            with self._lock:
+                self._scheduled = False
+                self._pending.clear()
+            raise
+
+    def _flush(self) -> bool:
+        with self._lock:
+            batch = [self._pending.popleft() for _ in
+                     range(min(self._batch_size, len(self._pending)))]
+            more = bool(self._pending) and not self._closed
+            if not more:
+                self._scheduled = False
+        for callback in batch:
+            try:
+                callback()
+            except Exception as exc:  # noqa: BLE001 - one bad UI callback must not strand the batch
+                self.errors.append(exc)
+        if more:
+            self._schedule_flush()
+        return False
+
+    def shutdown(self) -> None:
+        """Discard deliveries after the GTK owner begins closing."""
+        with self._lock:
+            self._closed = True
+            self._pending.clear()
+
+
 class Runtime:
     def __init__(self, deliver: Callable[[Callable[[], None]], None] | None = None,
                  limits: dict[str, int] | None = None):
@@ -72,6 +131,11 @@ class Runtime:
                 self._scopes.add(scope)
         return scope
 
+    def configure_delivery(self, deliver: Callable[[Callable[[], None]], None]) -> None:
+        """Route future results through the application's main-context dispatcher."""
+        with self._lock:
+            self._deliver = deliver
+
     def submit(self, work_class: str, scope: Scope, fn: Callable[[Scope], object],
                on_done: Callable[[object, BaseException | None], None] | None = None) -> Future | None:
         """Run ``fn(scope)`` off-thread; ``on_done(result, error)`` is delivered via the dispatcher."""
@@ -85,8 +149,14 @@ class Runtime:
             if on_done is not None and not scope.cancelled and not self._closed:
                 def deliver():
                     if not scope.cancelled and not self._closed:
-                        on_done(result, error)
-                self._deliver(deliver)
+                        try:
+                            on_done(result, error)
+                        except Exception as exc:  # noqa: BLE001 - callback failures stay with the runtime owner
+                            self.errors.append(("delivery", exc))
+                try:
+                    self._deliver(deliver)
+                except Exception as exc:  # noqa: BLE001 - dispatcher failure is observable by the owner
+                    self.errors.append(("dispatcher", exc))
 
         with self._lock:
             if self._closed or scope.cancelled:
@@ -194,9 +264,11 @@ def shared() -> Runtime:
 
 
 def configure(deliver: Callable[[Callable[[], None]], None]) -> Runtime:
-    """Install the shared runtime with a UI dispatcher (idempotent: replaces only an unused default)."""
+    """Install or update the process runtime's result dispatcher."""
     global _SHARED
     with _SHARED_LOCK:
         if _SHARED is None:
             _SHARED = Runtime(deliver)
+        else:
+            _SHARED.configure_delivery(deliver)
         return _SHARED

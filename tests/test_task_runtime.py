@@ -15,6 +15,59 @@ def test_result_is_delivered_through_the_dispatcher():
     rt.shutdown()
 
 
+def test_configure_updates_an_existing_runtime_dispatcher(monkeypatch):
+    callbacks, got = [], []
+    rt = tr.Runtime()
+    monkeypatch.setattr(tr, "_SHARED", rt)
+    assert tr.configure(callbacks.append) is rt
+    future = rt.submit("network", rt.scope(), lambda _scope: 7,
+                       lambda result, _error: got.append(result))
+    assert future is not None
+    future.result(2)
+    assert got == [] and len(callbacks) == 1
+    callbacks.pop()()
+    assert got == [7]
+    rt.shutdown()
+
+
+def test_coalescing_dispatcher_batches_callbacks_and_respects_batch_limit():
+    scheduled, seen = [], []
+    dispatcher = tr.CoalescingDispatcher(scheduled.append, batch_size=2)
+    for value in range(5):
+        dispatcher(lambda value=value: seen.append(value))
+    assert len(scheduled) == 1
+    assert scheduled.pop(0)() is False
+    assert seen == [0, 1] and len(scheduled) == 1
+    assert scheduled.pop(0)() is False
+    assert seen == [0, 1, 2, 3] and len(scheduled) == 1
+    assert scheduled.pop(0)() is False
+    assert seen == [0, 1, 2, 3, 4] and not scheduled
+
+
+def test_coalescing_dispatcher_discards_callbacks_after_shutdown():
+    scheduled, seen = [], []
+    dispatcher = tr.CoalescingDispatcher(scheduled.append)
+    dispatcher(lambda: seen.append("pending"))
+    dispatcher.shutdown()
+    scheduled.pop(0)()
+    dispatcher(lambda: seen.append("late"))
+    assert seen == [] and not scheduled
+
+
+def test_coalescing_dispatcher_keeps_draining_after_a_callback_error():
+    scheduled, seen = [], []
+    dispatcher = tr.CoalescingDispatcher(scheduled.append)
+
+    def fail():
+        raise ValueError("bad UI callback")
+
+    dispatcher(fail)
+    dispatcher(lambda: seen.append("still delivered"))
+    scheduled.pop()()
+    assert seen == ["still delivered"]
+    assert [str(error) for error in dispatcher.errors] == ["bad UI callback"]
+
+
 def test_errors_reach_the_owner_not_the_void():
     got = []
     rt = tr.Runtime()
