@@ -31,7 +31,9 @@ def test_queue_is_first_and_links_remain_discoverable():
     assert page.ids["queueHeading"]["tabindex"] == "-1"
     assert "disabled" not in page.ids["linkInput"]
     assert "disabled" in page.ids["linkSubmit"]
-    assert "#queuePanel{grid-column:1/-1}" in html
+    assert "#dashboard>#queuePanel{grid-column:1/-1}" in html
+    assert "#homePanel .home-workspace>#queuePanel{grid-column:2;grid-row:1}" in html
+    assert "\n  #queuePanel{grid-column:1/-1}" not in html
     assert '<a id="roomRenameLink" href="#roomNameForm" hidden>Rename</a>' in html
     assert 'id="roomNameForm" hidden' in html and 'id="roomNameInput" maxlength="40"' in html
     assert 'id="homeChooseScreen"' in html
