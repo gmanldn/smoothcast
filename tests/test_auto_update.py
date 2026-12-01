@@ -1789,3 +1789,53 @@ def test_notify_readiness_sends_from_helper(monkeypatch):
     A.signal_systemd_ready()
     notifier.connect.assert_called_once_with("\0test-ready")
     notifier.sendall.assert_called_once_with(b"READY=1")
+
+
+def test_pending_idle_activation_retries_before_remote_discovery(tmp_path):
+    calls = []
+    facts = {"activation_state": "awaiting_launch", "activation_target": TIP,
+             "running_commit": TIP, "primaries": 0}
+
+    def forbidden(*args):
+        raise AssertionError("must not stage or activate a second generation")
+
+    result = A.run_once(
+        tmp_path, stage_root=tmp_path / "stage", facts=lambda _: facts,
+        tip_fn=forbidden, stage_fn=forbidden, flip=forbidden, apply=forbidden,
+        resume_launch=lambda root, tip: calls.append((root, tip)) or True)
+    assert result == "start" and calls == [(tmp_path, TIP)]
+
+
+def test_pending_idle_activation_waits_if_relaunch_is_unavailable(tmp_path):
+    facts = {"activation_state": "awaiting_launch", "activation_target": TIP,
+             "running_commit": TIP, "primaries": 0}
+    assert A.run_once(
+        tmp_path, stage_root=tmp_path / "stage", facts=lambda _: facts,
+        flip=lambda *_: False, apply=lambda *_: False,
+        resume_launch=lambda *_: False, tip_fn=lambda: TIP) == "wait"
+
+
+def test_pending_launch_checks_exact_generation_and_does_not_reap(tmp_path, monkeypatch):
+    import launch
+    import managed_activation
+
+    calls = []
+    monkeypatch.setattr(A, "has_display", lambda: True)
+    monkeypatch.setattr(launch, "gui_instances", lambda **kw: [])
+    monkeypatch.setattr(managed_activation, "pending_transaction",
+                        lambda root: {"state": "awaiting_launch", "to": TIP})
+    monkeypatch.setattr(managed_activation, "_lease_live", lambda *a: False)
+    monkeypatch.setattr(A, "managed_running_commit", lambda root: TIP)
+    monkeypatch.setattr(A, "_launcher_pids", lambda root: [])
+    monkeypatch.setattr(A, "relaunch", lambda root: calls.append(root))
+    assert not A.resume_pending_launch(tmp_path, "b" * 40)
+    assert A.resume_pending_launch(tmp_path, TIP)
+    assert calls == [tmp_path]
+    monkeypatch.setattr(A, "_launcher_pids", lambda root: [123])
+    assert not A.resume_pending_launch(tmp_path, TIP)
+    monkeypatch.setattr(A, "_launcher_pids", lambda root: [])
+    monkeypatch.setattr(managed_activation, "_lease_live", lambda *a: True)
+    assert not A.resume_pending_launch(tmp_path, TIP)
+    monkeypatch.setattr(launch, "gui_instances", lambda **kw: [456])
+    assert not A.resume_pending_launch(tmp_path, TIP)
+    assert calls == [tmp_path]
