@@ -14,11 +14,12 @@ automatic release PR or dependency on main's version or CI verdict.
 - `agent.py ship` works from a private per-ticket branch, opens/reuses a PR into
   `develop`, and requests automatic merge. Agents never push ticket code
   directly to `develop`.
-- `ship` adds one PATCH and regenerates the changelog on the ticket branch
-  when allocation succeeds. A PATCH allocation failure alone falls back to an
-  unchanged valid version, so it cannot block the source PR. PATCH bumps are
-  instant and do not run the full regression gate; MINOR and MAJOR are
-  owner-directed and do carry it.
+- `ship` allocates exactly one PATCH in a final source-bound version-only
+  commit after optional checks. Allocation failure preserves the ticket for
+  retry, never falls back to an unchanged public version. Concurrent equal
+  PATCH candidates conflict on BUILD_ALLOCATION; rebase and reallocate.
+  The manual recovery writer is not the normal integration path. Full
+  regressions remain lazy; MINOR and MAJOR are owner-directed.
 - Source checkout, downloaded, installed and running processes can differ;
   changing a file on disk does not activate a running build.
 
