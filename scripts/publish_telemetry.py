@@ -31,6 +31,8 @@ CONTROL_TIMING_MAX_AGE = 120
 CONTROL_TIMING_LANES = ("urgent_wait", "normal_lateness", "urgent_run",
                         "normal_run", "reader_run")
 CONTROL_TIMING_BUCKETS = [10, 50, 100, 250]
+# Match the enrolled producer; cumulative counters must survive long uptimes.
+CONTROL_TIMING_MAX_COUNTER = 2**53 - 1
 EVENTS = frozenset({"application_start", "application_stop", "activation_success",
                     "cast_start", "cast_success", "cast_failed", "upload_start",
                     "upload_complete", "upload_failed", "mesh_join", "mesh_leave"})
@@ -55,8 +57,8 @@ def _control_timing(db, *, observed_at=None):
         return None
     if not isinstance(histograms, dict) or set(histograms) != set(CONTROL_TIMING_LANES):
         return None
-    def bounded(number):
-        return type(number) is int and 0 <= number <= 262144
+    def bounded(number, maximum=262144):
+        return type(number) is int and 0 <= number <= maximum
     if not all(bounded(pending[key]) for key in ("urgent", "normal")):
         return None
     clean = {}
@@ -64,8 +66,8 @@ def _control_timing(db, *, observed_at=None):
         item = histograms[lane]
         if (not isinstance(item, dict) or set(item) != {"counts", "max_ms"}
                 or not isinstance(item["counts"], list) or len(item["counts"]) != 5
-                or not all(bounded(count) for count in item["counts"])
-                or not bounded(item["max_ms"])):
+                or not all(bounded(count, CONTROL_TIMING_MAX_COUNTER) for count in item["counts"])
+                or not bounded(item["max_ms"], CONTROL_TIMING_MAX_COUNTER)):
             return None
         clean[lane] = {"counts": item["counts"], "max_ms": item["max_ms"]}
     result = {"observed_at": stamp, "build_sha": build, "generation": generation,
@@ -146,8 +148,8 @@ def valid_snapshot(value):
         pending, histograms = control["pending"], control["histograms"]
         if not isinstance(pending, dict) or set(pending) != {"urgent", "normal"}:
             return False
-        def bounded(number):
-            return type(number) is int and 0 <= number <= 262144
+        def bounded(number, maximum=262144):
+            return type(number) is int and 0 <= number <= maximum
         if not all(bounded(pending[key]) for key in pending):
             return False
         if not isinstance(histograms, dict) or set(histograms) != set(CONTROL_TIMING_LANES):
@@ -156,8 +158,8 @@ def valid_snapshot(value):
             item = histograms[lane]
             if (not isinstance(item, dict) or set(item) != {"counts", "max_ms"}
                     or not isinstance(item["counts"], list) or len(item["counts"]) != 5
-                    or not all(bounded(count) for count in item["counts"])
-                    or not bounded(item["max_ms"])):
+                    or not all(bounded(count, CONTROL_TIMING_MAX_COUNTER) for count in item["counts"])
+                    or not bounded(item["max_ms"], CONTROL_TIMING_MAX_COUNTER)):
                 return False
     command = value.get("command_timing")
     if command is not None and not developer_command_telemetry.valid(command, value["observed_at"]):
