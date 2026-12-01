@@ -66,7 +66,8 @@ class UnavailableRunner:
 
     def snapshot(self) -> dict:
         return {"state": "blocked", "message": self.message, "behind": 0,
-                "channel": self.channel, "can_update": False, "target_version": None}
+                "channel": self.channel, "can_update": False, "target_version": None,
+                "candidate_label": None}
 
     def check(self) -> dict:
         return self.snapshot()
@@ -164,7 +165,7 @@ class UpdateRunner:
     def snapshot_unlocked(self) -> dict:
         return {"state": self.state, "message": self.message, "behind": self.behind,
                 "channel": self.channel, "can_update": self.state == "available",
-                "target_version": self.target_version}
+                "target_version": self.target_version, "candidate_label": None}
 
     def apply(self, *, confirmed: bool = False) -> dict:
         with self._lock:
