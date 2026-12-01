@@ -1,7 +1,8 @@
-"""Portal operation dispatch: serve cached reads, marshal GTK work to GTK (#700)."""
+"""Portal dispatch with cached reads and a replaceable serialized owner scheduler."""
 from __future__ import annotations
 
 import threading
+from typing import Callable, Protocol
 
 import command_trace
 from portal_errors import PortalRequestError
@@ -19,8 +20,20 @@ def _glib():
     return GLib
 
 
-def dispatch(w, operation: str, payload: dict) -> object:
-    """Serve cached reads directly and marshal all GTK-owned work to GTK."""
+class OwnerScheduler(Protocol):
+    """Schedule a callback on the sole state owner; never run it on HTTP workers."""
+
+    def idle_add(self, callback: Callable[[], bool]) -> object: ...
+    def source_remove(self, token: object) -> object: ...
+
+
+def dispatch(w, operation: str, payload: dict, *,
+             scheduler: OwnerScheduler | None = None) -> object:
+    """Serve cached reads directly; send writes to the selected sole owner.
+
+    GTK remains the legacy default. A headless service supplies its own
+    serialized scheduler explicitly; the HTTP payload cannot select it.
+    """
     if operation == "status":
         if w._closing:
             raise PortalRequestError(503, "SmoothCast is shutting down")
@@ -49,12 +62,12 @@ def dispatch(w, operation: str, payload: dict) -> object:
         return False
 
     run = command_trace.propagate(run) or run
-    glib = _glib()
-    source_id = glib.idle_add(run)
+    owner = scheduler if scheduler is not None else _glib()
+    source_id = owner.idle_add(run)
     if not completed.wait(4):
         cancelled.set()
         try:
-            glib.source_remove(source_id)
+            owner.source_remove(source_id)
         except Exception:  # noqa: BLE001 - removing an already-gone source is harmless
             pass
         raise PortalRequestError(503, "SmoothCast did not respond in time")
