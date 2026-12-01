@@ -4,7 +4,9 @@ The authoritative room store's committed event prefix persists as an
 append-only, checksummed, schema-versioned log. Recovery reads the longest
 valid prefix and repairs a bounded incomplete EOF tail. Complete corrupt
 records are preserved for explicit recovery, never silently discarded.
-Pure and GTK-free; callers serialize writes.
+A sidecar durable commit mark records the highest acknowledged commit, so a
+torn *acknowledged* record fails closed instead of being repaired away as an
+uncommitted tail. Pure and GTK-free; callers serialize writes.
 """
 from __future__ import annotations
 
@@ -23,6 +25,9 @@ SCHEMA = 1
 MAX_RECORD_BYTES = 4096
 MAX_RECOVERY_RECORDS = 100_000
 MAX_JOURNAL_BYTES = 64 * 1024 * 1024
+COMMIT_SUFFIX = ".commit"
+COMMIT_SCHEMA = 1
+MAX_COMMIT_BYTES = 256
 _FIELDS = ("seq", "kind", "item", "title", "index", "key")
 _HEADER = b"# smoothcast room journal schema 1\n"
 _HEADER_RE = re.compile(rb"# smoothcast room journal schema (\d+)\n")
@@ -67,6 +72,10 @@ class JournalRecoveryError(RuntimeError):
     """Recovery could not establish a usable local journal."""
 
 
+class _CommitMarkUnreadable(Exception):
+    """The durable commit mark exists but cannot be trusted."""
+
+
 class RoomJournal:
     """Append-only committed-event log with bounded recovery."""
 
@@ -85,6 +94,104 @@ class RoomJournal:
         except FileNotFoundError:
             return False
         return True
+
+    def _commit_path(self) -> Path:
+        return self.path.with_name(self.path.name + COMMIT_SUFFIX)
+
+    def _write_commit(self, seq: int, offset: int) -> None:
+        """Durably record the low-water mark of acknowledged commits.
+
+        Written only *after* the record itself is fsynced, so the mark never
+        claims more than the journal durably holds. A failed or lost write
+        leaves a stale (lower) mark, which is always safe: it can only permit
+        the repairs the journal allowed before this mark existed. The atomic
+        replacement is deliberately not followed by a directory fsync — losing
+        that name only makes the mark older, and the journal's own per-event
+        cost must not gain a directory sync.
+        """
+        payload = json.dumps({"schema": COMMIT_SCHEMA, "seq": seq, "offset": offset},
+                             sort_keys=True, separators=(",", ":")).encode("utf-8") + b"\n"
+        if len(payload) > MAX_COMMIT_BYTES:
+            return
+        target = self._commit_path()
+        temporary = target.with_name(target.name + ".tmp")
+        try:
+            fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+                         | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0), 0o600)
+            try:
+                pending = memoryview(payload)
+                while pending:
+                    written = os.write(fd, pending)
+                    if written <= 0:
+                        raise OSError("commit mark write made no progress")
+                    pending = pending[written:]
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+            os.replace(temporary, target)
+        except OSError:
+            try:
+                os.unlink(temporary)
+            except OSError:
+                pass
+
+    def _read_commit(self) -> tuple[int, int] | None:
+        """``(seq, offset)`` of the durable commit mark; ``None`` when absent.
+
+        Raises ``_CommitMarkUnreadable`` when a mark exists but is not an
+        ordinary owner-only file with the expected bounded schema, so an
+        unverifiable mark can never authorise discarding history.
+        """
+        try:
+            before = self._commit_path().lstat()
+        except FileNotFoundError:
+            return None
+        except OSError as exc:
+            raise _CommitMarkUnreadable("commit mark cannot be inspected") from exc
+        if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1:
+            raise _CommitMarkUnreadable("commit mark is not an ordinary private file")
+        try:
+            flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+            fd = os.open(self._commit_path(), flags | getattr(os, "O_BINARY", 0))
+            try:
+                raw = os.read(fd, MAX_COMMIT_BYTES + 1)
+            finally:
+                os.close(fd)
+        except OSError as exc:
+            raise _CommitMarkUnreadable("commit mark is unreadable") from exc
+        if len(raw) > MAX_COMMIT_BYTES:
+            raise _CommitMarkUnreadable("commit mark is oversized")
+        try:
+            value = json.loads(raw.decode("utf-8"))
+        except (ValueError, UnicodeError) as exc:
+            raise _CommitMarkUnreadable("commit mark is not valid JSON") from exc
+        if (not isinstance(value, dict) or set(value) != {"schema", "seq", "offset"}
+                or type(value["schema"]) is not int or value["schema"] != COMMIT_SCHEMA
+                or type(value["seq"]) is not int or type(value["offset"]) is not int
+                or not 0 < value["seq"] < MAX_RECOVERY_RECORDS or value["offset"] < 0):
+            raise _CommitMarkUnreadable("commit mark has an unsupported shape")
+        return value["seq"], value["offset"]
+
+    def _repair_would_lose_a_commit(self, records, consumed: int, size: int) -> bool:
+        """True when the pending tail repair could discard acknowledged data.
+
+        A bounded incomplete EOF tail is normally uncommitted and repairable.
+        The durable mark distinguishes that from a *torn acknowledged* record:
+        once a commit is recorded, losing its bytes must fail closed instead of
+        being silently truncated away.
+        """
+        try:
+            mark = self._read_commit()
+        except _CommitMarkUnreadable:
+            self.recovery_error = "journal_commit_unreadable"
+            return True
+        if mark is None:
+            return False
+        seq, offset = mark
+        if offset > size or seq > len(records) or consumed < offset:
+            self.recovery_error = "journal_commit_regression"
+            return True
+        return False
 
     def _open_regular(self, flags: int) -> int:
         """Reject aliases and special files, including on platforms without O_NOFOLLOW."""
@@ -182,6 +289,10 @@ class RoomJournal:
                             # recovery; a later append must not hide the fault.
                             self._write_uncertain = True
                         return False
+                    # Only now is the record acknowledged. Record the durable
+                    # mark so a later tear cannot be mistaken for an uncommitted
+                    # tail and silently truncated.
+                    self._write_commit(event.seq, size + (len(_HEADER) if not size else 0) + len(line))
                 finally:
                     os.close(fd)
             return True
@@ -204,10 +315,14 @@ class RoomJournal:
                 try:
                     handle = os.fdopen(self._open_regular(os.O_RDWR), "r+b")
                 except FileNotFoundError:
+                    if self._repair_would_lose_a_commit([], 0, 0):
+                        self._write_uncertain = True
                     return []
                 with handle:
                     size = os.fstat(handle.fileno()).st_size
                     if not size:
+                        if self._repair_would_lose_a_commit([], 0, 0):
+                            self._write_uncertain = True
                         return []
                     if size > MAX_JOURNAL_BYTES:
                         self.recovery_error = "journal_byte_limit"
@@ -252,6 +367,11 @@ class RoomJournal:
                             records.append(parsed)
                             consumed = handle.tell()
                     if not invalid_header and consumed != size:
+                        # Repair a bounded incomplete tail only while it cannot
+                        # discard a durably acknowledged commit.
+                        if self._repair_would_lose_a_commit(records, consumed, size):
+                            self._write_uncertain = True
+                            return records
                         self._truncate(handle, consumed)
                 if invalid_header:
                     self._quarantine()
