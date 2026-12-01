@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import base64
 import json
+import os
 import re
 import subprocess
 import sys
@@ -23,6 +24,7 @@ REPO = "gmanldn/smoothcast-runner"
 BRANCH = "diagnostics"
 PATH = "telemetry/ring.json"
 MIN_INTERVAL = 900
+ENROLLED_MIN_INTERVAL = 60
 CAPACITY = 96
 MAX_BYTES = 256 * 1024
 CONTROL_TIMING_MAX_AGE = 120
@@ -216,20 +218,22 @@ def publish(entry, request=api):
     return "published"
 
 
-def reserve_attempt(state_path, *, now=None):
+def reserve_attempt(state_path, *, now=None, interval=MIN_INTERVAL):
     """Atomically reserve one publication attempt before collection or network.
 
     Failed/unchanged attempts also consume the cooldown. A backwards clock
     resets the reservation instead of permanently disabling collection.
     No network or activity DB access occurs under the state lock.
     """
+    if type(interval) is not int or not ENROLLED_MIN_INTERVAL <= interval <= MIN_INTERVAL:
+        raise ValueError("invalid publication interval")
     stamp = int(time.time() if now is None else now)
     allowed = False
 
     def reserve(state):
         nonlocal allowed
         previous = state.get("attempted_at")
-        if type(previous) is int and 0 <= stamp - previous < MIN_INTERVAL:
+        if type(previous) is int and 0 <= stamp - previous < interval:
             return
         state["attempted_at"] = stamp
         allowed = True
@@ -239,23 +243,115 @@ def reserve_attempt(state_path, *, now=None):
     return allowed
 
 
+def selected_database(db=None, install_root=None):
+    if install_root is not None:
+        root = Path(install_root).resolve()
+        if not (root / "sc.py").is_file():
+            raise ValueError("explicit installation root is not a SmoothCast tree")
+        return install_store.database_path(root)
+    return Path(db) if db is not None else install_store.database_path()
+
+
+def existing_database(db):
+    return not db.is_symlink() and db.is_file()
+
+
+def enroll(db):
+    """Explicit developer action only, on an existing installation database."""
+    if not existing_database(db):
+        raise ValueError("installation database unavailable")
+    marker = db.with_name("developer-telemetry.enabled")
+    if developer_command_telemetry.enrolled(db):
+        return
+    fd = os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    os.close(fd)
+
+
+def timing_status(db, name, reader, now):
+    if not developer_command_telemetry.enrolled(db):
+        return "not_enrolled"
+    path = db.with_name(name)
+    if path.is_symlink():
+        return "invalid"
+    try:
+        if not path.is_file():
+            return "missing"
+        with path.open("rb") as handle:
+            raw = handle.read(32769)
+        if len(raw) > 32768:
+            return "invalid"
+        value = json.loads(raw)
+        stamp = value.get("observed_at") if isinstance(value, dict) else None
+        if type(stamp) is not int:
+            return "invalid"
+        if stamp > now + 10:
+            return "future"
+        if now - stamp > CONTROL_TIMING_MAX_AGE:
+            return "stale"
+        sample = reader()
+        return "fresh" if sample and re.fullmatch(r"[0-9a-f]{40}", sample.get("build_sha") or "") else "invalid"
+    except (OSError, ValueError, TypeError, RecursionError):
+        return "invalid"
+
+
+def doctor(db):
+    """Local, bounded classification; no paths, credentials or raw values."""
+    now = int(time.time())
+    return {
+        "database": "present" if existing_database(db) else "missing",
+        "enrolled": developer_command_telemetry.enrolled(db),
+        "control": timing_status(db, "control-timing.json",
+                                 lambda: _control_timing(db, observed_at=now), now),
+        "command": timing_status(db, developer_command_telemetry.NAME,
+                                 lambda: developer_command_telemetry.read(db, now), now),
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--preview", action="store_true")
     mode.add_argument("--publish", action="store_true")
-    parser.add_argument("--db", type=Path)
+    mode.add_argument("--doctor", action="store_true", help="local timing delivery status")
+    mode.add_argument("--enroll", action="store_true", help="explicitly enable local timing collection")
+    target = parser.add_mutually_exclusive_group()
+    target.add_argument("--db", type=Path)
+    target.add_argument("--install-root", type=Path, help="stable installed root, not publisher checkout")
+    parser.add_argument("--interval", type=int, default=MIN_INTERVAL,
+                        help="publish interval in seconds; 60..900, shorter only for enrolled explicit target")
     parser.add_argument("--log", type=Path)
     parser.add_argument("--state", type=Path, help="override private attempt state path")
     args = parser.parse_args()
     try:
+        explicit = args.db is not None or args.install_root is not None
+        db = selected_database(args.db, args.install_root)
+        if args.enroll:
+            if not explicit:
+                raise ValueError("explicit installation required")
+            enroll(db)
+            print("enrolled")
+            return 0
+        if args.doctor:
+            print(encode(doctor(db)).decode("ascii"), end="")
+            return 0
+        fast = args.interval != MIN_INTERVAL
+        if fast and (not args.publish or not explicit or args.state is not None
+                     or not ENROLLED_MIN_INTERVAL <= args.interval < MIN_INTERVAL
+                     or not existing_database(db) or not developer_command_telemetry.enrolled(db)):
+            raise ValueError("fast publish requires enrolled explicit installation and shared cooldown")
         if args.publish:
-            db = args.db if args.db is not None else install_store.database_path()
             state = args.state if args.state is not None else db.with_name("telemetry-attempt.json")
-            if not reserve_attempt(state):
+            if not reserve_attempt(state, interval=args.interval):
                 print("rate_limited")
                 return 0
-        entry = snapshot(args.db, args.log)
+        entry = snapshot(db, args.log)
+        if fast:
+            if not developer_command_telemetry.enrolled(db):
+                raise ValueError("enrollment revoked")
+            if (not entry.get("control_timing") or not entry.get("command_timing")
+                    or not entry.get("install_correlation")):
+                print("waiting_for_runtime_samples")
+                return 2
         if args.preview:
             print(encode(entry).decode("ascii"), end="")
         else:
