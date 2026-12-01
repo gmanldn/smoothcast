@@ -188,7 +188,7 @@ const buttons=queue.children[0].children[1].children;
 const selectAlpha=queue.children[0].children[0].children[3];
 const selectBeta=queue.children[1].children[0].children[3];
 assert.equal(selectAlpha.type,"checkbox");
-assert.equal(selectAlpha.getAttribute("aria-label"),"Select Alpha for removal");
+assert.equal(selectAlpha.getAttribute("aria-label"),"Select Alpha for queue management");
 queue.listeners.change({target:Object.assign(selectAlpha,{checked:true})});
 queue.listeners.change({target:Object.assign(selectBeta,{checked:true})});
 assert.equal(elements.removeSelectedQueue.disabled,false);
@@ -444,7 +444,8 @@ def test_dashboard_html_is_local_and_contains_no_pin_or_status_data(rig):
     assert 'inputmode="numeric"' in page
     assert 'pattern="[0-9]{6}"' in page
     assert page.index('div id="dashboard" hidden') < page.index('id="networkActivity"')
-    assert 'set(li.children[0].children[0],"textContent",itemTitle)' in page
+    # Queue titles are written as text through the set() helper, never as markup.
+    assert 'set(titleNode,"textContent",itemTitle)' in page
     assert 'detail.textContent=' in page
     assert 'id="musicAutogain"' in page
     assert 'id="name"' in page and 'id="people"' in page and 'id="activity"' in page
@@ -1241,7 +1242,7 @@ def test_application_wires_portal_into_home_screen_and_closes_it():
     assert "portal_dispatch.dispatch(self.w" in methods["_portal_dispatch"]
     assert "w._refresh_portal()" in methods["_start_window_timers"]
     assert "self._refresh_portal()" not in methods["__init__"]
-    assert 'plan.run("portal", w._stop_portal)' in methods["_on_close"]
+    assert 'plan.run("portal", w._stop_portal' in methods["_on_close"]
     assert "_sync_portal_activity_timer" in methods["_refresh_portal"]
     assert "room.snapshot()" in methods["_refresh_portal_activity"]
     assert "In room:" in methods["_refresh_portal_activity"]

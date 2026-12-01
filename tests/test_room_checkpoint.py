@@ -73,7 +73,10 @@ def test_failed_atomic_checkpoint_write_keeps_previous_queue(tmp_path, monkeypat
         room_checkpoint.write_checkpoint(checkpoint, [str(tmp_path / "new.mkv")])
 
     assert checkpoint.read_bytes() == previous
-    assert list(tmp_path.iterdir()) == [checkpoint]
+    # The atomic writer deliberately keeps its transaction-lock sidecar
+    # (unlinking a lock file can split the lock), so those two files remain and
+    # no partially written replacement is left behind.
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["room.json", "room.json.lock"]
 
 
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="requires a POSIX FIFO")
