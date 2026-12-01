@@ -29,7 +29,7 @@ name the tracking issue. Browser controls are named by `#id` or by the
 | Queue / Up Next | `src/cast_ui.py::queue_list` | `#queuePanel` `#queue` | present |
 | Target selection | `src/cast_ui.py::_build_device_card` | `#homeChooseScreen` `#localLivePanel` | present |
 | Local preview | `src/cast_ui.py::PreviewScreen()` | none | gap (#635) |
-| Host settings and display name | `src/preferences_ui.py` | `#advancedPanel` `#displayName` | partial (#635) |
+| Host settings and display name | `src/preferences_ui.py` | `#advancedPanel` `#displayName` | present |
 | Find and link acquisition | `src/link_acquisition.py` | `#findPanel` | present |
 | Room activity and mesh health | `src/cast_control.py::_reload_services` | `#meshPanel` `#localLivePanel` | present |
 
@@ -43,9 +43,14 @@ name the tracking issue. Browser controls are named by `#id` or by the
 - Audio processing is a shared on/off preference (`#musicAutogain`) with no live
   meter or per-band control; the desktop meters stay host-side (#635).
 - Local preview stays desktop-only: the browser must not mirror the host screen.
-- Host-only surfaces (House PIN, library folders, mesh credentials, update
-  channel) must never be exposed to the browser; the browser keeps its
-  host-local security boundary.
+- Every desktop Preferences row is reachable from the browser room: the host
+  session changes playback, picture, queue, room, artwork, alert, caption,
+  appearance and update settings through the fenced `/api/settings` route
+  (`settings_catalog.HOST_CONTROLS`), and guests see a read-only map. The
+  ratchet test asserts no desktop preference key is left uncovered.
+- Host file locations (library folders, upload storage and subtitle search
+  folders) stay on the computer and are listed in
+  `settings_catalog.HOST_LOCAL_ONLY`; they are never sent to the browser.
 
 ## Qualification notes
 

@@ -116,7 +116,8 @@ def test_host_control_choices_and_defaults_match_desktop_preferences():
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1]
-    gtk_paths = list((root / "src").glob("*preferences*ui.py")) + [root / "src/cast_settings.py"]
+    gtk_paths = (list((root / "src").glob("*preferences*ui.py"))
+                 + [root / "src/cast_settings.py", root / "src/join_slate_ui.py"])
     gtk_preferences = "\n".join(
         node.value
         for path in gtk_paths
@@ -132,19 +133,43 @@ def test_host_control_choices_and_defaults_match_desktop_preferences():
                                         for group, _summary in groups}
         assert descriptor["apply_timing"]
         if descriptor["kind"] == "choice":
-            assert key in preference_choices.OPTIONS
-            for _label, option in preference_choices.OPTIONS[key]:
+            choices = descriptor.get("choices") or preference_choices.OPTIONS[key]
+            for _label, option in choices:
                 assert settings_catalog.validate_host_setting(key, option) == (key, option)
             assert settings_catalog.validate_host_setting(
                 key, descriptor["default"])[1] == descriptor["default"]
         elif descriptor["kind"] == "number":
             assert settings_catalog.validate_host_setting(key, descriptor["default"]) == (key, descriptor["default"])
-            assert f'Default: {descriptor["default"]:g} dB' in html
+            unit = descriptor.get("unit", "")
+            assert f'Default: {descriptor["default"]:g}{" " + unit if unit else ""}' in html
     assert 'id="hostSettingsControls"' in html
     assert 'aria-describedby="hostSetting-autonext-help"' in html
     assert 'type="number" min="0" max="24" step="1"' in html
     assert "Default: Comfortable" in html
     assert "Applies when the current item finishes." in html
+
+
+def test_every_desktop_preference_is_covered_by_the_web_catalogue():
+    """Parity ratchet (#635): no desktop Preferences key may silently vanish."""
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    gtk_paths = (list((root / "src").glob("*preferences*ui.py"))
+                 + [root / "src/cast_settings.py", root / "src/join_slate_ui.py",
+                    root / "src/library_folders_ui.py"])
+    literals = {
+        node.value
+        for path in gtk_paths
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+        if isinstance(node, ast.Constant) and isinstance(node.value, str)
+    }
+    desktop_keys = literals & set(cast_widgets.DEFAULTS)
+    covered = set(settings_catalog.HOST_CONTROLS) | set(settings_catalog.HOST_LOCAL_ONLY)
+    missing = desktop_keys - covered
+    assert not missing, (
+        "desktop Preferences not exposed or reasoned in the web catalogue: "
+        + ", ".join(sorted(missing))
+    )
 
 
 def test_host_playback_and_caption_preferences_sync_with_desktop_controls(monkeypatch):

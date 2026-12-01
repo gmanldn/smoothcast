@@ -49,7 +49,7 @@ def test_web_settings_map_tracks_the_shared_preferences_catalogue():
             assert settings_catalog.group_description(page, group) == summary
             assert escape(summary) in web
     assert "__SC_SETTINGS_CATALOG__" not in web
-    assert "managed on the computer running SmoothCast" in web
+    assert "Every desktop Preference is available to the room host" in web
 
 
 def test_host_settings_controls_stay_hidden_until_authorized_values_load():
