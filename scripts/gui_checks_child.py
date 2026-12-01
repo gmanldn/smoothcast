@@ -148,12 +148,15 @@ def local_video_runtime(app, window) -> None:
                 "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p",
                 "-threads", "1", "-y", str(path),
             ], check=True, capture_output=True, timeout=10)
-        paths = [str(clip), *(str(path) for path in waiting)]
-        window.open_paths(paths)
+        # open_paths deliberately applies natural filename order, not input order.
+        paths = [str(clip), str(waiting[1]), str(waiting[0])]
+        window.open_paths([str(waiting[0]), str(waiting[1]), str(clip)])
         pump(0.2)
-        check("three generated clips enter the real queue in order",
-              list(window.queue) == paths)
-        if list(window.queue) != paths:
+        actual = list(window.queue)
+        check("three generated clips enter the real queue in natural order",
+              actual == paths,
+              f"expected={[Path(p).name for p in paths]!r}; actual={[Path(p).name for p in actual]!r}")
+        if actual != paths:
             return
         window.set_selection(paths[0])
         # Keep the generated audio stream silent; this private display must not
