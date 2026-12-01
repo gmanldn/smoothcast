@@ -1,0 +1,284 @@
+"""Restart-scope classifier: a pure diff verdict that fails safe to core (#1971)."""
+from __future__ import annotations
+
+import hashlib
+from pathlib import Path
+import sys
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "setup"))
+import managed_generations as mg
+import restart_scope as rs
+
+DIG_A = "a" * 64
+DIG_B = "b" * 64
+VERSION_PATH = "src/version.py"
+
+
+def entry(digest: str = DIG_A, size: int = 1) -> dict:
+    return {"size": size, "sha256": digest}
+
+
+def manifest(**paths: str) -> dict:
+    return {name: entry(digest=digest) for name, digest in paths.items()}
+
+
+class Readers:
+    """Byte readers that record every call, to prove what the classifier reads."""
+
+    def __init__(self, old: bytes | None = None, new: bytes | None = None):
+        self.old, self.new = old, new
+        self.calls: list[str] = []
+
+    def read_old(self, path: str) -> bytes | None:
+        self.calls.append(path)
+        assert path == VERSION_PATH, f"unexpected read: {path}"
+        return self.old
+
+    def read_new(self, path: str) -> bytes | None:
+        self.calls.append(path)
+        assert path == VERSION_PATH, f"unexpected read: {path}"
+        return self.new
+
+
+def classify(old: dict, new: dict, old_bytes: bytes | None = None,
+             new_bytes: bytes | None = None) -> rs.Verdict:
+    readers = Readers(old_bytes, new_bytes)
+    verdict = rs.classify(old, new, read_old=readers.read_old, read_new=readers.read_new)
+    assert isinstance(verdict, rs.Verdict)
+    assert verdict.scope in (rs.SCOPE_NONE, rs.SCOPE_CORE)
+    return verdict
+
+
+# --- version.py fixtures (mimic the real file's identity constants) ----------
+
+VERSION_OLD = '''"""SmoothCast's single authoritative semantic version."""
+from __future__ import annotations
+
+import ast
+import re
+
+MAJOR = 2
+MINOR = 4
+PATCH = 39
+BUILD_ALLOCATION = "1c56bf789c853f51dd7bd97589625d9ef8edbf03"
+
+__version__ = f"{MAJOR}.{MINOR}.{PATCH}"
+
+
+def label() -> str:
+    """Canonical human-readable version."""
+    return f"v{__version__}"
+'''
+
+VERSION_IDENTITY_NEW = VERSION_OLD.replace("PATCH = 39", "PATCH = 40").replace(
+    '"1c56bf789c853f51dd7bd97589625d9ef8edbf03"', '"' + "c" * 40 + '"')
+
+
+def test_identical_manifests_need_no_restart():
+    files = manifest(**{"src/app.py": DIG_A, "README.md": DIG_A})
+    verdict = classify(files, dict(files))
+    assert verdict.scope == rs.SCOPE_NONE
+    assert verdict.reason == "identical"
+    assert verdict.total_changed == 0
+
+
+def test_docs_and_tests_and_root_readme_are_non_loaded():
+    old = manifest(**{"docs/x.md": DIG_A, "tests/keep.py": DIG_A, "README.md": DIG_A})
+    new = manifest(**{"docs/x.md": DIG_B, "tests/keep.py": DIG_B, "README.md": DIG_B})
+    verdict = classify(old, new)
+    assert verdict.scope == rs.SCOPE_NONE
+    assert verdict.reason == "non_loaded_only"
+
+    added = classify(old, {**old, "tests/test_x.py": entry(DIG_B)})
+    assert added.scope == rs.SCOPE_NONE
+
+    combo = classify(
+        manifest(**{"docs/a.md": DIG_A, "tests/t.py": DIG_A, "src/version.py": DIG_A}),
+        manifest(**{"docs/a.md": DIG_B, "tests/t.py": DIG_B, "src/version.py": DIG_B}),
+        VERSION_OLD.encode(), VERSION_IDENTITY_NEW.encode())
+    assert combo.scope == rs.SCOPE_NONE
+    assert combo.reason == "non_loaded_only"
+
+
+def test_identity_only_version_bump_is_non_loaded():
+    old = manifest(**{VERSION_PATH: DIG_A})
+    new = manifest(**{VERSION_PATH: DIG_B})
+    verdict = classify(old, new, VERSION_OLD.encode(), VERSION_IDENTITY_NEW.encode())
+    assert verdict.scope == rs.SCOPE_NONE
+    assert verdict.reason == "non_loaded_only"
+
+
+@pytest.mark.parametrize("path", [
+    "src/app.py", "setup/install.py", "data/cast-control.png", "sc.py", "bounce.py",
+    "scripts/x.py", "packaging/x", "fakecast/x.py", "smoothcast", "SmoothCast.bat",
+    "pyproject.toml", "setup.py",
+])
+def test_loaded_paths_force_core(path):
+    verdict = classify(manifest(**{path: DIG_A}), manifest(**{path: DIG_B}))
+    assert verdict.scope == rs.SCOPE_CORE
+    assert verdict.reason == "loaded_path_changed"
+    assert verdict.core_paths == (path,)
+
+
+def test_removed_source_is_core():
+    old = manifest(**{"src/x.py": DIG_A, "README.md": DIG_A})
+    new = manifest(**{"README.md": DIG_A})
+    verdict = classify(old, new)
+    assert verdict.scope == rs.SCOPE_CORE
+    assert verdict.core_paths == ("src/x.py",)
+
+
+def test_removed_and_added_version_is_core():
+    removed = classify(manifest(**{VERSION_PATH: DIG_A, "README.md": DIG_A}),
+                       manifest(**{"README.md": DIG_A}))
+    assert removed.scope == rs.SCOPE_CORE
+    added = classify(manifest(**{"README.md": DIG_A}),
+                     manifest(**{VERSION_PATH: DIG_A, "README.md": DIG_A}))
+    assert added.scope == rs.SCOPE_CORE
+
+
+@pytest.mark.parametrize("mutated", [
+    VERSION_OLD.replace("\n\ndef label", "\n\ndef extra():\n    return 1\n\n\ndef label"),
+    VERSION_OLD.replace("import re", "import re\nimport sys"),
+    VERSION_OLD.replace('__version__ = f"{MAJOR}.{MINOR}.{PATCH}"',
+                        '__version__ = f"{MAJOR}.{MINOR}.{PATCH}-x"'),
+    VERSION_OLD.replace('"""SmoothCast\'s single authoritative semantic version."""',
+                        '"""A different module docstring."""'),
+])
+def test_non_identity_version_edits_are_core(mutated):
+    assert mutated != VERSION_OLD
+    verdict = classify(manifest(**{VERSION_PATH: DIG_A}), manifest(**{VERSION_PATH: DIG_B}),
+                       VERSION_OLD.encode(), mutated.encode())
+    assert verdict.scope == rs.SCOPE_CORE
+
+
+def test_syntax_error_non_utf8_oversized_and_missing_version_are_core():
+    core = manifest(**{VERSION_PATH: DIG_A})
+    other = manifest(**{VERSION_PATH: DIG_B})
+    for bad in (b"PATCH = (", b"\xff\xfe\x00bad", b"#" * (rs.MAX_VERSION_BYTES + 1), None):
+        verdict = classify(core, other, VERSION_OLD.encode(), bad)
+        assert verdict.scope == rs.SCOPE_CORE, bad
+
+
+def test_version_identity_only_function_directly():
+    assert rs.version_identity_only(VERSION_OLD.encode(), VERSION_IDENTITY_NEW.encode())
+    assert rs.version_identity_only(VERSION_OLD.encode(),
+                                    VERSION_OLD.replace("PATCH = 39", "PATCH = 12345").encode())
+    changed_expr = VERSION_OLD.replace('__version__ = f"{MAJOR}.{MINOR}.{PATCH}"',
+                                       '__version__ = f"{MINOR}.{MAJOR}.{PATCH}"')
+    assert not rs.version_identity_only(VERSION_OLD.encode(), changed_expr.encode())
+    assert not rs.version_identity_only(VERSION_OLD.encode(), b"PATCH = (")
+    assert not rs.version_identity_only(None, b"x")  # type: ignore[arg-type]
+
+
+def test_bytecode_cache_differences_alone_are_ignored():
+    old = manifest(**{"src/__pycache__/x.cpython-311.pyc": DIG_A})
+    new = manifest(**{"src/__pycache__/x.cpython-311.pyc": DIG_B})
+    verdict = classify(old, new)
+    assert verdict.scope == rs.SCOPE_NONE
+    assert verdict.reason == "identical"
+
+
+def test_oversized_change_set_is_bounded_core():
+    names = {f"src/mod{i:04d}.py": entry(DIG_A) for i in range(rs.MAX_CHANGED_PATHS + 1)}
+    new = {name: entry(DIG_B) for name in names}
+    verdict = classify(names, new)
+    assert verdict.scope == rs.SCOPE_CORE
+    assert verdict.reason == "oversized"
+    assert verdict.total_changed == rs.MAX_CHANGED_PATHS + 1
+
+
+@pytest.mark.parametrize("bad", [
+    None, [], 123, "not-a-manifest", {},
+    {"../escape.py": entry()},
+    {"/absolute.py": entry()},
+    {"A.py": entry(), "a.py": entry()},
+    {"x.py": {"size": 1, "sha256": "Z" * 64}},
+    {"x.py": {"size": -1, "sha256": DIG_A}},
+    {"x.py": {"size": 1, "sha256": "short"}},
+    {"x.py": {"size": 1}},
+    {"x.py": "not-a-dict"},
+])
+def test_invalid_manifests_fail_safe_to_core(bad):
+    verdict = rs.classify(bad, manifest(**{"README.md": DIG_A}),
+                          read_old=lambda _p: None, read_new=lambda _p: None)
+    assert verdict.scope == rs.SCOPE_CORE
+    assert verdict.reason == "invalid_manifest"
+
+    verdict = rs.classify(manifest(**{"README.md": DIG_A}), bad,
+                          read_old=lambda _p: None, read_new=lambda _p: None)
+    assert verdict.scope == rs.SCOPE_CORE
+    assert verdict.reason == "invalid_manifest"
+
+
+def test_too_many_manifest_entries_fail_safe_to_core():
+    huge = {f"src/m{i}.py": entry() for i in range(mg.MAX_FILES + 1)}
+    verdict = rs.classify(huge, manifest(**{"README.md": DIG_A}),
+                          read_old=lambda _p: None, read_new=lambda _p: None)
+    assert verdict.scope == rs.SCOPE_CORE
+    assert verdict.reason == "invalid_manifest"
+
+
+def test_truncation_sorted_and_deterministic():
+    loaded = {f"src/mod{i:04d}.py": entry(DIG_A) for i in range(30)}
+    new = {name: entry(DIG_B) for name in loaded}
+    first = classify(loaded, new)
+    second = classify(loaded, new)
+    assert first == second
+    assert first.scope == rs.SCOPE_CORE
+    assert len(first.core_paths) == rs.MAX_CORE_PATHS
+    assert list(first.core_paths) == sorted(first.core_paths)
+    assert len(first.changed_paths) == 30
+    assert list(first.changed_paths) == sorted(first.changed_paths)
+
+    docs = {f"docs/f{i:04d}.md": entry(DIG_A) for i in range(60)}
+    docs_new = {name: entry(DIG_B) for name in docs}
+    verdict = classify(docs, docs_new)
+    assert verdict.scope == rs.SCOPE_NONE
+    assert verdict.reason == "non_loaded_only"
+    assert verdict.total_changed == 60
+    assert len(verdict.changed_paths) == rs.MAX_CHANGED_PATHS_REPORTED
+
+
+def test_only_version_path_is_ever_read():
+    readers = Readers(VERSION_OLD.encode(), VERSION_IDENTITY_NEW.encode())
+    rs.classify(manifest(**{"src/app.py": DIG_A, "docs/x.md": DIG_A}),
+                manifest(**{"src/app.py": DIG_B, "docs/x.md": DIG_B}),
+                read_old=readers.read_old, read_new=readers.read_new)
+    assert readers.calls == []
+    readers = Readers(VERSION_OLD.encode(), VERSION_IDENTITY_NEW.encode())
+    rs.classify(manifest(**{VERSION_PATH: DIG_A}), manifest(**{VERSION_PATH: DIG_B}),
+                read_old=readers.read_old, read_new=readers.read_new)
+    assert readers.calls == [VERSION_PATH, VERSION_PATH]
+
+
+def test_module_imports_no_gi(monkeypatch):
+    import builtins
+    import importlib
+
+    real_import = builtins.__import__
+
+    def guard(name, *args, **kwargs):
+        if name == "gi" or name.startswith("gi."):
+            raise AssertionError("restart_scope must not import gi")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", guard)
+    importlib.reload(rs)
+
+
+def test_diff_manifests_reports_added_removed_and_modified():
+    old = manifest(**{"a.py": DIG_A, "b.py": DIG_A})
+    new = manifest(**{"b.py": DIG_B, "c.py": DIG_A})
+    changes = {c.path: c.kind for c in rs.diff_manifests(old, new)}
+    assert changes == {"a.py": "removed", "b.py": "modified", "c.py": "added"}
+    assert {c.path for c in rs.diff_manifests(old, new)} == set(changes)
+
+
+def test_version_fixture_hashes_are_inline_and_parseable():
+    for text in (VERSION_OLD, VERSION_IDENTITY_NEW):
+        source = text.encode("utf-8")
+        assert hashlib.sha256(source).hexdigest()
+        assert rs.version_identity_only(source, source)

@@ -163,6 +163,20 @@ per generation, activation/rollback journal and exact new-generation health
 acknowledgement before enabling background installation. Native MSI/package
 installs follow their own signed installer mechanisms.
 
+### Restart scope (#1971)
+
+`setup/restart_scope.py:classify` decides whether a candidate patch needs a GUI
+bounce from the **actual file diff** between the running build's manifest and the
+candidate's: it is never trusted from a declaration. `none` means the running
+process's loaded code is provably byte-identical, with an identity-only
+`src/version.py` bump (a changed `MAJOR`/`MINOR`/`PATCH`/`BUILD_ALLOCATION`
+only) excepted because every ticket already advances PATCH. Anything else is
+`core`, and unknown, unreadable, malformed or oversized input fails safe to
+`core`. The classifier is pure and offline: no GTK, filesystem, network or Git
+access of its own, and it reads no file except `src/version.py`. It emits no
+`service` scope (see the in-process reload decision); wiring the verdict into
+staging, the UI or activation is separate work.
+
 ## Current S0 implementation (already on develop)
 
 - `src/update_control.py:check_release`: opt-in, bounded read-only remote Git release check after the first UI frame. Dirty/non-release/diverged checkouts and frozen distributions are skipped. A candidate's immutable ref, version and signature are checked; **no working-tree files change**. `refresh_checkout(enabled=True)` remains a legacy **explicit** maintenance API, disabled by default and never called from the GUI.
