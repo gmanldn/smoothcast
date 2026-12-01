@@ -1189,7 +1189,7 @@ class LinkJobs:
                 "room-link-acquisition", scope, run,
                 thread_name="room-link-acquisition",
             )
-        except Exception:
+        except Exception:  # noqa: BLE001 - any daemon spawn failure marks the worker unavailable
             worker = None
         if worker is None:
             scope.cancel()

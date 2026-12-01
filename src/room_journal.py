@@ -233,7 +233,7 @@ class RoomJournal:
                     or actual.st_nlink != 1):
                 raise OSError("journal file identity changed or has aliases")
             return fd
-        except BaseException:
+        except BaseException:  # noqa: BLE001 - always close the candidate fd, then re-raise
             os.close(fd)
             raise
 

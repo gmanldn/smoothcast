@@ -627,7 +627,7 @@ def main(argv: list[str] | None = None) -> None:
     def serve_extra(httpd: ThreadingHTTPServer, index: int) -> None:
         try:
             httpd.serve_forever()
-        except Exception:
+        except Exception:  # noqa: BLE001 - log any serve_forever exit, then re-raise to the task runtime
             log_event(f"HLS server {index} stopped unexpectedly", exc_info=True)
             raise
 
@@ -639,7 +639,7 @@ def main(argv: list[str] | None = None) -> None:
     def run_watchdog(owner_scope: task_runtime.Scope) -> None:
         try:
             _idle_watchdog(servers, owner_scope)
-        except Exception:
+        except Exception:  # noqa: BLE001 - log any watchdog exit, then re-raise to the task runtime
             log_event("HLS idle watchdog stopped unexpectedly", exc_info=True)
             raise
 

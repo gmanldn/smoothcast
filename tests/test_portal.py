@@ -2164,8 +2164,10 @@ def test_joined_room_does_not_retrigger_navigation_on_each_status():
     harness = r"""
 const assert=require("node:assert/strict");
 let writes=0,focuses=0;
+const location={hash:""};
+const window={};
 const elements={};
-for(const id of ["dashboard","uploadCard"]){
+for(const id of ["dashboard","uploadCard","login"]){
   let hidden=true;
   elements[id]={get hidden(){return hidden},set hidden(v){writes++;hidden=v}};
 }
@@ -2174,7 +2176,7 @@ const $=id=>elements[id];
 """
     scenario = r"""
 showJoinedRoom();showJoinedRoom();showJoinedRoom();
-assert.equal(writes,2);assert.equal(focuses,1);
+assert.equal(writes,3);assert.equal(focuses,1);
 """
     subprocess.run(["node", "-"], input=harness + script + scenario,
                    text=True, check=True, timeout=10)

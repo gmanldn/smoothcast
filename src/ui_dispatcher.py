@@ -38,7 +38,7 @@ class CoalescingDispatcher:
     def _schedule_flush(self) -> None:
         try:
             self._schedule(self._flush)
-        except Exception:
+        except Exception:  # noqa: BLE001 - reset flush state on any schedule failure, then re-raise
             with self._lock:
                 self._scheduled = False
                 self._pending.clear()

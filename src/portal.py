@@ -2440,10 +2440,10 @@ body:has(#dashboard:not([hidden])) #roomInvite .invite-how{font-size:.85rem}
 @media(max-width:360px){#homePanel .home-actions{grid-template-columns:minmax(0,1fr)}}
 /* Refresh-only first paint; no external asset or animation. */
 #scBoot[hidden]{display:none}
-#scBoot{position:fixed;inset:0;z-index:2147483647;display:grid;place-content:center;text-align:center;color:#fff;background:radial-gradient(ellipse at top left,#074baf,transparent 45%),radial-gradient(ellipse at bottom right,#0754b9,transparent 40%),#050d2b;font-family:system-ui,sans-serif}
+#scBoot{position:fixed;inset:0;z-index:2147483647;display:grid;place-content:center;text-align:center;color:var(--boot-title);background:radial-gradient(ellipse at top left,var(--boot-glow-from),transparent 45%),radial-gradient(ellipse at bottom right,var(--boot-glow-to),transparent 40%),var(--boot-bg);font-family:system-ui,sans-serif}
 #scBoot svg{width:clamp(76px,18vw,132px);height:auto;margin:0 auto 12px}
 #scBoot strong{font-size:clamp(2rem,7vw,4rem);letter-spacing:-.045em}
-#scBoot span{color:#b7d6ff;font-size:clamp(1rem,3vw,1.45rem)}
+#scBoot span{color:var(--boot-text);font-size:clamp(1rem,3vw,1.45rem)}
 html.sc-boot body>:not(#scBoot):not(script){visibility:hidden}
 html.sc-boot #scBoot{visibility:visible}
 </style><script id="scBootInit">
@@ -3249,7 +3249,7 @@ function renderPlaybackToggle(state){
 function showJoinedRoom(){
   const entering=$("dashboard").hidden;
   if(entering)$("dashboard").hidden=false;
-  $("login").hidden=true;
+  if(entering)$("login").hidden=true;
   if($("uploadCard").hidden)$("uploadCard").hidden=false;
   if(entering&&!location.hash)$("homeHeading").focus({preventScroll:true});
   if(window.scBootReady)window.scBootReady();
