@@ -1680,3 +1680,35 @@ def test_existing_cache_fetch_uses_official_url(tmp_path):
     cmd = run.calls[0]
     assert cmd[cmd.index("fetch") + 3] == A.ORIGIN
     assert "+refs/heads/develop:refs/heads/develop" in cmd
+
+
+def test_manual_update_candidate_and_eligibility_follow_live_local_policy(tmp_path, monkeypatch):
+    """A manual reboot must not silently select a different CI policy."""
+    installed = tmp_path / "install"
+    stage = tmp_path / "stage"
+    running, green, latest = "a" * 40, "b" * 40, "c" * 40
+    policy = {"required": True}
+    calls = []
+    monkeypatch.setattr(A, "setting_requires_ci", lambda root: policy["required"])
+    monkeypatch.setattr(A, "latest_qualified_tip",
+                        lambda root, sha: calls.append(("green", root, sha)) or green)
+    monkeypatch.setattr(A, "latest_tip", lambda: calls.append(("tip",)) or latest)
+    monkeypatch.setattr(A, "qualified_regression",
+                        lambda sha: calls.append(("verdict", sha)) or sha == green)
+    assert A.update_tip(installed, stage, running) == green
+    assert A.update_eligible(installed, green)
+    assert not A.update_eligible(installed, latest)
+    policy["required"] = False
+    calls.clear()
+    assert A.update_tip(installed, stage, running) == latest
+    assert A.update_eligible(installed, latest)
+    assert calls == [("tip",)]
+    policy["required"] = True
+    assert not A.update_eligible(installed, latest)
+
+
+def test_installed_button_uses_shared_update_policy():
+    source = (Path(__file__).resolve().parents[1] / "src" / "cast_portal_host.py").read_text(
+        encoding="utf-8")
+    assert "auto_update.update_tip(install_root, stage_root, version.RUNNING_REVISION)" in source
+    assert "auto_update.update_eligible(install_root, tip)" in source
