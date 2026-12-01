@@ -915,6 +915,11 @@ def demo_journey(app, window) -> None:
     window.seek_to(5.0)
     _settle(window, lambda: not window.busy, 20)
     pump(0.5)
+    # The restart briefly outruns the receiver's new LOAD status; wait for the
+    # app to re-establish ownership of its own new HLS URL before stopping.
+    _settle(window, lambda: not window.busy and not window.external
+            and window.session is not None, 30)
+    pump(0.5)
     check("seek finishes and the session survives", window.session is not None and not window.busy)
     window.stop_stream()
     _settle(window, lambda: window.session is None and not window.busy, 20)
