@@ -18,6 +18,7 @@ from urllib.parse import urlencode, urlsplit
 
 import federated_search
 import house_fetch
+import lan_budget
 import library_browse
 import lan_guard
 import mesh_files
@@ -107,10 +108,14 @@ class MeshLibrary:
     def __init__(self, indexer, *, store: replica_store.ReplicaStore | None = None,
                  fetcher: PeerFetcher | None = None,
                  busy: Callable[[], bool] = lambda: False,
-                 clock: Callable[[], float] = time.time) -> None:
+                 clock: Callable[[], float] = time.time,
+                 budget: lan_budget.SharedBudget | None = None) -> None:
         self.indexer = indexer
         self.store = store or replica_store.ReplicaStore()
         self.fetcher = fetcher or PeerFetcher()
+        # Optional shared per-interface budget; None leaves background copies
+        # unpaced (the pre-#1243 behaviour) until a caller supplies one.
+        self._budget = budget
         self.manager = replica_manager.ReplicaManager(
             self.store, self.fetcher, clock=clock, busy=busy)
         self.search_service = federated_search.FederatedSearch(
@@ -213,13 +218,20 @@ class MeshLibrary:
 
     def fetch_remote(self, key: str, source: dict, cancelled: Callable[[], bool] = lambda: False,
                      budget_gb: float = 20.0, keep: set[str] | None = None) -> Path:
-        """Copy the file into the house cache (verified), trying other computers on failure."""
+        """Copy the file into the house cache (verified), trying other computers on failure.
+
+        When a shared :class:`lan_budget.SharedBudget` was supplied, each socket
+        read is admitted against the interface credit so a bulk copy cannot
+        starve control or playback on a saturated link.
+        """
         candidates = [source] + [s for s in self.remote_sources(key) if s["origin"] != source["origin"]]
         failure: house_fetch.FetchError | None = None
+        admit = self._budget.admit if self._budget is not None else None
         for candidate in candidates:
             try:
                 path = house_fetch.fetch(candidate["url"], key, self.cache_dir,
-                                         suffix=candidate["suffix"], cancelled=cancelled)
+                                         suffix=candidate["suffix"], cancelled=cancelled,
+                                         admit_read=admit)
             except house_fetch.FetchError as exc:
                 if cancelled():
                     raise
