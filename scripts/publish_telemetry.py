@@ -12,6 +12,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+import developer_command_telemetry  # noqa: E402
 import error_tail  # noqa: E402
 import errors  # noqa: E402
 import install_store  # noqa: E402
@@ -82,17 +83,20 @@ def snapshot(db=None, log=None):
     # Attribute telemetry to the code this process loaded at startup. The
     # checkout may have been replaced while this scheduled process was alive.
     sha = version.RUNNING_REVISION
-    return {"observed_at": int(time.time()),
+    now = int(time.time())
+    target = Path(db) if db is not None else install_store.database_path()
+    return {"observed_at": now,
             "build_sha": sha if re.fullmatch(r"[0-9a-f]{40}", sha) else "",
             "activity": {k: min(2000, v) for k, v in counts.items() if k in EVENTS},
-            "control_timing": _control_timing(db),
+            "control_timing": _control_timing(db, observed_at=now),
+            "command_timing": developer_command_telemetry.read(target, now),
             "errors": codes}
 
 
 def valid_snapshot(value):
-    if not isinstance(value, dict) or set(value) not in (
-            {"observed_at", "build_sha", "activity", "errors"},
-            {"observed_at", "build_sha", "activity", "errors", "control_timing"}):
+    required = {"observed_at", "build_sha", "activity", "errors"}
+    if (not isinstance(value, dict) or not required <= set(value)
+            or not set(value) <= required | {"control_timing", "command_timing"}):
         return False
     if type(value["observed_at"]) is not int or not 0 <= value["observed_at"] < 2**53:
         return False
@@ -133,6 +137,9 @@ def valid_snapshot(value):
                     or not all(bounded(count) for count in item["counts"])
                     or not bounded(item["max_ms"])):
                 return False
+    command = value.get("command_timing")
+    if command is not None and not developer_command_telemetry.valid(command, value["observed_at"]):
+        return False
     return True
 
 
@@ -145,7 +152,8 @@ def advance(ring, entry):
             or not valid_snapshot(entry)):
         raise ValueError("invalid telemetry ring")
     old = ring["snapshots"]
-    if old and all(old[-1][k] == entry[k] for k in entry if k != "observed_at"):
+    if old and ({k: v for k, v in old[-1].items() if k != "observed_at"}
+                == {k: v for k, v in entry.items() if k != "observed_at"}):
         return ring
     updated = {"schema": 1, "snapshots": (old + [entry])[-CAPACITY:]}
     while len(encode(updated)) > MAX_BYTES and len(updated["snapshots"]) > 1:
