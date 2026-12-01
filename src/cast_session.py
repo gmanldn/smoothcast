@@ -17,6 +17,7 @@ from cast_remote_url import RemoteUrlCastMixin
 from cast_session_controls import SessionControlsMixin
 
 import time
+import secrets
 
 import castctl
 import command_trace
@@ -898,7 +899,9 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
             self.external = False
             self.now_playing = state.file
             if state.file not in self.queue:
-                self.queue.append(state.file)
+                self._room_service.submit_queue(
+                    secrets.token_hex(8), "add", [state.file],
+                )
                 self._rebuild_queue()
             elapsed = max(0.0, time.time() - state.started_at) if state.started_at else 0.0
             self.tracker.start(
