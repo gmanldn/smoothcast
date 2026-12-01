@@ -4,16 +4,32 @@ Marks are first-write-wins, in milliseconds since this module was first
 imported (the first line of the GUI entry module, so it excludes ~30 ms of
 interpreter boot). ``interactive`` is the first idle main-loop iteration after
 the first GTK paint completes. Stdlib only; safe to call from any thread.
+
+Being that first import also makes this the one place that runs before every
+application module is compiled, so the managed-generation bytecode policy is
+pinned here (#1883).
 """
 from __future__ import annotations
 
 import threading
 import time
 
+import managed_bytecode
+import paths
+
 BUDGET_MS = 800.0
 _T0 = time.monotonic()
 _marks: dict[str, float] = {}
 _lock = threading.Lock()
+
+# A process running from ``releases/<commit>`` must not keep the ``__pycache__``
+# its own imports write into that tree: a launcher older than that tolerance
+# reads those files as a dirty source, refuses the generation and boots the flat
+# install instead, so the app keeps opening a stale build while a newer one sits
+# staged and unused. Running here — before any application module is compiled —
+# keeps the generation exactly as the updater staged it. A source checkout or a
+# flat install has no release root and is untouched (#1883).
+managed_bytecode.install(__file__, paths.cache_dir())
 
 
 def mark(name: str) -> None:
