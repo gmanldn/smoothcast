@@ -1,11 +1,13 @@
 """End-to-end isolated git races for the private per-shipment PATCH allocator."""
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/ci"))
 import ship_patch
@@ -184,6 +186,22 @@ class PatchShipTests(unittest.TestCase):
         self.assertEqual(ship_patch.parsed((self.worker2 / "src/version.py").read_text()), (1, 2, 53))
         self.assertTrue((self.worker2 / "first.txt").exists())
         self.assertTrue((self.worker2 / "second.txt").exists())
+
+    def test_regenerated_shipment_patch_replays_the_exact_commit(self):
+        """A reconciled replay must reproduce the SHA the receipt promised.
+
+        The version-only commit is bound to its source, not the wall clock, so
+        rebuilding an unchanged slice after a lost push acknowledgement yields
+        the identical SHA instead of stranding the second one.
+        """
+        self.pending_code(self.worker1, "replay")
+        base = self.fetch(self.worker1)
+        first = ship_patch.assign_shipment_patch(self.worker1, base)
+        self.assertTrue(ship_patch.recover_private_patch(self.worker1, base))
+        # A slow replay (different clock) must regenerate the same commit.
+        with mock.patch.dict(os.environ, {"GIT_COMMITTER_DATE": "2030-01-01T00:00:00+00:00"}):
+            second = ship_patch.assign_shipment_patch(self.worker1, base)
+        self.assertEqual(first, second)
 
     def test_patch_parser_and_bounds(self):
         self.assertEqual(ship_patch.parsed("MAJOR = 1\nMINOR = 2\nPATCH = 7\n"),
