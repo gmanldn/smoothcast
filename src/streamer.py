@@ -963,6 +963,8 @@ def _transcode_outcome_event(outcome: str) -> tuple[str, str]:
         return "transcode_start", "started"
     if outcome == "stalled-retry-software":
         return "transcode_failure", "stalled"
+    if outcome == "cancelled":
+        return "transcode_stop", "stopped"
     return "transcode_failure", "failed"
 
 
