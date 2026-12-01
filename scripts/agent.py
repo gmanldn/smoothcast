@@ -555,8 +555,13 @@ def ranked_candidates(a: argparse.Namespace) -> tuple[list, list, list, set, str
     claims = active_claims(parse_events(recent), now)
     # Reuse the complete, bounded lease feed for a recent-shipment ranking hint.
     # Never fetch N issue histories just to choose one ticket.
-    shipped = {c.get("issue") or int((c.get("issue_url") or "0").rsplit("/", 1)[-1] or 0)
-               for c in recent if shipment_receipts(str(c.get("body") or ""))}
+    shipped = set()
+    by_issue: dict[int, list[dict]] = {}
+    for comment in recent:
+        number = comment.get("issue") or int((comment.get("issue_url") or "0").rsplit("/", 1)[-1] or 0)
+        by_issue.setdefault(number, []).append(comment)
+        if shipment_receipts(str(comment.get("body") or "")):
+            shipped.add(number)
     hot = hot_files()
     tiers = ["now", "next"] + (["later"] if a.later else [])
     pool, open_numbers = all_open_issue_pool(set(tiers))
@@ -566,6 +571,16 @@ def ranked_candidates(a: argparse.Namespace) -> tuple[list, list, list, set, str
         labels = set(issue["labels"])
         if labels & SKIP_LABELS and not a.include_skipped:
             continue
+        # A completed implementation awaiting tests belongs to reconciliation,
+        # not another coding agent. The label covers older receipts; the
+        # existing global feed also covers failed advisory label writes.
+        # Explicit selection remains available for stale or changed work.
+        if not a.include_skipped:
+            receipt = deferred_candidate(n, by_issue.get(n, []))
+            if ("awaiting-verification" in labels
+                    or (receipt is not None and receipt[1] == acceptance_digest(raw))):
+                skipped.append((n, "verification queue; run agent.py reconcile --check-tests"))
+                continue
         files = predicted_files(raw.get("body") or "")
         if a.lane and not any(f.startswith(a.lane) or a.lane in f for f in files):
             continue
@@ -2415,7 +2430,12 @@ def cmd_reconcile(a: argparse.Namespace) -> int:
     for number in numbers[:max(1, min(a.limit, 30))]:
         ready = _closure_ready(number, tested) if run else None
         if not ready:
-            print(f"#{number}: WAIT — missing green CI, stale receipt, or active claim")
+            if not run:
+                print(f"#{number}: WAIT — no exact-SHA green CI for review")
+            else:
+                print(f"#{number}: REVIEW — stale receipt, changed acceptance, "
+                      "new source, or active claim; inspect before explicit "
+                      f"agent.py start {number}")
             continue
         source, body = ready
         print(f"#{number}: REVIEW required tests at {tested[:12]} ({run})")

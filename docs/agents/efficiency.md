@@ -75,6 +75,20 @@ telemetry or token accounting. Do not install those from this repository.
    long sessions and avoid repeated model swaps when prompt caching matters.
    These are client behaviours, not runtime operations.
 
+## Keep implementation and verification separate
+
+Automatic `agent.py start` / `next` excludes tickets labelled
+`awaiting-verification` and current owner-authored deferred receipts visible
+in the existing claim feed, even if the advisory label write failed.
+No extra per-ticket history requests are needed. Dependencies remain open
+until verified closure. Use `python3 scripts/agent.py reconcile --check-tests`
+to reuse exact-SHA CI evidence across a bounded review batch. If acceptance,
+source or receipt has become stale, inspect the issue and explicitly
+`agent.py start N` to resume implementation; `next --include-skipped`
+is an inspection override. Do not rerun completed implementation just to
+obtain a fresh test result. Older labels are deliberately conservative;
+reconciliation or explicit selection is required to recover stale labels.
+
 ## Measurement, not estimated promises
 
 `python3 scripts/ci/usage_report.py --input usage.jsonl [--cohort A] [--json]`
