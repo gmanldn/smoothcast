@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import state_labels
+from smoothcast_assets import APP_ID, APP_NAME
 import pathlib
 import platform
 from dataclasses import dataclass
@@ -147,8 +148,8 @@ def root_values() -> dict[str, object]:
         "CanQuit": True,
         "CanRaise": True,
         "HasTrackList": False,
-        "Identity": "SmoothCast",
-        "DesktopEntry": "local.cast-control",
+        "Identity": APP_NAME,
+        "DesktopEntry": APP_ID,
         "SupportedUriSchemes": [],
         "SupportedMimeTypes": [],
     }
