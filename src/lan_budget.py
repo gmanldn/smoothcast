@@ -253,3 +253,31 @@ class CreditBucket:
                     return grant
             self._sleep(self._poll)
 
+    def status(self) -> dict:
+        """Bounded read-only snapshot for diagnostics; never performs I/O.
+
+        ``reason`` is ``"ready"`` when a background read can proceed at once and
+        ``"waiting"`` while credit refills; ``bytes_per_s`` is the background
+        share left after the withheld control/playback reserve.
+        """
+        with self._lock:
+            self._refill()
+            credit = int(self._credit)
+        return {
+            "reason": "ready" if credit >= 1 else "waiting",
+            "bytes_per_s": self._background_bps,
+            "reserve_bps": self._reserve_bps,
+            "burst_bytes": self._burst,
+            "credit_bytes": credit,
+        }
+
+    def eta_s(self, requested: int) -> float:
+        """Seconds until ``requested`` bytes (capped at one burst) can be granted."""
+        if type(requested) is not int or requested <= 0:
+            raise ValueError("invalid read request")
+        target = min(requested, self._burst)
+        with self._lock:
+            self._refill()
+            credit = self._credit
+        return 0.0 if credit >= target else (target - credit) / self._background_bps
+

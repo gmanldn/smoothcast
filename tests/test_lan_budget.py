@@ -259,3 +259,26 @@ def test_credit_bucket_rejects_invalid_request(requested):
     with pytest.raises(ValueError, match="invalid read request"):
         bucket_.admit(requested, lambda: False)
 
+
+def test_credit_bucket_reports_reason_rate_reserve_and_eta():
+    clock = FakeClock()
+    bucket_ = bucket(clock, rate_bps=1000, reserve_bps=400, burst_bytes=100, poll_s=0.05)
+    assert bucket_.status() == {
+        "reason": "waiting", "bytes_per_s": 600, "reserve_bps": 400,
+        "burst_bytes": 100, "credit_bytes": 0,
+    }
+    assert bucket_.eta_s(100) == pytest.approx(100 / 600)
+    assert bucket_.eta_s(1000) == pytest.approx(100 / 600)   # capped at one burst
+    clock.t += 0.2                                            # 120 B accrued, capped at the burst
+    assert bucket_.status()["reason"] == "ready"
+    assert bucket_.status()["credit_bytes"] == 100
+    assert bucket_.eta_s(100) == 0.0
+
+
+@pytest.mark.parametrize("requested", [0, -1, True, 1.5, "x"])
+def test_credit_bucket_eta_rejects_invalid_request(requested):
+    clock = FakeClock()
+    bucket_ = bucket(clock, rate_bps=1000, burst_bytes=100)
+    with pytest.raises(ValueError, match="invalid read request"):
+        bucket_.eta_s(requested)
+
