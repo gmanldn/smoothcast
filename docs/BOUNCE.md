@@ -52,6 +52,13 @@ to repeat). It never uses the working directory, so a dirty or missing checkout 
    the installed Linux systemd timer is present; it is unavailable on the `main`
    channel because this timer currently follows `develop`.
 
+The hosted exact-SHA regression wait remains on by default. For a local,
+consented `develop` install that should advance on its own checks, set
+`{"require_hosted_ci": false}` in `auto_update_policy.json` beside `config.json`.
+This skips only the hosted wait: the exact origin SHA, staged source/runtime
+health and ancestry checks, transfer/playback safety, and rollback protections
+still apply. Missing, malformed or unreadable policy keeps the hosted wait on.
+
 **UNVERIFIED:** no real switch has been run on a live node; Linux/systemd only; the relaunch needs the
 timer's session to have display variables. The portal and mesh listener live in the primary, so peers
 see this node drop and rejoin during the restart (install time is not yet measured or pre-staged).

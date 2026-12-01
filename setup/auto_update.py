@@ -400,7 +400,7 @@ def automatic_retry_blocked(installed: Path, tip: str) -> bool:
 
 def run_once(installed: Path, *, stage_root: Path, facts, flip, apply, enabled: bool = True,
              tip_fn=latest_tip, stage_fn=stage_candidate, verdict_fn=None,
-             probe_fn=health_probe, validate_fn=None, log=print) -> str:
+             probe_fn=health_probe, validate_fn=None, require_ci: bool = True, log=print) -> str:
     """Check, stage and (only when the gate allows) switch. Returns the action taken.
 
     ``facts(installed)`` -> dict(running_commit, primaries, playback, handoff_ok, transfers);
@@ -443,10 +443,16 @@ def run_once(installed: Path, *, stage_root: Path, facts, flip, apply, enabled: 
     if not healthy:
         log("SmoothCast update: staged build failed the GUI-free health probe; current build kept.")
         return "wait"
-    try:
-        qualified = bool(verdict_fn(tip)) if verdict_fn is not None else False
-    except Exception:  # noqa: BLE001 - an unavailable verdict must defer activation
-        qualified = False
+    if require_ci:
+        try:
+            qualified = bool(verdict_fn(tip)) if verdict_fn is not None else False
+        except Exception:  # noqa: BLE001 - an unavailable verdict must defer activation
+            qualified = False
+    else:
+        # Local policy skips hosted latency only; the exact source SHA, local
+        # health probe and staged integrity/ancestry validation remain required.
+        qualified = True
+        log("SmoothCast update: hosted regression wait disabled by local policy; local checks remain required.")
     record_verdict(Path(stage_root), tip, qualified)
     if qualified and validate_fn is not None:
         if not validate_fn(stage, tip):
@@ -479,6 +485,8 @@ def run_once(installed: Path, *, stage_root: Path, facts, flip, apply, enabled: 
 # ---- real wiring (Linux): facts, cooperative handoff, install, relaunch ----------------------
 
 SETTING = "auto_update_installed"      # config.json; requires explicit user consent
+CI_POLICY_FILE = "auto_update_policy.json"  # per-install override; default remains hosted CI
+CI_POLICY_SETTING = "require_hosted_ci"
 UNIT = "smoothcast-update"
 
 
@@ -491,6 +499,20 @@ def setting_enabled(installed: Path) -> bool:
                 and cfg.get("update_channel", "develop") == "develop")
     except (OSError, ValueError, ImportError):
         return False
+
+
+def setting_requires_ci(installed: Path) -> bool:
+    """Honor a local override only for an enabled, consented develop installation."""
+    import json
+    if not setting_enabled(installed):
+        return True
+    try:
+        import paths
+        cfg = json.loads((paths.config_dir() / CI_POLICY_FILE).read_text(encoding="utf-8"))
+        value = cfg.get(CI_POLICY_SETTING, True) if isinstance(cfg, dict) else True
+        return value if type(value) is bool else True
+    except (OSError, ValueError, ImportError):
+        return True
 
 
 def qualified_handoff(installed: Path) -> bool:
@@ -1197,7 +1219,7 @@ def pid_alive(pid: int) -> bool:
 def apply_staged(installed: Path, tip: str, *, wait_pid: int | None = None, stage_root: Path | None = None,
                  wait_s: float = 45.0, alive=pid_alive, sleep=time.sleep, install=None,
                  launch_app=None, verdict_fn=None, probe_fn=health_probe, validate_fn=None,
-                 ready=None, primaries=None, log=print) -> bool:
+                 ready=None, primaries=None, require_ci: bool = True, log=print) -> bool:
     """Detached helper: wait for the GUI that asked, install the staged build, relaunch. Never kills anything.
 
     A failed install still relaunches the previous build (the installer rolls itself back).
@@ -1208,15 +1230,17 @@ def apply_staged(installed: Path, tip: str, *, wait_pid: int | None = None, stag
         import paths
         stage_root = paths.cache_dir() / "staged-develop"
     stage = Path(stage_root) / tip[:12]
-    if verdict_fn is not None:
+    if require_ci:
         try:
-            qualified = bool(verdict_fn(tip))
+            qualified = bool(verdict_fn(tip)) if verdict_fn is not None else False
         except Exception:  # noqa: BLE001 - an unavailable verdict must not install
             qualified = False
         record_verdict(Path(stage_root), tip, qualified)
         if not qualified:
             log("SmoothCast update: exact-SHA regression verdict is not green; nothing changed.")
             return False
+    else:
+        record_verdict(Path(stage_root), tip, True)
     if not stage.is_dir():
         log("SmoothCast update: the staged build is missing; nothing changed.")
         return False
@@ -1303,6 +1327,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--installed", default=str(Path(__file__).resolve().parents[1]))
     args = parser.parse_args(argv)
     installed = Path(args.installed).resolve()
+    require_ci = setting_requires_ci(installed)
     if not sys.platform.startswith("linux"):
         print("SmoothCast update: automatic updates are Linux-only for now (UNVERIFIED elsewhere).")
         return 0
@@ -1341,20 +1366,24 @@ def main(argv: list[str] | None = None) -> int:
                                              ready=signal_ready if args.ready_fd is not None else None,
                                              primaries=lambda: launch.gui_instances(all_installations=True),
                                              verdict_fn=qualified_regression,
+                                             require_ci=require_ci,
                                              probe_fn=lambda stage: health_probe(stage, installed=installed),
                                              validate_fn=lambda stage, tip: validate_staged(
                                                  stage, tip, selected_revision(installed))) else 1
                 if args.run:
                     import paths
                     stage_root = paths.cache_dir() / "staged-develop"
+                    tip_fn = (lambda: latest_qualified_tip(stage_root, selected_revision(installed))) \
+                        if require_ci else latest_tip
                     run_once(installed, stage_root=stage_root, facts=gather_facts,
-                             tip_fn=lambda: latest_qualified_tip(stage_root, selected_revision(installed)),
+                             tip_fn=tip_fn,
                              flip=lambda s, t: handoff_and_install(installed, s, t),
                              apply=lambda s, t: install_idle(installed, s, t), enabled=setting_enabled(installed),
                              verdict_fn=qualified_regression,
                              probe_fn=lambda stage: health_probe(stage, installed=installed),
                              validate_fn=lambda stage, tip: validate_staged(
-                                 stage, tip, selected_revision(installed)))
+                                 stage, tip, selected_revision(installed)),
+                             require_ci=require_ci)
                     return 0
         except OSError as exc:
             print(f"SmoothCast update: transaction unavailable ({exc}); current build kept.")
