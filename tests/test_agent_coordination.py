@@ -1027,3 +1027,25 @@ def test_claim_exports_only_confirmed_same_issue_comments(monkeypatch):
     args = agent.build_parser().parse_args(["claim", "584"])
     assert agent.cmd_claim(args) == 0
     assert [c["id"] for c in args.confirmed_comments] == [10, 20, 55]
+
+
+def test_issue_routes_are_independent_of_product_regression_authority(monkeypatch):
+    monkeypatch.setattr(agent, "ISSUE_REPO", "owner/test-ledger")
+    calls = []
+    sha = "a" * 40
+
+    def gh(*args):
+        endpoint = args[0]
+        calls.append(endpoint)
+        if "/actions/" in endpoint:
+            return {"total_count": 1, "workflow_runs": [
+                {"head_sha": sha, "head_branch": "develop", "event": "push",
+                 "status": "completed", "conclusion": "success", "id": 11}]}
+        return []
+
+    monkeypatch.setattr(agent, "gh", gh)
+    assert agent.issue_comments(584) == []
+    assert agent.recent_comments() == []
+    assert agent.regression_run(sha) == f"https://github.com/{agent.REPO}/actions/runs/11"
+    assert all(x.startswith("repos/owner/test-ledger/issues") for x in calls[:2])
+    assert calls[2].startswith(f"repos/{agent.REPO}/actions/")
