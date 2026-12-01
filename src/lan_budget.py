@@ -1,16 +1,20 @@
-"""Pure, bounded transfer budget for LAN pacing (#1243 slice 1).
+"""Pure, bounded transfer budget for LAN pacing (#1243 slices 1-2).
 
-GTK-free and I/O-free: measured signals in, a bounded send budget out. A peer
-with no measurement is UNKNOWN, never assumed zero; an unhealthy peer is
-throttled toward the reserve floor, never starved. Sampling is bounded so a busy
-control loop cannot spin, and the rate is always clamped to
-``[floor_bps, ceiling_bps]``. It never invents bandwidth and never performs I/O.
+GTK-free and network-free: measured signals in, a bounded send budget out, and a
+shared credit bucket that paces background reads. A peer with no measurement is
+UNKNOWN, never assumed zero; an unhealthy peer is throttled toward the reserve
+floor, never starved. Sampling is bounded so a busy control loop cannot spin, and
+the rate is always clamped to ``[floor_bps, ceiling_bps]``. It never invents
+bandwidth and never performs network I/O; the bucket's wait uses an injected
+sleep so tests stay deterministic.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
 import math
-from typing import Literal
+import threading
+import time
+from typing import Callable, Literal
 
 State = Literal["unknown", "healthy", "congested", "unhealthy"]
 DEFAULT_FLOOR_BPS = 64 * 1024
@@ -20,6 +24,7 @@ STALE_SAMPLE_S = 5.0         # discard old measurements after a quiet interval
 EWMA_WEIGHT = 0.25           # weight of the newest throughput sample
 RTT_EXCESS_FACTOR = 2.0      # RTT this far above the monotonic baseline is congestion
 RTT_EXCESS_SLACK_S = 0.05    # ignore sub-50 ms jitter
+DEFAULT_CREDIT_POLL_S = 0.02  # bound each cancellable wait between credit refills
 
 
 @dataclass(frozen=True)
@@ -165,4 +170,86 @@ def max_min_share(demands: dict[str, int], ceiling: int) -> dict[str, int]:
         result[key] += 1
         remaining -= 1
     return result
+
+
+class CreditBucket:
+    """Shared, bounded send credit for one bottleneck (for example one interface).
+
+    Background copies draw credit before each socket read so a bulk transfer
+    cannot oversubscribe a saturated link. Credit accrues at the background rate
+    (``rate_bps`` minus ``reserve_bps``, the capacity withheld for control and
+    playback) and is capped at ``burst_bytes`` so a paused flow cannot bank
+    unbounded send rights. Matching ``house_fetch``'s optional ``admit_read``
+    seam, :meth:`admit` waits on the caller's worker thread until a whole grant
+    is available, then returns a positive grant no larger than the request, or
+    ``0`` when cancelled. It must never be called on the GUI or urgent mesh
+    thread. Time, waiting and the lock are injected so tests are deterministic.
+    """
+
+    def __init__(self, *, rate_bps: int, burst_bytes: int, reserve_bps: int = 0,
+                 clock: Callable[[], float] = time.monotonic,
+                 sleep: Callable[[float], None] = time.sleep,
+                 poll_s: float = DEFAULT_CREDIT_POLL_S,
+                 lock: threading.Lock | None = None) -> None:
+        if (type(rate_bps) is not int or rate_bps <= 0
+                or type(burst_bytes) is not int or burst_bytes <= 0
+                or type(reserve_bps) is not int or not 0 <= reserve_bps < rate_bps
+                or type(poll_s) not in (int, float)
+                or not math.isfinite(poll_s) or poll_s <= 0):
+            raise ValueError("invalid credit bucket bounds")
+        self._rate_bps = rate_bps
+        self._reserve_bps = reserve_bps
+        self._background_bps = rate_bps - reserve_bps
+        self._burst = burst_bytes
+        self._clock = clock
+        self._sleep = sleep
+        self._poll = poll_s
+        self._lock = lock if lock is not None else threading.Lock()
+        self._credit = 0.0
+        self._last = clock()
+
+    @property
+    def rate_bps(self) -> int:
+        return self._rate_bps
+
+    @property
+    def reserve_bps(self) -> int:
+        return self._reserve_bps
+
+    @property
+    def background_bps(self) -> int:
+        return self._background_bps
+
+    @property
+    def burst_bytes(self) -> int:
+        return self._burst
+
+    def _refill(self) -> None:
+        now = self._clock()
+        elapsed = now - self._last
+        self._last = now
+        if elapsed > 0:
+            self._credit = min(float(self._burst),
+                               self._credit + elapsed * self._background_bps)
+
+    def admit(self, requested: int, cancelled: Callable[[], bool]) -> int:
+        """Reserve up to ``requested`` bytes, waiting cancellably for a whole grant.
+
+        Returns a positive grant no larger than ``requested`` (and no larger than
+        one burst), or ``0`` when ``cancelled()`` becomes true before a grant is
+        ready. Raises ``ValueError`` for a non-positive or non-integer request.
+        """
+        if type(requested) is not int or requested <= 0:
+            raise ValueError("invalid read request")
+        target = min(requested, self._burst)
+        while True:
+            if cancelled():
+                return 0
+            with self._lock:
+                self._refill()
+                if self._credit >= target:
+                    grant = min(requested, int(self._credit))
+                    self._credit -= grant
+                    return grant
+            self._sleep(self._poll)
 

@@ -22,6 +22,22 @@ from test_room_conformance import RoomHarness
 DATA = os.urandom(2_300_000)
 
 
+class _FakeClock:
+    """Deterministic monotonic clock whose ``sleep`` advances it by the span."""
+
+    def __init__(self):
+        self.t = 0.0
+        self.sleeps = []
+
+    def now(self):
+        return self.t
+
+    def sleep(self, seconds):
+        self.sleeps.append(seconds)
+        self.t += seconds
+
+
+
 @pytest.fixture
 def origin(tmp_path):
     lib = tmp_path / "lib"
@@ -296,3 +312,17 @@ def test_invalid_copy_credit_fails_closed(origin, invalid):
         hf.fetch(url, key, cache, min_free=0,
                  admit_read=lambda requested, cancelled: invalid)
     assert not hf.cache_path(cache, key, ".bin").exists()
+
+
+def test_copy_reads_can_be_paced_by_a_shared_credit_bucket(origin):
+    from lan_budget import CreditBucket
+
+    url, key, cache = origin
+    clock = _FakeClock()
+    bucket = CreditBucket(rate_bps=100_000_000, burst_bytes=65_536,
+                          clock=clock.now, sleep=clock.sleep, poll_s=0.02)
+    path = hf.fetch(url, key, cache, suffix=".mkv", min_free=0, admit_read=bucket.admit)
+    assert path.read_bytes() == DATA
+    assert clock.sleeps                          # a bulk copy waited for credit
+    assert max(clock.sleeps) <= 0.02
+
