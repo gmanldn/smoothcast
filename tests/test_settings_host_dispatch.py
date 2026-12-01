@@ -187,3 +187,54 @@ def test_web_rotation_select_preserves_integer_preference_type():
     assert settings_catalog.validate_host_setting("rotation", "90") == ("rotation", 90)
     with pytest.raises(settings_catalog.HostSettingError, match="listed options"):
         settings_catalog.validate_host_setting("rotation", "91")
+
+
+
+@pytest.mark.parametrize("failure", [ImportError, OSError, SyntaxError])
+def test_installed_updater_bootstrap_failure_never_falls_back_to_checkout(tmp_path, monkeypatch, failure):
+    import update_action
+    import update_managed
+
+    monkeypatch.setattr(cast_portal_host, "__file__", str(tmp_path / "src" / "cast_portal_host.py"))
+
+    def fail(*args):
+        raise failure("private bootstrap error")
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("installed runtime selected the checkout updater")
+
+    monkeypatch.setattr(update_managed, "_load_setup_module", fail)
+    monkeypatch.setattr(update_action, "UpdateRunner", forbidden)
+    window = _window()
+    controller = cast_portal_host.PortalHostController(window)
+    controller._attach_update_runner()
+    runner = window.update_runner
+    assert runner is window._portal.server.update_runner
+    assert runner.check()["state"] == "blocked"
+    assert not runner.snapshot()["can_update"]
+    assert "private bootstrap error" not in runner.snapshot()["message"]
+    assert not runner.apply(confirmed=True)["ok"]
+
+
+def test_checkout_still_selects_checkout_updater(tmp_path, monkeypatch):
+    import update_action
+    import update_managed
+
+    (tmp_path / ".git").mkdir()
+    monkeypatch.setattr(cast_portal_host, "__file__", str(tmp_path / "src" / "cast_portal_host.py"))
+
+    def forbidden(*args):
+        pytest.fail("checkout selected the installed updater")
+
+    monkeypatch.setattr(update_managed, "_load_setup_module", forbidden)
+    selected = []
+
+    def checkout(root, **kwargs):
+        selected.append(root)
+        return object()
+
+    monkeypatch.setattr(update_action, "UpdateRunner", checkout)
+    window = _window()
+    cast_portal_host.PortalHostController(window)._attach_update_runner()
+    assert selected == [tmp_path]
+    assert window.update_runner is window._portal.server.update_runner

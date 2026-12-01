@@ -1244,10 +1244,15 @@ def test_application_wires_portal_into_home_screen_and_closes_it():
     assert "self._refresh_portal()" not in methods["__init__"]
     assert 'plan.run("portal", w._stop_portal' in methods["_on_close"]
     assert "_sync_portal_activity_timer" in methods["_refresh_portal"]
-    assert "room.snapshot()" in methods["_refresh_portal_activity"]
-    assert "In room:" in methods["_refresh_portal_activity"]
-    assert "peer_discovery_available" in methods["_refresh_portal_activity"]
-    assert "peer_discovery_ui.refresh_peer_links" in methods["_refresh_portal_activity"]
+    # Room activity is dispatched by ``_refresh_portal_activity`` and rendered
+    # by ``_apply_portal_activity``. Assert across both so moving the rendering
+    # between the portal-host mixins does not break this wiring check (#1929).
+    activity = "".join(methods.get(name, "") for name in
+                       ("_refresh_portal_activity", "_apply_portal_activity"))
+    assert "room.snapshot()" in activity
+    assert "In room:" in activity
+    assert "peer_discovery_available" in activity
+    assert "peer_discovery_ui.refresh_peer_links" in activity
     queue_actions = methods["_portal_queue_action"]
     for operation in ("queue_add", "queue_remove", "queue_move", "queue_play",
                       "queue_clear", "next", "previous"):

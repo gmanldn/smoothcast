@@ -20,6 +20,7 @@ import audio_delay
 import capability_gate
 import cast_failure_code
 import castctl
+import command_trace
 import direct_probe
 import dlna
 import errors
@@ -41,12 +42,15 @@ import task_runtime
 
 
 class CastPathMixin:
+    @command_trace.traced("desktop", "cast")
     def _cast_path(self, path: pathlib.Path, offset: float | None = None) -> str | None:
         """Submit cast preparation; return a safe reason for immediate rejection.
 
         None means the background preparation was submitted, not that the
         receiver is playing. Desktop callers already receive toast feedback.
         """
+        from command_trace import stage as trace_stage
+
         import install_store  # deferred: keep the SQLite activity store out of the GUI start path (#463)
         install_store.record_event("cast_start")
         # None resumes; zero rewinds.
@@ -54,10 +58,12 @@ class CastPathMixin:
             offset, watch_history.saved_position(
                 self.cfg, path, fingerprint.KEYS.get(path)))
         if self.busy:
+            trace_stage("rejected", code=409)
             reason = "Hold on — finishing the last command"
             self.toast(reason)
             return reason
         if not self._device().strip():
+            trace_stage("rejected", code=400)
             reason = "Choose a room receiver before casting"
             self.toast(reason, error=True)
             return reason
@@ -90,6 +96,7 @@ class CastPathMixin:
         # Publish cancellability for Cast as well as DLNA before worker submission.
         self._refresh_controls()
         if device.startswith("DLNA · ") and renderer is None:
+            trace_stage("rejected", code=404)
             reason = "DLNA receiver is not currently discovered; scan your network again"
             self._cast_preflight_failed(reason)
             return reason
@@ -111,6 +118,7 @@ class CastPathMixin:
         # defer automatic directory scanning to the cast worker.
         picked_subs_path = self._resolve_subs(path) if subs_mode == "pick" else None
         if subs_mode == "pick" and picked_subs_path is None:
+            trace_stage("rejected", code=422)
             reason = "Selected subtitle file is missing or unsupported; choose a valid .srt"
             self._cast_preflight_failed(reason)
             return reason
@@ -273,6 +281,7 @@ class CastPathMixin:
             if (prewarm_fingerprint is not None and
                     queue_metadata.file_fingerprint(path) != prewarm_fingerprint):
                 raise UserFacingError("The queued film changed. Try casting it again.", code="media.changed")
+            trace_stage("fenced")  # media and target checks completed before handoff
             if previous is not None:
                 previous_state = previous.state
                 if (previous.mode == "transcode" and previous_state is not None
@@ -554,6 +563,7 @@ class CastPathMixin:
             self._poll_device()
 
         def failed(message):
+            trace_stage("rejected")  # worker failure, not necessarily receiver refusal
             if attempt is not getattr(self, "_playback_attempt", None):
                 if getattr(self, "_dlna_cancel", None) is cancel:
                     # Stop invalidates the attempt token but still owns this
@@ -588,5 +598,6 @@ class CastPathMixin:
                 self._cast_failed(message)
 
         self._cast_starting = True
+        trace_stage("dispatched")
         Async.run(work, done=done, failed=failed, domain="cast_start")
         return None

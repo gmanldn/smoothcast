@@ -139,6 +139,23 @@ def local_video_runtime(app, window) -> None:
             "-shortest", "-c:v", "libx264", "-pix_fmt", "yuv420p",
             "-c:a", "aac", "-y", str(clip),
         ], check=True, capture_output=True, timeout=30)
+        # Two distinct tiny waiting clips exercise the real queue alongside playback.
+        waiting = [folder / "waiting-red.mp4", folder / "waiting-blue.mp4"]
+        for path, color in zip(waiting, ("red", "blue")):
+            subprocess.run([
+                "ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi",
+                "-i", f"color=c={color}:s=160x90:r=10:d=1",
+                "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                "-threads", "1", "-y", str(path),
+            ], check=True, capture_output=True, timeout=10)
+        paths = [str(clip), *(str(path) for path in waiting)]
+        window.open_paths(paths)
+        pump(0.2)
+        check("three generated clips enter the real queue in order",
+              list(window.queue) == paths)
+        if list(window.queue) != paths:
+            return
+        window.set_selection(paths[0])
         # Keep the generated audio stream silent; this private display must not
         # make sound on a developer's machine.
         prepared = window._on_local_prepared
@@ -171,6 +188,14 @@ def local_video_runtime(app, window) -> None:
         check("first playback advances decoded media time",
               stream.get_playing() and stream.get_timestamp() >= 250_000,
               str(stream.get_timestamp()))
+        # Mutate only waiting entries, preserving the active local decoder.
+        check("reorder waiting clips", window._move_queue(2, -1)
+              and list(window.queue) == [paths[0], paths[2], paths[1]])
+        check("remove waiting clip", window._remove_queue(2)
+              and list(window.queue) == [paths[0], paths[2]])
+        check("queue edits retain selected local media and decoder",
+              window.selected_index == 0 and window._preview_path == paths[0]
+              and window._local_stream() is stream)
         window.seek_to(1.5)
         for _ in range(30):
             pump(0.05)
@@ -200,6 +225,10 @@ def local_video_runtime(app, window) -> None:
               str(stream.get_timestamp()))
         window._unload_local_video()
         check("cleanup releases the local media stream", window._local_stream() is None)
+        window.clear_queue()
+        check("clear queue leaves no stale selection or preview",
+              not window.queue and window.selected_index is None
+              and window._preview_path is None and window._local_stream() is None)
     finally:
         window._unload_local_video()
         shutil.rmtree(folder, ignore_errors=True)

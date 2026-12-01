@@ -69,6 +69,7 @@ class PortalHostController:
         import update_action
         import version
         cfg = getattr(w, "cfg", {}) or {}
+        channel = settings.UpdateSettings.from_config(cfg).channel
 
         def busy() -> bool:
             stream = getattr(w, "stream", None)
@@ -98,9 +99,6 @@ class PortalHostController:
                     "install_location", "install_summary", "launch",
                     "managed_activation", "managed_archive", "managed_generations",
                     "managed_probe", "managed_source", "managed_startup", "native_runtime")
-            except (ImportError, OSError):
-                auto_update = None
-            if auto_update is not None:
                 import update_installed
                 install_location = update_managed._load_setup_module(root / "setup", "install_location")
                 # A loaded release directory is immutable. The scheduler and
@@ -109,7 +107,7 @@ class PortalHostController:
                 stage_root = paths.cache_dir() / "staged-develop"
                 server.update_runner = w.update_runner = update_installed.InstalledRunner(
                     install_root, stage_root=stage_root,
-                    channel=settings.UpdateSettings.from_config(cfg).channel,
+                    channel=channel,
                     installed_rev=lambda _root: version.RUNNING_REVISION,
                     latest=lambda: auto_update.update_tip(install_root, stage_root, version.RUNNING_REVISION),
                     stage=auto_update.stage_candidate, busy=busy, intent=intent, quit_app=quit_app,
@@ -122,7 +120,10 @@ class PortalHostController:
                         and auto_update.health_probe(stage_root / tip[:12], installed=install_root)),
                     spawn_apply=lambda tip, pid: update_installed.spawn_apply(
                         install_root, tip, pid, code_root=root))
-                return
+            except Exception:  # noqa: BLE001 - failed installed bootstrap must not fall back to checkout mutation
+                server.update_runner = w.update_runner = update_action.UnavailableRunner(
+                    channel, "The installed update service is unavailable. Reopen SmoothCast or repair the installation.")
+            return
         repo, bounce = root, None
 
         def preserve() -> bool:
@@ -135,7 +136,7 @@ class PortalHostController:
             return bool(mod.qualified_handoff())
 
         server.update_runner = w.update_runner = update_action.UpdateRunner(
-            repo, channel=settings.UpdateSettings.from_config(cfg).channel,
+            repo, channel=channel,
             verify=cfg.get("verify_updates") is True, busy=busy, quit_app=quit_app,
             preserve=preserve, intent=intent, bounce=bounce)
 

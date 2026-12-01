@@ -1,4 +1,4 @@
-"""Self-update core for an installed node: check every ~10 min, stage, then flip when safe (#626/#579).
+"""Self-update core for an installed node: check every ~5 min, stage, then flip when safe (#626/#579).
 
 Everything here is independent of any working directory: the installed revision comes from the
 install's own marker, the latest from ``git ls-remote`` and the candidate from a fresh clone, so a
@@ -25,7 +25,7 @@ from pathlib import Path
 
 ORIGIN = "https://github.com/gmanldn/smoothcast.git"
 BRANCH = "refs/heads/develop"
-INTERVAL_S = 600.0
+INTERVAL_S = 300.0
 JITTER_S = 60.0
 MAX_BACKOFF_S = 3600.0
 QUIET_S = 120.0          # an upload/transfer file touched this recently means "in flight"
@@ -78,8 +78,184 @@ def record_verdict(stage_root: Path, sha: str, qualified: bool, *, now: float | 
     _write_stage_state(stage_root, state)
 
 
+def _tree_manifest(root: Path) -> tuple[dict, str | None]:
+    """Manifest of ordinary files under ``root`` for restart-scope comparison.
+
+    Reuses ``install_location.IGNORED`` (bytecode caches, the venv/runtime, Git
+    metadata, the build/source markers and tool caches) so a clone and an install
+    compare on loaded source only. A symlink, special file, unreadable file or any
+    staging bound fails safe with a reason. Mirrors ``managed_generations`` bounds.
+    """
+    import hashlib
+    import install_location
+    import managed_generations as mg
+    import stat as stat_module
+
+    def excluded(name: str) -> bool:
+        return name in install_location.IGNORED or name.endswith(".pyc")
+
+    root = Path(root)
+    if root.is_symlink() or not root.is_dir():
+        return {}, "unreadable"
+    manifest: dict[str, dict] = {}
+    total = 0
+    try:
+        for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+            rel_dir = os.path.relpath(dirpath, root)
+            rel_dir = "" if rel_dir == "." else rel_dir.replace(os.sep, "/")
+            kept = []
+            for name in dirnames:
+                if excluded(name):
+                    continue
+                if (Path(dirpath) / name).is_symlink():
+                    return {}, "unreadable"
+                kept.append(name)
+            dirnames[:] = kept
+            for name in filenames:
+                if excluded(name):
+                    continue
+                relative = f"{rel_dir}/{name}" if rel_dir else name
+                path = Path(dirpath) / name
+                info = path.lstat()
+                if stat_module.S_ISLNK(info.st_mode) or not stat_module.S_ISREG(info.st_mode):
+                    return {}, "unreadable"
+                if info.st_size > mg.MAX_FILE_BYTES or len(manifest) + 1 > mg.MAX_FILES:
+                    return {}, "oversized"
+                digest = hashlib.sha256()
+                size = 0
+                with path.open("rb") as handle:
+                    while block := handle.read(mg.BUFFER):
+                        size += len(block)
+                        if size > mg.MAX_FILE_BYTES:
+                            return {}, "oversized"
+                        digest.update(block)
+                total += size
+                if total > mg.MAX_TOTAL_BYTES:
+                    return {}, "oversized"
+                if size != info.st_size:
+                    return {}, "unreadable"
+                manifest[relative] = {"size": size, "sha256": digest.hexdigest()}
+    except OSError:
+        return {}, "unreadable"
+    return manifest, None
+
+
+
+def _running_tree(installed: Path) -> tuple[Path | None, str | None]:
+    """The running build's file root and exact commit; flat installs use the tree root."""
+    import managed_activation
+    installed = Path(installed)
+    try:
+        active = managed_activation.read_active(installed)
+    except Exception:  # noqa: BLE001 - unreadable managed state is not a baseline
+        active = {}
+    commit = active.get("current") if isinstance(active, dict) else None
+    if isinstance(commit, str) and _SHA.fullmatch(commit):
+        release = installed / "releases" / commit
+        if release.is_dir() and not release.is_symlink():
+            return release, commit
+    try:
+        import checkout_refresh
+        revision = checkout_refresh.installed_revision(installed)
+    except Exception:  # noqa: BLE001 - a missing marker means no baseline, not a crash
+        revision = None
+    if isinstance(revision, str) and _SHA.fullmatch(revision):
+        return installed, revision
+    return None, None
+
+
+def _stage_reader(root: Path):
+    def read(relative: str) -> bytes | None:
+        import restart_scope
+        try:
+            with (Path(root) / relative).open("rb") as handle:
+                raw = handle.read(restart_scope.MAX_VERSION_BYTES + 1)
+        except OSError:
+            return None
+        return raw if len(raw) <= restart_scope.MAX_VERSION_BYTES else None
+    return read
+
+
+def _stage_commit(stage: Path) -> str | None:
+    commit = _stage_state(Path(stage).parent).get("commit")
+    if isinstance(commit, str) and _SHA.fullmatch(commit):
+        return commit
+    try:
+        import version
+        revision = version.read_checkout_revision(stage)
+    except Exception:  # noqa: BLE001 - an unreadable candidate has no identity
+        revision = None
+    return revision if isinstance(revision, str) and _SHA.fullmatch(revision) else None
+
+
+def scope_for_stage(installed: Path, stage: Path) -> dict:
+    """Advisory restart-scope verdict for a staged candidate against the running build.
+
+    Pure display/decision data from the #1971 classifier: it reads the two trees'
+    manifests plus ``src/version.py`` only, changes no activation behaviour, and
+    never raises. Unknown or unreadable input fails safe to ``core``.
+    """
+    import restart_scope
+    running_root, running_commit = _running_tree(Path(installed))
+    result = {"scope": restart_scope.SCOPE_CORE, "reason": "no_baseline", "total_changed": 0,
+              "core_paths": [], "scope_for": _stage_commit(Path(stage)),
+              "scope_against": running_commit}
+    if running_root is None or running_commit is None:
+        return result
+    old_manifest, old_error = _tree_manifest(running_root)
+    if old_error is not None:
+        result["reason"] = "oversized" if old_error == "oversized" else "unreadable_running_tree"
+        return result
+    new_manifest, new_error = _tree_manifest(Path(stage))
+    if new_error is not None:
+        result["reason"] = "oversized" if new_error == "oversized" else "unreadable_stage"
+        return result
+    verdict = restart_scope.classify(old_manifest, new_manifest,
+                                     read_old=_stage_reader(running_root),
+                                     read_new=_stage_reader(Path(stage)))
+    return {"scope": verdict.scope, "reason": verdict.reason,
+            "total_changed": verdict.total_changed, "core_paths": list(verdict.core_paths),
+            "scope_for": result["scope_for"], "scope_against": running_commit}
+
+
+def _bounded_scope(verdict: dict) -> dict:
+    core = verdict.get("core_paths")
+    core_paths = [str(path)[:200] for path in core if isinstance(path, str)][:20] \
+        if isinstance(core, (list, tuple)) else []
+    scope = verdict.get("scope")
+    total = verdict.get("total_changed")
+    return {"scope": scope if scope in ("none", "core") else "core",
+            "reason": str(verdict.get("reason") or "")[:64],
+            "total_changed": total if type(total) is int and total >= 0 else 0,
+            "core_paths": core_paths, "truncated": bool(isinstance(core, (list, tuple)) and len(core) > 20),
+            "scope_for": verdict.get("scope_for"), "scope_against": verdict.get("scope_against")}
+
+
+def record_scope(stage_root: Path, sha: str, verdict: dict) -> None:
+    """Merge an advisory restart scope into the current stage only; never an activation credential."""
+    state = _stage_state(stage_root)
+    if state.get("commit") != sha:
+        return
+    state["restart_scope"] = _bounded_scope(verdict)
+    _write_stage_state(stage_root, state)
+
+
+def _record_stage_scope(stage_root: Path, sha: str, stage: Path, installed: Path) -> None:
+    """Compute and persist the scope once per newly staged candidate for the same baseline."""
+    state = _stage_state(stage_root)
+    if state.get("commit") != sha:
+        return
+    _, running_commit = _running_tree(Path(installed))
+    existing = state.get("restart_scope")
+    if (isinstance(existing, dict) and existing.get("scope_for") == sha
+            and existing.get("scope_against") == running_commit):
+        return
+    record_scope(stage_root, sha, scope_for_stage(Path(installed), Path(stage)))
+
+
+
 def next_delay(failures: int = 0, rng=random.random) -> float:
-    """Seconds until the next check: 10 min plus jitter, doubling per consecutive failure (capped)."""
+    """Seconds until the next check: 5 min plus jitter, doubling per consecutive failure (capped)."""
     base = min(INTERVAL_S * (2 ** min(max(failures, 0), 4)), MAX_BACKOFF_S)
     return base + rng() * JITTER_S
 
@@ -360,6 +536,7 @@ def decide_flip(*, installed: bool, enabled: bool, running_commit: str | None, s
                 primaries: int, playback: bool, handoff_ok: bool,
                 transfers: bool | None, qualified: bool = False) -> tuple[str, str]:
     """Pure gate: (action, message). Actions: none | wait | start | flip. Unknown facts fail closed."""
+    # The staged restart_scope is informational only until #1976; it never affects this decision.
     if not installed:
         return "none", "Not an installed build; it updates through its checkout."
     if not enabled:
@@ -403,7 +580,7 @@ def automatic_retry_blocked(installed: Path, tip: str) -> bool:
 def run_once(installed: Path, *, stage_root: Path, facts, flip, apply, enabled: bool = True,
              tip_fn=latest_tip, stage_fn=stage_candidate, verdict_fn=None,
              probe_fn=health_probe, validate_fn=None, require_ci: bool = True,
-             resume_launch=None, log=print) -> str:
+             resume_launch=None, refresh_units=None, scope_fn=None, log=print) -> str:
     """Check, stage and (only when the gate allows) switch. Returns the action taken.
 
     ``facts(installed)`` -> dict(running_commit, primaries, playback, handoff_ok, transfers);
@@ -415,6 +592,8 @@ def run_once(installed: Path, *, stage_root: Path, facts, flip, apply, enabled: 
     if (Path(installed) / ".git").exists():
         log("SmoothCast update: this is a source checkout, not an installed node; skipped.")
         return "none"
+    if refresh_units is not None:
+        refresh_units()               # idempotent: rewrite timer units only if the text changed
     if not enabled:
         log("SmoothCast update: automatic updates are disabled; enable them in Preferences.")
         return "none"                      # consent covers checks and staging, not only activation
@@ -446,6 +625,11 @@ def run_once(installed: Path, *, stage_root: Path, facts, flip, apply, enabled: 
     except StageError as exc:
         log(f"SmoothCast update: {exc}")
         return "none"
+    if scope_fn is not None:
+        try:
+            scope_fn(stage, tip)     # advisory restart scope; never affects the cycle
+        except Exception:  # noqa: BLE001 - display metadata must not change activation
+            pass
     try:
         healthy = bool(probe_fn(stage))
     except Exception:  # noqa: BLE001 - an unverifiable stage must not be activated
@@ -1340,8 +1524,8 @@ def unit_files(installed: Path, python: str) -> dict[str, str]:
         f"ExecStart={_unit_quote(python)} {_unit_quote(runner)} --run\n"
         "KillMode=process\nNice=10\nIOSchedulingClass=idle\nTimeoutStartSec=3600\n")
     timer = (
-        "[Unit]\nDescription=Check for a newer SmoothCast develop build every 10 minutes\n\n"
-        "[Timer]\nOnBootSec=2min\nOnUnitActiveSec=10min\nRandomizedDelaySec=60\nPersistent=false\n\n"
+        "[Unit]\nDescription=Check for a newer SmoothCast develop build every 5 minutes\n\n"
+        "[Timer]\nOnBootSec=2min\nOnUnitActiveSec=5min\nRandomizedDelaySec=60\nPersistent=false\n\n"
         "[Install]\nWantedBy=timers.target\n")
     return {f"{UNIT}.service": service, f"{UNIT}.timer": timer}
 
@@ -1390,6 +1574,50 @@ def install_timer(installed: Path, *, home: Path | None = None, python: str | No
                 status = f"exit {exc.returncode}" if isinstance(exc, subprocess.CalledProcessError) else type(exc).__name__
                 raise OSError(f"systemctl --user {cmd[2]} failed ({status})") from exc
     return written
+
+
+def maybe_refresh_timer(installed: Path, *, home: Path | None = None, python: str | None = None,
+                        run=subprocess.run, log=print) -> bool:
+    """Rewrite the user timer units only when their text differs (existing installs).
+
+    Units are written by the installer, so an already-installed node keeps its old
+    on-disk text until something rewrites it. This idempotent refresh runs from
+    the existing periodic updater so a cadence change reaches existing installs
+    exactly once. Linux only; never raises and never enables or schedules.
+    """
+    import sys
+    if not sys.platform.startswith("linux"):
+        return False
+    try:
+        base = Path(home) if home else Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+        unit_dir = base / "systemd" / "user"
+        desired = unit_files(installed, python or sys.executable)
+        stale = []
+        for name, text in desired.items():
+            try:
+                current = (unit_dir / name).read_text(encoding="utf-8")
+            except OSError:
+                current = None
+            if current != text:
+                stale.append((unit_dir / name, text))
+        if not stale:
+            return False
+        unit_dir.mkdir(parents=True, exist_ok=True)
+        for target, text in stale:
+            tmp = target.with_suffix(target.suffix + ".tmp")
+            tmp.write_text(text, encoding="utf-8")
+            os.replace(tmp, target)
+        try:
+            run(["systemctl", "--user", "daemon-reload"], capture_output=True, timeout=30, check=True)
+        except (OSError, subprocess.SubprocessError) as exc:
+            # Units on disk may outlive a usable user manager; never fail the
+            # update cycle for a reload we cannot perform here.
+            log(f"SmoothCast update: refreshed timer units; systemd reload unavailable "
+                f"({type(exc).__name__}).")
+        return True
+    except OSError as exc:
+        log(f"SmoothCast update: could not refresh timer units ({type(exc).__name__}); continuing.")
+        return False
 
 
 def pid_alive(pid: int) -> bool:
@@ -1582,7 +1810,7 @@ def main(argv: list[str] | None = None) -> int:
     readiness = parser.add_mutually_exclusive_group()
     readiness.add_argument("--ready-fd", type=int, help=argparse.SUPPRESS)
     readiness.add_argument("--ready-notify", action="store_true", help=argparse.SUPPRESS)
-    parser.add_argument("--install-timer", action="store_true", help="enable the 10-minute systemd user timer")
+    parser.add_argument("--install-timer", action="store_true", help="enable the 5-minute systemd user timer")
     parser.add_argument("--installed", default=str(Path(__file__).resolve().parents[1]))
     args = parser.parse_args(argv)
     installed = Path(args.installed).resolve()
@@ -1648,6 +1876,9 @@ def main(argv: list[str] | None = None) -> int:
                              validate_fn=lambda stage, tip: validate_staged(
                                  stage, tip, selected_revision(installed)),
                              require_ci=require_ci,
+                             refresh_units=lambda: maybe_refresh_timer(installed, log=print),
+                             scope_fn=lambda stage, tip: _record_stage_scope(
+                                 stage_root, tip, stage, installed),
                              resume_launch=resume_pending_launch)
                     return 0
         except OSError as exc:

@@ -1,6 +1,8 @@
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import update_installed as U  # noqa: E402
 
@@ -706,3 +708,70 @@ def test_replaced_receipt_is_not_reported(tmp_path, monkeypatch):
 
     monkeypatch.setattr(U.os, "open", swap)
     assert U.manual_attempt_report(path) is None
+
+
+@pytest.mark.parametrize("checkpoint", [1, 2, 3])
+@pytest.mark.parametrize("probe", ["busy", "preserve"])
+def test_unknown_playback_state_defers_and_cancels_ready_helper(checkpoint, probe):
+    r, ev = make()
+    calls = 0
+
+    def status():
+        nonlocal calls
+        calls += 1
+        if calls == checkpoint:
+            raise RuntimeError("state temporarily unavailable")
+        return probe == "preserve"
+
+    class Handle:
+        def cancel(self):
+            ev.append(("cancel",))
+
+    def spawn(*_):
+        ev.append(("spawn", TIP))
+        return Handle()
+
+    if probe == "busy":
+        r._busy = status
+    else:
+        r._busy = lambda: True
+        r._preserve = status
+    r._spawn = spawn
+    assert r.check()["can_update"]
+    result = r.apply(confirmed=True)
+    assert not result["ok"]
+    assert "Playback state" in result["message"]
+    assert r.snapshot()["state"] == "available"
+    assert ev == ([("stage", TIP), ("spawn", TIP), ("cancel",)]
+                  if checkpoint == 3 else [("stage", TIP)])
+    r._busy = lambda: False
+    assert r.apply()["ok"]
+    assert ev[-2:] == [("spawn", TIP), ("quit",)]
+
+
+def test_unknown_playback_state_and_failed_helper_cleanup_require_recheck():
+    r, ev = make()
+    armed = False
+
+    def busy():
+        if armed:
+            raise OSError("playback state unavailable")
+        return False
+
+    class Handle:
+        def cancel(self):
+            raise OSError("helper cancellation failed")
+
+    def spawn(*_):
+        nonlocal armed
+        armed = True
+        return Handle()
+
+    r._busy = busy
+    r._spawn = spawn
+    assert r.check()["can_update"]
+    result = r.apply(confirmed=True)
+    assert not result["ok"] and "cleanup failed" in result["message"]
+    assert r.snapshot()["state"] == "failed"
+    assert not r.apply()["ok"]
+    assert ev == [("stage", TIP)]

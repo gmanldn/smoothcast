@@ -274,6 +274,14 @@ class InstalledRunner:
                   1, tip, target_version)
         return self.snapshot()
 
+    def _playback_safety(self) -> tuple[bool, bool] | None:
+        """Unknown playback state cannot authorise shutdown, even if confirmed."""
+        try:
+            playing = bool(self._busy())
+            return playing, playing and bool(self._intent) and bool(self._preserve())
+        except Exception:  # noqa: BLE001 - unknown live state must defer activation
+            return None
+
     def apply(self, *, confirmed: bool = False) -> dict:
         with self._lock:
             if self.channel != "develop":
@@ -283,13 +291,16 @@ class InstalledRunner:
                     return {"ok": False, "message": "The update is waiting for its safety check."}
                 return {"ok": False, "message": "No update is ready. Check for updates first."}
             tip = self.tip
-            keep = False
-            if self._busy():
-                keep = bool(self._intent) and bool(self._preserve())
-                if not keep and not confirmed:
-                    return {"ok": False, "needs_confirmation": True,
-                            "message": "Something is playing. Updating restarts SmoothCast and interrupts it."}
             self.state, self.message = "updating", "Verifying the update…"
+        playback = self._playback_safety()
+        if playback is None:
+            self._set("available", "Playback state could not be verified. Retry shortly.", 1, tip)
+            return {"ok": False, "message": self.message}
+        playing, keep = playback
+        if playing and not keep and not confirmed:
+            self._set("available", "Confirm before interrupting playback.", 1, tip)
+            return {"ok": False, "needs_confirmation": True,
+                    "message": "Something is playing. Updating restarts SmoothCast and interrupts it."}
         try:
             if self._rev(self.root) == tip:
                 self._set("current", "The requested build is already running. No restart needed.", 0)
@@ -312,14 +323,15 @@ class InstalledRunner:
             self._set("failed", "The staged update could not be verified. Check again.", 0)
             return {"ok": False, "message": self.message}
         # Playback may have started while the network/probe checks ran.
-        if self._busy():
-            keep = bool(self._intent) and bool(self._preserve())
-            if not keep and not confirmed:
-                self._set("available", "Playback started; confirm before restarting.", 1, tip)
-                return {"ok": False, "needs_confirmation": True,
-                        "message": "Something is playing. Updating restarts SmoothCast and interrupts it."}
-        else:
-            keep = False
+        playback = self._playback_safety()
+        if playback is None:
+            self._set("available", "Playback state could not be verified. Retry shortly.", 1, tip)
+            return {"ok": False, "message": self.message}
+        playing, keep = playback
+        if playing and not keep and not confirmed:
+            self._set("available", "Playback started; confirm before restarting.", 1, tip)
+            return {"ok": False, "needs_confirmation": True,
+                    "message": "Something is playing. Updating restarts SmoothCast and interrupts it."}
         # The helper must own the cross-process lock and pass its own checks
         # before we write a restart intent or request GUI shutdown.
         try:
@@ -330,16 +342,20 @@ class InstalledRunner:
             self._set("failed", "The update could not be started. Nothing was changed.", 0)
             return {"ok": False, "message": self.message}
         # A stream may start while the helper is acquiring its lock/probing.
-        if self._busy():
-            keep = bool(self._intent) and bool(self._preserve())
-            if not keep and not confirmed:
-                cancelled = _cancel_apply(spawned)
-                message = ("Playback started; retry when idle." if cancelled else
-                           "Playback started; the update helper is stopping. Retry shortly.")
-                self._set("available", message, 1, tip)
-                return {"ok": False, "message": self.message}
-        else:
-            keep = False
+        playback = self._playback_safety()
+        if playback is None:
+            cancelled = _cancel_apply(spawned)
+            message = ("Playback state could not be verified. Retry shortly." if cancelled else
+                       "Playback state is unknown and helper cleanup failed. Check again before restarting.")
+            self._set("available" if cancelled else "failed", message, 1, tip)
+            return {"ok": False, "message": self.message}
+        playing, keep = playback
+        if playing and not keep and not confirmed:
+            cancelled = _cancel_apply(spawned)
+            message = ("Playback started; retry when idle." if cancelled else
+                       "Playback started; the update helper is stopping. Retry shortly.")
+            self._set("available", message, 1, tip)
+            return {"ok": False, "message": self.message}
         if keep:
             try:
                 self._intent[0]()
