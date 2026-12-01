@@ -334,3 +334,46 @@ def test_keepalive_comments_flow_when_idle(http_rig, monkeypatch):
     line = resp.fp.readline().decode()
     assert line.startswith(": keepalive")
     c.close()
+
+
+def test_slow_browser_snapshot_does_not_block_mesh_publication(monkeypatch):
+    r = Rig()
+    stream = r.feed.open("slow")
+    entered, release, published = threading.Event(), threading.Event(), threading.Event()
+    frames = []
+    original = r.feed._snapshot_frame
+
+    def slow(view, primary, cursor):
+        entered.set()
+        assert release.wait(3)
+        return original(view, primary, cursor)
+
+    monkeypatch.setattr(r.feed, "_snapshot_frame", slow)
+    reader = threading.Thread(target=lambda: frames.extend(stream.poll()), daemon=True)
+    writer = threading.Thread(target=lambda: (r.put(rec(A)), published.set()), daemon=True)
+    reader.start()
+    try:
+        assert entered.wait(2)
+        writer.start()
+        assert published.wait(1), "browser encoding holds mesh publication lock"
+    finally:
+        release.set()
+        reader.join(3)
+        if writer.ident is not None:
+            writer.join(3)
+    assert frames[0].startswith(b"id: g1:0\n")
+    assert {n["node_id"] for n in data_of(frames[0])["nodes"]} == {ME}
+    delta = stream.poll()
+    assert delta[0].startswith(b"id: g1:1\n")
+    assert data_of(delta[0])["changes"][0]["node_id"] == A
+
+
+def test_browser_snapshot_cached_until_published_view_changes():
+    r = Rig()
+    first = r.feed.open("a").poll()[0]
+    assert r.feed.open("b").poll()[0] is first
+    r.put(rec(A))
+    newer = r.feed.open("c").poll()[0]
+    assert newer is not first
+    assert r.feed.open("d").poll()[0] is newer
+    assert data_of(newer)["generation"] == r.pub.view.generation
