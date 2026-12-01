@@ -3,6 +3,7 @@ import random
 import pytest
 
 from room_store import ADD, CLEAR, MOVE, REMOVE, Command, Replica, RoomStore, replay
+from gui_source import main_window_methods
 
 
 def add(store, key, item, **kw):
@@ -129,3 +130,12 @@ def test_a_rejected_key_stays_rejected_even_after_the_state_changes():
     assert not again.ok and again.duplicate and again.reason == "duplicate_item"
     assert s.queue == []
     assert add(s, "fresh", "a").ok                # a new intent uses a new key
+
+
+def test_session_recovery_uses_the_room_queue_command():
+    # Recovery is an adapter operation, but the resumed file must enter the
+    # same event log as queue and portal commands.
+    method = main_window_methods()["_adopt_session"]
+    assert "self._room_service.submit_queue(" in method
+    assert '"add", [state.file]' in method
+    assert "self.queue.append(state.file)" not in method
