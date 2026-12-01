@@ -3219,17 +3219,25 @@ const linkForm=$("linkForm");
 let linkCapabilities={},linkOwnerEnabled=null,linkLocalPrerequisites=null,linkStorageAvailable=null,linkPosting=false,linkAttempt=null,linkSignature="",youtubeSearchBusy=false;
 const linkShortcut=$("openLinkAcquisition");
 function openLinkAcquisition(){const panel=$("linkAcquisition");if(panel)panel.open=true}
-if(linkShortcut)linkShortcut.addEventListener("click",()=>{openLinkAcquisition();$("linkInput").focus()});
+if(linkShortcut)linkShortcut.addEventListener("click",event=>{openLinkAcquisition();navigateContribution(event,"#linkAcquisition","linkInput")});
 function focusContributionControl(id){
   const control=$(id);
   if(control&&!control.disabled)control.focus({preventScroll:true});
 }
-$("openUploadEntry").addEventListener("click",()=>focusContributionControl("videoFile"));
-$("openFindEntry").addEventListener("click",()=>focusContributionControl("findInput"));
-document.querySelectorAll("[data-home-link]").forEach(link=>link.addEventListener("click",()=>{
+function navigateContribution(event, fragment, controlId){
+  event.preventDefault();
+  if(location.hash!==fragment)location.hash=fragment;
+  // Reveal the destination synchronously, including repeat clicks on the same
+  // fragment. Do not rebuild its DOM or restart uploads or room subscriptions.
+  document.dispatchEvent(new Event("smoothcast-room-route"));
+  focusContributionControl(controlId);
+}
+$("openUploadEntry").addEventListener("click",event=>navigateContribution(event,"#uploadCard","videoFile"));
+$("openFindEntry").addEventListener("click",event=>navigateContribution(event,"#findInput","findInput"));
+$("homeUpload").addEventListener("click",event=>navigateContribution(event,"#uploadCard","videoFile"));
+document.querySelectorAll("[data-home-link]").forEach(link=>link.addEventListener("click",event=>{
   openLinkAcquisition();
-  const input=$("linkInput");
-  if(input)setTimeout(()=>input.focus({preventScroll:true}),0);
+  navigateContribution(event,"#linkAcquisition","linkInput");
 }));
 if(location.hash==="#linkAcquisition")openLinkAcquisition();
 window.addEventListener("hashchange",()=>{if(location.hash==="#linkAcquisition")openLinkAcquisition()});
@@ -4748,6 +4756,7 @@ $("uploadCastNow").addEventListener("click",()=>{
   if(uploading||pendingUpload||batchFiles){location.hash="#uploadCard";showError("uploadStatus","Finish or cancel your existing transfer first.");return}
   quickCastIntent=true;
   location.hash="#uploadCard";
+  document.dispatchEvent(new Event("smoothcast-room-route"));
   $("videoFile").click();
 });
 $("videoFile").addEventListener("cancel",()=>{quickCastIntent=false;});
@@ -5455,6 +5464,7 @@ function syncMediaSession(s){
     }
   }
   window.addEventListener("hashchange",()=>syncRoomBlade(true));
+  document.addEventListener("smoothcast-room-route",()=>syncRoomBlade(true));
   syncRoomBlade();
   const goHome=event=>{
     event.preventDefault();
