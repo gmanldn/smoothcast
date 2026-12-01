@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import concurrent.futures
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
@@ -1250,9 +1251,13 @@ def polite(cmd: list[str]) -> list[str]:
     return [*(a for w in wrap for a in w), *cmd]
 
 
-def run_headless_check(cmd: list[str], timeout: int = 180
-                       ) -> tuple[subprocess.CompletedProcess | None, str]:
-    """Never let a missing or stalled optional checker monopolise an agent."""
+_TEST_FILE = re.compile(r"^tests/.+\.py$")
+PYTEST_BATCH_MIN = 4  # a couple of files is cheaper as a single invocation
+PYTEST_BATCH_CAP = 6  # never out-sprint the owner's desktop
+
+
+def _run_once(cmd: list[str], timeout: int) -> tuple[subprocess.CompletedProcess | None, str]:
+    """One low-priority checker invocation, bounded by *timeout*."""
     try:
         return subprocess.run(polite(cmd), cwd=ROOT, capture_output=True, text=True,
                               timeout=timeout), ""
@@ -1260,6 +1265,70 @@ def run_headless_check(cmd: list[str], timeout: int = 180
         return None, f"{cmd[0]} unavailable: {exc}"
     except subprocess.TimeoutExpired:
         return None, f"{cmd[0]} exceeded {timeout}s time budget"
+
+
+def _split_pytest(cmd: list[str]) -> tuple[list[str], list[str]] | None:
+    """Split a multi-file pytest command into (shared args, test files).
+
+    Returns ``None`` for anything that is not a plain multi-file pytest run so
+    every other checker keeps a single invocation. xdist is dropped because the
+    files are run as separate processes here.
+    """
+    if "pytest" not in cmd:
+        return None
+    files = [t for t in cmd if _TEST_FILE.match(t)]
+    if len(files) < PYTEST_BATCH_MIN:
+        return None
+    base: list[str] = []
+    drop = False
+    for token in cmd:
+        if drop:
+            drop = False
+            continue
+        if token == "-n":
+            drop = True
+            continue
+        if token not in files:
+            base.append(token)
+    return base, files
+
+
+def run_headless_check(cmd: list[str], timeout: int = 180
+                       ) -> tuple[subprocess.CompletedProcess | None, str]:
+    """Never let a missing or stalled optional checker monopolise an agent.
+
+    A whole-suite pytest step is split across bounded, low-priority processes
+    (one per file). Those tests are process/IO-bound — each spawns git and gh
+    children — so waiting on them serially, or through xdist's test-level split,
+    blows the budget on a shared desktop. Running files concurrently keeps the
+    wall clock near the slowest single file, the whole phase still respects one
+    *timeout* deadline, a real failure is decisive, and anything not reached in
+    time is reported as UNVERIFIED instead of silently passing.
+    """
+    split = _split_pytest(cmd)
+    if split is None:
+        return _run_once(cmd, timeout)
+    base, files = split
+    workers = min(len(files), PYTEST_BATCH_CAP)
+    outcomes: dict[str, tuple[subprocess.CompletedProcess | None, str]] = {}
+    pool = concurrent.futures.ThreadPoolExecutor(max_workers=workers)
+    pending = {pool.submit(_run_once, [*base, name], timeout): name for name in files}
+    done, _ = concurrent.futures.wait(pending, timeout=timeout)
+    for future in done:
+        outcomes[pending[future]] = future.result()
+    pool.shutdown(wait=False, cancel_futures=True)
+    failed = [name for name in files
+              if outcomes.get(name, (None, ""))[0] is not None
+              and outcomes[name][0].returncode]
+    if failed:
+        text = "".join(outcomes[name][0].stdout + outcomes[name][0].stderr for name in failed)
+        return subprocess.CompletedProcess(cmd, 1, stdout=text, stderr=""), ""
+    unresolved = [name for name in files
+                  if name not in outcomes or outcomes[name][0] is None]
+    if unresolved:
+        detail = outcomes.get(unresolved[0], (None, "not reached before the phase budget"))[1]
+        return None, (f"{detail}; {len(unresolved)} of {len(files)} test files unresolved")
+    return subprocess.CompletedProcess(cmd, 0, stdout="", stderr=""), ""
 
 
 _NODE_ID = re.compile(r"(\S+::\S+)")
@@ -2490,6 +2559,38 @@ def reclaim_issue_worktrees(number: int) -> None:
         print(f"reclaimed {len(removed)} merged duplicate worktree(s) for #{number}")
 
 
+def prune_merged_issue_branches(remote: str, *, dry_run: bool = False) -> list[str]:
+    """Delete local ``sc/issue-*`` branches whose work already landed.
+
+    Hygiene guard for the duplicate-branch sprawl: a ticket branch with no
+    worktree and a tip reachable from *remote* is dead weight that inflates every
+    later scan, so it is dropped. Only agent.py's own ticket branches are
+    considered; a branch checked out anywhere, unmerged, or not matching that
+    shape is always preserved.
+    """
+    checked_out = set()
+    for block in git("worktree", "list", "--porcelain").split("\n\n"):
+        for line in block.splitlines():
+            if line.startswith("branch refs/heads/"):
+                checked_out.add(line.split("refs/heads/", 1)[1])
+    removed: list[str] = []
+    listed = git("for-each-ref", "--format=%(refname:short)", "refs/heads/sc/issue-*")
+    for name in listed.split():
+        if name in checked_out:
+            continue
+        tip = subprocess.run(["git", "rev-parse", "--verify", f"refs/heads/{name}"],
+                             cwd=ROOT, capture_output=True, text=True).stdout.strip()
+        if not tip:
+            continue
+        if subprocess.run(["git", "merge-base", "--is-ancestor", tip, remote],
+                          cwd=ROOT, capture_output=True).returncode == 0:
+            if not dry_run:
+                subprocess.run(["git", "branch", "-D", "--", name], cwd=ROOT,
+                               capture_output=True, text=True)
+            removed.append(name)
+    return sorted(removed)
+
+
 def cmd_prune(a: argparse.Namespace) -> int:
     """Remove agent.py worktrees already merged into develop that hold no local work.
 
@@ -2506,10 +2607,14 @@ def cmd_prune(a: argparse.Namespace) -> int:
                                            live=live, dry_run=dry)
     if not dry:
         subprocess.run(["git", "worktree", "prune"], cwd=ROOT, capture_output=True)
+    dead = prune_merged_issue_branches(remote, dry_run=dry)
     print(f"{'would prune' if dry else 'pruned'} {len(removed)} merged clean "
           f"worktrees; preserved {kept}")
     for path in removed:
         print(f"  {'would remove' if dry else 'removed'} {path}")
+    print(f"{'would drop' if dry else 'dropped'} {len(dead)} merged sc/issue branch(es)")
+    for name in dead:
+        print(f"  {'would delete' if dry else 'deleted'} branch {name}")
     return 0
 
 
