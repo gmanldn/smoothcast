@@ -44,6 +44,7 @@ class UpdateFacts:
     pinned: bool = False                  # flat install staging the pinned exact develop SHA
     qualified: bool | None = None         # last exact-SHA verdict for a pinned stage
     journal_target: str | None = None     # exact target of the last activation transaction
+    restart_scope: str | None = None      # advisory: 'none'|'core'|None (unknown, treat as core)
 
 
 @dataclass(frozen=True)
