@@ -52,11 +52,13 @@ vX.Y.Z - YYYY-MM-DD HHMMSS - Codename
 ## Regression evidence and rolling deployment (P0)
 
 Every pushed develop head runs [Develop regression gate](../.github/workflows/develop-regressions.yml).
-A cheap classify step always checks version history; the full Linux/macOS/Windows
-suite and the Windows artifact qualification run only when the push changes MAJOR
-or MINOR. **PATCH-class pushes qualify instantly** (owner policy, 29 Nov 2026):
-testing is reserved for MAJOR and MINOR releases. Any classification failure fails
-closed, so an unreadable range still runs the full gate. Link the exact SHA, issue,
+A cheap classify step checks the cumulative unqualified version history and
+classifies the same range. The full Linux/macOS/Windows suite and Windows
+artifact qualification run whenever that range changes MAJOR or MINOR, even
+if its newest push is a PATCH. Routine PATCH-class pushes qualify after the
+lightweight identity check (owner policy, 29 Nov 2026), not a full regression.
+An unreadable version history fails closed; an unreadable release class
+requires the full gate. Link the exact SHA, issue,
 tests, commands and actual results in the handover. New failures are defects, not
 reasons to weaken assertions or expand skip lists. The gate checks each version
 transition in the push and sanity-checks running identity against Git's committer
@@ -73,10 +75,13 @@ exact-SHA green regression verdict, enforced in
 `setup/auto_update.py:qualified_regression`; pending, failed, missing or
 unreadable verdicts defer activation. The staged tree must also parse and pass
 the GUI-free runtime health probe before the switch. The installed update button
-uses the same verdict before calling a staged build ready or installing it.
-Unconfirmed Linux activation restores the pre-update source snapshot and
-relaunches unless a live GUI is still running. Managed-generation rollback and
-active-stream deferral remain open under #579. Native package/receiver
+uses the same verdict and local integrity/runtime preflight before calling a
+staged build ready. The detached helper repeats the checks and acknowledges
+readiness before shutdown. Managed generations switch an atomic reference
+and require exact-build first-paint acknowledgement; unconfirmed activation
+rolls back where safe, without replacing sources beneath a live primary.
+Native consecutive upgrades, rollback and active-stream qualification remain
+open under #579. Native package/receiver
 qualification remains separate.
 
 ## Owner-controlled integration and publishing
