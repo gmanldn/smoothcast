@@ -1952,7 +1952,16 @@ def pending_pr_freshness(task: dict) -> str:
 def resume_pending_shipment(task: dict) -> int | None:
     """Resume delivery or permit reallocation only for a proven stale PR."""
     state = pending_pr_freshness(task)
-    if state in {"integrated", "current"}:
+    if state == "integrated":
+        return 0 if recover_pending_pr(task) else 7
+    if state == "current":
+        try:
+            issue = gh(f"repos/{ISSUE_REPO}/issues/{task['issue']}")
+        except td.DigestError:
+            return 7
+        if not isinstance(issue, dict) or issue.get("state") != "open" or not ensure_live_task_claim(task):
+            print("pending PR has no confirmed live issue claim; preserving receipt")
+            return 7
         return 0 if recover_pending_pr(task) else 7
     if state != "stale":
         print("cannot establish pending PR freshness; preserving receipt")
