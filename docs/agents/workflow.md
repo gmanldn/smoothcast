@@ -99,6 +99,23 @@ and refuses stale version candidates rather than conflict resolving. The version
 datetime and codename distinguish builds sharing a version. Generate the
 journal on demand with `python3 scripts/ci/changelog.py --revision origin/develop`.
 
+### Required integration identity
+
+Every ordinary agent PR must include the latest develop before integration.
+The PR identity workflow checks exact base/head, first-parent merge evidence,
+numeric release transitions, unchanged canonical version source for ticket
+PRs, and non-regressing committer dates. Ordinary agents must never use
+admin merge bypass. If develop advances, refresh the private ticket branch;
+do not overwrite release metadata. Configure **Fresh develop and release identity**
+as a required status check on develop, require branches to be up to date, and
+remove agent/admin bypass for normal shipments. The repository owner must
+enable that rule; a workflow alone cannot enforce it. The release writer must
+also satisfy this rule; review token/trigger compatibility before enabling
+the server-side requirement. SHA is the unique build identity, the two-word
+codename is a finite mnemonic, and dates are actual Git commit timestamps
+(not generated wall-clock guesses). Only dedicated release PRs increment
+SemVer, avoiding concurrent version-file conflicts.
+
 MINOR and MAJOR remain owner-directed. Exact-SHA CI results qualify deployment;
 they do not retroactively gate integration. Agents never push to `develop` or
 `main`, tag, publish, force-update another branch, or rewrite a colleague's
