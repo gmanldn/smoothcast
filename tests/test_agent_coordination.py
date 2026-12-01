@@ -936,3 +936,43 @@ def test_start_packet_bounds_each_handover_without_discarding_earlier_evidence()
     assert "evidence abbreviated" in packet
     assert "Handover: inspect crash" in packet
     assert len(packet) < 6000
+
+
+def test_verification_queue_excluded_from_automatic_implementation(monkeypatch):
+    rows = [
+        {"number": n, "title": "[P0] Work", "state": "open",
+         "labels": [{"name": "now"}], "body": ""}
+        for n in (100, 101, 102, 103, 104, 105)
+    ]
+    rows[0]["labels"].append({"name": "awaiting-verification"})
+    sha = "a" * 40
+
+    def receipt(cid, n, digest):
+        return dict(comment(cid, n, 5,
+                    f"Required tests: tests/test_core.py\n"
+                    f"<!-- sc-await-tests v1 issue={n} sha={sha} acceptance={digest} -->"),
+                    author_association="OWNER")
+
+    recent = [
+        receipt(1, 101, agent.acceptance_digest(rows[1])),
+        receipt(2, 102, agent.acceptance_digest(rows[2])),
+        comment(3, 102, 2, "New regression: more implementation required."),
+        receipt(4, 103, "b" * 64),  # issue text changed
+        receipt(5, 104, agent.acceptance_digest(rows[4])),
+    ]
+    recent[-1]["author_association"] = "NONE"
+    rows[5]["body"] = "Depends on #100"
+    monkeypatch.setattr(agent, "gh", lambda *args: rows)
+    monkeypatch.setattr(agent, "recent_comments", lambda: recent)
+    monkeypatch.setattr(agent, "hot_files", lambda: set())
+    monkeypatch.setattr(agent, "agent_id", lambda: "ours")
+    monkeypatch.setattr(agent, "utcnow", lambda: NOW)
+    monkeypatch.setattr(agent, "issue_comments", lambda n: (_ for _ in ()).throw(
+        AssertionError("routing must not fetch individual histories")))
+    args = agent.build_parser().parse_args(["next"])
+    ranked, skipped, _, _, _ = agent.ranked_candidates(args)
+    assert {r[1] for r in ranked} == {102, 103, 104, 105}
+    assert {n for n, _ in skipped} == {100, 101}
+    assert next(r for r in ranked if r[1] == 105)[4] == (100,)
+    args = agent.build_parser().parse_args(["next", "--include-skipped"])
+    assert {r[1] for r in agent.ranked_candidates(args)[0]} == set(range(100, 106))
