@@ -379,6 +379,25 @@ def test_status_commands_and_direct_media_use_the_persistent_cast():
     backend.close()
 
 
+def test_selected_pychromecast_transport_commands_do_not_spawn_catt():
+    """Keep command/load calls on the long-lived connection, not the CLI path."""
+    cast = FakeCast()
+    backend, _browser = discovered_backend([cast])
+    backend.scan(timeout=0)
+    commands = (
+        ("play",), ("pause",), ("seek", "30"), ("stop",),
+        ("volume", "50"), ("volumemute", "true"), ("subs",),
+        ("subs", "-n"), ("cast", "--no-subs", "http://192.168.1.5/movie.mp4"),
+    )
+    try:
+        with mock.patch.object(castctl, "_run", side_effect=AssertionError("catt subprocess used")):
+            with mock.patch.object(castctl, "_backend", backend):
+                for command in commands:
+                    assert castctl.command("Living Room", *command) == (True, "")
+    finally:
+        backend.close()
+
+
 def test_timed_out_cast_load_is_not_reissued():
     cast = FakeCast()
     backend, _browser = discovered_backend([cast])
