@@ -15,7 +15,7 @@ sys.path[:0] = [str(ROOT / "src"), str(ROOT / "setup")]
 import commit_identity  # noqa: E402
 import install_summary  # noqa: E402
 
-FULL = re.compile(r"^v\d+\.\d+\.\d+ - \d{4}-\d{2}-\d{2} \d{4} - [A-Z][A-Za-z]+-[A-Z][A-Za-z]+$")
+FULL = re.compile(r"^v\d+\.\d+\.\d+ - \d{4}-\d{2}-\d{2} \d{4}(?:\d{2})? - [A-Z][A-Za-z]+-[A-Z][A-Za-z]+$")
 SHA = "a" * 40
 
 

@@ -24,7 +24,7 @@ MAX_TOTAL_BYTES = 4 << 30
 BUFFER = 1 << 20
 BUILD_MARKER = "src/.smoothcast-build"
 _COMMIT = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
-_DISPLAY_DATE = re.compile(r"\d{4}-\d{2}-\d{2} \d{4}\Z")
+_DISPLAY_DATE = re.compile(r"\d{4}-\d{2}-\d{2} \d{4}(?:\d{2})?\Z")
 _HASH = re.compile(r"[0-9a-f]{64}\Z")
 
 
@@ -232,7 +232,7 @@ def stage_local_snapshot(root: Path, source: Path, commit: str, entries: object,
 
     The manifest/signature trust decision belongs to the future downloader.
     The returned path is a checksum-verified, non-activated release directory.
-    ``commit_date`` ("YYYY-MM-DD HHMM") is recorded beside the SHA so the running
+    ``commit_date`` ("YYYY-MM-DD HHMMSS", legacy HHMM accepted) is recorded beside the SHA so the running
     app can show the commit time; anything malformed is dropped, never invented.
     """
     # Do not silently weaken race-resistant source handles on Windows.

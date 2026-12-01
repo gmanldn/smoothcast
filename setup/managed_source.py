@@ -12,7 +12,7 @@ fetch of the selected branch (and tags when provenance is verified).
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 import os
 import re
 import subprocess
@@ -112,7 +112,7 @@ def candidate_manifest(repo: Path, commit: str, *, timeout: int = GIT_TIMEOUT,
 
 
 def commit_display_date(repo: Path, commit: str, timeout: int = GIT_TIMEOUT) -> str | None:
-    """Return the exact committer date and HHMM, rejecting invalid provenance."""
+    """Return the exact committer date and HHMMSS UTC, rejecting invalid provenance."""
     if not _SHA.fullmatch(commit or ""):
         return None
     value = _git(repo, ["show", "-s", "--format=%cI", commit], timeout)
@@ -124,7 +124,7 @@ def commit_display_date(repo: Path, commit: str, timeout: int = GIT_TIMEOUT) -> 
         moment = datetime.strptime(value, "%Y-%m-%dT%H:%M:%S%z")
     except ValueError:
         return None
-    return f"{moment.date().isoformat()} {moment:%H%M}"
+    return moment.astimezone(timezone.utc).strftime("%Y-%m-%d %H%M%S")
 
 
 def require_free_space(root: Path, entries: object, generations: int = 2) -> None:

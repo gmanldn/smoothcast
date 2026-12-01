@@ -44,7 +44,7 @@ class _VersionBadge(HTMLParser):
 
 def test_both_web_interfaces_render_the_complete_release_identity(monkeypatch):
     monkeypatch.setattr(version, "identity_label", lambda: IDENTITY)
-    assert IDENTITY == f"v4.5.6 - 2026-11-28 0726 - {commit_identity.codename(FIXTURE_SHA)}"
+    assert IDENTITY == f"v4.5.6 - 2026-11-28 0726 - {commit_identity.release_codename('v4.5.6', FIXTURE_SHA)}"
 
     pages = (portal._page().decode(), portal_screen_page.screen_page().decode())
     for markup in pages:

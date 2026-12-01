@@ -107,9 +107,9 @@ PATCH and non-regressing committer timestamp. The owner must enable
 **Fresh develop and release identity** as a strict required status check,
 require up-to-date branches and remove ordinary bypass; exact-head merging
 alone cannot prevent legacy clients from integrating unversioned changes.
-Full SHA is immutable identity. Actual commit times can tie within the same
-minute; strictly increasing versions distinguish such builds. Two-word
-aliases have a finite vocabulary and are not globally unique.
+Full SHA is immutable identity. Actual UTC commit times can tie within the same
+second; strictly increasing versions distinguish such builds. Consecutive
+PATCH releases always change the mnemonic; the vocabulary is finite.
 
 MINOR and MAJOR remain owner-directed. Exact-SHA CI results qualify deployment;
 they do not retroactively gate integration. Agents never push to `develop` or
