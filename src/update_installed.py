@@ -13,6 +13,7 @@ from __future__ import annotations
 import os
 import json
 import re
+import secrets
 import stat
 from datetime import datetime, timezone
 from contextlib import nullcontext
@@ -357,7 +358,7 @@ def _cancel_apply(handle) -> bool:
 
 
 APPLY_UNIT_PREFIX = "smoothcast-update-apply"
-SCOPED_READY_TIMEOUT = 30.0
+SCOPED_READY_TIMEOUT = 180.0
 
 
 def _user_manager_group() -> str | None:
@@ -372,7 +373,7 @@ def _user_manager_group() -> str | None:
     return None
 
 
-def _scoped_command(unit: str, command: list[str]) -> list[str] | None:
+def _scoped_command(unit: str, command: list[str], *, root: Path, env: dict) -> list[str] | None:
     """Run the helper in its own transient unit so the app's exit cannot kill it.
 
     The desktop launcher starts the app inside a ``systemd-run --scope`` unit
@@ -388,8 +389,16 @@ def _scoped_command(unit: str, command: list[str]) -> list[str] | None:
     group = _user_manager_group()
     if group is None or not group.startswith("/user.slice/"):
         return None
+    # Type=notify stays activating until the helper itself has acquired its
+    # transaction lock and completed its existing preflight. Merely starting
+    # Python is not permission for the running GUI to exit.
     return ["systemd-run", "--user", "--collect", "--quiet", f"--unit={unit}",
-            f"--setenv=PYTHONPATH={os.environ.get('PYTHONPATH', '')}", "--", *command]
+            "--property=Type=notify", "--property=NotifyAccess=main",
+            f"--property=TimeoutStartSec={int(SCOPED_READY_TIMEOUT)}s",
+            "--property=UnsetEnvironment=PYTHONHOME",
+            f"--working-directory={root}",
+            f"--setenv=PYTHONPATH={env.get('PYTHONPATH', '')}", "--",
+            *command, "--ready-notify"]
 
 
 def _unit_active(unit: str, *, run=subprocess.run, sleep=None) -> bool:
@@ -397,42 +406,52 @@ def _unit_active(unit: str, *, run=subprocess.run, sleep=None) -> bool:
         import time as _time
         sleep = _time.sleep
     try:
-        done = run(["systemctl", "--user", "is-active", "--quiet", unit],
-                   stdin=subprocess.DEVNULL, capture_output=True, timeout=10, check=False)
+        done = run(["systemctl", "--user", "show", "--property=ActiveState",
+                    "--value", unit],
+                   stdin=subprocess.DEVNULL, capture_output=True, timeout=5, check=False)
     except (OSError, subprocess.SubprocessError):
         return False
-    return done.returncode == 0
+    return done.returncode == 0 and done.stdout.strip() == b"active"
 
 
 def _stop_unit(unit: str, *, run=subprocess.run) -> None:
     try:
-        run(["systemctl", "--user", "stop", unit], stdin=subprocess.DEVNULL,
-            capture_output=True, timeout=30, check=False)
-    except (OSError, subprocess.SubprocessError):
-        pass
+        done = run(["systemctl", "--user", "stop", unit], stdin=subprocess.DEVNULL,
+                   capture_output=True, timeout=30, check=False)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise OSError("could not stop update helper unit") from exc
+    if done.returncode:
+        raise OSError("update helper unit stop was not confirmed")
 
 
-def _spawn_scoped(root: Path, command: list[str], env: dict, *, unit: str) -> ApplyHandle | None:
-    """Prefer a helper inside its own unit; ``None`` means fall back to the pipe path."""
+def _spawn_scoped(root: Path, command: list[str], env: dict, *, unit: str) -> ApplyHandle | bool | None:
+    """None = not applicable; False = failed, never fall back into the GUI scope."""
     import time
-    scoped = _scoped_command(unit, command)
+    scoped = _scoped_command(unit, command, root=root, env=env)
     if scoped is None:
-        return None
+        group = _user_manager_group()
+        return False if group and group.startswith("/user.slice/") else None
     try:
         child = subprocess.Popen(scoped, cwd=str(root), stdin=subprocess.DEVNULL,
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                  start_new_session=True, env=env)
     except OSError:
-        return None
+        return False
     deadline = time.monotonic() + SCOPED_READY_TIMEOUT
     while time.monotonic() < deadline:
+        result = child.poll()
+        if result is not None and result != 0:
+            break
         if _unit_active(unit):
             return ApplyHandle(unit=unit)
-        if child.poll() is not None:
-            break                      # systemd-run refused: fall back to the direct helper
         time.sleep(0.1)
-    _stop_unit(unit)
-    return None
+    # Once a scoped launch was attempted, a direct fallback could race an
+    # already-started helper or be killed along with the GUI's cgroup.
+    try:
+        _stop_unit(unit)
+    except OSError:
+        pass
+    return False
 
 
 class ApplyHandle:
@@ -473,7 +492,8 @@ def spawn_apply(root: Path, tip: str, pid: int, *,
     env = dict(os.environ)
     env['PYTHONPATH'] = os.pathsep.join((str(source / 'setup'), str(source / 'src')))
     env.pop('PYTHONHOME', None)
-    scoped = _spawn_scoped(root, command, env, unit=f"{APPLY_UNIT_PREFIX}-{os.getpid()}")
+    scoped = _spawn_scoped(root, command, env,
+                           unit=f"{APPLY_UNIT_PREFIX}-{os.getpid()}-{secrets.token_hex(6)}")
     if scoped is not None:
         return scoped
     import select

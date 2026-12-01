@@ -1769,3 +1769,23 @@ def test_manual_apply_outcome_survives_process_exit(tmp_path, monkeypatch):
         assert path.stat().st_mode & 0o777 == 0o600
     A.record_apply_outcome("bad", "checking")
     assert json.loads(path.read_text(encoding="utf-8")) == record
+
+
+def test_notify_readiness_requires_socket(monkeypatch):
+    monkeypatch.delenv("NOTIFY_SOCKET", raising=False)
+    import pytest
+    with pytest.raises(OSError, match="readiness socket"):
+        A.signal_systemd_ready()
+
+
+def test_notify_readiness_sends_from_helper(monkeypatch):
+    import socket
+    from unittest.mock import MagicMock
+
+    notifier = MagicMock()
+    notifier.__enter__.return_value = notifier
+    monkeypatch.setenv("NOTIFY_SOCKET", "@test-ready")
+    monkeypatch.setattr(socket, "socket", lambda *a: notifier)
+    A.signal_systemd_ready()
+    notifier.connect.assert_called_once_with("\0test-ready")
+    notifier.sendall.assert_called_once_with(b"READY=1")
