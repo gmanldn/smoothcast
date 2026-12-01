@@ -3,7 +3,8 @@ from __future__ import annotations
 
 import pytest
 
-from lan_budget import DEFAULT_CEILING_BPS, DEFAULT_FLOOR_BPS, CreditBucket, PeerBudget, Signals
+from lan_budget import (DEFAULT_CEILING_BPS, DEFAULT_FLOOR_BPS, CreditBucket,
+                        PeerBudget, SharedBudget, Signals)
 
 
 def window(*, elapsed=0.1, delivered=10_000_000, rtt=None,
@@ -281,4 +282,50 @@ def test_credit_bucket_eta_rejects_invalid_request(requested):
     bucket_ = bucket(clock, rate_bps=1000, burst_bytes=100)
     with pytest.raises(ValueError, match="invalid read request"):
         bucket_.eta_s(requested)
+
+
+def shared(clock, **kwargs):
+    return SharedBudget(clock=clock.now, sleep=clock.sleep, **kwargs)
+
+
+def test_shared_budget_retunes_the_interface_credit_to_the_measured_rate():
+    clock = FakeClock()
+    budget_ = shared(clock, burst_bytes=1000, floor_bps=1000, ceiling_bps=100_000)
+    assert budget_.rate_bps == 1000 and budget_.state == "unknown"
+    rate = budget_.observe(window(delivered=1_000_000, rtt=0.01))
+    assert rate > 1000 and budget_.rate_bps == rate
+    assert budget_.status()["bytes_per_s"] == rate        # the shared credit follows the rate
+    assert budget_.status()["state"] == "healthy"
+
+
+def test_shared_budget_withholds_the_playback_reserve_from_the_shared_credit():
+    clock = FakeClock()
+    budget_ = shared(clock, burst_bytes=1000, reserve_bps=400, floor_bps=1000,
+                     ceiling_bps=100_000)
+    assert budget_.status()["reserve_bps"] == 400
+    assert budget_.status()["bytes_per_s"] == budget_.rate_bps - 400
+
+
+def test_shared_budget_admits_through_one_shared_credit():
+    clock = FakeClock()
+    budget_ = shared(clock, burst_bytes=100, floor_bps=1000, ceiling_bps=1000, poll_s=0.05)
+    assert budget_.admit(100, lambda: False) == 100
+    assert clock.sleeps == [0.05, 0.05]                   # 50 B per poll until a whole 100 B
+    assert budget_.admit(100, lambda: True) == 0          # cancels before waiting
+
+
+def test_shared_budget_rejects_a_reserve_at_or_above_the_floor():
+    with pytest.raises(ValueError, match="reserve must be below the floor"):
+        SharedBudget(burst_bytes=100, reserve_bps=1000, floor_bps=1000)
+
+
+def test_credit_bucket_retune_preserves_credit_and_clamps_to_the_burst():
+    clock = FakeClock()
+    bucket_ = bucket(clock, rate_bps=1000, burst_bytes=100, poll_s=0.05)
+    clock.t += 0.2                                        # bank a full burst
+    bucket_.retune(500)
+    assert bucket_.rate_bps == 500
+    assert bucket_.status()["credit_bytes"] == 100        # banked credit survives a retune
+    with pytest.raises(ValueError, match="invalid credit rate"):
+        bucket_.retune(0)
 

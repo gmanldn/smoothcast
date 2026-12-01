@@ -176,7 +176,7 @@ def media_arguments_from_caller(args: list[str], caller: Path) -> list[str]:
 
 def app_identity() -> tuple[str, str]:
     """Read the application id and D-Bus object path without importing GTK."""
-    source = (ROOT / "src" / "cast_widgets.py").read_text(encoding="utf-8")
+    source = (ROOT / "src" / "smoothcast_assets" / "__init__.py").read_text(encoding="utf-8")
     match = re.search(r'^APP_ID\s*=\s*"([^"]+)"', source, re.MULTILINE)
     app_id = match.group(1) if match else "local.cast-control"
     # GApplication maps dots to path separators and dashes to underscores.
