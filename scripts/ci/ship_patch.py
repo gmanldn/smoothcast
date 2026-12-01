@@ -7,6 +7,7 @@ No force, reset --hard, rewrite of published history or main operations.
 """
 from __future__ import annotations
 
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -74,6 +75,24 @@ def shipment_source(source: str, code_sha: str) -> str:
     raise PatchAllocationError("canonical PATCH assignment missing")
 
 
+def commit_version_only(root: Path, subject: str) -> None:
+    """Commit the generated version-only change with a deterministic identity.
+
+    The author and committer dates are bound to the source commit so that
+    re-allocating an unchanged slice (for example after a lost push
+    acknowledgement is reconciled) reproduces the exact same commit. Git's
+    default wall-clock date makes the regenerated commit a different SHA, which
+    strands the write-ahead receipt and makes the replay non-idempotent.
+    """
+    stamp = run(root, "show", "-s", "--format=%cI", "HEAD")
+    env = dict(os.environ, **{"GIT_AUTHOR_DATE": stamp, "GIT_COMMITTER_DATE": stamp})
+    proc = subprocess.run(["git", "commit", "--only", "-m", subject, "--", VERSION_PATH],
+                          cwd=root, capture_output=True, text=True, env=env)
+    if proc.returncode:
+        raise PatchAllocationError(
+            f"git commit failed: {(proc.stderr or proc.stdout).strip()[:240]}")
+
+
 def assign_shipment_patch(root: Path, base: str) -> str:
     """Allocate once per shipment, not once per issue."""
     if run(root, "status", "--porcelain", "--untracked-files=no"):
@@ -89,8 +108,7 @@ def assign_shipment_patch(root: Path, base: str) -> str:
     (root / VERSION_PATH).write_text(shipment_source(old, head), encoding="utf-8")
     try:
         run(root, "add", "--", VERSION_PATH)
-        run(root, "commit", "--only", "-m",
-            f"chore(version): advance shipment PATCH {MARKER}", "--", VERSION_PATH)
+        commit_version_only(root, f"chore(version): advance shipment PATCH {MARKER}")
     except BaseException:
         run(root, "restore", "--source=HEAD", "--staged", "--worktree", "--", VERSION_PATH)
         raise
@@ -209,7 +227,7 @@ def assign_private_patch(root: Path, remote_sha: str, issue: int | None = None) 
         run(root, "add", "--", VERSION_PATH)
         subject = (f"chore(version): PATCH for issue #{issue}" if issue is not None
                    else "chore(version): advance shipment PATCH")
-        run(root, "commit", "-m", f"{subject} {MARKER}")
+        commit_version_only(root, f"{subject} {MARKER}")
     except BaseException:
         # Leave all code commits intact and restore only our generated file.
         run(root, "restore", "--source=HEAD", "--staged", "--worktree", "--", VERSION_PATH)
