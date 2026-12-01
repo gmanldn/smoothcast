@@ -13,6 +13,7 @@ from pathlib import Path
 import re
 import secrets
 import shutil
+import sqlite3
 import stat
 import threading
 import time
@@ -22,6 +23,7 @@ from typing import BinaryIO
 import cache_privacy
 import early_cast_policy
 import growing_http
+import media_catalogue
 import room_checkpoint
 
 # Larger HTTP chunks amortise request and sync costs while 64 KiB reads keep RAM bounded.
@@ -276,6 +278,8 @@ class _Upload:
     # A successful rename and directory fsync are separate steps. If fsync
     # fails, retain the final path and retry durability without re-uploading.
     directory_synced: bool = False
+    media_digest: str | None = None
+    media_catalogued: bool = False
     # Last monotonic time a durable checkpoint was taken; bounds staleness.
     last_checkpoint: float = 0.0
     lock: threading.Lock = field(default_factory=threading.Lock)
@@ -319,9 +323,50 @@ class UploadManager:
         # has chosen but not yet reserved, so the whole batch is visible.
         self._announced: dict[str, tuple[float, list[dict]]] = {}
         self._lock = threading.RLock()
+        self._media_catalogue_lock = threading.Lock()
+        self._media_catalogue_instance: media_catalogue.MediaCatalogue | None = None
         self._last_sweep = 0.0
         self.sweep_stale(force=True)
         self._recover_uploads()
+
+    def _media_catalogue(self) -> media_catalogue.MediaCatalogue:
+        """Open the private per-upload-root catalogue without resetting it."""
+        with self._media_catalogue_lock:
+            if self._media_catalogue_instance is not None:
+                return self._media_catalogue_instance
+            path = self.root / ".media-catalogue.sqlite3"
+            catalogue = media_catalogue.MediaCatalogue(path)
+            if not path.exists():
+                try:
+                    catalogue.create()
+                except FileExistsError:
+                    pass  # Another process created it; validate below.
+            catalogue.get("catalogue-probe")  # Validates an existing schema; never migrates silently.
+            self._media_catalogue_instance = catalogue
+            return catalogue
+
+    def _persist_media_record(self, upload: _Upload, state: str) -> None:
+        """Persist only verified content with an opaque local location key."""
+        try:
+            catalogue = self._media_catalogue()
+            if upload.media_digest is None:
+                raise UploadError(409, "Upload bytes have not been verified")
+            existing = catalogue.get(upload.upload_id)
+            identity = (upload.media_digest, upload.size, upload.name, upload.upload_id)
+            if existing is not None:
+                saved = (existing.digest, existing.byte_length, existing.display_name,
+                         existing.location_key)
+                if identity != saved:
+                    raise UploadError(409, "Upload identity changed before catalogue commit")
+                if existing.state == "published" and state == "verified":
+                    return  # Retry after a durable publish must never move it backwards.
+            catalogue.put(media_catalogue.MediaRecord(
+                upload.upload_id, upload.media_digest, upload.size,
+                upload.name, state, upload.upload_id))
+        except UploadError:
+            raise
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            raise UploadError(507, "The host could not save the media catalogue") from exc
 
     def sweep_stale(self, *, force: bool = False) -> None:
         """Reclaim finished uploads unused for two weeks and abandoned partials.
@@ -785,7 +830,8 @@ class UploadManager:
             upload = self._uploads.get(upload_id)
             if (upload is None or upload.cancelled or upload.queue_only
                     or upload.dispatch_pending or upload.dispatch_queue_only is True
-                    or not upload.directory_synced or upload.complete_path is None
+                    or not upload.directory_synced or not upload.media_catalogued
+                    or upload.complete_path is None
                     or str(upload.complete_path) != path):
                 return None
             return upload.cast_target
@@ -802,7 +848,8 @@ class UploadManager:
             return {"id": upload.upload_id, "name": upload.name, "size": upload.size,
                     "received": upload.received, "committed": upload.committed,
                     "chunk_size": CHUNK_SIZE,
-                    "complete": upload.complete_path is not None and upload.directory_synced,
+                    "complete": (upload.complete_path is not None and upload.directory_synced
+                                 and upload.media_catalogued),
                     "queue_only": upload.queue_only, "queue_reason": upload.queue_reason,
                     "ready_to_cast": upload.early_cast in {"requested", "active"},
                     "early_cast_state": upload.early_cast,
@@ -818,8 +865,8 @@ class UploadManager:
         """
         received = upload.received
         committed = upload.committed
-        complete = upload.complete_path is not None and (
-            upload.keep_partial or upload.directory_synced)
+        complete = (upload.complete_path is not None and upload.media_catalogued
+                    and (upload.keep_partial or upload.directory_synced))
         if complete:
             phase = "complete"
         elif upload.early_cast in {"requested", "active"}:
@@ -874,7 +921,8 @@ class UploadManager:
                 elif upload.early_cast in {"requested", "active"} and received < upload.size:
                     stage = "buffering"
                 elif received >= upload.size:
-                    stage = "verifying" if not upload.directory_synced else "awaiting_acceptance"
+                    stage = ("verifying" if not upload.directory_synced or not upload.media_catalogued
+                             else "awaiting_acceptance")
                 else:
                     stage = "receiving"
                 rows.append({
@@ -1139,6 +1187,20 @@ class UploadManager:
                         raise UploadError(409, "The completed upload size did not match")
                 finally:
                     os.close(fd)
+                if upload.media_digest is None:
+                    try:
+                        self._media_catalogue()  # Fail before hashing a large payload.
+                    except (OSError, ValueError, sqlite3.Error) as exc:
+                        raise UploadError(507, "The host could not open the media catalogue") from exc
+                    try:
+                        digest, length = media_catalogue.MediaCatalogue.digest_file(
+                            upload.partial_path)
+                    except (OSError, ValueError) as exc:
+                        raise UploadError(409, "The completed upload could not be verified") from exc
+                    if length != upload.size:
+                        raise UploadError(409, "The completed upload size did not match")
+                    upload.media_digest = digest
+                self._persist_media_record(upload, "verified")
                 if upload.keep_partial:
                     # A progressive cast may still be reading this exact path
                     # (and Windows refuses to rename an open file), so keep it
@@ -1171,8 +1233,6 @@ class UploadManager:
                     if os.name != "nt":
                         raise
                 upload.directory_synced = True
-            # Complete uploads no longer need a partial-transfer checkpoint.
-            self._remove_metadata(upload_id)
             if intent and not upload.media_validated:
                 try:
                     import streamer
@@ -1185,6 +1245,7 @@ class UploadManager:
                     upload.complete_path = None
                     _cancel_progress(upload)
                     upload.partial_path.unlink(missing_ok=True)
+                    self._remove_metadata(upload_id)
                     message = ("The uploaded file is not readable audio" if upload.audio_only
                                else "The uploaded file is not readable media")
                     raise UploadError(422, message) from exc
@@ -1202,6 +1263,7 @@ class UploadManager:
                     upload.complete_path = None
                     _cancel_progress(upload)
                     upload.partial_path.unlink(missing_ok=True)
+                    self._remove_metadata(upload_id)
                     message = (
                         "Choose a readable audio file up to 24 hours long"
                         if upload.audio_only else
@@ -1209,6 +1271,11 @@ class UploadManager:
                     )
                     raise UploadError(422, message)
                 upload.media_validated = True
+            if not upload.media_catalogued:
+                self._persist_media_record(upload, "published")
+                upload.media_catalogued = True
+            # Complete uploads no longer need a partial-transfer checkpoint.
+            self._remove_metadata(upload_id)
             should_dispatch = not upload.cast_submitted
             if should_dispatch:
                 upload.dispatch_pending = True

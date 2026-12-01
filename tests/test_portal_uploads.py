@@ -591,9 +591,9 @@ def test_large_chunk_is_streamed_in_bounded_reads_and_synced_once(tmp_path):
         assert result["received"] == size
         assert len(source.reads) == size // portal_uploads.READ_SIZE
         assert synced.call_count == 0  # below 16 MiB checkpoint threshold
-        # Finalization syncs trailing data, checkpoint metadata and both directory updates.
+        # Finalization also bootstraps and durably links the private media catalogue.
         uploads.finalize("owner", created["id"])
-        assert synced.call_count == 4
+        assert synced.call_count == 4 + (os.name != "nt")
     uploads.close()
 
 

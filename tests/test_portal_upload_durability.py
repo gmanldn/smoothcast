@@ -3,10 +3,12 @@
 from io import BytesIO
 import os
 import stat
+import sqlite3
 
 import pytest
 
 import portal_uploads
+from media_catalogue import MediaCatalogue
 
 
 @pytest.fixture
@@ -133,6 +135,48 @@ def test_incomplete_finalize_does_not_flush_pending_bytes(upload, monkeypatch):
     assert final.read_bytes() == b"abcdefghij"
     manager.finish_dispatch("owner", upload_id, accepted=True)
     assert manager.status("owner", upload_id)["complete"] is True
+
+
+def test_finalize_publishes_a_verified_private_catalogue_record(upload):
+    manager, _ = upload
+    upload_id = manager.create("owner", "film.mkv", 3)["id"]
+    manager.append("owner", upload_id, "bytes 0-2/3", 3, BytesIO(b"abc"))
+
+    final, name, should_dispatch = manager.finalize("owner", upload_id)
+
+    record = MediaCatalogue(manager.root / ".media-catalogue.sqlite3").get(upload_id)
+    assert (final.read_bytes(), name, should_dispatch) == (b"abc", "film.mkv", True)
+    assert record is not None
+    assert record.digest == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    assert (record.byte_length, record.display_name, record.state, record.location_key) == (
+        3, "film.mkv", "published", upload_id)
+
+
+def test_catalogue_publish_failure_keeps_completed_file_for_retry(upload, monkeypatch):
+    manager, _ = upload
+    upload_id = manager.create("owner", "film.mkv", 3)["id"]
+    manager.append("owner", upload_id, "bytes 0-2/3", 3, BytesIO(b"abc"))
+    original_put = MediaCatalogue.put
+
+    def fail_publish(catalogue, record):
+        if record.state == "published":
+            raise sqlite3.OperationalError("catalogue temporarily unavailable")
+        original_put(catalogue, record)
+
+    monkeypatch.setattr(MediaCatalogue, "put", fail_publish)
+    with pytest.raises(portal_uploads.UploadError) as failure:
+        manager.finalize("owner", upload_id)
+    assert failure.value.status == 507
+    final = manager.root / f"{upload_id}.mkv"
+    assert final.read_bytes() == b"abc"
+    assert manager.status("owner", upload_id)["complete"] is False
+    assert (manager.root / f"{upload_id}.upload.json").exists()
+    assert MediaCatalogue(manager.root / ".media-catalogue.sqlite3").get(upload_id).state == "verified"
+
+    monkeypatch.setattr(MediaCatalogue, "put", original_put)
+    retried, _, _ = manager.finalize("owner", upload_id)
+    assert retried == final
+    assert MediaCatalogue(manager.root / ".media-catalogue.sqlite3").get(upload_id).state == "published"
 
 
 def test_restart_recovers_queue_upload_only_to_the_durable_offset(tmp_path, monkeypatch):

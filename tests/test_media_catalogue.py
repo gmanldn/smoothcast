@@ -57,8 +57,18 @@ def test_media_id_cannot_be_rebound_to_different_digest(tmp_path):
     catalogue = MediaCatalogue(tmp_path / "catalogue.sqlite3")
     catalogue.create()
     catalogue.put(record())
-    with pytest.raises(ValueError, match="another digest"):
+    with pytest.raises(ValueError, match="another identity"):
         catalogue.put(record(digest=hashlib.sha256(b"else").hexdigest()))
+
+
+def test_media_id_cannot_be_rebound_to_another_name_length_or_location(tmp_path):
+    catalogue = MediaCatalogue(tmp_path / "catalogue.sqlite3")
+    catalogue.create()
+    catalogue.put(record())
+    for changed in (record(display_name="renamed.mkv"), record(length=5),
+                    record(location_key="loc:2")):
+        with pytest.raises(ValueError, match="another identity"):
+            catalogue.put(changed)
 
 
 def test_digest_file_streams_and_returns_length(tmp_path):
@@ -67,6 +77,16 @@ def test_digest_file_streams_and_returns_length(tmp_path):
     digest, length = MediaCatalogue.digest_file(path)
     assert digest == hashlib.sha256(path.read_bytes()).hexdigest()
     assert length == path.stat().st_size
+
+
+@pytest.mark.skipif(os.name == "nt", reason="symlink creation needs privilege on Windows")
+def test_digest_file_refuses_symlinks(tmp_path):
+    real = tmp_path / "real.bin"
+    real.write_bytes(b"data")
+    link = tmp_path / "link.bin"
+    link.symlink_to(real)
+    with pytest.raises(OSError):
+        MediaCatalogue.digest_file(link)
 
 
 def test_reopen_with_an_unsupported_schema_fails_closed(tmp_path):

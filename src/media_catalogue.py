@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import re
 import sqlite3
+import stat
 
 import cache_privacy
 
@@ -114,10 +115,14 @@ class MediaCatalogue:
             if old is not None:
                 old_record = MediaRecord(record.media_id, *old)
                 _valid(old_record)
-                if old_record.digest != record.digest:
-                    raise ValueError("media id is already bound to another digest")
+                if (old_record.digest, old_record.byte_length, old_record.display_name,
+                        old_record.location_key) != (record.digest, record.byte_length,
+                                                      record.display_name, record.location_key):
+                    raise ValueError("media id is already bound to another identity")
                 if old_record.state in {"verified", "published"} and record.state == "receiving":
                     raise ValueError("verified media cannot return to receiving")
+                if old_record.state == "published" and record.state == "verified":
+                    raise ValueError("published media cannot return to verified")
             db.execute("""INSERT INTO media VALUES (?, ?, ?, ?, ?, ?)
                 ON CONFLICT(media_id) DO UPDATE SET
                 digest=excluded.digest, byte_length=excluded.byte_length,
@@ -155,11 +160,19 @@ class MediaCatalogue:
 
     @staticmethod
     def digest_file(path: Path) -> tuple[str, int]:
-        """Incrementally identify a file without buffering it into memory."""
+        """Incrementally identify one regular, non-symlink file."""
         digest = hashlib.sha256()
         length = 0
-        with Path(path).open("rb") as source:
-            for block in iter(lambda: source.read(1024 * 1024), b""):
-                digest.update(block)
-                length += len(block)
+        fd = os.open(Path(path), os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise ValueError("media source must be a regular file")
+            with os.fdopen(fd, "rb") as source:
+                fd = -1
+                for block in iter(lambda: source.read(1024 * 1024), b""):
+                    digest.update(block)
+                    length += len(block)
+        finally:
+            if fd >= 0:
+                os.close(fd)
         return digest.hexdigest(), length
