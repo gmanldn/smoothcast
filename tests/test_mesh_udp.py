@@ -353,3 +353,53 @@ def test_urgent_loop_records_real_callbacks_and_pending_depth():
         assert sum(diag["histograms"]["urgent_wait"]["counts"]) == 1
     finally:
         loop.stop()
+
+
+def test_new_urgent_admission_interrupts_due_timer_batch():
+    loop = mesh_udp.MeshLoop("smoothcast-mesh-urgent-interleave")
+    seen = []
+    done = threading.Event()
+
+    def first():
+        seen.append("first")
+        assert loop.call_soon_urgent(lambda: seen.append("urgent"))
+
+    try:
+        loop.call_soon_threadsafe(first)
+        for i in range(20):
+            loop.call_soon_threadsafe(lambda i=i: seen.append(i))
+        loop.call_soon_threadsafe(done.set)
+        loop.start()
+        assert done.wait(3)
+        assert seen == ["first", "urgent", *range(20)]
+    finally:
+        loop.stop()
+
+
+def test_udp_receive_burst_yields_after_time_budget(monkeypatch):
+    from types import SimpleNamespace
+
+    loop = mesh_udp.MeshLoop("smoothcast-udp-budget")
+    transport = mesh_udp.UdpTransport(loop, "127.0.0.1", 0, multicast=False)
+    seen = []
+    now = [1.0]
+
+    class Incoming:
+        def recvfrom(self, _size):
+            return b"x", ("127.0.0.1", 1234)
+
+    def receive(packet):
+        seen.append(packet)
+        now[0] += mesh_udp.ROUTINE_SLICE_S
+
+    try:
+        transport.set_datagram_handler(receive)
+        monkeypatch.setattr(mesh_udp, "time", SimpleNamespace(monotonic=lambda: now[0]))
+        transport._read(Incoming(), False)
+        assert len(seen) == 1
+        assert transport.recv_bytes == 1
+        transport._read(Incoming(), False)
+        assert len(seen) == 2
+    finally:
+        transport.close()
+        loop.stop()
