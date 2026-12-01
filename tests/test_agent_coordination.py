@@ -1126,3 +1126,17 @@ def test_start_worker_slot_preserves_explicit_ticket_and_custom_scope(monkeypatc
         assert agent.cmd_start(agent.build_parser().parse_args(argv)) == 0
     assert calls == [4, 2, 1]
 
+def test_claim_reuses_direct_start_snapshot_but_still_checks_live_conflicts(monkeypatch):
+    args = agent.build_parser().parse_args(["claim", "42"])
+    args.fresh_issue = {"title": "Existing", "body": "Edit src/x.py", "state": "open"}
+    monkeypatch.setattr(agent, "agent_id", lambda: "ours")
+    monkeypatch.setattr(agent, "utcnow", lambda: NOW)
+    monkeypatch.setattr(agent, "load_issue",
+                        lambda *a: (_ for _ in ()).throw(AssertionError("duplicate issue GET")))
+    monkeypatch.setattr(agent, "recent_comments",
+                        lambda: [marker_comment(10, 42, 1, "other", ["src/x.py"])])
+    monkeypatch.setattr(agent, "post_claim",
+                        lambda *a: (_ for _ in ()).throw(AssertionError("must not claim")))
+    assert agent.cmd_claim(args) == 3
+    assert args.retry_selection
+
