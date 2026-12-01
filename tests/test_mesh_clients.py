@@ -377,3 +377,51 @@ def test_browser_snapshot_cached_until_published_view_changes():
     assert newer is not first
     assert r.feed.open("d").poll()[0] is newer
     assert data_of(newer)["generation"] == r.pub.view.generation
+
+
+@pytest.mark.parametrize("overflow", [False, True])
+def test_missed_publications_force_snapshot_for_connected_and_resuming_clients(overflow):
+    r = Rig()
+    old = r.feed.open("old")
+    old.poll()
+    r.feed._sub._on_ready = None
+    if overflow:
+        r.feed._sub._limit = 1
+    r.put(rec(A, targets=(tv(1),)))
+    r.put(rec(A, 2, targets=(tv(2),)))
+    r.feed.pump()
+    frames = old.poll()
+    assert len(frames) == 1 and data_of(frames[0])["type"] == "snapshot"
+    assert frames[0].startswith(b"id: g1:1\n")
+    assert b"TV 2" in frames[0] and b"TV 1" not in frames[0]
+    resumed = r.feed.open("resume", "g1:0")
+    assert data_of(resumed.poll()[0])["type"] == "snapshot"
+    r.feed._sub._on_ready = r.feed.pump
+    r.put(rec(A, 3, targets=(tv(3),)))
+    assert old.poll()[0].startswith(b"id: g1:2\n")
+    assert resumed.poll()[0].startswith(b"id: g1:2\n")
+
+
+def test_http_snapshot_cursor_matches_published_view_even_before_pump(http_rig):
+    r, h = http_rig
+    r.feed._sub._on_ready = None
+    r.put(rec(A))
+    assert r.pub.view.generation != r.feed._published_view.generation
+    c, response = h.open("/api/mesh", h.login())
+    try:
+        body = json.loads(response.read())
+        assert response.status == 200
+        assert body["event"] == "g1:0"
+        assert {n["node_id"] for n in body["mesh"]["nodes"]} == {ME}
+    finally:
+        c.close()
+    stream = r.feed.open("resume", body["event"])
+    r.feed.pump()
+    assert data_of(stream.poll()[0])["changes"][0]["node_id"] == A
+
+
+@pytest.mark.parametrize("last", ["g1:" + "9" * 5000, "g1:²", "g1:١"])
+def test_unparseable_resume_cursor_uses_snapshot(last):
+    r = Rig()
+    r.put(rec(A))
+    assert data_of(r.feed.open("resume", last).poll()[0])["type"] == "snapshot"

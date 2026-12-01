@@ -152,23 +152,34 @@ class MeshFeed:
     def pump(self) -> None:
         """Drain the publisher subscription into the shared ring and wake streams."""
         with self._cond:
-            for item in self._sub.poll():
-                if isinstance(item, Delta):
-                    body = _delta_wire(item, self._publisher.view)
-                    body["primary"] = self._primary() or ""
-                    self._append("delta", body)
-                else:
-                    self._n += 0            # a snapshot request is served on demand
-            # Bind a snapshot to the event cursor actually published by
-            # this feed, not a newer view waiting for pump to acquire the lock.
-            self._published_view = self._publisher.view
+            items = self._sub.poll()
+            if not items:
+                return
+            view = self._publisher.view
+            # Deltas carry changed sections, not historical record contents.
+            # Only encode a consecutive single delta against its exact view.
+            # A subscription overflow or missed callback must invalidate replay
+            # rather than pair older changes with newer record bodies.
+            if (len(items) == 1 and isinstance(items[0], Delta)
+                    and items[0].generation == view.generation
+                    and view.generation == self._published_view.generation + 1):
+                body = _delta_wire(items[0], view)
+                body["primary"] = self._primary() or ""
+                self._append("delta", body)
+            elif view.generation != self._published_view.generation:
+                self._n += 1
+                self._ring.clear()
+                self._snapshot_cache = None
+            # Bind the view to the cursor under one lock, including on gaps.
+            self._published_view = view
             self._cond.notify_all()
 
     def _append(self, kind: str, body: dict[str, Any]) -> None:
-        self._n += 1
+        cursor = self._n + 1
         data = json.dumps({"type": kind, **body}, separators=(",", ":"))
-        frame = (f"id: {self.generation}:{self._n}\nevent: mesh\ndata: {data}\n\n").encode()
-        self._ring.append((self._n, frame))
+        frame = (f"id: {self.generation}:{cursor}\nevent: mesh\ndata: {data}\n\n").encode()
+        self._ring.append((cursor, frame))
+        self._n = cursor
 
     def _snapshot_frame(self, view: MeshView, primary: str | None, cursor: int) -> bytes:
         data = json.dumps({"type": "snapshot", **guest_snapshot(view, primary)},
@@ -183,7 +194,7 @@ class MeshFeed:
                 raise FeedFull("too many mesh streams")
             cursor, snapshot = self._n, True
             gen, _, num = (last_event_id or "").partition(":")
-            if gen == self.generation and num.isdigit():
+            if gen == self.generation and 1 <= len(num) <= 20 and num.isascii() and num.isdecimal():
                 n = int(num)
                 oldest = self._ring[0][0] if self._ring else self._n + 1
                 if n <= self._n and n >= oldest - 1:
@@ -191,6 +202,12 @@ class MeshFeed:
             stream = Stream(self, key, cursor, snapshot)
             self._streams.append(stream)
             return stream
+
+    def snapshot(self) -> tuple[dict[str, Any], str]:
+        """Return the HTTP guest view and its exact resumable event cursor."""
+        with self._cond:
+            view, primary, cursor = self._published_view, self._primary(), self._n
+        return guest_snapshot(view, primary), f"{self.generation}:{cursor}"
 
     def _collect(self, cursor: int, snapshot: bool) -> tuple[list[bytes], int, bool]:
         with self._cond:
