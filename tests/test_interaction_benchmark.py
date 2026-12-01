@@ -5,6 +5,7 @@ of the volume control cannot silently drop the volume scenario again.
 """
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 import sys
 from types import SimpleNamespace
@@ -45,3 +46,25 @@ def test_driver_only_runs_when_the_isolated_job_names_an_output_path():
     assert driver.samples_path({}) is None
     assert driver.samples_path({driver.SAMPLES_ENV: "   "}) is None
     assert driver.samples_path({driver.SAMPLES_ENV: "/tmp/s.json"}) == Path("/tmp/s.json")
+    assert not driver.queue_controls_only({})
+    assert driver.queue_controls_only({driver.QUEUE_CONTROLS_ENV: "1"})
+    assert not driver.queue_controls_only({driver.QUEUE_CONTROLS_ENV: "true"})
+
+
+def test_shared_queue_readback_check_uses_ordered_opaque_ids():
+    paths = ["/media/one.mp4", "/media/two.mp4"]
+    ids = [hashlib.sha256(path.encode("utf-8")).hexdigest()[:12] for path in paths]
+    window = SimpleNamespace(_room_service=SimpleNamespace(snapshot=lambda: {
+        "queue": {"revision": 8, "items": [{"item": item} for item in ids]},
+    }))
+    _Driver._assert_shared_queue(window, paths)
+
+    window._room_service.snapshot = lambda: {
+        "queue": {"revision": 9, "items": [{"item": item} for item in reversed(ids)]},
+    }
+    try:
+        _Driver._assert_shared_queue(window, paths)
+    except AssertionError as exc:
+        assert "revision 9" in str(exc)
+    else:
+        raise AssertionError("queue readback check accepted reordered content")
