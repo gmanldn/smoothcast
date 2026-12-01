@@ -54,3 +54,31 @@ def test_non_queue_action_is_left_to_the_other_handler():
     assert portal_queue_http.dispatch_queue_edit(
         host, "participant", "seek", {"value": 10}) is None
     assert not host.calls
+
+
+def test_batch_move_routes_through_receipt_and_revision_fence():
+    host = FakePortalHost()
+    body = {"action": "queue_move", "ids": ["q1", "q2"], "direction": "earlier",
+            "queue_revision": 3, "queue_command_id": "batch-move"}
+    reply = portal_queue_http.dispatch_queue_edit(host, "participant", "queue_move", body)
+    assert reply.status == 202
+    assert host.calls == [("participant", body, None)]
+
+
+def test_batch_remove_replay_reaches_authoritative_receipt_after_items_disappear():
+    host = FakePortalHost(queue_ids=set())
+    body = {"action": "queue_remove", "ids": ["q1", "q2"],
+            "queue_revision": 3, "queue_command_id": "batch-remove"}
+    reply = portal_queue_http.dispatch_queue_edit(host, "participant", "queue_remove", body)
+    assert reply.status == 202
+    assert host.calls == [("participant", body, None)]
+
+
+def test_batch_rejects_duplicates_and_bad_direction_without_dispatch():
+    host = FakePortalHost()
+    for ids, direction in [(["q1", "q1"], "earlier"), (["q1"], "sideways"),
+                           ([], "earlier"), ([{}], "earlier")]:
+        body = {"ids": ids, "direction": direction}
+        assert portal_queue_http.dispatch_queue_edit(
+            host, "participant", "queue_move", body).status == 400
+    assert not host.calls

@@ -439,3 +439,57 @@ def test_queue_selection_toolbar_selects_only_shown_rows_and_clears():
             assert width <= inner
         finally:
             browser.close()
+
+
+@pytest.mark.skipif(not OPT_IN, reason="explicit opt-in: installed Playwright Chromium")
+def test_batch_queue_edit_moves_then_removes_in_one_revision_each():
+    from playwright.sync_api import sync_playwright
+
+    paths = [f"/private/song{i}.mp3" for i in range(5)]
+    rig = _RealQueueRig(paths.copy())
+    rig.host_obj.now_playing = "/private/current-film.mkv"
+    origin = f"http://{rig.host}"
+
+    def order(page):
+        return page.locator("#queue .queue-item strong").all_text_contents()
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+        try:
+            pages = []
+            for name in ("Batch editor", "Observer"):
+                page = browser.new_page(viewport={"width": 1280, "height": 800},
+                                        service_workers="block")
+                page.goto(origin + "/", wait_until="domcontentloaded")
+                page.locator("#name").fill(name)
+                page.locator("#loginForm button").click()
+                page.locator("#queue .queue-item").nth(4).wait_for()
+                pages.append(page)
+            editor, observer = pages
+            before = order(editor)
+            revision = rig.host_obj._portal_observe_queue()
+            editor.locator("#queue .queue-select").nth(1).check()
+            editor.locator("#queue .queue-select").nth(3).check()
+            editor.locator("#moveSelectedEarlier").click()
+            editor.locator("#queueFeedback").filter(has_text="Selected items moved together").wait_for()
+            moved = [before[i] for i in (1, 0, 3, 2, 4)]
+            observer.wait_for_function(
+                "(expected) => JSON.stringify([...document.querySelectorAll('#queue .queue-item strong')].map(x=>x.textContent)) === JSON.stringify(expected)",
+                arg=moved)
+            editor.wait_for_function(
+                "(expected) => JSON.stringify([...document.querySelectorAll('#queue .queue-item strong')].map(x=>x.textContent)) === JSON.stringify(expected)",
+                arg=moved)
+            assert rig.host_obj._portal_observe_queue() == revision + 1
+            assert editor.locator("#queue .queue-select:checked").count() == 2
+            editor.once("dialog", lambda dialog: dialog.accept())
+            editor.locator("#removeSelectedQueue").click()
+            observer.wait_for_function(
+                "() => document.querySelectorAll('#queue .queue-item').length === 3")
+            assert order(observer) == [before[i] for i in (0, 2, 4)]
+            assert rig.host_obj._portal_observe_queue() == revision + 2
+            assert rig.host_obj.now_playing == "/private/current-film.mkv"
+            edits = [(action, payload) for action, payload in rig.calls
+                     if action in {"queue_move", "queue_remove"}]
+            assert len(edits) == 2 and all(len(payload["ids"]) == 2 for _, payload in edits)
+        finally:
+            browser.close()

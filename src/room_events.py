@@ -181,6 +181,21 @@ class QueueStore:
             replacement = tuple(dict.fromkeys(args[0]))
             if replacement != tuple(items):
                 yield Event(seq, "replaced", replacement)
+        elif kind == "move_many":
+            selected, direction = set(args[0]), args[1]
+            if not selected or not selected.issubset(items) or direction not in {"earlier", "later"}:
+                return
+            ordered = list(items)
+            if direction == "earlier":
+                for index in range(1, len(ordered)):
+                    if ordered[index] in selected and ordered[index - 1] not in selected:
+                        ordered[index - 1], ordered[index] = ordered[index], ordered[index - 1]
+            else:
+                for index in range(len(ordered) - 2, -1, -1):
+                    if ordered[index] in selected and ordered[index + 1] not in selected:
+                        ordered[index + 1], ordered[index] = ordered[index], ordered[index + 1]
+            if ordered != items:
+                yield Event(seq, "replaced", tuple(ordered))
         elif kind == "move":
             src, dst = args
             if 0 <= src < len(items) and 0 <= dst < len(items) and src != dst:

@@ -90,3 +90,32 @@ def test_rejoining_guest_sees_committed_queue_without_duplicates(tmp_path):
     before = [row["id"] for row in room._portal_queue_status()]
     room.add(clips[0])  # reconnect replays the last submit
     assert [row["id"] for row in room._portal_queue_status()] == before
+
+
+def test_batch_queue_edits_are_atomic_and_stale_edits_leave_queue_unchanged(tmp_path):
+    import pytest
+    from cast_portal_queue import portal_queue_id
+    from portal_errors import PortalRequestError
+
+    room = Room(tmp_path)
+    paths = [str(path) for path in _files(tmp_path, 5)]
+    room.queue.extend(paths)
+    revision = room._portal_observe_queue()
+    ids = [portal_queue_id(paths[index]) for index in (1, 3)]
+    payload = {"ids": ids, "direction": "earlier", "queue_revision": revision}
+    assert room._portal_queue_action("queue_move", payload) == "Selected items moved together."
+    assert room.queue == [paths[index] for index in (1, 0, 3, 2, 4)]
+    assert room._portal_observe_queue() == revision + 1
+    with pytest.raises(PortalRequestError) as stale:
+        room._portal_queue_action("queue_remove", {"ids": ids, "queue_revision": revision})
+    assert stale.value.status == 409
+    with pytest.raises(PortalRequestError) as missing:
+        room._portal_queue_action("queue_remove", {
+            "ids": [ids[0], "missing"], "queue_revision": revision + 1,
+        })
+    assert missing.value.status == 409
+    assert room.queue == [paths[index] for index in (1, 0, 3, 2, 4)]
+    room._portal_queue_action("queue_remove", {"ids": ids, "queue_revision": revision + 1})
+    assert room.queue == [paths[index] for index in (0, 2, 4)]
+    assert room._portal_observe_queue() == revision + 2
+    assert room.now_playing == "/private/playing.mkv"

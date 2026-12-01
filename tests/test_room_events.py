@@ -150,3 +150,32 @@ def test_queue_snapshot_keeps_items_and_revision_together():
     assert after.items == ("first", "second")
     assert store.snapshot().items == ()
     assert store.revision == after.revision + 1
+
+
+@pytest.mark.parametrize(("direction", "expected"), [
+    ("earlier", ["b", "c", "a", "e", "d", "f"]),
+    ("later", ["a", "d", "b", "c", "f", "e"]),
+])
+def test_move_many_keeps_selected_order_and_commits_one_revision(direction, expected):
+    live = ["a", "b", "c", "d", "e", "f"]
+    store = QueueStore(live)
+    revision = store.revision
+    assert not store.submit("stale", "move_many", ["b", "c", "e"], direction,
+                            expected_revision=revision - 1)
+    assert live == ["a", "b", "c", "d", "e", "f"]
+    events = store.submit("move", "move_many", ["e", "b", "c"], direction,
+                          expected_revision=revision)
+    assert len(events) == 1
+    assert live == expected
+    assert store.revision == revision + 1
+    assert replay(store.log).items == expected
+    assert store.submit("move", "move_many", ["e", "b", "c"], direction) == events
+    assert store.revision == revision + 1
+
+
+def test_move_many_rejects_unknown_path_without_partial_change():
+    store = QueueStore(["a", "b", "c"])
+    revision = store.revision
+    assert not store.submit("missing", "move_many", ["b", "gone"], "earlier")
+    assert store.snapshot().items == ("a", "b", "c")
+    assert store.revision == revision

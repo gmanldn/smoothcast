@@ -1120,7 +1120,7 @@ class _Handler(BaseHTTPRequestHandler):
         except Exception:  # noqa: BLE001 - search failure becomes a 503
             return self._error(503, "Search is unavailable right now.")
 
-    def _body(self) -> dict:
+    def _body(self, *, allow_queue_batch: bool = False) -> dict:
         raw_length = self.headers.get("Content-Length")
         try:
             length = int(raw_length or "0")
@@ -1128,7 +1128,7 @@ class _Handler(BaseHTTPRequestHandler):
             raise PortalRequestError(400, "Request could not be read. Retry the action.") from exc
         if length < 0:
             raise PortalRequestError(400, "Request could not be read. Retry the action.")
-        if length > MAX_BODY:
+        if length > (16_384 if allow_queue_batch else MAX_BODY):
             raise PortalRequestError(413, "Request is too large")
         try:
             value = json.loads(self.rfile.read(length).decode("utf-8") if length else "{}")
@@ -1136,6 +1136,10 @@ class _Handler(BaseHTTPRequestHandler):
             raise PortalRequestError(400, "Request must be JSON") from exc
         if not isinstance(value, dict):
             raise PortalRequestError(400, "Request must be a JSON object")
+        if length > MAX_BODY and not (
+                allow_queue_batch and value.get("action") in ("queue_move", "queue_remove")
+                and "ids" in value):
+            raise PortalRequestError(413, "Request is too large")
         return value
 
     def _cookie_token(self) -> str | None:
@@ -1481,7 +1485,7 @@ class _Handler(BaseHTTPRequestHandler):
         if not self._safe_origin(required=True):
             return self._error(403, guest_messages.WRONG_ORIGIN)
         try:
-            body = self._body()
+            body = self._body(allow_queue_batch=handler_name == "action")
         except PortalRequestError as exc:
             return self._exception_error(exc)
         if handler_name == "login":
@@ -2498,6 +2502,8 @@ __SC_ROOM_GLANCE__
 <span id="queueSelectionCount" role="status" aria-live="polite">No items selected</span>
 <button id="selectVisibleQueue" class="secondary tiny" type="button" disabled>Select all shown</button>
 <button id="clearQueueSelection" class="secondary tiny" type="button" disabled>Clear selection</button>
+<button id="moveSelectedEarlier" class="secondary tiny" type="button" disabled>↑ Move selected</button>
+<button id="moveSelectedLater" class="secondary tiny" type="button" disabled>↓ Move selected</button>
 <button id="removeSelectedQueue" class="secondary tiny" type="button" disabled>Remove selected (0)</button>
 <button id="clearQueue" class="secondary tiny" type="button" title="Remove waiting items without stopping what is playing" disabled>Clear Up Next</button>
 </div>
@@ -2808,14 +2814,19 @@ function updateQueueBulkControls(){
   const button=$("removeSelectedQueue");
   if(!button)return;
   const count=selectedQueueIds.size;
-  button.disabled=queueBulkRemoving||count===0;
-  const label=queueBulkRemoving?"Removing selected…":`Remove selected (${count})`;
+  const invalid=count===0||count>1000||queueBulkRemoving;
+  button.disabled=invalid;
+  const label=`Remove selected (${count})`;
+  const earlier=$("moveSelectedEarlier"),later=$("moveSelectedLater");
+  const chosen=queueState.map(item=>selectedQueueIds.has(String(item.id)));
+  if(earlier)earlier.disabled=invalid||!chosen.some((yes,i)=>yes&&i>0&&!chosen[i-1]);
+  if(later)later.disabled=invalid||!chosen.some((yes,i)=>yes&&i+1<chosen.length&&!chosen[i+1]);
   if(button.textContent!==label)button.textContent=label;
   const visible=queueState.slice(0,queueLimit).map(item=>String(item.id));
   const selectAll=$("selectVisibleQueue"),clear=$("clearQueueSelection"),status=$("queueSelectionCount");
   if(selectAll)selectAll.disabled=queueBulkRemoving||!visible.some(id=>!selectedQueueIds.has(id));
   if(clear)clear.disabled=queueBulkRemoving||count===0;
-  const summary=count?count+" selected · "+visible.length+" shown":"No items selected";
+  const summary=count>1000?"Select at most 1,000 items per edit":count?count+" selected · "+visible.length+" shown":"No items selected";
   if(status&&status.textContent!==summary)status.textContent=summary;
   for(const checkbox of queueElement.querySelectorAll?.("[data-queue-select]")||[]){
     checkbox.checked=selectedQueueIds.has(checkbox.dataset.queueSelect);
@@ -2842,33 +2853,29 @@ queueElement.addEventListener("change",event=>{
   updateQueueBulkControls();
 });
 $("removeSelectedQueue").addEventListener("click",()=>void removeSelectedQueueItems());
+$("moveSelectedEarlier")?.addEventListener("click",()=>void editSelectedQueue("queue_move","earlier"));
+$("moveSelectedLater")?.addEventListener("click",()=>void editSelectedQueue("queue_move","later"));
 async function removeSelectedQueueItems(){
-  const ids=Array.from(selectedQueueIds).filter(id=>queueState.some(item=>String(item.id)===id));
-  if(!ids.length||queueBulkRemoving||!csrf||stalePage)return;
-  if(!window.confirm(`Remove ${ids.length} selected item${ids.length===1?"":"s"} from Up Next for everyone? Current playback is unchanged.`))return;
+  return editSelectedQueue("queue_remove");
+}
+async function editSelectedQueue(action,direction){
+  const ids=queueState.map(item=>String(item.id)).filter(id=>selectedQueueIds.has(id));
+  if(!ids.length||ids.length>1000||queueBulkRemoving||!csrf||stalePage)return;
+  const removing=action==="queue_remove";
+  if(removing&&!window.confirm(`Remove ${ids.length} selected item${ids.length===1?"":"s"} from Up Next for everyone? Current playback is unchanged.`))return;
+  const revision=queueRevision;
   queueBulkRemoving=true;
   updateQueueBulkControls();
-  let removed=0;
+  $("queueFeedback").textContent=removing?"Removing selected items…":"Moving selected items together…";
   try{
-    for(const id of ids){
-      const response=await fetch("/api/status",{credentials:"same-origin",cache:"no-store"});
-      const snapshot=await response.json();
-      if(!response.ok||!snapshot.ok||!snapshot.state)throw Error(snapshot.error||"Could not refresh Up Next before removing items.");
-      if(applyStatus(snapshot)===false)throw Error("Room state changed; reconnect before removing more items.");
-      if(!queueState.some(item=>String(item.id)===id)){
-        selectedQueueIds.delete(id);
-        continue;
-      }
-      await post("/api/action",{
-        action:"queue_remove",id,queue_revision:queueRevision,
-        queue_command_id:"bulk-"+Date.now().toString(36)+"-"+(++queueCommandSeq).toString(36)
-      });
-      selectedQueueIds.delete(id);
-      removed++;
-    }
-    $("queueFeedback").textContent=`Removed ${removed} selected item${removed===1?"":"s"} from Up Next.`;
-  }catch(_error){
-    $("queueFeedback").textContent=(removed?`Removed ${removed}; `:"")+"Up Next changed before the remaining items could be removed. Refresh the queue and retry.";
+    const body={action,ids,queue_revision:revision,
+      queue_command_id:"bulk-"+Date.now().toString(36)+"-"+(++queueCommandSeq).toString(36)};
+    if(!removing)body.direction=direction;
+    const result=await post("/api/action",body);
+    if(removing)for(const id of ids)selectedQueueIds.delete(id);
+    $("queueFeedback").textContent=result.message||"Selected queue change accepted.";
+  }catch(error){
+    $("queueFeedback").textContent="Selected queue change was not confirmed: "+error.message;
   }finally{
     queueBulkRemoving=false;
     updateQueueBulkControls();
@@ -2885,6 +2892,7 @@ function announceQueueMove(){
   pendingQueueAnnouncement=null;
 }
 function queueAction(button){
+  if(queueBulkRemoving)return;
   const row=button.closest("[data-queue-id]");
   if(!row)return;
   const id=row.dataset.queueId;

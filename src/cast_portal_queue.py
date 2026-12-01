@@ -352,6 +352,8 @@ class PortalQueueController:
             if str(path) not in w.queue:
                 raise PortalRequestError(503, "The room could not accept this media. Retry shortly.")
             return "Added to the queue."
+        if operation in {"queue_remove", "queue_move"} and "ids" in payload:
+            return self._portal_batch_queue_action(operation, payload)
         if operation == "queue_remove":
             revision = w._portal_check_queue_revision(payload)
             index = w._portal_queue_index(payload.get("id"))
@@ -425,6 +427,57 @@ class PortalQueueController:
                 w.on_prev()
             return "Playback command sent; the dashboard will refresh with receiver state."
         return None
+
+    def _portal_batch_queue_action(self, operation: str, payload: dict) -> str:
+        """Resolve all selected opaque IDs against one revision and commit once."""
+        w = self.w
+        revision = w._portal_check_queue_revision(payload)
+        ids = payload["ids"]
+        if (not isinstance(ids, list) or not 1 <= len(ids) <= 1000
+                or any(not isinstance(item, str) or not 1 <= len(item) <= 64 for item in ids)
+                or len(set(ids)) != len(ids) or "id" in payload or "position" in payload):
+            raise PortalRequestError(400, "Select between 1 and 1000 distinct queue items")
+        by_id = {portal_queue_id(path): path for path in w.queue}
+        if any(item not in by_id for item in ids):
+            raise PortalRequestError(409, "Up Next changed; refresh before editing")
+        paths = [by_id[item] for item in ids]
+        active = getattr(w, "now_playing", None)
+        session = getattr(w, "session", None)
+        playing = getattr(session, "state", None) is not None or getattr(w, "external", False)
+        if playing and active in paths:
+            raise PortalRequestError(409, "Deselect the currently playing item before editing")
+        selected = getattr(w, "selected_index", None)
+        selected_path = w.queue[selected] if selected is not None and 0 <= selected < len(w.queue) else None
+        args: tuple
+        if operation == "queue_move":
+            direction = payload.get("direction")
+            if direction not in ("earlier", "later"):
+                raise PortalRequestError(400, "Queue move direction is invalid")
+            kind, args = "move_many", (paths, direction)
+        else:
+            kind, args = "remove_many", (paths,)
+        service = getattr(w, "_room_service", None)
+        submit = service.submit_queue if service is not None else store_for(w).submit
+        events = submit(secrets.token_hex(8), kind, *args, expected_revision=revision)
+        if not events:
+            if w._portal_observe_queue() != revision or operation == "queue_remove":
+                raise PortalRequestError(409, "Up Next changed; refresh before editing")
+            return "Selected items are already at that boundary."
+        w.selected_index = w.queue.index(selected_path) if selected_path in w.queue else None
+        if operation == "queue_remove":
+            if active in paths and not playing:
+                w.now_playing = None
+            retire = getattr(w, "_retire_unqueued_preview", None)
+            if callable(retire):
+                retire()
+        w._rebuild_queue()
+        if operation == "queue_remove":
+            prewarm = getattr(w, "_prewarm_queue_media", None)
+            if callable(prewarm):
+                prewarm()
+        w._portal_observe_queue()
+        return ("Removed selected items from Up Next." if operation == "queue_remove"
+                else "Selected items moved together.")
 
     def _portal_check_queue_revision(self, payload: dict) -> int:
         w = self.w
