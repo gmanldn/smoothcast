@@ -1315,6 +1315,20 @@ def dispatch_managed_timer(installed: Path, *, execve=os.execve) -> None:
                             str(installed)], env)
 
 
+def managed_updater_supports_local_policy(installed: Path) -> bool:
+    """Do not delegate a local no-CI cycle to a generation with older policy code."""
+    commit = managed_running_commit(Path(installed))
+    if not commit:
+        return False
+    runner = Path(installed) / "releases" / commit / "setup" / "auto_update.py"
+    try:
+        source = runner.read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return False
+    return ("def setting_requires_ci(" in source
+            and "require_ci=require_ci" in source)
+
+
 def main(argv: list[str] | None = None) -> int:
     import argparse
     import sys
@@ -1342,11 +1356,14 @@ def main(argv: list[str] | None = None) -> int:
         print("SmoothCast update: timer enabled and active; automatic installation requires consent.")
         return 0
     if args.run and not args.apply:
-        try:
-            dispatch_managed_timer(installed)
-        except OSError as exc:
-            print(f"SmoothCast update: managed updater unavailable ({exc}); current build kept.")
-            return 1
+        # A local no-CI policy must not be lost in an older managed generation.
+        # Once the selected generation contains this policy, it can own later cycles.
+        if require_ci or managed_updater_supports_local_policy(installed):
+            try:
+                dispatch_managed_timer(installed)
+            except OSError as exc:
+                print(f"SmoothCast update: managed updater unavailable ({exc}); current build kept.")
+                return 1
     if args.run or args.apply:
         import install_location
 
