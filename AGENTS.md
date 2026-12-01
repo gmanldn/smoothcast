@@ -2,7 +2,8 @@
 
 Python 3.10+, GTK4/libadwaita, Cast/DLNA. Route tasks via
 `python3 scripts/agent_context.py route <task-or-path>` and the
-[handbook](docs/agents/README.md). [GitHub Issues](docs/ISSUES.md) are authoritative.
+[handbook](docs/agents/README.md); [Issues](docs/ISSUES.md) are authoritative
+with the full [reference](docs/AGENT_REFERENCE.md).
 
 ## Transport and lifecycle (P0)
 
@@ -21,8 +22,8 @@ python3 scripts/agent.py finish --done "landed" --next "remaining checks" --veri
 
 Work only in private per-ticket worktrees (never `develop` or the owner
 checkout); claim only files you edit, prefer 30-minute slices and release
-promptly with SHA, checks and next action. Release unused scope via `agent.py scope`; honour live leases. Stage named files, ship only the
-ticket branch, and on exit 5/7 rerun ship in the same worktree. See
+promptly with SHA, checks and next action. Honour live leases; stage named files
+and ship only the ticket branch (exit 5/7: rerun ship here). See
 [workflow](docs/agents/workflow.md) and [coordination](docs/COORDINATION.md);
 close only with demonstrated acceptance (use `finish --defer-close` when only
 automated tests remain). `scripts/ticket_digest.py --next` is not claim-aware.
