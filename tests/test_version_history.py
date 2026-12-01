@@ -188,6 +188,42 @@ class TicketPatchHistoryTests(unittest.TestCase):
         self.assertEqual(commands.count("cat-file"), 2)
         self.assertEqual(len(commands), 5)
 
+    def test_integrated_tip_must_advance_version(self):
+        unchanged = self.commit(1, "unversioned source")
+        with self.assertRaisesRegex(guard.VersionHistoryError, "must advance exactly one"):
+            guard.check_integrated_tip(unchanged)
+        fresh = self.commit(2, "fresh version")
+        guard.check_integrated_tip(fresh)
+        jumped = self.commit(4, "skipped release")
+        with self.assertRaisesRegex(guard.VersionHistoryError, "must advance exactly one"):
+            guard.check_integrated_tip(jumped)
+
+    def test_integrated_merge_inherits_exact_pr_version(self):
+        main = self.git("rev-parse", "--abbrev-ref", "HEAD")
+        self.git("checkout", "-qb", "candidate")
+        self.commit(1, "source work", extra=True)
+        self.commit(2, "version allocation")
+        self.git("checkout", "-q", main)
+        self.git("merge", "--no-ff", "-qm", "integrate candidate", "candidate")
+        tip = self.git("rev-parse", "HEAD")
+        guard.check_integrated_tip(tip)
+        (self.root / "src/version.py").write_text(source(patch=2) + "# changed at merge\n")
+        self.git("add", "src/version.py")
+        self.git("commit", "--amend", "--no-edit")
+        with self.assertRaisesRegex(guard.VersionHistoryError, "differs from the PR version"):
+            guard.check_integrated_tip(self.git("rev-parse", "HEAD"))
+
+    def test_integrated_timestamp_cannot_regress(self):
+        tip = self.commit(2, "fresh version")
+        real_git = self.git
+        def older_commit(*args, **kwargs):
+            if args == ("show", "-s", "--format=%ct", tip):
+                return "0"
+            return real_git(*args, **kwargs)
+        with mock.patch.object(guard, "git", older_commit):
+            with self.assertRaisesRegex(guard.VersionHistoryError, "timestamp regressed"):
+                guard.check_integrated_tip(tip)
+
     def test_missing_version_blob_fails_closed(self):
         self.git("rm", "src/version.py")
         self.git("commit", "-qm", "remove version")
