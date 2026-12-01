@@ -3,7 +3,7 @@ from random import Random
 
 import pytest
 
-from mesh_rpc import MAX_RPC_BYTES, RpcRouter, encode_request
+from mesh_rpc import MAX_RPC_BYTES, RETRYABLE_BUSY, RpcRouter, encode_request
 from mesh_sim import SimClock, SimNetwork
 
 
@@ -66,6 +66,21 @@ def test_invalid_local_request_is_never_sent(link, body):
     results = []
     RpcRouter(client).call(server.address, "echo", body, lambda r, e: results.append((r, e)))
     assert results == [(None, "invalid")]
+
+
+def test_retryable_busy_is_preserved_by_rpc_client_facade():
+    class BusyTransport:
+        def set_request_handler(self, _handler):
+            pass
+
+        def request(self, _address, _payload, callback, _timeout):
+            callback(None, RETRYABLE_BUSY)
+
+    results = []
+    router = RpcRouter(BusyTransport())
+    router.call("192.168.1.3:1", "mutate", {},
+                lambda reply, error: results.append((reply, error)))
+    assert results == [(None, "busy")]
 
 
 @pytest.mark.parametrize("reply", [[], {"x": float("nan")}, {"x": "a" * MAX_RPC_BYTES}])

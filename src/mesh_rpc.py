@@ -19,6 +19,10 @@ from typing import Any
 from mesh_ports import Clock, Transport
 
 MAX_RPC_BYTES = 128 * 1024
+# Stable transport error: the request was refused before dispatch and may be
+# retried after backoff. Timeouts can have an unknown
+# remote outcome and are not safe for blind mutation retries.
+RETRYABLE_BUSY = "busy"
 _KIND = re.compile(r"^[a-z][a-z0-9_]{0,23}$")
 
 Handler = Callable[[str, dict[str, Any]], "dict[str, Any] | None"]
@@ -107,7 +111,11 @@ class RpcRouter:
 
     def call(self, address: str, kind: str, body: dict[str, Any], callback: Callback,
              timeout: float = 3.0) -> None:
-        """Send a request; *callback* gets ``(reply, None)`` or ``(None, error)`` once."""
+        """Send once; callers may retry ``busy`` after backoff.
+
+        A timeout or unreachable result after submission can have an unknown
+        remote outcome, so callers must reconcile before retrying mutations.
+        """
         try:
             payload = encode_request(kind, body)
         except (ValueError, TypeError, RecursionError):
