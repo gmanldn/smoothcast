@@ -51,6 +51,7 @@ class Trace:
     source: str
     action: str
     started: float = field(default_factory=time.monotonic)
+    started_epoch: int = field(default_factory=lambda: int(time.time()), init=False)
     stages: list[dict] = field(default_factory=list)
     # Only keyed fingerprints, state and monotonic ACK time; no raw device ID.
     _expected: tuple[str, str, float] | None = field(default=None, repr=False)
@@ -234,6 +235,14 @@ def recent(limit: int = MAX_EXPORT) -> list[dict]:
                  "stages": [dict(e) for e in rec.stages]}
                 for rec in list(_RECORDS.values())[-bounded:]] if bounded else []
 
+
+def developer_snapshot(limit: int = 16) -> list[dict]:
+    """Detached process-local traces without source/action labels or payloads."""
+    bounded = min(16, max(0, limit)) if type(limit) is int else 0
+    with _LOCK:
+        return [{"id": rec.id, "started_at": rec.started_epoch,
+                 "stages": [dict(event) for event in rec.stages]}
+                for rec in list(_RECORDS.values())[-bounded:]] if bounded else []
 
 def traced(source: str, action: str):
     """Decorate a desktop handler without disturbing an existing portal trace."""
