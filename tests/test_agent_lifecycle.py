@@ -1514,3 +1514,20 @@ def test_complete_ticket_pr_refuses_wrong_target_or_head(monkeypatch, base, head
     ok, reason = agent.complete_ticket_pr({"issue": 584, "branch": branch}, "a"*40, "unverified")
     assert not ok and "target/head changed" in reason
     assert len(calls) == 2
+
+
+def test_start_reuses_confirmed_claim_ledger_for_brief(monkeypatch, tmp_path):
+    _, first, _ = seed_git(tmp_path)
+    monkeypatch.setattr(agent, "ROOT", first)
+    monkeypatch.setattr(agent, "load_issue", lambda n: {
+        "title": "Reuse evidence", "body": "Edit src/cli.py", "state": "open"})
+    def claim(args):
+        args.confirmed_comments = [{"id": 10, "issue": 584,
+                                    "body": "Progress: already implemented the parser"}]
+        return 0
+    monkeypatch.setattr(agent, "cmd_claim", claim)
+    monkeypatch.setattr(agent, "issue_comments", lambda n: pytest.fail("duplicate ledger read"))
+    assert agent.cmd_start(agent.build_parser().parse_args(["start", "584"])) == 0
+    target = next((tmp_path / "worktrees").glob("smoothcast-issue-584-*"))
+    admin = Path(run(target, "rev-parse", "--absolute-git-dir"))
+    assert "already implemented the parser" in (admin / "sc-agent-brief.md").read_text()
