@@ -85,22 +85,31 @@ def snapshot(db=None, log=None):
     sha = version.RUNNING_REVISION
     now = int(time.time())
     target = Path(db) if db is not None else install_store.database_path()
-    return {"observed_at": now,
+    result = {"observed_at": now,
             "build_sha": sha if re.fullmatch(r"[0-9a-f]{40}", sha) else "",
             "activity": {k: min(2000, v) for k, v in counts.items() if k in EVENTS},
             "control_timing": _control_timing(db, observed_at=now),
             "command_timing": developer_command_telemetry.read(target, now),
             "errors": codes}
+    correlation = developer_command_telemetry.install_correlation(target)
+    if correlation is not None:
+        result["install_correlation"] = correlation
+    return result
 
 
 def valid_snapshot(value):
     required = {"observed_at", "build_sha", "activity", "errors"}
     if (not isinstance(value, dict) or not required <= set(value)
-            or not set(value) <= required | {"control_timing", "command_timing"}):
+            or not set(value) <= required | {"control_timing", "command_timing",
+                                           "install_correlation"}):
         return False
     if type(value["observed_at"]) is not int or not 0 <= value["observed_at"] < 2**53:
         return False
     if not isinstance(value["build_sha"], str) or not re.fullmatch(r"(?:[0-9a-f]{40})?", value["build_sha"]):
+        return False
+    if ("install_correlation" in value
+            and (not isinstance(value["install_correlation"], str)
+                 or not re.fullmatch(r"[0-9a-f]{32}", value["install_correlation"]))):
         return False
     for key, allowed in (("activity", EVENTS), ("errors", errors.CATALOGUE)):
         counts = value[key]

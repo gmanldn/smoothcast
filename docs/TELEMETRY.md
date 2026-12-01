@@ -9,7 +9,7 @@ python3 scripts/publish_telemetry.py --publish
 
 The command sends only allowlisted local activity counts, known error-code counts, observation time and the publisher checkout build identity. When the install-state directory has the `developer-telemetry.enabled` marker, it also includes the latest control-timing sample if it is valid and no older than 120 seconds. That sample retains its own running-process build SHA and generation; missing, stale, future-dated or malformed samples are reported as `null`, never as zero. It includes bounded queue pending counts and histogram buckets, not peer or receiver identity. The marker is an explicit local opt-in. The exporter verifies the runner repository identity and private visibility before reading or writing. Destination: gmanldn/smoothcast-runner, diagnostics branch, telemetry/ring.json. Current tree retains at most 96 changed snapshots and 256 KiB; identical consecutive counts/builds are deduplicated. A concurrent write fails safely; rerun manually. Counts are retained local-history aggregates, not deltas. Never sum snapshots as independent events. Git history retains old blobs; this is logical retention only, not guaranteed erasure. No customer credentials, raw data, runtime networking or product dependency. An enrolled developer can schedule this command separately, e.g. every 15 minutes, using the host scheduler after verifying a live publish. Disable by removing that schedule and revoking the credential.
 
-Command timing keeps at most 16 recent traces per snapshot. Each trace carries an opaque process-local ID, the running process build SHA, a coarse allowlisted source/action label, and ordered bounded phases with elapsed milliseconds and safe numeric response codes. Unknown labels become `other`; action payloads, client IDs, device names, paths, media and exception text are excluded. Source/action values identify the command class only and do not identify an enrolled installation. Live host smoke, opaque enrolled-install correlation and cross-node propagation remain required before 3.0.0; see #1652 and #1248.
+Command timing keeps at most 16 recent traces per snapshot. Each trace carries an opaque process-local ID, the running process build SHA, a coarse allowlisted source/action label, and ordered bounded phases with elapsed milliseconds and safe numeric response codes. Unknown labels become `other`; action payloads, client IDs, device names, paths, media and exception text are excluded. An explicitly enrolled installation also receives a stable 128-bit correlation value derived with a telemetry-only domain tag from its random local install UUID; the raw UUID is never exported. The value is absent without enrollment or if local install metadata is unavailable. It identifies only the same enrolled installation across ring snapshots. Live host readback and cross-node propagation remain required before 3.0.0; see #1652 and #1248.
 
 Publication sends the bounded JSON update via stdin rather than command-line arguments, avoiding OS argument limits as the ring fills. The existing blob must decode strictly and match its declared byte length; malformed data is refused without overwriting it.
 
@@ -21,14 +21,16 @@ Every explicit publish attempt reserves a persistent 900-second local cooldown b
 The existing activity recorder worker samples the running application's latest
 16 command traces at its normal 30-second cadence when the local enrollment
 marker exists. Each trace contains a process-local opaque ID, approximate UTC
-start time, and at most 24 allowlisted stages with monotonic elapsed milliseconds
-and optional numeric status codes. A fresh sample carries the producer's actual
-loaded build SHA. No source/action labels, filenames, receiver identifiers,
-client identities, payloads or raw logs are exported. The publisher ignores
-missing, revoked, malformed or stale (>120 s) samples. Only traces started in
-the preceding hour are included. This is a bounded observation ring, not
-complete event history: process exit, eviction or loss between samples can
-remove evidence. Command IDs do not yet correlate across nodes; timestamps
-must not be subtracted across hosts. Receiver ACK is not playback confirmation.
-Upgrade all enrolled publishers before new fields reach the ring; older
-publishers may refuse the expanded shape rather than overwrite evidence.
+start time, coarse allowlisted source/action labels, and at most 24 allowlisted
+stages with monotonic elapsed milliseconds and optional numeric status codes. A
+fresh sample carries the producer's actual loaded build SHA. No filenames,
+receiver identifiers, client identities, payloads or raw logs are exported. An
+enrolled snapshot also carries the telemetry-only install correlation described
+above. The publisher ignores missing, revoked, malformed or stale (>120 s)
+samples. Only traces started in the preceding hour are included. This is a
+bounded observation ring, not complete event history: process exit, eviction or
+loss between samples can remove evidence. Command IDs do not yet correlate
+across nodes; timestamps must not be subtracted across hosts. Receiver ACK is not
+playback confirmation. Upgrade all enrolled publishers before new fields reach
+the ring; older publishers may refuse the expanded shape rather than overwrite
+evidence.

@@ -7,9 +7,11 @@ not a basis for subtracting clocks across nodes.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 import re
+import sqlite3
 import time
 
 import actions
@@ -29,11 +31,32 @@ SOURCES = frozenset({"cli", "control_api", "desktop", "portal", "other"})
 CLI_ACTIONS = frozenset({"cast", "pause", "resume", "stop", "status", "seek",
                          "diagnose", "clear_history"})
 COMMAND_ACTIONS = actions.WEB_ACTIONS | CLI_ACTIONS
+CORRELATION_NAMESPACE = b"smoothcast-developer-telemetry-v1\0"
 
 
 def enrolled(db: Path) -> bool:
     marker = db.with_name("developer-telemetry.enabled")
     return not marker.is_symlink() and marker.is_file()
+
+
+def install_correlation(db: Path) -> str | None:
+    """Return a stable domain-separated pseudonym only for enrolled installs.
+
+    The source install UUID is read locally and never returned or persisted in
+    the telemetry ring. The derived value is stable across publishes so a
+    private diagnostics reviewer can group snapshots from one enrolled install.
+    """
+    try:
+        if not enrolled(db):
+            return None
+        import install_store
+
+        install_id = install_store.metadata(db).get("install_id")
+        if not isinstance(install_id, str) or not 1 <= len(install_id) <= 128:
+            return None
+        return hashlib.sha256(CORRELATION_NAMESPACE + install_id.encode("utf-8")).hexdigest()[:32]
+    except (OSError, ValueError, UnicodeError, RuntimeError, TypeError, sqlite3.Error):
+        return None
 
 
 def _integer(value, maximum):
