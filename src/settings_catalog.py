@@ -1,22 +1,39 @@
-"""Shared Preferences outline for the web room (#708).
+"""Shared Preferences outline and host-authorized controls for the web room (#708, #635).
 
-The web room can explain where each preference lives without exposing host
-configuration or inventing remote controls. Keep these page and group names in
-step with the desktop Preferences window.
+The web room renders the same Preferences outline as the desktop window. Guests
+see the read-only map; the host session may change the allowlisted settings
+through the fenced ``/api/settings`` route, which validates every value against
+this catalogue before it reaches the saved config or the GTK owner. Surfaces
+that need a host filesystem path stay on the computer and are listed in
+``HOST_LOCAL_ONLY`` so desktop/web parity cannot silently regress.
 """
 from __future__ import annotations
 
+import math
 from html import escape
-from typing import Literal, TypedDict
+from typing import Literal, TypedDict, cast
 
 
-class HostControl(TypedDict):
+class _HostControlBase(TypedDict):
     group: str
     title: str
     description: str
     kind: Literal["choice", "boolean", "number"]
     default: str | int | float | bool
     apply_timing: str
+
+
+class _HostControlExtras(TypedDict, total=False):
+    min: float
+    max: float
+    step: float
+    unit: str
+    integer: bool
+    choices: tuple[tuple[str, str | int], ...]
+
+
+class HostControl(_HostControlBase, _HostControlExtras):
+    """One host-authorized web control mirroring a desktop Preferences row."""
 
 PREFERENCES = (
     ("Playback", (
@@ -57,6 +74,14 @@ HOST_CONTROLS: dict[str, HostControl] = {
         "title": "Video quality",
         "description": "High uses more processing; Data saver reduces bandwidth and resolution.",
         "kind": "choice", "default": "balanced",
+        "apply_timing": "Applies to the next cast or transcode restart.",
+    },
+    "quality_auto": {
+        "group": "Picture and delivery",
+        "title": "Automatically choose video quality",
+        "description": "Benchmark this CPU after the window opens, then choose a safe software-encoding tier. "
+                       "Turn off to use the quality selected above.",
+        "kind": "boolean", "default": True,
         "apply_timing": "Applies to the next cast or transcode restart.",
     },
     "rotation": {
@@ -101,6 +126,38 @@ HOST_CONTROLS: dict[str, HostControl] = {
         "kind": "boolean", "default": False,
         "apply_timing": "Applies to the next transcode.",
     },
+    "picture_brightness": {
+        "group": "Colour adjustments",
+        "title": "Brightness",
+        "description": "Preview updates now; TV output changes on the next cast or restart.",
+        "kind": "number", "default": 0.0,
+        "min": -0.5, "max": 0.5, "step": 0.05,
+        "apply_timing": "Applies to the next cast or transcode restart.",
+    },
+    "picture_contrast": {
+        "group": "Colour adjustments",
+        "title": "Contrast",
+        "description": "Preview updates now; TV output changes on the next cast or restart.",
+        "kind": "number", "default": 1.0,
+        "min": 0.5, "max": 1.5, "step": 0.05,
+        "apply_timing": "Applies to the next cast or transcode restart.",
+    },
+    "picture_saturation": {
+        "group": "Colour adjustments",
+        "title": "Saturation",
+        "description": "Preview updates now; TV output changes on the next cast or restart.",
+        "kind": "number", "default": 1.0,
+        "min": 0.0, "max": 2.0, "step": 0.05,
+        "apply_timing": "Applies to the next cast or transcode restart.",
+    },
+    "picture_hue": {
+        "group": "Colour adjustments",
+        "title": "Hue (degrees)",
+        "description": "Preview updates now; TV output changes on the next cast or restart.",
+        "kind": "number", "default": 0.0,
+        "min": -180.0, "max": 180.0, "step": 5.0,
+        "apply_timing": "Applies to the next cast or transcode restart.",
+    },
     "audio": {
         "group": "Audio",
         "title": "Sound profile",
@@ -113,6 +170,7 @@ HOST_CONTROLS: dict[str, HostControl] = {
         "title": "Dialogue loudness boost",
         "description": "Additional level in dB (0–24); effective when dialogue processing is enabled.",
         "kind": "number", "default": 6.0,
+        "min": 0.0, "max": 24.0, "step": 1.0, "unit": "dB",
         "apply_timing": "Applies to the next cast or encoder restart.",
     },
     "audio_loudness": {
@@ -128,6 +186,14 @@ HOST_CONTROLS: dict[str, HostControl] = {
         "description": "Match tracks to -16 LUFS.",
         "kind": "boolean", "default": False,
         "apply_timing": "Applies to the next cast or restart.",
+    },
+    "subs": {
+        "group": "Captions",
+        "title": "Subtitle source",
+        "description": "Off, automatic sidecar/MKV, external file, or embedded MKV text.",
+        "kind": "choice", "default": "auto",
+        "choices": (("Off", "off"), ("Automatic", "auto"), ("Embedded text", "embedded")),
+        "apply_timing": "Applies to the next cast or encoder restart.",
     },
     "burn_subs": {
         "group": "Captions",
@@ -184,6 +250,117 @@ HOST_CONTROLS: dict[str, HostControl] = {
         "kind": "boolean", "default": False,
         "apply_timing": "Applies when the last queue item finishes.",
     },
+    "auto_shutdown": {
+        "group": "Queue behaviour",
+        "title": "Close app after the final film",
+        "description": "Close SmoothCast when playback finishes; receiver behaviour follows the keep-casting setting.",
+        "kind": "boolean", "default": False,
+        "apply_timing": "Applies when the last queue item finishes.",
+    },
+    "notifications": {
+        "group": "Playback alerts",
+        "title": "Show in-app playback alerts",
+        "description": "Keep finished, error and receiver-offline notices in the activity console "
+                       "and show a short in-app toast while the window is unfocused.",
+        "kind": "boolean", "default": True,
+        "apply_timing": "Applies immediately.",
+    },
+    "show_cover_art": {
+        "group": "Artwork",
+        "title": "Show cover art",
+        "description": "Use a track's embedded artwork; turn off to keep the plain slate.",
+        "kind": "boolean", "default": True,
+        "apply_timing": "Applies immediately.",
+    },
+    "portal_screens": {
+        "group": "Shared room",
+        "title": "Let room browsers play the queue",
+        "description": "Paired phones and TVs can act as screens or speakers.",
+        "kind": "boolean", "default": True,
+        "apply_timing": "Applies after a room restart.",
+    },
+    "house_pin_enabled": {
+        "group": "Shared room",
+        "title": "Require a house PIN to join",
+        "description": "Only needed if people you don't trust use your Wi-Fi. Applies the next time the room restarts.",
+        "kind": "boolean", "default": False,
+        "apply_timing": "Applies after a room restart.",
+    },
+    "portal_link_youtube": {
+        "group": "Shared room",
+        "title": "Let guests acquire YouTube links",
+        "description": "Authorised single videos only. Requires yt-dlp, FFprobe and an isolated host worker. "
+                       "Takes effect after a room restart.",
+        "kind": "boolean", "default": True,
+        "apply_timing": "Applies after a room restart.",
+    },
+    "portal_link_magnet": {
+        "group": "Shared room",
+        "title": "Let guests acquire BitTorrent magnets",
+        "description": "Authorised public torrents only. Requires aria2c, FFprobe and an isolated host worker "
+                       "with restricted network access. Takes effect after a room restart.",
+        "kind": "boolean", "default": True,
+        "apply_timing": "Applies after a room restart.",
+    },
+    "idle_join_slate": {
+        "group": "Shared room",
+        "title": "Show join code on the TV when idle",
+        "description": "Cast a QR code and address to the selected Google Cast TV when nothing "
+                       "is playing and no other app is running.",
+        "kind": "boolean", "default": False,
+        "apply_timing": "Applies when playback stops.",
+    },
+    "portal_port": {
+        "group": "Shared room",
+        "title": "Room remote port",
+        "description": "High-range port used by phone links and QR codes. Change takes effect on the next launch.",
+        "kind": "number", "default": 0,
+        "min": 0.0, "max": 65535.0, "step": 1.0, "integer": True,
+        "apply_timing": "Applies on the next launch.",
+    },
+    "update_channel": {
+        "group": "Updates",
+        "title": "Update channel",
+        "description": "Develop (default) receives frequent tested builds; Main follows releases. "
+                       "Only read-only checks work so far; installing safely in the background is pending.",
+        "kind": "choice", "default": "develop",
+        "apply_timing": "Applies to the next update check.",
+    },
+    "check_release_updates": {
+        "group": "Updates",
+        "title": "Check for releases on startup",
+        "description": "Off by default. Uses the Internet only when enabled, after "
+                       "the window appears; a check never changes the running code.",
+        "kind": "boolean", "default": False,
+        "apply_timing": "Applies on the next launch.",
+    },
+    "release_check_verify": {
+        "group": "Updates",
+        "title": "Require a trusted signature",
+        "description": "On by default. Updates without a signature trusted by "
+                       "your Git keyring are not offered as safe to install.",
+        "kind": "boolean", "default": True,
+        "apply_timing": "Applies to the next update check.",
+    },
+    "auto_update_installed": {
+        "group": "Updates",
+        "title": "Automatically stage installed updates",
+        "description": "Off by default. When enabled, installed Linux builds stage develop updates "
+                       "and switch only when playback is safe.",
+        "kind": "boolean", "default": False,
+        "apply_timing": "Applies to the next scheduled update.",
+    },
+}
+
+# Desktop Preferences that cannot cross the browser boundary because they name a
+# host filesystem path or are runtime state. Each stays reachable on the
+# computer; listing them here keeps the parity ratchet honest (#635).
+HOST_LOCAL_ONLY: dict[str, str] = {
+    "room_name": "Set with the dedicated room-rename control, which only the host session may use.",
+    "subtitle_search_folders": "Host filesystem folders are not exposed to the browser.",
+    "library_folders": "Host filesystem folders are not exposed to the browser.",
+    "sleep_fade_seconds": "Sleep-timer runtime state, changed from the player.",
+    "sleep_timer_deadline": "Sleep-timer runtime state, changed from the player.",
 }
 
 
@@ -195,9 +372,16 @@ class HostSettingError(ValueError):
         self.message = message
 
 
-def validate_host_setting(key: object, value: object) -> tuple[str, object]:
-    """Validate a deliberately small host-only allowlist and exact value types."""
+def _choices_for(key: str, descriptor: HostControl) -> tuple[tuple[str, str | int], ...]:
+    custom = descriptor.get("choices")
+    if custom:
+        return cast(tuple[tuple[str, str | int], ...], custom)
     import preference_choices  # deferred: it pulls loudness (subprocess) into core importers
+    return preference_choices.OPTIONS[key]
+
+
+def validate_host_setting(key: object, value: object) -> tuple[str, object]:
+    """Validate the host-authorized allowlist and exact value types."""
     if not isinstance(key, str) or key not in HOST_CONTROLS:
         raise HostSettingError("That host setting cannot be changed from the web room")
     descriptor = HOST_CONTROLS[key]
@@ -206,17 +390,23 @@ def validate_host_setting(key: object, value: object) -> tuple[str, object]:
             raise HostSettingError("That setting must be on or off")
         return key, value
     if descriptor["kind"] == "number":
+        low = float(cast(float, descriptor.get("min", 0.0)))
+        high = float(cast(float, descriptor.get("max", 24.0)))
+        message = f"That setting must be a number from {low:g} to {high:g}"
         if type(value) not in (int, float, str):
-            raise HostSettingError("That setting must be a number from 0 to 24")
+            raise HostSettingError(message)
         try:
-            number = float(value)
-        except ValueError as exc:
-            raise HostSettingError("That setting must be a number from 0 to 24") from exc
-        if not 0 <= number <= 24:
-            raise HostSettingError("That setting must be a number from 0 to 24")
+            number = float(cast("int | float | str", value))
+        except (TypeError, ValueError) as exc:
+            raise HostSettingError(message) from exc
+        if not math.isfinite(number) or not low <= number <= high:
+            raise HostSettingError(message)
+        if descriptor.get("integer"):
+            number = int(round(number))
+            if key == "portal_port" and number != 0 and not 49152 <= number <= 65535:
+                raise HostSettingError("Choose 0 for a random port or a value from 49152 to 65535")
         return key, number
-    choices = preference_choices.OPTIONS[key]
-    for _label, choice in choices:
+    for _label, choice in _choices_for(key, descriptor):
         if type(choice) is type(value) and choice == value:
             return key, value
         # HTML select values are strings; restore typed integer choices before
@@ -242,7 +432,6 @@ def host_setting_values(config: object) -> dict[str, object]:
 
 def host_controls_html() -> str:
     """Host-only controls; values arrive only after host authorization."""
-    import preference_choices  # deferred: it pulls loudness (subprocess) into core importers
     groups: dict[str, list[str]] = {}
     for key, descriptor in HOST_CONTROLS.items():
         ident = "hostSetting-" + key
@@ -250,21 +439,25 @@ def host_controls_html() -> str:
         if descriptor["kind"] == "boolean":
             control = f'<input id="{ident}" type="checkbox" aria-describedby="{help_id}">'
         elif descriptor["kind"] == "number":
-            control = (f'<input id="{ident}" type="number" min="0" max="24" step="1" '
-                       f'aria-describedby="{help_id}">')
+            low = float(cast(float, descriptor.get("min", 0.0)))
+            high = float(cast(float, descriptor.get("max", 24.0)))
+            step = float(cast(float, descriptor.get("step", 1.0)))
+            control = (f'<input id="{ident}" type="number" min="{low:g}" max="{high:g}" '
+                       f'step="{step:g}" aria-describedby="{help_id}">')
         else:
             options = "".join(
                 f'<option value="{escape(str(value), quote=True)}">{escape(label)}</option>'
-                for label, value in preference_choices.OPTIONS[key]
+                for label, value in _choices_for(key, descriptor)
             )
             control = f'<select id="{ident}" aria-describedby="{help_id}">{options}</select>'
         if descriptor["kind"] == "boolean":
             default_text = "On by default" if descriptor["default"] else "Off by default"
         elif descriptor["kind"] == "number":
-            default_text = f'Default: {descriptor["default"]:g} dB'
+            unit = cast(str, descriptor.get("unit", ""))
+            default_text = f'Default: {descriptor["default"]:g}{" " + unit if unit else ""}'
         else:
             default_label = next(
-                label for label, value in preference_choices.OPTIONS[key]
+                label for label, value in _choices_for(key, descriptor)
                 if type(value) is type(descriptor["default"])
                 and value == descriptor["default"]
             )
