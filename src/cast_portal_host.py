@@ -34,6 +34,7 @@ class PortalHostController:
             "direct": ("direct_switch", "boolean"),
             "keep_streaming": ("keep_switch", "boolean"),
             "burn_subs": ("burn_switch", "boolean"),
+            "subs": ("subs_dropdown", "choice"),
             "autonext": ("autonext_switch", "boolean"),
         }
         if key == "quality":
