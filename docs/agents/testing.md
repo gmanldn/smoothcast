@@ -7,15 +7,14 @@ GNOME dock pins, discover/control the user's TV, or touch real media. Never use
 the user's live X11/Wayland display or desktop DBus (D-Bus).
 
 **Owner policy (28 Nov 2026):** lazy scheduling, not coverage or evidence.
-Link behavioural changes to regression assertions (ideally red then green).
-Run available headless checks before a PR or record UNVERIFIED. Ticket PRs may
+Link behavioural changes to regression assertions (ideally red then green) and
+run available headless checks before a PR or record UNVERIFIED. Ticket PRs may
 merge without remote CI or hardware; merge is not qualification or acceptance.
-Each ticket PR allocates one source-bound PATCH; changelog is generated on demand.
-Full regression testing is required for a MINOR/MAJOR transition since the last
-qualified ancestor, including when a later PATCH supersedes a pending run. Focused
-checks may run asynchronously. Proven baseline failures remain recorded for
-triage but do not block unrelated integration; new/unclassified failures and
-mandatory integrity failures block checked shipments.
+Each ticket PR allocates one source-bound PATCH; the changelog is generated on
+demand. Full regression is required for a MINOR/MAJOR transition since the last
+qualified ancestor, even when a later PATCH supersedes a pending run. Proven
+baseline failures stay recorded but do not block unrelated integration;
+new/unclassified and mandatory integrity failures block checked shipments.
 
 **Setup import boundary (#690):** run
 `python3 -m pytest -q tests/test_no_sys_path_hacks.py tests/test_auto_update.py`
@@ -25,17 +24,15 @@ unit sets its install root as `WorkingDirectory` and uses relative
 adding `sys.path` mutations to setup modules.
 
 `develop-regressions.yml` runs the portable suite on Linux, macOS and Windows
-for selected heads. GitHub keeps the newest pending run per ref; superseded
-SHAs stay unqualified, and installers may use an older qualified ancestor.
-The Linux guard checks and classifies version history cumulatively from a green
-ancestor (or pre-coalescing anchor); skipped runs cannot hide transitions. A
-routine PATCH needs the lightweight identity verdict, not full regression JUnit.
-A cumulative MINOR/MAJOR transition requires all three SHA-bound JUnit verdicts
-and Windows artifact qualification. GTK runs where PyGObject loads (provisioned on Linux),
-otherwise skips with a reason; optional isolated public GTK uses `SELFHOSTED_GTK=1`,
-never the private development runner. Check running identity and version transitions;
-intermediate commits are not individually qualified. Manual Verify, packaging,
-physical receivers and owner-only main integration remain separate.
+for selected heads; GitHub keeps the newest pending run per ref, so superseded
+SHAs stay unqualified and installers may use an older qualified ancestor.
+Version history is classified cumulatively from a green ancestor (or
+pre-coalescing anchor) and skipped runs cannot hide transitions. A routine PATCH
+needs only the lightweight identity verdict; a cumulative MINOR/MAJOR transition
+requires all three SHA-bound JUnit verdicts plus Windows artifact qualification.
+GTK runs where PyGObject loads and otherwise skips with a reason; optional
+isolated public GTK uses `SELFHOSTED_GTK=1`, never the private runner. Manual
+Verify, packaging, physical receivers and owner-only main integration are separate.
 
 Use the [lazy closure queue](workflow.md#lazy-test-to-close-reconciliation)
 for implemented tickets awaiting verification. `reconcile --check-tests` reuses
@@ -104,11 +101,11 @@ loopback check is never receiver-side inbound reachability, and VPN/firewall
 causation needs a second host. Keep printed private IPs out of support bundles.
 
 **Installed-artifact integrity (P1 SC-097):** `installed-artifact` builds a wheel
-**from the sdist** and installs it non-editably in a fresh venv.
-`scripts/ci/verify_installed_artifact.py` checks `smoothcast`, `sc`, `smoothcast-gui`
-(version only), canonical metadata and HLS helper imports outside the checkout,
-with `PYTHONPATH` and display/session addresses cleared. Packaging compatibility
-is not native GTK, FFmpeg or receiver playback.
+from the sdist and installs it non-editably in a fresh venv;
+`scripts/ci/verify_installed_artifact.py` checks `smoothcast`, `sc`,
+`smoothcast-gui` (version only), canonical metadata and HLS helper imports
+outside the checkout with `PYTHONPATH` and display/session addresses cleared.
+Packaging compatibility is not native GTK, FFmpeg or receiver playback.
 
 **P0 early Cast preparation safety (#13):** reject missing subtitles or an
 undiscovered DLNA renderer without clearing the original session, playback clock
@@ -129,9 +126,9 @@ in routine tests. Legacy sessions without birth evidence cannot reattach
 unverified helper PIDs. Real Windows/macOS runtime checks remain separate.
 
 **Cache privacy (#233):** `src/cache_privacy.py` creates or restricts the
-SmoothCast cache to mode 0700 on POSIX and atomically replaces session JSON
-through an exclusive mode-0600 file. Do not bypass this helper when persisting
-private media paths; preserve existing session data if write/fsync/replace fails.
+SmoothCast cache to mode 0700 on POSIX and atomically replaces session JSON via
+an exclusive mode-0600 file; do not bypass it when persisting private media
+paths, and preserve existing data if write/fsync/replace fails.
 `tests/test_cache_privacy.py` uses temporary directories and simulated failures
 only; the symlink and foreign-user guards never touch real user files.
 
@@ -141,10 +138,10 @@ muted media in `Gtk.Video` (play, seek, pause/resume, EOS, replay). They need
 Xvfb/xauth and private XDG state. Never run inside pytest or on the active
 desktop. Audible output and receiver handoff need device testing.
 
-**Real-device tests:** require an intentionally available receiver and clear
-scope. Never report Chromecast/DLNA, macOS or Windows native playback as verified
-from portable CI alone. Check regressions in device ownership, playlist
-lifecycle, subtitles/encoding and error paths.
+**Real-device tests:** need an intentionally available receiver and clear scope.
+Never report Chromecast/DLNA, macOS or Windows native playback as verified from
+portable CI alone; check device ownership, playlist lifecycle, subtitles and
+error paths.
 
 Keep full failing logs available, concise success output, reproducible test
 commands and honest untested conditions. Do not misrepresent pending CI as
