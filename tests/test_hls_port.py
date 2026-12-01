@@ -68,7 +68,7 @@ class PortHelperTests(unittest.TestCase):
             self.assertEqual(config_control.sanitise_config({"hls_port": good}, defaults)["hls_port"], good)
         for bad in (0, 1023, 65536, "x", 1.5, True, None):
             self.assertEqual(config_control.sanitise_config({"hls_port": bad}, defaults)["hls_port"], 8767)
-        self.assertIn('"hls_port": 8767', (ROOT / "src" / "cast_widgets.py").read_text("utf-8"))
+        self.assertIn('"hls_port": 8767', (ROOT / "src" / "config_defaults.py").read_text("utf-8"))
 
     def test_server_accepts_a_valid_port_argument_only(self):
         self.assertEqual(server.listen_port([]), 8767)

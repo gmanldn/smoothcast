@@ -49,7 +49,7 @@ def test_finished_error_and_device_lost_are_wired():
     ui = source("cast_ui.py")
     session = source("cast_session.py")
     prefs = source("preferences_ui.py")
-    widgets = source("cast_widgets.py")
+    widgets = source("config_defaults.py")
     package = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     assert "import notifications" in ui
     assert 'self._notify("finished", item or "")' in session

@@ -1,0 +1,88 @@
+"""Canonical SmoothCast settings defaults, independent of GTK and GUI runtime."""
+from __future__ import annotations
+
+import castctl
+
+DEFAULTS: dict = {
+    "schema_version": 1,  # == config_control.SCHEMA_VERSION (tested).
+    "device": castctl.DEFAULT_DEVICE,
+    "device_uuid": "",  # Stable Cast identity; manual/DLNA: name-based.
+    "cast_targets": [],
+    "device_favourites": [],
+    "device_last_used": {},
+    "quality": "balanced",
+    "quality_auto": True,  # benchmark-derived software tier; explicit quality wins (#515)
+    "audio": "dialogue",
+    "audio_gain": 6.0,
+    "audio_loudness": "off",  # EBU R128 programme/album (#139)
+    "music_autogain": False,
+    "subs": "auto",
+    "subs_path": "",
+    "subtitle_track_by_file": {},
+    "subtitle_delay_by_file": {},
+    "subtitle_search_folders": [],  # bounded local sidecar search (#51)
+    "audio_delay_by_file": {},  # per-film lip-sync delay in ms, +/-5000 (#113)
+    "subtitle_style": "default",  # burned-in caption preset, see subtitle_style.py (#34)
+    "audio_track_by_file": {},
+    "burn_subs": False,
+    "jank_watchdog": False,  # opt-in main-loop stall diagnostics (#442)
+    "direct": True,
+    "autonext": False,
+    "idle_join_slate": False,  # opt-in join QR on the TV after playback ends (#420)
+    "auto_shutdown": False,
+    "notifications": True,  # In-app toasts and console; no OS dock counters (#543)
+    "portal_screens": True,
+    "show_cover_art": True,  # embedded artwork for audio tracks in the preview (#130)
+    "house_pin_enabled": False,
+    "room_name": "Your room",  # Host display label; does not change joining or receiver identity.
+    # Normal media capabilities; qualified workers and per-request consent still apply.
+    "acquisition_defaults_applied": True,
+    "portal_link_youtube": True,
+    "portal_link_magnet": True,
+    "mesh_remote_acquisition": True,
+    "mesh_accept_acquisition": True,
+    "library_indexer": True,
+    "library_folders": [],
+    "keep_streaming": True,
+    "color_scheme": "prefer-dark",
+    "accent": "default",  # Accent preset; "default" = no override (#135).
+    "density": "comfortable",  # compact | comfortable | spacious (#136).
+    "auto_theme": False,
+    "recents": [],
+    "favourites": [],
+    "watch_history": [],
+    "bookmarks": [],
+    "positions": {},
+    "loop": False,
+    "loop_all": False,
+    "shuffle_seed": 1,
+    "playback_speed": 1.0,
+    "rotation": 0,
+    "aspect_override": "original",
+    "picture_brightness": 0.0,
+    "picture_contrast": 1.0,
+    "picture_saturation": 1.0,
+    "picture_hue": 0.0,
+    "picture_by_file": {},  # per-film colour preset; global controls are the fallback (#112)
+    "sleep_timer_minutes": 0,
+    "sleep_timer_deadline": 0.0,
+    "sleep_fade_seconds": 30,  # Fade volume out this long before the sleep timer stops; 0 = off (#270).
+    "window_width": 1180,
+    "window_height": 760,
+    "window_x": -1,
+    "window_y": -1,
+    "update_channel": "develop",  # Source update channel; available choices: develop / main (#579).
+    "check_release_updates": False,  # New opt-in; legacy auto_update is ignored (#138).
+    "auto_update_installed": False,  # Desktop toggle: developer-channel auto staging installed.
+    "release_check_verify": True,  # Fresh consent; legacy verify_updates is ignored (#138).
+    "hls_port": 8767,  # Preferred HLS port; a free one is used if taken (#231).
+    "portal_port": 0,  # Choose one random high room port and persist it (#456).
+    "lower_ffmpeg_priority": True,  # Run FFmpeg at below-normal priority (#247).
+    "preferred_audio_languages": [],  # e.g. ["ja", "en"]; empty = file default (#38)
+    "preferred_subtitle_languages": [],  # e.g. ["en"]; empty = previous behaviour (#38)
+    "language_overrides": {},  # {"series name": {"audio": [...], "subtitles": [...]}} (#38)
+    "auto_crop": False,  # Detect and crop black bars before casting (#54).
+    "auto_deinterlace": False,  # Deinterlace only when the film is clearly interlaced (#54).
+    "cache_cap_mb": 8192,  # Scratch cap per DLNA conversion; 0 = unlimited (#277).
+    "screenshot_dir": "",  # Last frame-capture folder; empty falls back to Pictures.
+}

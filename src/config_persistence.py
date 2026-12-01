@@ -1,4 +1,4 @@
-"""GTK-free config persistence wiring shared by every GUI save callback."""
+"""GTK-free profile loading and shared config persistence wiring."""
 from __future__ import annotations
 
 import logging
@@ -7,12 +7,26 @@ import threading
 from typing import Callable
 
 import config_control
+import config_defaults
+import paths
 
 _path: Path | None = None
 _defaults: dict | None = None
 _writer: config_control.DebouncedWriter | None = None
 _on_error: Callable[[str], None] | None = None
 _lock = threading.Lock()
+
+
+def load_config(path: Path | None = None, defaults: dict | None = None) -> dict:
+    """Load the validated profile without starting a GUI or a writer.
+
+    New headless callers resolve the canonical platform path on demand. The
+    legacy GTK adapter supplies its existing path explicitly, so an installed
+    profile is not relocated by this extraction.
+    """
+    profile = paths.config_dir() / "config.json" if path is None else path
+    schema = config_defaults.DEFAULTS if defaults is None else defaults
+    return config_control.load_file(profile, schema)
 
 
 def configure(path: Path, defaults: dict, on_error: Callable[[str], None]) -> None:
