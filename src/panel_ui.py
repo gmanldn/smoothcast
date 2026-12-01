@@ -20,7 +20,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 
-from gi.repository import Adw, Gtk, Pango
+from gi.repository import Adw, Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango
 
 import demo_mode
 import idle_chrome
@@ -42,6 +42,20 @@ TRANSPORT_GAP = 8
 TRANSPORT_GAP_WRAPPED = 4
 
 
+def _brand_header_image() -> Gtk.Image:
+    """Decode the tiny shared mark once, retaining the installed icon fallback."""
+    try:
+        source = GLib.Bytes.new(smoothcast_assets.brand_svg("scNative").encode("utf-8"))
+        stream = Gio.MemoryInputStream.new_from_bytes(source)
+        pixbuf = GdkPixbuf.Pixbuf.new_from_stream_at_scale(stream, 52, 52, True, None)
+        return Gtk.Image.new_from_paintable(Gdk.Texture.new_for_pixbuf(pixbuf))
+    except GLib.Error:
+        icon_path = smoothcast_assets.icon_path()
+        if icon_path.exists():
+            return Gtk.Image.new_from_file(str(icon_path))
+        return Gtk.Image.new_from_icon_name(smoothcast_assets.ICON_NAME)
+
+
 class PanelMixin:
     def _build_ui(self) -> None:
         # Keep the *running* release in the prominent title, not an easily
@@ -54,12 +68,8 @@ class PanelMixin:
         )
         self.title_widget.set_tooltip_text(f"Running {APP_NAME} {version.running_label()}")
         header.set_title_widget(self.title_widget)
-        _icon_path = smoothcast_assets.icon_path()
-        if _icon_path.exists():
-            icon = Gtk.Image.new_from_file(str(_icon_path))
-        else:
-            icon = Gtk.Image.new_from_icon_name(smoothcast_assets.ICON_NAME)
-        icon.set_pixel_size(22)
+        icon = _brand_header_image()
+        icon.set_pixel_size(26)
         header.pack_start(icon)
         self._build_version_identity_badge(header)
         self._update_button = update_button.UpdateButton(self)
