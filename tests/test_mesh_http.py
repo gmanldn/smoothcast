@@ -1,8 +1,11 @@
 """Bounded mesh RPC workers and generation fencing, loopback only (#696)."""
 from concurrent.futures import Future
+import http.client
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+import socket
 import sys
+import threading
 
 import pytest
 
@@ -124,7 +127,7 @@ def test_connection_admission_happens_before_worker_creation(monkeypatch):
     monkeypatch.setattr(ThreadingHTTPServer, "process_request_thread",
                         lambda self, request, address: None)
     server = mesh_http._Server(("127.0.0.1", 0), mesh_http.BaseHTTPRequestHandler)
-    monkeypatch.setattr(server, "shutdown_request", rejected.append)
+    monkeypatch.setattr(server, "_reject_busy", rejected.append)
     try:
         for n in range(mesh_http.MAX_CONCURRENT + 1):
             server.process_request(n, None)
@@ -135,6 +138,46 @@ def test_connection_admission_happens_before_worker_creation(monkeypatch):
         assert admitted[-1] == "new"
     finally:
         server.server_close()
+
+
+def test_connection_overload_returns_bounded_retryable_http_response():
+    server = mesh_http._Server(("127.0.0.1", 0), mesh_http.BaseHTTPRequestHandler)
+    client, request = socket.socketpair()
+    server._connection_slots = threading.BoundedSemaphore(0)
+    try:
+        server.process_request(request, None)
+        response = client.recv(512)
+        assert response.startswith(b"HTTP/1.1 503 Service Unavailable\r\n")
+        assert b"Retry-After: 1\r\n" in response
+        assert b"Content-Length: 0\r\n" in response
+        assert client.recv(1) == b""
+    finally:
+        client.close()
+        server.server_close()
+
+
+def test_inbound_overload_notifies_before_dispatch_and_allows_retry(rpc, monkeypatch):
+    transport, loop = rpc
+    received = []
+    transport.set_handler(lambda _source, payload: received.append(payload) or b"ok")
+    transport._inbound_slots = threading.BoundedSemaphore(0)
+
+    def post(payload):
+        connection = http.client.HTTPConnection("127.0.0.1", transport.port, timeout=2)
+        try:
+            connection.request("POST", mesh_http.PATH, body=payload)
+            response = connection.getresponse()
+            return response.status, response.getheader("Retry-After"), response.read()
+        finally:
+            connection.close()
+
+    assert post(b"mutate\n{}") == (503, str(mesh_http.BUSY_RETRY_AFTER_S), b"")
+    assert received == []  # A retryable response means this attempt was not dispatched.
+
+    transport._inbound_slots = threading.BoundedSemaphore(1)
+    monkeypatch.setattr(loop, "call_soon_threadsafe", lambda callback: callback())
+    assert post(b"mutate\n{}") == (200, None, b"ok")
+    assert received == [b"mutate\n{}"]
 
 
 def test_membership_probes_have_reserved_capacity_under_replication_load(rpc):

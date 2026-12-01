@@ -18,7 +18,7 @@ import threading
 import time
 
 import mesh_model
-from mesh_rpc import MAX_RPC_BYTES
+from mesh_rpc import MAX_RPC_BYTES, RETRYABLE_BUSY
 from mesh_udp import MeshLoop
 import task_runtime
 
@@ -32,6 +32,10 @@ MAX_CLIENT_PENDING = 2 * CLIENT_WORKERS
 PROBE_WORKERS = 2
 MAX_PROBE_PENDING = 2 * PROBE_WORKERS
 _PROBE_PREFIXES = (b"ping\n", b"pingreq\n")
+BUSY_RETRY_AFTER_S = 1
+_BUSY_RESPONSE = (b"HTTP/1.1 503 Service Unavailable\r\n"
+                  b"Content-Length: 0\r\nConnection: close\r\n"
+                  + f"Retry-After: {BUSY_RETRY_AFTER_S}\r\n\r\n".encode("ascii"))
 
 
 class _InboundBusy(Exception):
@@ -50,13 +54,24 @@ class _Server(ThreadingHTTPServer):
 
     def process_request(self, request, client_address):
         if not self._connection_slots.acquire(blocking=False):
-            self.shutdown_request(request)
+            self._reject_busy(request)
             return
         try:
             super().process_request(request, client_address)
         except BaseException:  # noqa: BLE001 - return admission on thread-start failure
             self._connection_slots.release()
             raise
+
+    def _reject_busy(self, request) -> None:
+        """Tell an unadmitted client to retry, without starting a worker."""
+        try:
+            request.settimeout(0.1)
+            request.sendall(_BUSY_RESPONSE)
+        except OSError:
+            # A peer may close or stall before the bounded response is sent.
+            pass
+        finally:
+            self.shutdown_request(request)
 
     def process_request_thread(self, request, client_address):
         try:
@@ -92,10 +107,13 @@ class HttpRpc:
             def log_message(self, *_a: object) -> None:
                 return
 
-            def _reply(self, status: int, body: bytes = b"") -> None:
+            def _reply(self, status: int, body: bytes = b"", *,
+                       retry_after: int | None = None) -> None:
                 self.send_response(status)
                 self.send_header("Content-Length", str(len(body)))
                 self.send_header("Connection", "close")
+                if retry_after is not None:
+                    self.send_header("Retry-After", str(retry_after))
                 self.end_headers()
                 if body:
                     self.wfile.write(body)
@@ -117,7 +135,7 @@ class HttpRpc:
                 try:
                     reply = outer._call(source, payload)
                 except _InboundBusy:
-                    return self._reply(503)
+                    return self._reply(503, retry_after=BUSY_RETRY_AFTER_S)
                 if reply is None:
                     return self._reply(204)
                 self._reply(200, reply)
@@ -238,7 +256,7 @@ class HttpRpc:
                 scope = self._runtime.scope(deadline=max(0.01, timeout))
                 self._pending_client_scopes.add(scope)
         if not accepted:
-            self._post_result(callback, None, "busy")
+            self._post_result(callback, None, RETRYABLE_BUSY)
             return
         deadline = time.monotonic() + timeout
 
@@ -257,7 +275,7 @@ class HttpRpc:
                 if response.status == 200 and len(body) <= MAX_RPC_BYTES:
                     return body, None
                 if response.status == 503:
-                    return None, "busy"
+                    return None, RETRYABLE_BUSY
                 return None, "refused" if response.status in {204, 403} else "failed"
             except TimeoutError:
                 return None, "timeout"
