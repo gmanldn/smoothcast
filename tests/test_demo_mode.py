@@ -129,3 +129,11 @@ def test_desktop_header_shows_demo_badge_only_under_the_demo_gate():
              and "demo_mode.active()" in ast.get_source_segment(source, n.test)
              and '"DEMO"' in ast.get_source_segment(source, n)]
     assert gated, "the DEMO badge must sit behind demo_mode.active()"
+
+
+def test_demo_media_host_is_loopback_even_without_a_device(monkeypatch):
+    """A device-less prewarm must advertise loopback, never this host's LAN IP (#1987)."""
+    import streamer
+    monkeypatch.setattr(demo_mode, "active", lambda env=None: True)
+    assert streamer.host_ip(None) == "127.0.0.1"
+    assert streamer.host_ip("192.168.1.20") == "127.0.0.1"
