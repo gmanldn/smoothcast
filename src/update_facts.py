@@ -6,21 +6,31 @@ from pathlib import Path
 from update_status import UpdateFacts
 
 
-def _staged_candidate(stage_root) -> tuple[str | None, bool | None]:
-    """The last staged flat build and its recorded verdict, if the stage still exists."""
+def _scope_verdict(data) -> str | None:
+    """Defensive restart-scope read: None = unknown; anything malformed means 'core'."""
+    scope = data.get("restart_scope") if isinstance(data, dict) else None
+    if scope is None:
+        return None
+    if isinstance(scope, dict) and scope.get("scope") == "none":
+        return "none"
+    return "core"
+
+
+def _staged_candidate(stage_root) -> tuple[str | None, bool | None, str | None]:
+    """The last staged flat build, its recorded verdict and restart scope, if the stage exists."""
     import json
     import re
     try:
         data = json.loads((Path(stage_root) / "staged.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return None, None
+        return None, None, None
     commit = data.get("commit") if isinstance(data, dict) else None
     if not isinstance(commit, str) or not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", commit):
-        return None, None
+        return None, None, None
     if not (Path(stage_root) / commit[:12]).is_dir():
-        return None, None
+        return None, None, None
     qualified = data.get("qualified")
-    return commit, qualified if isinstance(qualified, bool) else None
+    return commit, (qualified if isinstance(qualified, bool) else None), _scope_verdict(data)
 
 
 def facts_for_preferences(cfg: dict, *, root, playing: bool = False,
@@ -41,13 +51,14 @@ def facts_for_preferences(cfg: dict, *, root, playing: bool = False,
     installed = not (app / ".git").exists()
     scheduled = installed and prefs.channel == "develop" and cfg.get("auto_update_installed") is True
     staged = qualified = None
+    restart_scope = None
     if installed and prefs.channel == "develop":
         if stage_root is None:
             import paths
             stage_root = Path(paths.cache_dir()) / "staged-develop"
-        staged, qualified = _staged_candidate(stage_root)
+        staged, qualified, restart_scope = _staged_candidate(stage_root)
         if staged == running:
-            staged = qualified = None  # a completed stage must not hide activation/rollback status
+            staged = qualified = restart_scope = None  # a completed stage must not hide activation/rollback status
     return UpdateFacts(
         running_version=version.__version__,
         running_commit=running,
@@ -56,6 +67,7 @@ def facts_for_preferences(cfg: dict, *, root, playing: bool = False,
         channel=prefs.channel, checks_enabled=prefs.check_releases or scheduled,
         require_signature=prefs.verify_release,
         candidate=staged, staged_commit=staged, pinned=staged is not None, qualified=qualified,
+        restart_scope=restart_scope,
         phase="staged" if staged else "idle",
         playing=bool(playing))
 
@@ -88,7 +100,7 @@ def check_now(cfg: dict, root) -> str:
     facts = dataclasses.replace(
         facts_for_preferences(cfg, root=root), channel=channel, checks_enabled=True,
         candidate=candidate, candidate_signed=signed, phase="idle",
-        staged_commit=None, pinned=False, qualified=None)
+        staged_commit=None, pinned=False, qualified=None, restart_scope=None)
     status = update_status.describe(facts)
     return f"{status.headline}. {status.detail} Version {release}. No files were changed."
 
