@@ -241,3 +241,44 @@ def test_subscriber_limits_close_and_callback_errors():
     assert pub.subscriber_count == 0
     pub.changed()
     clock.advance(0.2)
+
+
+def test_mesh_byte_accounting_serializes_only_changed_record(monkeypatch):
+    state, _ = make()
+    original = mm.encoded_size
+    charged = []
+
+    def count(record):
+        charged.append(record.node_id)
+        return original(record)
+
+    monkeypatch.setattr(mm, "encoded_size", count)
+    first = rec(A, targets=(tgt(1),))
+    second = rec(B, targets=(tgt(2),))
+    assert state.accept(first, current_boot=BOOT1) is st.Accept.ACCEPTED
+    assert state.accept(second, current_boot=BOOT1) is st.Accept.ACCEPTED
+    assert state.accept(second, current_boot=BOOT1) is st.Accept.SAME
+    changed = rec(A, rev=2, targets=(tgt(1), tgt(3)))
+    assert state.accept(changed, current_boot=BOOT1) is st.Accept.ACCEPTED
+    assert charged == [A, B, A]
+    assert state._mesh_bytes == sum(original(r) for r in state.records().values())
+    state.set_own(rec(ME, "e" * 32, 2, 50, targets=(tgt(4),)))
+    state.drop(A)
+    assert charged == [A, B, A, ME]
+    assert state._mesh_bytes == sum(original(r) for r in state.records().values())
+
+
+def test_incremental_size_cap_exact_boundary_and_release(monkeypatch):
+    state, _ = make()
+    first, second = rec(A), rec(B)
+    limit = mm.encoded_size(state.own) + mm.encoded_size(first)
+    monkeypatch.setattr(mm, "MAX_MESH_BYTES", limit)
+    assert state.accept(first, current_boot=BOOT1) is st.Accept.ACCEPTED
+    assert state.accept(second, current_boot=BOOT1) is st.Accept.FULL
+    # Established records remain eligible even when a revision grows.
+    assert state.accept(rec(A, rev=2, targets=(tgt(1),)), current_boot=BOOT1) is st.Accept.ACCEPTED
+    assert state._mesh_bytes > limit
+    assert state.accept(second, current_boot=BOOT1) is st.Accept.FULL
+    assert state.drop(A)
+    assert state.accept(second, current_boot=BOOT1) is st.Accept.ACCEPTED
+    assert state._mesh_bytes == limit

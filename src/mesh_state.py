@@ -43,6 +43,10 @@ class MeshState:
         self._clock = clock
         self._own = own
         self._records: dict[str, mm.NodeRecord] = {}
+        # Records are immutable. Charge each canonical encoding only once
+        # per accepted revision instead of re-serializing the whole mesh.
+        self._sizes: dict[str, int] = {own.node_id: mm.encoded_size(own)}
+        self._mesh_bytes = self._sizes[own.node_id]
         self._dead: OrderedDict[tuple[str, str], float] = OrderedDict()
         self.version = 0                    # bumps on every change
 
@@ -56,6 +60,9 @@ class MeshState:
             raise ValueError("own record must keep this node's identity")
         if record.rev < self._own.rev:
             raise ValueError("own revision must not go backwards")
+        size = mm.encoded_size(record)
+        self._mesh_bytes += size - self._sizes[record.node_id]
+        self._sizes[record.node_id] = size
         self._own = record
         self.version += 1
 
@@ -116,8 +123,14 @@ class MeshState:
             elif current_boot is None and (record.boot_epoch, record.boot_id) <= (
                     held.boot_epoch, held.boot_id):
                 return Accept.OLD_BOOT          # unverified older boot
-        elif mm.would_exceed_mesh_limits(self.records(), record):
+        elif len(self._records) + 1 >= mm.MAX_NODES:
             return Accept.FULL
+        size = mm.encoded_size(record)
+        # Preserve established-node update semantics even at the size cap.
+        if held is None and self._mesh_bytes + size > mm.MAX_MESH_BYTES:
+            return Accept.FULL
+        self._mesh_bytes += size - self._sizes.get(record.node_id, 0)
+        self._sizes[record.node_id] = size
         self._records[record.node_id] = record
         self.version += 1
         return Accept.ACCEPTED
@@ -132,6 +145,7 @@ class MeshState:
             while len(self._dead) > DEAD_BOOT_MEMORY:
                 self._dead.popitem(last=False)
         if held is not None:
+            self._mesh_bytes -= self._sizes.pop(node_id)
             self.version += 1
         return held is not None
 
