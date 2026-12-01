@@ -39,7 +39,7 @@ ROOM_GLANCE_FIELDS = (
 # panel key; None means the surface lacks it, which must be a stated gap.
 ROOM_SECTIONS = (
     {"key": "home", "label": "Home", "icon": "go-home-symbolic", "web": "homePanel", "gtk": None, "gap": "GTK opens on the queue tab, no separate home panel"},
-    {"key": "queue", "label": "Queue", "icon": "view-list-symbolic", "web": "queuePanel", "gtk": "queue", "web_nav": False},
+    {"key": "queue", "label": "Queue", "icon": "view-list-symbolic", "web": "queuePanel", "gtk": "queue"},
     {"key": "devices", "label": "Devices", "web_label": "Screens", "icon": "video-display-symbolic", "web": "screensPanel", "gtk": "devices"},
     {"key": "people", "label": "Room", "web_label": "People", "icon": "network-workgroup-symbolic", "web": "peoplePanel", "gtk": "room"},
     {"key": "mesh", "label": "Mesh", "icon": "network-server-symbolic", "web": "meshPanel", "gtk": "room"},
