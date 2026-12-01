@@ -88,7 +88,8 @@ def test_totals_and_denominator_are_hand_calculated(tmp_path, capsys):
     assert report["by_model"][1]["billed_tokens"] == 225
     assert report["by_model"][0] == {
         "model": "big", "provider": "p2", "attempts": 1, "billed_tokens": 280,
-        "input_tokens": 200, "output_tokens": 80, "billed_cost": {"EUR": 2.0}}
+        "input_tokens": 200, "output_tokens": 80, "billed_cost": {"EUR": 2.0},
+        "outcomes": usage._outcomes([FIXTURE[2]])}
 
 
 def test_failed_and_abandoned_attempts_stay_in_spend(tmp_path, capsys):
@@ -191,3 +192,44 @@ def test_human_summary_is_bounded_and_names_the_denominator(tmp_path, capsys):
     assert "per completed ticket 252.5" in lines[1]
     assert "EUR 2.0, USD 2.0" in lines[2]
     assert "reasoning_tokens=4" in lines[2]
+
+
+def test_outcome_metrics_distinguish_retries_from_collaboration():
+    records = [
+        _record(attempt_id="a", input_tokens=100, output_tokens=0),
+        _record(attempt_id="b", input_tokens=300, output_tokens=0,
+                acceptance_state="failed"),
+        _record(attempt_id="c", model="big", provider="p2",
+                input_tokens=100, output_tokens=0),
+        _record(issue=2, attempt_id="d", input_tokens=200, output_tokens=0,
+                acceptance_state="abandoned"),
+        _record(issue=3, attempt_id="e", input_tokens=100, output_tokens=0,
+                acceptance_state="in_progress"),
+        _record(issue=4, attempt_id="f", input_tokens=200, output_tokens=0),
+    ]
+    report = usage.aggregate(records, "parallel")
+    outcomes = report["outcomes"]
+    assert outcomes["by_state"] == {
+        "completed": {"attempts": 3, "billed_tokens": 400},
+        "failed": {"attempts": 1, "billed_tokens": 300},
+        "abandoned": {"attempts": 1, "billed_tokens": 200},
+        "in_progress": {"attempts": 1, "billed_tokens": 100},
+    }
+    assert outcomes["completed_tickets"] == 2
+    assert outcomes["completed_tickets_per_million_tokens"] == 2000
+    assert outcomes["failed_abandoned_token_share"] == 0.5
+    assert outcomes["multi_attempt_issues"] == 1
+    assert outcomes["single_attempt_completed_issues"] == 1
+    assert sum(m["outcomes"]["completed_tickets"] for m in report["by_model"]) == 3
+    assert sum(m["outcomes"]["by_state"]["failed"]["billed_tokens"]
+               for m in report["by_model"]) == 300
+
+
+def test_outcome_zero_denominator_and_no_completions():
+    empty = usage.aggregate([], "empty")["outcomes"]
+    assert empty["completed_tickets_per_million_tokens"] is None
+    assert empty["failed_abandoned_token_share"] is None
+    assert empty["multi_attempt_issues"] == 0
+    failed = usage.aggregate([_record(acceptance_state="failed")], "failed")["outcomes"]
+    assert failed["completed_tickets_per_million_tokens"] == 0
+    assert failed["failed_abandoned_token_share"] == 1
