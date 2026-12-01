@@ -1697,11 +1697,11 @@ def complete_ticket_pr(task: dict, sha: str, verification: str) -> tuple[bool, s
     except ValueError:
         return False, "GitHub returned invalid open-PR metadata"
     if not prs:
-        subject = git("log", "-1", "--format=%s").strip()
+        subject = git("log", "-1", "--format=%s", sha + "^").strip()
         body = (f"Refs #{issue}\n\nTicket branch: `{branch}`\n"
                 f"Source SHA: `{sha}`\nVerification: {verification}\n\n"
                 "This PR is automatically merged into `develop` when GitHub accepts it. "
-                "Release metadata is maintained separately; ticket integration does not allocate PATCH or regenerate the journal.")
+                "The final source-bound PATCH is part of this integration. The journal is generated from Git history.")
         created = gh_cli("pr", "create", "--repo", REPO, "--base", "develop",
                          "--head", branch, "--title", subject[:240], "--body", body)
         if created.returncode:
