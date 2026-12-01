@@ -1199,16 +1199,26 @@ def _launch_after_install(installed: Path, tip: str, previous: str | None,
 
 def relaunch(installed: Path) -> None:
     import sys
+    import launch
     detach = ({"creationflags": 0x00000008 | 0x00000200} if os.name == "nt" else {"start_new_session": True})
+    # Move the entire successor launcher, not just its GUI, out of the
+    # updater's service cgroup. It must survive to settle the activation
+    # journal even if the helper exits immediately after first paint.
+    direct = [sys.executable, str(Path(installed) / "sc.py")]
+    command = launch.desktop_command(direct)
+    if command == direct and sys.platform.startswith("linux") and os.environ.get("NOTIFY_SOCKET"):
+        raise OSError("cannot isolate successor from the notifying update service")
     # The updater may itself run from an older managed release. Never let
-    # its import paths or one-use activation receipt leak into the successor.
+    # its import paths, service notification socket or one-use activation
+    # receipt leak into the successor.
     env = dict(os.environ)
     for name in ("PYTHONPATH", "PYTHONHOME", "SMOOTHCAST_ACTIVATION_READY",
                  "SMOOTHCAST_LAUNCH_SOURCE", "SMOOTHCAST_HANDOFF",
-                 "SMOOTHCAST_LATEST_DEVELOP_TIP"):
+                 "SMOOTHCAST_LATEST_DEVELOP_TIP", "NOTIFY_SOCKET",
+                 "WATCHDOG_PID", "WATCHDOG_USEC", "INVOCATION_ID"):
         env.pop(name, None)
     env["SMOOTHCAST_UPDATE_APPLIED"] = "1"
-    subprocess.Popen([sys.executable, str(Path(installed) / "sc.py")], cwd=str(installed),
+    subprocess.Popen(command, cwd=str(installed),
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                      env=env, **detach)
 
