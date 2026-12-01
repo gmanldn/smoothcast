@@ -233,3 +233,62 @@ def test_outcome_zero_denominator_and_no_completions():
     failed = usage.aggregate([_record(acceptance_state="failed")], "failed")["outcomes"]
     assert failed["completed_tickets_per_million_tokens"] == 0
     assert failed["failed_abandoned_token_share"] == 1
+
+
+def test_baseline_comparison_reports_deltas_sample_and_missing(tmp_path, capsys):
+    base = _write(tmp_path, [
+        _record(attempt_id="b1", input_tokens=200, output_tokens=0,
+                billed_cost=2.0, currency="USD"),
+    ], "before.jsonl")
+    candidate = _write(tmp_path, [
+        _record(attempt_id="c1", input_tokens=100, output_tokens=0),
+        _record(attempt_id="c2", input_tokens=100, output_tokens=0),
+    ], "after.jsonl")
+    assert usage.main(["--input", str(candidate), "--cohort", "after",
+                       "--baseline", str(base), "--baseline-cohort", "before",
+                       "--json"]) == 0
+    comparison = json.loads(capsys.readouterr().out)["comparison"]
+    assert comparison["baseline"]["cohort"] == "before"
+    assert comparison["candidate"]["cohort"] == "after"
+    assert comparison["baseline"]["attempts"] == 1
+    assert comparison["candidate"]["attempts"] == 2
+    assert comparison["baseline"]["completed_tickets"] == 1
+    assert comparison["candidate"]["completed_tickets"] == 1
+    assert comparison["baseline"]["tokens_per_completed_ticket"] == 200
+    assert comparison["candidate"]["tokens_per_completed_ticket"] == 200
+    assert comparison["baseline"]["unavailable"]["billed_cost"] == 0
+    assert comparison["candidate"]["unavailable"]["billed_cost"] == 2
+    assert comparison["delta"] == {
+        "attempts": 1, "issues": 0, "completed_tickets": 0, "billed_tokens": 0,
+        "tokens_per_completed_ticket": 0, "tokens_per_completed_ticket_ratio": 1,
+    }
+
+
+def test_comparison_ratio_is_null_when_either_side_has_no_completion(tmp_path, capsys):
+    base = _write(tmp_path, [_record(attempt_id="b1", acceptance_state="failed")],
+                  "before.jsonl")
+    candidate = _write(tmp_path, [_record(attempt_id="c1")], "after.jsonl")
+    assert usage.main(["--input", str(candidate), "--baseline", str(base), "--json"]) == 0
+    comparison = json.loads(capsys.readouterr().out)["comparison"]
+    assert comparison["baseline"]["tokens_per_completed_ticket"] is None
+    assert comparison["delta"]["tokens_per_completed_ticket"] is None
+    assert comparison["delta"]["tokens_per_completed_ticket_ratio"] is None
+
+
+def test_single_cohort_output_has_no_comparison_key(tmp_path, capsys):
+    _report(tmp_path, FIXTURE)
+    assert "comparison" not in json.loads(capsys.readouterr().out)
+
+
+def test_human_comparison_line_is_added_only_with_a_baseline(tmp_path, capsys):
+    base = _write(tmp_path, [_record(attempt_id="b1", input_tokens=300, output_tokens=0)],
+                  "before.jsonl")
+    candidate = _write(tmp_path, [_record(attempt_id="c1", input_tokens=150, output_tokens=0)],
+                       "after.jsonl")
+    assert usage.main(["--input", str(candidate), "--cohort", "after",
+                       "--baseline", str(base), "--baseline-cohort", "before"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert len(lines) == 4
+    assert lines[3].startswith("comparison before -> after:")
+    assert "billed tokens -150" in lines[3]
+    assert "per-completed-ticket delta -150.0 (0.50x)" in lines[3]
