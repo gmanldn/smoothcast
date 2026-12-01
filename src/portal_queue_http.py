@@ -8,8 +8,6 @@ from typing import Protocol
 class PortalHost(Protocol):
     """Small queue surface required by the queue request handler."""
 
-    queue_ids: set[str]
-
     def execute_queue_command(self, participant_id: str, body: dict,
                               *, session_key: str | None = None) -> tuple[int, str]: ...
 
@@ -43,13 +41,18 @@ def dispatch_queue_edit(host: PortalHost, participant_id: str, action: str,
         return QueueReply(status, message, body.get("queue_command_id"), conflict=status == 409)
     if action in {"queue_remove", "queue_move", "queue_next"}:
         item_id = body.get("id")
-        if not isinstance(item_id, str) or item_id not in host.queue_ids:
+        if not isinstance(item_id, str) or not 1 <= len(item_id) <= 64:
             return QueueReply(404, "That queue item is no longer here",
                               error_code="room.queue_item_gone")
+        # Do not consult the last published queue projection here. A successful
+        # remove may already have disappeared from it, but its identical retry
+        # must reach the participant-scoped command receipt. On a cache miss
+        # the authoritative queue controller checks revision and membership.
     if action == "queue_move":
         position = body.get("position")
         if isinstance(position, bool) or not isinstance(position, int) or position < 0:
             return QueueReply(400, "Queue position must be a non-negative integer")
     status, message = host.execute_queue_command(
         participant_id, body, session_key=session_key)
-    return QueueReply(status, message, body.get("queue_command_id"), conflict=status == 409)
+    return QueueReply(status, message, body.get("queue_command_id"), conflict=status == 409,
+                      error_code="room.queue_item_gone" if status == 404 and action != "queue_clear" else None)

@@ -26,11 +26,11 @@ def test_queue_handler_uses_fake_host_without_http_or_sockets():
     assert host.calls == [("participant", body, "session-key")]
 
 
-def test_queue_handler_rejects_stale_item_before_host_dispatch():
+def test_queue_handler_rejects_malformed_item_before_host_dispatch():
     host = FakePortalHost()
 
     reply = portal_queue_http.dispatch_queue_edit(
-        host, "participant", "queue_remove", {"id": "gone"})
+        host, "participant", "queue_remove", {"id": None})
 
     assert reply == portal_queue_http.QueueReply(
         404, "That queue item is no longer here", error_code="room.queue_item_gone")
@@ -82,3 +82,43 @@ def test_batch_rejects_duplicates_and_bad_direction_without_dispatch():
         assert portal_queue_http.dispatch_queue_edit(
             host, "participant", "queue_move", body).status == 400
     assert not host.calls
+
+
+def test_singular_remove_replay_bypasses_stale_queue_projection():
+    from test_portal import PortalRig, decode, login
+
+    rig = PortalRig(queue=[{"id": "one", "title": "one.mkv", "duration": 0}])
+    try:
+        _, result, cookie = login(rig)
+        origin = f"http://{rig.host}"
+        rig.request("GET", "/api/status", cookie=cookie)
+        command = {"action": "queue_remove", "id": "one",
+                   "queue_revision": 0, "queue_command_id": "remove-once"}
+
+        def send(body):
+            return rig.request("POST", "/api/action", body, cookie=cookie,
+                               csrf=result["csrf"], origin=origin)
+
+        first_status, first_body, _ = send(command)
+        assert first_status == 202
+        rig.queue = []
+        rig.request("GET", "/api/status", cookie=cookie)
+        assert "one" not in rig.server.queue_ids
+        replay_status, replay_body, _ = send(command)
+        assert replay_status == 202
+        assert decode(replay_body) == decode(first_body)
+        altered_status, _, _ = send({**command, "id": "other"})
+        assert altered_status == 409
+        assert [action for action, _ in rig.calls].count("queue_remove") == 1
+    finally:
+        rig.close()
+
+
+def test_singular_unknown_item_uses_authoritative_rejection():
+    host = FakePortalHost(queue_ids=set(), result=(404, "That queue item is no longer here"))
+    command = {"action": "queue_remove", "id": "gone", "queue_revision": 7,
+               "queue_command_id": "fresh-edit"}
+    reply = portal_queue_http.dispatch_queue_edit(host, "participant", "queue_remove", command)
+    assert reply.status == 404
+    assert reply.error_code == "room.queue_item_gone"
+    assert host.calls == [("participant", command, None)]
