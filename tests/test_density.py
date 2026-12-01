@@ -174,7 +174,7 @@ def test_wiring_density_provider_layout_and_text_fit_pass():
     reflow = ui.split("def _refresh_responsive_layout", 1)[1]
     assert 'width, height, self.cfg.get("density"),' in reflow
     assert reflow.index("text_fit.fit_labels(self)") < reflow.index("if state == self._layout_state")
-    assert '"density": "comfortable"' in (ROOT / "src" / "cast_widgets.py").read_text(encoding="utf-8")
+    assert '"density": "comfortable"' in (ROOT / "src" / "config_defaults.py").read_text(encoding="utf-8")
     toml = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     for name in ('"density"', '"text_fit"', "src/density.py", "src/responsive_layout.py"):
         assert name in toml

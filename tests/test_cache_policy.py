@@ -120,7 +120,7 @@ class CapTests(unittest.TestCase):
         self.assertEqual(config_control.sanitise_config({"cache_cap_mb": 500}, defaults)["cache_cap_mb"], 500)
         for bad in (-1, 10**9, "x", 1.5, True):
             self.assertEqual(config_control.sanitise_config({"cache_cap_mb": bad}, defaults)["cache_cap_mb"], 8192)
-        source = (ROOT / "src/cast_widgets.py").read_text("utf-8")
+        source = (ROOT / "src/config_defaults.py").read_text("utf-8")
         self.assertIn('"cache_cap_mb": 8192', source)
 
 

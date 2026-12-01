@@ -39,7 +39,7 @@ class ConfigSchemaTests(unittest.TestCase):
         self.path.write_text(data if isinstance(data, str) else json.dumps(data))
 
     def test_real_defaults_carry_the_current_schema_version(self):
-        source = (ROOT / "src/cast_widgets.py").read_text("utf-8")
+        source = (ROOT / "src/config_defaults.py").read_text("utf-8")
         self.assertIn(f'"schema_version": {cc.SCHEMA_VERSION},', source)
 
     def test_unversioned_file_migrates_keeps_settings_and_is_backed_up(self):
