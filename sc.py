@@ -59,7 +59,7 @@ def _install_desktop(target: str) -> None:
         pass  # Desktop registration is best-effort and never blocks a launch.
 
 
-def _installed_root(target: str) -> Path | None:
+def _installed_root(target: str, *, wait_for_install: bool = True) -> Path | None:
     """Use the installer's saved destination, or a recognisable OS default."""
     import install_location
 
@@ -73,10 +73,11 @@ def _installed_root(target: str) -> Path | None:
     except (OSError, ValueError):
         pass  # Missing, unreadable or non-UTF-8 pointer: treat as "no saved location".
     updater_child = os.environ.get("SMOOTHCAST_UPDATE_APPLIED") == "1"
-    if saved is not None and saved.is_absolute():
+    if wait_for_install and saved is not None and saved.is_absolute():
         _wait_install_idle(install_location, saved, allow_update=updater_child)
-    _wait_install_idle(install_location,
-        install_location.default_directory(target), allow_update=updater_child)
+    if wait_for_install:
+        _wait_install_idle(install_location,
+            install_location.default_directory(target), allow_update=updater_child)
     remembered = install_location.previous_directory(target)
     if remembered is not None:
         return remembered.resolve()
@@ -99,6 +100,52 @@ def _wait_install_idle(install_location, destination: Path, *, allow_update: boo
     install_location.wait_install_idle(
         destination, allow_update=allow_update, on_wait=announce_wait,
     )
+
+
+def _installed_version(root: Path) -> str | None:
+    """Report the running managed generation's version, not its flat fallback."""
+    import sys
+
+    root = Path(root).resolve()
+    sys.path.insert(0, str(root / "setup"))
+    sys.path.insert(0, str(root / "src"))
+    try:
+        import launch
+        import managed_activation
+        import paths
+        import version
+
+        cache = paths.cache_dir()
+        live_revisions = {
+            revision for pid in launch.gui_instances(all_installations=True)
+            if (revision := version.live_revision(cache, pid, root)) is not None
+        }
+        if len(live_revisions) == 1:
+            revision = live_revisions.pop()
+            label = version.read_checkout_version(
+                root / "releases" / revision / "src" / "version.py")
+            if label:
+                return label
+
+        try:
+            active = managed_activation.read_active(root)
+            commit = active["current"]
+            if commit is not None:
+                managed_activation.verify_release(root, commit)
+                runtime = active["runtime"]
+                if runtime is not None and not managed_activation.runtime_matches(root, runtime):
+                    raise managed_activation.ActivationError("active runtime changed")
+                label = version.read_checkout_version(
+                    root / "releases" / commit / "src" / "version.py")
+                if label:
+                    return label
+        except (managed_activation.ActivationError, OSError, ValueError):
+            pass
+
+        # Flat installs, or a managed install with no verifiable active build.
+        return version.read_checkout_version(root / "src" / "version.py")
+    except Exception:  # noqa: BLE001 - version queries fall back to the normal launcher on uncertainty
+        return None
 
 
 def _launch_installed(root: Path, args: list[str], *, updated: bool = False) -> int:
@@ -137,6 +184,7 @@ def main(argv: list[str] | None = None) -> int:
 
 def _main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
+    version_query = args in (["--version"], ["-V"])
     latest_tip_env = "SMOOTHCAST_LATEST_DEVELOP_TIP"
     confirmed_tip = (os.environ.get(latest_tip_env)
                      if os.environ.get("SMOOTHCAST_UPDATE_APPLIED") else None)
@@ -189,8 +237,9 @@ def _main(argv: list[str] | None = None) -> int:
         # The updater owns its transaction lock until the replacement GUI
         # acknowledges first paint. Its marked child must not wait for that
         # same lock, but must still honour the independent source-copy lock.
-        _wait_install_idle(install_location, ROOT,
-                           allow_update=os.environ.get("SMOOTHCAST_UPDATE_APPLIED") == "1")
+        if not version_query:
+            _wait_install_idle(install_location, ROOT,
+                               allow_update=os.environ.get("SMOOTHCAST_UPDATE_APPLIED") == "1")
         if fresh and not _headless(args):
             # Explicit full reset after the installer-idle check, so a busy
             # install never costs the user their window. Stops every window and
@@ -199,12 +248,17 @@ def _main(argv: list[str] | None = None) -> int:
             if not fresh_start.reset(launch.gui_instances(all_installations=True), ROOT / "src"):
                 return 1
         if target is not None and not portable:
-            installed = _installed_root(target)
+            installed = _installed_root(target, wait_for_install=not version_query)
             if os.environ.get("SMOOTHCAST_HANDOFF") and installed != ROOT.resolve():
                 installed = None
     except (OSError, ValueError) as exc:
         print(f"SmoothCast: installation unavailable: {exc}", file=sys.stderr)
         return 1
+    if version_query and installed is not None:
+        label = _installed_version(installed)
+        if label:
+            print(f"SmoothCast v{label}")
+            return 0
     if installed is not None and installed != ROOT.resolve():
         if not _headless(args) and not portable and not os.environ.get("SMOOTHCAST_UPDATE_APPLIED"):
             import checkout_refresh
