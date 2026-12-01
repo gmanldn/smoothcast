@@ -336,6 +336,13 @@ class VersionTests(unittest.TestCase):
 class CastctlSubprocessTests(unittest.TestCase):
     """Mocked subprocess tests for the catt command layer."""
 
+    def setUp(self):
+        # #1964: the helper-backoff and failure-note maps are module globals, so a
+        # timed-out read in one test would back off the next read for the same
+        # device. Reset them so each mocked test starts from a clean state.
+        castctl._helper_backoff.clear()
+        castctl._info_failures.clear()
+
     def _patched_run(self, returncode=0, stdout="", stderr="", exc=None):
         def fake_run(cmd, **kwargs):
             if exc is not None:
