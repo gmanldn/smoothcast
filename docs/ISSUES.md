@@ -26,9 +26,9 @@ agents never push ticket code to `develop` directly. `--skip-checks` skips
 optional local tests, **not** claim or version integrity checks; record skipped
 checks as UNVERIFIED and never claim unrun tests passed.
 
-PATCH and changelog are allocated only by the dedicated serial release lane;
-ticket PRs never allocate them and the legacy `--assign-patch` option is
-retired. MINOR and MAJOR remain owner-directed. The exact development identity
+Every ticket PR allocates exactly one source-bound PATCH in its final
+version-only commit through `ship`; never edit the tracked changelog in a
+ticket PR. Generate the changelog on demand. MINOR and MAJOR remain owner-directed. The exact development identity
 is also the Git SHA (`smoothcast --build-id`); `main` remains entirely
 owner-controlled. A repository ruleset requires PRs for `develop` updates; raw
 ticket-branch pushes bypass lease and version preflight, so use the coordinator.

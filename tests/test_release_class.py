@@ -69,3 +69,22 @@ def test_develop_gate_wires_the_classifier_and_fails_closed():
     assert "needs.classify.outputs.class == 'minor_major'" in workflow
     assert 'test "$CLASSIFY" = success' in workflow
     assert "PATCH-class push" in workflow
+
+
+
+def test_coalesced_minor_still_requires_full_gate(monkeypatch):
+    sources = {"green": VERSION.format(major=2, minor=3, patch=999),
+               "minor": VERSION.format(major=2, minor=4, patch=0),
+               "tip": VERSION.format(major=2, minor=4, patch=1)}
+    monkeypatch.setattr(release_class, "_version_source", sources.__getitem__)
+    assert release_class.classify("minor", "tip") == "patch"
+    assert release_class.classify("green", "tip") == "minor_major"
+
+
+def test_workflow_classifies_after_cumulative_history_selection():
+    workflow = (ROOT / ".github/workflows/develop-regressions.yml").read_text("utf-8")
+    selection = workflow.index('BASE="$checked"')
+    history = workflow.index('scripts/ci/check_version_history.py --before "$BASE"')
+    classify = workflow.index('scripts/ci/release_class.py --before "$BASE"')
+    assert selection < history < classify
+    assert workflow.count("scripts/ci/release_class.py --before") == 1
