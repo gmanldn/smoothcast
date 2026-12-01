@@ -271,27 +271,58 @@ def build_button(window: object) -> Gtk.MenuButton:
 
 
 def refresh(window: object) -> None:
-    """Rebuild the model from the running mesh (called ~1 Hz on the GTK thread)."""
+    """Schedule at most one network-model read; GTK only renders the result."""
     updater = getattr(window, "_update_button", None)
     if updater is not None:
         updater.refresh()
     popover = getattr(window, "_mesh_ui", None)
-    if popover is None:
+    if popover is None or getattr(window, "_closing", False):
         return
     service = getattr(window, "_mesh", None)
     view = service.view if service is not None else None
     if view is None:
         popover.show(None)
         return
-    try:
+    if getattr(window, "_mesh_ui_flight", None) is not None:
+        return
+    from cast_widgets import Async
+    import time
+
+    token = object()
+    window._mesh_ui_flight = token
+
+    def work():
+        # Both diagnostics and warm_start may take SQLite/cache locks.
+        # Model projection is pure; none of this work needs GTK.
         diag = service.diagnostics()
         warm = service.warm_start()
-        cached = [(p.node_id, p.name, max(0, int(GLib.get_real_time() / 1_000_000) - p.last_seen))
+        now = time.time()
+        primary = service.roles.primary
+        cached = [(p.node_id, p.name, max(0, int(now) - p.last_seen))
                   for p in (warm.peers if warm else ())]
-        popover.show_profiles(node_profile.profile(r, local_id=view.local_id, primary_id=service.roles.primary,
-                                             now=GLib.get_real_time() / 1_000_000)
-                              for r in view.nodes)
-        popover.show(vm.build_model(view, primary_id=service.roles.primary, cached_peers=cached,
-                                    multicast_hint=diag.get("multicast_hint", "")))
-    except Exception:  # noqa: BLE001 - popover failure must not break the UI
-        return
+        profiles = tuple(node_profile.profile(r, local_id=view.local_id,
+                                             primary_id=primary, now=now)
+                         for r in view.nodes)
+        model = vm.build_model(view, primary_id=primary, cached_peers=cached,
+                               multicast_hint=diag.get("multicast_hint", ""))
+        return profiles, model
+
+    def clear(_message=None):
+        if getattr(window, "_mesh_ui_flight", None) is token:
+            window._mesh_ui_flight = None
+
+    def done(result):
+        if getattr(window, "_mesh_ui_flight", None) is not token:
+            return
+        clear()
+        if (getattr(window, "_closing", False)
+                or getattr(window, "_mesh", None) is not service
+                or getattr(window, "_mesh_ui", None) is not popover
+                or service.view is None):
+            return
+        profiles, model = result
+        popover.show_profiles(profiles)
+        popover.show(model)
+
+    if not Async.run(work, done=done, failed=clear, domain="background"):
+        clear()
