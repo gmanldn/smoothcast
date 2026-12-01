@@ -16,7 +16,9 @@ import os
 import random
 import re
 import shutil
+import signal
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -965,7 +967,12 @@ def _verify_or_rollback(installed: Path, tip: str, previous: str | None, snapsho
 
 
 def install_idle(installed: Path, stage: Path, tip: str, *, log=print) -> bool:
-    """Update a closed application without launching it; restore on failure."""
+    """Update a closed application, relaunch it, and restore on failure.
+
+    A node that was idle when its update was activated must come back on the new
+    generation by itself: otherwise the activation sits in ``awaiting_launch``
+    forever and the update never takes effect (#1863).
+    """
     import checkout_refresh
     import launch
     import paths
@@ -981,12 +988,105 @@ def install_idle(installed: Path, stage: Path, tip: str, *, log=print) -> bool:
     if install_update(installed, stage, tip, log=log):
         deferred = defer_managed_switch(installed, tip, log=log)
         if deferred is None or deferred:
+            relaunch_after_update(installed, log=log)
             return True
         rollback_managed_switch(installed, tip, log=log)
     if previous and snapshot is not None and not launch.gui_instances(all_installations=True):
         if not restore_install(installed, snapshot, previous, log=log):
             log("SmoothCast update: idle installation rollback failed.")
     return False
+
+
+def has_display(env=None) -> bool:
+    """True when a desktop session exists to show a relaunched window in."""
+    if os.name == "nt" or sys.platform == "darwin":
+        return True
+    env = os.environ if env is None else env
+    return bool(env.get("WAYLAND_DISPLAY") or env.get("DISPLAY"))
+
+
+def _launcher_pids(installed: Path, *, proc_root: Path = Path("/proc")) -> list[int]:
+    """Same-user resident launchers for *this* installation, by exact script path.
+
+    The launcher is the same user's process whose script argument is this
+    installation's ``sc.py`` (or its ``setup/launch.py`` fallback). Never match
+    by executable name alone, and never another installation's launcher.
+    """
+    installed = Path(installed).resolve()
+    targets = {str(installed / "sc.py"), str(installed / "setup" / "launch.py")}
+    if os.name == "nt" or not proc_root.is_dir():
+        return []
+    found: list[int] = []
+    try:
+        entries = list(proc_root.iterdir())
+    except OSError:
+        return []
+    for entry in entries:
+        if not entry.name.isdecimal():
+            continue
+        pid = int(entry.name)
+        if pid <= 1 or pid == os.getpid():
+            continue
+        try:
+            if entry.stat().st_uid != os.getuid():
+                continue
+            argv = [part.decode("utf-8", "replace")
+                    for part in (entry / "cmdline").read_bytes().split(b"\0") if part]
+        except OSError:
+            continue
+        if len(argv) > 1 and argv[1] in targets:
+            found.append(pid)
+    return found
+
+
+def reap_stale_launchers(installed: Path, *, log=print, proc_root: Path = Path("/proc"),
+                         grace: float = 2.0, sleep=time.sleep) -> list[int]:
+    """Terminate leftover launchers for this installation while no primary runs.
+
+    A resident launcher exists only to supervise its primary. With no primary at
+    all it is a leftover from a killed one, and it can hold the single-instance
+    name that the relaunch needs. The no-primary precondition is checked here as
+    well as by the caller, so a live node is never disturbed.
+    """
+    import launch
+    if launch.gui_instances(all_installations=True):
+        return []
+    cleared: list[int] = []
+    for pid in _launcher_pids(installed, proc_root=proc_root):
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            continue
+        deadline = time.monotonic() + max(0.0, grace)
+        while pid_alive(pid) and time.monotonic() < deadline:
+            sleep(0.05)
+        if pid_alive(pid):
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
+        cleared.append(pid)
+    if cleared:
+        log("SmoothCast update: cleared " + ", ".join(str(pid) for pid in cleared)
+            + " stale launcher process(es) before relaunching.")
+    return cleared
+
+
+def relaunch_after_update(installed: Path, *, log=print) -> bool:
+    """Bring an idle node back on its activated generation (#1863)."""
+    if not has_display():
+        log("SmoothCast update: activated, but no desktop session is visible to relaunch it; "
+            "start SmoothCast to apply it.")
+        return False
+    reap_stale_launchers(installed, log=log)
+    try:
+        relaunch(installed)
+    except OSError as exc:
+        log(f"SmoothCast update: activated, but relaunch failed ({type(exc).__name__}); "
+            "start SmoothCast to apply it.")
+        return False
+    log("SmoothCast update: activated a new generation and relaunched the installed app.")
+    return True
 
 
 def _launch_after_install(installed: Path, tip: str, previous: str | None,
