@@ -147,3 +147,41 @@ git() {
         env={**os.environ, "CURRENT": current}, check=False)
     assert result.returncode == expected
     assert result.stdout.strip() == ("ready" if expected == 0 else "")
+
+
+def test_automatic_patch_batches_without_delaying_manual_dispatch():
+    workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/auto-patch.yml").read_text()
+    trigger = workflow.split("permissions:", 1)[0]
+    assert "paths-ignore:\n      - src/version.py" in trigger
+    assert "workflow_dispatch:" in trigger
+    batch, prepare = workflow.split("      - name: Collect source integrations for one PATCH", 1)[1].split(
+        "      - name: Prepare version-only candidate", 1)
+    assert "if: github.event_name == 'push'" in batch
+    assert "if git diff --quiet HEAD^ HEAD -- src/version.py; then" in batch
+    assert batch.index("sleep 900") < batch.index("git fetch --no-tags origin")
+    assert "git checkout --detach origin/develop" in prepare
+    assert "timeout-minutes: 25" in workflow
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="requires Bash")
+@pytest.mark.parametrize("version_changed", [False, True])
+def test_batch_window_refreshes_only_outstanding_source_changes(version_changed):
+    import os
+    workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/auto-patch.yml").read_text()
+    step = workflow.split("      - name: Collect source integrations for one PATCH", 1)[1].split(
+        "      - name: Prepare version-only candidate", 1)[0]
+    block = step.split("        run: |\n", 1)[1]
+    script = """git() {
+    case "$1" in
+        diff) return "$CHANGED";;
+        fetch) echo fetch;;
+        *) return 99;;
+    esac
+}
+sleep() { echo "sleep $1"; }
+""" + block
+    result = subprocess.run(
+        ["bash", "-c", script], capture_output=True, text=True,
+        env={**os.environ, "CHANGED": "1" if version_changed else "0"}, check=False)
+    assert result.returncode == 0
+    assert result.stdout.splitlines() == ([] if version_changed else ["sleep 900", "fetch"])
