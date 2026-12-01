@@ -746,22 +746,39 @@ def defer_managed_switch(installed: Path, tip: str, *, log=print) -> bool | None
         return False
 
 
+def serving_generation(installed: Path) -> str | None:
+    """The managed generation the launcher would actually run, if any.
+
+    ``active.json`` can name a generation that no longer verifies — a dirty or
+    partially written release, or a runtime that was replaced. The launcher
+    ignores any such reference and falls back to the flat tree, so the flat tree
+    is then the live build and the only truthful repair target. Judging
+    "selected" by the launcher's own criterion keeps the two from disagreeing.
+    """
+    return managed_running_commit(installed)
+
+
 def install_update(installed: Path, stage: Path, tip: str, *, log=print) -> bool:
     """Activate a qualified generation; only flat installs may use bootstrap fallback.
 
     A managed install must never report a successful flat copy while its
     launcher still selects a different active generation. Runtime repairs for
     managed installs require an explicit compatible activation transaction.
+
+    "Selected" means a generation the launcher itself would run: a reference
+    that fails verification or runtime matching is ignored by the launcher, so a
+    flat install is the correct repair instead of deadlocking on a stale
+    ``active.json`` that names an unusable generation (#1805).
     """
     import checkout_refresh
     import managed_activation
     installed = Path(installed)
     try:
-        active = managed_activation.read_active(installed)["current"]
+        managed_activation.read_active(installed)
     except (managed_activation.ActivationError, OSError):
         log("SmoothCast update: unreadable activation reference; refusing flat fallback.")
         return False
-    if active is None and checkout_refresh.installed_revision(installed) == tip:
+    if serving_generation(installed) is None and checkout_refresh.installed_revision(installed) == tip:
         return install_build(installed, stage, tip, log=log)
     try:
         if install_generation(installed, stage, tip, log=log):
@@ -769,13 +786,13 @@ def install_update(installed: Path, stage: Path, tip: str, *, log=print) -> bool
     except Exception as exc:  # noqa: BLE001 - an activation failure must preserve the current build
         log(f"SmoothCast update: managed activation failed ({type(exc).__name__}).")
     # Activation may have changed the reference before returning or raising.
-    # Do not copy underneath any active generation or unresolved transaction.
+    # Do not copy underneath a generation the launcher will run, or while an
+    # activation transaction is still unresolved.
     try:
-        current = managed_activation.read_active(installed)["current"]
         pending = managed_activation.pending_transaction(installed)
     except (managed_activation.ActivationError, OSError):
         return False
-    if active is not None or current is not None or pending is not None:
+    if pending is not None or serving_generation(installed) is not None:
         log("SmoothCast update: managed switch refused; keeping the existing generation.")
         return False
     return install_build(installed, stage, tip, log=log)
