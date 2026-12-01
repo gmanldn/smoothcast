@@ -9,6 +9,56 @@ import developer_command_telemetry as telemetry
 import version
 
 
+def test_install_correlation_is_stable_opaque_and_enrollment_gated(tmp_path, monkeypatch):
+    db = tmp_path / "install-state.sqlite3"
+    calls = []
+
+    def metadata(path):
+        calls.append(path)
+        return {"install_id": "a-local-install-uuid"}
+
+    monkeypatch.setattr("install_store.metadata", metadata)
+    assert telemetry.install_correlation(db) is None
+    assert calls == []
+
+    db.with_name("developer-telemetry.enabled").touch()
+    value = telemetry.install_correlation(db)
+    assert value == telemetry.install_correlation(db)
+    assert len(value) == 32 and all(char in "0123456789abcdef" for char in value)
+    assert value != "a-local-install-uuid"
+    assert "a-local-install-uuid" not in json.dumps({"install_correlation": value})
+    assert calls == [db, db]
+
+
+def test_install_correlation_missing_metadata_fails_closed(tmp_path, monkeypatch):
+    db = tmp_path / "install-state.sqlite3"
+    db.with_name("developer-telemetry.enabled").touch()
+    monkeypatch.setattr("install_store.metadata", lambda _path: {})
+    assert telemetry.install_correlation(db) is None
+
+    def unavailable(_path):
+        raise RuntimeError("metadata unavailable")
+
+    monkeypatch.setattr("install_store.metadata", unavailable)
+    assert telemetry.install_correlation(db) is None
+
+
+def test_install_correlation_uses_existing_per_install_uuid(tmp_path):
+    import hashlib
+    import install_store
+
+    db = tmp_path / "install-state.sqlite3"
+    install_store.initialize(db)
+    db.with_name("developer-telemetry.enabled").touch()
+    install_id = install_store.metadata(db)["install_id"]
+
+    correlation = telemetry.install_correlation(db)
+    expected = hashlib.sha256(
+        telemetry.CORRELATION_NAMESPACE + install_id.encode("utf-8")).hexdigest()[:32]
+    assert correlation == expected
+    assert correlation != install_id
+
+
 def test_enrolled_command_snapshot_roundtrip(tmp_path, monkeypatch):
     db = tmp_path / "install-state.sqlite3"
     monkeypatch.setattr(version, "RUNNING_REVISION", "b" * 40)

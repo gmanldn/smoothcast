@@ -44,6 +44,31 @@ def test_snapshot_exports_only_fresh_enrolled_control_timing(tmp_path, monkeypat
     assert telemetry.snapshot(db=db)["control_timing"] is None
 
 
+def test_snapshot_correlation_is_enrolled_and_separates_installations(tmp_path, monkeypatch):
+    monkeypatch.setattr(telemetry.time, "time", lambda: 1000)
+    monkeypatch.setattr(telemetry.install_store, "activity_summary",
+                        lambda **_kw: {"by_type": {}})
+    monkeypatch.setattr(telemetry.error_tail, "read_records", lambda _log: [])
+    monkeypatch.setattr(telemetry.version, "RUNNING_REVISION", "d" * 40)
+    monkeypatch.setattr(telemetry.install_store, "metadata",
+                        lambda path: {"install_id": path.parent.name})
+
+    first_db = tmp_path / "first" / "install-state.sqlite3"
+    second_db = tmp_path / "second" / "install-state.sqlite3"
+    first_db.parent.mkdir()
+    second_db.parent.mkdir()
+    (first_db.with_name("developer-telemetry.enabled")).touch()
+    (second_db.with_name("developer-telemetry.enabled")).touch()
+
+    first = telemetry.snapshot(db=first_db)
+    assert first["install_correlation"] == telemetry.snapshot(db=first_db)["install_correlation"]
+    assert first["install_correlation"] != telemetry.snapshot(db=second_db)["install_correlation"]
+    assert "first" not in json.dumps(first) and "second" not in json.dumps(first)
+
+    (first_db.with_name("developer-telemetry.enabled")).unlink()
+    assert "install_correlation" not in telemetry.snapshot(db=first_db)
+
+
 @pytest.mark.parametrize("stamp", [879, 1061])
 def test_snapshot_drops_stale_or_future_control_timing(tmp_path, monkeypatch, stamp):
     db = tmp_path / "install-state.sqlite3"
@@ -92,6 +117,9 @@ def test_reject_unapproved_fields():
         telemetry.advance(ring, dict(entry(1), hostname="private-host"))
     with pytest.raises(ValueError):
         telemetry.advance(ring, dict(entry(1), activity={"secret": 1}))
+    assert telemetry.valid_snapshot(dict(entry(1), install_correlation="a" * 32))
+    assert not telemetry.valid_snapshot(dict(entry(1), install_correlation="/home/user"))
+    assert not telemetry.valid_snapshot(dict(entry(1), install_correlation=[]))
 
 
 def test_transport_checks_privacy_before_read():
