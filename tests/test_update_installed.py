@@ -654,3 +654,55 @@ def test_deferred_apply_retains_same_target_version():
     assert not r.apply()["ok"]
     assert r.snapshot()["state"] == "waiting"
     assert r.snapshot()["target_version"] == "v2.4.22+g" + TIP[:12]
+
+
+def test_deeply_nested_receipt_does_not_block_update_or_cli(tmp_path, capsys):
+    path = tmp_path / "last-manual-update.json"
+    path.write_text("[" * 1800 + "0" + "]" * 1800, encoding="utf-8")
+    path.chmod(0o600)
+    assert U.manual_attempt_report(path) is None
+    assert U.main(["--json"], path=path) == 1
+    assert capsys.readouterr().out.strip() == "{}"
+    runner, _ = make(running=TIP)
+    runner._outcome_path = path
+    assert runner.check()["state"] == "current"
+
+
+def test_receipt_timestamp_uses_portable_utc_arithmetic(tmp_path):
+    path = tmp_path / "last-manual-update.json"
+    _outcome(path, "confirmed", at=253402300798)
+    assert U.manual_attempt_report(path)["when"] == "31 Dec 9999 23:59 UTC"
+
+
+def test_receipt_aliases_are_ignored(tmp_path):
+    import os
+    path = tmp_path / "last-manual-update.json"
+    target = tmp_path / "other.json"
+    _outcome(target, "confirmed")
+    try:
+        path.symlink_to(target)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks unavailable")
+    assert U.manual_attempt_report(path) is None
+    path.unlink()
+    try:
+        os.link(target, path)
+    except (OSError, NotImplementedError):
+        pytest.skip("hardlinks unavailable")
+    assert U.manual_attempt_report(path) is None
+
+
+def test_replaced_receipt_is_not_reported(tmp_path, monkeypatch):
+    path = tmp_path / "last-manual-update.json"
+    replacement = tmp_path / "replacement.json"
+    _outcome(path, "confirmed")
+    _outcome(replacement, "quit_timeout")
+    original = U.os.open
+
+    def swap(name, flags, *args, **kwargs):
+        if name == path:
+            U.os.replace(replacement, path)
+        return original(name, flags, *args, **kwargs)
+
+    monkeypatch.setattr(U.os, "open", swap)
+    assert U.manual_attempt_report(path) is None
