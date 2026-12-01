@@ -493,3 +493,39 @@ def test_batch_queue_edit_moves_then_removes_in_one_revision_each():
             assert len(edits) == 2 and all(len(payload["ids"]) == 2 for _, payload in edits)
         finally:
             browser.close()
+
+
+@pytest.mark.skipif(not OPT_IN, reason="explicit opt-in: installed Playwright Chromium")
+def test_queue_title_drag_reorders_and_file_drop_selects_without_casting():
+    from playwright.sync_api import sync_playwright
+
+    paths = [f"/private/song{i}.mp3" for i in range(4)]
+    rig = _RealQueueRig(paths.copy())
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+        page = browser.new_page(viewport={"width": 1280, "height": 800},
+                                service_workers="block")
+        try:
+            page.goto(f"http://{rig.host}/", wait_until="domcontentloaded")
+            page.locator("#name").fill("Drag editor")
+            page.locator("#loginForm button").click()
+            rows = page.locator("#queue .queue-item")
+            rows.nth(3).wait_for()
+            before = rows.locator("strong").all_text_contents()
+            rows.nth(0).locator("[data-queue-drag]").drag_to(rows.nth(2))
+            page.wait_for_function(
+                "(expected) => JSON.stringify([...document.querySelectorAll('#queue [data-queue-id] strong')].map(x=>x.textContent)) === JSON.stringify(expected)",
+                arg=[before[i] for i in (1, 2, 0, 3)])
+            assert rig.host_obj.queue == [paths[i] for i in (1, 2, 0, 3)]
+            page.evaluate("""() => {
+                const data = new DataTransfer();
+                data.items.add(new File(["test"], "example.mp4", {type:"video/mp4"}));
+                document.getElementById("queuePanel").dispatchEvent(
+                    new DragEvent("drop", {dataTransfer:data,bubbles:true,cancelable:true}));
+            }""")
+            assert page.locator("#videoFile").evaluate("input => input.files[0].name") == "example.mp4"
+            assert page.locator("#uploadQueue").is_checked()
+            assert "Files selected" in page.locator("#queueFeedback").inner_text()
+            assert not any(action in {"queue_add", "cast_upload"} for action, _ in rig.calls)
+        finally:
+            browser.close()
