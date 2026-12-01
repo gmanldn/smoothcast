@@ -75,8 +75,15 @@ def _response_total(reply, have: int) -> int:
 def fetch(url: str, key: str, dest_dir: Path, *, suffix: str = ".bin",
           progress: Callable[[int, int], None] | None = None,
           cancelled: Callable[[], bool] = lambda: False,
-          connect=HTTPConnection, min_free: int = MIN_FREE_BYTES) -> Path:
-    """Copy ``key`` from the peer at ``url`` into ``dest_dir``; return the verified path."""
+          connect=HTTPConnection, min_free: int = MIN_FREE_BYTES,
+          admit_read: Callable[[int, Callable[[], bool]], int] | None = None) -> Path:
+    """Copy ``key`` from the peer at ``url`` into ``dest_dir``; return the verified path.
+
+    Optional worker-side admission reserves up to the requested bytes from a
+    shared budget before each socket read. It must return a positive grant
+    no larger than requested, or zero on cancellation. A caller must never
+    invoke this blocking copy on the urgent mesh or GUI thread.
+    """
     if cancelled():
         raise FetchError("Cancelled.")
     dest_dir = Path(dest_dir)
@@ -117,10 +124,18 @@ def fetch(url: str, key: str, dest_dir: Path, *, suffix: str = ".bin",
             if shutil.disk_usage(dest_dir).free < total - have + min_free:
                 raise FetchError("There isn't enough free disk space to copy that file.")
             with open(part, "ab") as out:
-                while True:
+                while have < total:
                     if cancelled():
                         raise FetchError("Cancelled.")
-                    chunk = reply.read(CHUNK)
+                    requested = min(CHUNK, total - have)
+                    grant = requested
+                    if admit_read is not None:
+                        grant = admit_read(requested, cancelled)
+                        if cancelled():
+                            raise FetchError("Cancelled.")
+                        if type(grant) is not int or not 0 < grant <= requested:
+                            raise FetchError("Invalid background transfer budget.")
+                    chunk = reply.read(grant)
                     if not chunk:
                         break
                     if len(chunk) > total - have:
