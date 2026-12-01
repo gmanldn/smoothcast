@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from gui_source import main_window_methods
 import room_checkpoint
 import room_checkpoint_ui
+import room_events
 
 
 def recovery_type():
@@ -35,6 +36,8 @@ def window(checkpoint, *, selftest=False, live_room=True):
             self._room_checkpoint_last = None
             self._room_checkpoint_error_shown = False
             self.queue = []
+            self._queue_store = room_events.QueueStore(self.queue)
+            self._queue_commands = 0
             self.queue_durations = {}
             self.selected_index = None
             self.rebuilds = 0
@@ -47,6 +50,13 @@ def window(checkpoint, *, selftest=False, live_room=True):
 
         def _rebuild_queue(self):
             self.rebuilds += 1
+
+        def _submit_queue(self, kind, *args, expected_revision=None):
+            self._queue_commands += 1
+            return self._queue_store.submit(
+                f"test:{self._queue_commands}", kind, *args,
+                expected_revision=expected_revision,
+            )
 
         def toast(self, message, error=False):
             self.toasts.append((message, error))
@@ -66,11 +76,14 @@ def test_startup_restores_paths_automatically_without_prompt_or_playback(tmp_pat
     checkpoint = tmp_path / "room.json"
     room_checkpoint.write_checkpoint(checkpoint, files)
     host = window(checkpoint)
+    queue_list = host.queue
 
     owned_session, tracker = host.session, host.tracker
     host._offer_room_recovery()
 
     assert host.queue == files
+    assert host.queue is queue_list
+    assert host._queue_store.log[-1].kind == "replaced"
     assert host.selected_index is None
     assert host.queue_durations == {}
     assert host.rebuilds == 1

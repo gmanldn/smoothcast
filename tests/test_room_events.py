@@ -63,6 +63,27 @@ def test_remove_many_keeps_large_queue_replayable_in_one_revision():
     assert replay(store.log).items == expected
 
 
+def test_replace_is_one_replayable_event_and_preserves_the_live_list():
+    live = ["old"]
+    store = QueueStore(live)
+    events = store.submit("restore", "replace", ["b", "b", "a"])
+
+    assert len(events) == 1 and events[0].kind == "replaced"
+    assert live is store.state.items and live == ["b", "a"]
+    assert store.revision == 2
+    assert replay(store.log).items == live
+    assert store.submit("restore", "replace", ["ignored"]) == events
+    assert live == ["b", "a"]
+
+
+def test_replace_noop_and_invalid_payload():
+    store = QueueStore(["a", "b"])
+    assert store.submit("same", "replace", ["a", "b"]) == ()
+    assert store.revision == 1
+    with pytest.raises(ValueError, match="non-empty paths"):
+        store.submit("bad", "replace", ["", "b"])
+
+
 def test_unknown_command_raises():
     with pytest.raises(ValueError):
         QueueStore().submit("1", "explode")

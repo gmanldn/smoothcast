@@ -49,7 +49,10 @@ class RoomCheckpointController:
         if not saved.items and not saved.unavailable:
             w.toast("No saved room queue is available to recover.", error=True)
             return
-        w.queue = list(saved.items)
+        events = w._submit_queue("replace", list(saved.items))
+        if not events and tuple(w.queue) != saved.items:
+            w.toast("Saved room queue could not be restored", error=True)
+            return
         w._portal_queue_display_names = dict(saved.display_names)
         w.selected_index = None
         w.queue_durations = {}
