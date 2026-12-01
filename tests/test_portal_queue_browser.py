@@ -422,7 +422,13 @@ def test_queue_selection_toolbar_selects_only_shown_rows_and_clears():
             page.locator("#name").fill("Queue manager")
             page.locator("#loginForm button").click()
             page.locator("#queue .queue-item").nth(99).wait_for()
-            assert page.locator("#playback").bounding_box()["x"] < page.locator("#queuePanel").bounding_box()["x"]
+            left = page.locator(".home-player-column").bounding_box()
+            right = page.locator("#queuePanel").bounding_box()
+            assert left is not None and right is not None
+            assert right["x"] >= left["x"] + left["width"]
+            assert abs(right["y"] - left["y"]) <= 2
+            assert page.locator("#queuePanel").evaluate(
+                "el => getComputedStyle(el).gridColumnStart") == "2"
             page.locator("#selectVisibleQueue").click()
             assert page.locator("#queue .queue-select:checked").count() == 100
             assert "100" in page.locator("#queueSelectionCount").inner_text()
@@ -435,6 +441,11 @@ def test_queue_selection_toolbar_selects_only_shown_rows_and_clears():
             assert page.locator("#removeSelectedQueue").is_disabled()
             assert not any(action == "queue_remove" for action, _ in rig.calls)
             page.set_viewport_size({"width": 320, "height": 640})
+            left = page.locator(".home-player-column").bounding_box()
+            right = page.locator("#queuePanel").bounding_box()
+            assert left is not None and right is not None
+            assert abs(left["x"] - right["x"]) <= 2
+            assert right["y"] >= left["y"] + left["height"]
             width, inner = page.evaluate("[document.documentElement.scrollWidth, innerWidth]")
             assert width <= inner
         finally:
