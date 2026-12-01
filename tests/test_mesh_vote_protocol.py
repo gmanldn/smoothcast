@@ -72,3 +72,53 @@ def test_reply_requires_real_boolean_and_explicit_decision():
     del wire["granted"]
     with pytest.raises(VoteProtocolError, match="missing_field"):
         parse_vote_reply(wire, authenticated_sender=VOTER, request=REQUEST)
+
+
+@pytest.mark.parametrize("field,bad", [
+    ("term", True), ("term", 1.0), ("term", 0), ("term", 2**53),
+    ("config_epoch", True), ("config_epoch", 1.0),
+    ("config_epoch", 0), ("config_epoch", 2**53),
+])
+def test_reply_requires_integer_counters_even_when_numerically_equal(field, bad):
+    request = VoteRequest(ROOM, 1, 1, CANDIDATE, 0, 0)
+    wire = {
+        "schema": 1, "kind": "vote_reply", "room_id": ROOM,
+        "config_epoch": 1, "term": 1, "candidate": CANDIDATE,
+        "voter": VOTER, "granted": True,
+    }
+    wire[field] = bad
+    with pytest.raises(VoteProtocolError, match="invalid_" + field):
+        parse_vote_reply(wire, authenticated_sender=VOTER, request=request)
+
+
+def test_vote_extension_preflight_rejects_large_or_deep_objects(monkeypatch):
+    import mesh_vote_protocol as protocol
+
+    deep = []
+    for _ in range(40):
+        deep = [deep]
+
+    def should_not_serialize(*args, **kwargs):
+        pytest.fail("oversized extension reached serialization")
+
+    monkeypatch.setattr(protocol.json, "dumps", should_not_serialize)
+    for extension in (["x"] * MAX_BYTES, {"large": "x" * MAX_BYTES},
+                      deep, {1: "non-string key"}, 1 << (MAX_BYTES * 4)):
+        with pytest.raises(VoteProtocolError):
+            parse_vote_request(vote_request_wire(REQUEST) | {"future": extension},
+                               authenticated_sender=CANDIDATE)
+
+
+def test_encode_serializes_only_once(monkeypatch):
+    import mesh_vote_protocol as protocol
+
+    original = protocol.json.dumps
+    calls = []
+
+    def count(*args, **kwargs):
+        calls.append(1)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(protocol.json, "dumps", count)
+    assert encode_message(vote_request_wire(REQUEST))
+    assert len(calls) == 1
