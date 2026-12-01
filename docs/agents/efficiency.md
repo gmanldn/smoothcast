@@ -104,38 +104,22 @@ task success; repository overviews did not help, non-standard practices did.
 So roots hold commands, hard rules and pointers; structure lives in the
 handbook, read on demand.
 
-## Sources (retrieved 18 and 19 November 2026)
+## Sources (retrieved 18–19 November 2026)
 
-- [Anthropic: project memory](https://code.claude.com/docs/en/memory),
-  [efficient sessions](https://claude.com/resources/articles/maximizing-the-value-of-your-claude-code-sessions):
-  load order, quiet output, context checks, prompt-cache stability.
-- [Anthropic: agent configuration](https://claude.com/resources/articles/steering-claude-code-skills-hooks-rules-subagents-and-more):
-  always-on vs on-demand guidance.
-- [agents.md](https://agents.md): tool-neutral format, nearest-file precedence.
-- [HumanLayer: a good CLAUDE.md](https://www.humanlayer.dev/blog/writing-a-good-claude-md):
-  progressive disclosure, no linter rules.
-- [OpenAI: AGENTS.md guidance](https://learn.chatgpt.com/docs/agent-configuration/agents-md),
-  [Codex best practices](https://learn.chatgpt.com/docs/learn/best-practices):
-  concise root instructions, goal/constraints prompts, worktrees.
-- [GitHub: optimise AI usage](https://docs.github.com/en/copilot/tutorials/optimize-ai-usage):
-  limit irrelevant context, compact long tasks.
+These practices draw on [Anthropic's project memory](https://code.claude.com/docs/en/memory),
+[efficient sessions](https://claude.com/resources/articles/maximizing-the-value-of-your-claude-code-sessions)
+and [agent configuration](https://claude.com/resources/articles/steering-claude-code-skills-hooks-rules-subagents-and-more),
+[agents.md](https://agents.md), [HumanLayer's CLAUDE.md guidance](https://www.humanlayer.dev/blog/writing-a-good-claude-md),
+[OpenAI's AGENTS.md guidance](https://learn.chatgpt.com/docs/agent-configuration/agents-md)
+and [Codex best practices](https://learn.chatgpt.com/docs/learn/best-practices),
+and [GitHub's AI usage guidance](https://docs.github.com/en/copilot/tutorials/optimize-ai-usage).
 
 ## GitHub CLI in Claude Code web sessions
 
-There `gh issue list|view|edit|create` use GraphQL and fail with HTTP 403;
-`scripts/ticket_digest.py` falls back to REST on that error. The repository must
-also be attached with push access (otherwise REST returns 403). Use REST with
-short field lists:
-
-```sh
-R=repos/gmanldn/smoothcast
-gh api "$R/issues?state=open&per_page=30" --jq '.[] | select(.pull_request|not) | "#\(.number) \(.title)"'
-gh api "$R/issues/N" --jq '{number,title,state,assignees:[.assignees[].login],body}'
-gh api -X POST "$R/issues/N/assignees" -f "assignees[]=$(gh api user --jq .login)"
-gh api -X POST "$R/issues/N/comments" -f body='Claim: <agent>; scope: <files>'
-```
-
-`gh api user` over a stale `gh auth status`. Use `--paginate` for more than 100 issues.
+`gh issue list|view|edit|create` may return HTTP 403 because it uses GraphQL.
+`ticket_digest.py` falls back to REST; direct `gh api` calls need the repository
+attached with push access. Use short field lists, refresh stale auth with
+`gh api user`, and add `--paginate` when reading more than 100 issues.
 
 ## Complexity budget (#516)
 
