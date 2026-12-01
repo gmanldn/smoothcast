@@ -2410,6 +2410,12 @@ body:has(#dashboard:not([hidden])[data-room-blade]:not([data-room-blade="homePan
 #homePanel #queuePanel{padding:14px;border:1px solid var(--border);border-top:3px solid var(--accent);background:var(--card)}
 #queuePanel .queue-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:8px;margin:8px 0;border:1px solid var(--line);border-radius:10px;background:var(--input)}
 #queuePanel .queue-toolbar button{min-height:44px}
+#queuePanel [data-queue-drag]{cursor:grab}
+#queuePanel [data-queue-drag]:active{cursor:grabbing}
+#queuePanel .queue-item.drag-target{outline:2px dashed var(--accent);outline-offset:-2px}
+#queuePanel.drop-active{outline:3px dashed var(--accent);outline-offset:-4px}
+#queuePanel .queue-transfer-summary{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:10px;border:1px solid var(--line);border-radius:10px;margin:8px 0}
+#queuePanel .queue-transfer-summary a{display:inline-flex;align-items:center;min-height:44px}
 #queuePanel #queueSelectionCount{flex:1 1 100%;font-size:.85rem;color:var(--muted)}
 #queuePanel [data-queue-id]>div:first-child{display:grid;grid-template-columns:24px minmax(0,1fr);column-gap:8px;align-items:start}
 #queuePanel [data-queue-id]>div:first-child>strong,#queuePanel [data-queue-id]>div:first-child>.muted,#queuePanel [data-queue-id]>div:first-child>.chip{grid-column:2}
@@ -2507,6 +2513,9 @@ __SC_ROOM_GLANCE__
 <button id="removeSelectedQueue" class="secondary tiny" type="button" disabled>Remove selected (0)</button>
 <button id="clearQueue" class="secondary tiny" type="button" title="Remove waiting items without stopping what is playing" disabled>Clear Up Next</button>
 </div>
+<div class="queue-transfer-summary" aria-label="Room file transfers">
+<div><strong>File transfers</strong><p id="queueTransferSummary" class="field-hint" role="status" aria-live="polite">No active uploads</p></div><a href="#uploadCard">Upload controls</a></div>
+<p class="field-hint">Drop media files into this pane to select them for upload. Drag a queued title to reorder it, or use the Earlier and Later buttons.</p>
 <ul id="queue" aria-label="Shared Up Next queue" tabindex="-1"><li class="empty">Up Next is empty. Find something to play and add it; everyone in the room will see it.</li></ul>
 <section id="queueIncomingPanel" aria-labelledby="queueIncomingHeading" hidden><h3 id="queueIncomingHeading">Incoming media</h3><ul id="queueIncomingRows" aria-label="Files arriving before queue acceptance"></ul><p class="field-hint">Files appear here immediately, then move into playback or Up Next when accepted.</p></section>
 <section id="libraryCopiesPanel" aria-labelledby="libraryCopiesHeading" hidden><h3 id="libraryCopiesHeading">Shared-library transfers</h3><ul id="libraryCopyRows" aria-label="Shared library transfer activity"></ul></section>
@@ -2928,6 +2937,49 @@ queueElement.addEventListener("click",event=>{
   const button=event.target?.closest?.("[data-queue-action]");
   if(button&&queueElement.contains(button))queueAction(button);
 });
+// A drag uses the revision seen when it began, never a newer revision with
+// a stale target index. Keyboard and touch retain the existing move buttons.
+let queueDrag=null,queueDropRow=null;
+function clearQueueDrop(){
+  if(queueDropRow)queueDropRow.classList.remove("drag-target");
+  queueDropRow=null;
+}
+queueElement.addEventListener("dragstart",event=>{
+  const handle=event.target?.closest?.("[data-queue-drag]");
+  const row=handle?.closest?.("[data-queue-id]");
+  if(!row||queueBulkRemoving||!csrf||stalePage||!event.dataTransfer){event.preventDefault();return}
+  queueDrag={id:row.dataset.queueId,revision:queueRevision};
+  event.dataTransfer.effectAllowed="move";
+  event.dataTransfer.setData("text/plain","SmoothCast queue item");
+});
+queueElement.addEventListener("dragover",event=>{
+  if(!queueDrag)return;
+  const row=event.target?.closest?.("[data-queue-id]");
+  if(!row||row.dataset.queueId===queueDrag.id){clearQueueDrop();return}
+  event.preventDefault();
+  event.dataTransfer.dropEffect="move";
+  if(queueDropRow!==row){clearQueueDrop();queueDropRow=row;row.classList.add("drag-target")}
+});
+queueElement.addEventListener("dragleave",event=>{
+  if(queueDropRow&&!queueDropRow.contains(event.relatedTarget))clearQueueDrop();
+});
+queueElement.addEventListener("dragend",()=>{queueDrag=null;clearQueueDrop()});
+queueElement.addEventListener("drop",event=>{
+  if(!queueDrag)return;
+  event.preventDefault();
+  const drag=queueDrag;queueDrag=null;clearQueueDrop();
+  const row=event.target?.closest?.("[data-queue-id]");
+  if(!row||queueBulkRemoving)return;
+  if(drag.revision!==queueRevision){
+    $("queueFeedback").textContent="Up Next changed while dragging. Try the move again.";
+    return;
+  }
+  const from=queueState.findIndex(item=>String(item.id)===drag.id);
+  const position=queueState.findIndex(item=>String(item.id)===row.dataset.queueId);
+  if(from<0||position<0||from===position)return;
+  $("queueFeedback").textContent="Moving item to position "+(position+1)+"…";
+  void act("queue_move",undefined,{id:drag.id,position,queue_revision:drag.revision});
+});
 queueElement.addEventListener("pointerdown",event=>{
   if(event.target?.closest?.("[data-queue-action]"))queuePressed=true;
 });
@@ -3002,7 +3054,11 @@ function renderQueue(items,revision=queueRevision){
     }
     attr(li,"aria-posinset",String(index+1));
     attr(li,"aria-setsize",String(rows.length));
-    set(li.children[0].children[0],"textContent",itemTitle);
+    const titleNode=li.children[0].children[0];
+    set(titleNode,"textContent",itemTitle);
+    titleNode.dataset.queueDrag="1";
+    titleNode.draggable=true;
+    titleNode.title="Drag to reorder; or use the Earlier and Later buttons";
     set(li.children[0].children[1],"textContent","Position "+(index+1)+" of "+rows.length+" · "+(item.votes?"▲ "+item.votes+" vote"+(item.votes===1?"":"s"):"No votes")
       +(mediaKindLabel(item.media_kind)?" · "+mediaKindLabel(item.media_kind):"")
       +(item.duration?" · "+clock(item.duration):"")
@@ -3412,6 +3468,12 @@ function paintIncoming(){
     note:[r.batch_total>1?"File "+r.batch_index+" of "+r.batch_total:"",r.intent==="queue"?"Up Next":"Play now"].filter(Boolean).join(" · ")});
   localUploads.forEach((l,i)=>{if(l&&!names.has(l.name))rows.push({id:"l"+i+"|"+l.name,cls:"incoming",title:l.name,stage:l.stage,
     received:l.received,size:l.size,note:"From this device"})});
+  const summary=typeof $==="function"?$("queueTransferSummary"):null;
+  if(summary){
+    const count=rows.filter(row=>row.cls==="incoming").length;
+    const copy=count?count+" incoming file"+(count===1?"":"s")+" · progress shown below":"No active uploads";
+    if(summary.textContent!==copy)summary.textContent=copy;
+  }
   const old=new Map(Array.from(q.querySelectorAll(":scope > li.pinned"),li=>[li.dataset.incomingId,li]));
   const empty=q.querySelector(":scope > li.empty");
   if(empty&&empty.hidden!==rows.length>0)empty.hidden=rows.length>0;
@@ -4927,8 +4989,38 @@ $("pauseUpload").addEventListener("click",()=>{
   showError("uploadStatus","Transfer paused. Select Resume to continue from the saved position.");
 });
 const uploadPanel=$("uploadCard");
+const queuePanel=$("queuePanel");
+function canDropQueueFiles(event){
+  return !uploading&&!pendingUpload&&!batchFiles&&event.dataTransfer?.types?.includes("Files");
+}
+queuePanel?.addEventListener("dragover",event=>{
+  if(uploadPanel.contains(event.target)||!canDropQueueFiles(event))return;
+  event.preventDefault();event.dataTransfer.dropEffect="copy";
+  queuePanel.classList.add("drop-active");
+});
+queuePanel?.addEventListener("dragleave",event=>{
+  if(!queuePanel.contains(event.relatedTarget))queuePanel.classList.remove("drop-active");
+});
+queuePanel?.addEventListener("drop",event=>{
+  queuePanel.classList.remove("drop-active");
+  if(uploadPanel.contains(event.target)||!event.dataTransfer?.files?.length)return;
+  event.preventDefault();
+  if(!canDropQueueFiles(event)){
+    $("queueFeedback").textContent="Finish or cancel your existing transfer before adding more files.";
+    return;
+  }
+  try{
+    quickCastIntent=false;
+    $("uploadQueue").checked=true;
+    $("videoFile").files=event.dataTransfer.files;
+    $("videoFile").dispatchEvent(new Event("change"));
+    $("queueFeedback").textContent="Files selected. Review and choose Upload and add.";
+    uploadPanel.scrollIntoView({block:"nearest"});
+    $("uploadButton").focus({preventScroll:true});
+  }catch(_){$("queueFeedback").textContent="Use Choose files to select media in this browser."}
+});
 uploadPanel.addEventListener("dragover",event=>{
-  if(uploading||!event.dataTransfer?.types?.includes("Files"))return;
+  if(!canDropQueueFiles(event))return;
   event.preventDefault();event.dataTransfer.dropEffect="copy";
   uploadPanel.classList.add("drop-active");
 });
@@ -4937,8 +5029,12 @@ uploadPanel.addEventListener("dragleave",event=>{
 });
 uploadPanel.addEventListener("drop",event=>{
   uploadPanel.classList.remove("drop-active");
-  if(uploading||!event.dataTransfer?.files?.length)return;
+  if(!event.dataTransfer?.files?.length)return;
   event.preventDefault();
+  if(!canDropQueueFiles(event)){
+    showError("uploadStatus","Finish or cancel your existing transfer before adding files.");
+    return;
+  }
   try{$("videoFile").files=event.dataTransfer.files;$("videoFile").dispatchEvent(new Event("change"));}
   catch(_){showError("uploadStatus","This browser cannot accept dropped files. Use Choose files instead.");}
 });
