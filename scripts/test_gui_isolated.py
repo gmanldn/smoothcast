@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """One-shot GTK smoke test in an isolated Xvfb session; never steals focus.
 
-Optional, manual/CI-only. Ordinary pytest remains pure Python and NEVER runs
-this launcher. Refuses to run if Xvfb/xvfb-run/xauth are unavailable; there is
-no fallback to DISPLAY or WAYLAND_DISPLAY from the developer's desktop.
+Optional, manual/CI-only. ``--queue-controls`` runs only the GTK control smoke;
+``--interaction`` adds the slower 32-poller latency benchmark. Ordinary pytest
+remains pure Python and NEVER runs this launcher. Refuses to run if
+Xvfb/xvfb-run/xauth are unavailable; there is no fallback to DISPLAY or
+WAYLAND_DISPLAY from the developer's desktop.
 """
 from __future__ import annotations
 
@@ -32,7 +34,8 @@ def isolated_environment(scratch: Path, parent: dict[str, str] | None = None) ->
     env = dict(os.environ if parent is None else parent)
     for name in ("DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS",
                  "XAUTHORITY", "XDG_CURRENT_DESKTOP", "DESKTOP_SESSION",
-                 "SMOOTHCAST_TEST_CONTEXT"):
+                 "SMOOTHCAST_TEST_CONTEXT", "SMOOTHCAST_INTERACTION_SAMPLES",
+                 "SMOOTHCAST_QUEUE_CONTROLS_ONLY"):
         env.pop(name, None)
     for key, subdir in (
         ("HOME", "home"),
@@ -107,6 +110,7 @@ def discard_scratch(folder: Path | str) -> None:
 def main() -> int:
     demo = sys.argv[1:] == ["--demo"]
     interaction = sys.argv[1:] == ["--interaction"]
+    queue_controls = sys.argv[1:] == ["--queue-controls"]
     a11y = sys.argv[1:] == ["--a11y"]  # AT-SPI tree walk of the real window (#449)
     if os.environ.get("SMOOTHCAST_TEST_CONTEXT") == "1":
         print("GUI smoke tests are opt-in and must run outside pytest.",
@@ -129,6 +133,8 @@ def main() -> int:
         samples = scratch / "interaction-samples.json"
         if interaction:
             env["SMOOTHCAST_INTERACTION_SAMPLES"] = str(samples)
+        if queue_controls:
+            env["SMOOTHCAST_QUEUE_CONTROLS_ONLY"] = "1"
         before = {name: path.read_bytes() for name, path in seeded.items()}
         command = [
             shutil.which("xvfb-run"), "-a", "-s",

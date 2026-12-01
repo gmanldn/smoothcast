@@ -8,6 +8,7 @@ writes the samples JSON the budget script consumes, and then quits the window.
 """
 from __future__ import annotations
 
+import hashlib
 import os
 from pathlib import Path
 import sys
@@ -16,6 +17,7 @@ import time
 import interaction_probe
 
 SAMPLES_ENV = "SMOOTHCAST_INTERACTION_SAMPLES"
+QUEUE_CONTROLS_ENV = "SMOOTHCAST_QUEUE_CONTROLS_ONLY"
 ROUNDS = 10
 SPIN_LIMIT_S = 5.0
 QUEUE_ITEMS = interaction_probe.QUEUE_ITEMS
@@ -29,23 +31,34 @@ def samples_path(env: dict[str, str] | None = None) -> Path | None:
     return Path(value) if value else None
 
 
+def queue_controls_only(env: dict[str, str] | None = None) -> bool:
+    """Whether this isolated GUI run should smoke controls without load tests."""
+    values = os.environ if env is None else env
+    return values.get(QUEUE_CONTROLS_ENV) == "1"
+
+
 class InteractionBenchmarkMixin:
     """Drive the interaction benchmark once the window is interactive."""
 
     def _run_interaction_benchmark(self) -> None:
         target = samples_path()
-        if target is None:
+        controls_only = queue_controls_only()
+        if target is None and not controls_only:
             return
         self.selftest = False   # the benchmark replaces the scripted journey
         try:
             interaction_probe.require_isolated()
             self._verify_queue_remove_controls()
+            if controls_only:
+                print("QUEUE CONTROLS SMOKE OK")
+                return
             samples = self._collect_interaction_samples()
             interaction_probe.write_samples(target, samples)
             print(f"INTERACTION: samples written to {target}")
         except Exception as exc:  # noqa: BLE001 - a broken benchmark must not wedge the isolated run; reported to stderr
             # A broken benchmark must not wedge the isolated run.
             print(f"INTERACTION FAILED: {exc}", file=sys.stderr)
+            self.selftest_failed = True
         finally:
             self.quit()
 
@@ -69,16 +82,33 @@ class InteractionBenchmarkMixin:
         """Exercise real GTK click signals for row and multi-select removal."""
         window = self._window()
         active = "/library/bench/current.mp3"
+        reorder = "/library/bench/reorder.mp3"
         row_remove = "/library/bench/row-remove.mp3"
         bulk_remove = "/library/bench/bulk-remove.mp3"
         bulk_remove_two = "/library/bench/bulk-remove-two.mp3"
         # Queue restoration, shuffle, and lifecycle reset replace this list in
         # normal GTK flows; the room store must follow that replacement.
-        window.queue = [active, row_remove, bulk_remove, bulk_remove_two]
+        window.queue = [active, reorder, row_remove, bulk_remove, bulk_remove_two]
         window.now_playing = active
         window.external = True
         window._rebuild_queue()
         self._spin_frame(window)
+        self._assert_shared_queue(window, window.queue)
+
+        move_button, path = self._find_queue_button(
+            window.queue_list, "Move down", expected_path=reorder)
+        row = move_button.get_parent()
+        while row is not None and getattr(row, "queue_item", None) is None:
+            row = row.get_parent()
+        if row is None:
+            raise AssertionError(f"reorder control lost its row: {path!r}")
+        window._show_queue_moves(row, True)
+        move_button.emit("clicked")
+        self._spin_frame(window)
+        expected = [active, row_remove, reorder, bulk_remove, bulk_remove_two]
+        if window.queue != expected:
+            raise AssertionError(f"GTK Move down click failed: queue={window.queue!r}")
+        self._assert_shared_queue(window, expected)
 
         button, path = self._find_queue_button(
             window.queue_list, "Remove", expected_path=row_remove)
@@ -94,10 +124,12 @@ class InteractionBenchmarkMixin:
         window._remove_queue = track_remove
         button.emit("clicked")
         self._spin_frame(window)
-        if window.queue != [active, bulk_remove, bulk_remove_two]:
+        after_row_remove = [active, reorder, bulk_remove, bulk_remove_two]
+        if window.queue != after_row_remove:
             raise AssertionError(
                 f"row Remove click failed: target={path!r}, button={button_state}, "
                 f"calls={remove_call!r}, queue={window.queue!r}")
+        self._assert_shared_queue(window, after_row_remove)
         window._remove_queue = remove_queue
 
         check = window._queue_check_buttons_by_path.get(bulk_remove)
@@ -111,11 +143,24 @@ class InteractionBenchmarkMixin:
             raise AssertionError("Remove (2) stayed disabled after selecting two episodes")
         remove_selected.emit("clicked")
         self._spin_frame(window)
-        if window.queue != [active]:
+        if window.queue != [active, reorder]:
             raise AssertionError("Remove selected click did not remove both episodes")
         if active not in window.queue:
             raise AssertionError("queue removal deleted the current playback item")
+        self._assert_shared_queue(window, [active, reorder])
         print("QUEUE REMOVE CONTROLS OK")
+
+    @staticmethod
+    def _assert_shared_queue(window: object, expected_paths: list[str]) -> None:
+        """Check the RoomService readback immediately after each GTK edit."""
+        queue = window._room_service.snapshot()["queue"]
+        expected = [hashlib.sha256(path.encode("utf-8")).hexdigest()[:12]
+                    for path in expected_paths]
+        actual = [item["item"] for item in queue["items"]]
+        if actual != expected:
+            raise AssertionError(
+                f"shared queue readback diverged at revision {queue['revision']}: "
+                f"expected {expected!r}, got {actual!r}")
 
     @staticmethod
     def _find_queue_button(root, tooltip: str, *, expected_path: str | None = None):
