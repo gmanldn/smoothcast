@@ -19,7 +19,11 @@ The hosted connector transport in `scripts/connector_ship.mjs` that updates
 the `develop` ref directly is retired and deliberately fails closed. Do not
 use its former manifests, PATCH candidates, changelog candidate or `update_ref`
 path to publish ticket code. No connector call may move the `develop` ref for
-an agent. When preparing a ticket branch, do not allocate PATCH or write the changelog. Release metadata is maintained in its own explicit lane.
+an agent. Follow [workflow](workflow.md#versions-and-changelog): append the
+exact source-bound PATCH as a final version-only commit on the ticket branch.
+Do not write the changelog. If develop advances, preserve the source work and
+refresh only your own branch and generated version allocation; do not restart
+implementation or create another ticket branch.
 
 ## Native network diagnosis
 
