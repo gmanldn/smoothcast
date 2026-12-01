@@ -221,6 +221,17 @@ class UiTimerController:
         if w._reflow_source is not None:
             GLib.source_remove(w._reflow_source)
             w._reflow_source = None
+        # The room-activity refresh belongs to the portal stop, which now runs on
+        # a worker (#1849). Remove its timer here, on the main thread, so that
+        # step never removes a GLib source off-thread.
+        portal_timer = getattr(w, "_portal_activity_timer", None)
+        if portal_timer is not None:
+            try:
+                GLib.source_remove(portal_timer)
+            except (ValueError, TypeError):
+                pass
+            w._portal_activity_timer = None
+            w._portal_activity_period = None
 
     def _sleep_timer(self, minutes: int) -> None:
         w = self.w

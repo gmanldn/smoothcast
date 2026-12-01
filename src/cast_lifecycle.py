@@ -69,7 +69,13 @@ class LifecycleController(LifecycleActionsController):
             getattr(w, "_cancel_music_import", lambda: None)(), w._cancel_queue_prewarm()))
         plan.run("join_slate", getattr(w, "_join_slate_clear_now", bool), deadline=0.4, threaded=True)
         plan.run("sc_core", w._stop_sc_core, deadline=0.4, threaded=True)
-        plan.run("portal", w._stop_portal)
+        # The portal stop blocks on the mesh goodbye and a 3 s bounded server
+        # stop. Run it off the main loop: a non-threaded step cannot be
+        # preempted by its deadline, so an inline stop wedges the GTK main loop
+        # and the window manager reports "not responding" (#1849). The portal
+        # activity timer is already removed by the ui_timers step above, so this
+        # step no longer performs any GLib call off-thread.
+        plan.run("portal", w._stop_portal, deadline=1.5, threaded=True)
         plan.run("house_services", w._stop_house_services, deadline=0.4, threaded=True)
 
         def receiver_watch() -> None:
