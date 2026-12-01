@@ -19,6 +19,7 @@ class PortalHostController:
 
     def __init__(self, window) -> None:
         self.w = window
+        self._activity_flight = None
 
     def _sync_host_setting_widgets(self, key: str, value: object) -> None:
         """Keep visible in-player controls in step with a web host setting."""
@@ -331,13 +332,53 @@ class PortalHostController:
         refresh_qr = getattr(w, "_refresh_portal_qr", None)
         if refresh_qr is not None:
             refresh_qr()
-        uploads = getattr(getattr(w, "_portal", None), "uploads", None)
-        try:
-            activity = uploads.snapshot() if uploads is not None else []
-        except Exception:  # noqa: BLE001 - an unreadable upload snapshot shows no activity
-            activity = []
-        room = getattr(getattr(getattr(w, "_portal", None), "server", None), "room", None)
-        room_state = room.snapshot() if room is not None else {}
+        # A portal request may own any of these snapshot locks. Never wait
+        # on them from GTK; keep the previous display while one read is pending.
+        if self._activity_flight is not None:
+            return True
+        portal = getattr(w, "_portal", None)
+        if portal is None:
+            self._apply_portal_activity(([], {}, [], [], False))
+            return True
+        token = object()
+        self._activity_flight = token
+
+        def work():
+            server = getattr(portal, "server", None)
+            uploads = getattr(portal, "uploads", None)
+            room = getattr(server, "room", None)
+            screens = getattr(server, "screens", None)
+            peers = getattr(portal, "peers", None)
+            return (uploads.snapshot() if uploads is not None else [],
+                    room.snapshot() if room is not None else {},
+                    screens.snapshot() if screens is not None else [],
+                    peers.snapshot() if peers is not None else [],
+                    getattr(portal, "peer_discovery_available", False))
+
+        def clear(_message=None):
+            if self._activity_flight is token:
+                self._activity_flight = None
+
+        def done(result):
+            if self._activity_flight is not token:
+                return
+            clear()
+            if not getattr(w, "_closing", False) and getattr(w, "_portal", None) is portal:
+                self._apply_portal_activity(result)
+
+        # Use the bounded background domain, not receiver transport/status.
+        # Rejection is explicit; retry on the next timer without losing state.
+        if not Async.run(work, done=done, failed=clear, domain="background"):
+            clear()
+        return True
+
+    def _apply_portal_activity(self, result) -> None:
+        """Render detached observations on GTK, never read portal snapshots."""
+        w = self.w
+        label = getattr(w, "portal_activity_label", None)
+        if label is None or getattr(w, "_closing", False):
+            return
+        activity, room_state, screen_rows, peer_list, available = result
         participants = room_state.get("participants", [])
         names = [person["name"] for person in participants if isinstance(person, dict)
                  and isinstance(person.get("name"), str)]
@@ -347,11 +388,6 @@ class PortalHostController:
         self._sync_portal_guest_roster(participants)
         summary = portal_uploads.format_portal_activity(activity)
         presence = f"In room: {roster}" if roster else "No guests connected"
-        screens = getattr(getattr(w._portal, "server", None), "screens", None)
-        try:
-            screen_rows = screens.snapshot() if screens is not None else []
-        except Exception:  # noqa: BLE001 - an unreadable screens snapshot shows no screens
-            screen_rows = []
         ready = [f"{row['name']} ({row['state']})" for row in screen_rows[:3]
                  if isinstance(row, dict) and row.get("ready")]
         shown = f" · Screens: {', '.join(ready)}" if ready else ""
@@ -359,10 +395,6 @@ class PortalHostController:
         activity_text = f"{room_name} · {presence} · {summary}{shown}"
         if label.get_text() != activity_text:
             label.set_text(activity_text)
-        peers = getattr(getattr(w, "_portal", None), "peers", None)
-        peer_list = peers.snapshot() if peers is not None else []
-        available = getattr(getattr(w, "_portal", None),
-                            "peer_discovery_available", False)
         peer_discovery_ui.refresh_peer_links(w, peer_list, available=available)
         if getattr(w, "_portal", None) is not None:
             w._portal.server.nodes_provider = lambda: peer_list
@@ -377,5 +409,4 @@ class PortalHostController:
             mesh_ui.refresh(w)
         except Exception:  # noqa: BLE001 - UI refresh must not block mesh publication
             pass
-        cast_mesh.push_clients(w)
-        return True
+        cast_mesh.push_clients(w, people=participants, screens=screen_rows)
