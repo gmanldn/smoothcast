@@ -22,17 +22,11 @@ intact; malformed old anchors do not affect new generation.
 
 ## Release lane
 
-The automatic PATCH writer runs after develop pushes and coalesces bursts.
-One writer at a time allocates the next PATCH from current develop, opens a
-dedicated release PR and verifies the resulting version on develop. A tip
-that already changes SemVer needs no second bump. The workflow requires
-permission to create and merge PRs. Configure a repository-scoped owner
-credential as `SC_PATCH_TOKEN` if the default Actions token cannot merge
-under repository rules or trigger the follow-up qualification workflow.
-Never register the private runner for this public writer. A failed allocation
-is visible in Actions; retry on develop without manually resolving version
-conflicts. Never resolve competing release bumps by choosing one side of a
-conflict: recreate the stale candidate against the integrated version.
-Ordinary ticket branches do not touch the version number or journal.
-Version-history integrity remains mandatory; exact build SHA determines
-deployment qualification. Main and MINOR/MAJOR promotion remain owner-directed.
+Every integrated ticket PR receives one PATCH at final shipment (see
+[agent workflow](agents/workflow.md)). Do not edit version metadata during
+source work. The source-bound BUILD_ALLOCATION marker prevents concurrent
+equal numeric candidates silently merging. Retry stale allocations from
+current develop. The automatic batching workflow is now manual recovery
+only for a legacy unversioned tip. Version-history integrity is mandatory;
+exact build SHA determines deployment qualification. Main and MINOR/MAJOR
+promotion remain owner-directed.

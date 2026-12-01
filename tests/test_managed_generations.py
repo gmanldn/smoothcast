@@ -416,7 +416,7 @@ def test_marker_records_the_commit_time_so_the_installed_app_can_show_it(tmp_pat
     import commit_identity
     assert commit_identity.read_checkout_commit_date(released, COMMIT) == "2026-11-28 0157"
     label = commit_identity.display_label("v2.3.1", COMMIT, "2026-11-28 0157")
-    assert label == f"v2.3.1 - 2026-11-28 0157 - {commit_identity.codename(COMMIT)}"
+    assert label == f"v2.3.1 - 2026-11-28 0157 - {commit_identity.release_codename('v2.3.1', COMMIT)}"
 
 
 @pytest.mark.parametrize("bad", ["2026-11-28", "yesterday", "2026-11-28 01:57", "2026-11-28 0157\nx", 5])
@@ -424,3 +424,10 @@ def test_malformed_commit_date_is_dropped_never_invented(tmp_path, bad):
     source, root, files = sample(tmp_path)
     released = mg.stage_local_snapshot(root, source, COMMIT, files, commit_date=bad)
     assert (released / "src" / ".smoothcast-build").read_text() == COMMIT + "\n"
+
+
+def test_marker_preserves_second_precision(tmp_path):
+    source, root, files = sample(tmp_path)
+    stamp = "2026-12-01 031501"
+    released = mg.stage_local_snapshot(root, source, COMMIT, files, commit_date=stamp)
+    assert (released / "src" / ".smoothcast-build").read_text() == COMMIT + "\n" + stamp + "\n"

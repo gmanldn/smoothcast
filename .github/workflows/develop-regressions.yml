@@ -124,7 +124,7 @@ jobs:
         shell: bash
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          python -c 'import os,sys,subprocess; sys.path.insert(0,"src"); import version,commit_identity; sha=os.environ["GITHUB_SHA"]; stamp=subprocess.check_output(["git","show","-s","--format=%cI",sha],text=True).strip(); date=stamp[:10]+" "+stamp[11:13]+stamp[14:16]; assert version.RUNNING_REVISION==sha; assert version.RUNNING_COMMIT_DATE==date; assert version.identity_label()==f"{version.label()} - {date} - {commit_identity.codename(sha)}"; assert commit_identity.codename(sha)'
+          python -c 'import os,sys,subprocess; sys.path.insert(0,"src"); import version,commit_identity; sha=os.environ["GITHUB_SHA"]; from datetime import datetime,timezone; stamp=int(subprocess.check_output(["git","show","-s","--format=%ct",sha],text=True).strip()); date=datetime.fromtimestamp(stamp,timezone.utc).strftime("%Y-%m-%d %H%M%S"); assert version.RUNNING_REVISION==sha; assert version.RUNNING_COMMIT_DATE==date; assert version.identity_label()==f"{version.label()} - {date} - {commit_identity.release_codename(version.label(),sha)}"; assert commit_identity.release_codename(version.label(),sha)'
           echo "Tested commit: $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
       - name: Install the application and declared test dependencies
         # Use the same dependency contract as the portal security job.
@@ -172,7 +172,7 @@ jobs:
         shell: bash
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          python3 -c 'import os,sys,subprocess; sys.path.insert(0,"src"); import version,commit_identity; sha=os.environ["GITHUB_SHA"]; stamp=subprocess.check_output(["git","show","-s","--format=%cI",sha],text=True).strip(); date=stamp[:10]+" "+stamp[11:13]+stamp[14:16]; assert version.RUNNING_REVISION==sha; assert version.RUNNING_COMMIT_DATE==date; assert version.identity_label()==f"{version.label()} - {date} - {commit_identity.codename(sha)}"; assert commit_identity.codename(sha)'
+          python3 -c 'import os,sys,subprocess; sys.path.insert(0,"src"); import version,commit_identity; sha=os.environ["GITHUB_SHA"]; from datetime import datetime,timezone; stamp=int(subprocess.check_output(["git","show","-s","--format=%ct",sha],text=True).strip()); date=datetime.fromtimestamp(stamp,timezone.utc).strftime("%Y-%m-%d %H%M%S"); assert version.RUNNING_REVISION==sha; assert version.RUNNING_COMMIT_DATE==date; assert version.identity_label()==f"{version.label()} - {date} - {commit_identity.release_codename(version.label(),sha)}"; assert commit_identity.release_codename(version.label(),sha)'
           echo "Tested commit: $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
       - name: Check every version transition in the shipment
         shell: bash

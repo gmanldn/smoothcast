@@ -7,7 +7,7 @@ the source checkout, its worktrees and user data are not an install target.
 from __future__ import annotations
 
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timezone
 import hashlib
 import json
 import os
@@ -167,7 +167,7 @@ def _clean_commit_date(source: Path, revision: str) -> str | None:
             moment = datetime.fromisoformat(value.replace("Z", "+00:00"))
         except ValueError:
             return None
-        return f"{moment.date().isoformat()} {moment:%H%M}"
+        return moment.astimezone(timezone.utc).strftime("%Y-%m-%d %H%M%S")
     return None
 
 

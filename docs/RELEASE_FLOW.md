@@ -14,11 +14,12 @@ automatic release PR or dependency on main's version or CI verdict.
 - `agent.py ship` works from a private per-ticket branch, opens/reuses a PR into
   `develop`, and requests automatic merge. Agents never push ticket code
   directly to `develop`.
-- `ship` adds one PATCH and regenerates the changelog on the ticket branch
-  when allocation succeeds. A PATCH allocation failure alone falls back to an
-  unchanged valid version, so it cannot block the source PR. PATCH bumps are
-  instant and do not run the full regression gate; MINOR and MAJOR are
-  owner-directed and do carry it.
+- `ship` allocates exactly one PATCH in a final source-bound version-only
+  commit after optional checks. Allocation failure preserves the ticket for
+  retry, never falls back to an unchanged public version. Concurrent equal
+  PATCH candidates conflict on BUILD_ALLOCATION; rebase and reallocate.
+  The manual recovery writer is not the normal integration path. Full
+  regressions remain lazy; MINOR and MAJOR are owner-directed.
 - Source checkout, downloaded, installed and running processes can differ;
   changing a file on disk does not activate a running build.
 
@@ -28,21 +29,17 @@ Every pushed commit—patch release or ordinary commit—has a stable display
 identity shown in the GTK header and next to the brand in the web room, screen and nodes pages:
 
 ```
-vX.Y.Z - YYYY-MM-DD HHMM - Codename
+vX.Y.Z - YYYY-MM-DD HHMMSS - Codename
 ```
 
 - `vX.Y.Z` remains the SemVer in `src/version.py`; the badge never replaces it.
-- `YYYY-MM-DD HHMM` is the commit's **committer date and time** in the timezone
-  recorded in the commit object, never the server's or viewer's local clock.
-  HHMM is zero-padded 24-hour time without a colon.
-- `Codename` is a disposable two-weapon mnemonic from
-  `src/commit_identity.py`: two names from the weapon-of-war tuple chosen by
-  bytes of `sha256(full-lowercase-SHA)` (`64 * 64` combinations), joined by `-`.
-- Both parts are derived from the exact commit, so they stay bound to it.
-  Rebase, amend or cherry-pick creates a new commit and a new identity.
-- The codename is only a memorable high-water cue for spotting a new commit; the
-  committer date is the canonical marker, so the alias is disposable and may be
-  redefined between releases.
+- `YYYY-MM-DD HHMMSS` is the actual Git committer date/time normalized to
+  UTC, to second precision. Legacy markers with minute precision stay honest.
+- The adjective derives from the full SHA; the weapon index advances with
+  PATCH. Consecutive PATCH releases always change the two-word mnemonic.
+  The vocabulary is finite; the full SHA and strict SemVer remain canonical.
+- Dates are actual Git times, not fabricated logical timestamps. Same-second
+  integrations can legitimately tie; the strictly advancing PATCH orders them.
 - Reading is offline and bounded: loose and non-delta packed commit objects are
   parsed directly, with no Git subprocess, network, GUI or receiver work.
   Missing, malformed, oversized, delta-packed or unreadable provenance is

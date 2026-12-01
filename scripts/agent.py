@@ -1697,11 +1697,11 @@ def complete_ticket_pr(task: dict, sha: str, verification: str) -> tuple[bool, s
     except ValueError:
         return False, "GitHub returned invalid open-PR metadata"
     if not prs:
-        subject = git("log", "-1", "--format=%s").strip()
+        subject = git("log", "-1", "--format=%s", sha + "^").strip()
         body = (f"Refs #{issue}\n\nTicket branch: `{branch}`\n"
                 f"Source SHA: `{sha}`\nVerification: {verification}\n\n"
                 "This PR is automatically merged into `develop` when GitHub accepts it. "
-                "Release metadata is maintained separately; ticket integration does not allocate PATCH or regenerate the journal.")
+                "The final source-bound PATCH is part of this integration. The journal is generated from Git history.")
         created = gh_cli("pr", "create", "--repo", REPO, "--base", "develop",
                          "--head", branch, "--title", subject[:240], "--body", body)
         if created.returncode:
@@ -1973,22 +1973,15 @@ def cmd_ship(a: argparse.Namespace) -> int:
             return 0
         if task is not None and not ensure_task_scope(task, changed):
             return 3
-        # Ticket integration never writes shared release metadata (#873).
+        # Source work must not edit release metadata; the final allocator owns it.
         # Legacy generated tail commits were recovered above; refuse anything
         # else rather than silently resolving or discarding an owner's edit.
         if "CHANGELOG.md" in changed:
             print("RELEASE METADATA REFUSED: regenerate the journal outside ticket PRs.")
             return 6
         if "src/version.py" in changed:
-            try:
-                old = ship_patch.parsed(git("show", remote_before + ":src/version.py"))
-                new = ship_patch.parsed(git("show", "HEAD:src/version.py"))
-            except ship_patch.PatchAllocationError as exc:
-                print(f"VERSION INTEGRITY FAILED: {exc}")
-                return 6
-            if old != new:
-                print("RELEASE METADATA REFUSED: allocate SemVer in the explicit release lane.")
-                return 6
+            print("RELEASE METADATA REFUSED: final PATCH is allocated by ship, not source edits.")
+            return 6
         rebased = git("rev-parse", "HEAD").strip() != before
         # Mandatory even with --skip-checks: a concurrent agent must never
         # regress, skip or silently overwrite a canonical version increment.
@@ -2061,7 +2054,11 @@ def cmd_ship(a: argparse.Namespace) -> int:
         if a.dry_run:
             print(f"dry run ok: {len(changed)} files, rebased={rebased}")
             return 0
-        sha = git("rev-parse", "HEAD").strip()
+        try:
+            sha = ship_patch.assign_shipment_patch(ROOT, remote_before)
+        except ship_patch.PatchAllocationError as exc:
+            print(f"PATCH ALLOCATION REFUSED: {exc}; source work preserved")
+            return 6
         verification = shipment_verification(a.skip_checks, checks_run, unverified_checks)
         receipt = {"sha": sha, "files": changed,
                    "verification": verification, "next": a.next}

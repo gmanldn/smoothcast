@@ -1,4 +1,4 @@
-"""Allocate one PATCH for the latest integrated source batch, never per ticket branch."""
+"""Manual recovery PATCH for an unversioned develop tip."""
 from __future__ import annotations
 
 import argparse
@@ -6,7 +6,7 @@ from pathlib import Path
 import subprocess
 
 from check_version_history import parse_version, check_range, valid_transition
-from ship_patch import patch_source
+from ship_patch import shipment_source
 
 
 def needs_patch(tip: str, git) -> bool:
@@ -35,7 +35,7 @@ def prepare() -> int:
     path = Path("src/version.py")
     old = path.read_text(encoding="utf-8")
     before = parse_version(old)
-    new = patch_source(old)
+    new = shipment_source(old, tip)
     after = parse_version(new)
     if after != (before[0], before[1], before[2] + 1):
         raise RuntimeError("not an exact one-step PATCH")
