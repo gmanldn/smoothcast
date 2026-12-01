@@ -531,7 +531,7 @@ def test_apply_waits_for_gui_exit_then_installs_and_relaunches(tmp_path):
                         alive=lambda p: next(alive), sleep=lambda s: None,
                         install=lambda i, s, t: ev.append("install") or True,
                         launch_app=lambda i: ev.append("launch"), probe_fn=lambda _s: True,
-                        log=lambda m: None)
+                        require_ci=False, log=lambda m: None)
     assert ok and ev == ["install", "launch"]
 
 
@@ -574,6 +574,7 @@ def test_apply_rejects_bad_sha_and_missing_stage_and_relaunches_after_failed_ins
     ev = []
     ok = A.apply_staged(tmp_path / "app", TIP, stage_root=_stage_dir(tmp_path), install=lambda *a: False,
                         launch_app=lambda i: ev.append("launch"), probe_fn=lambda _s: True,
+                        require_ci=False,
                         log=lambda m: None)
     assert not ok and ev == ["launch"]
 
@@ -932,7 +933,7 @@ def test_helper_acknowledges_before_waiting(tmp_path):
                           ready=lambda: ev.append("ready"),
                           alive=lambda _: ev.append("wait") or False,
                           install=lambda *_: ev.append("install") or True,
-                          launch_app=lambda _: ev.append("launch"))
+                          launch_app=lambda _: ev.append("launch"), require_ci=False)
     assert ev == ["ready", "wait", "install", "launch"]
 
 
@@ -1440,7 +1441,8 @@ def test_failed_preparation_never_acknowledges_restart(tmp_path, monkeypatch):
                         lambda *args, **kw: events.append("prepare") or False)
     assert not A.apply_staged(
         tmp_path / "app", TIP, wait_pid=42, stage_root=_stage_dir(tmp_path),
-        probe_fn=lambda _: True, ready=lambda: events.append("ready"),
+        probe_fn=lambda _: True, require_ci=False,
+        ready=lambda: events.append("ready"),
         alive=lambda _: events.append("wait") or False)
     assert events == ["prepare"]
 
