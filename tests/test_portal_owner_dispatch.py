@@ -63,3 +63,86 @@ def test_cached_read_does_not_schedule_owner_work():
     assert portal_dispatch.dispatch(
         w, "status", {}, scheduler=SimpleNamespace(idle_add=forbidden)
     ) == {"state": "PLAYING"}
+
+
+def test_bounded_owner_serializes_and_reclaims_cancelled_capacity():
+    started = threading.Event()
+    release = threading.Event()
+    calls = []
+    owner = portal_dispatch.BoundedOwnerScheduler(capacity=1)
+
+    def first():
+        started.set()
+        assert release.wait(3)
+        calls.append("first")
+        return False
+
+    try:
+        running = owner.idle_add(first)
+        assert started.wait(2)
+        cancelled = owner.idle_add(lambda: calls.append("cancelled"))
+        with pytest.raises(PortalRequestError, match="busy") as exc:
+            owner.idle_add(lambda: False)
+        assert exc.value.status == 503
+        assert owner.source_remove(cancelled)
+        assert cancelled.cancelled()
+        waiting = owner.idle_add(lambda: calls.append("second"))
+        release.set()
+        running.result(timeout=2)
+        waiting.result(timeout=2)
+        assert calls == ["first", "second"]
+    finally:
+        release.set()
+        assert owner.shutdown(2)
+
+
+def test_bounded_owner_shutdown_cancels_queued_and_reports_running():
+    started = threading.Event()
+    release = threading.Event()
+    owner = portal_dispatch.BoundedOwnerScheduler(capacity=2)
+
+    def blocked():
+        started.set()
+        assert release.wait(3)
+
+    try:
+        running = owner.idle_add(blocked)
+        assert started.wait(2)
+        queued = owner.idle_add(lambda: pytest.fail("cancelled work ran"))
+        assert not owner.shutdown(0)
+        assert queued.cancelled()
+        with pytest.raises(PortalRequestError, match="shutting down"):
+            owner.idle_add(lambda: False)
+        assert not owner.source_remove(running)
+    finally:
+        release.set()
+        assert owner.shutdown(2)
+
+
+def test_bounded_owner_survives_callback_failure_and_rejects_nested_dispatch():
+    owner = portal_dispatch.BoundedOwnerScheduler()
+    try:
+        def nested():
+            owner.idle_add(lambda: False)
+
+        with pytest.raises(PortalRequestError, match="Nested"):
+            owner.idle_add(nested).result(timeout=2)
+        assert owner.idle_add(lambda: True).result(timeout=2) is True
+    finally:
+        assert owner.shutdown(2)
+
+
+def test_portal_dispatch_uses_real_independent_owner(monkeypatch):
+    def forbidden():
+        pytest.fail("GLib is not available in headless mode")
+
+    monkeypatch.setattr(portal_dispatch, "_glib", forbidden)
+    caller = threading.get_ident()
+    w = SimpleNamespace(_portal_handle=lambda _op, _payload: threading.get_ident(),
+                        _publish_portal_status=lambda: None)
+    owner = portal_dispatch.BoundedOwnerScheduler()
+    try:
+        result = portal_dispatch.dispatch(w, "command", {}, scheduler=owner)
+        assert result != caller
+    finally:
+        assert owner.shutdown(2)
