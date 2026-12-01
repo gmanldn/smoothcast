@@ -197,7 +197,7 @@ def test_sync_home_blades_and_clears_back_to_home():
     router = html[html.index("  function syncRoomBlade("):
                   html.index('  window.addEventListener("hashchange",()=>syncRoomBlade(true));')]
     harness = r"""
-const location={hash:""},document={activeElement:null};
+const location={hash:""},window={},document={activeElement:null};
 const make=(id,blade=null)=>({id,attrs:{},scrolls:0,focuses:0,closest(){return blade||null},contains(x){return x===this||x?.parent===this},scrollIntoView(){this.scrolls++},focus(){this.focuses++;document.activeElement=this},setAttribute(k,v){this.attrs[k]=v},removeAttribute(k){delete this.attrs[k]},getAttribute(k){return this.attrs[k]??null}});
 const home=make("homePanel"),queue=make("queuePanel"),upload=make("uploadCard"),people=make("peoplePanel"),mesh=make("meshPanel"),find=make("findPanel");
 home.closest=()=>home;queue.closest=()=>queue;upload.closest=()=>queue;upload.parent=queue;people.closest=()=>people;mesh.closest=()=>mesh;find.closest=()=>find;
