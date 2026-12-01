@@ -1928,6 +1928,47 @@ def abandon_generated(remote_before: str, code: int) -> int:
     return code
 
 
+def pending_pr_freshness(task: dict) -> str:
+    """Classify the exact pending SHA against the already fetched develop."""
+    pending = task.get("pending_pr")
+    if not isinstance(pending, dict) or not re.fullmatch(r"[a-f0-9]{40,64}", str(pending.get("sha", ""))):
+        return "unknown"
+    sha = pending["sha"]
+    integrated = subprocess.run(["git", "merge-base", "--is-ancestor", sha, "origin/develop"],
+                                cwd=ROOT, capture_output=True)
+    if integrated.returncode == 0:
+        return "integrated"
+    if integrated.returncode != 1:
+        return "unknown"
+    fresh = subprocess.run(["git", "merge-base", "--is-ancestor", "origin/develop", sha],
+                           cwd=ROOT, capture_output=True)
+    if fresh.returncode == 0:
+        return "current"
+    if fresh.returncode != 1:
+        return "unknown"
+    return "stale"
+
+
+def resume_pending_shipment(task: dict) -> int | None:
+    """Resume delivery or permit reallocation only for a proven stale PR."""
+    state = pending_pr_freshness(task)
+    if state in {"integrated", "current"}:
+        return 0 if recover_pending_pr(task) else 7
+    if state != "stale":
+        print("cannot establish pending PR freshness; preserving receipt")
+        return 7
+    if git("rev-parse", "HEAD").strip() != task["pending_pr"]["sha"]:
+        print("pending PR differs from local HEAD; preserving receipt for review")
+        return 7
+    newer = dict(task)
+    newer.pop("pending_pr", None)
+    if not persist_private_task(newer):
+        return 7
+    task.clear()
+    task.update(newer)
+    return None
+
+
 def cmd_ship(a: argparse.Namespace) -> int:
     if refusal := primary_checkout_refusal():
         print(refusal)
@@ -1942,22 +1983,9 @@ def cmd_ship(a: argparse.Namespace) -> int:
         except SystemExit as exc:
             print(str(exc))
             return 7
-        pending_sha = task["pending_pr"].get("sha", "")
-        integrated = subprocess.run(["git", "merge-base", "--is-ancestor", pending_sha,
-                                     "origin/develop"], cwd=ROOT, capture_output=True)
-        if integrated.returncode == 0:
-            return 0 if recover_pending_pr(task) else 7
-        if integrated.returncode not in (1,):
-            print("cannot check pending PR integration; preserving receipt")
-            return 7
-        # The PR is open or auto-merge was waiting. Preserve the branch and PR,
-        # then refresh its private branch against current develop below.
-        newer = dict(task)
-        newer.pop("pending_pr", None)
-        if not persist_private_task(newer):
-            return 7
-        task.clear()
-        task.update(newer)
+        result = resume_pending_shipment(task)
+        if result is not None:
+            return result
     result = commit_private_slice(a)
     if result:
         return result
@@ -1979,6 +2007,10 @@ def cmd_ship(a: argparse.Namespace) -> int:
                 return 7  # Confirmed push, handover still pending.
             return 6
         remote_before = git("rev-parse", "origin/develop").strip()
+        if task is not None and task.get("pending_pr"):
+            result = resume_pending_shipment(task)
+            if result is not None:
+                return result
         if task is not None and not recover_uncertain_push(task):
             print("push outcome remains uncertain; worktree preserved")
             return 5
@@ -2176,6 +2208,19 @@ def cmd_ship(a: argparse.Namespace) -> int:
                 return 7
             task.clear()
             task.update(newer)
+            # A concurrently integrated PATCH makes our generated tail obsolete.
+            # Keep the exact receipt until fresh ancestry is known, then let the
+            # existing retry path recover only verified generated metadata.
+            try:
+                git("fetch", "-q", "origin", "develop")
+            except SystemExit:
+                return 7
+            freshness = pending_pr_freshness(task)
+            if freshness == "integrated":
+                return 0 if recover_pending_pr(task) else 7
+            if freshness == "stale" and attempt < 5:
+                print(f"  develop advanced during PR delivery; reallocating PATCH (retry {attempt + 1}/5)")
+                continue
             print(f"ticket branch pushed; {pr_status}; rerun ship after PR completion to record handover")
             return 7
         handover_recorded = True
