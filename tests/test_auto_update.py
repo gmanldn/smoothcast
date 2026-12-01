@@ -1538,6 +1538,31 @@ def test_managed_activation_error_cannot_trigger_flat_copy(tmp_path, monkeypatch
     assert managed_activation.read_active(installed)["current"] == tip
 
 
+def test_unverifiable_active_generation_allows_the_flat_repair(tmp_path, monkeypatch):
+    """#1805: an active.json that names a generation the launcher cannot run must
+    not deadlock the updater; the flat tree is then the live build, so a flat
+    repair is the safe, correct action (previously refused forever)."""
+    import managed_activation
+
+    repo, tip = _candidate_repo(tmp_path)
+    installed, _runtime = _managed_install(tmp_path)
+    _green_probe(monkeypatch)
+    assert A.install_generation(installed, repo, tip)
+    # The selected generation stops verifying; the launcher ignores it and runs
+    # the flat tree, so the updater must be free to repair the flat tree.
+    (installed / "releases" / tip / "leftover.txt").write_text("stray\n", encoding="utf-8")
+    assert A.managed_running_commit(installed) is None
+    assert managed_activation.read_active(installed)["current"] == tip
+    # The real node had already settled its switch (journal terminal/rolled_back),
+    # so there is no open transaction to protect; hold that fixed here.
+    monkeypatch.setattr(managed_activation, "pending_transaction", lambda _root: None)
+    monkeypatch.setattr(A, "install_generation", lambda *a, **kw: False)
+    calls = []
+    monkeypatch.setattr(A, "install_build", lambda i, s, t, **kw: calls.append(t) or True)
+    assert A.install_update(installed, repo, "b" * 40, log=lambda _m: None)
+    assert calls == ["b" * 40]
+
+
 def test_exact_forward_revision_must_not_regress_semver(tmp_path):
     repo, _ = _candidate_repo(tmp_path)
     source = repo / "src" / "version.py"
