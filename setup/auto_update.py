@@ -564,7 +564,7 @@ def gather_facts(installed: Path) -> dict:
         import paths
         import version
         pids = launch.gui_instances(all_installations=True)
-        selected = launch.gui_instances(target=launched_app(installed))
+        selected = installation_primaries(installed)
         out["primaries"] = len(pids)
         # On-disk provenance is not the identity of imported Python code.
         if not pids:
@@ -679,6 +679,22 @@ def launched_app(installed: Path) -> Path:
     if commit is not None:
         return Path(installed) / "releases" / commit / "src" / "cast_control.py"
     return Path(installed) / "src" / "cast_control.py"
+
+
+def installation_primaries(installed: Path) -> list[int]:
+    """PIDs of this installation's running app, by either entry point.
+
+    A primary started before a switch keeps the flat tree's ``cast_control.py``
+    while the activated generation is already selected, so recognising only the
+    selected generation's path leaves the app unidentified and defers every
+    handoff forever (#1874). Both candidate paths are absolute paths inside this
+    installation, so another installation's primary is never matched.
+    """
+    import launch
+    installed = Path(installed)
+    found = set(launch.gui_instances(target=launched_app(installed)))
+    found.update(launch.gui_instances(target=installed / "src" / "cast_control.py"))
+    return sorted(found)
 
 
 def prepare_generation(installed: Path, stage: Path, tip: str, *, log=print) -> bool:
@@ -1174,10 +1190,10 @@ def await_live_build(installed: Path, tip: str, *, timeout: float = 60.0,
     import paths
     import version
     deadline = time.monotonic() + timeout
-    target = launched_app(installed)  # resolved once: the launcher already chose this build
+    # Re-resolve each poll: the launcher may still be settling the switch.
     while True:
         pids = launch.gui_instances(all_installations=True)
-        selected = launch.gui_instances(target=target)
+        selected = installation_primaries(installed)
         if len(pids) == 1 and pids == selected:
             if version.live_revision(paths.cache_dir(), pids[0], installed) == tip:
                 log(f"SmoothCast update: running build {tip[:12]} acknowledged first paint.")
@@ -1199,7 +1215,7 @@ def handoff_and_install(installed: Path, stage: Path, tip: str, *, log=print, ti
     import paths
     import restart_intent
     pids = launch.gui_instances(all_installations=True)
-    if len(pids) != 1 or pids != launch.gui_instances(target=launched_app(installed)):
+    if len(pids) != 1 or pids != installation_primaries(installed):
         log("SmoothCast update: cannot identify the single selected primary; restart deferred.")
         return False
     cache = paths.cache_dir()
