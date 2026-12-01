@@ -382,3 +382,40 @@ def test_activation_without_a_recorded_runtime_stays_flat(shared_root, monkeypat
     ma.acknowledge(shared_root, txn, A, clock=clock)
     monkeypatch.setattr(ms.managed_probe, "default_probe", ok)
     assert ms.active_launch(shared_root) is None  # never falls back to a guessed runtime
+
+
+def test_runtime_probe_then_launch_reuses_own_pending_lease(root, monkeypatch):
+    import launch
+
+    activate_a(root, Clock())
+    txn = ma.activate(root, B, probe=ok)
+    ma.defer_for_launch(root, txn, B)
+    monkeypatch.setattr(launch, "ROOT", root)
+    monkeypatch.setattr(ms.managed_probe, "default_probe", ok)
+    monkeypatch.setattr(ms, "_adopted", None)
+    assert launch.runtime_ready()
+    lease = ma._validated_lease(root)
+    assert lease["txn"] == txn
+    # sc.py calls runtime_ready before launch.main selects the same generation.
+    assert launch.managed_target() == (
+        root / "releases" / B / ".venv" / "bin" / "python",
+        root / "releases" / B / "src" / "cast_control.py",
+    )
+    assert ma._validated_lease(root) == lease  # no renewal
+    ma.acknowledge(root, txn, B)
+    assert ma.read_active(root)["current"] == B
+
+
+def test_adoption_does_not_reuse_another_launchers_lease(root, monkeypatch):
+    activate_a(root, Clock())
+    txn = ma.activate(root, B, probe=ok)
+    ma.defer_for_launch(root, txn, B)
+    monkeypatch.setattr(ms, "_adopted", None)
+    assert ms.adopt_pending(root, txn, B)
+    lease = ma._validated_lease(root)
+    # Simulate a different process (also covers inherited state after fork).
+    pid = os.getpid()
+    monkeypatch.setattr(ms.os, "getpid", lambda: pid + 1)
+    with pytest.raises(ma.ActivationError, match="Another activation"):
+        ms.adopt_pending(root, txn, B)
+    assert ma._validated_lease(root) == lease
