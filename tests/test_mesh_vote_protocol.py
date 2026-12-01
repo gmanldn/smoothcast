@@ -122,3 +122,27 @@ def test_encode_serializes_only_once(monkeypatch):
     monkeypatch.setattr(protocol.json, "dumps", count)
     assert encode_message(vote_request_wire(REQUEST))
     assert len(calls) == 1
+
+
+def test_aggregate_numeric_extension_is_rejected_before_encoding(monkeypatch):
+    import mesh_vote_protocol as protocol
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("oversized integer aggregate reached JSON encoding")
+
+    monkeypatch.setattr(protocol.json, "dumps", forbidden)
+    for sign in (-1, 1):
+        # Each individual integer is within the wire byte limit, but their
+        # aggregate decimal representation is far larger.
+        extension = [sign * (1 << 8000)] * 3
+        with pytest.raises(VoteProtocolError, match="message_too_large"):
+            parse_vote_request(vote_request_wire(REQUEST) | {"future": extension},
+                               authenticated_sender=CANDIDATE)
+
+
+def test_bounded_numeric_optional_extension_is_preserved_on_encoding():
+    import json
+
+    wire = vote_request_wire(REQUEST) | {"future": [-1, 0, 1, 1 << 100]}
+    assert json.loads(encode_message(wire)) == wire
+    assert parse_vote_request(wire, authenticated_sender=CANDIDATE) == REQUEST
