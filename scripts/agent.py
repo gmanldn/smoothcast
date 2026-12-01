@@ -753,6 +753,70 @@ def worktree_pool() -> Path:
     return Path(base).expanduser() / "smoothcast" / "worktrees"
 
 
+def resumable_worktree(number: int, remote: str) -> tuple[Path, str] | None:
+    """An existing clean, unmerged private worktree for this ticket, if any.
+
+    Lets ``start`` genuinely resume a ticket whose lease expired or whose agent
+    restarted, instead of minting yet another ``sc/issue-<n>-*`` branch and
+    checkout (the cause of tens of duplicate branches per ticket). Only
+    agent.py's own pool worktrees with a clean tree, an unmerged HEAD and no
+    pending delivery receipt qualify; dirty, merged, receipt-pending and
+    Kilo/Claude/manual worktrees are left for an explicit ``--fresh`` start.
+    """
+    pool = worktree_pool()
+    try:
+        pool_resolved = pool.resolve()
+    except OSError:
+        return None
+    best: tuple[float, Path, str] | None = None
+    for block in git("worktree", "list", "--porcelain").split("\n\n"):
+        line = next((entry for entry in block.splitlines() if entry.startswith("worktree ")), "")
+        if not line:
+            continue
+        path = Path(line.split(" ", 1)[1])
+        if _worktree_issue(path) != number or not (path / ".git").exists():
+            continue
+        try:
+            path.resolve().relative_to(pool_resolved)
+        except (OSError, ValueError):
+            continue
+        head = subprocess.run(["git", "-C", str(path), "rev-parse", "HEAD"],
+                              capture_output=True, text=True).stdout.strip()
+        if not head or subprocess.run(["git", "merge-base", "--is-ancestor", head, remote],
+                                      cwd=ROOT, capture_output=True).returncode == 0:
+            continue  # merged or unreadable: nothing pending to resume
+        if subprocess.run(["git", "-C", str(path), "status", "--porcelain"],
+                          capture_output=True, text=True).stdout.strip():
+            continue  # uncommitted work must never be silently adopted
+        branch = subprocess.run(["git", "-C", str(path), "branch", "--show-current"],
+                                capture_output=True, text=True).stdout.strip()
+        if not branch.startswith(f"sc/issue-{number}-"):
+            continue
+        admin = subprocess.run(["git", "-C", str(path), "rev-parse", "--absolute-git-dir"],
+                               capture_output=True, text=True).stdout.strip()
+        marker = Path(admin) / "sc-agent-task.json" if admin else None
+        if marker is not None and marker.exists():
+            try:
+                prior = json.loads(marker.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue  # unreadable journal: never adopt it
+            if not isinstance(prior, dict) or prior.get("issue") != number:
+                continue
+            if any(key in prior for key in ("pending_push", "pending_pr", "pending_handover")):
+                continue  # a prior delivery is unresolved; start afresh instead
+        if not path.exists():
+            continue
+        stamp = subprocess.run(["git", "-C", str(path), "log", "-1", "--format=%ct"],
+                               capture_output=True, text=True).stdout.strip()
+        try:
+            when = float(stamp)
+        except ValueError:
+            when = 0.0
+        if best is None or when > best[0]:
+            best = (when, path, branch)
+    return (best[1], best[2]) if best else None
+
+
 def cmd_start(a: argparse.Namespace) -> int:
     """Pick or resume a ticket with a fresh private checkout and durable context."""
     git("fetch", "-q", "origin", "develop")
@@ -781,19 +845,26 @@ def cmd_start(a: argparse.Namespace) -> int:
     previous = os.environ.get("SC_AGENT")
     identity = f"{previous or 'agent'}-{uuid.uuid4().hex[:8]}"
     os.environ["SC_AGENT"] = identity
-    target = worktree_pool() / f"smoothcast-issue-{number}-{uuid.uuid4().hex[:8]}"
+    remote = git("rev-parse", "origin/develop").strip()
+    resume = None if getattr(a, "fresh", False) else resumable_worktree(number, remote)
+    target: Path
+    branch = ""
     claimed = created = False
     try:
         code = cmd_claim(argparse.Namespace(number=number, files=chosen_files, ttl=a.ttl))
         if code:
             return code
         claimed = True
-        branch = f"sc/issue-{number}-{uuid.uuid4().hex[:10]}"
-        run = subprocess.run(["git", "worktree", "add", "-b", branch, str(target), "origin/develop"],
-                             cwd=ROOT, capture_output=True, text=True)
-        if run.returncode:
-            raise RuntimeError((run.stderr or run.stdout).strip()[:500])
-        created = True
+        if resume is not None:
+            target, branch = resume
+        else:
+            target = worktree_pool() / f"smoothcast-issue-{number}-{uuid.uuid4().hex[:8]}"
+            branch = f"sc/issue-{number}-{uuid.uuid4().hex[:10]}"
+            run = subprocess.run(["git", "worktree", "add", "-b", branch, str(target), "origin/develop"],
+                                 cwd=ROOT, capture_output=True, text=True)
+            if run.returncode:
+                raise RuntimeError((run.stderr or run.stdout).strip()[:500])
+            created = True
         admin = subprocess.run(["git", "-C", str(target), "rev-parse", "--absolute-git-dir"],
                                capture_output=True, text=True, check=True).stdout.strip()
         folder = Path(admin)
@@ -825,6 +896,8 @@ def cmd_start(a: argparse.Namespace) -> int:
     lane_files = predicted_files(issue.get("body") or "") | {f for f in chosen_files.split(",") if f}
     print(f"READY issue #{number}: {issue.get('title', '')}")
     print(f"  {lane_line(issue, lane_files)}")
+    if resume is not None:
+        print("  resumed an existing unmerged private worktree (use --fresh to fork a new one)")
     print(f"  worktree: {target}")
     print(f"  context: {brief} (read the issue and latest handover)")
     print(f"  cd {__import__('shlex').quote(str(target))}")
@@ -2152,6 +2225,9 @@ def cmd_finish(a: argparse.Namespace) -> int:
         close_issue(number)
         print(f"closed #{number} with recorded acceptance evidence at {latest[:12]}")
     release(number, "durable finish handover recorded.")
+    # Bounded, best-effort reclamation of this ticket's now-merged duplicate
+    # worktrees; it never changes the recorded finish outcome.
+    reclaim_issue_worktrees(number)
     print(f"finished #{number} at {latest[:12]}; claim released")
     return 0
 
@@ -2325,20 +2401,21 @@ def _worktree_issue(path: Path) -> int | None:
     return int(match.group(1)) if match else None
 
 
-def cmd_prune(a: argparse.Namespace) -> int:
-    """Remove agent.py worktrees already merged into develop that hold no local work.
+def prune_merged_worktrees(remote: str, *, here: Path, live: set[int],
+                           only_issue: int | None = None,
+                           dry_run: bool = False) -> tuple[list[str], int]:
+    """Remove agent.py's own clean, merged, unleased ticket worktrees.
 
-    Only ``smoothcast-issue-<n>-*`` worktrees outside the checkout and Kilo's own
-    pool are considered, whose HEAD is an ancestor of ``origin/develop`` and whose
-    working tree is clean; unmerged, dirty, currently leased, or the caller's own
-    worktree are always preserved. Kilo/Claude/manual worktrees are never touched.
+    Shared by ``agent.py prune`` and the post-finish reclaim so both obey one
+    rule: only ``smoothcast-issue-<n>-*`` worktrees outside the checkout and
+    Kilo's own pool, whose HEAD is an ancestor of *remote* and whose tree is
+    clean, are removed; unmerged, dirty, currently leased, the caller's own and
+    Kilo/Claude/manual worktrees are always preserved. ``only_issue`` bounds the
+    sweep to one ticket so a finish never touches unrelated work. Returns the
+    removed paths and the preserved count.
     """
-    git("fetch", "-q", "origin", "develop")
-    remote = git("rev-parse", "origin/develop").strip()
-    here = Path.cwd().resolve()
     root = ROOT.resolve()
     kilo_pool = (Path.home() / ".local" / "share" / "kilo").resolve()
-    live = {c["issue"] for c in active_claims(parse_events(recent_comments()), utcnow())}
     removed: list[str] = []
     kept = 0
     for block in git("worktree", "list", "--porcelain").split("\n\n"):
@@ -2359,6 +2436,9 @@ def cmd_prune(a: argparse.Namespace) -> int:
         if issue is None:  # never touch Kilo/Claude/manual worktrees, only agent.py's own
             kept += 1
             continue
+        if only_issue is not None and issue != only_issue:
+            kept += 1
+            continue
         if issue in live:
             kept += 1
             continue
@@ -2375,20 +2455,61 @@ def cmd_prune(a: argparse.Namespace) -> int:
             continue
         branch = subprocess.run(["git", "-C", str(path), "branch", "--show-current"],
                                 capture_output=True, text=True).stdout.strip()
-        if subprocess.run(["git", "worktree", "remove", str(path)], cwd=ROOT,
-                          capture_output=True, text=True).returncode:
-            kept += 1
-            continue
-        if branch.startswith(f"sc/issue-{issue}-"):
-            # The exact branch HEAD was proven reachable from origin/develop
-            # above; remove only this now-worktree-less local ticket ref.
-            subprocess.run(["git", "branch", "-D", "--", branch], cwd=ROOT,
-                           capture_output=True, text=True)
+        if not dry_run:
+            if subprocess.run(["git", "worktree", "remove", str(path)], cwd=ROOT,
+                              capture_output=True, text=True).returncode:
+                kept += 1
+                continue
+            if branch.startswith(f"sc/issue-{issue}-"):
+                # The exact branch HEAD was proven reachable from origin/develop
+                # above; remove only this now-worktree-less local ticket ref.
+                subprocess.run(["git", "branch", "-D", "--", branch], cwd=ROOT,
+                               capture_output=True, text=True)
         removed.append(str(path))
-    subprocess.run(["git", "worktree", "prune"], cwd=ROOT, capture_output=True)
-    print(f"pruned {len(removed)} merged clean worktrees; preserved {kept}")
+    return removed, kept
+
+
+def reclaim_issue_worktrees(number: int) -> None:
+    """Best-effort reclaim of one ticket's merged duplicate worktrees.
+
+    Called after a recorded finish handover and after the lease is released, so
+    it must never change the finish result and deliberately makes no GitHub
+    call: it is bounded to this finished issue's own worktrees. It stops a
+    single ticket from leaving dozens of stale checkouts and ticket branches
+    behind (observed: one issue with 47 branches), which inflate every later
+    scan, claim check and re-read.
+    """
+    try:
+        remote = git("rev-parse", "origin/develop").strip()
+        removed, _ = prune_merged_worktrees(remote, here=Path.cwd().resolve(),
+                                            live=set(), only_issue=number)
+    except (SystemExit, OSError, RuntimeError, subprocess.SubprocessError, ValueError) as exc:
+        print(f"note: worktree reclamation skipped ({type(exc).__name__})")
+        return
+    if removed:
+        print(f"reclaimed {len(removed)} merged duplicate worktree(s) for #{number}")
+
+
+def cmd_prune(a: argparse.Namespace) -> int:
+    """Remove agent.py worktrees already merged into develop that hold no local work.
+
+    Only ``smoothcast-issue-<n>-*`` worktrees outside the checkout and Kilo's own
+    pool are considered, whose HEAD is an ancestor of ``origin/develop`` and whose
+    working tree is clean; unmerged, dirty, currently leased, or the caller's own
+    worktree are always preserved. Kilo/Claude/manual worktrees are never touched.
+    """
+    git("fetch", "-q", "origin", "develop")
+    remote = git("rev-parse", "origin/develop").strip()
+    live = {c["issue"] for c in active_claims(parse_events(recent_comments()), utcnow())}
+    dry = bool(getattr(a, "dry_run", False))
+    removed, kept = prune_merged_worktrees(remote, here=Path.cwd().resolve(),
+                                           live=live, dry_run=dry)
+    if not dry:
+        subprocess.run(["git", "worktree", "prune"], cwd=ROOT, capture_output=True)
+    print(f"{'would prune' if dry else 'pruned'} {len(removed)} merged clean "
+          f"worktrees; preserved {kept}")
     for path in removed:
-        print(f"  removed {path}")
+        print(f"  {'would remove' if dry else 'removed'} {path}")
     return 0
 
 
@@ -2400,6 +2521,8 @@ def build_parser() -> argparse.ArgumentParser:
     start.add_argument("number", nargs="?", type=int, help="explicit issue or pick highest unclaimed")
     start.add_argument("--files", default="", help="comma-separated anticipated source paths")
     start.add_argument("--ttl", type=int, default=90, help="short-lived lease minutes")
+    start.add_argument("--fresh", action="store_true",
+                       help="fork a new worktree even when an unmerged one can be resumed")
     start.add_argument("--lane", default="", help="limit automatically chosen tickets to a subsystem")
     start.add_argument("--later", action="store_true")
     start.add_argument("--include-skipped", action="store_true")
@@ -2474,8 +2597,10 @@ def build_parser() -> argparse.ArgumentParser:
     reconcile.add_argument("--close", action="store_true", help="close one reviewed candidate after evidence")
     reconcile.add_argument("--verification", default="", help="actual required test results, including skips")
     reconcile.set_defaults(fn=cmd_reconcile)
-    sub.add_parser("prune", help="remove merged, clean agent worktrees; keep unmerged, dirty or leased ones"
-                   ).set_defaults(fn=cmd_prune)
+    prune = sub.add_parser("prune", help="remove merged, clean agent worktrees; keep unmerged, dirty or leased ones")
+    prune.add_argument("--dry-run", action="store_true",
+                       help="report what would be reclaimed without removing anything")
+    prune.set_defaults(fn=cmd_prune)
     return p
 
 

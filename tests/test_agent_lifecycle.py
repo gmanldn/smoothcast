@@ -234,6 +234,62 @@ def test_start_keeps_worktrees_in_the_pool_not_beside_the_repo(monkeypatch, tmp_
     assert not list(tmp_path.glob("smoothcast-issue-584-*"))
 
 
+def _ticket_worktree_with_unpushed_work(first: Path, pool: Path, name: str) -> Path:
+    target = pool / f"smoothcast-issue-584-{name}"
+    run(first, "worktree", "add", "-b", f"sc/issue-584-{name}", str(target), "origin/develop")
+    (target / "carry.txt").write_text("unpushed\n", encoding="utf-8")
+    run(target, "add", "carry.txt")
+    run(target, "commit", "-qm", "test: carry (Refs #584)")
+    return target
+
+
+def test_start_resumes_an_existing_unmerged_worktree(monkeypatch, tmp_path):
+    """A restarted/expired ticket reuses its unpushed worktree, not a new branch."""
+    _, first, _ = seed_git(tmp_path)
+    monkeypatch.setattr(agent, "ROOT", first)
+    monkeypatch.setattr(agent, "cmd_claim", lambda args: 0)
+    monkeypatch.setattr(agent, "load_issue", lambda n: {
+        "title": "Resume me", "body": "Edit src/cli.py", "state": "open"})
+    monkeypatch.setattr(agent, "gh", lambda *args: [])
+    pool = tmp_path / "worktrees"
+    pool.mkdir()
+    existing = _ticket_worktree_with_unpushed_work(first, pool, "resume1")
+    assert agent.cmd_start(agent.build_parser().parse_args(["start", "584"])) == 0
+    assert sorted(p.name for p in pool.glob("smoothcast-issue-584-*")) == ["smoothcast-issue-584-resume1"]
+    assert (existing / "carry.txt").exists()  # unpushed work is preserved, not forked
+
+
+def test_start_fresh_flag_forks_a_new_worktree(monkeypatch, tmp_path):
+    _, first, _ = seed_git(tmp_path)
+    monkeypatch.setattr(agent, "ROOT", first)
+    monkeypatch.setattr(agent, "cmd_claim", lambda args: 0)
+    monkeypatch.setattr(agent, "load_issue", lambda n: {
+        "title": "Fork", "body": "Edit src/cli.py", "state": "open"})
+    monkeypatch.setattr(agent, "gh", lambda *args: [])
+    pool = tmp_path / "worktrees"
+    pool.mkdir()
+    _ticket_worktree_with_unpushed_work(first, pool, "resume1")
+    assert agent.cmd_start(agent.build_parser().parse_args(["start", "584", "--fresh"])) == 0
+    assert len(list(pool.glob("smoothcast-issue-584-*"))) == 2
+
+
+def test_start_does_not_resume_a_dirty_worktree(monkeypatch, tmp_path):
+    """Uncommitted work must never be silently adopted by a new start."""
+    _, first, _ = seed_git(tmp_path)
+    monkeypatch.setattr(agent, "ROOT", first)
+    monkeypatch.setattr(agent, "cmd_claim", lambda args: 0)
+    monkeypatch.setattr(agent, "load_issue", lambda n: {
+        "title": "Dirty", "body": "Edit src/cli.py", "state": "open"})
+    monkeypatch.setattr(agent, "gh", lambda *args: [])
+    pool = tmp_path / "worktrees"
+    pool.mkdir()
+    dirty = _ticket_worktree_with_unpushed_work(first, pool, "dirty1")
+    (dirty / "scratch.txt").write_text("uncommitted\n", encoding="utf-8")
+    assert agent.cmd_start(agent.build_parser().parse_args(["start", "584"])) == 0
+    assert len(list(pool.glob("smoothcast-issue-584-*"))) == 2
+    assert (dirty / "scratch.txt").exists()
+
+
 def test_prune_removes_merged_clean_worktrees_and_preserves_dirty_ones(monkeypatch, tmp_path):
     _, first, _ = seed_git(tmp_path)
     monkeypatch.setattr(agent, "ROOT", first)
@@ -267,6 +323,68 @@ def test_prune_never_touches_kilo_or_manual_worktrees(monkeypatch, tmp_path):
     assert agent.cmd_prune(agent.build_parser().parse_args(["prune"])) == 0
     assert kilo.exists() and manual.exists()
     assert not ours.exists()
+
+
+def test_prune_dry_run_reports_without_removing(monkeypatch, tmp_path):
+    _, first, _ = seed_git(tmp_path)
+    monkeypatch.setattr(agent, "ROOT", first)
+    monkeypatch.setattr(agent, "gh", lambda *args: [])
+    monkeypatch.setattr(agent, "recent_comments", lambda *a, **k: [])
+    pool = tmp_path / "worktrees"
+    pool.mkdir()
+    merged = pool / "smoothcast-issue-4-dddd4444"
+    run(first, "worktree", "add", "--detach", str(merged), "origin/develop")
+    assert agent.cmd_prune(agent.build_parser().parse_args(["prune", "--dry-run"])) == 0
+    assert merged.exists()  # a dry run removes nothing
+
+
+def test_prune_helper_bounds_the_sweep_to_one_issue(monkeypatch, tmp_path):
+    """A finish reclaims only its own issue's merged worktrees, nothing else."""
+    _, first, _ = seed_git(tmp_path)
+    monkeypatch.setattr(agent, "ROOT", first)
+    pool = tmp_path / "worktrees"
+    pool.mkdir()
+    merged_seven = pool / "smoothcast-issue-7-aaaa1111"
+    dirty_seven = pool / "smoothcast-issue-7-bbbb2222"
+    merged_eight = pool / "smoothcast-issue-8-cccc3333"
+    for target in (merged_seven, dirty_seven, merged_eight):
+        run(first, "worktree", "add", "--detach", str(target), "origin/develop")
+    (dirty_seven / "wip.txt").write_text("unshipped work\n", encoding="utf-8")
+    remote = run(first, "rev-parse", "origin/develop")
+    removed, kept = agent.prune_merged_worktrees(
+        remote, here=Path.cwd().resolve(), live=set(), only_issue=7)
+    assert len(removed) == 1
+    assert not merged_seven.exists()
+    # Unrelated issues and dirty work for the same issue are always preserved.
+    assert merged_eight.exists()
+    assert dirty_seven.exists() and (dirty_seven / "wip.txt").exists()
+    assert kept >= 2
+
+
+def test_prune_helper_preserves_unmerged_worktrees_of_the_same_issue(monkeypatch, tmp_path):
+    _, first, _ = seed_git(tmp_path)
+    monkeypatch.setattr(agent, "ROOT", first)
+    pool = tmp_path / "worktrees"
+    pool.mkdir()
+    unmerged = pool / "smoothcast-issue-9-dddd4444"
+    run(first, "worktree", "add", "-b", "sc/issue-9-dddd4444", str(unmerged), "origin/develop")
+    (unmerged / "work.txt").write_text("real work\n", encoding="utf-8")
+    run(unmerged, "add", "work.txt")
+    run(unmerged, "commit", "-qm", "test: work (Refs #9)")
+    remote = run(first, "rev-parse", "origin/develop")
+    removed, _ = agent.prune_merged_worktrees(
+        remote, here=Path.cwd().resolve(), live=set(), only_issue=9)
+    assert removed == []
+    assert unmerged.exists()
+
+
+def test_reclaim_is_best_effort_and_never_raises(monkeypatch, tmp_path):
+    """An offline reclamation must never change a recorded finish outcome."""
+    def boom(*args, **kwargs):
+        raise SystemExit("offline")
+    monkeypatch.setattr(agent, "git", boom)
+    monkeypatch.setattr(agent, "recent_comments", lambda *a, **k: [])
+    assert agent.reclaim_issue_worktrees(584) is None
 
 
 def test_claim_freshness_rejects_rival_and_reclaims_expired(monkeypatch):
