@@ -363,6 +363,42 @@ def test_prune_drops_merged_issue_branches_but_keeps_active_and_unmerged(monkeyp
     assert "keep/not-a-ticket" in left
 
 
+def test_prune_drops_patch_equivalent_duplicate_branch(monkeypatch, tmp_path):
+    """A branch whose identical change landed under another SHA is redundant.
+
+    This is the "lingering work" case: the tip is not an ancestor of develop, so
+    the old ancestor-only rule could never reclaim it.
+    """
+    _, first, _ = seed_git(tmp_path)
+    monkeypatch.setattr(agent, "ROOT", first)
+    run(first, "checkout", "-qb", "sc/issue-903-dup", "origin/develop")
+    (first / "dup.txt").write_text("same change\n", encoding="utf-8")
+    run(first, "add", "dup.txt")
+    run(first, "commit", "-qm", "duplicate (Refs #903)")
+    run(first, "checkout", "-q", "develop")
+    (first / "dup.txt").write_text("same change\n", encoding="utf-8")
+    run(first, "add", "dup.txt")
+    run(first, "commit", "-qm", "real change (Refs #903)")  # different SHA, same patch
+    run(first, "push", "-q", "origin", "develop")
+    remote = run(first, "rev-parse", "origin/develop")
+    assert agent.prune_merged_issue_branches(remote) == ["sc/issue-903-dup"]
+    assert "sc/issue-903-dup" not in run(first, "branch", "--format=%(refname:short)").split()
+
+
+def test_prune_keeps_branch_with_unique_patches(monkeypatch, tmp_path):
+    """Work that has not landed must never be dropped."""
+    _, first, _ = seed_git(tmp_path)
+    monkeypatch.setattr(agent, "ROOT", first)
+    run(first, "checkout", "-qb", "sc/issue-904-unique", "origin/develop")
+    (first / "unique.txt").write_text("only here\n", encoding="utf-8")
+    run(first, "add", "unique.txt")
+    run(first, "commit", "-qm", "unique (Refs #904)")
+    run(first, "checkout", "-q", "develop")
+    remote = run(first, "rev-parse", "origin/develop")
+    assert agent.prune_merged_issue_branches(remote) == []
+    assert "sc/issue-904-unique" in run(first, "branch", "--format=%(refname:short)").split()
+
+
 def test_split_pytest_drops_xdist_and_keeps_named_flags():
     cmd = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-n", "auto",
            "tests/test_a.py", "tests/test_b.py", "tests/test_c.py", "tests/test_d.py"]

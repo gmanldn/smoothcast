@@ -2619,14 +2619,30 @@ def reclaim_issue_worktrees(number: int) -> None:
         print(f"reclaimed {len(removed)} merged duplicate worktree(s) for #{number}")
 
 
+def _fully_applied(remote: str, name: str) -> bool:
+    """True when *name* has no patch missing from *remote*.
+
+    Covers both a merged tip and a duplicate branch whose identical changes
+    already landed under a different commit id (``cherry`` reports every commit
+    as already upstream by patch id). A git failure is treated as "not applied"
+    so an unreadable branch is always preserved rather than dropped.
+    """
+    proc = subprocess.run(["git", "cherry", remote, f"refs/heads/{name}"],
+                          cwd=ROOT, capture_output=True, text=True)
+    if proc.returncode:
+        return False
+    return not any(line.startswith("+") for line in proc.stdout.splitlines())
+
+
 def prune_merged_issue_branches(remote: str, *, dry_run: bool = False) -> list[str]:
     """Delete local ``sc/issue-*`` branches whose work already landed.
 
     Hygiene guard for the duplicate-branch sprawl: a ticket branch with no
-    worktree and a tip reachable from *remote* is dead weight that inflates every
-    later scan, so it is dropped. Only agent.py's own ticket branches are
-    considered; a branch checked out anywhere, unmerged, or not matching that
-    shape is always preserved.
+    worktree whose tip is reachable from *remote*, or whose every patch is
+    already upstream under a different commit id, is dead weight that inflates
+    every later scan, so it is dropped. Only agent.py's own ticket branches are
+    considered; a branch checked out anywhere, unmerged with unique patches, or
+    not matching that shape is always preserved.
     """
     checked_out = set()
     for block in git("worktree", "list", "--porcelain").split("\n\n"):
@@ -2642,12 +2658,14 @@ def prune_merged_issue_branches(remote: str, *, dry_run: bool = False) -> list[s
                              cwd=ROOT, capture_output=True, text=True).stdout.strip()
         if not tip:
             continue
-        if subprocess.run(["git", "merge-base", "--is-ancestor", tip, remote],
-                          cwd=ROOT, capture_output=True).returncode == 0:
-            if not dry_run:
-                subprocess.run(["git", "branch", "-D", "--", name], cwd=ROOT,
-                               capture_output=True, text=True)
-            removed.append(name)
+        merged = subprocess.run(["git", "merge-base", "--is-ancestor", tip, remote],
+                                cwd=ROOT, capture_output=True).returncode == 0
+        if not merged and not _fully_applied(remote, name):
+            continue
+        if not dry_run:
+            subprocess.run(["git", "branch", "-D", "--", name], cwd=ROOT,
+                           capture_output=True, text=True)
+        removed.append(name)
     return sorted(removed)
 
 
