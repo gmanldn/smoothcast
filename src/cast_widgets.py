@@ -12,7 +12,6 @@ import pathlib
 import paths
 import threading
 import castctl
-import config_control
 from config_defaults import DEFAULTS as DEFAULTS
 import config_persistence
 import idle_chrome
@@ -42,7 +41,7 @@ CSS = ui_theme.CSS
 
 
 def load_config() -> dict:
-    return config_control.load_file(CONFIG_FILE, DEFAULTS)
+    return config_persistence.load_config(CONFIG_FILE, DEFAULTS)
 
 
 config_persistence.configure(CONFIG_FILE, DEFAULTS, error_log.log)
