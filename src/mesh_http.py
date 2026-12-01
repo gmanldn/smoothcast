@@ -229,7 +229,7 @@ class HttpRpc:
             # Preserve the result if the urgent queue is full. Its admission
             # remains charged until this ordinary callback retires.
             self._loop.call_soon_threadsafe(deliver)
-        except Exception:
+        except Exception:  # noqa: BLE001 - release the admission charge on any delivery failure, then re-raise
             release()
             raise
 
