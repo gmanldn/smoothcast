@@ -851,12 +851,24 @@ def cmd_start(a: argparse.Namespace) -> int:
         if not available:
             print("all candidate tickets have open prerequisites; inspect agent.py next")
             return 3
-        number = available[0][1]
-    else:
-        number = a.number
+        # Several workers may rank the same ticket before any lease is visible.
+        # Reuse this one snapshot for a bounded fallback on definite contention.
+        # Never fall through after an uncertain claim or with a custom scope.
+        for candidate in available[:1 if a.files else 4]:
+            a.retry_selection = False
+            code = _start_ticket(a, candidate[1])
+            if code != 3 or not a.retry_selection:
+                return code
+        print("eligible tickets changed during selection; retry start")
+        return 3
+    return _start_ticket(a, a.number)
+
+
+def _start_ticket(a: argparse.Namespace, number: int) -> int:
     issue = load_issue(number)
     if issue.get("state") == "closed":
         print(f"issue #{number} is already closed; no claim made")
+        a.retry_selection = True
         return 3
     chosen_files = a.files or ",".join(sorted(predicted_files(issue.get("body") or "")))
     # Do not inherit the shared checkout's identity: repeated starts are
@@ -873,6 +885,7 @@ def cmd_start(a: argparse.Namespace) -> int:
         claim_args = argparse.Namespace(number=number, files=chosen_files, ttl=a.ttl)
         code = cmd_claim(claim_args)
         if code:
+            a.retry_selection = getattr(claim_args, "retry_selection", False)
             return code
         claimed = True
         if resume is not None:
@@ -947,10 +960,12 @@ def post_claim(number: int, body: str) -> int:
 
 
 def cmd_claim(a: argparse.Namespace) -> int:
+    a.retry_selection = False
     me = agent_id()
     issue = load_issue(a.number)
     if issue.get("state", "open") != "open":
         print(f"issue #{a.number} is no longer open; refusing to claim stale work")
+        a.retry_selection = True
         return 3
     files = lease_paths(set(a.files.split(","))) if a.files else predicted_files(issue["body"])
     ttl = min(max(a.ttl, TTL_MIN), TTL_MAX)
@@ -959,7 +974,8 @@ def cmd_claim(a: argparse.Namespace) -> int:
         return conflicts(a.number, files, me, active_claims(parse_events(recent_comments()), utcnow()))
 
     if (bad := check()):
-        print("CONFLICT: " + "; ".join(bad) + "\nPick another ticket: python3 scripts/agent.py next")
+        print("CONFLICT: " + "; ".join(bad))
+        a.retry_selection = True
         return 3
     body = (f"Claim: {me} · ~{ttl} min lease, refresh with `agent.py heartbeat {a.number}` · "
             f"files: {', '.join(sorted(files)) or 'tbd'}\n{claim_marker(me, sorted(files), ttl)}")
@@ -968,6 +984,7 @@ def cmd_claim(a: argparse.Namespace) -> int:
     # freshness request times out or returns an incomplete comment ledger.
     # A rejected claim must be deleted even if a second GitHub read fails.
     confirmed = False
+    lost_race = False
     try:
         recent = recent_comments()
         # Always inspect this issue directly; a bounded global feed can omit
@@ -983,6 +1000,7 @@ def cmd_claim(a: argparse.Namespace) -> int:
                   and c["id"] < claim_id]
         if not mine or rivals:
             if rivals:
+                lost_race = True
                 print(f"LOST RACE to {rivals[0]['agent']} on #{rivals[0]['issue']}; "
                       "withdrawing claim. Run: python3 scripts/agent.py next")
             else:
@@ -1002,6 +1020,7 @@ def cmd_claim(a: argparse.Namespace) -> int:
         if not confirmed:
             try:
                 gh("-X", "DELETE", f"repos/{ISSUE_REPO}/issues/comments/{claim_id}")
+                a.retry_selection = lost_race
             except td.DigestError as exc:
                 print(f"WARNING: could not remove unconfirmed claim {claim_id}: {exc}; "
                       "lease will expire", file=sys.stderr)

@@ -1049,3 +1049,48 @@ def test_issue_routes_are_independent_of_product_regression_authority(monkeypatc
     assert agent.regression_run(sha) == f"https://github.com/{agent.REPO}/actions/runs/11"
     assert all(x.startswith("repos/owner/test-ledger/issues") for x in calls[:2])
     assert calls[2].startswith(f"repos/{agent.REPO}/actions/")
+
+def test_start_reuses_ranked_snapshot_after_definite_contention(monkeypatch):
+    args = agent.build_parser().parse_args(["start"])
+    candidates = [(100, n, {}, set(), ()) for n in range(1, 7)]
+    calls = []
+    monkeypatch.setattr(agent, "git", lambda *args, **kw: "")
+    monkeypatch.setattr(agent, "ranked_candidates",
+                        lambda args: (candidates, [], [], set(), "ours"))
+    def pick(args, number):
+        calls.append(number)
+        args.retry_selection = number != 3
+        return 3 if number != 3 else 0
+    monkeypatch.setattr(agent, "_start_ticket", pick)
+    assert agent.cmd_start(args) == 0
+    assert calls == [1, 2, 3]
+
+
+def test_start_fallback_bounded_and_never_after_uncertain_claim(monkeypatch):
+    candidates = [(100, n, {}, set(), ()) for n in range(1, 7)]
+    calls = []
+    monkeypatch.setattr(agent, "git", lambda *args, **kw: "")
+    monkeypatch.setattr(agent, "ranked_candidates",
+                        lambda args: (candidates, [], [], set(), "ours"))
+    def pick(args, number):
+        calls.append(number)
+        args.retry_selection = True
+        return 3
+    monkeypatch.setattr(agent, "_start_ticket", pick)
+    assert agent.cmd_start(agent.build_parser().parse_args(["start"])) == 3
+    assert calls == [1, 2, 3, 4]
+    calls.clear()
+    assert agent.cmd_start(agent.build_parser().parse_args(["start", "5"])) == 3
+    assert calls == [5]
+    calls.clear()
+    assert agent.cmd_start(agent.build_parser().parse_args(
+        ["start", "--files", "src/x.py"])) == 3
+    assert calls == [1]
+    calls.clear()
+    def uncertain(args, number):
+        calls.append(number)
+        return 3
+    monkeypatch.setattr(agent, "_start_ticket", uncertain)
+    assert agent.cmd_start(agent.build_parser().parse_args(["start"])) == 3
+    assert calls == [1]
+
