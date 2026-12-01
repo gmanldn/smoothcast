@@ -1,6 +1,7 @@
 """Regression tests for read-only, multi-agent version history validation."""
 from __future__ import annotations
 
+import datetime
 import importlib.util
 from pathlib import Path
 import subprocess
@@ -17,6 +18,57 @@ spec.loader.exec_module(guard)
 
 def source(major=1, minor=2, patch=1):
     return f"MAJOR = {major}\nMINOR = {minor}\nPATCH = {patch}\n"
+
+
+class ReleaseIdentityMonotonicityTests(unittest.TestCase):
+    """#1897: a newer released build never has an earlier date or a reused word.
+
+    Released builds are the first-parent commits that change ``src/version.py``.
+    Codename semantics are unchanged - still the repository's disposable
+    SHA-derived alias - but a released build must always advance in version and
+    date and must introduce a new word, so identity never goes backwards.
+    """
+
+    WINDOW = 40
+
+    @staticmethod
+    def _git(*args: str) -> str:
+        return subprocess.run(["git", *args], capture_output=True, text=True, check=True,
+                              cwd=Path(__file__).resolve().parents[1]).stdout.strip()
+
+    @staticmethod
+    def _when(value: str):
+        return datetime.datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+    def _released_builds(self) -> list[tuple[tuple[int, int, int], object, str | None]]:
+        import sys
+
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+        import commit_identity
+
+        builds = []
+        for revision in self._git("log", "--first-parent", f"-{self.WINDOW}", "--format=%H",
+                                  "HEAD", "--", "src/version.py").splitlines():
+            try:
+                version = guard.parse_version(self._git("show", f"{revision}:src/version.py"))
+            except (guard.VersionHistoryError, subprocess.CalledProcessError):
+                continue                      # historical or unreadable format: not our window
+            date = self._when(self._git("show", "-s", "--format=%cI", revision))
+            builds.append((version, date, commit_identity.codename(revision)))
+        return builds
+
+    def test_released_builds_advance_in_version_date_and_word(self):
+        builds = self._released_builds()
+        if len(builds) < 2:
+            self.skipTest("checkout is too shallow to judge release ordering")
+        for newer, older in zip(builds, builds[1:]):
+            with self.subTest(release=newer[0]):
+                self.assertGreater(newer[0], older[0], "release version went backwards")
+                self.assertGreaterEqual(newer[1], older[1], "release date went backwards")
+                if newer[2] is not None and older[2] is not None:
+                    self.assertNotEqual(newer[2], older[2], "release word was reused")
+        words = [word for _version, _date, word in builds if word is not None]
+        self.assertEqual(len(words), len(set(words)), "a release word repeated in the window")
 
 
 class VersionHistoryTests(unittest.TestCase):
