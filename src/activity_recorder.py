@@ -49,16 +49,24 @@ class ActivityRecorder:
 
 
 def start(sink, *, runtime=None, interval: float = FLUSH_SECONDS,
-          capacity: int = MAX_QUEUE) -> ActivityRecorder:
+          capacity: int = MAX_QUEUE, after_drain=None) -> ActivityRecorder:
     """Start a bounded recorder drained by a runtime daemon; returns the recorder."""
     runtime = runtime if runtime is not None else task_runtime.shared()
     recorder = ActivityRecorder(sink, capacity=capacity)
     scope = runtime.scope()
 
     def loop(scope):
-        while not scope.wait(interval):
+        def drain_and_sample():
             recorder.drain()
-        recorder.drain()                     # best-effort final drain on shutdown
+            if after_drain is not None:
+                try:
+                    after_drain()
+                except Exception:  # noqa: BLE001 - optional telemetry must not stop activity recording
+                    pass
+
+        while not scope.wait(interval):
+            drain_and_sample()
+        drain_and_sample()                   # best-effort final drain on shutdown
 
     runtime.spawn_daemon("activity-recorder", scope, loop)
     return recorder

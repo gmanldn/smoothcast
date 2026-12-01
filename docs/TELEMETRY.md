@@ -12,3 +12,21 @@ The command sends only allowlisted local activity counts, known error-code count
 Publication sends the bounded JSON update via stdin rather than command-line arguments, avoiding OS argument limits as the ring fills. The existing blob must decode strictly and match its declared byte length; malformed data is refused without overwriting it.
 
 Every explicit publish attempt reserves a persistent 900-second local cooldown before collection or network access. Concurrent processes share the same per-install attempt state; failed and unchanged attempts also consume the cooldown. Preview does not reserve or require network access. `--state` overrides the private attempt state path for testing or a separately enrolled installation; keep scheduled invocations on the same state path. An unavailable state store fails closed. After a backward wall-clock adjustment the first attempt resets the cooldown.
+
+
+## Process-local command timings (#1248)
+
+The existing activity recorder worker samples the running application's latest
+16 command traces at its normal 30-second cadence when the local enrollment
+marker exists. Each trace contains a process-local opaque ID, approximate UTC
+start time, and at most 24 allowlisted stages with monotonic elapsed milliseconds
+and optional numeric status codes. A fresh sample carries the producer's actual
+loaded build SHA. No source/action labels, filenames, receiver identifiers,
+client identities, payloads or raw logs are exported. The publisher ignores
+missing, revoked, malformed or stale (>120 s) samples. Only traces started in
+the preceding hour are included. This is a bounded observation ring, not
+complete event history: process exit, eviction or loss between samples can
+remove evidence. Command IDs do not yet correlate across nodes; timestamps
+must not be subtracted across hosts. Receiver ACK is not playback confirmation.
+Upgrade all enrolled publishers before new fields reach the ring; older
+publishers may refuse the expanded shape rather than overwrite evidence.

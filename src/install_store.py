@@ -490,8 +490,14 @@ def start_activity_recorder(*, runtime=None) -> None:
         return
     try:
         import activity_recorder
+
+        def sample_commands():
+            import developer_command_telemetry
+            developer_command_telemetry.persist(database_path())
+
         _recorder = activity_recorder.start(
             lambda event_type, details: append_activity(event_type, details),
+            after_drain=sample_commands,
             **({} if runtime is None else {"runtime": runtime}))
     except Exception:  # noqa: BLE001 - diagnostics must never affect activation or playback
         _recorder = None
