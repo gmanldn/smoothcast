@@ -976,3 +976,36 @@ def test_verification_queue_excluded_from_automatic_implementation(monkeypatch):
     assert next(r for r in ranked if r[1] == 105)[4] == (100,)
     args = agent.build_parser().parse_args(["next", "--include-skipped"])
     assert {r[1] for r in agent.ranked_candidates(args)[0]} == set(range(100, 106))
+
+
+def test_batch_ticket_history_matches_individual_git_searches(monkeypatch, tmp_path):
+    import subprocess
+
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=tmp_path, text=True)
+
+    git("init", "-q")
+    git("config", "user.name", "Test")
+    git("config", "user.email", "test@example.invalid")
+
+    def commit(message, body=""):
+        git("commit", "--allow-empty", "-qm", message, "-m", body)
+        return git("rev-parse", "HEAD").strip()
+
+    commit("Initial #12")
+    multi = commit("Refs #123", "Also #12, #7 and #70")
+    newer = commit("Fix #12 (again)")
+    commit("Unrelated #1234 and #71")
+    calls = []
+
+    def counted(*args):
+        calls.append(args)
+        return git(*args)
+
+    monkeypatch.setattr(agent, "git", counted)
+    snapshot = git("rev-parse", "HEAD").strip()
+    result = agent.latest_ticket_commits([7, 12, 123, 99], snapshot)
+    assert result == {7: multi, 12: newer, 123: multi}
+    assert len(calls) == 1 and calls[0][0] == "log"
+    for number in (7, 12, 123, 99):
+        assert result.get(number) == next(iter(agent.ticket_commits(number, snapshot)), None)
