@@ -476,3 +476,48 @@ def test_missing_receipt_does_not_change_normal_status(tmp_path):
     runner, _ = make(running=TIP)
     runner._outcome_path = tmp_path / "absent.json"
     assert runner.check()["message"] == "SmoothCast is up to date."
+
+
+def test_scoped_command_gives_the_helper_its_own_unit(monkeypatch):
+    """#1879: the app's systemd scope must not be able to kill the apply helper."""
+    monkeypatch.setattr(U, "_user_manager_group", lambda: "/user.slice/user-1000.slice/session-1.scope")
+    monkeypatch.setenv("PYTHONPATH", "/app/setup:/app/src")
+    command = ["/app/.venv/bin/python", "/app/setup/auto_update.py", "--apply", TIP]
+    scoped = U._scoped_command("unit-1", command)
+    assert scoped is not None
+    assert scoped[:1] == ["systemd-run"] and "--user" in scoped and "--collect" in scoped
+    assert "--unit=unit-1" in scoped
+    assert "--setenv=PYTHONPATH=/app/setup:/app/src" in scoped
+    assert scoped[scoped.index("--") + 1:] == command
+
+
+def test_scoped_command_declines_outside_a_session_manager(monkeypatch):
+    monkeypatch.setattr(U, "_user_manager_group", lambda: "/system.slice/something")
+    assert U._scoped_command("unit-1", ["true"]) is None
+    monkeypatch.setattr(U, "_user_manager_group", lambda: None)
+    assert U._scoped_command("unit-1", ["true"]) is None
+
+
+def test_spawn_apply_prefers_a_helper_in_its_own_unit(tmp_path, monkeypatch):
+    class FakeProcess:
+        def poll(self):
+            return None
+
+    monkeypatch.setattr(U, "_user_manager_group", lambda: "/user.slice/x")
+    monkeypatch.setattr(U, "_scoped_command", lambda unit, cmd: ["systemd-run", f"--unit={unit}", *cmd])
+    monkeypatch.setattr(U.subprocess, "Popen", lambda *a, **k: FakeProcess())
+    monkeypatch.setattr(U, "_unit_active", lambda unit: True)
+    monkeypatch.setattr(U, "_stop_unit", lambda unit: None)
+    root = tmp_path / "installed"
+    (root / "setup").mkdir(parents=True)
+    (root / "setup" / "auto_update.py").write_text("", encoding="utf-8")
+    handle = U.spawn_apply(root, TIP, 4242)
+    assert isinstance(handle, U.ApplyHandle) and handle.unit is not None
+    assert handle.unit.startswith(U.APPLY_UNIT_PREFIX)
+
+
+def test_cancelling_a_scoped_apply_stops_its_unit(monkeypatch):
+    stopped = []
+    monkeypatch.setattr(U, "_stop_unit", lambda unit: stopped.append(unit))
+    U.ApplyHandle(unit="smoothcast-update-apply-1").cancel()
+    assert stopped == ["smoothcast-update-apply-1"]
