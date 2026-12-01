@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import ast
+from copy import deepcopy
 import json
 from pathlib import Path
 import tempfile
 import unittest
 
 import config_control
+import config_defaults
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -15,14 +17,7 @@ GUI_SOURCE = (ROOT / "src" / "cast_widgets.py").read_text(encoding="utf-8")
 
 
 def real_defaults():
-    tree = ast.parse(GUI_SOURCE)
-    declaration = next(node for node in tree.body if
-                       isinstance(node, ast.AnnAssign)
-                       and isinstance(node.target, ast.Name)
-                       and node.target.id == "DEFAULTS")
-    value = ast.get_source_segment(GUI_SOURCE, declaration.value)
-    return ast.literal_eval(value.replace("castctl.DEFAULT_DEVICE", "'TV'"))
-
+    return deepcopy(config_defaults.DEFAULTS)
 
 def load_from_source(path, defaults):
     """Execute the actual load_config function, without any gi imports."""
@@ -123,6 +118,7 @@ class ConfigRecoveryTests(unittest.TestCase):
     def test_new_config_validator_is_installed_as_a_python_module(self):
         package = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
         self.assertIn('"config_control"', package)
+        self.assertIn('"config_defaults"', package)
         self.assertIn('"config_persistence"', package)
         self.assertIn("import config_control", GUI_SOURCE)
         self.assertIn("config_control.load_file(CONFIG_FILE, DEFAULTS)", GUI_SOURCE)
