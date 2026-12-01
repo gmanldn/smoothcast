@@ -240,8 +240,45 @@ def record_scope(stage_root: Path, sha: str, verdict: dict) -> None:
     _write_stage_state(stage_root, state)
 
 
+# A staged identity is a human label, never control data. Bound its length and
+# reject anything outside the display charset so a hostile stage cannot inject
+# markup or multi-line text into a widget.
+_IDENTITY_LIMIT = 100
+_IDENTITY_ALLOWED = set(
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 ._:+-")
+
+
+def candidate_identity(stage: Path, revision: str) -> str | None:
+    """Version, commit datetime and release name for a staged checkout; offline, never executes it."""
+    import commit_identity
+    import version
+    semantic = version.read_checkout_version(Path(stage) / "src" / "version.py")
+    if not semantic:
+        return None
+    label = commit_identity.display_label(
+        f"v{semantic}", revision, commit_identity.read_checkout_commit_date(Path(stage), revision))
+    if not label or len(label) > _IDENTITY_LIMIT or not set(label) <= _IDENTITY_ALLOWED:
+        return None
+    return label
+
+
+def record_candidate_identity(stage_root: Path, sha: str, stage: Path) -> None:
+    """Merge the staged candidate's display identity into the current stage only."""
+    label = candidate_identity(Path(stage), sha)
+    if label is None:
+        return
+    state = _stage_state(stage_root)
+    if state.get("commit") != sha:
+        return
+    if state.get("candidate_identity") == label:
+        return
+    state["candidate_identity"] = label
+    _write_stage_state(stage_root, state)
+
+
 def _record_stage_scope(stage_root: Path, sha: str, stage: Path, installed: Path) -> None:
-    """Compute and persist the scope once per newly staged candidate for the same baseline."""
+    """Compute and persist the scope and identity once per newly staged candidate."""
+    record_candidate_identity(stage_root, sha, stage)
     state = _stage_state(stage_root)
     if state.get("commit") != sha:
         return
@@ -251,6 +288,7 @@ def _record_stage_scope(stage_root: Path, sha: str, stage: Path, installed: Path
             and existing.get("scope_against") == running_commit):
         return
     record_scope(stage_root, sha, scope_for_stage(Path(installed), Path(stage)))
+
 
 
 

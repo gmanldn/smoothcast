@@ -40,11 +40,35 @@ def _display_version(target_version: str) -> str:
     return target_version.partition("+g")[0]
 
 
+def next_badge_text(candidate_label: str | None) -> str | None:
+    """The pending "Next" identity line, or None to hide it. Never relabels the running build."""
+    return f"Next: {candidate_label}" if candidate_label else None
+
+
+def update_next_badge(badge, previous: str | None, candidate_label: str | None) -> str | None:
+    """Set the Next badge label/visibility only when its text changed; return the shown text.
+
+    The badge is a separate widget from the running-build identity, so this never
+    relabels the running build. ``badge`` is any object with set_label/set_visible.
+    """
+    text = next_badge_text(candidate_label)
+    if text == previous:
+        return previous
+    if badge is not None:
+        if text is None:
+            badge.set_visible(False)
+        else:
+            badge.set_label(text)
+            badge.set_visible(True)
+    return text
+
+
 class UpdateButton:
     def __init__(self, window: object) -> None:
         self._window = window
         self._last = float("-inf")
         self._pending = False
+        self._next_text: str | None = None
         self.button = Gtk.Button(label="Checking update service…", visible=True, sensitive=False)
         self.button.add_css_class("suggested-action")
         self.button.set_tooltip_text(UPDATE_TOOLTIP)
@@ -53,12 +77,17 @@ class UpdateButton:
     def refresh(self) -> None:
         runner = getattr(self._window, "update_runner", None)
         if runner is None:
+            self._next_text = update_next_badge(getattr(self._window, "_next_badge", None),
+                                                getattr(self, "_next_text", None), None)
             self.button.set_visible(True)
             self.button.set_label("Update unavailable")
             self.button.set_sensitive(False)
             self.button.set_tooltip_text("The update service has not started yet. Try again shortly.")
             return
         snap = runner.snapshot()
+        self._next_text = update_next_badge(getattr(self._window, "_next_badge", None),
+                                            getattr(self, "_next_text", None),
+                                            snap.get("candidate_label"))
         now = time.monotonic()
         if self._pending:
             self.button.set_sensitive(False)

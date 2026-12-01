@@ -183,6 +183,15 @@ build) and stores it as the owner-only `restart_scope` object in the staged
 for the status facts. It is informational only: it does not change staging,
 `decide_flip`, activation or any restart behaviour.
 
+The same staging path records a `candidate_identity` label (the candidate's
+patch, proven commit datetime and release name) in that marker. A separate,
+initially hidden **Next** badge in the header shows it beside - never in place
+of - the running-build identity, so the running build is never relabelled by a
+pending one. `src/update_button.py` updates that badge from the existing
+off-thread check result: the installed runner computes the validated label
+during its background check (no staged-state read on the GTK main loop) and
+`src/update_facts.py` exposes it offline to Preferences and the room.
+
 ## Current S0 implementation (already on develop)
 
 - `src/update_control.py:check_release`: opt-in, bounded read-only remote Git release check after the first UI frame. Dirty/non-release/diverged checkouts and frozen distributions are skipped. A candidate's immutable ref, version and signature are checked; **no working-tree files change**. `refresh_checkout(enabled=True)` remains a legacy **explicit** maintenance API, disabled by default and never called from the GUI.

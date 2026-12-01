@@ -175,6 +175,7 @@ class InstalledRunner:
         self._lock = threading.Lock()
         self.state, self.message, self.behind, self.tip = "idle", "Not checked yet.", 0, None
         self.target_version: str | None = None
+        self.candidate_label: str | None = None
         self._outcome_path = Path(outcome_path) if outcome_path is not None else None
         self._last_attempt: str | None = None
 
@@ -188,16 +189,17 @@ class InstalledRunner:
             message += " " + self._last_attempt
         return {"state": self.state, "message": message, "behind": self.behind,
                 "channel": self.channel, "can_update": self.state == "available",
-                "target_version": self.target_version}
+                "target_version": self.target_version, "candidate_label": self.candidate_label}
 
     def _set(self, state: str, message: str, behind: int | None = None, tip: str | None = None,
-             target_version: str | None = None) -> None:
+             target_version: str | None = None, candidate_label: str | None = None) -> None:
         with self._lock:
             self.state, self.message = state, message
             # A deferred apply of the same candidate must retain its badge.
             if not (target_version is None and tip is not None and tip == self.tip
                     and state in ("available", "waiting")):
                 self.target_version = target_version
+                self.candidate_label = candidate_label
             if behind is not None:
                 self.behind = behind
             if tip is not None or state != "available":
@@ -251,13 +253,20 @@ class InstalledRunner:
                 target_version = f"v{semantic}+g{tip[:12]}"
         except (ImportError, OSError, TypeError, ValueError):
             target_version = None
+        # Compute the "Next" identity here, off the GTK thread, so the header
+        # badge never reads staged state on the main loop.
+        try:
+            import update_facts
+            candidate_label = update_facts.candidate_label_for(self.stage_root, tip)
+        except Exception:  # noqa: BLE001 - a label is display-only; never fail the check
+            candidate_label = None
         try:
             qualified = bool(self._qualified(tip))
         except Exception:  # noqa: BLE001 - an unavailable verdict must not advertise a ready update
             qualified = False
         if not qualified:
             self._set("waiting", "A newer build is downloaded; waiting for its safety check.",
-                      1, tip, target_version)
+                      1, tip, target_version, candidate_label)
             return self.snapshot()
         # The background check owns the install transaction. Do not present
         # Upgrade as actionable until the exact stage passes local checks too.
@@ -268,10 +277,10 @@ class InstalledRunner:
             ready = False
         if not ready:
             self._set("failed", "A newer build is downloaded but failed local verification. Check again.",
-                      1, tip, target_version)
+                      1, tip, target_version, candidate_label)
             return self.snapshot()
         self._set("available", "A newer build is downloaded and ready; installing takes a moment.",
-                  1, tip, target_version)
+                  1, tip, target_version, candidate_label)
         return self.snapshot()
 
     def _playback_safety(self) -> tuple[bool, bool] | None:

@@ -16,21 +16,60 @@ def _scope_verdict(data) -> str | None:
     return "core"
 
 
-def _staged_candidate(stage_root) -> tuple[str | None, bool | None, str | None]:
-    """The last staged flat build, its recorded verdict and restart scope, if the stage exists."""
+_IDENTITY_MAX = 100
+# Display-only: the same conservative charset the writer enforces. Anything
+# else (markup, control bytes, multi-line, non-ASCII) is dropped, never shown.
+_IDENTITY_ALLOWED = frozenset(
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 ._:+-")
+
+
+def _candidate_label(data) -> str | None:
+    """Validated staged identity label, or None when absent or malformed."""
+    label = data.get("candidate_identity") if isinstance(data, dict) else None
+    if not isinstance(label, str) or not 0 < len(label) <= _IDENTITY_MAX:
+        return None
+    return label if set(label) <= _IDENTITY_ALLOWED else None
+
+
+def candidate_label_for(stage_root, commit: str) -> str | None:
+    """Staged candidate's identity label: the recorded marker, else composed from the checkout.
+
+    Offline and never executes the staged tree; returns None when it cannot be
+    determined rather than guessing.
+    """
+    import json
+    try:
+        data = json.loads((Path(stage_root) / "staged.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = None
+    if isinstance(data, dict) and data.get("commit") == commit:
+        label = _candidate_label(data)
+        if label is not None:
+            return label
+    try:
+        import auto_update
+        return auto_update.candidate_identity(Path(stage_root) / commit[:12], commit)
+    except Exception:  # noqa: BLE001 - an unreadable stage simply has no label
+        return None
+
+
+def _staged_candidate(stage_root) -> tuple[str | None, bool | None, str | None, str | None]:
+    """The last staged flat build: commit, verdict, restart scope and identity label."""
     import json
     import re
     try:
         data = json.loads((Path(stage_root) / "staged.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return None, None, None
+        return None, None, None, None
     commit = data.get("commit") if isinstance(data, dict) else None
     if not isinstance(commit, str) or not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", commit):
-        return None, None, None
+        return None, None, None, None
     if not (Path(stage_root) / commit[:12]).is_dir():
-        return None, None, None
+        return None, None, None, None
     qualified = data.get("qualified")
-    return commit, (qualified if isinstance(qualified, bool) else None), _scope_verdict(data)
+    return (commit, qualified if isinstance(qualified, bool) else None,
+            _scope_verdict(data), _candidate_label(data))
+
 
 
 def facts_for_preferences(cfg: dict, *, root, playing: bool = False,
@@ -51,14 +90,14 @@ def facts_for_preferences(cfg: dict, *, root, playing: bool = False,
     installed = not (app / ".git").exists()
     scheduled = installed and prefs.channel == "develop" and cfg.get("auto_update_installed") is True
     staged = qualified = None
-    restart_scope = None
+    restart_scope = candidate_label = None
     if installed and prefs.channel == "develop":
         if stage_root is None:
             import paths
             stage_root = Path(paths.cache_dir()) / "staged-develop"
-        staged, qualified, restart_scope = _staged_candidate(stage_root)
+        staged, qualified, restart_scope, candidate_label = _staged_candidate(stage_root)
         if staged == running:
-            staged = qualified = restart_scope = None  # a completed stage must not hide activation/rollback status
+            staged = qualified = restart_scope = candidate_label = None  # a completed stage must not hide activation/rollback status
     return UpdateFacts(
         running_version=version.__version__,
         running_commit=running,
@@ -67,7 +106,7 @@ def facts_for_preferences(cfg: dict, *, root, playing: bool = False,
         channel=prefs.channel, checks_enabled=prefs.check_releases or scheduled,
         require_signature=prefs.verify_release,
         candidate=staged, staged_commit=staged, pinned=staged is not None, qualified=qualified,
-        restart_scope=restart_scope,
+        restart_scope=restart_scope, candidate_label=candidate_label,
         phase="staged" if staged else "idle",
         playing=bool(playing))
 
@@ -100,7 +139,7 @@ def check_now(cfg: dict, root) -> str:
     facts = dataclasses.replace(
         facts_for_preferences(cfg, root=root), channel=channel, checks_enabled=True,
         candidate=candidate, candidate_signed=signed, phase="idle",
-        staged_commit=None, pinned=False, qualified=None, restart_scope=None)
+        staged_commit=None, pinned=False, qualified=None, restart_scope=None, candidate_label=None)
     status = update_status.describe(facts)
     return f"{status.headline}. {status.detail} Version {release}. No files were changed."
 
