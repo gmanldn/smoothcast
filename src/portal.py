@@ -1014,7 +1014,7 @@ class _Handler(BaseHTTPRequestHandler):
         session_token = self._cookie_token()
         participant_id = self.server.session_participant(session_token)
         if participant_id is None:
-            return self._error(401, "Session expired")
+            return self._error(401, "Session expired", build=page_build(), client_schema=CLIENT_SCHEMA)
         if not self.server.acquire_event_stream(participant_id):
             return self._send(429, {"ok": False, "error": "Too many room streams are open. Close one and retry.",
                                     "code": "room.rate_limited"}, extra_headers={"Retry-After": "5"})
@@ -1202,13 +1202,13 @@ class _Handler(BaseHTTPRequestHandler):
         if csrf:
             self._error(403, guest_messages.SESSION_ENDED)
         else:
-            self._error(401, "Session expired")
+            self._error(401, "Session expired", build=page_build(), client_schema=CLIENT_SCHEMA)
 
     def _throttle(self, route_class: str) -> bool:
         """Bound authenticated traffic; internal desktop callbacks bypass HTTP."""
         participant = self.server.session_participant(self._cookie_token())
         if participant is None:
-            self._error(401, "Session expired")
+            self._error(401, "Session expired", build=page_build(), client_schema=CLIENT_SCHEMA)
             return True
         delay = self.server.request_limiter.retry_after(participant, route_class)
         if delay <= 0:
@@ -1244,7 +1244,8 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _public_config(self) -> None:
         return self._send(200, {"pin_required": self.server.pin_required,
-                                "name": self.server.hostname_label})
+                                "name": self.server.hostname_label,
+                                "build": page_build(), "client_schema": CLIENT_SCHEMA})
 
     _PUBLIC_GET = {
         "page": _public_page,
@@ -1257,7 +1258,7 @@ class _Handler(BaseHTTPRequestHandler):
     def _get_session(self) -> None:
         resumed = self.server.resume_session(self._cookie_token())
         if resumed is None:
-            return self._error(401, "Session expired")
+            return self._error(401, "Session expired", build=page_build(), client_schema=CLIENT_SCHEMA)
         if self._throttle("read"):
             return
         csrf, participant = resumed
@@ -1277,7 +1278,7 @@ class _Handler(BaseHTTPRequestHandler):
         session_token = self._cookie_token()
         participant_id = self.server.session_participant(session_token)
         if participant_id is None:
-            return self._error(401, "Session expired")
+            return self._error(401, "Session expired", build=page_build(), client_schema=CLIENT_SCHEMA)
         try:
             payload = self._room_payload(
                 participant_id, host=self.server.session_is_host(session_token))
@@ -1529,7 +1530,7 @@ class _Handler(BaseHTTPRequestHandler):
             token = self._cookie_token()
             participant_id = self.server.session_participant(token)
             if participant_id is None:
-                return self._error(401, "Session expired")
+                return self._error(401, "Session expired", build=page_build(), client_schema=CLIENT_SCHEMA)
             try:
                 self.server.dispatch("room_rename", {
                     "name": name, "_portal_auth_key": self.server._session_key(token or ""),
@@ -1602,7 +1603,7 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._error(400, "Your name must be text")
             participant_id = self.server.session_participant(self._cookie_token())
             if participant_id is None:
-                return self._error(401, "Session expired")
+                return self._error(401, "Session expired", build=page_build(), client_schema=CLIENT_SCHEMA)
             try:
                 participant = self.server.room.rename(participant_id, name)
             except portal_room.RoomError as exc:
@@ -1617,7 +1618,7 @@ class _Handler(BaseHTTPRequestHandler):
                 envelope = portal_commands.parse_envelope(body)
                 participant_id = self.server.session_participant(self._cookie_token())
                 if participant_id is None:
-                    return self._error(401, "Session expired")
+                    return self._error(401, "Session expired", build=page_build(), client_schema=CLIENT_SCHEMA)
                 if envelope is None:
                     if not isinstance(action, str) or action not in actions.WEB_ACTIONS:
                         return self._error(400, "Unsupported action")
@@ -1627,7 +1628,7 @@ class _Handler(BaseHTTPRequestHandler):
                         return self._error(400, "That search result is not valid")
                     participant_id = self.server.session_participant(self._cookie_token())
                     if participant_id is None:
-                        return self._error(401, "Session expired")
+                        return self._error(401, "Session expired", build=page_build(), client_schema=CLIENT_SCHEMA)
                     if action in {"queue_play", "queue_vote"}:
                         item_id = body.get("id")
                         if not isinstance(item_id, str) or item_id not in self.server.queue_ids:
@@ -2664,6 +2665,7 @@ const PAGE_BUILD="__SC_BUILD__",CLIENT_SCHEMA=Number("__SC_SCHEMA__");
 const SHORTCUTS=typeof __SC_SHORTCUTS__==="undefined"?[]:__SC_SHORTCUTS__,shortcutMap=new Map(SHORTCUTS.map(entry=>[entry.key,entry]));
 let stalePage=false,shortcutState=null;
 function showUpdateNotice(){
+  if(stalePage)return;
   stalePage=true;
   stopPlayhead();
   roomEvents.stop();
@@ -2671,10 +2673,22 @@ function showUpdateNotice(){
   document.getElementById("updateNotice").hidden=false;
   document.getElementById("dashboard").hidden=true;
   document.getElementById("uploadCard").hidden=true;
+  document.getElementById("login").hidden=true;
   document.getElementById("reloadNow").focus?.({preventScroll:true});
+  // Never destroy an active upload or a local file selection on automatic reload.
+  if(!uploading&&!casting&&!document.getElementById("videoFile")?.files?.length){
+    location.reload();return;
+  }
   if(window.scBootReady)window.scBootReady();
 }
 document.getElementById("reloadNow").addEventListener("click",()=>location.reload());
+function reloadForChangedBuild(data){
+  // Error responses without build metadata (including older hosts) are not
+  // proof of a version change. A same-build expiry must still require login.
+  if(typeof data?.build!=="string"||!data.build||!Number.isInteger(data.client_schema))return false;
+  if(data.build===PAGE_BUILD&&data.client_schema===CLIENT_SCHEMA)return false;
+  showUpdateNotice();return true;
+}
 function matchingBuild(data){
   if(data?.build===PAGE_BUILD&&data.client_schema===CLIENT_SCHEMA)return true;
   showUpdateNotice();return false;
@@ -2792,8 +2806,9 @@ $("loginForm").addEventListener("submit",async e=>{
   async function restoreSession(){
     try{
       const response=await fetch("/api/session",{credentials:"same-origin",cache:"no-store"});
-      if(!response.ok)return false;
       const data=await response.json();
+      if(reloadForChangedBuild(data))return true;
+      if(!response.ok)return false;
       if(!data.ok||!data.csrf||!data.participant)return false;
       if(!matchingBuild(data))return true;
       csrf=data.csrf;
@@ -3719,7 +3734,7 @@ async function refresh(){
     const r=await fetch("/api/status",{credentials:"same-origin",cache:"no-store",signal:controller.signal});
     const d=await r.json();
     if(controller.signal.aborted)return;
-    if(r.status===401){expireSession();return}
+    if(r.status===401){if(!reloadForChangedBuild(d))expireSession();return}
     if(r.status===429){const seconds=Math.max(1,Number(r.headers.get("Retry-After"))||1);rateDelayUntil=Date.now()+seconds*1000;throw Error("Room updates are busy. Retrying shortly…")}
     if(!r.ok)throw Error(d.error||"Connection lost");
     if(applyStatus(d)===false)return;
@@ -5118,11 +5133,20 @@ $("cancelUpload").addEventListener("click",async()=>{
   uploading=true;updateUploadControls();try{await discardUpload()}catch(error){showError("uploadStatus",error.message)}
   finally{finishUpload()}
 });
+async function checkUnjoinedBuild(){
+  // A tab may already have lost its session before the update completed.
+  if(csrf||stalePage||document.hidden)return;
+  try{
+    const r=await fetch("/api/config",{credentials:"same-origin",cache:"no-store"});
+    if(r.ok&&!document.hidden)reloadForChangedBuild(await r.json());
+  }catch(_){} // Offline is not evidence of a new build.
+}
 document.addEventListener("visibilitychange",()=>{
   void syncRemoteWakeLock();
   if(document.hidden){stopPlayhead();clearTimeout(statusTimer);statusRequest?.abort("superseded");roomEvents.stop();return}
   statusFailures=0;
   if(csrf&&!stalePage){paintPlayhead();schedulePlayhead()}
+  if(!csrf)void checkUnjoinedBuild();
   refresh();
 });
 window.addEventListener("online",()=>{statusFailures=0;refresh()});
