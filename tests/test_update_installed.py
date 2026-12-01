@@ -521,3 +521,56 @@ def test_cancelling_a_scoped_apply_stops_its_unit(monkeypatch):
     monkeypatch.setattr(U, "_stop_unit", lambda unit: stopped.append(unit))
     U.ApplyHandle(unit="smoothcast-update-apply-1").cancel()
     assert stopped == ["smoothcast-update-apply-1"]
+
+
+def test_manual_attempt_report_returns_validated_fields(tmp_path):
+    path = tmp_path / "last-manual-update.json"
+    _outcome(path, "health_refused")
+    report = U.manual_attempt_report(path)
+    assert report["target"] == TIP and report["phase"] == "health_refused"
+    assert report["at"] == 1796092301 and TIP[:12] in report["message"]
+    assert U.manual_attempt_report(tmp_path / "absent.json") is None
+
+
+def test_update_status_cli_reports_bounded_outcome(tmp_path, capsys):
+    path = tmp_path / "last-manual-update.json"
+    _outcome(path, "transaction_unavailable", private="never show this")
+    assert U.main([], path=path) == 0
+    out = capsys.readouterr().out
+    assert "Another update held the installation lock." in out
+    assert TIP[:12] in out and "never show this" not in out
+
+
+def test_update_status_cli_json_is_validated_and_private(tmp_path, capsys):
+    import json
+    path = tmp_path / "last-manual-update.json"
+    _outcome(path, "quit_timeout", private="never show this")
+    assert U.main(["--json"], path=path) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload == {"target": TIP, "phase": "quit_timeout", "at": 1796092301,
+                       "message": U.manual_attempt_message(path, None)}
+    assert "never show this" not in payload["message"]
+
+
+def test_update_status_cli_absent_or_untrusted_receipt_is_nonzero(tmp_path, capsys):
+    path = tmp_path / "absent.json"
+    assert U.main([], path=path) == 1
+    assert "No manual update outcome is recorded." in capsys.readouterr().out
+    _outcome(path, "confirmed", target="invalid")
+    assert U.main(["--json"], path=path) == 1
+    assert capsys.readouterr().out.strip() == "{}"
+
+
+def test_update_status_cli_rejects_unknown_arguments(tmp_path, capsys):
+    assert U.main(["--purge"], path=tmp_path / "x.json") == 2
+    assert "usage:" in capsys.readouterr().err
+
+
+def test_update_status_cli_default_path_is_private_state(monkeypatch, tmp_path):
+    import paths
+    if sys.platform == "win32":
+        monkeypatch.setenv("APPDATA", str(tmp_path))
+    else:
+        monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    assert U.default_outcome_path() == paths.state_dir() / "last-manual-update.json"
+
