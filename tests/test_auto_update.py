@@ -1565,3 +1565,36 @@ def test_exact_forward_revision_must_not_regress_semver(tmp_path):
     _git(repo, "commit", "-qm", "malformed version")
     malformed = _git(repo, "rev-parse", "HEAD").stdout.strip()
     assert not A.validate_staged(repo, malformed, equal)
+
+
+def test_remote_discovery_does_not_use_callers_repository(tmp_path, monkeypatch):
+    checkout = tmp_path / "developer-checkout"
+    checkout.mkdir()
+    monkeypatch.chdir(checkout)
+    monkeypatch.setenv("GIT_DIR", str(checkout / ".git"))
+    monkeypatch.setenv("GIT_WORK_TREE", str(checkout))
+    seen = []
+
+    def run(cmd, **kwargs):
+        isolated = Path(cmd[cmd.index("-C") + 1])
+        assert isolated.is_dir() and isolated != checkout
+        assert "GIT_DIR" not in kwargs["env"]
+        assert "GIT_WORK_TREE" not in kwargs["env"]
+        assert A.ORIGIN in cmd
+        seen.append(isolated)
+        return subprocess.CompletedProcess(cmd, 0, stdout=f"{TIP}\trefs/heads/develop", stderr="")
+
+    assert A.latest_tip(run=run) == TIP
+    assert len(seen) == 1 and not seen[0].exists()
+
+
+def test_existing_cache_fetch_uses_official_url(tmp_path):
+    cache = tmp_path / ".cache.git"
+    cache.mkdir()
+    (cache / "HEAD").write_text("ref: refs/heads/develop\n")
+    run = _fake(lambda _cmd: "")
+    assert A._sync_cache(tmp_path, A.ORIGIN, run) == cache
+    assert len(run.calls) == 1
+    cmd = run.calls[0]
+    assert cmd[cmd.index("fetch") + 3] == A.ORIGIN
+    assert "+refs/heads/develop:refs/heads/develop" in cmd
