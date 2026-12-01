@@ -963,6 +963,8 @@ def _transcode_outcome_event(outcome: str) -> tuple[str, str]:
         return "transcode_start", "started"
     if outcome == "stalled-retry-software":
         return "transcode_failure", "stalled"
+    if outcome == "cancelled":
+        return "transcode_stop", "stopped"
     return "transcode_failure", "failed"
 
 
@@ -2192,6 +2194,8 @@ class Session:
     ) -> None:
         if not device.strip():
             raise StreamError(castctl.NO_DEVICE_MESSAGE)
+        if cancel is not None and cancel.is_set():
+            raise StreamError("Cast cancelled before encoder preparation")
         # Browser-backed sources have no readable local path. Reject operations
         # that need a completed file before touching the existing stream.
         browser_input = None
@@ -2405,6 +2409,8 @@ class Session:
             "-hls_flags", "delete_segments+independent_segments",
         ]
         args += hls_output_args
+        if cancel is not None and cancel.is_set():
+            raise StreamError("Cast cancelled before encoder startup")
         self._hardware_fallback_reason = fallback_reason
         plan_reason = self._begin_attempt(args, software)
         with open(FFMPEG_LOG, "w") as log:
@@ -2437,7 +2443,14 @@ class Session:
             # first frame; a large or cold MKV can exceed the plain window while
             # ffmpeg is healthy and silent (empty log).
             timeout *= 3
-        if not self._wait_for_segments(timeout):
+        segments_ready = self._wait_for_segments(
+            timeout, **({"cancel": cancel} if cancel is not None else {}))
+        if cancel is not None and cancel.is_set():
+            self._end_attempt("cancelled", "Superseded while preparing media segments")
+            _terminate(self.ffmpeg)
+            self.ffmpeg = None
+            raise StreamError("Cast cancelled while preparing media segments")
+        if not segments_ready:
             tail = self.log_tail()
             self._end_attempt("stalled-retry-software" if not software else "failed",
                               f"no media segments within {timeout}s ({plan_reason})")
@@ -2479,7 +2492,11 @@ class Session:
         else:
             cast_args += ["--no-subs"]
         try:
+            if cancel is not None and cancel.is_set():
+                raise StreamError("Cast cancelled before receiver load")
             castctl.reset_status_route(device)
+            if cancel is not None and cancel.is_set():
+                raise StreamError("Cast cancelled before receiver load")
             self.caster = subprocess.Popen(
                 castctl.catt_command(cast_args),
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -2526,7 +2543,8 @@ class Session:
         _save_session(self.state)
         self._end_attempt("started", plan_reason)
 
-    def _wait_for_segments(self, timeout: float, *, max_wait: float = 120.0) -> bool:
+    def _wait_for_segments(self, timeout: float, *, max_wait: float = 120.0,
+                           cancel: threading.Event | None = None) -> bool:
         # A busy CPU or subtitle burn-in can make a healthy encoder slower than
         # the initial window. While FFmpeg visibly advances, extend the wait
         # (bounded); a stalled encoder writes no progress and still times out.
@@ -2535,6 +2553,8 @@ class Session:
         hard_cap = start + max(timeout, max_wait)
         last_progress: tuple[float, int | None] | None = None
         while time.monotonic() < deadline:
+            if cancel is not None and cancel.is_set():
+                return False
             current = self._read_progress()
             marker = (current.out_time, current.frame)
             if marker is not None and marker != (0.0, None):
@@ -2550,7 +2570,10 @@ class Session:
                 # that, but only for a successful encode whose finalised
                 # playlist references segments that actually exist.
                 return self.ffmpeg.returncode == 0 and self._playlist_is_complete(playlist)
-            time.sleep(0.25)
+            if cancel is None:
+                time.sleep(0.25)
+            elif cancel.wait(0.25):
+                return False
         return False
 
     def _await_receiver(
@@ -2749,6 +2772,8 @@ class Session:
     ) -> None:
         if not device.strip():
             raise StreamError(castctl.NO_DEVICE_MESSAGE)
+        if cancel is not None and cancel.is_set():
+            raise StreamError("Cast cancelled before direct preparation")
         if media.browser_source is not None:
             raise StreamPreparationError(
                 "Browser media must use the HLS relay", code="media.probe_failed")
@@ -2762,7 +2787,11 @@ class Session:
             )
             args += ["-s", str(receiver_subs)]
         args.append(str(media.path))
+        if cancel is not None and cancel.is_set():
+            raise StreamError("Cast cancelled before receiver load")
         castctl.reset_status_route(device)
+        if cancel is not None and cancel.is_set():
+            raise StreamError("Cast cancelled before receiver load")
         self.caster = subprocess.Popen(
             castctl.catt_command(args),
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,

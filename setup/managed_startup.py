@@ -13,6 +13,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import stat
+import threading
 import time
 
 import managed_activation as ma
@@ -41,15 +42,36 @@ def pending(root: Path) -> tuple[str, str] | None:
     return None
 
 
+# A readiness probe and actual launch may both select the pending generation.
+# Remember only the exact lease acquired by this launcher, not another
+# process's matching transaction. Never extend the acknowledgement deadline.
+_adoption_lock = threading.Lock()
+_adopted: tuple | None = None
+
+
 def adopt_pending(root: Path, txn: str, commit: str) -> bool:
-    """Take a fresh lease only for an idle install's next primary launch."""
-    journal = ma._load_journal(Path(root))
-    if journal is None or journal.get("txn") != txn or journal.get("to") != commit:
-        raise ma.ActivationError("No matching generation is awaiting its primary")
-    if journal.get("state") != "awaiting_launch":
-        return False
-    ma.adopt_for_launch(Path(root), txn, commit)
-    return True
+    """Adopt once per launcher; repeat selection must not abandon its own lease."""
+    global _adopted
+    root = Path(root).resolve()
+    with _adoption_lock:
+        journal = ma._load_journal(root)
+        if journal is None or journal.get("txn") != txn or journal.get("to") != commit:
+            raise ma.ActivationError("No matching generation is awaiting its primary")
+        if journal.get("state") != "awaiting_launch":
+            return False
+        if ma.read_active(root)["current"] != commit:
+            raise ma.ActivationError("Pending generation is no longer selected")
+        lease = ma._validated_lease(root)
+        identity = (os.getpid(), root, txn, commit, lease)
+        if (lease is not None and lease["txn"] == txn
+                and lease["expires"] > time.time() and _adopted == identity):
+            return True
+        ma.adopt_for_launch(root, txn, commit)
+        acquired = ma._validated_lease(root)
+        if acquired is None or acquired["txn"] != txn:
+            raise ma.ActivationError("Adopted activation lease disappeared")
+        _adopted = (os.getpid(), root, txn, commit, acquired)
+        return True
 
 
 def rollback_pending(root: Path, txn: str, commit: str) -> bool:

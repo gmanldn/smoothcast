@@ -1739,6 +1739,16 @@ def complete_ticket_pr(task: dict, sha: str, verification: str) -> tuple[bool, s
             or meta.get("headRefName") != branch or meta.get("headRefOid") != sha
             or meta.get("state") not in {"OPEN", "MERGED"}):
         return False, f"PR #{pr} target/head changed or unavailable; preserving worktree"
+    if meta.get("state") == "OPEN":
+        try:
+            git("fetch", "-q", "origin", "develop")
+        except SystemExit:
+            return False, f"PR #{pr}: cannot refresh develop; preserving worktree"
+        base = git("rev-parse", "origin/develop").strip()
+        fresh = subprocess.run(["git", "merge-base", "--is-ancestor", base, sha],
+                               cwd=ROOT, capture_output=True)
+        if fresh.returncode:
+            return False, f"PR #{pr}: develop advanced; rebase ticket before merge"
     merged = gh_cli("pr", "merge", str(pr), "--repo", REPO,
                     "--merge", "--auto", "--match-head-commit", sha, "--delete-branch")
     view = gh_cli("pr", "view", str(pr), "--repo", REPO,
@@ -1749,19 +1759,7 @@ def complete_ticket_pr(task: dict, sha: str, verification: str) -> tuple[bool, s
         state = json.loads(view.stdout)
     except ValueError:
         return False, f"PR #{pr} exists; merge state response invalid"
-    if not state.get("mergedAt") and state.get("state") != "MERGED":
-        # Development qualification is asynchronous. The repository ruleset
-        # allows the repo owner to complete this PR immediately; it still
-        # rejects direct ref updates to develop.
-        merged = gh_cli("pr", "merge", str(pr), "--repo", REPO,
-                        "--merge", "--admin", "--match-head-commit", sha, "--delete-branch")
-        view = gh_cli("pr", "view", str(pr), "--repo", REPO,
-                      "--json", "state,mergedAt,url")
-        if view.returncode == 0:
-            try:
-                state = json.loads(view.stdout)
-            except ValueError:
-                return False, f"PR #{pr} merge state response invalid"
+    # Never bypass required PR checks with owner/admin privileges.
     if state.get("mergedAt") or state.get("state") == "MERGED":
         try:
             git("fetch", "-q", "origin", "develop")
