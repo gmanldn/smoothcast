@@ -269,3 +269,77 @@ def test_cancel_preparation_preserves_watermark_and_blocks_stale_controls():
 def test_invalid_target_capacity(capacity):
     with pytest.raises(ValueError):
         IntentReducer(max_targets=capacity)
+
+
+def test_uncertain_cast_fences_new_term_and_late_callbacks_but_not_other_targets():
+    reducer = IntentReducer()
+    first = _intent(cast_intent.CAST_NOW, term=1, sequence=1)
+    second = _intent(cast_intent.CAST_NOW, term=2, sequence=1, command="new")
+    other = _intent(cast_intent.CAST_NOW, target="other")
+    reducer.propose(first)
+    assert reducer.dispatched(first)
+    assert reducer.settled(first, outcome=cast_intent.UNCERTAIN)
+    reducer.propose(second)
+    assert reducer.uncertain_for("room", "tv") == first
+    assert not reducer.settled(first)
+    assert not reducer.settled(first, outcome=cast_intent.UNCERTAIN)
+    assert not reducer.reconcile(second, outcome=cast_intent.CONFIRMED)
+    assert not reducer.dispatched(second)
+    reducer.propose(other)
+    assert reducer.dispatched(other)
+    assert reducer.propose(_intent(cast_intent.QUEUE)).action == cast_intent.INDEPENDENT
+    assert reducer.reconcile(first, outcome=cast_intent.CONFIRMED)
+    assert not reducer.reconcile(first, outcome=cast_intent.CONFIRMED)
+    assert reducer.uncertain_for("room", "tv") is None
+    assert reducer.dispatched(second)
+    assert not reducer.settled(first)
+    assert reducer.dispatched_for("room", "tv") == second
+
+
+@pytest.mark.parametrize("ambiguous", [False, True])
+def test_failed_cast_drops_waiting_controls_and_retains_watermark(ambiguous):
+    reducer = IntentReducer()
+    cast = _intent(cast_intent.CAST_NOW)
+    seek = _intent(cast_intent.SEEK, sequence=2, command="seek")
+    reducer.propose(cast)
+    assert reducer.dispatched(cast)
+    reducer.propose(seek)
+    if ambiguous:
+        assert reducer.settled(cast, outcome=cast_intent.UNCERTAIN)
+        assert reducer.reconcile(cast, outcome=cast_intent.FAILED)
+    else:
+        assert reducer.settled(cast, outcome=cast_intent.FAILED)
+    assert reducer.pending_for("room", "tv") is None
+    assert not reducer.dispatched(seek)
+    assert reducer.propose(seek).action == cast_intent.STALE
+    assert reducer.propose(_intent(cast_intent.VOLUME, sequence=3)).action == cast_intent.BLOCKED
+    fresh = _intent(cast_intent.CAST_NOW, sequence=4)
+    reducer.propose(fresh)
+    assert reducer.dispatched(fresh)
+
+
+def test_failed_old_cast_does_not_drop_newer_lifecycle_intent():
+    reducer = IntentReducer()
+    old = _intent(cast_intent.CAST_NOW)
+    new = _intent(cast_intent.CAST_NOW, session="s2", sequence=2)
+    reducer.propose(old)
+    assert reducer.dispatched(old)
+    assert reducer.settled(old, outcome=cast_intent.UNCERTAIN)
+    reducer.propose(new)
+    assert reducer.reconcile(old, outcome=cast_intent.FAILED)
+    assert reducer.pending_for("room", "tv") == new
+    assert reducer.dispatched(new)
+
+
+def test_reconciliation_requires_uncertain_dispatch_and_terminal_outcome():
+    reducer = IntentReducer()
+    cast = _intent(cast_intent.CAST_NOW)
+    reducer.propose(cast)
+    assert reducer.dispatched(cast)
+    assert not reducer.reconcile(cast, outcome=cast_intent.CONFIRMED)
+    with pytest.raises(ValueError):
+        reducer.settled(cast, outcome="timeout")
+    assert reducer.settled(cast, outcome=cast_intent.UNCERTAIN)
+    with pytest.raises(ValueError):
+        reducer.reconcile(cast, outcome=cast_intent.UNCERTAIN)
+    assert reducer.uncertain_for("room", "tv") == cast
