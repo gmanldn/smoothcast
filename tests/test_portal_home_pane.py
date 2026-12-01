@@ -251,3 +251,30 @@ def test_queue_embeds_the_complete_uploader_without_a_separate_blade():
     for element in ("videoFile", "uploadQueue", "uploadButton", "pauseUpload",
                     "cancelUpload", "transferJourney", "transferTech", "uploadStatus"):
         assert element in page.ids
+
+
+def test_contribution_shortcuts_reveal_destination_before_focusing():
+    if not shutil.which("node"):
+        pytest.skip("Node.js needed for contribution navigation")
+    html = portal._HTML
+    start = html.index("function focusContributionControl(")
+    end = html.index('$("openUploadEntry").addEventListener', start)
+    functions = html[start:end]
+    harness = r"""
+const assert=require("node:assert/strict");
+const location={hash:""};let shown=false,focuses=0,routes=0,prevented=0;
+const control={disabled:false,focus(){assert(shown);focuses++}};
+const $=id=>id==="videoFile"?control:null;
+const document={dispatchEvent(event){assert.equal(event.type,"smoothcast-room-route");shown=true;routes++}};
+const event={preventDefault(){prevented++}};
+"""
+    checks = r"""
+navigateContribution(event,"#uploadCard","videoFile");
+assert.equal(location.hash,"#uploadCard");assert.equal(focuses,1);
+shown=false;navigateContribution(event,"#uploadCard","videoFile");
+assert.equal(routes,2);assert.equal(focuses,2);assert.equal(prevented,2);
+control.disabled=true;navigateContribution(event,"#uploadCard","videoFile");
+assert.equal(focuses,2);
+"""
+    subprocess.run(["node", "-"], input=harness+functions+checks,
+                   text=True, check=True, timeout=10)
