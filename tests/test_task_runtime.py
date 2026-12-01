@@ -25,6 +25,62 @@ def test_future_can_expose_non_ui_work_result():
         rt.shutdown()
 
 
+def test_shutdown_names_the_overdue_pool_work_and_thread():
+    """#1859: a shutdown budget miss must identify what was still running."""
+    release = threading.Event()
+    rt = tr.Runtime()
+    try:
+        rt.submit("disk", rt.scope(), lambda _scope: release.wait(5))
+        rt.spawn_daemon("stuck-cleanup", rt.scope(), lambda _scope: release.wait(5),
+                        thread_name="smoothcast-stuck-cleanup")
+        time.sleep(0.15)                       # let both really start
+        assert rt.shutdown(budget=0.05) is False
+        assert "pool:disk" in rt.last_shutdown_overdue
+        assert "thread:smoothcast-stuck-cleanup" in rt.last_shutdown_overdue
+    finally:
+        release.set()                          # never leak a blocked worker
+
+
+def test_overdue_shutdown_is_named_in_the_error_log(monkeypatch):
+    logged: list[str] = []
+    import error_log
+
+    monkeypatch.setattr(error_log, "log", lambda message, **_kwargs: logged.append(message))
+    release = threading.Event()
+    rt = tr.Runtime()
+    try:
+        rt.submit("cpu", rt.scope(), lambda _scope: release.wait(5))
+        time.sleep(0.15)
+        assert rt.shutdown(budget=0.05) is False
+        assert any("Task runtime shutdown budget missed" in line and "pool:cpu" in line
+                   for line in logged), logged
+    finally:
+        release.set()
+
+
+def test_clean_shutdown_names_nothing(monkeypatch):
+    logged: list[str] = []
+    import error_log
+
+    monkeypatch.setattr(error_log, "log", lambda message, **_kwargs: logged.append(message))
+    rt = tr.Runtime()
+    assert rt.submit("disk", rt.scope(), lambda _scope: 1).result(2) == 1
+    assert rt.shutdown(budget=0.5) is True
+    assert rt.last_shutdown_overdue == ()
+    assert logged == []
+
+
+def test_completed_work_releases_its_label():
+    rt = tr.Runtime()
+    future = rt.submit("cpu", rt.scope(), lambda _scope: 1)
+    assert future.result(2) == 1
+    deadline = time.monotonic() + 2
+    while rt._future_labels and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert rt._future_labels == {}
+    assert rt.shutdown(budget=0.5) is True
+
+
 def test_configure_updates_an_existing_runtime_dispatcher(monkeypatch):
     callbacks, got = [], []
     rt = tr.Runtime()

@@ -59,9 +59,13 @@ class Runtime:
         self._scopes: weakref.WeakSet[Scope] = weakref.WeakSet()
         self._futures: set[Future] = set()
         self._threads: list[threading.Thread] = []
+        self._future_labels: dict[Future, str] = {}
         self._lock = threading.Lock()
         self._closed = False
         self.errors: list[tuple[str, BaseException]] = []
+        # What was still running when the last shutdown budget expired, so a
+        # budget miss names its offender instead of being anonymous (#1859).
+        self.last_shutdown_overdue: tuple[str, ...] = ()
 
     def scope(self, deadline: float | None = None) -> Scope:
         scope = Scope(deadline)
@@ -110,6 +114,7 @@ class Runtime:
                 self._scopes.add(scope)
             future = self._pools[work_class].submit(run)
             self._futures.add(future)
+            self._future_labels[future] = work_class
         # A completed future can invoke this callback immediately. Register
         # outside the lock to avoid re-entering it on the submitting thread.
         future.add_done_callback(self._forget_future)
@@ -118,6 +123,7 @@ class Runtime:
     def _forget_future(self, future: Future) -> None:
         with self._lock:
             self._futures.discard(future)
+            self._future_labels.pop(future, None)
 
     def spawn_daemon(self, name: str, scope: Scope, fn: Callable[[Scope], None], *,
                      thread_name: str | None = None, daemon: bool = True,
@@ -154,14 +160,22 @@ class Runtime:
             return sum(1 for t in self._threads if t.daemon and t.is_alive())
 
     def shutdown(self, budget: float = 1.0) -> bool:
-        """Cancel everything, then wait up to ``budget`` s. True when all tasks finished."""
+        """Cancel everything, then wait up to ``budget`` s. True when all tasks finished.
+
+        A miss is named: ``last_shutdown_overdue`` lists the pool work classes and
+        daemon thread names that were still running when the budget expired, and
+        the same detail is written once to the application error log so the
+        offender is identifiable from the log alone (#1859).
+        """
         with self._lock:
             self._closed = True
             scopes, futures, threads = list(self._scopes), list(self._futures), list(self._threads)
+            labels = dict(self._future_labels)
         for scope in scopes:
             scope.cancel()
         end = time.monotonic() + budget
         clean = True
+        overdue: list[str] = []
         # Cancel all queued jobs before waiting on any running job. Otherwise
         # a blocked worker leaves queued futures unresolved until the budget
         # expires, even though their scopes have already been cancelled.
@@ -173,13 +187,28 @@ class Runtime:
             left = end - time.monotonic()
             if left <= 0 or not _wait(future, left):
                 clean = False
+                overdue.append(f"pool:{labels.get(future, 'unknown')}")
         for thread in threads:
             thread.join(max(0.0, end - time.monotonic()))
             if thread.is_alive():
                 clean = False
+                overdue.append(f"thread:{thread.name}")
         for pool in self._pools.values():
             pool.shutdown(wait=False, cancel_futures=True)
+        self.last_shutdown_overdue = tuple(dict.fromkeys(overdue))
+        if not clean:
+            self._report_overdue()
         return clean
+
+    def _report_overdue(self) -> None:
+        """Name the overdue tasks once; diagnostics must never break shutdown."""
+        detail = ", ".join(self.last_shutdown_overdue) or "unidentified task"
+        try:
+            import error_log
+
+            error_log.log(f"Task runtime shutdown budget missed: {detail}", exc_info=False)
+        except Exception:  # noqa: BLE001 - logging must never change shutdown behaviour
+            pass
 
 
 def _wait(future: Future, timeout: float) -> bool:
