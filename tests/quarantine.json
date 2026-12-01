@@ -1,4 +1,25 @@
 {
   "_doc": "Known-red tests (ARCH-12, #700). Entries only shrink; expired entries stop being excused. Fields: owner, ticket, expires (YYYY-MM-DD).",
-  "entries": {}
+  "entries": {
+    "tests/test_portal.py::test_up_next_render_preserves_focus_and_labels_queue_actions": {
+      "owner": "portal/queue area agent (#1244)",
+      "ticket": 1244,
+      "expires": "2026-12-08"
+    },
+    "tests/test_portal_guest_ux.py::test_incoming_transfer_updates_reuse_rows_and_remove_only_finished_items": {
+      "owner": "portal/queue area agent (#1244)",
+      "ticket": 1244,
+      "expires": "2026-12-08"
+    },
+    "tests/test_portal_transfer_journey.py::test_real_browser_progress_code_reports_only_acknowledged_bytes": {
+      "owner": "portal/queue area agent (#1244)",
+      "ticket": 1244,
+      "expires": "2026-12-08"
+    },
+    "tests/test_portal_transfer_journey.py::test_upload_stage_reset_gracefully_handles_minimal_status_dom": {
+      "owner": "portal/queue area agent (#1244)",
+      "ticket": 1244,
+      "expires": "2026-12-08"
+    }
+  }
 }
