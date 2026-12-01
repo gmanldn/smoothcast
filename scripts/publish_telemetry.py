@@ -68,10 +68,17 @@ def _control_timing(db, *, observed_at=None):
                 or not bounded(item["max_ms"])):
             return None
         clean[lane] = {"counts": item["counts"], "max_ms": item["max_ms"]}
-    return {"observed_at": stamp, "build_sha": build, "generation": generation,
-            "bucket_upper_ms": CONTROL_TIMING_BUCKETS,
-            "pending": {key: pending[key] for key in ("urgent", "normal")},
-            "histograms": clean}
+    result = {"observed_at": stamp, "build_sha": build, "generation": generation,
+              "bucket_upper_ms": CONTROL_TIMING_BUCKETS,
+              "pending": {key: pending[key] for key in ("urgent", "normal")},
+              "histograms": clean}
+    if "slow_callbacks" in value:
+        from mesh_udp import valid_slow_callbacks
+        slow = value["slow_callbacks"]
+        if not valid_slow_callbacks(slow):
+            return None
+        result["slow_callbacks"] = slow
+    return result
 
 
 def snapshot(db=None, log=None):
@@ -122,9 +129,13 @@ def valid_snapshot(value):
             return False
     if "control_timing" in value and value["control_timing"] is not None:
         control = value["control_timing"]
-        if not isinstance(control, dict) or set(control) != {
-                "observed_at", "build_sha", "generation", "bucket_upper_ms", "pending", "histograms"}:
+        fields = {"observed_at", "build_sha", "generation", "bucket_upper_ms", "pending", "histograms"}
+        if not isinstance(control, dict) or not fields <= set(control) <= fields | {"slow_callbacks"}:
             return False
+        if "slow_callbacks" in control:
+            from mesh_udp import valid_slow_callbacks
+            if not valid_slow_callbacks(control["slow_callbacks"]):
+                return False
         stamp, build, generation = control["observed_at"], control["build_sha"], control["generation"]
         if (type(stamp) is not int or stamp > value["observed_at"] + 10
                 or value["observed_at"] - stamp > CONTROL_TIMING_MAX_AGE

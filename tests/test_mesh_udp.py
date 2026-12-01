@@ -403,3 +403,33 @@ def test_udp_receive_burst_yields_after_time_budget(monkeypatch):
     finally:
         transport.close()
         loop.stop()
+
+
+def test_slow_callback_attribution_is_bounded_and_redacted(monkeypatch):
+    from types import SimpleNamespace
+
+    loop = mesh_udp.MeshLoop("smoothcast-slow-attribution")
+    def callback():
+        pass
+    callback.__module__ = "mesh_sync"
+    unknown = lambda: None
+    unknown.__module__ = "private.module.never.export"
+    ticks = iter([1.0, 1.125, 2.0, 2.25, 3.0, 3.001])
+    cpu = iter([0, 20_000_000, 30_000_000, 40_000_000, 50_000_000])
+    try:
+        monkeypatch.setattr(mesh_udp, "time", SimpleNamespace(monotonic=lambda: next(ticks)))
+        monkeypatch.setattr(mesh_udp, "thread_time_ns", lambda: next(cpu))
+        loop._guard(callback)
+        loop._guard(unknown)
+        loop._guard(callback)
+        slow = loop.timing_diagnostics()["slow_callbacks"]
+        assert slow == {
+            "replication": {"count": 1, "wall_ms": 125, "cpu_ms": 20, "max_ms": 125},
+            "other": {"count": 1, "wall_ms": 250, "cpu_ms": 10, "max_ms": 250},
+        }
+        assert mesh_udp.valid_slow_callbacks(slow)
+        slow["replication"]["count"] = 99
+        assert loop.timing_diagnostics()["slow_callbacks"]["replication"]["count"] == 1
+        assert not mesh_udp.valid_slow_callbacks({"private.module": slow["other"]})
+    finally:
+        loop.stop()

@@ -24,6 +24,8 @@ import struct
 import sys
 import threading
 import time
+from time import thread_time_ns
+from types import FunctionType, MethodType
 
 import mesh_beacon
 import mesh_model
@@ -39,6 +41,39 @@ MAX_URGENT_PER_TURN = 8
 HEALTH_STALL_S = 5.0
 _LATENCY_BUCKETS_MS = (10, 50, 100, 250)
 _LANES = ("urgent_wait", "normal_lateness", "urgent_run", "normal_run", "reader_run")
+SLOW_CALLBACK_MS = 50
+_CALLBACK_MODULES = {
+    "mesh_udp": "udp", "mesh_http": "rpc", "mesh_rpc": "rpc",
+    "mesh_beacon": "beacon", "mesh_membership": "membership",
+    "mesh_sync": "replication", "mesh_visibility": "discovery",
+    "mesh_roles": "roles", "mesh_state": "publication",
+    "mesh_clients": "publication", "mesh_service": "service",
+    "mesh_acquisition_bridge": "acquisition",
+}
+_CALLBACK_KINDS = frozenset(_CALLBACK_MODULES.values()) | {"other"}
+_SLOW_FIELDS = frozenset({"count", "wall_ms", "cpu_ms", "max_ms"})
+
+
+def callback_kind(callback: Callable) -> str:
+    """Only source-code allowlisted categories; never repr, args or names."""
+    if type(callback) is MethodType:
+        callback = callback.__func__
+    if type(callback) is FunctionType:
+        return _CALLBACK_MODULES.get(callback.__module__, "other")
+    return "other"
+
+
+def valid_slow_callbacks(value) -> bool:
+    if not isinstance(value, dict) or not set(value) <= _CALLBACK_KINDS:
+        return False
+    for stats in value.values():
+        if (not isinstance(stats, dict) or set(stats) != _SLOW_FIELDS
+                or not all(type(n) is int and 0 <= n < 2**53 for n in stats.values())
+                or stats["count"] < 1 or stats["max_ms"] < SLOW_CALLBACK_MS
+                or stats["wall_ms"] < stats["max_ms"]
+                or stats["cpu_ms"] > stats["wall_ms"]):
+            return False
+    return True
 
 
 class _Timer:
@@ -62,8 +97,9 @@ class MeshLoop:
         self._heap: list[tuple[float, int, _Timer, Callable[[], None]]] = []
         self._counter = itertools.count()
         self._urgent: deque[tuple[float, Callable[[], None]]] = deque()
-        # Fixed-size, process-generation counters; no callback identities or
-        # retained samples. Separate lock keeps diagnostic reads independent.
+        # Fixed-size, process-generation counters; no dynamic callback identities.
+        # Separate lock keeps diagnostic reads independent.
+        self._slow_callbacks: dict[str, dict[str, int]] = {}
         self._timing_lock = threading.Lock()
         self._timing = {lane: [0] * (len(_LATENCY_BUCKETS_MS) + 1) for lane in _LANES}
         self._timing_max = dict.fromkeys(_LANES, 0)
@@ -267,11 +303,14 @@ class MeshLoop:
                     "pending": pending,
                     "histograms": {lane: {"counts": list(counts),
                                           "max_ms": self._timing_max[lane]}
-                                   for lane, counts in self._timing.items()}}
+                                   for lane, counts in self._timing.items()},
+                    "slow_callbacks": {kind: dict(stats)
+                                       for kind, stats in self._slow_callbacks.items()}}
 
     def _guard(self, callback: Callable[[], None], *, lane: str = "normal",
                due: float | None = None) -> None:
         started = time.monotonic()
+        cpu_started = thread_time_ns()
         if due is not None:
             self._observe("urgent_wait" if lane == "urgent" else "normal_lateness",
                           started - due)
@@ -281,7 +320,18 @@ class MeshLoop:
             self._record_error(exc)
         finally:
             self._last_progress = time.monotonic()
-            self._observe(lane + "_run", self._last_progress - started)
+            duration = self._last_progress - started
+            self._observe(lane + "_run", duration)
+            if duration * 1000 >= SLOW_CALLBACK_MS:
+                wall_ms = math.ceil(duration * 1000)
+                cpu_ms = min(wall_ms, max(0, (thread_time_ns() - cpu_started) // 1_000_000))
+                kind = callback_kind(callback)
+                with self._timing_lock:
+                    stats = self._slow_callbacks.setdefault(kind, dict.fromkeys(_SLOW_FIELDS, 0))
+                    stats["count"] += 1
+                    stats["wall_ms"] += wall_ms
+                    stats["cpu_ms"] += cpu_ms
+                    stats["max_ms"] = max(stats["max_ms"], wall_ms)
 
 
 def _split(address: str, default_port: int) -> tuple[str, int]:
