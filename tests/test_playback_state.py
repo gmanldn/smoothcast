@@ -133,3 +133,103 @@ def test_catt_nested_metadata_title_rejects_another_apps_media():
     assert not playback_state.direct_session_matches(other, "My film.mkv")
     ours = dict(other, media_metadata={"title": "My film.mkv"})
     assert playback_state.direct_session_matches(ours, "My film.mkv")
+
+
+# --- #1978: observational external-stream duration selection ----------------
+VIDEO = "dQw4w9WgXcQ"  # canonical 11-character public YouTube id
+
+
+@pytest.mark.parametrize("info, expected", [
+    ({"content_id": VIDEO, "display_name": "YouTube"}, VIDEO),
+    ({"content_id": f"https://www.youtube.com/watch?v={VIDEO}"}, VIDEO),
+    ({"content_id": f"https://youtube.com/watch?v={VIDEO}&t=30"}, VIDEO),
+    ({"content_id": f"https://m.youtube.com/watch?v={VIDEO}"}, VIDEO),
+    ({"content_id": f"https://youtu.be/{VIDEO}"}, VIDEO),
+    # Anything that is not a canonical public YouTube identity is rejected and
+    # never turned into a lookup target.
+    ({"content_id": VIDEO}, None),                                   # bare id needs the provider mark
+    ({"content_id": f"http://www.youtube.com/watch?v={VIDEO}"}, None),   # not https
+    ({"content_id": f"https://youtube.com:443/watch?v={VIDEO}"}, None),  # explicit port
+    ({"content_id": f"https://u:p@youtube.com/watch?v={VIDEO}"}, None),  # embedded credentials
+    ({"content_id": f"https://www.youtube.com/watch?v={VIDEO}&v={VIDEO}"}, None),  # ambiguous id
+    ({"content_id": f"https://www.youtube.com/playlist?list={VIDEO}"}, None),      # wrong path
+    ({"content_id": f"https://evil.example/watch?v={VIDEO}"}, None),     # foreign host
+    ({"content_id": "https://192.168.0.16:8010/stream?token=x"}, None),  # private LAN URL
+    ({"content_id": "too-short"}, None),
+    ({"content_id": 42}, None),
+    ({"content_id": "a" * 3000}, None),
+    (None, None),
+    ("not a dict", None),
+])
+def test_external_video_identity_accepts_only_canonical_public_youtube_ids(info, expected):
+    assert playback_state.external_video_identity(info) == expected
+
+
+def test_external_display_duration_prefers_receiver_then_exact_provider():
+    identity = VIDEO
+    info = {"content_id": f"https://youtu.be/{identity}", "current_time": 30}
+    meta = playback_state.ExternalDuration(video_id=identity, generation=7, seconds=245.0)
+    # No receiver duration: an exact, in-generation provider result supplies one.
+    assert playback_state.external_display_duration(info, meta, generation=7) == (245.0, "provider")
+    # A valid receiver-reported duration always supersedes the lookup.
+    reported = dict(info, duration=300)
+    assert playback_state.external_display_duration(reported, meta, generation=7) == (300.0, "receiver")
+    # Nothing to add when neither the receiver nor a fenced provider can help.
+    assert playback_state.external_display_duration(info) == (0.0, "unknown")
+
+
+def test_external_display_duration_live_veto_and_unknown_never_invents():
+    assert playback_state.external_display_duration(
+        {"stream_type": "LIVE", "duration": 300}, generation=1) == (0.0, "live")
+    identity = VIDEO
+    info = {"content_id": f"https://youtu.be/{identity}"}
+    good = playback_state.ExternalDuration(video_id=identity, generation=1, seconds=100.0)
+    for generation in (None, "1", 2):                       # missing or mismatched epoch
+        assert playback_state.external_display_duration(info, good, generation=generation) == (0.0, "unknown")
+    other = playback_state.ExternalDuration(video_id="aaaaaaaaaaa", generation=1, seconds=100.0)
+    assert playback_state.external_display_duration(info, other, generation=1) == (0.0, "unknown")
+    for seconds in (0, -5, None, "soon", float("nan"), 10 ** 9):
+        bad = playback_state.ExternalDuration(video_id=identity, generation=1, seconds=seconds)
+        assert playback_state.external_display_duration(info, bad, generation=1) == (0.0, "unknown")
+    # A playhead already past the proposed length rejects the estimate.
+    late = {"content_id": f"https://youtu.be/{identity}", "current_time": 200}
+    assert playback_state.external_display_duration(late, good, generation=1) == (0.0, "unknown")
+    assert playback_state.external_display_duration(None, good, generation=1) == (0.0, "unknown")
+
+
+def test_external_display_clock_uses_a_fenced_provider_duration_only(monkeypatch):
+    import position_tracker
+    now = [100.0]
+    monkeypatch.setattr(position_tracker.time, "monotonic", lambda: now[0])
+    identity = VIDEO
+    info = {"content_id": f"https://www.youtube.com/watch?v={identity}", "current_time": 10}
+    meta = playback_state.ExternalDuration(video_id=identity, generation=3, seconds=100.0)
+    clock = playback_state.external_display_clock(info, "PLAYING", meta, generation=3)
+    assert clock.duration == 100.0
+    now[0] = 105.0
+    assert clock.value() == 15                       # advances read-only while playing
+    # A stale generation or a different stream must not borrow the length.
+    assert playback_state.external_display_clock(info, "PLAYING", meta, generation=4).duration == 0.0
+    assert playback_state.external_display_clock(
+        {"content_id": "https://youtu.be/aaaaaaaaaaa"}, "PLAYING", meta, generation=3).duration == 0.0
+    # A receiver-reported duration still wins, and live stays live.
+    assert playback_state.external_display_clock(
+        dict(info, duration=50), "PLAYING", meta, generation=3).duration == 50.0
+    assert playback_state.external_display_clock(
+        {"stream_type": "LIVE", "current_time": 5}, "PLAYING", meta, generation=3).duration == 0.0
+
+
+def test_external_duration_selection_stays_offline_and_pure():
+    import ast
+    source = (Path(__file__).resolve().parents[1] / "src" / "playback_state.py").read_text("utf-8")
+    imported = set()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            imported.update(alias.name.split(".")[0] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            imported.add(node.module.split(".")[0])
+    assert imported <= {"__future__", "math", "random", "re", "dataclasses",
+                        "urllib", "position_tracker"}, imported
+    # The selector performs no network or process execution of its own.
+    for forbidden in ("urlopen", "urlretrieve", "ffprobe", "subprocess"):
+        assert forbidden not in source, forbidden
