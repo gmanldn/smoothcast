@@ -85,8 +85,14 @@ class ScCore:
     # -- lifecycle ------------------------------------------------------------
     def start(self) -> "ScCore":
         if self._thread is not None and self._thread.is_alive():
+            # A retained generation keeps its beat: after a timed-out stop the
+            # core is still executing, so it must still look alive (#1993).
+            self._start_core_beat()
             return self
-        self._started_mono = self._clock()
+        try:
+            self._started_mono = self._clock()
+        except Exception as exc:  # noqa: BLE001 - a bad clock must not stop startup
+            self._record_error(exc)
         try:
             self.tick()                   # first snapshot is available immediately
         except Exception as exc:          # a bad first tick must not stop startup  # noqa: BLE001 - a bad first tick must not stop startup; recorded
@@ -95,9 +101,25 @@ class ScCore:
         self._scope = runtime.scope()
         self._thread = runtime.spawn_daemon("sc-core", self._scope, self._loop,
                                             thread_name="smoothcast-sc-core")
+        self._start_core_beat()
         return self
 
+    def _start_core_beat(self) -> None:
+        """Attach the GTK-free liveness beat (#1993); never raises.
+
+        The beat has its own thread and clock, so neither this coordinator's
+        mesh loop nor a wedged GTK loop can age it. sc-core owns the core
+        lifecycle, so it starts the beat here.
+        """
+        try:
+            import core_liveness
+
+            core_liveness.start()
+        except Exception:  # noqa: BLE001 - the heartbeat must never keep the core from starting
+            pass
+
     def stop(self) -> None:
+        started = self._scope is not None or self._thread is not None
         if self._scope is not None:
             self._scope.cancel()
         thread = self._thread
@@ -110,6 +132,16 @@ class ScCore:
         # A timed-out join must not be mistaken for a completed stop.
         if thread is not None and not thread.is_alive():
             self._thread = None
+        # Retire the core beat (#1993) only once the generation is really gone:
+        # a retained coordinator is still executing, so it is still alive, and
+        # a supervisor must never see a beat from a dead generation.
+        if started and self._thread is None:
+            try:
+                import core_liveness
+
+                core_liveness.stop()
+            except Exception:  # noqa: BLE001 - a failed heartbeat stop must not block shutdown
+                pass
 
     @property
     def running(self) -> bool:

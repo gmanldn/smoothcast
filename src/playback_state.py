@@ -3,6 +3,9 @@ from __future__ import annotations
 
 import math
 import random
+import re
+from dataclasses import dataclass
+from urllib.parse import urlsplit, parse_qs
 
 PLAYING_STATES = frozenset({"PLAYING", "BUFFERING", "PAUSED"})
 
@@ -175,6 +178,80 @@ def start_offset(requested: float | None, saved: object = None) -> float:
 
 
 MAX_EXTERNAL_RUNTIME = 7 * 24 * 3600.0
+_VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}")
+
+
+@dataclass(frozen=True)
+class ExternalDuration:
+    """Provider result bound to an exact media identity and observation epoch."""
+
+    video_id: str
+    generation: int
+    seconds: float
+
+
+def external_video_identity(info: dict | None) -> str | None:
+    """Extract only a canonical public YouTube ID; never return a foreign URL."""
+    if not isinstance(info, dict):
+        return None
+    value = info.get("content_id")
+    if not isinstance(value, str) or len(value) > 2048:
+        return None
+    if _VIDEO_ID.fullmatch(value) and info.get("display_name") == "YouTube":
+        return value
+    try:
+        url = urlsplit(value)
+        if url.scheme != "https" or url.username or url.password or url.port is not None:
+            return None
+        if url.hostname in {"youtube.com", "www.youtube.com", "m.youtube.com"}:
+            if url.path != "/watch":
+                return None
+            params = parse_qs(url.query, max_num_fields=20)
+            ids = params.get("v", [])
+            candidate = ids[0] if len(ids) == 1 else ""
+        elif url.hostname == "youtu.be":
+            candidate = url.path.removeprefix("/")
+        else:
+            return None
+    except ValueError:
+        return None
+    return candidate if _VIDEO_ID.fullmatch(candidate) else None
+
+
+def _display_seconds(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+        return None
+    try:
+        seconds = float(value)
+    except (ValueError, OverflowError):
+        return None
+    return seconds if math.isfinite(seconds) and 0 <= seconds <= MAX_EXTERNAL_RUNTIME else None
+
+
+def external_display_duration(info: dict | None, metadata: ExternalDuration | None = None,
+                              *, generation: int | None = None) -> tuple[float, str]:
+    """Select observational length only; never infer ownership or completion.
+
+    Precedence: a valid receiver-reported duration always wins; otherwise an
+    exact provider result bound to the same media identity and observation
+    generation supplies an estimated length; anything else stays ``unknown``.
+    """
+    if not isinstance(info, dict):
+        return 0.0, "unknown"
+    if str(info.get("stream_type") or "").upper() == "LIVE":
+        return 0.0, "live"
+    reported = _display_seconds(info.get("duration"))
+    if reported:
+        return reported, "receiver"
+    if (metadata is None or type(generation) is not int
+            or type(metadata.generation) is not int or metadata.generation != generation
+            or not metadata.video_id or external_video_identity(info) != metadata.video_id):
+        return 0.0, "unknown"
+    total = _display_seconds(metadata.seconds)
+    position = _display_seconds(info.get("current_time"))
+    if not total or (position is not None and position > total):
+        return 0.0, "unknown"
+    return total, "provider"
 
 
 def external_runtime(info: dict | None) -> tuple[float, float] | None:
@@ -211,26 +288,19 @@ def external_length_label(info: dict | None) -> str:
             else f"{minutes}:{seconds:02d}")
 
 
-def external_display_clock(info: dict | None, state: str):
-    """Receiver-only display clock; never grants ownership or seek capability.
+def external_display_clock(info: dict | None, state: str,
+                           metadata: ExternalDuration | None = None, *,
+                           generation: int | None = None):
+    """Observational display clock; never grants ownership or seek capability.
 
     Position and duration are independent: live streams may report a position
     but no length; some receivers report a length before the first position.
     """
     from position_tracker import PositionTracker
 
-    def seconds(key):
-        if not isinstance(info, dict) or isinstance(info.get(key), bool):
-            return None
-        try:
-            value = float(info.get(key))
-        except (TypeError, ValueError, OverflowError):
-            return None
-        return value if math.isfinite(value) and 0 <= value <= MAX_EXTERNAL_RUNTIME else None
-
     tracker = PositionTracker()
-    total = seconds("duration") or 0.0
-    position = seconds("current_time")
+    total, _source = external_display_duration(info, metadata, generation=generation)
+    position = _display_seconds(info.get("current_time")) if isinstance(info, dict) else None
     if position is not None:
         tracker.start(min(position, total) if total else position, total,
                       playing=state == "PLAYING")
