@@ -3,6 +3,8 @@ name: Automatic develop PATCH
 on:
   push:
     branches: [develop]
+    paths-ignore:
+      - src/version.py
   workflow_dispatch:
 
 permissions:
@@ -17,13 +19,24 @@ jobs:
   patch:
     if: github.repository == 'gmanldn/smoothcast' && github.ref == 'refs/heads/develop'
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           ref: develop
           persist-credentials: false
+      - name: Collect source integrations for one PATCH
+        if: github.event_name == 'push'
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The job is already under the single-writer concurrency group.
+          # Do not delay a version-changing tip with no outstanding source batch.
+          if git diff --quiet HEAD^ HEAD -- src/version.py; then
+            sleep 900
+            git fetch --no-tags origin +refs/heads/develop:refs/remotes/origin/develop
+          fi
       - name: Prepare version-only candidate
         id: candidate
         shell: bash
