@@ -38,8 +38,6 @@ ROOM_CHECKPOINT_FILE = CONFIG_DIR / "room-checkpoint.json"
 ICON_NAME = APP_ID
 
 
-
-
 CSS = ui_theme.CSS
 
 
