@@ -3,7 +3,11 @@ from __future__ import annotations
 
 import ast
 import pathlib
+import secrets
 from types import SimpleNamespace
+
+import playlist_control
+from room_events import QueueStore
 
 SRC = pathlib.Path(__file__).parents[1] / "src" / "cast_queue.py"
 
@@ -38,21 +42,39 @@ def controller(queue, selected, *, active=None, busy=False):
     tree = ast.parse(SRC.read_text(encoding="utf-8"))
     cls = next(node for node in tree.body if isinstance(node, ast.ClassDef)
                and node.name == "QueueController")
-    ns = {}
+    ns = {"secrets": secrets, "playlist_control": playlist_control}
     exec(compile(ast.fix_missing_locations(ast.Module([cls], [])), str(SRC), "exec"), ns)  # noqa: S102
     button = Button()
     removed = []
+    live_queue = list(queue)
+    store = QueueStore(live_queue)
+    rebuilds = []
+
+    def submit(command_id, kind, *args, expected_revision=None):
+        before = list(live_queue)
+        events = store.submit(command_id, kind, *args,
+                              expected_revision=expected_revision)
+        for event in events:
+            if event.kind == "removed":
+                removed.extend(before[index] for index in event.data)
+        return events
+
     window = SimpleNamespace(
-        queue=list(queue), _queue_bulk_selected_paths=set(selected), now_playing=active,
+        queue=live_queue, _queue_store=store,
+        _room_service=SimpleNamespace(submit_queue=submit),
+        _queue_bulk_selected_paths=set(selected), now_playing=active,
         session=SimpleNamespace(state="playing" if active else None), external=False,
         busy=busy, _closing=False, queue_remove_selected_button=button,
         _queue_check_buttons_by_path={},
-        _remove_queue=lambda index: (removed.append(window.queue[index]),
-                                     window.queue.pop(index), True)[-1],
+        selected_index=None,
+        _retire_unqueued_preview=lambda: None,
+        _rebuild_queue=lambda: rebuilds.append(tuple(live_queue)),
+        _prewarm_queue_media=lambda: None,
         toast=lambda message: None,
     )
     ctl = ns["QueueController"](window)
     window._refresh_bulk_queue_remove = ctl._refresh_bulk_queue_remove
+    window.rebuilds = rebuilds
     return ctl, window, button, removed
 
 
@@ -63,6 +85,8 @@ def test_bulk_selection_updates_count_and_removes_from_highest_index_first():
     assert ctl._remove_selected_queue_items() is True
     assert removed == ["c", "a"]
     assert window.queue == ["b", "d"]
+    assert window.rebuilds == [("b", "d")]
+    assert window._queue_store.revision == 2
     assert button.label == "Remove (0)" and not button.sensitive
 
 
@@ -76,6 +100,15 @@ def test_current_playback_is_never_bulk_removed_or_counted():
     assert ctl._remove_selected_queue_items() is True
     assert removed == ["c"]
     assert window.queue == ["a", "b"]
+
+
+def test_bulk_removal_keeps_selected_path_when_earlier_rows_are_removed():
+    ctl, window, _button, _removed = controller(
+        ["a", "b", "c", "d", "e"], ["a", "d"])
+    window.selected_index = 4
+    assert ctl._remove_selected_queue_items() is True
+    assert window.queue == ["b", "c", "e"]
+    assert window.selected_index == 2
 
 
 def test_bulk_remove_is_disabled_while_cast_is_busy():

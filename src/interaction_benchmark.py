@@ -71,9 +71,10 @@ class InteractionBenchmarkMixin:
         active = "/library/bench/current.mp3"
         row_remove = "/library/bench/row-remove.mp3"
         bulk_remove = "/library/bench/bulk-remove.mp3"
+        bulk_remove_two = "/library/bench/bulk-remove-two.mp3"
         # Queue restoration, shuffle, and lifecycle reset replace this list in
         # normal GTK flows; the room store must follow that replacement.
-        window.queue = [active, row_remove, bulk_remove]
+        window.queue = [active, row_remove, bulk_remove, bulk_remove_two]
         window.now_playing = active
         window.external = True
         window._rebuild_queue()
@@ -93,23 +94,25 @@ class InteractionBenchmarkMixin:
         window._remove_queue = track_remove
         button.emit("clicked")
         self._spin_frame(window)
-        if window.queue != [active, bulk_remove]:
+        if window.queue != [active, bulk_remove, bulk_remove_two]:
             raise AssertionError(
                 f"row Remove click failed: target={path!r}, button={button_state}, "
                 f"calls={remove_call!r}, queue={window.queue!r}")
         window._remove_queue = remove_queue
 
         check = window._queue_check_buttons_by_path.get(bulk_remove)
-        if check is None:
-            raise AssertionError("bulk-removal checkbox was not bound")
+        check_two = window._queue_check_buttons_by_path.get(bulk_remove_two)
+        if check is None or check_two is None:
+            raise AssertionError("bulk-removal checkboxes were not bound")
         check.set_active(True)
+        check_two.set_active(True)
         remove_selected = window.queue_remove_selected_button
         if not remove_selected.get_sensitive():
-            raise AssertionError("Remove (1) stayed disabled after selecting an episode")
+            raise AssertionError("Remove (2) stayed disabled after selecting two episodes")
         remove_selected.emit("clicked")
         self._spin_frame(window)
         if window.queue != [active]:
-            raise AssertionError("Remove selected click did not remove its episode")
+            raise AssertionError("Remove selected click did not remove both episodes")
         if active not in window.queue:
             raise AssertionError("queue removal deleted the current playback item")
         print("QUEUE REMOVE CONTROLS OK")

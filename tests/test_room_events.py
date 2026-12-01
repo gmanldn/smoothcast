@@ -40,6 +40,29 @@ def test_noops_emit_no_events():
     assert store.state.revision == 1 and store.state.items == ["a"]
 
 
+def test_remove_many_commits_one_replayable_event_and_deduplicates_paths():
+    store = QueueStore()
+    store.submit("add", "add", ["a", "b", "c", "d"])
+    events = store.submit("remove", "remove_many", ["a", "c", "a"])
+    assert len(events) == 1
+    assert events[0].data == (2, 0)
+    assert store.state.items == ["b", "d"]
+    assert store.state.revision == 2
+    assert replay(store.log).items == ["b", "d"]
+    assert store.submit("remove", "remove_many", ["a", "c"]) == events
+    assert store.state.revision == 2
+
+
+def test_remove_many_keeps_large_queue_replayable_in_one_revision():
+    items = [f"track-{index}" for index in range(5000)]
+    expected = items[1::2]
+    store = QueueStore(items)
+    store.submit("bulk", "remove_many", items[::2])
+    assert store.state.revision == 2
+    assert store.state.items == expected
+    assert replay(store.log).items == expected
+
+
 def test_unknown_command_raises():
     with pytest.raises(ValueError):
         QueueStore().submit("1", "explode")
