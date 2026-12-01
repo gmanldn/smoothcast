@@ -45,6 +45,14 @@ def test_encode_rejects_out_of_range_counters(field, bad):
         mb.encode(message(**{field: bad}))
 
 
+def test_encode_bounds_boot_epoch_like_the_decoder():
+    # A boot epoch above the decoder's bound must not encode as a valid beacon:
+    # peers would reject it, so the encoder enforces the same protocol maximum.
+    with pytest.raises(mb.BeaconError):
+        mb.encode(message(boot_epoch=mm._MAX_EPOCH + 1))
+    assert mb.decode(mb.encode(message(boot_epoch=mm._MAX_EPOCH))).boot_epoch == mm._MAX_EPOCH
+
+
 @pytest.mark.parametrize("field,bad", [("i", -1), ("i", MAX + 1),
                                        ("r", MAX + 1), ("e", mm._MAX_EPOCH + 1)])
 def test_decode_rejects_out_of_range_counters(field, bad):

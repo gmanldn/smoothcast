@@ -45,8 +45,13 @@ _OUTCOME_LABELS = {
 }
 
 
-def manual_attempt_message(path: Path | None, running: str | None) -> str | None:
-    """Bounded, read-only receipt parsing on the existing background check."""
+def _read_receipt(path: Path | None) -> dict | None:
+    """Validated receipt fields from the private file, or ``None``.
+
+    Bounded, symlink-refusing, owner-only and JSON-typed: the receipt is
+    display evidence, never authority. A missing, oversized, malformed or
+    untrusted file yields ``None`` rather than an exception or partial data.
+    """
     if path is None:
         return None
     fd = None
@@ -73,12 +78,25 @@ def manual_attempt_message(path: Path | None, running: str | None) -> str | None
             return None
         if type(at) is not int or not 0 < at < 253402300799:
             return None
-        when = datetime.fromtimestamp(at, timezone.utc).strftime("%d %b %Y %H:%M UTC")
     except (OSError, ValueError, TypeError, OverflowError):
         return None
     finally:
         if fd is not None:
             os.close(fd)
+    return {"target": target, "phase": phase, "at": at}
+
+
+def manual_attempt_report(path: Path | None, running: str | None = None) -> dict | None:
+    """Validated receipt plus fixed copy; ``None`` when absent or untrusted.
+
+    ``running`` is the build the caller has already verified; it only refines the
+    fixed label and never leaks file paths, logs or exception text.
+    """
+    receipt = _read_receipt(path)
+    if receipt is None:
+        return None
+    target, phase, at = receipt["target"], receipt["phase"], receipt["at"]
+    when = datetime.fromtimestamp(at, timezone.utc).strftime("%d %b %Y %H:%M UTC")
     label = _OUTCOME_LABELS[phase]
     if running == target:
         if phase == "confirmed":
@@ -89,7 +107,47 @@ def manual_attempt_message(path: Path | None, running: str | None) -> str | None
             label += " Requested build is running now."
     elif phase == "confirmed":
         label = "Helper previously confirmed this build; current build differs."
-    return f"Last manual update (g{target[:12]}, {when}): {label}"
+    return {"target": target, "phase": phase, "at": at, "when": when,
+            "message": f"Last manual update (g{target[:12]}, {when}): {label}"}
+
+
+def manual_attempt_message(path: Path | None, running: str | None) -> str | None:
+    """Bounded, read-only receipt parsing on the existing background check."""
+    report = manual_attempt_report(path, running)
+    return report["message"] if report else None
+
+
+def default_outcome_path() -> Path:
+    """The private state receipt the detached helper writes and the GUI reads."""
+    import paths
+    return paths.state_dir() / "last-manual-update.json"
+
+
+def main(argv: list[str] | None = None, *, path: Path | None = None) -> int:
+    """Read-only CLI: the last bounded manual update outcome after the GUI exited.
+
+    GTK-free and side-effect-free; it never changes installation state and never
+    prints raw receipt bytes, paths, logs or exception text. Exit 0 when a valid
+    receipt exists, 1 when none is recorded, 2 for an unknown argument.
+    """
+    args = list(sys.argv[1:] if argv is None else argv)
+    as_json = False
+    for arg in args:
+        if arg == "--json":
+            as_json = True
+        else:
+            print("usage: smoothcast --update-status [--json]", file=sys.stderr)
+            return 2
+    report = manual_attempt_report(path if path is not None else default_outcome_path())
+    if report is None:
+        print("{}" if as_json else "No manual update outcome is recorded.")
+        return 1
+    if as_json:
+        print(json.dumps({"target": report["target"], "phase": report["phase"],
+                          "at": report["at"], "message": report["message"]}, sort_keys=True))
+    else:
+        print(report["message"])
+    return 0
 
 
 class InstalledRunner:

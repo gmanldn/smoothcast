@@ -83,10 +83,10 @@ class Message:
 
 
 def encode(message: Message) -> bytes:
-    for name, value in (("incarnation", message.incarnation),
-                        ("revision", message.rev),
-                        ("boot epoch", message.boot_epoch)):
-        if type(value) is not int or not 0 <= value <= mesh_model._MAX_COUNTER:
+    for name, value, high in (("incarnation", message.incarnation, mesh_model._MAX_COUNTER),
+                              ("revision", message.rev, mesh_model._MAX_COUNTER),
+                              ("boot epoch", message.boot_epoch, mesh_model._MAX_EPOCH)):
+        if type(value) is not int or not 0 <= value <= high:
             raise BeaconError(f"{name} is out of range")
     body = {
         "k": _KIND_CODES[message.kind], "v": PROTOCOL_VERSION,
