@@ -12,7 +12,6 @@ import pathlib
 import paths
 import threading
 import castctl
-import config_control
 from config_defaults import DEFAULTS as DEFAULTS
 import config_persistence
 import idle_chrome
@@ -21,6 +20,7 @@ import slider_accessibility
 
 import audio_monitor
 import ui_theme
+from smoothcast_assets import APP_ID as APP_ID, APP_NAME as APP_NAME, ICON_NAME as ICON_NAME
 import error_log
 import async_jobs
 import task_runtime
@@ -30,19 +30,16 @@ _UI_DISPATCHER = CoalescingDispatcher(GLib.idle_add)
 task_runtime.configure(_UI_DISPATCHER)
 
 
-APP_ID = "local.cast-control"
-APP_NAME = "SmoothCast"
 CONFIG_DIR = pathlib.Path(GLib.get_user_config_dir()) / paths.APP_DIR
 CONFIG_FILE = CONFIG_DIR / "config.json"
 ROOM_CHECKPOINT_FILE = CONFIG_DIR / "room-checkpoint.json"
-ICON_NAME = APP_ID
 
 
 CSS = ui_theme.CSS
 
 
 def load_config() -> dict:
-    return config_control.load_file(CONFIG_FILE, DEFAULTS)
+    return config_persistence.load_config(CONFIG_FILE, DEFAULTS)
 
 
 config_persistence.configure(CONFIG_FILE, DEFAULTS, error_log.log)

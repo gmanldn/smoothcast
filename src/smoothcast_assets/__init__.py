@@ -8,7 +8,9 @@ from __future__ import annotations
 from pathlib import Path
 
 
-ICON_NAME = "local.cast-control"
+APP_ID = "local.cast-control"
+APP_NAME = "SmoothCast"
+ICON_NAME = APP_ID
 
 
 def icon_path() -> Path:

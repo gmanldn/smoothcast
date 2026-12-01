@@ -224,6 +224,21 @@ class CreditBucket:
     def burst_bytes(self) -> int:
         return self._burst
 
+    def retune(self, rate_bps: int) -> None:
+        """Follow a newly measured rate without discarding banked credit.
+
+        Credit is preserved but clamped to the burst, so a rate drop cannot
+        leave more than one burst of pre-paid send rights outstanding. The
+        reserve must stay below the new rate or the background share vanishes.
+        """
+        if type(rate_bps) is not int or rate_bps <= self._reserve_bps:
+            raise ValueError("invalid credit rate")
+        with self._lock:
+            self._refill()
+            self._rate_bps = rate_bps
+            self._background_bps = rate_bps - self._reserve_bps
+            self._credit = min(self._credit, float(self._burst))
+
     def _refill(self) -> None:
         now = self._clock()
         elapsed = now - self._last
@@ -280,4 +295,57 @@ class CreditBucket:
             self._refill()
             credit = self._credit
         return 0.0 if credit >= target else (target - credit) / self._background_bps
+
+
+class SharedBudget:
+    """One measured, per-interface budget shared by every background transfer.
+
+    A single :class:`PeerBudget` decides the rate from measured signals (AIMD
+    with hysteresis) and a single :class:`CreditBucket` hands out the shared
+    send credit, so concurrent copies on one interface cannot each assume the
+    whole link. Callers pace a copy by passing :meth:`admit` as
+    ``house_fetch``'s ``admit_read``; it blocks on the caller's worker thread
+    and must never run on the GUI or urgent mesh thread. The reserve must stay
+    below the floor rate so the background share never reaches zero.
+    """
+
+    def __init__(self, *, burst_bytes: int, reserve_bps: int = 0,
+                 floor_bps: int = DEFAULT_FLOOR_BPS,
+                 ceiling_bps: int = DEFAULT_CEILING_BPS,
+                 clock: Callable[[], float] = time.monotonic,
+                 sleep: Callable[[float], None] = time.sleep,
+                 poll_s: float = DEFAULT_CREDIT_POLL_S) -> None:
+        if type(reserve_bps) is not int or not 0 <= reserve_bps < floor_bps:
+            raise ValueError("reserve must be below the floor rate")
+        self._peer = PeerBudget(floor_bps=floor_bps, ceiling_bps=ceiling_bps)
+        self._bucket = CreditBucket(rate_bps=self._peer.rate_bps, burst_bytes=burst_bytes,
+                                    reserve_bps=reserve_bps, clock=clock, sleep=sleep,
+                                    poll_s=poll_s)
+
+    @property
+    def state(self) -> State:
+        return self._peer.state
+
+    @property
+    def rate_bps(self) -> int:
+        return self._peer.rate_bps
+
+    def observe(self, signals: Signals) -> int:
+        """Apply one measured window and retune the shared credit to the new rate."""
+        rate = self._peer.observe(signals)
+        if rate != self._bucket.rate_bps:
+            self._bucket.retune(rate)
+        return rate
+
+    def admit(self, requested: int, cancelled: Callable[[], bool]) -> int:
+        """Reserve up to ``requested`` bytes from the shared interface credit."""
+        return self._bucket.admit(requested, cancelled)
+
+    def status(self) -> dict:
+        """Bounded read-only snapshot for diagnostics; never performs I/O."""
+        return {**self._bucket.status(), "state": self._peer.state}
+
+    def eta_s(self, requested: int) -> float:
+        """Seconds until ``requested`` bytes can be granted at the current rate."""
+        return self._bucket.eta_s(requested)
 
