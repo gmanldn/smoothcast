@@ -2403,7 +2403,15 @@ body:has(#dashboard:not([hidden])[data-room-blade]:not([data-room-blade="homePan
 #homePanel #quickCastCard,#homePanel #playback{margin:0;padding:14px}
 #homePanel #playback{background-image:none}
 #homePanel #playback .actions button{min-height:44px}
-#homePanel #queuePanel{padding:14px}
+#homePanel #queuePanel{padding:14px;border:1px solid var(--border);border-top:3px solid var(--accent);background:var(--card)}
+#queuePanel .queue-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:8px;margin:8px 0;border:1px solid var(--line);border-radius:10px;background:var(--input)}
+#queuePanel .queue-toolbar button{min-height:44px}
+#queuePanel #queueSelectionCount{flex:1 1 100%;font-size:.85rem;color:var(--muted)}
+#queuePanel [data-queue-id]>div:first-child{display:grid;grid-template-columns:24px minmax(0,1fr);column-gap:8px;align-items:start}
+#queuePanel [data-queue-id]>div:first-child>strong,#queuePanel [data-queue-id]>div:first-child>.muted,#queuePanel [data-queue-id]>div:first-child>.chip{grid-column:2}
+#queuePanel [data-queue-id] .queue-select{grid-column:1;grid-row:1;margin:0;cursor:pointer}
+#queuePanel #queue>.queue-item:has(.queue-select:checked){border-color:var(--accent);background:color-mix(in srgb,var(--accent) 9%,var(--input))}
+#queuePanel [data-queue-id]>div:first-child>.chip{justify-self:start}
 #homePanel .home-actions{grid-template-columns:repeat(2,minmax(0,1fr));margin:0;gap:6px}
 #homePanel .home-action{overflow-wrap:anywhere}
 #homePanel #queuePanel .contribute{padding:10px;margin-bottom:10px}
@@ -2486,8 +2494,13 @@ __SC_ROOM_GLANCE__
 <p class="section-desc">Choose <strong>Play now</strong> to request immediate room playback, or <strong>Next</strong> to put an item first in line without stopping the current film. Everyone here can reorder or remove waiting items.</p>
 <p id="queueFeedback" class="field-hint" role="status" aria-live="polite">Queue changes appear here once the SmoothCast computer accepts them.</p>
 
+<div class="queue-toolbar" role="group" aria-label="Manage shared queue selection">
+<span id="queueSelectionCount" role="status" aria-live="polite">No items selected</span>
+<button id="selectVisibleQueue" class="secondary tiny" type="button" disabled>Select all shown</button>
+<button id="clearQueueSelection" class="secondary tiny" type="button" disabled>Clear selection</button>
 <button id="removeSelectedQueue" class="secondary tiny" type="button" disabled>Remove selected (0)</button>
 <button id="clearQueue" class="secondary tiny" type="button" title="Remove waiting items without stopping what is playing" disabled>Clear Up Next</button>
+</div>
 <ul id="queue" aria-label="Shared Up Next queue" tabindex="-1"><li class="empty">Up Next is empty. Find something to play and add it; everyone in the room will see it.</li></ul>
 <section id="queueIncomingPanel" aria-labelledby="queueIncomingHeading" hidden><h3 id="queueIncomingHeading">Incoming media</h3><ul id="queueIncomingRows" aria-label="Files arriving before queue acceptance"></ul><p class="field-hint">Files appear here immediately, then move into playback or Up Next when accepted.</p></section>
 <section id="libraryCopiesPanel" aria-labelledby="libraryCopiesHeading" hidden><h3 id="libraryCopiesHeading">Shared-library transfers</h3><ul id="libraryCopyRows" aria-label="Shared library transfer activity"></ul></section>
@@ -2798,7 +2811,27 @@ function updateQueueBulkControls(){
   button.disabled=queueBulkRemoving||count===0;
   const label=queueBulkRemoving?"Removing selected…":`Remove selected (${count})`;
   if(button.textContent!==label)button.textContent=label;
+  const visible=queueState.slice(0,queueLimit).map(item=>String(item.id));
+  const selectAll=$("selectVisibleQueue"),clear=$("clearQueueSelection"),status=$("queueSelectionCount");
+  if(selectAll)selectAll.disabled=queueBulkRemoving||!visible.some(id=>!selectedQueueIds.has(id));
+  if(clear)clear.disabled=queueBulkRemoving||count===0;
+  const summary=count?count+" selected · "+visible.length+" shown":"No items selected";
+  if(status&&status.textContent!==summary)status.textContent=summary;
+  for(const checkbox of queueElement.querySelectorAll?.("[data-queue-select]")||[]){
+    checkbox.checked=selectedQueueIds.has(checkbox.dataset.queueSelect);
+    checkbox.disabled=queueBulkRemoving;
+  }
 }
+$("selectVisibleQueue")?.addEventListener("click",()=>{
+  if(queueBulkRemoving)return;
+  for(const item of queueState.slice(0,queueLimit))selectedQueueIds.add(String(item.id));
+  updateQueueBulkControls();
+});
+$("clearQueueSelection")?.addEventListener("click",()=>{
+  if(queueBulkRemoving)return;
+  selectedQueueIds.clear();
+  updateQueueBulkControls();
+});
 queueElement.addEventListener("change",event=>{
   const checkbox=event.target;
   const row=checkbox?.closest?.("[data-queue-id]");
@@ -2970,7 +3003,8 @@ function renderQueue(items,revision=queueRevision){
     set(li.children[0].children[2],"textContent",index===0?"Up next":"Queued");
     const selector=li.children[0].children[3];
     selector.dataset.queueSelect=id;
-    attr(selector,"aria-label","Select "+itemTitle+" for removal");
+    attr(selector,"aria-label","Select "+itemTitle+" for queue management");
+    selector.disabled=queueBulkRemoving;
     selector.checked=selectedQueueIds.has(id);
     const buttons=li.children[1].children;
     const labels=[

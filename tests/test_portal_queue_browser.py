@@ -407,3 +407,35 @@ def test_320px_with_200_percent_text_has_no_horizontal_scroll():
             assert width <= inner, f"{width}px wide in {inner}px at 200% text"
         finally:
             browser.close()
+
+
+@pytest.mark.skipif(not OPT_IN, reason="explicit opt-in: installed Playwright Chromium")
+def test_queue_selection_toolbar_selects_only_shown_rows_and_clears():
+    from playwright.sync_api import sync_playwright
+
+    rig = _RealQueueRig([f"/private/song{i}.mp3" for i in range(105)])
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+        page = browser.new_page(viewport={"width": 1280, "height": 800}, service_workers="block")
+        try:
+            page.goto(f"http://{rig.host}/", wait_until="domcontentloaded")
+            page.locator("#name").fill("Queue manager")
+            page.locator("#loginForm button").click()
+            page.locator("#queue .queue-item").nth(99).wait_for()
+            assert page.locator("#playback").bounding_box()["x"] < page.locator("#queuePanel").bounding_box()["x"]
+            page.locator("#selectVisibleQueue").click()
+            assert page.locator("#queue .queue-select:checked").count() == 100
+            assert "100" in page.locator("#queueSelectionCount").inner_text()
+            page.locator("#queue [data-queue-more]").click()
+            assert page.locator("#queue .queue-select:checked").count() == 100
+            page.locator("#selectVisibleQueue").click()
+            assert page.locator("#queue .queue-select:checked").count() == 105
+            page.locator("#clearQueueSelection").click()
+            assert page.locator("#queue .queue-select:checked").count() == 0
+            assert page.locator("#removeSelectedQueue").is_disabled()
+            assert not any(action == "queue_remove" for action, _ in rig.calls)
+            page.set_viewport_size({"width": 320, "height": 640})
+            width, inner = page.evaluate("[document.documentElement.scrollWidth, innerWidth]")
+            assert width <= inner
+        finally:
+            browser.close()
