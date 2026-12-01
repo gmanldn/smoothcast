@@ -17,12 +17,21 @@ def icon_path() -> Path:
 
 
 def brand_svg(instance: str = "scBrand") -> str:
-    """Self-contained play/cast mark shared by the desktop and web headers."""
+    """Self-contained play/cast mark shared by the desktop and web headers.
+
+    The browser instances are inlined into an HTML document, whose parser puts
+    ``<svg>`` elements in the SVG namespace already; emitting the XML namespace
+    there is unnecessary and its ``http://`` URI would (correctly) trip the
+    served-page URL guard. Only the native instance is handed to a standalone
+    XML/SVG decoder (``panel_ui._brand_header_image``), so only it carries the
+    namespace.
+    """
     if instance not in {"scBrand", "scBoot", "scNative"}:
         raise ValueError("unknown brand instance")
     gradient = instance + "Blue"
+    namespace = ' xmlns="http://www.w3.org/2000/svg"' if instance == "scNative" else ""
     return (
-        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" '
+        '<svg' + namespace + ' viewBox="0 0 120 120" '
         'width="120" height="120" aria-hidden="true" focusable="false">'
         '<defs><linearGradient id="' + gradient + '" x1="0%" y1="0%" '
         'x2="100%" y2="100%"><stop stop-color="#24e3ed"/>'
