@@ -1491,6 +1491,21 @@ def managed_updater_supports_local_policy(installed: Path) -> bool:
             and "require_ci=require_ci" in source)
 
 
+def signal_systemd_ready() -> None:
+    """Notify only from the actual helper, after locked preflight succeeds."""
+    import socket
+
+    address = os.environ.get("NOTIFY_SOCKET")
+    if not address:
+        raise OSError("systemd readiness socket unavailable")
+    if address.startswith("@"):
+        address = "\0" + address[1:]
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as notifier:
+        notifier.settimeout(5)
+        notifier.connect(address)
+        notifier.sendall(b"READY=1")
+
+
 def main(argv: list[str] | None = None) -> int:
     import argparse
     import sys
@@ -1498,7 +1513,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--run", action="store_true", help="one check/stage/switch cycle")
     parser.add_argument("--apply", metavar="SHA", help="install this staged build (detached helper)")
     parser.add_argument("--wait-pid", type=int, help="wait for this GUI process to exit first")
-    parser.add_argument("--ready-fd", type=int, help=argparse.SUPPRESS)
+    readiness = parser.add_mutually_exclusive_group()
+    readiness.add_argument("--ready-fd", type=int, help=argparse.SUPPRESS)
+    readiness.add_argument("--ready-notify", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--install-timer", action="store_true", help="enable the 10-minute systemd user timer")
     parser.add_argument("--installed", default=str(Path(__file__).resolve().parents[1]))
     args = parser.parse_args(argv)
@@ -1542,7 +1559,8 @@ def main(argv: list[str] | None = None) -> int:
                 if args.apply:
                     import launch
                     return 0 if apply_staged(installed, args.apply, wait_pid=args.wait_pid,
-                                             ready=signal_ready if args.ready_fd is not None else None,
+                                             ready=(signal_ready if args.ready_fd is not None else
+                                                    signal_systemd_ready if args.ready_notify else None),
                                              primaries=lambda: launch.gui_instances(all_installations=True),
                                              verdict_fn=qualified_regression,
                                              require_ci=require_ci,
