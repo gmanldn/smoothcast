@@ -10,7 +10,7 @@ import sys
 from check_version_history import (
     VERSION_FILE, VersionHistoryError, check_range, git, parse_version, valid_transition,
 )
-from ship_patch import patch_source
+from ship_patch import MARKER, PatchAllocationError, shipment_source
 
 SHA = re.compile(r"[0-9a-f]{40}")
 
@@ -31,15 +31,24 @@ def validate(base: str, head: str, branch: str) -> None:
         paths = git("diff", "--name-only", base, head)
         if paths != VERSION_FILE or after <= before:
             raise VersionHistoryError("release PR must only advance canonical version")
-        if after == (before[0], before[1], before[2] + 1) and new != patch_source(old):
+        if after == (before[0], before[1], before[2] + 1) and new != shipment_source(old, base):
             raise VersionHistoryError("PATCH PR must contain the exact numeric change")
         if branch.startswith("sc/release-patch-"):
             if after != (before[0], before[1], before[2] + 1):
                 raise VersionHistoryError("automatic release must advance exactly one PATCH")
             if git("rev-parse", head + "^") != base:
                 raise VersionHistoryError("automatic release must be directly based on develop")
-    elif old != new:
-        raise VersionHistoryError("ticket PR must not edit canonical release source")
+    else:
+        parent = git("rev-parse", head + "^")
+        if (after != (before[0], before[1], before[2] + 1)
+                or parent == base
+                or git("show", f"{parent}:{VERSION_FILE}") != old
+                or git("diff", "--name-only", parent, head) != VERSION_FILE
+                or git("show", "-s", "--format=%s", head) != f"chore(version): advance shipment PATCH {MARKER}"
+                or new != shipment_source(old, parent)):
+            raise VersionHistoryError("ticket PR must end with exactly one fresh source-bound PATCH")
+        if len((git("rev-list", "--parents", "-n", "1", head) or "").split()) != 2:
+            raise VersionHistoryError("PATCH allocation must be single-parent")
     # Validate intermediate history, not only the resulting file.
     check_range(base, head)
     if int(git("show", "-s", "--format=%ct", head)) < int(git("show", "-s", "--format=%ct", base)):
@@ -54,7 +63,7 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     try:
         validate(args.base, args.head, args.branch)
-    except (VersionHistoryError, ValueError, RuntimeError) as exc:
+    except (VersionHistoryError, PatchAllocationError, ValueError, RuntimeError) as exc:
         print(f"PR IDENTITY REFUSED: {exc}", file=sys.stderr)
         return 1
     print("Current develop ancestry and monotonic release identity verified")
