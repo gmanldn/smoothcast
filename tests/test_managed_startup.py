@@ -97,6 +97,65 @@ def test_active_launch_falls_back_when_release_is_dirty(root, monkeypatch):
     assert ms.active_launch(root) is None
 
 
+def test_active_launch_prunes_bytecode_an_earlier_launch_wrote_back(root, monkeypatch):
+    """A launched generation is compiled, not dirty (#1878).
+
+    A launcher whose verification predates bytecode tolerance reads the
+    ``__pycache__`` an earlier launch left behind as unexpected files and refuses
+    the generation, so the installation boots the flat checkout forever. Pruning
+    that derived bytecode restores the staged identity and the generation runs.
+    """
+    clock = Clock()
+    activate_a(root, clock)
+    monkeypatch.setattr(ms.managed_probe, "default_probe", ok)
+    cache = root / "releases" / A / "setup" / "__pycache__"
+    cache.mkdir(parents=True)
+    (cache / "auto_update.cpython-313.pyc").write_bytes(b"\x00compiled")
+    monkeypatch.setattr(ma, "_is_bytecode_cache", lambda _relative: False)
+    assert ms.active_launch(root) == (root / "releases" / A / ".venv" / "bin" / "python",
+                                      root / "releases" / A / "src" / "cast_control.py")
+    assert not cache.exists()
+
+
+def test_active_launch_still_refuses_a_real_modification_after_pruning(root, monkeypatch):
+    clock = Clock()
+    activate_a(root, clock)
+    monkeypatch.setattr(ms.managed_probe, "default_probe", ok)
+    cache = root / "releases" / A / "setup" / "__pycache__"
+    cache.mkdir(parents=True)
+    (cache / "auto_update.cpython-313.pyc").write_bytes(b"\x00compiled")
+    (root / "releases" / A / "src" / "cast_control.py").write_bytes(b"# tampered\n")
+    monkeypatch.setattr(ma, "_is_bytecode_cache", lambda _relative: False)
+    assert ms.active_launch(root) is None
+    assert not cache.exists()          # derived bytes still cleared, the edit refused
+
+
+def test_prune_derived_bytecode_keeps_every_source_file(root):
+    release = root / "releases" / A
+    cache = release / "src" / "__pycache__"
+    cache.mkdir(parents=True)
+    (cache / "cast_control.cpython-313.pyc").write_bytes(b"a")
+    (cache / "keep.txt").write_bytes(b"b")
+    assert ms.prune_derived_bytecode(release) is True
+    assert not (cache / "cast_control.cpython-313.pyc").exists()
+    assert (cache / "keep.txt").read_bytes() == b"b"      # not bytecode, preserved
+    assert (release / "src" / "cast_control.py").is_file()
+    assert ms.prune_derived_bytecode(release) is False    # nothing left to prune
+
+
+def test_active_launch_boots_the_generation_it_replaced(root, monkeypatch):
+    """Graceful degradation: run the newest usable build, never the stale flat."""
+    clock = Clock()
+    activate_a(root, clock)
+    txn = ma.activate(root, B, probe=ok, clock=clock)
+    ma.acknowledge(root, txn, B, clock=clock)
+    assert ma.read_active(root) == {"current": B, "previous": A, "seq": 2, "runtime": None}
+    monkeypatch.setattr(ms.managed_probe, "default_probe",
+                        lambda path, **_kwargs: Path(path).name != B)
+    assert ms.active_launch(root) == (root / "releases" / A / ".venv" / "bin" / "python",
+                                      root / "releases" / A / "src" / "cast_control.py")
+
+
 def test_pending_tracks_switched_then_clears_on_ack(root):
     clock = Clock()
     activate_a(root, clock)
