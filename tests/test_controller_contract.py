@@ -17,6 +17,7 @@ CONTROLLERS = {  # module -> (class, methods tuple)
     "playlist_ui": ("PlaylistController", "PLAYLIST_CONTROLLER_METHODS"),
     "music_import_ui": ("MusicImportController", "MUSIC_IMPORT_CONTROLLER_METHODS"),
     "queue_row_ui": ("QueueRowController", "QUEUE_ROW_CONTROLLER_METHODS"),
+    "queue_selection": ("QueueSelectionController", "QUEUE_SELECTION_METHODS"),
     "queue_prewarm_ui": ("QueuePrewarmController", "QUEUE_PREWARM_CONTROLLER_METHODS"),
 }
 BASE_MODULES = {"LifecycleController": "cast_lifecycle_actions"}
