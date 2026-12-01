@@ -54,6 +54,17 @@ def test_baseline_key_requires_same_size_and_full_configuration():
                                                  "player_buffer_s": 1.0}}
     assert bench._baseline_key(active) != bench._baseline_key(other_buffer)
 
+    encoder = {"scenario": "production-encoder", "size_bytes": 5237,
+               "configuration": {"seed": 573, "source_duration_s": 8,
+                                 "source_resolution": "320x180", "quality": "balanced",
+                                 "software_encode": True}}
+    unrelated_transport = {**encoder, "configuration": {
+        **encoder["configuration"], "clients": 16, "rtt_ms": 100}}
+    other_quality = {**encoder, "configuration": {
+        **encoder["configuration"], "quality": "high"}}
+    assert bench._baseline_key(encoder) == bench._baseline_key(unrelated_transport)
+    assert bench._baseline_key(encoder) != bench._baseline_key(other_quality)
+
 
 def test_active_hls_upload_exercises_production_handlers_without_starvation(tmp_path):
     source = tmp_path / "seeded.bin"
@@ -81,3 +92,20 @@ def test_active_hls_upload_detects_an_injected_stall(tmp_path):
     assert result["summary"]["stalls"] > 0
     assert result["measurements"]["simulated_stall_seconds"] > 0
     assert any("active playback stalled" in item for item in result["invariants"])
+
+
+def test_production_encoder_is_an_opt_in_scenario(tmp_path, monkeypatch):
+    observed = []
+    monkeypatch.setattr(
+        bench, "_production_encoder",
+        lambda work_dir, seed: observed.append((work_dir, seed)) or {"scenario": "production-encoder"},
+    )
+    result = bench.run_scenario(
+        "production-encoder", tmp_path / "no-payload-needed", 1, 0, 0,
+        False, tmp_path / "production", 42,
+    )
+
+    assert "production-encoder" not in bench.SCENARIOS
+    assert "production-encoder" in bench.OPTIONAL_SCENARIOS
+    assert result == {"scenario": "production-encoder"}
+    assert observed == [(tmp_path / "production", 42)]
