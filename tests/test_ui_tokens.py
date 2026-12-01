@@ -84,13 +84,15 @@ def test_room_sections_exist_on_both_surfaces_or_state_the_gap():
                for item in ui_tokens.ROOM_SECTIONS)
 
 
-def test_web_home_is_first_without_reordering_gtk_tabs():
+def test_web_nav_orders_live_then_mesh_with_settings_last():
     nav = ui_tokens.web_room_nav_html()
     assert re.findall(r'href="#([^"]+)"', nav) == [
-        "homePanel", "queuePanel", "screensPanel", "peoplePanel", "meshPanel",
-        "advancedPanel", "findPanel",
+        "homePanel", "queuePanel", "meshPanel", "screensPanel", "peoplePanel",
+        "findPanel", "advancedPanel",
     ]
     assert nav in portal._HTML
+    # The former Home pane is surfaced as "Live", and Mesh is the third entry.
+    assert nav.index(">Live</a>") < nav.index(">Queue</a>") < nav.index(">Mesh</a>")
     assert [key for key, _, _ in ui_tokens.gtk_panel_tabs()] == [
-        "queue", "devices", "room", "settings", "info",
+        "queue", "room", "devices", "settings", "info",
     ]
