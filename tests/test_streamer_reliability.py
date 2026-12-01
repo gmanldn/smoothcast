@@ -854,3 +854,84 @@ def test_cancel_between_receiver_polls_ignores_late_ready_and_allows_retry():
     assert len(calls) == 2
     assert statuses == []
 
+
+
+class CancelledPreparationTests(unittest.TestCase):
+    def test_pre_cancelled_transcode_never_probes_or_spawns(self):
+        cancel = threading.Event()
+        cancel.set()
+        session = streamer.Session()
+        media = streamer.MediaInfo(path=Path("/unused/movie.mp4"), duration=120)
+        with mock.patch.object(streamer, "require_compatible_ffmpeg") as probe, \
+             mock.patch.object(streamer.subprocess, "Popen") as spawn:
+            with self.assertRaisesRegex(streamer.StreamError, "cancelled"):
+                session.start_transcode(
+                    media, 0, device="TV", quality="balanced", audio_profile="original",
+                    subs_file=None, burn_subs=False, title="Film", cancel=cancel,
+                )
+        probe.assert_not_called()
+        spawn.assert_not_called()
+
+    def test_direct_cancel_during_status_route_reset_never_loads(self):
+        cancel = threading.Event()
+        session = streamer.Session()
+        media = streamer.MediaInfo(path=Path("/unused/movie.mp4"), duration=120)
+        with mock.patch.object(streamer.castctl, "reset_status_route",
+                               side_effect=lambda _device: cancel.set()), \
+             mock.patch.object(streamer.subprocess, "Popen") as spawn:
+            with self.assertRaisesRegex(streamer.StreamError, "cancelled"):
+                session.start_direct(media, device="TV", title="Film", subs_file=None,
+                                     subs_disabled=True, cancel=cancel)
+        spawn.assert_not_called()
+        self.assertIsNone(session.state)
+
+    def test_segment_wait_is_woken_by_cancellation(self):
+        cancel = mock.Mock(spec=threading.Event)
+        cancel.is_set.return_value = False
+        cancel.wait.return_value = True
+        session = streamer.Session()
+        session.ffmpeg = None
+        with mock.patch.object(session, "_read_progress", return_value=SimpleNamespace(out_time=0, frame=None)), \
+             mock.patch.object(session, "_first_segments_ready", return_value=False), \
+             mock.patch.object(streamer.time, "sleep") as sleep:
+            self.assertFalse(session._wait_for_segments(30, cancel=cancel))
+        cancel.wait.assert_called_once_with(0.25)
+        sleep.assert_not_called()
+
+    def test_cancelled_segment_wait_does_not_retry_or_dispatch_load(self):
+        cancel = threading.Event()
+        with TemporaryDirectory() as work:
+            root = Path(work)
+            media = streamer.MediaInfo(path=root / "movie.mp4", duration=120)
+            session = streamer.Session()
+            proc = mock.MagicMock(pid=12345)
+            def cancelled_wait(_timeout, *, cancel):
+                cancel.set()
+                return False
+            with mock.patch.object(streamer, "ROOT", root), \
+                 mock.patch.object(streamer, "FFMPEG_LOG", root / "ffmpeg.log"), \
+                 mock.patch.object(streamer, "PROGRESS_FILE", root / "progress.log"), \
+                 mock.patch.object(streamer, "host_ip", return_value="192.168.1.23"), \
+                 mock.patch.object(streamer, "require_compatible_ffmpeg", return_value=(7, 0)), \
+                 mock.patch.object(session, "_start_server"), \
+                 mock.patch.object(session, "_start_sampler"), \
+                 mock.patch.object(session, "_wait_for_segments", side_effect=cancelled_wait) as wait, \
+                 mock.patch.object(session, "_begin_attempt", return_value="test"), \
+                 mock.patch.object(session, "_end_attempt") as end, \
+                 mock.patch.object(streamer, "_terminate") as terminate, \
+                 mock.patch.object(streamer.subprocess, "Popen", return_value=proc) as spawn:
+                with self.assertRaisesRegex(streamer.StreamError, "cancelled"):
+                    session.start_transcode(
+                        media, 0, device="TV", quality="balanced", audio_profile="original",
+                        subs_file=None, burn_subs=False, title="Film", cancel=cancel,
+                    )
+            wait.assert_called_once()
+            spawn.assert_called_once()
+            terminate.assert_called_once_with(proc)
+            self.assertEqual(end.call_args.args[0], "cancelled")
+            self.assertIsNone(session.ffmpeg)
+            self.assertIsNone(session.state)
+
+    def test_cancelled_attempt_is_not_an_encoder_failure(self):
+        self.assertEqual(streamer._transcode_outcome_event("cancelled"),
+                         ("transcode_stop", "stopped"))
