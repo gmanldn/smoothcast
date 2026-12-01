@@ -177,6 +177,71 @@ def start_offset(requested: float | None, saved: object = None) -> float:
 MAX_EXTERNAL_RUNTIME = 7 * 24 * 3600.0
 
 
+def external_public_video_id(info: dict | None) -> str | None:
+    """Extract an exact public YouTube ID, never pass an untrusted URL to a worker."""
+    import re
+    from urllib.parse import urlsplit
+
+    if not isinstance(info, dict):
+        return None
+    value = info.get("content_id")
+    if not isinstance(value, str) or len(value) > 256:
+        return None
+    if any(ord(char) <= 32 or ord(char) == 127 for char in value):
+        return None
+    try:
+        url = urlsplit(value)
+        if url.scheme != "https" or url.fragment or url.username or url.password:
+            return None
+        if url.netloc in {"www.youtube.com", "youtube.com", "m.youtube.com"}:
+            candidate = url.query[2:] if url.path == "/watch" and url.query.startswith("v=") else ""
+        elif url.netloc == "youtu.be" and not url.query:
+            candidate = url.path[1:]
+        else:
+            return None
+    except ValueError:
+        return None
+    return candidate if re.fullmatch(r"[A-Za-z0-9_-]{11}", candidate) else None
+
+
+def _external_seconds(value: object) -> float:
+    if not isinstance(value, (int, float, str)) or isinstance(value, bool):
+        return 0.0
+    try:
+        seconds = float(value)
+    except (ValueError, OverflowError):
+        return 0.0
+    return seconds if math.isfinite(seconds) and 0 < seconds <= MAX_EXTERNAL_RUNTIME else 0.0
+
+
+def external_display_duration(
+    info: dict | None, *, generation: str | None = None,
+    resolved: tuple[str, str, float] | None = None,
+) -> tuple[float, str]:
+    """Select display-only duration from receiver or exact generation-bound metadata.
+
+    Resolved is (generation, public video ID, seconds), supplied by a trusted
+    local worker, never copied from receiver fields. No network or control IO.
+    """
+    if not isinstance(info, dict):
+        return 0.0, "unknown"
+    duration = _external_seconds(info.get("duration"))
+    if duration:
+        return duration, "receiver"
+    if str(info.get("stream_type") or "").upper() == "LIVE":
+        return 0.0, "live"
+    if (not isinstance(resolved, tuple) or len(resolved) != 3
+            or not isinstance(generation, str) or not generation or resolved[0] != generation):
+        return 0.0, "unknown"
+    identity = external_public_video_id(info)
+    if identity is None or resolved[1] != identity:
+        return 0.0, "unknown"
+    duration = _external_seconds(resolved[2])
+    if duration and _external_seconds(info.get("current_time")) <= duration:
+        return duration, "provider"
+    return 0.0, "unknown"
+
+
 def external_runtime(info: dict | None) -> tuple[float, float] | None:
     """Return ``(position, total runtime)`` seconds for media we did not start.
 
@@ -211,8 +276,10 @@ def external_length_label(info: dict | None) -> str:
             else f"{minutes}:{seconds:02d}")
 
 
-def external_display_clock(info: dict | None, state: str):
-    """Receiver-only display clock; never grants ownership or seek capability.
+def external_display_clock(info: dict | None, state: str, *,
+                           generation: str | None = None,
+                           resolved: tuple[str, str, float] | None = None):
+    """Observational display clock; never grants ownership or seek capability.
 
     Position and duration are independent: live streams may report a position
     but no length; some receivers report a length before the first position.
@@ -229,7 +296,7 @@ def external_display_clock(info: dict | None, state: str):
         return value if math.isfinite(value) and 0 <= value <= MAX_EXTERNAL_RUNTIME else None
 
     tracker = PositionTracker()
-    total = seconds("duration") or 0.0
+    total, _source = external_display_duration(info, generation=generation, resolved=resolved)
     position = seconds("current_time")
     if position is not None:
         tracker.start(min(position, total) if total else position, total,
