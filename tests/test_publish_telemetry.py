@@ -250,3 +250,52 @@ def test_rate_limited_run_skips_collection_and_network(tmp_path, monkeypatch):
     monkeypatch.setattr(telemetry, "snapshot", unexpected)
     monkeypatch.setattr(telemetry, "publish", unexpected)
     assert telemetry.main() == 0
+
+
+def test_explicit_installation_root_selects_stable_database(tmp_path, monkeypatch):
+    root = tmp_path / "installed"
+    root.mkdir()
+    (root / "sc.py").touch()
+    db = tmp_path / "private" / "install-state.sqlite3"
+    monkeypatch.setattr(telemetry.install_store, "database_path",
+                        lambda path: db if path == root else pytest.fail("wrong root"))
+    assert telemetry.selected_database(install_root=root) == db
+
+
+def test_enrollment_and_doctor_distinguish_missing_stale_fresh(tmp_path, monkeypatch):
+    db = tmp_path / "install-state.sqlite3"
+    db.touch()
+    monkeypatch.setattr(telemetry.time, "time", lambda: 1000)
+    assert telemetry.doctor(db)["control"] == "not_enrolled"
+    telemetry.enroll(db)
+    assert telemetry.doctor(db)["control"] == "missing"
+    path = tmp_path / "control-timing.json"
+    telemetry.store.Store(path).write(control_timing(800))
+    assert telemetry.doctor(db)["control"] == "stale"
+    telemetry.store.Store(path).write(control_timing(990))
+    assert telemetry.doctor(db)["control"] == "fresh"
+    path.write_text("not JSON", encoding="utf-8")
+    assert telemetry.doctor(db)["control"] == "invalid"
+    assert telemetry.doctor(db)["command"] == "missing"
+
+
+def test_fast_interval_reservation_is_shared(tmp_path):
+    state = tmp_path / "attempt.json"
+    assert telemetry.reserve_attempt(state, now=1000, interval=60)
+    assert not telemetry.reserve_attempt(state, now=1059, interval=60)
+    assert telemetry.reserve_attempt(state, now=1060, interval=60)
+    assert not telemetry.reserve_attempt(state, now=1061)
+
+
+def test_fast_publish_requires_opt_in_and_samples(tmp_path, monkeypatch):
+    import sys
+
+    db = tmp_path / "install-state.sqlite3"
+    db.touch()
+    monkeypatch.setattr(sys, "argv", ["publish_telemetry", "--publish", "--db",
+                                     str(db), "--interval", "60"])
+    monkeypatch.setattr(telemetry, "publish", lambda *_: pytest.fail("no network"))
+    assert telemetry.main() == 1
+    telemetry.enroll(db)
+    monkeypatch.setattr(telemetry, "snapshot", lambda *_: entry(1))
+    assert telemetry.main() == 2
