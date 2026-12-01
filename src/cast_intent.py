@@ -33,6 +33,9 @@ INDEPENDENT = "independent"
 STALE = "stale"
 BLOCKED = "blocked"
 CAPACITY = "capacity"
+CONFIRMED = "confirmed"
+FAILED = "failed"
+UNCERTAIN = "uncertain"
 MAX_TARGETS = 1024
 
 
@@ -57,6 +60,7 @@ class Decision:
 @dataclass
 class _Target:
     dispatched: Intent | None = None
+    uncertain: bool = False
     pending: Intent | None = None
     watermark: tuple[int, int] = (-1, -1)
     lifecycle: Intent | None = None
@@ -137,15 +141,60 @@ class IntentReducer:
                 return False
             target.pending = None
             target.dispatched = intent
+            target.uncertain = False
             return True
 
-    def settled(self, intent: Intent) -> None:
-        """Record that a dispatched intent reached a terminal outcome."""
+    def settled(self, intent: Intent, *, outcome: str = CONFIRMED) -> bool:
+        """Record an exact dispatch outcome; an ambiguous effect keeps its fence.
+
+        FAILED means positively known not to have established the intended
+        receiver state, not a timeout or missing ACK. A late ordinary callback
+        cannot clear UNCERTAIN; the executor must reconcile receiver state.
+        """
+        if outcome not in (CONFIRMED, FAILED, UNCERTAIN):
+            raise ValueError("invalid receiver outcome")
         with self._lock:
             target = self._targets.get((intent.room_id, intent.target_id))
-            if (target is not None and target.dispatched is not None
-                    and target.dispatched == intent):
-                target.dispatched = None
+            if target is None or target.dispatched != intent or target.uncertain:
+                return False
+            if outcome == UNCERTAIN:
+                target.uncertain = True
+            else:
+                self._complete_locked(target, intent, outcome)
+            return True
+
+    def reconcile(self, intent: Intent, *, outcome: str) -> bool:
+        """Resolve only the exact uncertain dispatch after external proof.
+
+        The caller must already have fenced ownership, ruled out a late effect
+        and established the actual receiver outcome. No I/O or authority is
+        supplied by this local reducer. Never retry an ambiguous physical send.
+        """
+        if outcome not in (CONFIRMED, FAILED):
+            raise ValueError("reconciliation requires a proven terminal outcome")
+        with self._lock:
+            target = self._targets.get((intent.room_id, intent.target_id))
+            if target is None or target.dispatched != intent or not target.uncertain:
+                return False
+            self._complete_locked(target, intent, outcome)
+            return True
+
+    @staticmethod
+    def _complete_locked(target: _Target, intent: Intent, outcome: str) -> None:
+        target.dispatched = None
+        target.uncertain = False
+        if outcome == FAILED and target.lifecycle == intent:
+            # The failed cast cannot establish a usable session. Remove only
+            # controls queued behind that lifecycle, never a newer Cast/Stop.
+            target.pending = None
+            target.lifecycle = Intent(intent.room_id, STOP, intent.command_id,
+                                      intent.target_id, intent.session_id,
+                                      intent.term, intent.sequence)
+
+    def uncertain_for(self, room_id: str, target_id: str) -> Intent | None:
+        with self._lock:
+            target = self._targets.get((room_id, target_id))
+            return target.dispatched if target is not None and target.uncertain else None
 
     def pending_for(self, room_id: str, target_id: str) -> Intent | None:
         with self._lock:
