@@ -17,6 +17,54 @@ def entry(n):
             "activity": {"application_start": n}, "errors": {}}
 
 
+def control_timing(now):
+    return {"observed_at": now, "build_sha": "b" * 40, "generation": "c" * 16,
+            "bucket_upper_ms": [10, 50, 100, 250],
+            "pending": {"urgent": 2, "normal": 3},
+            "histograms": {lane: {"counts": [1, 2, 3, 4, 5], "max_ms": 60}
+                           for lane in telemetry.CONTROL_TIMING_LANES}}
+
+
+def test_snapshot_exports_only_fresh_enrolled_control_timing(tmp_path, monkeypatch):
+    db = tmp_path / "install-state.sqlite3"
+    (tmp_path / "developer-telemetry.enabled").touch()
+    telemetry.store.Store(tmp_path / "control-timing.json").write(control_timing(1000))
+    monkeypatch.setattr(telemetry.time, "time", lambda: 1050)
+    monkeypatch.setattr(telemetry.install_store, "activity_summary",
+                        lambda **_kw: {"by_type": {"application_start": 3}})
+    monkeypatch.setattr(telemetry.error_tail, "read_records", lambda _log: [])
+    monkeypatch.setattr(telemetry.version, "RUNNING_REVISION", "d" * 40)
+
+    result = telemetry.snapshot(db=db)
+    assert result["build_sha"] == "d" * 40
+    assert result["control_timing"] == control_timing(1000)
+    assert result["control_timing"]["build_sha"] == "b" * 40
+
+    (tmp_path / "developer-telemetry.enabled").unlink()
+    assert telemetry.snapshot(db=db)["control_timing"] is None
+
+
+@pytest.mark.parametrize("stamp", [879, 1061])
+def test_snapshot_drops_stale_or_future_control_timing(tmp_path, monkeypatch, stamp):
+    db = tmp_path / "install-state.sqlite3"
+    (tmp_path / "developer-telemetry.enabled").touch()
+    telemetry.store.Store(tmp_path / "control-timing.json").write(control_timing(stamp))
+    monkeypatch.setattr(telemetry.time, "time", lambda: 1000)
+    monkeypatch.setattr(telemetry.install_store, "activity_summary",
+                        lambda **_kw: {"by_type": {}})
+    monkeypatch.setattr(telemetry.error_tail, "read_records", lambda _log: [])
+    assert telemetry.snapshot(db=db)["control_timing"] is None
+
+
+def test_ring_accepts_legacy_snapshots_and_validates_control_timing():
+    old = entry(1)
+    assert telemetry.valid_snapshot(old)
+    current = dict(old, control_timing=control_timing(1))
+    assert telemetry.valid_snapshot(current)
+    current["control_timing"]["pending"]["urgent"] = True
+    assert not telemetry.valid_snapshot(current)
+
+
 def test_ring_wrap_and_dedupe():
     ring = {"schema": 1, "snapshots": []}
     for n in range(120):

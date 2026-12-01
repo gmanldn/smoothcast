@@ -24,9 +24,51 @@ PATH = "telemetry/ring.json"
 MIN_INTERVAL = 900
 CAPACITY = 96
 MAX_BYTES = 256 * 1024
+CONTROL_TIMING_MAX_AGE = 120
+CONTROL_TIMING_LANES = ("urgent_wait", "normal_lateness", "urgent_run",
+                        "normal_run", "reader_run")
+CONTROL_TIMING_BUCKETS = [10, 50, 100, 250]
 EVENTS = frozenset({"application_start", "application_stop", "activation_success",
                     "cast_start", "cast_success", "cast_failed", "upload_start",
                     "upload_complete", "upload_failed", "mesh_join", "mesh_leave"})
+
+
+def _control_timing(db, *, observed_at=None):
+    """Return enrolled, fresh control timing with its producer provenance."""
+    target = db if db is not None else install_store.database_path()
+    marker = Path(target).with_name("developer-telemetry.enabled")
+    if marker.is_symlink() or not marker.is_file():
+        return None
+    value = store.Store(Path(target).with_name("control-timing.json")).read()
+    now = int(time.time()) if observed_at is None else observed_at
+    stamp, build, generation = value.get("observed_at"), value.get("build_sha"), value.get("generation")
+    if (type(stamp) is not int or stamp > now + 10 or now - stamp > CONTROL_TIMING_MAX_AGE
+            or not isinstance(build, str) or not re.fullmatch(r"(?:[0-9a-f]{40})?", build)
+            or not isinstance(generation, str) or not re.fullmatch(r"[0-9a-f]{16}", generation)
+            or value.get("bucket_upper_ms") != CONTROL_TIMING_BUCKETS):
+        return None
+    pending, histograms = value.get("pending"), value.get("histograms")
+    if not isinstance(pending, dict) or set(pending) != {"urgent", "normal"}:
+        return None
+    if not isinstance(histograms, dict) or set(histograms) != set(CONTROL_TIMING_LANES):
+        return None
+    def bounded(number):
+        return type(number) is int and 0 <= number <= 262144
+    if not all(bounded(pending[key]) for key in ("urgent", "normal")):
+        return None
+    clean = {}
+    for lane in CONTROL_TIMING_LANES:
+        item = histograms[lane]
+        if (not isinstance(item, dict) or set(item) != {"counts", "max_ms"}
+                or not isinstance(item["counts"], list) or len(item["counts"]) != 5
+                or not all(bounded(count) for count in item["counts"])
+                or not bounded(item["max_ms"])):
+            return None
+        clean[lane] = {"counts": item["counts"], "max_ms": item["max_ms"]}
+    return {"observed_at": stamp, "build_sha": build, "generation": generation,
+            "bucket_upper_ms": CONTROL_TIMING_BUCKETS,
+            "pending": {key: pending[key] for key in ("urgent", "normal")},
+            "histograms": clean}
 
 
 def snapshot(db=None, log=None):
@@ -43,11 +85,14 @@ def snapshot(db=None, log=None):
     return {"observed_at": int(time.time()),
             "build_sha": sha if re.fullmatch(r"[0-9a-f]{40}", sha) else "",
             "activity": {k: min(2000, v) for k, v in counts.items() if k in EVENTS},
+            "control_timing": _control_timing(db),
             "errors": codes}
 
 
 def valid_snapshot(value):
-    if not isinstance(value, dict) or set(value) != {"observed_at", "build_sha", "activity", "errors"}:
+    if not isinstance(value, dict) or set(value) not in (
+            {"observed_at", "build_sha", "activity", "errors"},
+            {"observed_at", "build_sha", "activity", "errors", "control_timing"}):
         return False
     if type(value["observed_at"]) is not int or not 0 <= value["observed_at"] < 2**53:
         return False
@@ -60,6 +105,34 @@ def valid_snapshot(value):
             for k, v in counts.items()
         ):
             return False
+    if "control_timing" in value and value["control_timing"] is not None:
+        control = value["control_timing"]
+        if not isinstance(control, dict) or set(control) != {
+                "observed_at", "build_sha", "generation", "bucket_upper_ms", "pending", "histograms"}:
+            return False
+        stamp, build, generation = control["observed_at"], control["build_sha"], control["generation"]
+        if (type(stamp) is not int or stamp > value["observed_at"] + 10
+                or value["observed_at"] - stamp > CONTROL_TIMING_MAX_AGE
+                or not isinstance(build, str) or not re.fullmatch(r"(?:[0-9a-f]{40})?", build)
+                or not isinstance(generation, str) or not re.fullmatch(r"[0-9a-f]{16}", generation)
+                or control["bucket_upper_ms"] != CONTROL_TIMING_BUCKETS):
+            return False
+        pending, histograms = control["pending"], control["histograms"]
+        if not isinstance(pending, dict) or set(pending) != {"urgent", "normal"}:
+            return False
+        def bounded(number):
+            return type(number) is int and 0 <= number <= 262144
+        if not all(bounded(pending[key]) for key in pending):
+            return False
+        if not isinstance(histograms, dict) or set(histograms) != set(CONTROL_TIMING_LANES):
+            return False
+        for lane in CONTROL_TIMING_LANES:
+            item = histograms[lane]
+            if (not isinstance(item, dict) or set(item) != {"counts", "max_ms"}
+                    or not isinstance(item["counts"], list) or len(item["counts"]) != 5
+                    or not all(bounded(count) for count in item["counts"])
+                    or not bounded(item["max_ms"])):
+                return False
     return True
 
 
