@@ -82,7 +82,7 @@ jobs:
             fi
           fi
           echo "Version history checked from $BASE" >> "$GITHUB_STEP_SUMMARY"
-          python scripts/ci/check_version_history.py --before "$BASE" --after "$GITHUB_SHA"
+          python scripts/ci/check_version_history.py --before "$BASE" --after "$GITHUB_SHA" --integrated-tip
 
   portable:
     name: Regression suite (${{ matrix.os }})
