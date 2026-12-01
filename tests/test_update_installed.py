@@ -423,3 +423,56 @@ def test_managed_spawn_uses_loaded_helper_and_stable_install_root(tmp_path, monk
     assert kwargs["env"]["PYTHONPATH"].split(os.pathsep) == [
         str(source / "setup"), str(source / "src")]
     assert not U.spawn_apply(root, TIP, 42, code_root=tmp_path / "other")
+
+
+def _outcome(path, phase, target=TIP, **extra):
+    import json
+    path.write_text(json.dumps({"schema": 1, "target": target, "phase": phase,
+                                "at": 1796092301, **extra}), encoding="utf-8")
+    path.chmod(0o600)
+
+
+def test_manual_failure_is_visible_without_changing_update_eligibility(tmp_path):
+    path = tmp_path / "last-manual-update.json"
+    _outcome(path, "quit_timeout", private="never show this")
+    runner, _ = make(qualified=False)
+    runner._outcome_path = path
+    snapshot = runner.check()
+    assert snapshot["state"] == "waiting" and not snapshot["can_update"]
+    assert "previous process did not exit" in snapshot["message"]
+    assert TIP[:12] in snapshot["message"]
+    assert "never show this" not in snapshot["message"]
+    assert runner.snapshot()["message"] == snapshot["message"]
+
+
+def test_manual_receipt_distinguishes_running_target_from_confirmation(tmp_path):
+    path = tmp_path / "last-manual-update.json"
+    _outcome(path, "not_confirmed")
+    assert "Requested build is running now; helper did not confirm" in U.manual_attempt_message(path, TIP)
+    assert "Relaunch was not confirmed" in U.manual_attempt_message(path, "b" * 40)
+    _outcome(path, "confirmed")
+    assert "requested build is running" in U.manual_attempt_message(path, TIP)
+    assert "current build differs" in U.manual_attempt_message(path, "b" * 40)
+
+
+def test_untrusted_or_oversized_manual_receipt_ignored(tmp_path):
+    path = tmp_path / "last-manual-update.json"
+    assert U.manual_attempt_message(path, TIP) is None
+    _outcome(path, "raw private error")
+    assert U.manual_attempt_message(path, TIP) is None
+    _outcome(path, "confirmed", target="invalid")
+    assert U.manual_attempt_message(path, TIP) is None
+    _outcome(path, "confirmed", at=True)
+    assert U.manual_attempt_message(path, TIP) is None
+    _outcome(path, "confirmed", padding="x" * 5000)
+    assert U.manual_attempt_message(path, TIP) is None
+    _outcome(path, "confirmed")
+    if sys.platform != "win32":
+        path.chmod(0o644)
+        assert U.manual_attempt_message(path, TIP) is None
+
+
+def test_missing_receipt_does_not_change_normal_status(tmp_path):
+    runner, _ = make(running=TIP)
+    runner._outcome_path = tmp_path / "absent.json"
+    assert runner.check()["message"] == "SmoothCast is up to date."
