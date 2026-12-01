@@ -49,7 +49,6 @@ class PlaylistController:
         if not path:
             return
         playlist = pathlib.Path(path)
-        items_before = list(w.queue)
 
         def work():
             return playlist_control.load_playlist(playlist)
@@ -65,7 +64,6 @@ class PlaylistController:
             )
 
         def failed(message):
-            w.queue[:] = items_before
             w.toast(message, error=True)
 
         Async.run(work, done=done, failed=failed)

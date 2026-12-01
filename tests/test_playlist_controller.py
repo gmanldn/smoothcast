@@ -74,13 +74,18 @@ def test_load_adds_only_new_items_and_reports_skipped(tmp_path):
     assert toasts == [("Playlist: 1 added, 1 missing or invalid", False)]
 
 
-def test_failed_load_restores_queue_and_toasts_error(tmp_path, monkeypatch):
-    def boom(_path):
-        raise ValueError("bad playlist")
-    monkeypatch.setattr(playlist_control, "load_playlist", boom)
+def test_failed_load_preserves_queue_changes_made_while_load_was_running(tmp_path, monkeypatch):
+    callbacks = {}
+    monkeypatch.setattr(
+        SyncAsync, "run",
+        staticmethod(lambda _work, done=None, failed=None: callbacks.update(failed=failed)),
+    )
     ctl, w, toasts, _ = make_controller(["a.mp4"])
     ctl._playlist_open_chosen(Dialog(str(tmp_path / "x.m3u")), None)
-    assert w.queue == ["a.mp4"] and toasts == [("bad playlist", True)]
+    w.queue.append("added-during-load.mp4")
+    callbacks["failed"]("bad playlist")
+    assert w.queue == ["a.mp4", "added-during-load.mp4"]
+    assert toasts == [("bad playlist", True)]
 
 
 def test_empty_queue_cannot_be_saved():
