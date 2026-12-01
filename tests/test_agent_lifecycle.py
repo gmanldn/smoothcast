@@ -11,6 +11,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -336,6 +337,116 @@ def test_prune_dry_run_reports_without_removing(monkeypatch, tmp_path):
     run(first, "worktree", "add", "--detach", str(merged), "origin/develop")
     assert agent.cmd_prune(agent.build_parser().parse_args(["prune", "--dry-run"])) == 0
     assert merged.exists()  # a dry run removes nothing
+    run(first, "branch", "sc/issue-5-eeee5555", "origin/develop")
+    assert agent.cmd_prune(agent.build_parser().parse_args(["prune", "--dry-run"])) == 0
+    assert "sc/issue-5-eeee5555" in run(first, "branch", "--format=%(refname:short)").split()
+
+
+def test_prune_drops_merged_issue_branches_but_keeps_active_and_unmerged(monkeypatch, tmp_path):
+    """Hygiene guard: landed ticket branches go; live, unmerged and other refs stay."""
+    _, first, _ = seed_git(tmp_path)
+    monkeypatch.setattr(agent, "ROOT", first)
+    remote = run(first, "rev-parse", "origin/develop")
+    run(first, "branch", "sc/issue-900-merged", "origin/develop")
+    run(first, "branch", "keep/not-a-ticket", "origin/develop")
+    pool = tmp_path / "worktrees"
+    pool.mkdir()
+    run(first, "worktree", "add", "-b", "sc/issue-901-active",
+        str(pool / "smoothcast-issue-901-active"), "origin/develop")
+    run(first, "checkout", "-qb", "sc/issue-902-unmerged", "origin/develop")
+    commit(first, "unmerged.txt", "unmerged ticket work\n")
+    run(first, "checkout", "-q", "develop")
+    assert agent.prune_merged_issue_branches(remote) == ["sc/issue-900-merged"]
+    left = run(first, "branch", "--format=%(refname:short)").split()
+    assert "sc/issue-900-merged" not in left
+    assert "sc/issue-901-active" in left and "sc/issue-902-unmerged" in left
+    assert "keep/not-a-ticket" in left
+
+
+def test_split_pytest_drops_xdist_and_keeps_named_flags():
+    cmd = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-n", "auto",
+           "tests/test_a.py", "tests/test_b.py", "tests/test_c.py", "tests/test_d.py"]
+    base, files = agent._split_pytest(cmd)
+    assert files == ["tests/test_a.py", "tests/test_b.py", "tests/test_c.py", "tests/test_d.py"]
+    assert "-n" not in base and "auto" not in base
+    assert base == [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"]
+
+
+def test_small_pytest_step_keeps_one_invocation(monkeypatch):
+    assert agent._split_pytest([sys.executable, "-m", "pytest", "tests/test_a.py"]) is None
+    calls = []
+
+    def once(cmd, timeout):
+        calls.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr=""), ""
+
+    monkeypatch.setattr(agent, "_run_once", once)
+    cmd = [sys.executable, "-m", "pytest", "-q", "tests/test_a.py", "tests/test_b.py"]
+    res, reason = agent.run_headless_check(cmd)
+    assert res is not None and res.returncode == 0 and reason == ""
+    assert calls == [cmd]
+
+
+def test_multi_file_pytest_step_runs_one_process_per_file(monkeypatch):
+    """A whole-suite step fans out, so one slow file cannot void the rest."""
+    seen = []
+
+    def once(cmd, timeout):
+        seen.append(cmd[-1])
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr=""), ""
+
+    monkeypatch.setattr(agent, "_run_once", once)
+    files = [f"tests/test_{letter}.py" for letter in "abcd"]
+    cmd = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *files]
+    res, reason = agent.run_headless_check(cmd)
+    assert res is not None and res.returncode == 0 and reason == ""
+    assert sorted(seen) == files  # each file exactly once, in its own process
+
+
+def test_pytest_batching_reports_a_failure_as_decisive(monkeypatch):
+    def once(cmd, timeout):
+        bad = cmd[-1].endswith("test_b.py")
+        return subprocess.CompletedProcess(
+            cmd, 1 if bad else 0,
+            stdout="FAILED tests/test_b.py::test_x\n" if bad else "", stderr=""), ""
+
+    monkeypatch.setattr(agent, "_run_once", once)
+    files = [f"tests/test_{letter}.py" for letter in "abcd"]
+    cmd = [sys.executable, "-m", "pytest", "-q", *files]
+    res, reason = agent.run_headless_check(cmd)
+    assert res is not None and res.returncode == 1 and reason == ""
+    assert "tests/test_b.py::test_x" in res.stdout
+
+
+def test_pytest_batching_stall_is_unverified_not_a_pass(monkeypatch):
+    """A batch that hits the budget must never be counted as passing."""
+    def once(cmd, timeout):
+        if cmd[-1].endswith("test_c.py"):
+            return None, "pytest exceeded 180s time budget"
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr=""), ""
+
+    monkeypatch.setattr(agent, "_run_once", once)
+    files = [f"tests/test_{letter}.py" for letter in "abcd"]
+    cmd = [sys.executable, "-m", "pytest", "-q", *files]
+    res, reason = agent.run_headless_check(cmd)
+    assert res is None
+    assert "1 of 4 test files unresolved" in reason
+
+
+def test_pytest_phase_is_bounded_and_reports_stragglers(monkeypatch):
+    """The whole phase obeys one deadline; unreached files are unresolved, not lost."""
+    def slow(cmd, timeout):
+        time.sleep(5)
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr=""), ""
+
+    monkeypatch.setattr(agent, "_run_once", slow)
+    files = [f"tests/test_{letter}.py" for letter in "abcd"]
+    cmd = [sys.executable, "-m", "pytest", "-q", *files]
+    started = time.monotonic()
+    res, reason = agent.run_headless_check(cmd, timeout=1)
+    assert time.monotonic() - started < 4  # did not wait for the slow files
+    assert res is None
+    assert reason.endswith("4 of 4 test files unresolved")
 
 
 def test_prune_helper_bounds_the_sweep_to_one_issue(monkeypatch, tmp_path):
