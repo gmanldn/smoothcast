@@ -112,3 +112,58 @@ def test_max_min_share_rejects_invalid_input(demands, ceiling):
 
     with pytest.raises(ValueError):
         max_min_share(demands, ceiling)
+
+
+@pytest.mark.parametrize("early", [
+    {"missed": True}, {"buffer_healthy": False},
+])
+def test_subsample_unhealthy_signal_survives_healthy_final_sample(early):
+    budget = PeerBudget(floor_bps=1000, ceiling_bps=100_000)
+    for _ in range(10):
+        budget.observe(window(rtt=0.01))
+    before = budget.rate_bps
+    assert budget.observe(window(elapsed=0.025, **early)) == before
+    assert budget.observe(window(elapsed=0.025)) < before
+    assert budget.state == "unhealthy"
+
+
+def test_subsample_rtt_spike_survives_healthy_final_sample():
+    budget = PeerBudget(floor_bps=1000, ceiling_bps=100_000)
+    for _ in range(10):
+        budget.observe(window(rtt=0.01))
+    before = budget.rate_bps
+    assert budget.observe(window(elapsed=0.025, rtt=0.5)) == before
+    assert budget.observe(window(elapsed=0.025, rtt=0.01)) < before
+    assert budget.state == "congested"
+
+
+def test_short_samples_contribute_delivered_bytes_to_one_decision():
+    budget = PeerBudget(floor_bps=1000, ceiling_bps=100_000)
+    assert budget.observe(window(elapsed=0.025, delivered=500)) == 1000
+    assert budget.observe(window(elapsed=0.025, delivered=0)) > 1000
+    assert budget.state == "healthy"
+
+
+def test_quiet_windows_never_increase_and_stale_measurements_expire():
+    from lan_budget import STALE_SAMPLE_S
+
+    budget = PeerBudget(floor_bps=1000, ceiling_bps=100_000)
+    for _ in range(10):
+        budget.observe(window(rtt=0.01))
+    before = budget.rate_bps
+    assert budget.observe(window(delivered=0)) == before
+    assert budget.state == "unknown"
+    assert budget.observe(window(elapsed=STALE_SAMPLE_S, delivered=0)) == 1000
+    assert budget.observe(window(rtt=0.2)) > 1000
+    assert budget.state == "healthy"
+
+
+@pytest.mark.parametrize("invalid", [
+    {"elapsed": float("nan")}, {"elapsed": -0.1}, {"elapsed": float("inf")},
+    {"elapsed": 0}, {"delivered": -1}, {"rtt": float("nan")}, {"rtt": -0.01},
+])
+def test_invalid_measurement_cannot_poison_next_window(invalid):
+    budget = PeerBudget(floor_bps=1000, ceiling_bps=100_000)
+    with pytest.raises(ValueError, match="invalid measurement"):
+        budget.observe(window(**invalid))
+    assert budget.observe(window(rtt=0.01)) > 1000

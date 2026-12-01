@@ -354,14 +354,21 @@ def persist_control_timing(read: Callable[[], dict], generation: str, *,
             return False
         clean[lane] = {"counts": list(counts), "max_ms": maximum}
     revision = version.RUNNING_REVISION
-    return store.Store(target.with_name("control-timing.json")).write({
+    payload = {
         "observed_at": int(time.time()),
         "build_sha": revision if re.fullmatch(r"[0-9a-f]{40}", revision or "") else "",
         "generation": generation,
         "bucket_upper_ms": buckets,
         "pending": {key: pending[key] for key in ("urgent", "normal")},
         "histograms": clean,
-    })
+    }
+    if "slow_callbacks" in timing:
+        from mesh_udp import valid_slow_callbacks
+        slow = timing["slow_callbacks"]
+        if not valid_slow_callbacks(slow):
+            return False
+        payload["slow_callbacks"] = {kind: dict(stats) for kind, stats in slow.items()}
+    return store.Store(target.with_name("control-timing.json")).write(payload)
 
 
 class CacheWriter:
