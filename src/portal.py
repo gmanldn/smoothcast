@@ -2256,7 +2256,7 @@ header.app-bar{position:sticky;top:0;z-index:30;display:flex;align-items:center;
 .brand h1{margin:0;font-size:1.12rem;letter-spacing:-.02em;white-space:nowrap}
 .sc-version{flex:none;font-size:.74rem;font-weight:650;font-variant-numeric:tabular-nums;color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:2px 8px;white-space:normal;line-height:1.2;text-align:center}
 .brand .site-mark{width:44px;height:44px;border-radius:13px;font-size:1.2rem;text-decoration:none;background:linear-gradient(135deg,var(--accent),var(--vote-on));transition:transform .12s ease,box-shadow .12s ease}
-.brand .site-mark{background:#050d2b}.brand .site-mark svg{width:30px;height:30px;display:block}
+.brand .site-mark{background:var(--boot-bg)}.brand .site-mark svg{width:30px;height:30px;display:block}
 @media(forced-colors:active){.brand .site-mark{border:1px solid ButtonText;background:Canvas}.brand .site-mark svg g{stroke:ButtonText}}
 .brand .site-mark:hover{transform:translateY(-1px);box-shadow:0 6px 16px var(--shadow)}
 .bar-now{margin-left:auto;flex:0 1 auto;display:flex;align-items:center;gap:9px;min-width:0;max-width:min(44vw,360px);min-height:44px;padding:0 15px;
