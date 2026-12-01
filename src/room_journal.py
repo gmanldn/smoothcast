@@ -142,8 +142,9 @@ class RoomJournal:
         ordinary owner-only file with the expected bounded schema, so an
         unverifiable mark can never authorise discarding history.
         """
+        target = self._commit_path()
         try:
-            before = self._commit_path().lstat()
+            before = target.lstat()
         except FileNotFoundError:
             return None
         except OSError as exc:
@@ -152,8 +153,15 @@ class RoomJournal:
             raise _CommitMarkUnreadable("commit mark is not an ordinary private file")
         try:
             flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
-            fd = os.open(self._commit_path(), flags | getattr(os, "O_BINARY", 0))
+            fd = os.open(target, flags | getattr(os, "O_BINARY", 0))
             try:
+                actual = os.fstat(fd)
+                after = target.lstat()
+                if (not stat.S_ISREG(actual.st_mode) or not stat.S_ISREG(after.st_mode)
+                        or actual.st_nlink != 1 or after.st_nlink != 1
+                        or not os.path.samestat(before, actual)
+                        or not os.path.samestat(actual, after)):
+                    raise _CommitMarkUnreadable("commit mark identity changed or has aliases")
                 raw = os.read(fd, MAX_COMMIT_BYTES + 1)
             finally:
                 os.close(fd)
@@ -319,6 +327,7 @@ class RoomJournal:
                         except OSError:
                             # Outcome unknown: stop this writer until explicit
                             # recovery; a later append must not hide the fault.
+                            self.recovery_error = "journal_commit_uncertain"
                             self._write_uncertain = True
                         return False
                     # The record itself is durable, but the acknowledgement
