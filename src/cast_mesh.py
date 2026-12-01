@@ -236,16 +236,18 @@ def _submit_mesh_cleanup(window: object, remote: object, entry: object,
             runtime.errors.append((name, RuntimeError("task runtime rejected mesh cleanup")))
 
 
-def push_clients(window: object) -> None:
-    """Publish the room roster and ready screens when they change; never raises."""
+def push_clients(window: object, *, people=None, screens=None) -> None:
+    """Publish changed roster/screens; GTK refresh supplies detached observations."""
     service = getattr(window, "_mesh", None)
     portal = getattr(window, "_portal", None)
     if service is None or portal is None or service.state != "running":
         return
     try:
         _feed_discovery(window, service)
-        people = portal.room.snapshot().get("participants", [])
-        screens = portal.server.screens.snapshot()
+        if people is None:
+            people = portal.room.snapshot().get("participants", [])
+        if screens is None:
+            screens = portal.server.screens.snapshot()
         signature = (tuple((p.get("id"), p.get("name"), p.get("online")) for p in people),
                      tuple((s.get("id"), s.get("name"), s.get("ready"), s.get("state"))
                            for s in screens))

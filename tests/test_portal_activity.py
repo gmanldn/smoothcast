@@ -430,3 +430,69 @@ def test_failed_early_cast_fallback_clears_deduplication(tmp_path, raises):
     assert upload_id not in window._portal_accepted_uploads
     assert upload_id not in window._portal_cast_uploads
     uploads.close()
+
+
+def test_portal_activity_snapshot_is_single_flight_and_fenced(monkeypatch):
+    _require_usable_gi()
+    import cast_portal_host
+
+    jobs, rendered, reads = [], [], []
+    def submit(work, done=None, failed=None, **kwargs):
+        jobs.append((work, done, failed))
+        assert kwargs["domain"] == "background"
+        return True
+
+    monkeypatch.setattr(cast_portal_host.Async, "run", submit)
+    def snapshot(value):
+        reads.append(value)
+        return value
+
+    portal = SimpleNamespace(
+        uploads=SimpleNamespace(snapshot=lambda: snapshot([])),
+        server=SimpleNamespace(room=SimpleNamespace(snapshot=lambda: snapshot({"participants": []})),
+                               screens=SimpleNamespace(snapshot=lambda: snapshot([]))),
+        peers=SimpleNamespace(snapshot=lambda: snapshot([])),
+        peer_discovery_available=True,
+    )
+    window = SimpleNamespace(_portal=portal, _closing=False, portal_activity_label=object())
+    controller = cast_portal_host.PortalHostController(window)
+    monkeypatch.setattr(controller, "_apply_portal_activity", rendered.append)
+
+    assert controller._refresh_portal_activity()
+    assert controller._refresh_portal_activity()
+    assert not reads and len(jobs) == 1  # GTK never takes snapshot locks
+    work, done, failed = jobs.pop()
+    result = work()
+    assert len(reads) == 4
+    window._portal = object()
+    done(result)
+    assert not rendered  # a late snapshot cannot overwrite replacement room
+    window._portal = portal
+    assert controller._refresh_portal_activity()
+    work, done, failed = jobs.pop()
+    done(work())
+    assert len(rendered) == 1
+    assert controller._refresh_portal_activity()
+    jobs.pop()[2]("busy")
+    assert controller._refresh_portal_activity()
+    work, done, failed = jobs.pop()
+    window._closing = True
+    done(work())
+    assert len(rendered) == 1
+
+
+def test_portal_activity_rejected_worker_retries(monkeypatch):
+    _require_usable_gi()
+    import cast_portal_host
+
+    calls = []
+    def reject(*args, **kwargs):
+        calls.append(1)
+        return False
+
+    monkeypatch.setattr(cast_portal_host.Async, "run", reject)
+    window = SimpleNamespace(_portal=object(), _closing=False, portal_activity_label=object())
+    controller = cast_portal_host.PortalHostController(window)
+    assert controller._refresh_portal_activity()
+    assert controller._refresh_portal_activity()
+    assert calls == [1, 1] and controller._activity_flight is None
