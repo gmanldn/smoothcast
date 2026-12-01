@@ -57,6 +57,24 @@ def spawn_bounce(source: Path, *, handoff: bool, delay: float = 0.0) -> bool:
     return True
 
 
+class UnavailableRunner:
+    """An installed updater that could not be initialised; never use Git here."""
+
+    def __init__(self, channel: str, message: str) -> None:
+        self.channel = channel
+        self.message = message
+
+    def snapshot(self) -> dict:
+        return {"state": "blocked", "message": self.message, "behind": 0,
+                "channel": self.channel, "can_update": False, "target_version": None}
+
+    def check(self) -> dict:
+        return self.snapshot()
+
+    def apply(self, *, confirmed: bool = False) -> dict:
+        return {"ok": False, "message": self.message}
+
+
 class UpdateRunner:
     def __init__(self, repo, *, channel: str = "develop", verify: bool = False,
                  busy=lambda: False, quit_app=lambda: None, relaunch=None, git=_git,
