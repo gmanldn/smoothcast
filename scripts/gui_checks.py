@@ -96,7 +96,7 @@ def _demo_runtime(stack, env: dict[str, str], holder: dict):
     runtime = stack.enter_context(demo_runtime.demo_runtime(receiver_factory=factory))
     # Pace HLS consumption so the journey can pause/seek/stop a live stream
     # instead of the fake fetching all segments instantly (#1987).
-    holder["receiver"].slow_segments(0.8)
+    holder["receiver"].slow_segments(4.0)
     env.update(runtime.environment())
     env.setdefault("PYTHONUSERBASE", site.getuserbase())
     env.pop("SMOOTHCAST_CAST_BACKEND", None)
