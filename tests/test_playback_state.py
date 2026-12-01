@@ -133,3 +133,61 @@ def test_catt_nested_metadata_title_rejects_another_apps_media():
     assert not playback_state.direct_session_matches(other, "My film.mkv")
     ours = dict(other, media_metadata={"title": "My film.mkv"})
     assert playback_state.direct_session_matches(ours, "My film.mkv")
+
+
+@pytest.mark.parametrize("url", [
+    "https://www.youtube.com/watch?v=abcdefghijk",
+    "https://youtube.com/watch?v=abcdefghijk",
+    "https://youtu.be/abcdefghijk",
+])
+def test_external_public_video_identity(url):
+    assert playback_state.external_public_video_id({"content_id": url}) == "abcdefghijk"
+
+
+@pytest.mark.parametrize("url", [
+    "http://youtu.be/abcdefghijk",
+    "https://youtu.be/abcdefghijk?token=secret",
+    "https://youtube.com/watch?v=abcdefghijk&v=lmnopqrstuv",
+    "https://youtube.com.evil.example/watch?v=abcdefghijk",
+    "https://user:secret@youtube.com/watch?v=abcdefghijk",
+    "http://127.0.0.1/private",
+    "https://youtu.be/abc",
+    "https://youtu.be/abcdef\nghijk",
+])
+def test_external_public_video_identity_rejects_untrusted_urls(url):
+    assert playback_state.external_public_video_id({"content_id": url}) is None
+
+
+def test_external_duration_is_display_only_and_receiver_wins():
+    info = {"content_id": "https://youtu.be/abcdefghijk", "current_time": 12}
+    resolved = ("generation-1", "abcdefghijk", 100.0)
+    assert playback_state.external_display_duration(
+        info, generation="generation-1", resolved=resolved) == (100.0, "provider")
+    assert playback_state.external_runtime(info) is None
+    assert playback_state.external_display_duration(
+        dict(info, duration=80), generation="generation-1", resolved=resolved) == (80.0, "receiver")
+    assert playback_state.external_display_duration(
+        dict(info, stream_type="LIVE"), generation="generation-1", resolved=resolved) == (0.0, "live")
+    for stale in (("generation-2", "abcdefghijk", 100.0),
+                  ("generation-1", "lmnopqrstuv", 100.0),
+                  ("generation-1", "abcdefghijk", float("nan")),
+                  ("generation-1", "abcdefghijk", 10.0),
+                  ("generation-1", "abcdefghijk", True), ()):
+        assert playback_state.external_display_duration(
+            info, generation="generation-1", resolved=stale) == (0.0, "unknown")
+
+
+def test_external_provider_duration_does_not_invent_elapsed_time(monkeypatch):
+    import position_tracker
+    now = [100.0]
+    monkeypatch.setattr(position_tracker.time, "monotonic", lambda: now[0])
+    info = {"content_id": "https://youtu.be/abcdefghijk", "current_time": 12}
+    opts = {"generation": "g1", "resolved": ("g1", "abcdefghijk", 60.0)}
+    playing = playback_state.external_display_clock(info, "PLAYING", **opts)
+    paused = playback_state.external_display_clock(info, "PAUSED", **opts)
+    unknown = playback_state.external_display_clock(
+        {"content_id": info["content_id"]}, "PLAYING", **opts)
+    now[0] = 105.0
+    assert playing.duration == 60 and playing.value() == 17
+    assert paused.value() == 12
+    assert unknown.duration == 60 and unknown.value() is None
