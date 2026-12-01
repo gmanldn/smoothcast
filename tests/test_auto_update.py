@@ -1839,3 +1839,38 @@ def test_pending_launch_checks_exact_generation_and_does_not_reap(tmp_path, monk
     monkeypatch.setattr(launch, "gui_instances", lambda **kw: [456])
     assert not A.resume_pending_launch(tmp_path, TIP)
     assert calls == [tmp_path]
+
+
+def test_managed_selection_preserves_verified_previous_generation(tmp_path, monkeypatch):
+    import managed_activation
+
+    repo, first = _candidate_repo(tmp_path)
+    installed, _runtime = _managed_install(tmp_path)
+    _green_probe(monkeypatch)
+    assert A.install_generation(installed, repo, first)
+    journal = managed_activation.pending_transaction(installed)
+    managed_activation.acknowledge(installed, journal["txn"], first)
+    (repo / "src" / "cast_control.py").write_text("# second release\n", encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "second release")
+    second = _git(repo, "rev-parse", "HEAD").stdout.strip()
+    assert A.install_generation(installed, repo, second)
+    assert A.managed_running_commit(installed) == second
+    (installed / "releases" / second / "leftover.txt").write_text("unexpected")
+    assert A.managed_running_commit(installed) == first
+    assert A.selected_revision(installed) == first
+    assert A.launched_app(installed) == installed / "releases" / first / "src" / "cast_control.py"
+
+
+def test_running_previous_primary_is_recognised_even_when_current_selected(tmp_path, monkeypatch):
+    import launch
+    import managed_activation
+
+    current, previous = "b" * 40, "c" * 40
+    old_path = tmp_path / "releases" / previous / "src" / "cast_control.py"
+    monkeypatch.setattr(A, "managed_running_commit", lambda root: current)
+    monkeypatch.setattr(managed_activation, "read_active",
+                        lambda root: {"current": current, "previous": previous})
+    monkeypatch.setattr(launch, "gui_instances",
+                        lambda **kw: [4321] if kw.get("target") == old_path else [])
+    assert A.installation_primaries(tmp_path) == [4321]
