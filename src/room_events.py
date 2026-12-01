@@ -43,7 +43,12 @@ def apply(state: QueueState, event: Event) -> None:
     if event.kind == "added":
         state.items.extend(event.data)
     elif event.kind == "removed":
-        del state.items[event.data[0]]
+        if len(event.data) == 1:
+            del state.items[event.data[0]]
+        else:
+            removed = set(event.data)
+            state.items[:] = [item for index, item in enumerate(state.items)
+                              if index not in removed]
     elif event.kind == "moved":
         src, dst = event.data
         state.items.insert(dst, state.items.pop(src))
@@ -160,6 +165,15 @@ class QueueStore:
             index = args[0]
             if 0 <= index < len(items):
                 yield Event(seq, "removed", (index,))
+        elif kind == "remove_many":
+            requested = tuple(dict.fromkeys(args[0]))
+            positions = {path: index for index, path in enumerate(items)}
+            indices = sorted(
+                (positions[path] for path in requested if path in positions),
+                reverse=True,
+            )
+            if indices:
+                yield Event(seq, "removed", tuple(indices))
         elif kind == "move":
             src, dst = args
             if 0 <= src < len(items) and 0 <= dst < len(items) and src != dst:

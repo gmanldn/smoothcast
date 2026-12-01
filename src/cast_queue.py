@@ -477,7 +477,8 @@ class QueueController:
         active_button = check_buttons.get(active)
         if active_button is not None and active_button.get_active():
             active_button.set_active(False)
-        count = sum(path in w.queue and path != active for path in selected)
+        queued = set(w.queue)
+        count = sum(path in queued and path != active for path in selected)
         button.set_label(f"Remove ({count})")
         button.set_sensitive(bool(count) and not w.busy and not w._closing)
         button.set_tooltip_text(
@@ -491,19 +492,44 @@ class QueueController:
         selected: set[str] = getattr(w, "_queue_bulk_selected_paths", set())
         active = (w.now_playing if
                   ((w.session is not None and w.session.state is not None) or w.external) else None)
+        before = list(w.queue)
+        selected_index = w.selected_index
+        selected_path = (before[selected_index]
+                         if selected_index is not None and 0 <= selected_index < len(before)
+                         else None)
+        queue_positions = {path: index for index, path in enumerate(before)}
         paths = sorted(
-            (path for path in selected if path in w.queue and path != active),
-            key=w.queue.index, reverse=True,
+            (path for path in selected if path in queue_positions and path != active),
+            key=queue_positions.__getitem__, reverse=True,
         )
-        removed = 0
-        for path in paths:
-            if path in w.queue and w._remove_queue(w.queue.index(path)):
-                removed += 1
-        selected.difference_update(paths)
+        if not paths:
+            w._refresh_bulk_queue_remove()
+            return False
+        events = self._submit_queue("remove_many", paths)
+        if not any(event.kind == "removed" for event in events):
+            return False
+        removed_paths = set(before).difference(w.queue)
+        if selected_path in w.queue:
+            w.selected_index = w.queue.index(selected_path)
+        elif selected_index is None or not w.queue:
+            w.selected_index = None
+        else:
+            removed_before = sum(
+                queue_positions[path] < selected_index
+                for path in removed_paths if path in queue_positions
+            )
+            w.selected_index = min(selected_index - removed_before, len(w.queue) - 1)
+        if w.now_playing in removed_paths and not (
+                w.session is not None and w.session.state is not None or w.external):
+            w.now_playing = None
+        w._retire_unqueued_preview()
+        selected.difference_update(removed_paths)
+        w._rebuild_queue()
+        w._prewarm_queue_media()
         w._refresh_bulk_queue_remove()
-        if removed:
-            w.toast(f"Removed {removed} selected queue item{'s' if removed != 1 else ''}")
-        return bool(removed)
+        removed = len(removed_paths)
+        w.toast(f"Removed {removed} selected queue item{'s' if removed != 1 else ''}")
+        return True
 
 
     def _on_queue_selected(self, _list, row) -> None:
