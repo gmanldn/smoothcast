@@ -95,3 +95,15 @@ must not be triggered by agents unless explicitly requested.
 
 For active agent coordination see [workflow](agents/workflow.md). For the
 uncompleted P0 transactional updater see [#579](https://github.com/gmanldn/smoothcast/issues/579).
+
+### Lightweight deployment identity gate
+
+Every candidate develop tip must advance exactly one release relative to its
+first parent, inherit the PR's exact version file at merge, and have a
+non-regressing committer timestamp. An unchanged-version integration cannot
+receive a successful deployment verdict, even if the PR was merged by an old
+client. This check applies to the integrated tip, not private source commits
+or historical pre-policy integrations. PATCH qualification does not wait for
+the full test suite. A subsequent valid versioned integration can qualify
+without rewriting old history. The required pre-merge GitHub status rule
+remains necessary to prevent invalid integration in the first place.

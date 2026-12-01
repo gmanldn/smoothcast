@@ -1,6 +1,7 @@
 """Regression tests for read-only, multi-agent version history validation."""
 from __future__ import annotations
 
+import datetime
 import importlib.util
 from pathlib import Path
 import subprocess
@@ -17,6 +18,57 @@ spec.loader.exec_module(guard)
 
 def source(major=1, minor=2, patch=1):
     return f"MAJOR = {major}\nMINOR = {minor}\nPATCH = {patch}\n"
+
+
+class ReleaseIdentityMonotonicityTests(unittest.TestCase):
+    """#1897: a newer released build never has an earlier date or a reused word.
+
+    Released builds are the first-parent commits that change ``src/version.py``.
+    Codename semantics are unchanged - still the repository's disposable
+    SHA-derived alias - but a released build must always advance in version and
+    date and must introduce a new word, so identity never goes backwards.
+    """
+
+    WINDOW = 40
+
+    @staticmethod
+    def _git(*args: str) -> str:
+        return subprocess.run(["git", *args], capture_output=True, text=True, check=True,
+                              cwd=Path(__file__).resolve().parents[1]).stdout.strip()
+
+    @staticmethod
+    def _when(value: str):
+        return datetime.datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+    def _released_builds(self) -> list[tuple[tuple[int, int, int], object, str | None]]:
+        import sys
+
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+        import commit_identity
+
+        builds = []
+        for revision in self._git("log", "--first-parent", f"-{self.WINDOW}", "--format=%H",
+                                  "HEAD", "--", "src/version.py").splitlines():
+            try:
+                version = guard.parse_version(self._git("show", f"{revision}:src/version.py"))
+            except (guard.VersionHistoryError, subprocess.CalledProcessError):
+                continue                      # historical or unreadable format: not our window
+            date = self._when(self._git("show", "-s", "--format=%cI", revision))
+            builds.append((version, date, commit_identity.codename(revision)))
+        return builds
+
+    def test_released_builds_advance_in_version_date_and_word(self):
+        builds = self._released_builds()
+        if len(builds) < 2:
+            self.skipTest("checkout is too shallow to judge release ordering")
+        for newer, older in zip(builds, builds[1:]):
+            with self.subTest(release=newer[0]):
+                self.assertGreater(newer[0], older[0], "release version went backwards")
+                self.assertGreaterEqual(newer[1], older[1], "release date went backwards")
+                if newer[2] is not None and older[2] is not None:
+                    self.assertNotEqual(newer[2], older[2], "release word was reused")
+        words = [word for _version, _date, word in builds if word is not None]
+        self.assertEqual(len(words), len(set(words)), "a release word repeated in the window")
 
 
 class VersionHistoryTests(unittest.TestCase):
@@ -135,6 +187,42 @@ class TicketPatchHistoryTests(unittest.TestCase):
         self.assertEqual(commands.count("rev-parse"), 1)
         self.assertEqual(commands.count("cat-file"), 2)
         self.assertEqual(len(commands), 5)
+
+    def test_integrated_tip_must_advance_version(self):
+        unchanged = self.commit(1, "unversioned source")
+        with self.assertRaisesRegex(guard.VersionHistoryError, "must advance exactly one"):
+            guard.check_integrated_tip(unchanged)
+        fresh = self.commit(2, "fresh version")
+        guard.check_integrated_tip(fresh)
+        jumped = self.commit(4, "skipped release")
+        with self.assertRaisesRegex(guard.VersionHistoryError, "must advance exactly one"):
+            guard.check_integrated_tip(jumped)
+
+    def test_integrated_merge_inherits_exact_pr_version(self):
+        main = self.git("rev-parse", "--abbrev-ref", "HEAD")
+        self.git("checkout", "-qb", "candidate")
+        self.commit(1, "source work", extra=True)
+        self.commit(2, "version allocation")
+        self.git("checkout", "-q", main)
+        self.git("merge", "--no-ff", "-qm", "integrate candidate", "candidate")
+        tip = self.git("rev-parse", "HEAD")
+        guard.check_integrated_tip(tip)
+        (self.root / "src/version.py").write_text(source(patch=2) + "# changed at merge\n")
+        self.git("add", "src/version.py")
+        self.git("commit", "--amend", "--no-edit")
+        with self.assertRaisesRegex(guard.VersionHistoryError, "differs from the PR version"):
+            guard.check_integrated_tip(self.git("rev-parse", "HEAD"))
+
+    def test_integrated_timestamp_cannot_regress(self):
+        tip = self.commit(2, "fresh version")
+        real_git = self.git
+        def older_commit(*args, **kwargs):
+            if args == ("show", "-s", "--format=%ct", tip):
+                return "0"
+            return real_git(*args, **kwargs)
+        with mock.patch.object(guard, "git", older_commit):
+            with self.assertRaisesRegex(guard.VersionHistoryError, "timestamp regressed"):
+                guard.check_integrated_tip(tip)
 
     def test_missing_version_blob_fails_closed(self):
         self.git("rm", "src/version.py")

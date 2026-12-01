@@ -140,6 +140,8 @@ class MeshFeed:
         self._cond = threading.Condition(threading.RLock())
         self._ring: deque[tuple[int, bytes]] = deque(maxlen=max(2, history))
         self._n = 0
+        self._published_view = publisher.view
+        self._snapshot_cache: tuple[int, MeshView, str | None, bytes] | None = None
         self._streams: list[Stream] = []
         self._max = max_streams
         self._sub = publisher.subscribe(limit=256, on_ready=self.pump)
@@ -157,6 +159,9 @@ class MeshFeed:
                     self._append("delta", body)
                 else:
                     self._n += 0            # a snapshot request is served on demand
+            # Bind a snapshot to the event cursor actually published by
+            # this feed, not a newer view waiting for pump to acquire the lock.
+            self._published_view = self._publisher.view
             self._cond.notify_all()
 
     def _append(self, kind: str, body: dict[str, Any]) -> None:
@@ -165,11 +170,10 @@ class MeshFeed:
         frame = (f"id: {self.generation}:{self._n}\nevent: mesh\ndata: {data}\n\n").encode()
         self._ring.append((self._n, frame))
 
-    def _snapshot_frame(self) -> bytes:
-        data = json.dumps({"type": "snapshot",
-                           **guest_snapshot(self._publisher.view, self._primary())},
+    def _snapshot_frame(self, view: MeshView, primary: str | None, cursor: int) -> bytes:
+        data = json.dumps({"type": "snapshot", **guest_snapshot(view, primary)},
                           separators=(",", ":"))
-        return (f"id: {self.generation}:{self._n}\nevent: mesh\ndata: {data}\n\n").encode()
+        return (f"id: {self.generation}:{cursor}\nevent: mesh\ndata: {data}\n\n").encode()
 
     # -- consumer side -------------------------------------------------------------------
     def open(self, key: str, last_event_id: str | None = None) -> Stream:
@@ -191,9 +195,20 @@ class MeshFeed:
     def _collect(self, cursor: int, snapshot: bool) -> tuple[list[bytes], int, bool]:
         with self._cond:
             oldest = self._ring[0][0] if self._ring else self._n + 1
-            if snapshot or (cursor < self._n and cursor < oldest - 1):
-                return [self._snapshot_frame()], self._n, False
-            return [frame for n, frame in self._ring if n > cursor], self._n, False
+            if not (snapshot or (cursor < self._n and cursor < oldest - 1)):
+                return [frame for n, frame in self._ring if n > cursor], self._n, False
+            cursor, view, primary = self._n, self._published_view, self._primary()
+            cached = self._snapshot_cache
+            if cached is not None and cached[0] == cursor and cached[1] is view and cached[2] == primary:
+                return [cached[3]], cursor, False
+        # Guest projection and JSON encoding must not hold the condition
+        # needed by the control thread. A later publication is replayed from
+        # the captured cursor (or gap recovery), never silently skipped.
+        frame = self._snapshot_frame(view, primary, cursor)
+        with self._cond:
+            if self._n == cursor and self._published_view is view:
+                self._snapshot_cache = (cursor, view, primary, frame)
+        return [frame], cursor, False
 
     def _wait(self, stream: Stream, timeout: float) -> bool:
         with self._cond:

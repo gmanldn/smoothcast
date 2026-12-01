@@ -298,14 +298,97 @@ def _cancel_apply(handle) -> bool:
     return True
 
 
+APPLY_UNIT_PREFIX = "smoothcast-update-apply"
+SCOPED_READY_TIMEOUT = 30.0
+
+
+def _user_manager_group() -> str | None:
+    """This process's cgroup path, so we only escape a session-managed scope."""
+    try:
+        for line in Path("/proc/self/cgroup").read_text(encoding="utf-8").splitlines():
+            _hierarchy, _sep, path = line.partition(":")
+            if path:
+                return path
+    except OSError:
+        return None
+    return None
+
+
+def _scoped_command(unit: str, command: list[str]) -> list[str] | None:
+    """Run the helper in its own transient unit so the app's exit cannot kill it.
+
+    The desktop launcher starts the app inside a ``systemd-run --scope`` unit
+    (setup/launch.py). Stopping that scope kills every process in its control
+    group, including a helper spawned with only ``start_new_session`` — which is
+    why pressing Upgrade stopped the app and never brought it back (#1879). Its
+    own ``--unit`` gives the helper a separate control group and the user
+    manager's environment, exactly as the update timer relaunches the app.
+    """
+    import shutil
+    if not sys.platform.startswith("linux") or shutil.which("systemd-run") is None:
+        return None
+    group = _user_manager_group()
+    if group is None or not group.startswith("/user.slice/"):
+        return None
+    return ["systemd-run", "--user", "--collect", "--quiet", f"--unit={unit}",
+            f"--setenv=PYTHONPATH={os.environ.get('PYTHONPATH', '')}", "--", *command]
+
+
+def _unit_active(unit: str, *, run=subprocess.run, sleep=None) -> bool:
+    if sleep is None:
+        import time as _time
+        sleep = _time.sleep
+    try:
+        done = run(["systemctl", "--user", "is-active", "--quiet", unit],
+                   stdin=subprocess.DEVNULL, capture_output=True, timeout=10, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return done.returncode == 0
+
+
+def _stop_unit(unit: str, *, run=subprocess.run) -> None:
+    try:
+        run(["systemctl", "--user", "stop", unit], stdin=subprocess.DEVNULL,
+            capture_output=True, timeout=30, check=False)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def _spawn_scoped(root: Path, command: list[str], env: dict, *, unit: str) -> ApplyHandle | None:
+    """Prefer a helper inside its own unit; ``None`` means fall back to the pipe path."""
+    import time
+    scoped = _scoped_command(unit, command)
+    if scoped is None:
+        return None
+    try:
+        child = subprocess.Popen(scoped, cwd=str(root), stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                 start_new_session=True, env=env)
+    except OSError:
+        return None
+    deadline = time.monotonic() + SCOPED_READY_TIMEOUT
+    while time.monotonic() < deadline:
+        if _unit_active(unit):
+            return ApplyHandle(unit=unit)
+        if child.poll() is not None:
+            break                      # systemd-run refused: fall back to the direct helper
+        time.sleep(0.1)
+    _stop_unit(unit)
+    return None
+
+
 class ApplyHandle:
     """Own the detached helper until the GUI either quits or cancels it."""
 
-    def __init__(self, process) -> None:
+    def __init__(self, process=None, *, unit: str | None = None) -> None:
         self.process = process
+        self.unit = unit
 
     def cancel(self) -> None:
-        if self.process.poll() is not None:
+        if self.unit is not None:
+            _stop_unit(self.unit)
+            return
+        if self.process is None or self.process.poll() is not None:
             return
         self.process.terminate()
         try:
@@ -327,17 +410,21 @@ def spawn_apply(root: Path, tip: str, pid: int, *,
         return False
     if not sys.platform.startswith("linux"):
         return False  # installed updater CLI is Linux-only
-    import select
+    command = [sys.executable, str(script), "--installed", str(root), "--apply", tip,
+               "--wait-pid", str(pid)]
     env = dict(os.environ)
     env['PYTHONPATH'] = os.pathsep.join((str(source / 'setup'), str(source / 'src')))
     env.pop('PYTHONHOME', None)
+    scoped = _spawn_scoped(root, command, env, unit=f"{APPLY_UNIT_PREFIX}-{os.getpid()}")
+    if scoped is not None:
+        return scoped
+    import select
     reader, writer = os.pipe()
     child = None
     try:
         try:
             child = subprocess.Popen(
-                [sys.executable, str(script), "--installed", str(root), "--apply", tip,
-                 "--wait-pid", str(pid), "--ready-fd", str(writer)],
+                [*command, "--ready-fd", str(writer)],
                 cwd=str(root), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL, start_new_session=True, pass_fds=(writer,), env=env)
         finally:

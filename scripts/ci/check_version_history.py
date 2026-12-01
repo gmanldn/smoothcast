@@ -232,13 +232,47 @@ def check_range(before: str, after: str) -> int:
     return checked
 
 
+def check_integrated_tip(tip: str) -> None:
+    """A deployable develop tip must advance its first-parent version.
+
+    Do not apply this to private source commits or historical pre-policy
+    integrations. The existing range guard still checks their transitions.
+    """
+    if not _SHA.fullmatch(tip):
+        raise VersionHistoryError("integrated tip must be a full Git SHA")
+    raw = git("rev-list", "--parents", "-n", "1", tip)
+    parents = (raw or "").split()
+    if not parents or parents[0] != tip or len(parents) not in (2, 3):
+        raise VersionHistoryError("expected an integrated commit with one or two parents")
+    if any(not _SHA.fullmatch(sha) for sha in parents):
+        raise VersionHistoryError("invalid integrated commit metadata")
+    base = parents[1]
+    old, new = revision_version(base), revision_version(tip)
+    if new <= old or not valid_transition(old, new):
+        raise VersionHistoryError(f"integrated tip must advance exactly one release: {old} -> {new}")
+    # A merge from the source-bound PR must not discard or edit its version.
+    if len(parents) == 3:
+        if git("rev-parse", f"{tip}:{VERSION_FILE}") != git(
+                "rev-parse", f"{parents[2]}:{VERSION_FILE}"):
+            raise VersionHistoryError("integrated version differs from the PR version")
+    try:
+        stamps = [int(git("show", "-s", "--format=%ct", sha) or "") for sha in parents]
+    except ValueError as exc:
+        raise VersionHistoryError("invalid integrated committer timestamp") from exc
+    if stamps[0] < max(stamps[1:]):
+        raise VersionHistoryError("integrated committer timestamp regressed")
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--before", required=True)
     p.add_argument("--after", required=True)
+    p.add_argument("--integrated-tip", action="store_true", help="require a fresh release at the integrated develop tip")
     args = p.parse_args(argv)
     try:
         checked = check_range(args.before, args.after)
+        if args.integrated_tip:
+            check_integrated_tip(args.after)
     except VersionHistoryError as exc:
         print(f"VERSION HISTORY INVALID: {exc}", file=sys.stderr)
         return 1

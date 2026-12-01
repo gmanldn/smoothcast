@@ -33,6 +33,7 @@ from mesh_ports import Datagram
 GROUP = "239.255.83.67"
 READ_SIZE = 1024                   # larger than MAX_DATAGRAM so oversize is detectable
 MAX_TIMERS_PER_TURN = 64
+ROUTINE_SLICE_S = 0.005
 MAX_URGENT_PENDING = 16
 MAX_URGENT_PER_TURN = 8
 HEALTH_STALL_S = 5.0
@@ -221,10 +222,15 @@ class MeshLoop:
                 # Yield to socket readers between batches of due timers.
                 # Leave remaining timers in the heap; their due time forces
                 # the next select to be non-blocking, preserving ordering.
-                for _ in range(MAX_TIMERS_PER_TURN):
+                deadline = now + ROUTINE_SLICE_S
+                for index in range(MAX_TIMERS_PER_TURN):
                     if not self._running:
                         return
                     with self._lock:
+                        # Always allow one routine timer per turn. Yield the
+                        # remaining batch on urgent admission or time budget.
+                        if index and (self._urgent or time.monotonic() >= deadline):
+                            break
                         if not self._heap or self._heap[0][0] > now:
                             break
                         _when, _n, timer, callback = heapq.heappop(self._heap)
@@ -395,8 +401,9 @@ class UdpTransport:
             self.send_errors += 1
 
     def _read(self, sock: socket.socket, multicast: bool) -> None:
-        for _ in range(64):                          # bound work per wakeup
-            if self.closed:
+        deadline = time.monotonic() + ROUTINE_SLICE_S
+        for index in range(64):                     # bound count and wall time
+            if self.closed or (index and time.monotonic() >= deadline):
                 return
             try:
                 data, (source, _port) = sock.recvfrom(READ_SIZE)
