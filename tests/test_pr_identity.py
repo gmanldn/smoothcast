@@ -9,6 +9,7 @@ import os
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
 import check_pr_identity as guard
+from ship_patch import shipment_source, MARKER
 
 
 class PRIdentityTests(unittest.TestCase):
@@ -39,7 +40,15 @@ class PRIdentityTests(unittest.TestCase):
 
     def test_ticket_on_current_base(self):
         Path("feature").write_text("code")
-        guard.validate(self.base, self.commit("ticket"), "sc/issue-1-test")
+        source = self.commit("ticket")
+        path = Path("src/version.py")
+        path.write_text(shipment_source(path.read_text(), source))
+        guard.validate(self.base, self.commit(f"chore(version): advance shipment PATCH {MARKER}"), "sc/issue-1-test")
+
+    def test_unversioned_source_refused(self):
+        Path("feature").write_text("code")
+        with self.assertRaisesRegex(guard.VersionHistoryError, "fresh source-bound PATCH"):
+            guard.validate(self.base, self.commit("ticket"), "sc/issue-1-test")
 
     def test_stale_ticket_refused(self):
         Path("feature").write_text("code")
@@ -58,7 +67,8 @@ class PRIdentityTests(unittest.TestCase):
                 guard.validate(self.base, self.commit("invalid ticket"), "sc/issue-1-test")
 
     def test_release_exact_increment(self):
-        self.version(847)
+        path = Path("src/version.py")
+        path.write_text(shipment_source(path.read_text(), self.base))
         guard.validate(self.base, self.commit("release"), "sc/release-patch-test")
 
     def test_release_with_other_files_refused(self):
@@ -69,8 +79,11 @@ class PRIdentityTests(unittest.TestCase):
 
     def test_older_committer_date_refused(self):
         Path("feature").write_text("code")
+        source = self.commit("ticket")
+        path = Path("src/version.py")
+        path.write_text(shipment_source(path.read_text(), source))
         with patch.dict(os.environ, {"GIT_COMMITTER_DATE": "2000-01-01T00:00:00Z"}):
-            head = self.commit("older")
+            head = self.commit(f"chore(version): advance shipment PATCH {MARKER}")
         with self.assertRaisesRegex(guard.VersionHistoryError, "date is older"):
             guard.validate(self.base, head, "sc/issue-1-test")
 

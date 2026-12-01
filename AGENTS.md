@@ -31,13 +31,16 @@ automated tests remain). `scripts/ticket_digest.py --next` is not claim-aware.
 
 ## Version and journal (P0)
 
-Canonical SemVer lives in `src/version.py` and changes only in a dedicated,
-serialised release PR from current `develop`. Automatic PATCH follows source
-integration (coalesced batches); ticket PRs never edit version or changelog. `python3 sc.py --version` prints the running version. Each integrated
-build is identified by its immutable Git commit SHA, timestamp and codename.
-Generate the current journal with
-`python3 scripts/ci/changelog.py --revision origin/develop`. MINOR/MAJOR are
-owner-directed; `main` remains manual. See [journal rules](docs/CHANGELOG.md).
+Canonical SemVer lives in `src/version.py`. Every integrated ticket PR must
+advance exactly one PATCH, allocated as the final version-only commit by
+`agent.py ship` after optional checks. Hosted agents use the same exact
+`shipment_source(base, source_SHA)` and subject (see workflow). A unique
+source SHA allocation fence prevents concurrent identical numeric bumps
+silently merging. Rebase/reallocate only the agent's generated tail after
+a race. The old batched writer is manual recovery only. Each build retains
+immutable SHA, actual commit date and a two-word mnemonic. Main and
+MINOR/MAJOR remain owner-directed. Generate the journal with
+`python3 scripts/ci/changelog.py --revision origin/develop`.
 
 
 ## Product and quality (P0)

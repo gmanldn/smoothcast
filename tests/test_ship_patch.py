@@ -164,6 +164,27 @@ class PatchShipTests(unittest.TestCase):
             self.worker1, self.fetch(self.worker1), 583))
         self.assertEqual(ship_patch.parsed(p.read_text()), (1, 2, 52))
 
+    def test_two_pr_candidates_same_patch_conflict_and_retry(self):
+        self.pending_code(self.worker1, "first")
+        self.pending_code(self.worker2, "second")
+        base = self.fetch(self.worker1)
+        self.assertEqual(base, self.fetch(self.worker2))
+        first = ship_patch.assign_shipment_patch(self.worker1, base)
+        second = ship_patch.assign_shipment_patch(self.worker2, base)
+        self.assertNotEqual(first, second)
+        self.git(self.worker1, "push", "origin", "HEAD:develop")
+        latest = self.fetch(self.worker2)
+        result = subprocess.run(["git", "merge", "--no-commit", "origin/develop"],
+                                cwd=self.worker2, capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.git(self.worker2, "merge", "--abort")
+        self.assertTrue(ship_patch.recover_private_patch(self.worker2, latest))
+        self.git(self.worker2, "rebase", "origin/develop")
+        ship_patch.assign_shipment_patch(self.worker2, latest)
+        self.assertEqual(ship_patch.parsed((self.worker2 / "src/version.py").read_text()), (1, 2, 53))
+        self.assertTrue((self.worker2 / "first.txt").exists())
+        self.assertTrue((self.worker2 / "second.txt").exists())
+
     def test_patch_parser_and_bounds(self):
         self.assertEqual(ship_patch.parsed("MAJOR = 1\nMINOR = 2\nPATCH = 7\n"),
                          (1, 2, 7))
