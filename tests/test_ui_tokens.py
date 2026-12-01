@@ -87,7 +87,7 @@ def test_room_sections_exist_on_both_surfaces_or_state_the_gap():
 def test_web_home_is_first_without_reordering_gtk_tabs():
     nav = ui_tokens.web_room_nav_html()
     assert re.findall(r'href="#([^"]+)"', nav) == [
-        "homePanel", "screensPanel", "peoplePanel", "meshPanel",
+        "homePanel", "queuePanel", "screensPanel", "peoplePanel", "meshPanel",
         "advancedPanel", "findPanel",
     ]
     assert nav in portal._HTML

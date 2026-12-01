@@ -56,11 +56,12 @@ def test_home_is_the_default_dashboard_pane_with_unique_ids():
     assert len(page.ids) == len(set(page.ids)), "duplicate ids break DOM binding"
     assert page.tags["homePanel"] == "section"
     assert page.parent["homePanel"] == "dashboard"
-    # #1002 nests playback and the queue in the responsive home workspace.
+    # Home and Queue are independently routed dashboard siblings.
     assert "homePanel" in page.ancestors["playback"]
-    assert "homePanel" in page.ancestors["queuePanel"]
+    assert page.parent["queuePanel"] == "dashboard"
+    assert "homePanel" not in page.ancestors["queuePanel"]
     assert page.parent["screensPanel"] == "dashboard"
-    assert '<a href="#queuePanel">Queue</a>' not in portal._HTML
+    assert '<a href="#queuePanel">Queue</a>' in portal._HTML
     assert page.tags["homeHeading"] == "h2"
     assert '<a href="#playback">Now Playing</a>' not in portal._HTML
     assert 'id="homeHeading" tabindex="-1"' in portal._HTML
@@ -74,7 +75,7 @@ def test_home_pane_has_a_nav_entry_and_the_four_workflow_actions():
         assert f'id="{action_id}"' in html
     assert html.count('class="home-action"') == 4
     # Every action carries a native tooltip explaining the workflow step.
-    segment = html[html.index('class="home-actions"'):html.index("</div>\n<section id=\"queuePanel\"")]
+    segment = html[html.index('class="home-actions"'):html.index('<div class="home-grid">')]
     assert segment.count("title=") == 4
 
 
@@ -170,7 +171,7 @@ def test_default_view_is_home_and_every_panel_is_a_blade():
     html = portal._HTML
     assert ("#dashboard:not([data-room-blade])>:not(nav):not(#errorDash)"
             ":not(#homePanel){display:none}") in html
-    for panel in ("homePanel", "peoplePanel",
+    for panel in ("homePanel", "queuePanel", "peoplePanel",
                   "screensPanel", "meshPanel", "findPanel",
                   "advancedPanel"):
         assert f'#dashboard[data-room-blade="{panel}"]' in html
@@ -199,14 +200,14 @@ def test_sync_home_blades_and_clears_back_to_home():
 const location={hash:""},document={activeElement:null};
 const make=(id,blade=null)=>({id,attrs:{},scrolls:0,focuses:0,closest(){return blade||null},contains(x){return x===this||x?.parent===this},scrollIntoView(){this.scrolls++},focus(){this.focuses++;document.activeElement=this},setAttribute(k,v){this.attrs[k]=v},removeAttribute(k){delete this.attrs[k]},getAttribute(k){return this.attrs[k]??null}});
 const home=make("homePanel"),queue=make("queuePanel"),upload=make("uploadCard"),people=make("peoplePanel"),mesh=make("meshPanel"),find=make("findPanel");
-home.closest=()=>home;queue.closest=()=>home;queue.parent=home;upload.closest=()=>home;upload.parent=queue;people.closest=()=>people;mesh.closest=()=>mesh;find.closest=()=>find;
+home.closest=()=>home;queue.closest=()=>queue;upload.closest=()=>queue;upload.parent=queue;people.closest=()=>people;mesh.closest=()=>mesh;find.closest=()=>find;
 const playback=make("playback");playback.closest=()=>home;playback.parent=home;
 const live=make("localLivePanel");live.closest=()=>mesh;live.parent=mesh;
 const homeHeading=make("homeHeading");homeHeading.parent=home;
 const uploadHeading=make("uploadHeading");uploadHeading.parent=upload;
 const elements={homePanel:home,playback,localLivePanel:live,queuePanel:queue,uploadCard:upload,peoplePanel:people,meshPanel:mesh,findPanel:find,homeHeading,uploadHeading};
 const $=id=>elements[id]||null;
-const links=["homePanel","peoplePanel","meshPanel","findPanel"].map(id=>{const a=make(id);a.attrs.href="#"+id;return a});
+const links=["homePanel","queuePanel","peoplePanel","meshPanel","findPanel"].map(id=>{const a=make(id);a.attrs.href="#"+id;return a});
 const dash=make("dashboard");dash.hidden=false;dash.contains=x=>Object.values(elements).includes(x);dash.querySelectorAll=()=>links;
 const check=(ok,msg)=>{if(!ok)throw Error(msg)};
 """
@@ -216,9 +217,9 @@ for(const id of ["homePanel","peoplePanel","meshPanel","findPanel"]){
   location.hash="#"+id;syncRoomBlade(true);
   check(dash.getAttribute("data-room-blade")===id,"blade "+id);
 }
-location.hash="#queuePanel";syncRoomBlade(true);check(dash.getAttribute("data-room-blade")==="homePanel","legacy Queue deep link opens Home");
-location.hash="#uploadCard";syncRoomBlade(true);check(dash.getAttribute("data-room-blade")==="homePanel","legacy upload deep link opens Home");
-check(links[0].getAttribute("aria-current")==="page","Home selected for upload");
+location.hash="#queuePanel";syncRoomBlade(true);check(dash.getAttribute("data-room-blade")==="queuePanel","Queue deep link opens Queue");
+location.hash="#uploadCard";syncRoomBlade(true);check(dash.getAttribute("data-room-blade")==="queuePanel","upload deep link opens Queue");
+check(links[1].getAttribute("aria-current")==="page","Queue selected for upload");
 check(upload.scrolls===1&&uploadHeading.focuses===1,"upload anchor scrolls and focuses");
 location.hash="#localLivePanel";syncRoomBlade(true);check(dash.getAttribute("data-room-blade")==="meshPanel","legacy Live deep link opens Mesh");
 location.hash="#playback";syncRoomBlade(true);check(dash.getAttribute("data-room-blade")==="homePanel","playback deep link opens Home");
