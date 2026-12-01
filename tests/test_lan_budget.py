@@ -167,3 +167,65 @@ def test_invalid_measurement_cannot_poison_next_window(invalid):
     with pytest.raises(ValueError, match="invalid measurement"):
         budget.observe(window(**invalid))
     assert budget.observe(window(rtt=0.01)) > 1000
+
+
+class CreditClock:
+    def __init__(self):
+        self.now = 0.0
+        self.waits = []
+
+    def clock(self):
+        return self.now
+
+    def sleep(self, delay):
+        assert 0 < delay <= 0.05
+        self.waits.append(delay)
+        self.now += delay
+
+
+def test_shared_credit_accounts_for_all_worker_grants():
+    from lan_budget import SharedCredit
+
+    clock = CreditClock()
+    bucket = SharedCredit(1000, burst_bytes=100, clock=clock.clock, sleep=clock.sleep)
+    grants = [bucket.admit(100, lambda: False) for _ in range(20)]
+    assert all(0 < grant <= 100 for grant in grants)
+    assert sum(grants) <= clock.now * 1000 + 1e-6
+    assert clock.waits
+
+
+def test_idle_credit_is_bounded_and_congestion_discards_old_burst():
+    from lan_budget import SharedCredit
+
+    clock = CreditClock()
+    bucket = SharedCredit(1000, burst_bytes=100, clock=clock.clock, sleep=clock.sleep)
+    clock.now = 100.0
+    assert bucket.admit(10000, lambda: False) == 100
+    clock.now += 10
+    bucket.set_rate(100)
+    start = clock.now
+    grant = bucket.admit(100, lambda: False)
+    assert grant <= (clock.now - start) * 100 + 1e-6
+    assert clock.now > start
+
+
+def test_credit_wait_is_cancellable_without_holding_lock():
+    from lan_budget import SharedCredit
+
+    clock = CreditClock()
+    bucket = SharedCredit(1000, clock=clock.clock, sleep=clock.sleep)
+    assert bucket.admit(100, lambda: bool(clock.waits)) == 0
+    assert len(clock.waits) == 1
+    bucket.set_rate(2000)
+    assert bucket.admit(10, lambda: False) == 10
+
+
+@pytest.mark.parametrize("rate", [0, -1, True, 1.5, DEFAULT_CEILING_BPS + 1])
+def test_invalid_credit_rates_are_rejected(rate):
+    from lan_budget import SharedCredit
+
+    with pytest.raises(ValueError):
+        SharedCredit(rate)
+    bucket = SharedCredit(1000)
+    with pytest.raises(ValueError):
+        bucket.set_rate(rate)
