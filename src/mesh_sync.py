@@ -86,10 +86,11 @@ def _wire_records(records: list[mm.NodeRecord], budget: int) -> tuple[list[dict[
     packed: list[dict[str, Any]] = []
     used = 0
     for index, record in enumerate(records):
-        size = mm.encoded_size(record) + 1
+        wire = record.to_wire()
+        size = len(mm.canonical_json(wire)) + 1
         if packed and used + size > budget:
             return packed, True
-        packed.append(record.to_wire())
+        packed.append(wire)
         used += size
         if used > budget and index + 1 < len(records):
             return packed, True
@@ -326,9 +327,9 @@ class Replicator:
     def _send_sync(self, link: _Link, address: str) -> None:
         link.inflight = True
         self.stats.syncs += 1
-        body = {"hello": self.hello.wire(), "hash": self._state.digest_hash(),
-                "digest": {node: [boot, rev] for node, (boot, rev)
-                           in self._state.digest().items()}}
+        digest = self._state.digest()
+        body = {"hello": self.hello.wire(), "hash": mm.digest_hash(digest),
+                "digest": _digest_wire(digest)}
 
         def reply(value: dict[str, Any] | None, error: str | None) -> None:
             if self._closed or link.node_id not in self._links:
