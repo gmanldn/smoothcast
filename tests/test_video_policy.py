@@ -256,7 +256,7 @@ def test_start_transcode_and_dlna_plan_before_choosing_the_encoder():
 
 
 def test_defaults_keep_both_policies_off():
-    text = (ROOT / "src" / "cast_widgets.py").read_text(encoding="utf-8")
+    text = (ROOT / "src" / "config_defaults.py").read_text(encoding="utf-8")
     assert '"auto_crop": False' in text and '"auto_deinterlace": False' in text
     assert '"video_policy"' in (ROOT / "pyproject.toml").read_text(encoding="utf-8")
 
