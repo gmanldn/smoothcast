@@ -36,6 +36,9 @@ from ci import ship_patch, changelog, closure_evidence  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO = "gmanldn/smoothcast"
+# Issue identity and product integration are separate authorities. Keep the
+# current ledger until a coordinated migration can preserve ticket identities.
+ISSUE_REPO = REPO
 TTL_MIN, TTL_MAX = 30, 180
 LEGACY_TTL = 45
 HOT_MINUTES = 45
@@ -324,7 +327,7 @@ def recent_comments(hours: float = TTL_MAX / 60 + 0.5, pages: int = 12) -> list[
     since = (utcnow() - timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
     out: list[dict] = []
     for page in range(1, pages + 1):
-        chunk = gh(f"repos/{REPO}/issues/comments?since={since}&per_page=100&page={page}&sort=created")
+        chunk = gh(f"repos/{ISSUE_REPO}/issues/comments?since={since}&per_page=100&page={page}&sort=created")
         if not isinstance(chunk, list) or any(not isinstance(c, dict) for c in chunk):
             raise td.DigestError("GitHub returned an invalid global claim feed")
         if not chunk:
@@ -348,7 +351,7 @@ def issue_comments(number: int, max_pages: int = 10) -> list[dict]:
     all_comments: list[dict] = []
     for page in range(1, max_pages + 1):
         suffix = "" if page == 1 else f"&page={page}"
-        batch = gh(f"repos/{REPO}/issues/{number}/comments?per_page=100{suffix}")
+        batch = gh(f"repos/{ISSUE_REPO}/issues/{number}/comments?per_page=100{suffix}")
         if not isinstance(batch, list) or any(not isinstance(c, dict) for c in batch):
             raise td.DigestError(f"cannot read complete comments for issue #{number}")
         all_comments.extend(dict(c, issue=number) for c in batch)
@@ -366,7 +369,7 @@ def hot_files(minutes: int = HOT_MINUTES) -> set[str]:
 
 
 def load_issue(n: int) -> dict:
-    raw = gh(f"repos/{REPO}/issues/{n}")
+    raw = gh(f"repos/{ISSUE_REPO}/issues/{n}")
     assert isinstance(raw, dict)
     issue = td.normalize(td._rest_issue(raw))
     issue["body"] = raw.get("body") or ""
@@ -529,7 +532,7 @@ def all_open_issue_pool(tiers: set[str], max_pages: int = 20) -> tuple[dict, set
     open_numbers: set[int] = set()
     for page in range(1, max_pages + 1):
         suffix = "" if page == 1 else f"&page={page}"
-        rows = gh(f"repos/{REPO}/issues?state=open&per_page=100{suffix}")
+        rows = gh(f"repos/{ISSUE_REPO}/issues?state=open&per_page=100{suffix}")
         if not isinstance(rows, list) or any(not isinstance(r, dict) for r in rows):
             raise td.DigestError("cannot read complete open issue list for dependency checks")
         for row in rows:
@@ -706,7 +709,7 @@ def issue_context_packet(number: int, issue: dict, comments: list[dict], base: s
     suffix = (
         f"## Issue #{number}: {issue.get('title', '')}\n"
         f"Source baseline: {base}\n"
-        f"Full issue: https://github.com/{REPO}/issues/{number}\n"
+        f"Full issue: https://github.com/{ISSUE_REPO}/issues/{number}\n"
         f"Likely files: {', '.join(named) or 'not specified; inspect issue and source'}\n"
         f"{guidance}\n"
         "Additional context: python3 scripts/agent_context.py list; read source\n"
@@ -929,7 +932,7 @@ def post_claim(number: int, body: str) -> int:
     """Recover the ID of this specific claim if GitHub's response is lost."""
     receipt = f"<!-- sc-claim-request {uuid.uuid4().hex} -->"
     try:
-        posted = gh("-X", "POST", f"repos/{REPO}/issues/{number}/comments",
+        posted = gh("-X", "POST", f"repos/{ISSUE_REPO}/issues/{number}/comments",
                     "-f", f"body={body}\n{receipt}")
         if isinstance(posted, dict) and type(posted.get("id")) is int:
             return posted["id"]
@@ -998,7 +1001,7 @@ def cmd_claim(a: argparse.Namespace) -> int:
     finally:
         if not confirmed:
             try:
-                gh("-X", "DELETE", f"repos/{REPO}/issues/comments/{claim_id}")
+                gh("-X", "DELETE", f"repos/{ISSUE_REPO}/issues/comments/{claim_id}")
             except td.DigestError as exc:
                 print(f"WARNING: could not remove unconfirmed claim {claim_id}: {exc}; "
                       "lease will expire", file=sys.stderr)
@@ -1006,10 +1009,10 @@ def cmd_claim(a: argparse.Namespace) -> int:
     # are advisory and must never turn a successful lease into a false failure.
     # Otherwise start() can leave an invisible orphan lease on metadata 403.
     try:
-        gh("-X", "POST", f"repos/{REPO}/issues/{a.number}/labels", "-f", "labels[]=in-flight")
+        gh("-X", "POST", f"repos/{ISSUE_REPO}/issues/{a.number}/labels", "-f", "labels[]=in-flight")
         login = gh("user")
         if isinstance(login, dict) and login.get("login"):
-            gh("-X", "POST", f"repos/{REPO}/issues/{a.number}/assignees",
+            gh("-X", "POST", f"repos/{ISSUE_REPO}/issues/{a.number}/assignees",
                "-f", f"assignees[]={login['login']}")
     except td.DigestError as exc:
         print(f"claim confirmed; advisory labels/assignees unavailable: {exc}")
@@ -1135,7 +1138,7 @@ def cmd_progress(a: argparse.Namespace) -> int:
             f"Commit: {a.commit.strip() or 'not pushed'}\n"
             f"Verification: {a.verification.strip() or 'not run (unverified)'}\n"
             f"Files: {a.files.strip() or 'see commit'}")
-    posted = gh("-X", "POST", f"repos/{REPO}/issues/{a.number}/comments",
+    posted = gh("-X", "POST", f"repos/{ISSUE_REPO}/issues/{a.number}/comments",
                 "-f", f"body={body}")
     if not isinstance(posted, dict) or not isinstance(posted.get("id"), int):
         raise td.DigestError(f"GitHub did not confirm handover on #{a.number}")
@@ -1170,7 +1173,7 @@ def cmd_heartbeat(a: argparse.Namespace) -> int:
 
 def release(number: int, note: str) -> None:
     me = agent_id()
-    posted = gh("-X", "POST", f"repos/{REPO}/issues/{number}/comments", "-f",
+    posted = gh("-X", "POST", f"repos/{ISSUE_REPO}/issues/{number}/comments", "-f",
                 f"body=Released: {me}. {note}\n<!-- sc-release v1 agent={me} -->")
     if not isinstance(posted, dict) or not isinstance(posted.get("id"), int):
         raise td.DigestError(f"GitHub did not confirm release on #{number}")
@@ -1182,11 +1185,11 @@ def release(number: int, note: str) -> None:
         return
     left = active_claims(parse_events(current), utcnow())
     if not any(c["issue"] == number for c in left):
-        subprocess.run(["gh", "api", "-X", "DELETE", f"repos/{REPO}/issues/{number}/labels/in-flight"],
+        subprocess.run(["gh", "api", "-X", "DELETE", f"repos/{ISSUE_REPO}/issues/{number}/labels/in-flight"],
                        capture_output=True)
         me_login = gh("user")
         if isinstance(me_login, dict) and me_login.get("login"):
-            subprocess.run(["gh", "api", "-X", "DELETE", f"repos/{REPO}/issues/{number}/assignees",
+            subprocess.run(["gh", "api", "-X", "DELETE", f"repos/{ISSUE_REPO}/issues/{number}/assignees",
                             "-f", f"assignees[]={me_login['login']}"], capture_output=True)
 
 
@@ -1821,7 +1824,7 @@ def publish_ship_handover(task: dict | None, sha: str, changed: list[str],
                 f"Handover: {next_action or 'Review remaining issue acceptance criteria against develop'}\n"
                 f"Commit: {sha}\nVerification: {verification}\n"
                 f"Files: {', '.join(changed[:20]) or 'see commit'}\n{marker}")
-        posted = gh("-X", "POST", f"repos/{REPO}/issues/{number}/comments",
+        posted = gh("-X", "POST", f"repos/{ISSUE_REPO}/issues/{number}/comments",
                     "-f", f"body={body}")
         if not isinstance(posted, dict) or not isinstance(posted.get("id"), int):
             raise td.DigestError("GitHub did not confirm ship handover")
@@ -1915,7 +1918,7 @@ def cmd_ship(a: argparse.Namespace) -> int:
         if task is not None:
             # Fast feedback when an issue was closed while the agent worked.
             try:
-                state = gh(f"repos/{REPO}/issues/{task['issue']}")
+                state = gh(f"repos/{ISSUE_REPO}/issues/{task['issue']}")
             except td.DigestError as exc:
                 print(f"ticket freshness check failed: {exc}; refusing unreviewed push")
                 return 3
@@ -2144,7 +2147,7 @@ def cmd_ship(a: argparse.Namespace) -> int:
 
 def close_issue(number: int) -> None:
     """Close through REST and verify the response; gh issue close may hit GraphQL 403."""
-    result = gh("-X", "PATCH", f"repos/{REPO}/issues/{number}", "-f", "state=closed",
+    result = gh("-X", "PATCH", f"repos/{ISSUE_REPO}/issues/{number}", "-f", "state=closed",
                 "-f", "state_reason=completed")
     if not isinstance(result, dict) or result.get("state") != "closed":
         raise td.DigestError(f"GitHub did not confirm closing #{number}")
@@ -2212,7 +2215,7 @@ def cmd_done(a: argparse.Namespace) -> int:
             f"Files: {', '.join(files[:12]) or 'see commits'}. "
             f"Checklist: {a.checklist.strip()}. "
             f"Verification: {a.verification.strip() or 'not run (unverified)'}.")
-    posted = gh("-X", "POST", f"repos/{REPO}/issues/{a.number}/comments",
+    posted = gh("-X", "POST", f"repos/{ISSUE_REPO}/issues/{a.number}/comments",
                 "-f", f"body={body}")
     if not isinstance(posted, dict) or not isinstance(posted.get("id"), int):
         raise td.DigestError(f"GitHub did not confirm legacy handover on #{a.number}")
@@ -2335,14 +2338,14 @@ def cmd_finish(a: argparse.Namespace) -> int:
                 f"Checklist: {a.checklist.strip() or 'not supplied'}\n"
                 f"{marker}" + (f"\n{close_marker}" if a.close else "") +
                 (f"\nRequired tests: {a.tests.strip()}\n{deferred}" if defer else ""))
-        posted = gh("-X", "POST", f"repos/{REPO}/issues/{number}/comments",
+        posted = gh("-X", "POST", f"repos/{ISSUE_REPO}/issues/{number}/comments",
                     "-f", f"body={body}")
         if not isinstance(posted, dict) or not isinstance(posted.get("id"), int):
             raise td.DigestError("GitHub did not confirm finish handover")
     if defer:
         # The receipt remains authoritative even if advisory metadata fails.
         try:
-            gh("-X", "POST", f"repos/{REPO}/issues/{number}/labels",
+            gh("-X", "POST", f"repos/{ISSUE_REPO}/issues/{number}/labels",
                "-f", "labels[]=awaiting-verification")
         except td.DigestError as exc:
             print(f"deferred receipt recorded; queue label unavailable: {exc}")
@@ -2442,7 +2445,7 @@ def cmd_reconcile(a: argparse.Namespace) -> int:
         return 2
     numbers = list(dict.fromkeys(a.numbers))
     if not numbers:
-        rows = gh(f"repos/{REPO}/issues?state=open&labels=awaiting-verification"
+        rows = gh(f"repos/{ISSUE_REPO}/issues?state=open&labels=awaiting-verification"
                   "&per_page=100&sort=updated&direction=asc")
         if not isinstance(rows, list):
             raise td.DigestError("cannot read deferred closure queue")
@@ -2522,7 +2525,7 @@ def cmd_reconcile(a: argparse.Namespace) -> int:
                 print("closure evidence changed; retry review")
                 return 3
             marker = f"<!-- sc-close v1 issue={number} sha={source} -->"
-            posted = gh("-X", "POST", f"repos/{REPO}/issues/{number}/comments", "-f",
+            posted = gh("-X", "POST", f"repos/{ISSUE_REPO}/issues/{number}/comments", "-f",
                         f"body=Deferred acceptance reviewed at {tested}.\n"
                         f"Verification: {a.verification.strip()}\n"
                         f"JUnit: {evidence}\nCI: {run}\n{marker}")
