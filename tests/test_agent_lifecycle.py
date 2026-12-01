@@ -579,10 +579,14 @@ def test_legacy_assign_patch_flag_does_not_allocate(monkeypatch, tmp_path):
     assert agent.cmd_ship(args) == 0
     shipped = run(successor, "rev-parse", "origin/develop")
     assert shipped != tip
-    # Ticket shipping never allocates shared release metadata, even with the legacy flag.
-    assert run(successor, "show", "HEAD:src/version.py").endswith("PATCH = 51")
+    # The legacy --assign-patch flag is inert: the shipment advances exactly one
+    # PATCH (never a second allocation), bound to that source, with no changelog edit.
+    content = run(successor, "show", "HEAD:src/version.py").splitlines()
+    assert "PATCH = 52" in content
+    assert any(line.startswith('BUILD_ALLOCATION = "') for line in content)
     recent = run(successor, "log", "--format=%s", f"{tip}..HEAD").splitlines()
-    assert not any("[sc-auto-patch]" in subject or "[sc-auto-changelog]" in subject for subject in recent)
+    assert sum("[sc-auto-patch]" in subject for subject in recent) == 1
+    assert not any("[sc-auto-changelog]" in subject for subject in recent)
     assert "native_result.txt" in run(successor, "log", "--format=", "--name-only", f"{tip}..HEAD")
     assert len(deliveries) == 1
     assert agent.cmd_ship(args) == 0
@@ -1367,8 +1371,12 @@ def test_ship_recovers_legacy_metadata_from_own_remote_branch(monkeypatch, tmp_p
     assert head != legacy
     assert run(worker, "show", "HEAD:legacy-feature.txt") == "preserve this source"
     assert run(worker, "show", "HEAD:other-feature.txt") == "independent work"
-    assert run(worker, "show", "HEAD:src/version.py").endswith("PATCH = 52")
-    assert run(worker, "diff", "--name-only", "origin/develop...HEAD") == "legacy-feature.txt"
+    # Recovery rebases onto the advanced develop (already 52) and takes the next
+    # PATCH: exactly one bump past the tip, never a double bump.
+    assert "PATCH = 53" in run(worker, "show", "HEAD:src/version.py").splitlines()
+    # The recovered branch carries our source plus the single generated PATCH commit.
+    assert run(worker, "diff", "--name-only", "origin/develop...HEAD").splitlines() == \
+        ["legacy-feature.txt", "src/version.py"]
     assert task["pending_pr"]["sha"] == head
 
 
