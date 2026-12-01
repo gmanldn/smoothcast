@@ -168,17 +168,17 @@ class RoomJournal:
         if (not isinstance(value, dict) or set(value) != {"schema", "seq", "offset"}
                 or type(value["schema"]) is not int or value["schema"] != COMMIT_SCHEMA
                 or type(value["seq"]) is not int or type(value["offset"]) is not int
-                or not 0 < value["seq"] < MAX_RECOVERY_RECORDS or value["offset"] < 0):
+                or not 0 < value["seq"] <= MAX_RECOVERY_RECORDS or value["offset"] < 0):
             raise _CommitMarkUnreadable("commit mark has an unsupported shape")
         return value["seq"], value["offset"]
 
-    def _repair_would_lose_a_commit(self, records, consumed: int, size: int) -> bool:
-        """True when the pending tail repair could discard acknowledged data.
+    def _repair_would_lose_a_commit(self, records, consumed: int, size: int,
+                                    fd: int | None = None) -> bool:
+        """Reject a prefix below the durable mark, even at a clean EOF.
 
-        A bounded incomplete EOF tail is normally uncommitted and repairable.
-        The durable mark distinguishes that from a *torn acknowledged* record:
-        once a commit is recorded, losing its bytes must fail closed instead of
-        being silently truncated away.
+        Where a file is present, verify the marked record boundary with a
+        bounded tail read. Restore the descriptor position because recovery
+        owns a buffered file object.
         """
         try:
             mark = self._read_commit()
@@ -191,7 +191,20 @@ class RoomJournal:
         if offset > size or seq > len(records) or consumed < offset:
             self.recovery_error = "journal_commit_regression"
             return True
+        if fd is not None and not self._mark_matches_file(fd, consumed, mark):
+            self.recovery_error = "journal_commit_regression"
+            return True
         return False
+
+    def _mark_matches_file(self, fd: int, size: int, mark: tuple[int, int]) -> bool:
+        seq, offset = mark
+        if not len(_HEADER) < offset <= size:
+            return False
+        position = os.lseek(fd, 0, os.SEEK_CUR)
+        try:
+            return self._next_sequence(fd, offset) == seq + 1
+        finally:
+            os.lseek(fd, position, os.SEEK_SET)
 
     def _open_regular(self, flags: int) -> int:
         """Reject aliases and special files, including on platforms without O_NOFOLLOW."""
@@ -242,7 +255,7 @@ class RoomJournal:
         if len(last) + 1 > MAX_RECORD_BYTES:
             return None
         parsed = _decode(last)
-        if parsed is None or not 1 <= parsed[0].seq < MAX_RECOVERY_RECORDS:
+        if parsed is None or not 1 <= parsed[0].seq <= MAX_RECOVERY_RECORDS:
             return None
         return parsed[0].seq + 1
 
@@ -259,14 +272,33 @@ class RoomJournal:
             with self._lock, self._file_lock._advisory_lock():
                 if self._write_uncertain or self._quarantined():
                     return False
-                fd = self._open_regular(os.O_RDWR | os.O_CREAT | os.O_APPEND)
+                try:
+                    mark = self._read_commit()
+                except _CommitMarkUnreadable:
+                    self.recovery_error = "journal_commit_unreadable"
+                    self._write_uncertain = True
+                    return False
+                # A surviving commit mark is evidence of an existing journal;
+                # do not recreate a missing file or replace a higher watermark.
+                try:
+                    fd = self._open_regular(os.O_RDWR | os.O_APPEND |
+                                            (os.O_CREAT if mark is None else 0))
+                except FileNotFoundError:
+                    self.recovery_error = "journal_commit_regression"
+                    self._write_uncertain = True
+                    return False
                 try:
                     size = os.fstat(fd).st_size
+                    if mark is not None and not self._mark_matches_file(fd, size, mark):
+                        self.recovery_error = "journal_commit_regression"
+                        self._write_uncertain = True
+                        return False
                     if size + len(line) + (len(_HEADER) if not size else 0) > MAX_JOURNAL_BYTES:
                         return False
                     if size and os.read(fd, len(_HEADER)) != _HEADER:
                         return False
-                    if type(event.seq) is not int or event.seq != self._next_sequence(fd, size):
+                    if (type(event.seq) is not int or event.seq > MAX_RECOVERY_RECORDS
+                            or event.seq != self._next_sequence(fd, size)):
                         return False
                     try:
                         pending = memoryview((_HEADER if not size else b"") + line)
@@ -366,13 +398,15 @@ class RoomJournal:
                                 return records
                             records.append(parsed)
                             consumed = handle.tell()
-                    if not invalid_header and consumed != size:
-                        # Repair a bounded incomplete tail only while it cannot
-                        # discard a durably acknowledged commit.
-                        if self._repair_would_lose_a_commit(records, consumed, size):
+                    if not invalid_header:
+                        # Even a clean EOF can have lost whole acknowledged
+                        # records. Never accept or repair below the watermark.
+                        if self._repair_would_lose_a_commit(records, consumed, size,
+                                                            handle.fileno()):
                             self._write_uncertain = True
                             return records
-                        self._truncate(handle, consumed)
+                        if consumed != size:
+                            self._truncate(handle, consumed)
                 if invalid_header:
                     self._quarantine()
                     self.recovery_error = "journal_header_invalid"

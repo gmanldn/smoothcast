@@ -530,3 +530,89 @@ def test_absent_commit_mark_keeps_the_previous_repair_behaviour(tmp_path):
     assert journal.recover() == _events(3)
     assert journal.recovery_error is None
     assert path.read_bytes().endswith(b"\n")
+
+
+def test_whole_acknowledged_record_loss_fences_clean_recovery_and_append(tmp_path):
+    path = tmp_path / "journal.log"
+    journal = room_journal.RoomJournal(path)
+    first, second = _events(2)
+    assert journal.append(first, "k1")
+    prefix = path.read_bytes()
+    assert journal.append(second, "k2")
+    mark = _mark(path).read_bytes()
+    path.write_bytes(prefix)
+
+    # A new writer without recovery must not overwrite the higher watermark.
+    fresh = room_journal.RoomJournal(path)
+    assert not fresh.append(second, "k2")
+    assert fresh.recovery_error == "journal_commit_regression"
+    with pytest.raises(room_journal.JournalRecoveryError, match="journal_commit_regression"):
+        room_journal.open_store(path)
+    assert path.read_bytes() == prefix
+    assert _mark(path).read_bytes() == mark
+
+
+def test_append_cannot_recreate_missing_acknowledged_journal(tmp_path):
+    path = tmp_path / "journal.log"
+    first = _events(1)[0]
+    assert room_journal.RoomJournal(path).append(first, "k1")
+    mark = _mark(path).read_bytes()
+    path.unlink()
+    fresh = room_journal.RoomJournal(path)
+    assert not fresh.append(first, "k1")
+    assert fresh.recovery_error == "journal_commit_regression"
+    assert not path.exists()
+    assert _mark(path).read_bytes() == mark
+
+
+def test_clean_journal_with_unreadable_mark_fails_closed(tmp_path):
+    path = tmp_path / "journal.log"
+    first, second = _events(2)
+    assert room_journal.RoomJournal(path).append(first, "k1")
+    before = path.read_bytes()
+    _mark(path).write_bytes(b"invalid")
+    with pytest.raises(room_journal.JournalRecoveryError, match="journal_commit_unreadable"):
+        room_journal.open_store(path)
+    assert not room_journal.RoomJournal(path).append(second, "k2")
+    assert path.read_bytes() == before
+    assert _mark(path).read_bytes() == b"invalid"
+
+
+def test_mark_must_point_to_exact_record_boundary(tmp_path):
+    path = tmp_path / "journal.log"
+    first, second, third = _events(3)
+    journal = room_journal.RoomJournal(path)
+    assert journal.append(first, "k1")
+    mark = json.loads(_mark(path).read_text())
+    assert journal.append(second, "k2")
+    before = path.read_bytes()
+    mark["offset"] -= 1
+    _mark(path).write_text(json.dumps(mark))
+    with pytest.raises(room_journal.JournalRecoveryError, match="journal_commit_regression"):
+        room_journal.open_store(path)
+    assert not room_journal.RoomJournal(path).append(third, "k3")
+    assert path.read_bytes() == before
+
+
+def test_older_valid_mark_allows_complete_newer_prefix(tmp_path):
+    path = tmp_path / "journal.log"
+    journal = room_journal.RoomJournal(path)
+    first, second, third = _events(3)
+    assert journal.append(first, "k1")
+    older = _mark(path).read_bytes()
+    assert journal.append(second, "k2")
+    _mark(path).write_bytes(older)
+    assert room_journal.open_store(path).revision == 2
+    assert room_journal.RoomJournal(path).append(third, "k3")
+    assert room_journal.RoomJournal(path).recover() == [first, second, third]
+
+
+def test_record_limit_last_commit_is_recoverable(tmp_path, monkeypatch):
+    monkeypatch.setattr(room_journal, "MAX_RECOVERY_RECORDS", 2)
+    path = tmp_path / "journal.log"
+    journal = room_journal.RoomJournal(path)
+    first, second, third = _events(3)
+    assert journal.append(first, "k1")
+    assert journal.append(second, "k2")
+    assert not journal.append(third, "k3")
+    assert room_journal.open_store(path).revision == 2
