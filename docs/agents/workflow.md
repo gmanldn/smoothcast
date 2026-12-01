@@ -26,8 +26,12 @@ owner-controlled.
 3. `ship` pushes only the issue branch, creates or reuses its PR, and requests
    automatic merge into `develop`, fenced to the exact reviewed head SHA. It never pushes `develop`. GitHub merges the
    PR when repository merge rules permit; if checks or a conflict prevent
-   immediate merge, the PR and worktree remain available for recovery. Rerun
-   `ship` after resolving the stated blocker.
+   immediate merge, the PR and worktree remain available for recovery. A confirmed
+   stale `develop` tip is retried in the same shipment (up to five attempts):
+   reconcile the exact pending SHA first, recover only generated metadata,
+   rebase source and allocate the next PATCH. A current PR waiting for checks
+   retains its exact head. Genuine source conflicts or uncertain ancestry stop
+   with the worktree preserved; rerun `ship` after resolving the blocker.
 4. Once the PR is merged, record the handover with `agent.py finish`. Close an
    issue only with demonstrated acceptance evidence; a merged PR alone is not
    acceptance. Keep real-device checks in #208.

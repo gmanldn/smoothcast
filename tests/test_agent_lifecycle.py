@@ -1582,3 +1582,77 @@ def test_start_scans_for_resume_only_after_confirmed_lease(monkeypatch, tmp_path
     assert agent.cmd_start(agent.build_parser().parse_args(["start", "584"])) == 0
     assert events == ["read", "claim", "resume"]
 
+
+
+@pytest.mark.parametrize("source_conflict", [False, True])
+def test_stale_pr_reallocates_patch_in_one_ship(monkeypatch, tmp_path, source_conflict):
+    """Two agents allocate PATCH 52; only generated metadata is recoverable."""
+    remote, winner, worker = seed_git(tmp_path)
+    monkeypatch.setattr(agent, "ROOT", worker)
+    task = ticket(worker)
+    monkeypatch.setattr(agent, "private_task", lambda: task)
+    monkeypatch.setattr(agent, "gh", lambda *args: {"state": "open"})
+    monkeypatch.setattr(agent, "ensure_live_task_claim", lambda task: True)
+    monkeypatch.setattr(agent, "persist_private_task", lambda task: True)
+    handovers = []
+    monkeypatch.setattr(agent, "publish_ship_handover",
+                        lambda *args: handovers.append(args[1]) or True)
+    commit(worker, "shared.txt" if source_conflict else "worker.txt", "worker\n")
+    commit(winner, "shared.txt" if source_conflict else "winner.txt", "winner\n")
+    base = run(winner, "rev-parse", "origin/develop")
+    agent.ship_patch.assign_shipment_patch(winner, base)
+
+    attempts = []
+
+    def complete(task, sha, verification):
+        attempts.append(sha)
+        if len(attempts) == 1:
+            # The PR is already published; another PR wins the allocation.
+            run(winner, "push", "-q", "origin", "HEAD:develop")
+            return False, "PR stale"
+        branch = task["branch"]
+        assert run(remote, "rev-parse", f"refs/heads/{branch}") == sha
+        run(remote, "update-ref", "refs/heads/develop", sha)
+        run(worker, "fetch", "-q", "origin", "develop")
+        return True, "PR merged"
+
+    monkeypatch.setattr(agent, "complete_ticket_pr", complete)
+    code = agent.cmd_ship(agent.build_parser().parse_args(["ship", "--skip-checks"]))
+    if source_conflict:
+        assert code == 4
+        assert len(attempts) == 1
+        assert handovers == []
+        assert run(worker, "show", "HEAD:shared.txt") == "worker"
+        assert run(worker, "show", "origin/develop:shared.txt") == "winner"
+    else:
+        assert code == 0
+        assert len(attempts) == 2 and attempts[0] != attempts[1]
+        assert handovers == [attempts[1]]
+        assert run(worker, "show", "origin/develop:worker.txt") == "worker"
+        assert run(worker, "show", "origin/develop:winner.txt") == "winner"
+        version = run(worker, "show", "origin/develop:src/version.py")
+        assert "PATCH = 53" in version.splitlines()
+        parent = run(worker, "rev-parse", "origin/develop^")
+        assert f'BUILD_ALLOCATION = "{parent}"' in version.splitlines()
+        assert "pending_pr" not in task and "pending_push" not in task
+
+
+def test_current_pending_pr_is_not_reallocated(monkeypatch, tmp_path):
+    remote, _, worker = seed_git(tmp_path)
+    monkeypatch.setattr(agent, "ROOT", worker)
+    task = ticket(worker)
+    monkeypatch.setattr(agent, "private_task", lambda: task)
+    monkeypatch.setattr(agent, "gh", lambda *args: {"state": "open"})
+    monkeypatch.setattr(agent, "ensure_live_task_claim", lambda task: True)
+    monkeypatch.setattr(agent, "persist_private_task", lambda task: True)
+    commit(worker, "feature.txt", "pending\n")
+    calls = []
+    monkeypatch.setattr(agent, "complete_ticket_pr",
+                        lambda task, sha, verification: (bool(calls.append(sha)), "awaiting checks"))
+    args = agent.build_parser().parse_args(["ship", "--skip-checks"])
+    assert agent.cmd_ship(args) == 7
+    original = task["pending_pr"]["sha"]
+    assert agent.cmd_ship(args) == 7
+    assert calls == [original, original]
+    assert task["pending_pr"]["sha"] == original
+    assert run(remote, "rev-parse", f"refs/heads/{task['branch']}") == original
