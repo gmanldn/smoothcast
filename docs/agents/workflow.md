@@ -86,9 +86,14 @@ Canonical SemVer lives in [`src/version.py`](../../src/version.py) and changes
 only in a dedicated release PR, not in ticket PRs.
 Keep `pyproject.toml` aligned with `python3 scripts/ci/sync_pyproject.py`.
 Ordinary `ship` never allocates PATCH or regenerates `CHANGELOG.md`.
-The legacy flag `--assign-patch` has no effect. The automatic PATCH workflow runs after develop pushes, serialises one
-release writer and coalesces bursts into a single PATCH for the latest
-integrated batch. Version-changing tips need no further bump. The writer
+The legacy flag `--assign-patch` has no effect. The automatic PATCH workflow runs after source pushes to develop, serialises one
+release writer and collects outstanding source changes for 15 minutes before
+refreshing develop and allocating a single PATCH. Version-only pushes do not
+trigger another writer; explicit workflow dispatch can expedite the next batch.
+Ticket integration remains immediate. The collection window uses hosted runner
+minutes; measure total CI cost and qualified deployment lag, not just PR count.
+A later scheduler may replace the waiting job only with equivalent quiet-batch
+delivery and owner approval for any default-branch changes. Version-changing tips need no further bump. The writer
 opens a dedicated version-only PR, verifies its head and integrated ancestry,
 and refuses stale version candidates rather than conflict resolving. The version-history guard still runs for every shipment. The SHA,
 datetime and codename distinguish builds sharing a version. Generate the
