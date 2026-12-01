@@ -444,3 +444,47 @@ def test_late_cast_failure_cannot_clear_newer_attempt_controls():
     w._cast_failed.assert_not_called()
     w._refresh_controls.assert_not_called()
 
+
+
+def _traced_cast_handler(window):
+    # Load the actual decorated method without importing GTK. The normal
+    # GUI source helper deliberately strips decorators from extracted methods.
+    import ast
+    import command_trace
+
+    path = pathlib.Path(__file__).resolve().parents[1] / "src" / "cast_path.py"
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    mixin = next(node for node in tree.body
+                 if isinstance(node, ast.ClassDef) and node.name == "CastPathMixin")
+    method = next(node for node in mixin.body
+                  if isinstance(node, ast.FunctionDef) and node.name == "_cast_path")
+    namespace = dict(window._cast_path.__func__.__globals__, command_trace=command_trace)
+    exec(compile(ast.Module(body=[method], type_ignores=[]), str(path), "exec"), namespace)
+    return namespace["_cast_path"]
+
+
+def test_desktop_missing_subtitles_creates_private_cast_rejection_trace():
+    import command_trace
+
+    w, previous = window(subs="pick")
+    cast = _traced_cast_handler(w)
+    assert cast(w, pathlib.Path("/private/secret-film.mkv"), 0.0)
+    trace = command_trace.recent()[-1]
+    assert trace["source"] == "desktop" and trace["action"] == "cast"
+    assert any(event["stage"] == "rejected" and event.get("code") == 422
+               for event in trace["stages"])
+    assert "secret-film" not in str(trace)
+    assert command_trace.current_id() is None and w.session is previous
+
+
+def test_cast_reuses_existing_portal_trace_without_new_identity():
+    import command_trace
+
+    w, previous = window(device="")
+    cast = _traced_cast_handler(w)
+    with command_trace.scope("portal", "cast") as trace:
+        assert cast(w, pathlib.Path("/private/film.mkv"), 0.0)
+        assert command_trace.current_id() == trace.id
+    assert any(event["stage"] == "rejected" and event.get("code") == 400
+               for event in trace.stages)
+    assert w.session is previous
