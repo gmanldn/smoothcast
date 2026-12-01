@@ -14,6 +14,7 @@ import platform
 import random
 import shutil
 import socket
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -35,6 +36,7 @@ SIZES = {"64k": 64 * 1024, "2m": 2 * 1024**2, "64m": 64 * 1024**2,
 SCENARIOS = ("browser-upload-node", "node-copy", "node-range-receiver",
              "relay-browser", "progressive-playing", "guests-playing",
              "disk-backed-upload", "active-hls-upload")
+OPTIONAL_SCENARIOS = ("production-encoder",)
 CHUNK = 64 * 1024
 HLS_SEGMENT_SECONDS = 1.0
 HLS_SEGMENT_COUNT = 8
@@ -119,7 +121,10 @@ def _baseline_key(run: dict) -> tuple | None:
     configuration = run.get("configuration")
     if not isinstance(configuration, dict) or not isinstance(run.get("size_bytes"), int):
         return None
-    fields = ("seed", "clients", "rtt_ms", "bandwidth_mbps", "drop_first_upload")
+    if run.get("scenario") == "production-encoder":
+        fields = ("seed", "source_duration_s", "source_resolution", "quality", "software_encode")
+    else:
+        fields = ("seed", "clients", "rtt_ms", "bandwidth_mbps", "drop_first_upload")
     if run.get("scenario") == "active-hls-upload":
         fields += ("player_buffer_s", "inject_player_stall_ms")
     if any(field not in configuration for field in fields):
@@ -462,6 +467,138 @@ def _active_hls_upload(data_path: Path, clients: int, seed: int, *,
                              if upload_cleanup else [])]}
 
 
+def _production_encoder(work_dir: Path, seed: int) -> dict:
+    """Measure SmoothCast's real FFmpeg-to-HLS startup without a receiver.
+
+    The receiver launch and server bind are isolated; the production
+    ``Session.start_transcode`` command builder, encoder, playlist readiness
+    checks and generated HLS output remain real. A local FFmpeg decode checks
+    the completed playlist before temporary files are removed.
+    """
+    import streamer
+
+    work_dir.mkdir(parents=True, exist_ok=True)
+    source = work_dir / "synthetic-source.mp4"
+    hls_root = work_dir / "hls"
+    hls_root.mkdir()
+    ffmpeg = streamer.media_tools.resolve_media_tool("ffmpeg")
+    generated = subprocess.run(
+        [ffmpeg, "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i",
+         "color=c=black:s=320x180:r=30", "-t", "8", "-an", "-c:v", "libx264",
+         "-preset", "ultrafast", "-pix_fmt", "yuv420p", str(source)],
+        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=30, check=False,
+    )
+    if generated.returncode:
+        raise RuntimeError("could not create the temporary FFmpeg benchmark source")
+
+    media = streamer.MediaInfo(
+        path=source, duration=8, width=320, height=180, fps=30,
+        vcodec="h264", pix_fmt="yuv420p", size=source.stat().st_size,
+    )
+    first_segment_s = None
+    prebuffer_s = None
+    began = time.perf_counter()
+    before = _descriptor_count()
+    cpu_before, _ = _usage()
+    real_popen = subprocess.Popen
+
+    class FakeCastProcess:
+        pid = 0
+        stdout = None
+        returncode = 0
+
+        def poll(self):
+            return 0
+
+    def popen(command, *args, **kwargs):
+        if command and str(command[0]) == "benchmark-catt":
+            return FakeCastProcess()
+        return real_popen(command, *args, **kwargs)
+
+    session = streamer.Session(port=1)
+    session.used_software_fallback = True
+    original_ready = streamer.Session._first_segments_ready
+
+    def observe_ready(current, playlist=None, count=2):
+        nonlocal first_segment_s, prebuffer_s
+        if first_segment_s is None and original_ready(current, playlist, count=1):
+            first_segment_s = time.perf_counter() - began
+        if prebuffer_s is None and original_ready(current, playlist, count=2):
+            prebuffer_s = time.perf_counter() - began
+        return original_ready(current, playlist, count=count)
+
+    try:
+        with (mock.patch.object(streamer, "ROOT", hls_root),
+              mock.patch.object(streamer, "PROGRESS_FILE", hls_root / "progress.log"),
+              mock.patch.object(streamer, "FFMPEG_LOG", hls_root / "ffmpeg.log"),
+              mock.patch.object(streamer, "host_ip", return_value="127.0.0.1"),
+              mock.patch.object(streamer.Session, "_start_server"),
+              mock.patch.object(streamer.Session, "_await_receiver"),
+              mock.patch.object(streamer.Session, "_first_segments_ready", observe_ready),
+              mock.patch.object(streamer, "_save_session"),
+              mock.patch.object(streamer, "clear_session"),
+              mock.patch.object(streamer, "_record_transcode_event"),
+              mock.patch.object(streamer.paths, "cache_dir", return_value=work_dir / "cache"),
+              mock.patch.object(streamer.castctl, "catt_command", return_value=["benchmark-catt"]),
+              mock.patch.object(subprocess, "Popen", side_effect=popen)):
+            session.start_transcode(
+                media, 0, device="benchmark-target", quality="balanced",
+                audio_profile="original", subs_file=None, burn_subs=False,
+                title=f"bench-{seed}", device_ip="127.0.0.1",
+            )
+            encoder = session.ffmpeg
+            if encoder is None or encoder.wait(timeout=30) != 0:
+                raise RuntimeError("production FFmpeg encoder did not finish cleanly")
+            playlist = hls_root / session._playlist_name
+            decode = subprocess.run(
+                [ffmpeg, "-hide_banner", "-loglevel", "error", "-i", str(playlist),
+                 "-f", "null", "-"],
+                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=20, check=False,
+            )
+            complete = session._playlist_is_complete(playlist)
+            if not complete or decode.returncode:
+                raise RuntimeError("production HLS output failed playlist or decode validation")
+            segment_names = [line.strip() for line in playlist.read_text(encoding="utf-8").splitlines()
+                             if line.strip() and not line.startswith("#")]
+            segment_bytes = sum((hls_root / name).stat().st_size for name in segment_names)
+            if not segment_names or any((hls_root / name).stat().st_size <= 0 for name in segment_names):
+                raise RuntimeError("production encoder emitted an empty HLS segment")
+    finally:
+        session.stop("benchmark-target", send_stop=False)
+
+    elapsed = time.perf_counter() - began
+    cpu_after, rss_peak_bytes = _usage()
+    record = {"bytes": segment_bytes, "elapsed_s": elapsed,
+              "ttfb_s": first_segment_s, "playable_s": None,
+              # This opt-in run produces one startup observation, not a
+              # latency distribution. Keep aggregate percentiles unknown.
+              "operation_ms": [],
+              "per_client_bytes": [], "corrupt_bytes": 0,
+              "retransmitted": 0, "stalls": None, "fsyncs": None,
+              "fds_before": before, "fds_after": _descriptor_count(),
+              "cpu_pct": (max(0.0, (cpu_after - cpu_before) / elapsed * 100)
+                          if cpu_before is not None and cpu_after is not None else None),
+              "rss_mb": rss_peak_bytes / (1024 * 1024)
+              if rss_peak_bytes is not None else None}
+    summary = transfer_metrics.summarise(record)
+    summary["operation_ms"] = None
+    return {"scenario": "production-encoder", "summary": summary,
+            "measurements": {"source_bytes": source.stat().st_size,
+                             "segments": len(segment_names),
+                             "segment_bytes": segment_bytes,
+                             "time_to_first_segment_s": first_segment_s,
+                             "two_segment_prebuffer_s": prebuffer_s,
+                             "local_hls_decode": "passed"},
+            "measurement_limits": [
+                "uses the production Session.start_transcode command builder and FFmpeg encoder",
+                "two-segment prebuffer is measured; no receiver-confirmed playability is claimed",
+                "one local startup sample; latency percentiles are not estimated",
+                "receiver launch, GTK, and HLS server binding are isolated from this local encoder run",
+                "CPU and RSS are local-runner measurements"],
+            "bottleneck_hypothesis": transfer_metrics.bottleneck(record),
+            "invariants": transfer_metrics.invariants(summary)}
+
+
 def _read_segment_payload(path: Path) -> bytes:
     """Return one bounded deterministic segment payload from a seeded file."""
     with path.open("rb") as source:
@@ -510,6 +647,8 @@ def run_scenario(name: str, data_path: Path, clients: int, rtt_ms: float,
                  bandwidth_mbps: float, drop_first: bool, work_dir: Path,
                  seed: int, *, player_buffer_s: float = 2.0,
                  inject_player_stall_ms: float = 0.0) -> dict:
+    if name == "production-encoder":
+        return _production_encoder(work_dir, seed)
     size = data_path.stat().st_size
     if name == "disk-backed-upload":
         return _disk_backed_upload(data_path)
@@ -623,7 +762,8 @@ def run_scenario(name: str, data_path: Path, clients: int, rtt_ms: float,
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--size", choices=(*SIZES, "all"), default="2m")
-    parser.add_argument("--scenario", choices=(*SCENARIOS, "all"), default="all")
+    parser.add_argument("--scenario", choices=(*SCENARIOS, *OPTIONAL_SCENARIOS, "all"), default="all",
+                        help="production-encoder is opt-in because it launches a local FFmpeg encoder")
     parser.add_argument("--clients", type=int, default=4)
     parser.add_argument("--seed", type=int, default=573)
     parser.add_argument("--rtt-ms", type=float, choices=(0, .1, 1, 10, 100), default=0)
@@ -647,8 +787,9 @@ def main() -> int:
             or not math.isfinite(args.inject_player_stall_ms)
             or not 0 <= args.inject_player_stall_ms <= 60_000):
         parser.error("player buffer must be positive and injected stall must be in 0..60000 ms")
-    sizes = SIZES if args.size == "all" else {args.size: SIZES[args.size]}
     scenarios = SCENARIOS if args.scenario == "all" else (args.scenario,)
+    sizes = ({"production": 0} if scenarios == ("production-encoder",) else
+             SIZES if args.size == "all" else {args.size: SIZES[args.size]})
     runs = []
     configuration = {"seed": args.seed, "clients": args.clients,
                      "rtt_ms": args.rtt_ms,
@@ -660,7 +801,10 @@ def main() -> int:
         root = Path(directory)
         for size_name, size in sizes.items():
             source = root / f"payload-{size_name}.seeded"
-            generate_payload(source, size, args.seed)
+            if any(scenario != "production-encoder" for scenario in scenarios):
+                generate_payload(source, size, args.seed)
+            else:
+                source.touch()
             for scenario in scenarios:
                 run = run_scenario(
                     scenario, source, args.clients, args.rtt_ms,
@@ -669,17 +813,27 @@ def main() -> int:
                     player_buffer_s=args.player_buffer_s,
                     inject_player_stall_ms=args.inject_player_stall_ms,
                 )
-                run["size_label"] = size_name
-                run["size_bytes"] = size
-                run["configuration"] = configuration
+                run["size_label"] = ("synthetic-source" if scenario == "production-encoder"
+                                     else size_name)
+                run["size_bytes"] = (run["measurements"]["source_bytes"]
+                                     if scenario == "production-encoder" else size)
+                run["configuration"] = (
+                    {"seed": args.seed, "source_duration_s": 8,
+                     "source_resolution": "320x180", "quality": "balanced",
+                     "software_encode": True}
+                    if scenario == "production-encoder" else configuration
+                )
                 runs.append(run)
     report = {"schema": 2, "machine": platform.platform(), "python": platform.python_version(),
               "harness": {"payload": "seeded temporary file",
                           "payload_io_block_bytes": CHUNK,
                           "synthetic_http_storage": "temporary files",
                           "production_path": "UploadManager for disk-backed-upload and active-hls-upload; "
-                                             "server.H for active-hls-upload"},
-              "seed": args.seed, "size_bytes": sizes, "runs": runs}
+                                             "server.H for active-hls-upload; streamer.Session.start_transcode "
+                                             "for production-encoder"},
+              "seed": args.seed,
+              "size_bytes": {run["size_label"]: run["size_bytes"] for run in runs},
+              "runs": runs}
     if args.baseline:
         baseline = json.loads(args.baseline.read_text(encoding="utf-8"))
         prior = {_baseline_key(run): run["summary"] for run in baseline.get("runs", [])
