@@ -119,6 +119,7 @@ py-modules = [
     "command_trace",
     "commit_identity",
     "config_control",
+    "config_defaults",
     "config_persistence",
     "control_api",
     "control_lease",
