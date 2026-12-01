@@ -28,6 +28,19 @@ def dispatch_queue_edit(host: PortalHost, participant_id: str, action: str,
     """Validate and execute queue edits; return ``None`` for other actions."""
     if action not in {"queue_remove", "queue_move", "queue_next", "queue_clear"}:
         return None
+    if action in {"queue_remove", "queue_move"} and "ids" in body:
+        ids = body["ids"]
+        if (not isinstance(ids, list) or not 1 <= len(ids) <= 1000
+                or any(not isinstance(item, str) or not 1 <= len(item) <= 64 for item in ids)
+                or len(set(ids)) != len(ids) or "id" in body or "position" in body):
+            return QueueReply(400, "Select between 1 and 1000 distinct queue items")
+        if action == "queue_move" and body.get("direction") not in ("earlier", "later"):
+            return QueueReply(400, "Queue move direction is invalid")
+        # Resolve membership and revision on the authoritative host, after
+        # checking the command receipt, so a replay survives a successful removal.
+        status, message = host.execute_queue_command(
+            participant_id, body, session_key=session_key)
+        return QueueReply(status, message, body.get("queue_command_id"), conflict=status == 409)
     if action in {"queue_remove", "queue_move", "queue_next"}:
         item_id = body.get("id")
         if not isinstance(item_id, str) or item_id not in host.queue_ids:
