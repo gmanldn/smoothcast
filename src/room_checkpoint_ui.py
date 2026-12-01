@@ -49,7 +49,19 @@ class RoomCheckpointController:
         if not saved.items and not saved.unavailable:
             w.toast("No saved room queue is available to recover.", error=True)
             return
-        events = w._submit_queue("replace", list(saved.items))
+        queue_controller = getattr(w, "_queue_ctl", None)
+        submit = getattr(queue_controller, "_submit_queue", None)
+        if callable(submit):
+            events = submit("replace", list(saved.items))
+        else:
+            # No controller installed: go through the same shared queue store the
+            # rest of the UI uses, so recovery works either way.
+            import secrets
+
+            import room_events
+
+            events = room_events.store_for(w).submit(
+                secrets.token_hex(8), "replace", list(saved.items))
         if not events and tuple(w.queue) != saved.items:
             w.toast("Saved room queue could not be restored", error=True)
             return

@@ -25,6 +25,25 @@ def recovery_type():
     return namespace["Recovery"]
 
 
+class _TestQueueController:
+    """Mirrors production: the window has no ``_submit_queue``; its controller does.
+
+    ``cast_control`` exposes the queue as ``self._queue_ctl``, so a harness that
+    defines the method on the window cannot catch a caller using the wrong shape
+    (#1903).
+    """
+
+    def __init__(self, window):
+        self._w = window
+
+    def _submit_queue(self, kind, *args, expected_revision=None):
+        self._w._queue_commands += 1
+        return self._w._queue_store.submit(
+            f"test:{self._w._queue_commands}", kind, *args,
+            expected_revision=expected_revision,
+        )
+
+
 def window(checkpoint, *, selftest=False, live_room=True):
     class TestWindow(recovery_type()):
         def __init__(self):
@@ -44,19 +63,13 @@ def window(checkpoint, *, selftest=False, live_room=True):
             self.toasts = []
             self.logs = []
             ctl = room_checkpoint_ui.RoomCheckpointController(self)
+            self._queue_ctl = _TestQueueController(self)
             self._offer_room_recovery = ctl.offer_recovery
             self._recover_room_checkpoint = ctl.recover
             self._discard_room_checkpoint = ctl.discard
 
         def _rebuild_queue(self):
             self.rebuilds += 1
-
-        def _submit_queue(self, kind, *args, expected_revision=None):
-            self._queue_commands += 1
-            return self._queue_store.submit(
-                f"test:{self._queue_commands}", kind, *args,
-                expected_revision=expected_revision,
-            )
 
         def toast(self, message, error=False):
             self.toasts.append((message, error))
@@ -215,3 +228,21 @@ def test_injected_checkpoint_path_never_needs_gtk(tmp_path, monkeypatch):
     assert host.queue == [str(media)]
     host._discard_room_checkpoint()
     assert room_checkpoint.load_checkpoint(checkpoint).items == ()
+
+
+def test_recovery_survives_a_window_without_a_queue_controller(tmp_path):
+    """#1903: recovery must not require a window-level _submit_queue."""
+    checkpoint = tmp_path / "room.json"
+    item = tmp_path / "film.mkv"
+    item.write_bytes(b"media")
+    room_checkpoint.write_checkpoint(checkpoint, [str(item)])
+
+    controlled = window(checkpoint)
+    assert not hasattr(controlled, "_submit_queue")   # production shape
+    controlled._recover_room_checkpoint()
+    assert tuple(controlled.queue) == (str(item),)
+
+    fallback = window(checkpoint)
+    fallback._queue_ctl = None                        # no controller installed
+    fallback._recover_room_checkpoint()
+    assert tuple(fallback.queue) == (str(item),)
