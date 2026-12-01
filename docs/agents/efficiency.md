@@ -1,7 +1,7 @@
 # Agent efficiency — selective context and measurable cost
 
 Compare **provider tokens** and billed cost before claiming a measured saving;
-character-count reductions alone do not prove token efficiency.
+smaller files alone do not prove token efficiency.
 
 **First use the tiny built-in router**, which only processes the words passed
 to it (no network calls, GUI startup or repository-wide reads):
@@ -13,18 +13,17 @@ python3 scripts/agent_context.py read architecture
 python3 scripts/agent_context.py symbols cast_queue
 ```
 
-`route` returns a small guide recommendation; `read` opens one topic and
-refuses to print an oversized document rather than truncating important
-instructions. `symbols` ranks tracked Python definitions with approximate call
-hints, bounded by `--max-bytes` (bytes, not tokens). Do not feed the complete
-historical archive back into every session. [Handbook index](README.md) is the
-fallback for ambiguous tasks.
+`route` recommends one small guide; `read` opens a single topic and refuses an
+oversized document rather than truncating instructions. `symbols` ranks tracked
+Python definitions with approximate call hints, bounded by `--max-bytes` (bytes,
+not tokens). Never feed the historical archive into every session. [Handbook
+index](README.md) is the fallback for ambiguous tasks.
 
 ## Bundled skills — Caveman and Ponytail
 
 Both are **static repository files**, versioned with the code and present in
-every worktree; Kilo also discovers them by name. No plugin, package, proxy,
-account or user setting is required.
+every worktree; Kilo also discovers them by name. No plugin, package, proxy or
+setting is required.
 
 - [Ponytail](../../.kilo/skills/ponytail/SKILL.md) — choose and write the
   smallest complete diff.
@@ -38,8 +37,8 @@ Ponytail bounds the change; Caveman bounds the report.
 **Precedence:** correctness, safety, explicit scope, tests and evidence beat
 brevity. Never compress negations, versions, paths, commands, errors, security
 warnings or failing output; use normal prose for risky or irreversible work.
-These are instruction adapters, not the upstream proxy/plugin or its hooks,
-telemetry or token accounting. Do not install those from this repository.
+These are instruction adapters, not the upstream proxy/plugin or its hooks and
+telemetry. Do not install those from this repository.
 
 ## Reliable token-saving practices
 
@@ -64,8 +63,7 @@ telemetry or token accounting. Do not install those from this repository.
 4. **Avoid unnecessary agent work.** Start with existing helpers and a
    focused test; don't spawn an agent for a tiny single-file task. Stop
    researching once acceptance is clear; use specialised agents only for
-   substantial investigations, with narrow scope and an evidence-backed
-   report.
+   substantial, narrow, evidence-backed investigations.
 5. **Constrain changed code, not correctness.** Apply
    [Ponytail](../../.kilo/skills/ponytail/SKILL.md) for the smallest complete
    diff and [Caveman](../../.kilo/skills/caveman/SKILL.md) for succinct
@@ -78,16 +76,15 @@ telemetry or token accounting. Do not install those from this repository.
 ## Keep implementation and verification separate
 
 Automatic `agent.py start` / `next` excludes tickets labelled
-`awaiting-verification` and current owner-authored deferred receipts visible
-in the existing claim feed, even if the advisory label write failed.
-No extra per-ticket history requests are needed. Dependencies remain open
-until verified closure. Use `python3 scripts/agent.py reconcile --check-tests`
-to reuse exact-SHA CI evidence across a bounded review batch. If acceptance,
-source or receipt has become stale, inspect the issue and explicitly
-`agent.py start N` to resume implementation; `next --include-skipped`
-is an inspection override. Do not rerun completed implementation just to
-obtain a fresh test result. Older labels are deliberately conservative;
-reconciliation or explicit selection is required to recover stale labels.
+`awaiting-verification` and current owner-authored deferred receipts visible in
+the existing claim feed, even if the advisory label write failed; no extra
+per-ticket history request is needed. Dependencies stay open until verified
+closure. Use `python3 scripts/agent.py reconcile --check-tests` to reuse
+exact-SHA CI evidence across a bounded review batch. If acceptance, source or
+receipt is stale, inspect the issue and explicitly `agent.py start N` to resume
+implementation; `next --include-skipped` is an inspection override. Never rerun
+completed implementation just for a fresh test result; stale labels need
+reconciliation or explicit selection.
 
 ## Measurement, not estimated promises
 
@@ -105,10 +102,10 @@ verification gates; report sample size, median, distribution and costs per
 currency. Initial targets (not claims): -50% billed tokens/ticket, -65%
 initial context, -80% repeated reads, -75% redundant output.
 
-A smaller file or quieter log does not establish an equal percentage reduction
-in total billed tokens. **Do not** add logging proxies, persistent token
-collectors, new app dependencies, user credential routing or background
-telemetry. Keep desktop tests headless per [testing](testing.md).
+A smaller file or quieter log does not prove an equal token reduction. **Do
+not** add logging proxies, persistent token collectors, new app dependencies,
+user credential routing or background telemetry. Keep desktop tests headless per
+[testing](testing.md).
 
 ## Why the root file stays small
 
@@ -130,20 +127,19 @@ and [GitHub's AI usage guidance](https://docs.github.com/en/copilot/tutorials/op
 
 ## GitHub CLI in Claude Code web sessions
 
-`gh issue list|view|edit|create` may return HTTP 403 because it uses GraphQL.
-`ticket_digest.py` falls back to REST; direct `gh api` calls need the repository
-attached with push access. Use short field lists, refresh stale auth with
-`gh api user`, and add `--paginate` when reading more than 100 issues.
+`gh issue list|view|edit|create` may return HTTP 403 (GraphQL). `ticket_digest.py`
+falls back to REST; direct `gh api` needs the repository attached with push
+access. Use short field lists, refresh stale auth with `gh api user`, and add
+`--paginate` beyond 100 issues.
 
 ## Complexity budget (#516)
 
 `python3 scripts/ci/complexity_report.py` prints source size, the largest
 modules and functions, startup imports and the bytes an agent reads first.
-Run `--with-issue-digest` to additionally measure actual UTF-8 output bytes
-from `python3 scripts/ticket_digest.py --next` with a bounded authenticated
-GitHub read; otherwise that network-dependent field is `None`. The nightly
-workflow supplies a read-only token for this optional measurement. A failed
-fetch is reported as unmeasured, not zero bytes.
+`--with-issue-digest` additionally measures the UTF-8 output of `python3
+scripts/ticket_digest.py --next` through a bounded authenticated GitHub read;
+otherwise that field is `None`. The nightly workflow supplies a read-only token
+for it, and a failed fetch is reported as unmeasured, not zero bytes.
 `docs/complexity-baseline.json` is a ratchet: `tests/test_complexity_budget.py`
 fails only on unexplained growth (total +10%, a module +10%, a new module
 over 1,200 lines). If growth is justified, refresh with `--write-baseline` and
@@ -152,15 +148,14 @@ module; see the strategy in #511.
 
 ## Advisory issue-body budget (#516)
 
-`python3 scripts/ci/issue_body_budget.py --fetch` reports open, non-epic
-GitHub issues whose **body alone** exceeds 6,000 UTF-8 bytes. The job runs in
-the nightly workflow summary with read-only `issues: read` permission; the
-report prints only issue numbers and byte counts, never issue-body text. It is
-**advisory**, not a CI failure or substitute for detailed engineering briefs.
+`python3 scripts/ci/issue_body_budget.py --fetch` reports open, non-epic issues
+whose **body alone** exceeds 6,000 UTF-8 bytes. The nightly workflow runs it
+with read-only `issues: read`; the report prints only numbers and byte counts,
+never issue-body text. It is **advisory**, not a CI failure or a substitute for
+engineering briefs.
 
-For deterministic offline review/tests, pass `--input export.json` containing
-a JSON array shaped like GitHub's `/issues` response, or `--json` for compact
-machine-readable output. The live fetch requires `GITHUB_TOKEN`; no issue is
-changed, and a fetch failure is reported rather than inventing a clean result.
-Move necessary detail into a short agent brief comment and link design docs;
-do not delete important research merely to reduce byte counts.
+For offline review pass `--input export.json` (a JSON array shaped like
+GitHub's `/issues` response) or `--json` for compact output. The live fetch
+needs `GITHUB_TOKEN`; no issue is changed and a fetch failure is reported, never
+invented as clean. Move detail into a short agent brief comment and link design
+docs; do not delete research merely to cut byte counts.
