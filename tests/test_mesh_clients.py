@@ -425,3 +425,86 @@ def test_unparseable_resume_cursor_uses_snapshot(last):
     r = Rig()
     r.put(rec(A))
     assert data_of(r.feed.open("resume", last).poll()[0])["type"] == "snapshot"
+
+
+def test_closed_feed_rejects_new_clients_and_http_snapshots(http_rig):
+    r, h = http_rig
+    cookie = h.login()
+    r.feed.close()
+    r.feed.close()
+    with pytest.raises(mcl.FeedClosed):
+        r.feed.open("late")
+    with pytest.raises(mcl.FeedClosed):
+        r.feed.snapshot()
+    for path in ("/api/mesh", "/api/mesh/events"):
+        c, response = h.open(path, cookie)
+        try:
+            assert response.status == 503
+            response.read()
+        finally:
+            c.close()
+    assert r.feed.stream_count == 0
+
+
+def test_close_during_snapshot_projection_discards_frame(monkeypatch):
+    r = Rig()
+    stream = r.feed.open("late")
+    original = r.feed._snapshot_frame
+
+    def close_during_projection(*args):
+        stream.close()
+        return original(*args)
+
+    monkeypatch.setattr(r.feed, "_snapshot_frame", close_during_projection)
+    assert stream.poll() == []
+    assert r.feed.stream_count == 0
+
+
+def test_sse_header_failure_releases_stream_slot():
+    from types import SimpleNamespace
+
+    r = Rig()
+    stream = r.feed.open("early-disconnect")
+
+    def disconnected(*args):
+        raise BrokenPipeError("browser disconnected")
+
+    handler = SimpleNamespace(connection=SimpleNamespace(settimeout=lambda _: None),
+                              send_response=disconnected)
+    portal_mesh_http._serve(handler, stream)
+    assert stream.closed and r.feed.stream_count == 0
+
+
+def test_continuously_busy_sse_stream_expires_by_monotonic_time(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    stream = Mock()
+    stream.closed = False
+    stream.key = "active"
+    stream.poll.return_value = [b"event"]
+    clock = iter(range(20))
+    monkeypatch.setattr(portal_mesh_http.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(portal_mesh_http, "MAX_STREAM_SECONDS", 5)
+    handler = Mock()
+    handler.server = SimpleNamespace(session_key_active=lambda key: True)
+    portal_mesh_http._serve(handler, stream)
+    assert handler.wfile.write.call_count == 2
+    stream.wait.assert_not_called()
+    stream.close.assert_called_once()
+
+
+def test_sse_revocation_during_poll_never_writes_frame():
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    stream = Mock()
+    stream.closed = False
+    stream.key = "revoked"
+    stream.poll.return_value = [b"must not be sent"]
+    decisions = iter([True, False])
+    handler = Mock()
+    handler.server = SimpleNamespace(session_key_active=lambda key: next(decisions))
+    portal_mesh_http._serve(handler, stream)
+    handler.wfile.write.assert_not_called()
+    stream.close.assert_called_once()

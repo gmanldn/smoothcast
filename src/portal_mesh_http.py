@@ -47,7 +47,11 @@ def route(handler, method: str, path: str) -> bool:
                           content_type="image/svg+xml")
         return True
     if path == "/api/mesh":
-        body, cursor = feed.snapshot()
+        try:
+            body, cursor = feed.snapshot()
+        except mesh_clients.FeedClosed:
+            handler._error(503, "The mesh is not running")
+            return True
         beat = _heartbeat(handler.server)
         if beat is not None:
             body["heartbeat"] = beat
@@ -57,6 +61,9 @@ def route(handler, method: str, path: str) -> bool:
     key = handler.server._session_key(handler._cookie_token() or "")
     try:
         stream = feed.open(key, handler.headers.get("Last-Event-ID"))
+    except mesh_clients.FeedClosed:
+        handler._error(503, "The mesh is not running")
+        return True
     except mesh_clients.FeedFull:
         handler._error(429, "Too many live mesh connections")
         return True
@@ -110,30 +117,36 @@ def _heartbeat(server) -> dict | None:
 
 
 def _serve(handler, stream) -> None:
-    handler.connection.settimeout(STREAM_TIMEOUT_S)
-    handler.close_connection = True
-    handler.send_response(200)
-    for name, value in (("Content-Type", "text/event-stream; charset=utf-8"),
-                        ("Cache-Control", "no-store"), ("X-Accel-Buffering", "no"),
-                        ("X-Content-Type-Options", "nosniff"), ("Connection", "close")):
-        handler.send_header(name, value)
-    handler.end_headers()
-    waited = 0.0
+    deadline = time.monotonic() + MAX_STREAM_SECONDS
     try:
-        while not stream.closed and waited < MAX_STREAM_SECONDS:
+        # Header writes can fail too; every admitted stream must release its
+        # slot even if the browser disconnects before receiving HTTP 200.
+        handler.connection.settimeout(STREAM_TIMEOUT_S)
+        handler.close_connection = True
+        handler.send_response(200)
+        for name, value in (("Content-Type", "text/event-stream; charset=utf-8"),
+                            ("Cache-Control", "no-store"), ("X-Accel-Buffering", "no"),
+                            ("X-Content-Type-Options", "nosniff"), ("Connection", "close")):
+            handler.send_header(name, value)
+        handler.end_headers()
+        while not stream.closed:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or not handler.server.session_key_active(stream.key):
+                break
             frames = stream.poll()
+            if stream.closed or not handler.server.session_key_active(stream.key):
+                break
+            if time.monotonic() >= deadline:
+                break
             if frames:
                 handler.wfile.write(b"".join(frames))
                 handler.wfile.flush()
-            elif not stream.wait(KEEPALIVE_S):
-                if stream.closed:
+            elif not stream.wait(min(KEEPALIVE_S, remaining)):
+                if (stream.closed or time.monotonic() >= deadline
+                        or not handler.server.session_key_active(stream.key)):
                     break
                 handler.wfile.write(mesh_clients.KEEPALIVE)
                 handler.wfile.flush()
-                waited += KEEPALIVE_S
-            # A revoked or expired session must not keep a stream open.
-            if not handler.server.session_key_active(stream.key):
-                break
     except (OSError, ValueError):
         pass
     finally:

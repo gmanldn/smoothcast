@@ -102,6 +102,10 @@ class FeedFull(Exception):
     """Too many open mesh streams (globally or for one session)."""
 
 
+class FeedClosed(Exception):
+    """The mesh feed is no longer accepting clients."""
+
+
 class Stream:
     """One browser's cursor into the feed. Not thread-bound; poll from its handler."""
 
@@ -118,7 +122,8 @@ class Stream:
             return []
         frames, self._cursor, self._snapshot = self._feed._collect(
             self._cursor, self._snapshot)
-        return frames
+        # Projection may finish after revocation or feed shutdown.
+        return [] if self.closed else frames
 
     def wait(self, timeout: float) -> bool:
         """Block until new frames exist (or timeout/close). Returns True if any."""
@@ -144,14 +149,16 @@ class MeshFeed:
         self._snapshot_cache: tuple[int, MeshView, str | None, bytes] | None = None
         self._streams: list[Stream] = []
         self._max = max_streams
+        self._closed = False
         self._sub = publisher.subscribe(limit=256, on_ready=self.pump)
         self.pump()
-        self._closed = False
 
     # -- producer side (mesh loop thread) -----------------------------------------
     def pump(self) -> None:
         """Drain the publisher subscription into the shared ring and wake streams."""
         with self._cond:
+            if self._closed:
+                return
             items = self._sub.poll()
             if not items:
                 return
@@ -189,6 +196,8 @@ class MeshFeed:
     # -- consumer side -------------------------------------------------------------------
     def open(self, key: str, last_event_id: str | None = None) -> Stream:
         with self._cond:
+            if self._closed:
+                raise FeedClosed("mesh feed closed")
             if len(self._streams) >= self._max or sum(
                     1 for s in self._streams if s.key == key) >= MAX_STREAMS_PER_KEY:
                 raise FeedFull("too many mesh streams")
@@ -206,6 +215,8 @@ class MeshFeed:
     def snapshot(self) -> tuple[dict[str, Any], str]:
         """Return the HTTP guest view and its exact resumable event cursor."""
         with self._cond:
+            if self._closed:
+                raise FeedClosed("mesh feed closed")
             view, primary, cursor = self._published_view, self._primary(), self._n
         return guest_snapshot(view, primary), f"{self.generation}:{cursor}"
 
@@ -253,6 +264,8 @@ class MeshFeed:
 
     def close(self) -> None:
         with self._cond:
+            if self._closed:
+                return
             self._closed = True
             for stream in list(self._streams):
                 stream.close()
@@ -268,5 +281,5 @@ class MeshFeed:
         return self._n
 
 
-__all__ = ["FeedFull", "MeshFeed", "Stream", "client_summaries", "guest_snapshot",
+__all__ = ["FeedClosed", "FeedFull", "MeshFeed", "Stream", "client_summaries", "guest_snapshot",
            "screen_targets"]
