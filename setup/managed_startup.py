@@ -61,10 +61,96 @@ def rollback_pending(root: Path, txn: str, commit: str) -> bool:
     return True
 
 
-def active_launch(root: Path) -> tuple[Path, Path] | None:
-    """``(python, app)`` for the activated generation, or None for the flat install.
+_CACHE_DIR = "__pycache__"
+_CACHE_SUFFIXES = (".pyc", ".pyo")
 
-    A release is honoured only while it is still hash-verified and passes the
+
+def prune_derived_bytecode(release: Path) -> bool:
+    """Remove interpreter bytecode a launch wrote back into a generation.
+
+    Running a staged generation compiles its modules, so ``__pycache__`` appears
+    beside sources that the signed manifest never listed. A launcher whose
+    verification predates that tolerance reads those files as "unexpected" and
+    refuses the generation, which pins the installation on the flat checkout it
+    first booted: every newer candidate is staged, switched and then rejected,
+    so the app keeps opening an old build. Bytecode is derived, regenerable and
+    never authoritative content, so deleting it restores the exact staged
+    identity that the manifest describes. Only ``.pyc``/``.pyo`` files directly
+    inside a real ``__pycache__`` directory are removed. True when anything was.
+    """
+    removed = False
+    try:
+        caches = [path for path in Path(release).rglob(_CACHE_DIR)
+                  if path.is_dir() and not path.is_symlink()]
+    except OSError:
+        return False
+    for cache in caches:
+        try:
+            entries = list(cache.iterdir())
+        except OSError:
+            continue
+        for entry in entries:
+            try:
+                info = entry.lstat()
+            except OSError:
+                continue
+            if not (entry.name.endswith(_CACHE_SUFFIXES)
+                    and stat.S_ISREG(info.st_mode) and info.st_nlink == 1):
+                continue
+            try:
+                entry.unlink()
+            except OSError:
+                continue
+            removed = True
+        try:
+            cache.rmdir()                      # only when nothing else remains
+        except OSError:
+            pass
+    return removed
+
+
+def _generation_launch(root: Path, commit: str | None,
+                       runtime: dict | None) -> tuple[Path, Path] | None:
+    """``(python, app)`` for one activated commit, or None when it is unusable."""
+    if commit is None:
+        return None
+    root = Path(root)
+    release = root / "releases" / commit
+    try:
+        ma.verify_release(root, commit)
+    except ma.ActivationError:
+        # An earlier launch compiled this generation in place. Removing only
+        # that derived bytecode and verifying again proves the staged content is
+        # still exactly the manifest; a real modification still fails the retry.
+        if not prune_derived_bytecode(release):
+            return None
+        try:
+            ma.verify_release(root, commit)
+        except ma.ActivationError:
+            return None
+    app = release / managed_probe.APP_ENTRY
+    if not app.is_file():
+        return None
+    python = next((release / part for part in managed_probe.VENV_PYTHONS
+                   if (release / part).is_file()), None)
+    if python is None:
+        python = (Path(runtime["python"])
+                  if runtime is not None and ma.runtime_matches(root, runtime) else None)
+    if python is None:
+        return None
+    if managed_probe.default_probe(release, fallback_python=python) is not True:
+        return None
+    return (python, app)
+
+
+def active_launch(root: Path) -> tuple[Path, Path] | None:
+    """``(python, app)`` for the newest usable generation, else the flat install.
+
+    The activated reference is preferred, then the generation it replaced: an
+    installation whose newest candidate is unusable still boots the newest build
+    that is, instead of dropping straight back to the flat checkout it started
+    from. A generation is honoured only while it still hash-verifies — after any
+    derived bytecode a previous launch wrote into it is pruned — and passes the
     GUI-free health probe. The interpreter is the release's own venv when it
     carries one; otherwise it is the install-owned runtime recorded at
     activation (``managed_activation.runtime_reference``), refused as soon as
@@ -76,28 +162,11 @@ def active_launch(root: Path) -> tuple[Path, Path] | None:
         active = ma.read_active(root)
     except ma.ActivationError:
         return None
-    commit = active["current"]
-    if commit is None:
-        return None
-    try:
-        ma.verify_release(root, commit)
-    except ma.ActivationError:
-        return None
-    release = root / "releases" / commit
-    app = release / managed_probe.APP_ENTRY
-    if not app.is_file():
-        return None
-    python = next((release / part for part in managed_probe.VENV_PYTHONS
-                   if (release / part).is_file()), None)
-    if python is None:
-        runtime = active["runtime"]
-        python = (Path(runtime["python"])
-                  if runtime is not None and ma.runtime_matches(root, runtime) else None)
-    if python is None:
-        return None
-    if managed_probe.default_probe(release, fallback_python=python) is not True:
-        return None
-    return (python, app)
+    for commit in (active["current"], active["previous"]):
+        target = _generation_launch(root, commit, active["runtime"])
+        if target is not None:
+            return target
+    return None
 
 
 def notice(root: Path, running_commit: str | None) -> str | None:
