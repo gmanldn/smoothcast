@@ -678,3 +678,63 @@ def test_recovery_does_not_expose_receipts_when_watermark_publication_fails(tmp_
     with pytest.raises(room_journal.JournalRecoveryError, match="journal_commit_uncertain"):
         room_journal.open_store(path)
     assert path.read_bytes() == before
+
+
+def test_failed_append_and_failed_rollback_report_uncertain(tmp_path, monkeypatch):
+    path = tmp_path / "journal.log"
+    store = room_journal.open_store(path)
+    assert store.submit(room_store.Command(room_store.ADD, "k1", "one")).ok
+
+    def fail(_fd):
+        raise OSError("injected fsync failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(room_journal.os, "fsync", fail)
+        result = store.submit(room_store.Command(room_store.ADD, "k2", "two"))
+        assert not result.ok and result.reason == "journal_uncertain"
+    assert store.revision == 1
+    assert not store.submit(room_store.Command(room_store.ADD, "k3", "three")).ok
+
+
+def test_replaced_commit_mark_cannot_authorise_append(tmp_path, monkeypatch):
+    path = tmp_path / "journal.log"
+    journal = room_journal.RoomJournal(path)
+    first, second = _events(2)
+    assert journal.append(first, "k1")
+    mark = _mark(path)
+    original = mark.read_bytes()
+    before = path.read_bytes()
+    replacement = tmp_path / "replacement"
+    replacement.write_bytes(original)
+    open_fd = room_journal.os.open
+
+    def swap(name, flags, *args, **kwargs):
+        if name == mark:
+            os.replace(replacement, mark)
+        return open_fd(name, flags, *args, **kwargs)
+
+    monkeypatch.setattr(room_journal.os, "open", swap)
+    fresh = room_journal.RoomJournal(path)
+    assert not fresh.append(second, "k2")
+    assert fresh.recovery_error == "journal_commit_unreadable"
+    assert path.read_bytes() == before
+    assert mark.read_bytes() == original
+
+
+def test_commit_mark_hardlink_is_refused_without_mutation(tmp_path):
+    path = tmp_path / "journal.log"
+    journal = room_journal.RoomJournal(path)
+    first, second = _events(2)
+    assert journal.append(first, "k1")
+    mark = _mark(path)
+    alias = tmp_path / "alias"
+    try:
+        os.link(mark, alias)
+    except (OSError, NotImplementedError):
+        pytest.skip("hardlink creation unavailable")
+    before, watermark = path.read_bytes(), mark.read_bytes()
+    assert not room_journal.RoomJournal(path).append(second, "k2")
+    with pytest.raises(room_journal.JournalRecoveryError, match="journal_commit_unreadable"):
+        room_journal.open_store(path)
+    assert path.read_bytes() == before
+    assert mark.read_bytes() == alias.read_bytes() == watermark
