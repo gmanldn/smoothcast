@@ -47,11 +47,13 @@ not beside the owner checkout. Stage named files. Never use `main`.
 
 ## Version and changelog lane
 
-Ticket PRs never allocate PATCH or edit `CHANGELOG.md`. A serialised,
-post-integration release-only PR coalesces source batches into one PATCH.
-The Git SHA identifies every integrated build even before PATCH allocation.
-The version-history guard still validates every candidate transition. MINOR and MAJOR remain owner-directed. Slow
-qualification, packaging and receiver checks never gate source integration.
+Every integrated ticket PR advances exactly one PATCH. `ship` appends the
+source-bound version-only commit after checks; private WIP does not allocate
+versions. Hosted agents follow [workflow](agents/workflow.md). Never edit
+`CHANGELOG.md` in ticket PRs or revive the retired batch release writer for
+normal shipments. MINOR/MAJOR remain owner-directed; exact-SHA qualification
+is separate from integration. After a version race, resume the same source
+branch and reallocate only its generated version tail.
 
 ## Claims and evidence
 
