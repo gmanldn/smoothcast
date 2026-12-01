@@ -9,12 +9,14 @@ control loop cannot spin, and the rate is always clamped to
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 from typing import Literal
 
 State = Literal["unknown", "healthy", "congested", "unhealthy"]
 DEFAULT_FLOOR_BPS = 64 * 1024
 DEFAULT_CEILING_BPS = 256 * 1024 * 1024
 MIN_SAMPLE_S = 0.05          # never re-decide faster than this, however often asked
+STALE_SAMPLE_S = 5.0         # discard old measurements after a quiet interval
 EWMA_WEIGHT = 0.25           # weight of the newest throughput sample
 RTT_EXCESS_FACTOR = 2.0      # RTT this far above the monotonic baseline is congestion
 RTT_EXCESS_SLACK_S = 0.05    # ignore sub-50 ms jitter
@@ -49,6 +51,12 @@ class PeerBudget:
         self._rtt_baseline: float | None = None
         self._throughput: float | None = None
         self._since_sample = 0.0
+        self._delivered = 0
+        self._window_min_rtt: float | None = None
+        self._window_max_rtt: float | None = None
+        self._window_unhealthy = False
+        self._throughput_age = 0.0
+        self._rtt_age = 0.0
 
     @property
     def state(self) -> State:
@@ -59,33 +67,62 @@ class PeerBudget:
         return self._rate
 
     def observe(self, signals: Signals) -> int:
-        """Fold one window in and return the allowed rate; bounded and side-effect free."""
-        self._since_sample += max(0.0, signals.elapsed_s)
+        """Aggregate short windows without losing urgent signals or inventing capacity."""
+        if (type(signals.elapsed_s) not in (int, float)
+                or not math.isfinite(signals.elapsed_s) or signals.elapsed_s < 0
+                or type(signals.delivered_bytes) is not int
+                or not 0 <= signals.delivered_bytes <= 2**63 - 1
+                or (signals.elapsed_s == 0 and signals.delivered_bytes)
+                or (signals.rtt_s is not None and (
+                    type(signals.rtt_s) not in (int, float)
+                    or not math.isfinite(signals.rtt_s) or signals.rtt_s < 0))):
+            raise ValueError("invalid measurement window")
+        self._since_sample += signals.elapsed_s
+        self._delivered += signals.delivered_bytes
+        self._window_unhealthy |= signals.control_deadline_missed or not signals.buffer_healthy
+        if signals.rtt_s is not None:
+            self._window_min_rtt = (signals.rtt_s if self._window_min_rtt is None
+                                    else min(self._window_min_rtt, signals.rtt_s))
+            self._window_max_rtt = (signals.rtt_s if self._window_max_rtt is None
+                                    else max(self._window_max_rtt, signals.rtt_s))
         if self._since_sample < MIN_SAMPLE_S:
-            return self._rate                      # bound sampling frequency
-        self._since_sample = 0.0
+            return self._rate
 
-        if signals.control_deadline_missed or not signals.buffer_healthy:
+        elapsed, delivered = self._since_sample, self._delivered
+        low_rtt, high_rtt = self._window_min_rtt, self._window_max_rtt
+        unhealthy = self._window_unhealthy
+        self._since_sample, self._delivered = 0.0, 0
+        self._window_min_rtt = self._window_max_rtt = None
+        self._window_unhealthy = False
+
+        self._throughput_age = 0.0 if delivered else self._throughput_age + elapsed
+        self._rtt_age = 0.0 if low_rtt is not None else self._rtt_age + elapsed
+        if self._throughput_age >= STALE_SAMPLE_S:
+            self._throughput = None
+            self._rate = self._floor
+        if self._rtt_age >= STALE_SAMPLE_S:
+            self._rtt_baseline = None
+
+        if unhealthy:
             self._state = "unhealthy"
             self._rate = max(self._floor, int(self._rate * self._decrease))
             return self._rate
 
-        if signals.elapsed_s > 0 and signals.delivered_bytes > 0:
-            sample = signals.delivered_bytes / signals.elapsed_s
+        if delivered:
+            sample = delivered / elapsed
             self._throughput = (sample if self._throughput is None
                                 else (1 - EWMA_WEIGHT) * self._throughput + EWMA_WEIGHT * sample)
-        if signals.rtt_s is not None and signals.rtt_s >= 0:
-            self._rtt_baseline = (signals.rtt_s if self._rtt_baseline is None
-                                  else min(self._rtt_baseline, signals.rtt_s))
-
-        if (self._rtt_baseline is not None and signals.rtt_s is not None
-                and signals.rtt_s > self._rtt_baseline * RTT_EXCESS_FACTOR + RTT_EXCESS_SLACK_S):
+        if low_rtt is not None:
+            self._rtt_baseline = (low_rtt if self._rtt_baseline is None
+                                  else min(self._rtt_baseline, low_rtt))
+        if (self._rtt_baseline is not None and high_rtt is not None
+                and high_rtt > self._rtt_baseline * RTT_EXCESS_FACTOR + RTT_EXCESS_SLACK_S):
             self._state = "congested"
             self._rate = max(self._floor, int(self._rate * self._decrease))
             return self._rate
 
-        if self._throughput is None:
-            self._state = "unknown"                # no measurement yet: stay at the reserve
+        if not delivered:
+            self._state = "unknown"  # no new throughput evidence: never probe upward
             return self._rate
         self._state = "healthy"
         self._rate = min(self._ceiling, self._rate + max(1, self._rate // self._increase))
