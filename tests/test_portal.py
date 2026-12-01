@@ -420,7 +420,11 @@ def test_dashboard_html_is_local_and_contains_no_pin_or_status_data(rig):
         local = local.replace(literal, "")
     # Scripts may build a link at runtime; only visible markup must stay URL-free.
     local = re.sub(r"<script>.*?</script>", "", local, flags=re.S)
-    assert "https://" not in local and "http://" not in page
+    # The inline brand SVG carries the standard SVG XML namespace. It names a
+    # namespace, is never fetched, and HTML5 inline SVG does not need it, so
+    # strip this one literal before the "no external resource" assertion.
+    svg_ns = 'xmlns="http://www.w3.org/2000/svg"'
+    assert "https://" not in local and "http://" not in page.replace(svg_ns, "")
     # Nothing may load an external resource, whatever its scheme spelling.
     for pattern in ('src="//', "href=\"//", "@import", "url(http", "url(//",
                     'action="http', "importScripts("):
