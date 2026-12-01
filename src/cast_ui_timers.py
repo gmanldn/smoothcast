@@ -53,6 +53,15 @@ class UiTimerController:
         w = self.w
         if w._closing:
             return False
+        # The GTK loop is the only witness to GUI responsiveness: post its beat
+        # so a supervisor can tell "core alive, GUI busy" from "process crashed"
+        # (#1993). This never raises and never touches a widget.
+        try:
+            import core_liveness
+
+            core_liveness.post_gui_beat()
+        except Exception:  # noqa: BLE001 - a timer tick must never raise into GLib
+            pass
         snapshot = getattr(w, "_core_status", None)
         if snapshot is None:
             return True

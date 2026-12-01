@@ -1,0 +1,230 @@
+"""Core liveness heartbeat independent of the GTK loop (#1993).
+
+Headless only: no GTK, no sockets, no receivers. The process-global beat is
+retired around every test so no thread or state file outlives a case.
+"""
+from __future__ import annotations
+
+import ast
+import json
+import os
+import time
+from pathlib import Path
+
+import pytest
+
+import core_liveness
+import sc_core
+from test_core_purity import CORE
+
+SRC = Path(__file__).resolve().parents[1] / "src"
+WAIT_S = 0.25          # a deliberately wedged main loop
+AGE_LIMIT_MS = 200     # a current beat is far fresher than WAIT_S
+
+
+@pytest.fixture(autouse=True)
+def _retire_the_process_beat():
+    core_liveness.stop()
+    yield
+    core_liveness.stop()
+
+
+def test_heartbeat_stays_current_while_the_gui_loop_is_blocked():
+    beat = core_liveness.CoreLiveness(interval_s=0.02, path=None).start()
+    try:
+        time.sleep(WAIT_S)                       # stand-in for a wedged GTK loop
+        snapshot = beat.snapshot()
+        assert snapshot["alive"] is True
+        assert snapshot["beat_age_ms"] is not None
+        assert snapshot["beat_age_ms"] < AGE_LIMIT_MS
+        assert snapshot["seq"] >= 5              # it kept beating while blocked
+        assert snapshot["uptime_s"] >= 0
+    finally:
+        beat.stop()
+
+
+def test_snapshot_stays_current_when_the_gui_never_posts_a_beat():
+    beat = core_liveness.CoreLiveness(interval_s=0.01, path=None).start()
+    try:
+        for _ in range(3):
+            time.sleep(0.05)
+            snapshot = beat.snapshot()
+            assert snapshot["alive"] is True
+            assert snapshot["gui_age_ms"] is None     # never inferred without a post
+            assert snapshot["beat_age_ms"] < AGE_LIMIT_MS
+    finally:
+        beat.stop()
+
+
+def test_a_stalled_gui_is_visible_while_the_core_stays_current():
+    beat = core_liveness.CoreLiveness(interval_s=0.01, path=None).start()
+    try:
+        beat.post_gui_beat()
+        time.sleep(WAIT_S)                       # the GTK loop stops posting
+        snapshot = beat.snapshot()
+        assert snapshot["alive"] is True
+        assert snapshot["beat_age_ms"] < AGE_LIMIT_MS
+        assert snapshot["gui_age_ms"] >= 150     # "core alive, GUI busy"
+    finally:
+        beat.stop()
+
+
+def test_a_failing_mirror_never_ages_the_beat():
+    beat = core_liveness.CoreLiveness(interval_s=10.0, path=None)
+    seen = []
+
+    def failing_publish() -> None:
+        seen.append(1)
+        raise OSError("state dir unavailable")
+
+    beat._publish = failing_publish
+    before = beat.seq
+    beat.beat()                                  # must not raise
+    assert seen == [1]
+    assert beat.seq == before + 1                # the in-memory beat advanced first
+    assert beat.errors == 1 and "OSError" in beat.last_error
+
+
+def test_a_bad_clock_tick_is_recorded_and_never_raises():
+    beat = core_liveness.CoreLiveness(interval_s=10.0, path=None)
+
+    def bad_clock() -> float:
+        raise RuntimeError("clock unavailable")
+
+    beat._clock = bad_clock
+    beat.beat()
+    assert beat.errors == 1
+    snapshot = beat.snapshot()
+    assert snapshot["alive"] is False and snapshot["reason"] == "unavailable"
+
+
+def test_mirror_file_is_bounded_atomic_and_owner_only(tmp_path):
+    path = tmp_path / "state" / core_liveness.FILE_NAME
+    beat = core_liveness.CoreLiveness(interval_s=0.01, path=path).start()
+    try:
+        time.sleep(0.05)
+    finally:
+        beat.stop()
+    assert path.is_file()
+    assert path.stat().st_size <= core_liveness.MAX_FILE_BYTES
+    if os.name != "nt":
+        assert path.stat().st_mode & 0o077 == 0          # owner-only
+    record = json.loads(path.read_text(encoding="utf-8"))
+    assert record["schema"] == core_liveness.FILE_SCHEMA
+    assert set(record) == {"schema", "epoch", "seq", "at", "interval_s", "pid"}
+    leftovers = [item.name for item in path.parent.iterdir() if item.name.endswith(".tmp")]
+    assert leftovers == [], "an atomic publish must not leave temp files behind"
+
+
+def test_stale_missing_and_corrupt_reads_report_not_alive(tmp_path):
+    path = tmp_path / core_liveness.FILE_NAME
+    assert core_liveness.read_beat(path)["reason"] == "missing"
+
+    beat = core_liveness.CoreLiveness(interval_s=1.0, path=path,
+                                      wall=lambda: 1_700_000_000.0)
+    beat.beat()
+    fresh = core_liveness.read_beat(path, now=1_700_000_000.4)
+    assert (fresh["alive"], fresh["reason"], fresh["seq"]) == (True, "current", 1)
+    assert fresh["age_ms"] == 400
+
+    stale = core_liveness.read_beat(path, now=1_700_000_030.0)
+    assert stale["alive"] is False and stale["reason"] == "stale"
+    assert stale["seq"] == 1                      # reported, but never as alive
+
+    path.write_text("not json", encoding="utf-8")
+    assert core_liveness.read_beat(path)["reason"] == "corrupt"
+
+    path.write_bytes(b"{" + b" " * (core_liveness.MAX_FILE_BYTES + 10))
+    assert core_liveness.read_beat(path)["reason"] == "corrupt"
+
+    path.write_text(json.dumps({"schema": 1, "seq": 2}), encoding="utf-8")
+    assert core_liveness.read_beat(path)["reason"] == "corrupt"   # no usable time
+
+    assert core_liveness.read_beat(None)["reason"] == "disabled"
+
+
+def test_the_process_global_beat_mirrors_jank_watchdog_shape(tmp_path):
+    assert core_liveness.current() is None
+    assert core_liveness.snapshot() == {"alive": False, "seq": 0, "age_ms": None,
+                                       "interval_s": core_liveness.INTERVAL_S,
+                                       "reason": "not-running"}
+    core_liveness.post_gui_beat()                     # a no-op before start
+
+    first = core_liveness.start(interval_s=0.02, path=tmp_path / "beat.json")
+    assert core_liveness.current() is first
+    assert core_liveness.start(interval_s=0.02, path=tmp_path / "other.json") is first
+    snapshot = core_liveness.snapshot()
+    assert snapshot["alive"] is True and snapshot["seq"] >= 1
+    assert snapshot["gui_age_ms"] is None
+    core_liveness.post_gui_beat()
+    assert core_liveness.snapshot()["gui_age_ms"] is not None
+
+    core_liveness.stop()
+    assert core_liveness.current() is None
+    assert core_liveness.snapshot()["alive"] is False
+    core_liveness.stop()                              # idempotent
+    assert core_liveness.snapshot()["reason"] == "not-running"
+
+
+def test_sc_core_owns_the_core_beat_lifecycle():
+    ports = sc_core.CorePorts(lambda: False, lambda _address: None, dict, dict)
+    coordinator = sc_core.ScCore(ports=ports, resolve=lambda: None)
+    coordinator.start()
+    try:
+        beat = core_liveness.current()
+        assert beat is not None and core_liveness.snapshot()["alive"] is True
+        assert beat._thread is not None
+        assert beat._thread.name == "smoothcast-core-liveness"
+        assert beat._thread.daemon is True
+    finally:
+        coordinator.stop()
+    assert core_liveness.current() is None
+    assert core_liveness.snapshot()["alive"] is False
+
+
+def test_sc_core_retains_the_beat_while_a_generation_cannot_stop(monkeypatch):
+    import threading
+
+    window = type("Window", (), {
+        "_closing": False, "_mesh": None, "session": None, "tracker": None,
+        "external": False, "device_state": "", "_device": lambda self: None,
+    })()
+    coordinator = sc_core.ScCore(window, resolve=lambda: None, interval_s=0.01)
+    entered, release = threading.Event(), threading.Event()
+    monkeypatch.setattr(sc_core, "JOIN_TIMEOUT_S", 0.01)
+    coordinator.start()
+    thread = coordinator._thread
+
+    def blocked_tick() -> None:
+        entered.set()
+        release.wait(5)
+
+    coordinator.tick = blocked_tick
+    try:
+        assert entered.wait(4), "the coordinator never entered its tick"
+        coordinator.stop()
+        assert coordinator.running is True             # retained generation
+        assert core_liveness.snapshot()["alive"] is True, \
+            "a still-executing core must not look dead"
+        assert core_liveness.current() is not None
+    finally:
+        release.set()
+        coordinator.tick = lambda: None
+        if thread is not None:
+            thread.join(2)
+        monkeypatch.setattr(sc_core, "JOIN_TIMEOUT_S", 2.0)
+        coordinator.stop()
+    assert core_liveness.current() is None
+
+
+def test_the_module_is_gtk_and_transport_free_and_declared_core():
+    source = (SRC / "core_liveness.py").read_text(encoding="utf-8")
+    imported: set[str] = set()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            imported.update(alias.name.split(".")[0] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            imported.add(node.module.split(".")[0])
+    banned = {"gi", "socket", "subprocess", "http", "urllib", "ssl", "asyncio"}
+    assert not imported & banned, sorted(imported & banned)
+    assert "core_liveness" in CORE, "declare the new core module in the purity ratchet"
