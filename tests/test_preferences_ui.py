@@ -65,7 +65,7 @@ class PreferenceChoiceTests(unittest.TestCase):
         self.assertEqual(preference_choices.selected_index("update_channel", "develop"), 0)
         self.assertEqual(preference_choices.selected_index("update_channel", "invalid"), 0)
         self.assertEqual(preference_choices.selected_value("update_channel", 1), "main")
-        widgets = source("cast_widgets.py")
+        widgets = source("config_defaults.py")
         prefs = source("preferences_ui.py")
         self.assertIn('"update_channel": "develop"', widgets)
         self.assertIn('self._choice(updates, "update_channel", "Update channel"', prefs)
