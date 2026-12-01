@@ -42,6 +42,11 @@ DARK = {
     "scrim": "#000B",
     "shadow": "#0002",
     "avatar_text": "#08101A",
+    "boot_bg": "#050D2B",
+    "boot_glow_from": "#074BAF",
+    "boot_glow_to": "#0754B9",
+    "boot_title": "#FFFFFF",
+    "boot_text": "#B7D6FF",
 }
 LIGHT = {
     "bg": "#F4F7FB",
@@ -76,6 +81,11 @@ LIGHT = {
     "scrim": "#000B",
     "shadow": "#0F172A1A",
     "avatar_text": "#08101A",
+    "boot_bg": "#050D2B",
+    "boot_glow_from": "#074BAF",
+    "boot_glow_to": "#0754B9",
+    "boot_title": "#FFFFFF",
+    "boot_text": "#B7D6FF",
 }
 SCHEMES = {"dark": DARK, "light": LIGHT}
 # Overrides applied on top of the active scheme for prefers-contrast: more.

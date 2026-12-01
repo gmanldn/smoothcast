@@ -317,6 +317,8 @@ const elements={dashboard:{hidden:true},uploadCard:{hidden:true},saveRoomName:{d
  name:{focusCount:0,focus(){this.focusCount++}},
  errorDash:{textContent:""},error:{textContent:""}};
 const $=id=>elements[id];
+const location={hash:""};
+const window={};
 const loginButton=elements.loginButton;
 let csrf="paired",shortcutState={},statusFailures=3,uploading=false,activeUploadController=null,roomRenameEdit={session:"paired"};
 let playhead=null,playheadTimer=null;
