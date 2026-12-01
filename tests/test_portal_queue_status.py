@@ -73,9 +73,18 @@ assert.equal(queue.children[0].children[1].firstChild.textContent,"Uploading 50%
 assert.match(queue.children[0].children[0].children[1].textContent,/Up Next/);
 assert.equal(queue.children[1],local,"local upload remains pinned after the server row");
 
-renderRoomTransfers({room_transfers:[{id:"accepted",title:"Local.mp4",stage:"verifying",size:50}]});flush();
+const ownId="a".repeat(24);
+renderRoomTransfers({room_transfers:[{id:"other",title:"Local.mp4",stage:"receiving",size:50,received:20}]});flush();
+assert.equal(queue.children.filter(row=>row.dataset.incomingId).length,2,"another guest's identical filename cannot hide local upload");
+localUploadProgress("transfer",30,50,"Paused — Resume available",ownId);
+renderRoomTransfers({room_transfers:[{id:ownId,title:"Local.mp4",stage:"receiving",size:50,received:30}]});flush();
+assert.equal(queue.children.filter(row=>row.dataset.incomingId).length,1);
+assert.match(queue.children[0].children[1].firstChild.textContent,/Paused.*60%/);
+assert.equal(queue.children[0].children[2].value,30);
+localUploadProgress("verify",50,50,"",ownId);
+renderRoomTransfers({room_transfers:[{id:ownId,title:"Local.mp4",stage:"verifying",size:50}]});flush();
 assert.equal(queue.children.filter(row=>row.dataset.incomingId).length,1,"accepted server transfer replaces its optimistic duplicate");
-assert.equal(queue.children[0].dataset.incomingId,"saccepted");
+assert.equal(queue.children[0].dataset.incomingId,"s"+ownId);
 assert.equal(queue.children[0].children[1].firstChild.textContent,"Checking");
 assert.equal(queue.children.filter(row=>row.dataset.incomingId).length,1,"only one incoming row remains after acceptance");
 setLocalUploads([]);flush();

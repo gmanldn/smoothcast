@@ -205,6 +205,11 @@ def stale_early_casts(casting: dict, *, now: float, busy: bool,
     return stale
 
 
+def _room_transfer_id(upload_id: str) -> str:
+    """Public correlation ID; never expose the private resumable-upload handle."""
+    return hashlib.sha256(("room-transfer:" + upload_id).encode()).hexdigest()[:24]
+
+
 class UploadError(ValueError):
     """A safe rejection from the authenticated portal upload protocol."""
 
@@ -811,7 +816,8 @@ class UploadManager:
                     self._announced.pop(owner_key, None)
                 else:
                     self._announced[owner_key] = (now + ANNOUNCE_TTL_SECONDS, held[1])
-        return {"id": upload_id, "name": name, "size": size_value,
+        return {"id": upload_id, "room_transfer_id": _room_transfer_id(upload_id),
+                "name": name, "size": size_value,
                 "received": 0, "chunk_size": CHUNK_SIZE, "queue_only": upload.queue_only,
                 "queue_reason": upload.queue_reason}
 
@@ -893,7 +899,8 @@ class UploadManager:
         with upload.lock:
             if upload.cancelled:
                 raise UploadError(404, "Upload not found. Choose the file again.", code="upload.not_found")
-            return {"id": upload.upload_id, "name": upload.name, "size": upload.size,
+            return {"id": upload.upload_id, "room_transfer_id": _room_transfer_id(upload.upload_id),
+                    "name": upload.name, "size": upload.size,
                     "received": upload.received, "committed": upload.committed,
                     "chunk_size": CHUNK_SIZE,
                     "complete": (upload.complete_path is not None and upload.directory_synced
@@ -974,7 +981,7 @@ class UploadManager:
                 else:
                     stage = "receiving"
                 rows.append({
-                    "id": hashlib.sha256(("room-transfer:" + upload.upload_id).encode()).hexdigest()[:24],
+                    "id": _room_transfer_id(upload.upload_id),
                     "title": upload.name,
                     "media_kind": "audio" if upload.audio_only else "video",
                     "received": received,

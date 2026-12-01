@@ -3420,7 +3420,7 @@ function renderLibraryCopies(state){
   }));
 }
 let roomTransferSignature=null,serverTransfers=[],localUploads=[],localUploadIndex=0,nowRow=null,incomingPaint=0;
-const INCOMING_CHIPS={waiting:"Waiting",receiving:"Uploading",buffering:"Starting playback",verifying:"Checking",submitting:"Requesting delivery",awaiting_acceptance:"Awaiting host"};
+const INCOMING_CHIPS={waiting:"Waiting",paused:"Paused — resume available",retry:"Delivery needs retry",receiving:"Uploading",buffering:"Starting playback",verifying:"Checking",submitting:"Requesting delivery",awaiting_acceptance:"Awaiting host"};
 const NOW_CHIPS={PLAYING:"Playing",PAUSED:"Paused",BUFFERING:"Buffering",IDLE:"Preparing"};
 function renderRoomTransfers(state){
   const rows=Array.isArray(state.room_transfers)?state.room_transfers.slice(0,24):[];
@@ -3444,13 +3444,15 @@ function retireLocalUpload(index){
     paintIncomingSoon();
   }
 }
-function localUploadProgress(phase,received,total,note){
+function localUploadProgress(phase,received,total,note,transferId){
   if(!localUploads.length)return;
   if(phase==="choose"){if(!(total>0)){localUploads=[];paintIncomingSoon()}return}
   const m=/^File (\d+) of/.exec(note||"");
   if(m)localUploadIndex=Math.max(0,Number(m[1])-1);
   const row=localUploads[localUploadIndex];if(!row)return;
-  row.stage={prepare:"waiting",transfer:"receiving",verify:"verifying",deliver:"submitting"}[phase]||row.stage;
+  row.stage=/^(Paused|Resumable)/.test(note)?"paused":/^Action not confirmed/.test(note)?"retry":
+    ({prepare:"waiting",transfer:"receiving",verify:"verifying",deliver:"submitting"}[phase]||row.stage);
+  if(typeof transferId==="string"&&/^[0-9a-f]{24}$/.test(transferId))row.transferId=transferId;
   row.received=Number(received)||0;row.size=Number(total)||row.size;
   paintIncomingSoon();
 }
@@ -3460,18 +3462,24 @@ function paintIncomingSoon(){
 }
 function paintIncoming(){
   const q=queueElement;if(!q)return;
-  const names=new Set(serverTransfers.map(r=>r.title));
+  const byId=new Map(localUploads.filter(l=>l?.transferId).map(l=>[l.transferId,l]));
+  const seen=new Set(serverTransfers.map(r=>r.id));
   const rows=[];
   if(nowRow)rows.push(nowRow);
-  for(const r of serverTransfers)rows.push({id:"s"+r.id,cls:"incoming",title:r.title||"Incoming media",stage:r.stage,
-    received:Number(r.received)||0,size:Number(r.size)||0,
-    note:[r.batch_total>1?"File "+r.batch_index+" of "+r.batch_total:"",r.intent==="queue"?"Up Next":"Play now"].filter(Boolean).join(" · ")});
-  localUploads.forEach((l,i)=>{if(l&&!names.has(l.name))rows.push({id:"l"+i+"|"+l.name,cls:"incoming",title:l.name,stage:l.stage,
+  for(const r of serverTransfers){
+    const own=byId.get(r.id);
+    const stage=own&&["paused","retry"].includes(own.stage)?own.stage:r.stage;
+    rows.push({id:"s"+r.id,cls:"incoming",title:r.title||"Incoming media",stage,
+      received:Number(r.received)||0,size:Number(r.size)||0,
+      note:[own?"From this device":"",r.batch_total>1?"File "+r.batch_index+" of "+r.batch_total:"",r.intent==="queue"?"Up Next":"Play now"].filter(Boolean).join(" · ")});
+  }
+  localUploads.forEach((l,i)=>{if(l&&!seen.has(l.transferId))rows.push({id:"l"+i+"|"+l.name,cls:"incoming",title:l.name,stage:l.stage,
     received:l.received,size:l.size,note:"From this device"})});
   const summary=typeof $==="function"?$("queueTransferSummary"):null;
   if(summary){
     const count=rows.filter(row=>row.cls==="incoming").length;
-    const copy=count?count+" incoming file"+(count===1?"":"s")+" · progress shown below":"No active uploads";
+    const attention=rows.some(row=>["paused","retry"].includes(row.stage));
+    const copy=count?count+" incoming file"+(count===1?"":"s")+(attention?" · Your transfer needs attention":" · progress shown below"):"No active uploads";
     if(summary.textContent!==copy)summary.textContent=copy;
   }
   const old=new Map(Array.from(q.querySelectorAll(":scope > li.pinned"),li=>[li.dataset.incomingId,li]));
@@ -3489,14 +3497,15 @@ function paintIncoming(){
     old.delete(row.id);
     const [text,side,meter]=li.children,chip=side.firstChild;
     const upload=row.cls==="incoming",pct=row.size>0?Math.floor(row.received*100/row.size):0;
-    const label=upload?(INCOMING_CHIPS[row.stage]||"Waiting")+(row.stage==="receiving"&&row.size>0?" "+pct+"%":""):(NOW_CHIPS[row.stage]||"Playing");
+    const byteProgress=upload&&["receiving","buffering","paused","retry"].includes(row.stage);
+    const label=upload?(INCOMING_CHIPS[row.stage]||"Waiting")+(byteProgress&&row.size>0?" "+pct+"%":""):(NOW_CHIPS[row.stage]||"Playing");
     if(text.children[0].textContent!==row.title)text.children[0].textContent=row.title;
-    const detail=[row.note,upload&&row.stage==="receiving"&&row.size>0?fileUnits(row.received)+" / "+fileUnits(row.size):""].filter(Boolean).join(" · ");
+    const detail=[row.note,byteProgress&&row.size>0?fileUnits(row.received)+" / "+fileUnits(row.size):""].filter(Boolean).join(" · ");
     if(text.children[1].textContent!==detail)text.children[1].textContent=detail;
     if(chip.textContent!==label)chip.textContent=label;
     if(li.dataset.stage!==row.stage)li.dataset.stage=row.stage;
     li.setAttribute("aria-label",row.title+": "+label);
-    const total=upload?(row.stage==="receiving"?row.size:1):row.dur,value=upload?(row.stage==="receiving"?row.received:(row.stage==="waiting"?0:1)):row.pos;
+    const total=upload?(byteProgress?row.size:1):row.dur,value=upload?(byteProgress?row.received:(row.stage==="waiting"?0:1)):row.pos;
     meter.hidden=!(total>0);
     if(total>0){if(meter.max!==total)meter.max=total;if(meter.value!==value)meter.value=value}
     const current=q.children[index]||null;
@@ -4552,7 +4561,7 @@ function fileUnits(bytes){
   return size.toFixed(size<10?1:0)+" "+units[index];
 }
 function transferView(phase,received=0,total=0,note="",queueOnly=$("uploadQueue").checked){
-  localUploadProgress(phase,received,total,note);
+  localUploadProgress(phase,received,total,note,pendingUpload?.roomTransferId);
   const stage=TRANSFER_STAGES.includes(phase)?phase:"choose";
   const index=TRANSFER_STAGES.indexOf(stage);
   for(const item of ($("transferSteps")?.children||[])){
@@ -4664,7 +4673,8 @@ async function restoreUpload(){
         }
         const serverLimit=validUploadChunkSize(state.chunk_size)?state.chunk_size:MAX_UPLOAD_CHUNK_BYTES;
         pendingUpload={...record,chunkSize:initialUploadChunkSize(serverLimit,record.chunkSize),
-          received:state.received,queueOnly:state.queue_only??record.queueOnly};
+          received:state.received,queueOnly:state.queue_only??record.queueOnly,roomTransferId:state.room_transfer_id};
+        setLocalUploads([{name:record.name,size:record.size}]);
         monitorText("transferFileName",record.name);
         monitorText("transferDelivery",pendingUpload.queueOnly?"Up Next requested":"Play now requested");
         transferEvent("Interrupted upload found; choose the original file to resume");
@@ -4856,7 +4866,7 @@ $("uploadButton").addEventListener("click",async()=>{
           monitorText("transferDelivery","Up Next — another upload has priority");
         }
         const chunkSize=initialUploadChunkSize(serverLimit);
-        pendingUpload={id,chunkSize,name:file.name,size:file.size,lastModified:file.lastModified,queueOnly,started:Date.now(),received:0};
+        pendingUpload={id,chunkSize,name:file.name,size:file.size,lastModified:file.lastModified,queueOnly,started:Date.now(),received:0,roomTransferId:state.room_transfer_id};
         updateUploadControls();
         monitorText("transferOperation","Reading local file fingerprint");
         const record={...pendingUpload,hashVersion:3,hash:await firstChunkHash(file,chunkSize)};
@@ -4864,6 +4874,7 @@ $("uploadButton").addEventListener("click",async()=>{
         transferEvent("Host reserved storage; chunk size "+fileUnits(chunkSize));
       }
       if(state.queue_only===true){queueOnly=true;pendingUpload.queueOnly=true;}
+      if(state.room_transfer_id)pendingUpload.roomTransferId=state.room_transfer_id;
       const {id}=pendingUpload,path="/api/uploads/"+id;
       const serverLimit=validUploadChunkSize(state.chunk_size)?state.chunk_size:MAX_UPLOAD_CHUNK_BYTES;
       let chunkSize=initialUploadChunkSize(serverLimit,pendingUpload.chunkSize);
@@ -5050,7 +5061,10 @@ $("videoFile").addEventListener("change",()=>{
   }
   updateUploadControls();
   setLocalUploads($("videoFile").files);
-  if(file)transferView("choose",0,file.size,($("videoFile").files.length>1?$("videoFile").files.length+" files":"Ready"));
+  if(file){
+    if(pendingUpload)transferView("transfer",pendingUpload.received,pendingUpload.size,"Resumable",pendingUpload.queueOnly);
+    else transferView("choose",0,file.size,($("videoFile").files.length>1?$("videoFile").files.length+" files":"Ready"));
+  }
   if(quick&&file&&!$("uploadButton").disabled)$("uploadButton").click();
 });
 $("cancelUpload").addEventListener("click",async()=>{
