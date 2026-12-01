@@ -6,22 +6,57 @@ are injectable, which keeps the class unit-testable without GTK.
 """
 from __future__ import annotations
 
+import os
 import sys
 import threading
 import time
 from typing import Callable, Protocol, cast
 
+import error_log
 import jank_watchdog
+import stall_diagnostics
 import task_runtime
 
 BEAT_MS = 50
 POLL_MS = 200
 SMOKE_STALL_MS = 250.0
+MAX_STACK_FRAMES = 40
 
 
 class _Watchdog(Protocol):
     def beat(self) -> None: ...
     def poll(self) -> jank_watchdog.Stall | None: ...
+
+
+def main_thread_stack() -> tuple[str, ...]:
+    """A bounded, cheap view of the GTK main thread's current frames.
+
+    Read from the monitor thread via ``sys._current_frames`` so the sample shows
+    where the *main loop* was when it stalled, not where the monitor is. The
+    watchdog scrubs the home prefix and opaque identifiers before it is stored.
+    """
+    frame = sys._current_frames().get(threading.main_thread().ident)
+    frames: list[str] = []
+    while frame is not None and len(frames) < MAX_STACK_FRAMES:
+        code = frame.f_code
+        frames.append(f"{os.path.basename(code.co_filename)}:{frame.f_lineno} in {code.co_name}")
+        frame = frame.f_back
+    return tuple(frames)
+
+
+def log_stall(stall: jank_watchdog.Stall) -> None:
+    """Record one detected stall: a bounded line plus an all-thread capture.
+
+    The line names the deepest main-thread frames so a "not responding" hang is
+    diagnosed without a debugger; the capture records every thread in case the
+    block is not on the main thread. Both are rate-limited and best-effort.
+    """
+    where = " <- ".join(stall.stack[:8]) or "stack unavailable"
+    try:
+        error_log.log(f"Main-loop stall {stall.lag_ms:.0f} ms: {where}")
+    except Exception:  # noqa: BLE001 - logging must never break the monitor it reports on
+        pass
+    stall_diagnostics.dump(tag=f"main-loop stall {stall.lag_ms:.0f} ms")
 
 
 class JankMonitor:
@@ -43,8 +78,10 @@ class JankMonitor:
         self._poll_s = max(int(poll_ms), 1) / 1000.0
         self._clock = clock
         self.watchdog: _Watchdog = (watchdog if watchdog is not None
-                                    else jank_watchdog.JankWatchdog(threshold_ms=threshold_ms,
-                                                                    clock=clock))
+                                    else jank_watchdog.JankWatchdog(
+                                        threshold_ms=threshold_ms, clock=clock,
+                                        capture_stack=main_thread_stack,
+                                        on_stall=log_stall))
         self.max_lag_ms = 0.0
         self._beat_source: int | None = None
         self._stopped = False
@@ -109,6 +146,7 @@ class JankMonitorMixin:
         if not jank_watchdog.enabled_from(config=getattr(self, "cfg", None)):
             return
         try:
+            stall_diagnostics.enable_default()
             self.jank_monitor = JankMonitor()
             self.jank_monitor.start()
         except Exception as exc:  # noqa: BLE001 - monitoring must never keep the desktop from starting
