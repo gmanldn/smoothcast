@@ -71,6 +71,19 @@ def test_media_id_cannot_be_rebound_to_another_name_length_or_location(tmp_path)
             catalogue.put(changed)
 
 
+def test_records_can_be_listed_by_state_in_stable_order(tmp_path):
+    catalogue = MediaCatalogue(tmp_path / "catalogue.sqlite3")
+    catalogue.create()
+    catalogue.put(record(state="published"))
+    catalogue.put(MediaRecord("media:2", hashlib.sha256(b"other").hexdigest(),
+                              5, "other.mp4", "receiving", "loc:2"))
+
+    assert [item.media_id for item in catalogue.list()] == ["media:1", "media:2"]
+    assert [item.media_id for item in catalogue.list(state="published")] == ["media:1"]
+    with pytest.raises(ValueError, match="invalid media state"):
+        catalogue.list(state="complete")
+
+
 def test_digest_file_streams_and_returns_length(tmp_path):
     path = tmp_path / "payload"
     path.write_bytes(b"x" * (3 * 1024 * 1024 + 7))

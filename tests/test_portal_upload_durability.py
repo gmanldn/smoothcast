@@ -179,6 +179,44 @@ def test_catalogue_publish_failure_keeps_completed_file_for_retry(upload, monkey
     assert MediaCatalogue(manager.root / ".media-catalogue.sqlite3").get(upload_id).state == "published"
 
 
+def test_completed_media_is_enumerable_after_manager_restart(tmp_path):
+    first = portal_uploads.UploadManager(tmp_path, clock=lambda: 1.0)
+    upload_id = first.create("owner", "film.mkv", 3)["id"]
+    first.append("owner", upload_id, "bytes 0-2/3", 3, BytesIO(b"abc"))
+    first.finalize("owner", upload_id)
+    first.close()
+
+    recovered = portal_uploads.UploadManager(tmp_path, clock=lambda: 2.0)
+    try:
+        entries = recovered.completed_media()
+        assert entries == [{"id": upload_id, "name": "film.mkv", "size": 3,
+                            "path": tmp_path / f"{upload_id}.mkv"}]
+        assert recovered._uploads == {}  # Inventory does not recreate playback intent.
+    finally:
+        recovered.close()
+
+
+@pytest.mark.parametrize("replacement", [None, b"bad"])
+def test_completed_media_hides_missing_or_changed_bytes(tmp_path, replacement):
+    first = portal_uploads.UploadManager(tmp_path, clock=lambda: 1.0)
+    upload_id = first.create("owner", "film.mkv", 3)["id"]
+    first.append("owner", upload_id, "bytes 0-2/3", 3, BytesIO(b"abc"))
+    first.finalize("owner", upload_id)
+    first.close()
+
+    path = tmp_path / f"{upload_id}.mkv"
+    if replacement is None:
+        path.unlink()
+    else:
+        path.write_bytes(replacement)
+    recovered = portal_uploads.UploadManager(tmp_path, clock=lambda: 2.0)
+    try:
+        assert recovered.completed_media() == []
+        assert MediaCatalogue(tmp_path / ".media-catalogue.sqlite3").get(upload_id).state == "unavailable"
+    finally:
+        recovered.close()
+
+
 def test_restart_recovers_queue_upload_only_to_the_durable_offset(tmp_path, monkeypatch):
     now = [1.0]
     first = portal_uploads.UploadManager(tmp_path, clock=lambda: now[0])

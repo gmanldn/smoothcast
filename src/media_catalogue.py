@@ -146,6 +146,26 @@ class MediaCatalogue:
         _valid(record)
         return record
 
+    def list(self, *, state: str | None = None) -> list[MediaRecord]:
+        """Return catalogue records in stable order, optionally by lifecycle state."""
+        if state is not None and state not in _STATES:
+            raise ValueError("invalid media state")
+        with self._connect() as db:
+            if state is None:
+                rows = db.execute(
+                    "SELECT media_id, digest, byte_length, display_name, state, location_key "
+                    "FROM media ORDER BY media_id",
+                ).fetchall()
+            else:
+                rows = db.execute(
+                    "SELECT media_id, digest, byte_length, display_name, state, location_key "
+                    "FROM media WHERE state=? ORDER BY media_id", (state,),
+                ).fetchall()
+        records = [MediaRecord(*row) for row in rows]
+        for record in records:
+            _valid(record)
+        return records
+
     def complete(self, media_id: str, digest: str, byte_length: int) -> None:
         """Mark complete only after caller supplies the observed content identity."""
         if _SHA256.fullmatch(digest) is None or type(byte_length) is not int:
