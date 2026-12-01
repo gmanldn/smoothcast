@@ -2464,6 +2464,7 @@ html.sc-boot #scBoot{visibility:visible}
     const splash=document.getElementById("scBoot");
     if(splash)splash.hidden=true;
     document.documentElement.classList.remove("sc-boot");
+    if(window.scBootRoute)window.scBootRoute();
   }
   const watchdog=setTimeout(()=>{
     const login=document.getElementById("login"),dash=document.getElementById("dashboard"),error=document.getElementById("error");
@@ -2471,7 +2472,7 @@ html.sc-boot #scBoot{visibility:visible}
     reveal();
   },8000);
 })();
-</script></head><body><div id="scBoot" hidden role="status" aria-label="Loading SmoothCast"><svg viewBox="0 0 120 120" aria-hidden="true"><defs><linearGradient id="scBootBlue" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#24e3ed"/><stop offset="1" stop-color="#2764f5"/></linearGradient></defs><g fill="none" stroke="url(#scBootBlue)" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"><path d="M18 41 Q18 30 28 35 L76 62 Q85 68 76 74 L28 102 Q18 107 18 96 Z"/><path d="M69 12 Q108 12 108 51 M69 29 Q91 29 91 51"/></g></svg><strong>SmoothCast</strong><span>Cast beautifully</span></div><script>if(window.scBootPending&&window.scBootPending())document.getElementById("scBoot").hidden=false;</script><noscript><p style="margin:0;padding:14px 16px;text-align:center;font:16px/1.4 system-ui,sans-serif">SmoothCast needs JavaScript to work. Turn it on in your browser settings, then reload this page.</p></noscript><header class="app-bar" id="appBar"><a class="home-btn" id="homeButton" href="#roomTop" title="Back to the top of the room"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M12 3.2 2.6 11a1 1 0 0 0 1.3 1.5l.8-.7V20a1 1 0 0 0 1 1h4.3v-5.5h4v5.5h4.3a1 1 0 0 0 1-1v-8.2l.8.7a1 1 0 1 0 1.3-1.5z"/></svg><span>Home</span></a><div class="brand"><a class="site-mark" id="homeLogo" href="#roomTop" aria-label="SmoothCast home" title="SmoothCast home">S</a><h1>SmoothCast</h1><span class="sc-version" id="scVersion" aria-label="Host version __SC_VERSION__">__SC_VERSION__</span><!--SC_DEMO--></div><button type="button" class="update-btn" id="updateBtn" hidden></button><a class="bar-now" id="barNow" href="#playback" hidden><span class="bar-dot" aria-hidden="true"></span><span class="bar-now-text"><span class="bar-now-label">Now playing</span> <span id="barNowTitle"></span></span></a></header><main><p class="site-intro" id="roomTop" tabindex="-1">Watch, listen and build the queue together, on your own Wi-Fi.</p>
+</script></head><body><div id="scBoot" hidden role="status" aria-label="Loading SmoothCast"><svg viewBox="0 0 120 120" aria-hidden="true"><defs><linearGradient id="scBootBlue" x1="0%" y1="0%" x2="100%" y2="100%"><stop stop-color="#24e3ed"/><stop offset="1" stop-color="#2764f5"/></linearGradient></defs><g fill="none" stroke="url(#scBootBlue)" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"><path d="M18 41 Q18 30 28 35 L76 62 Q85 68 76 74 L28 102 Q18 107 18 96 Z"/><path d="M69 12 Q108 12 108 51 M69 29 Q91 29 91 51"/></g></svg><strong>SmoothCast</strong><span>Cast beautifully</span></div><script>if(window.scBootPending&&window.scBootPending())document.getElementById("scBoot").hidden=false;</script><noscript><p style="margin:0;padding:14px 16px;text-align:center;font:16px/1.4 system-ui,sans-serif">SmoothCast needs JavaScript to work. Turn it on in your browser settings, then reload this page.</p></noscript><header class="app-bar" id="appBar"><a class="home-btn" id="homeButton" href="#roomTop" title="Back to the top of the room"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M12 3.2 2.6 11a1 1 0 0 0 1.3 1.5l.8-.7V20a1 1 0 0 0 1 1h4.3v-5.5h4v5.5h4.3a1 1 0 0 0 1-1v-8.2l.8.7a1 1 0 1 0 1.3-1.5z"/></svg><span>Home</span></a><div class="brand"><a class="site-mark" id="homeLogo" href="#roomTop" aria-label="SmoothCast home" title="SmoothCast home">S</a><h1>SmoothCast</h1><span class="sc-version" id="scVersion" aria-label="Host version __SC_VERSION__">__SC_VERSION__</span><!--SC_DEMO--></div><button type="button" class="update-btn" id="updateBtn" hidden></button><a class="bar-now" id="barNow" href="#playback" hidden><span class="bar-dot" aria-hidden="true"></span><span class="bar-now-text"><span class="bar-now-label">Now playing</span> <span id="barNowTitle"></span></span></a></header><main><p class="site-intro" id="roomTop" tabindex="-1">Watch, listen and build the queue together, on your own Wi-Fi.</p>
 <div id="updateNotice" role="alert" hidden><strong>SmoothCast was updated</strong><p>Reload to reconnect safely.</p><button id="reloadNow" type="button">Reload page</button></div>
 <section id="login" aria-labelledby="joinTitle"><p class="eyebrow">Welcome to the shared room</p><h2 id="joinTitle">Join the house</h2>
 <p>Use your phone or computer as a remote, add your own music or films, and help choose what's next. No app, account or cloud connection needed.</p>
@@ -3724,6 +3725,7 @@ async function refresh(){
     if(!busy&&!document.hidden&&controller.signal.reason!=="superseded"){
       statusFailures=Math.min(statusFailures+1,4);
       showError("errorDash",err.name==="AbortError"?"Room update timed out. Retrying…":err.message);
+      if(window.scBootPending&&window.scBootPending())showJoinedRoom();
     }
   }finally{
     clearTimeout(deadline);
@@ -5492,6 +5494,7 @@ function syncMediaSession(s){
       }
     }
   }
+  window.scBootRoute=()=>{if(location.hash&&!dash.hidden)syncRoomBlade(true)};
   window.addEventListener("hashchange",()=>syncRoomBlade(true));
   syncRoomBlade();
   const goHome=event=>{
@@ -5519,7 +5522,7 @@ function syncMediaSession(s){
   const watch=new MutationObserver(syncPill);
   for(const node of [title,state])watch.observe(node,{childList:true,characterData:true,subtree:true});
   watch.observe(dash,{attributes:true,attributeFilter:["hidden"]});
-  const routeWatch=new MutationObserver(()=>{if(!dash.hidden&&location.hash)syncRoomBlade(true)});
+  const routeWatch=new MutationObserver(()=>{if(!dash.hidden&&location.hash)syncRoomBlade(!(window.scBootPending&&window.scBootPending()))});
   routeWatch.observe(dash,{attributes:true,attributeFilter:["hidden"]});
   syncPill();
 })();
