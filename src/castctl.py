@@ -157,8 +157,32 @@ def unique_discovered_host(name: str, devices: list[Device]) -> str | None:
 
 
 _info_failures: dict[str, str] = {}
+# A receiver that has just timed out will not answer seconds later, so paying a
+# fresh 8 s helper attempt on the next poll is pure cost and log noise (#1872).
+# Skip the helper for this long after a timeout; the kept-connection route is
+# still tried, and any success clears the backoff immediately.
+HELPER_BACKOFF_S = 20.0
+_helper_backoff: dict[str, float] = {}
 # Passive scan (3 s) + identity check (2 s) must fit before an inline retry.
 REDISCOVERY_BUDGET = 5.0
+
+
+def _helper_backoff_active(device: str, *, now: float | None = None) -> bool:
+    deadline = _helper_backoff.get(device)
+    if deadline is None:
+        return False
+    if (time.monotonic() if now is None else now) >= deadline:
+        _helper_backoff.pop(device, None)
+        return False
+    return True
+
+
+def _note_helper_timeout(device: str, *, now: float | None = None) -> None:
+    _helper_backoff[device] = (time.monotonic() if now is None else now) + HELPER_BACKOFF_S
+
+
+def _clear_helper_backoff(device: str) -> None:
+    _helper_backoff.pop(device, None)
 
 
 def last_info_failure(device: str) -> str:
@@ -185,6 +209,7 @@ def _catt_info(device: str, timeout: float = 8) -> ReceiverInfo | None:
     try:
         result = _run(["-d", device, "info", "-j"], timeout=timeout)
     except subprocess.TimeoutExpired:
+        _note_helper_timeout(device)
         _info_failed(device, f"status helper timed out after {timeout:g}s")
         return None
     except OSError as exc:
@@ -414,6 +439,7 @@ class CattBackend:
                 status = self._mirror.info(host, min(timeout, 2.0))
                 if status:
                     _info_failures.pop(device, None)
+                    _clear_helper_backoff(device)
                     return status
             self._mirror_routes.pop(device, None)
             self._mirror.forget(host)
@@ -431,6 +457,7 @@ class CattBackend:
             status = self._mirror.info(host, min(remaining, 4.0, max(0.5, timeout / 2)))
             if status:
                 _info_failures.pop(device, None)
+                _clear_helper_backoff(device)
                 self._mirror_routes[device] = host
                 return status
         remaining = deadline - time.monotonic()
@@ -438,8 +465,15 @@ class CattBackend:
             if device.strip():
                 _info_failed(device, "status read exhausted its timeout budget")
             return None
+        if _helper_backoff_active(device):
+            # This receiver just timed out; do not re-pay the helper budget for
+            # an answer that is very unlikely to have changed (#1872).
+            return self._mirror_info(device, device, deadline)
         result = _catt_info(device, remaining)
-        if result is not None or not device.strip():
+        if result is not None:
+            _clear_helper_backoff(device)
+            return result
+        if not device.strip():
             return result
         # catt's own name lookup can fail where a verified address works.
         route = device
@@ -450,6 +484,7 @@ class CattBackend:
                 retried = _catt_info(route, remaining)
                 if retried is not None:
                     _info_failures.pop(device, None)
+                    _clear_helper_backoff(device)
                     return retried
         elif time.monotonic() - self._last_refresh.get(device, -1e9) >= 15.0:
             # No room for discovery plus a retry here; learn the route in the

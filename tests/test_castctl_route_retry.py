@@ -23,6 +23,7 @@ def _backend(monkeypatch, ads=()):
     monkeypatch.setattr(castctl, "_backend", backend)
     monkeypatch.setattr(castctl, "log_backend_failure", lambda *a, **k: None)
     castctl._info_failures.clear()
+    castctl._helper_backoff.clear()
     return backend
 
 
@@ -47,6 +48,66 @@ def test_no_verified_route_means_no_second_attempt(monkeypatch):
     monkeypatch.setattr(backend, "refreshed_route", lambda name: name)
     assert backend.info("TV") is None
     assert calls == ["TV"]
+
+
+def test_a_helper_timeout_arms_a_bounded_backoff(monkeypatch):
+    """#1872: a timeout must not cost a fresh 8 s attempt on every poll."""
+    import subprocess
+
+    _backend(monkeypatch)
+
+    def timed_out(*_args, **_kwargs):
+        raise subprocess.TimeoutExpired("catt", 8)
+
+    monkeypatch.setattr(castctl, "_run", timed_out)
+    assert castctl._catt_info("TV", 8) is None
+    assert castctl._helper_backoff_active("TV") is True
+
+
+def test_an_armed_backoff_skips_the_next_helper_attempt(monkeypatch):
+    backend = _backend(monkeypatch)
+    calls = []
+    monkeypatch.setattr(castctl, "_catt_info", lambda d, timeout=8: calls.append(d) or None)
+    castctl._helper_backoff["TV"] = time.monotonic() + 20.0
+    assert backend.info("TV") is None
+    assert calls == []                                   # the 8 s attempt was skipped
+
+
+def test_an_expired_backoff_restores_the_helper_attempt(monkeypatch):
+    backend = _backend(monkeypatch)
+    calls = []
+    monkeypatch.setattr(castctl, "_catt_info", lambda d, timeout=8: calls.append(d) or None)
+    monkeypatch.setattr(backend, "refreshed_route", lambda name: name)
+    castctl._helper_backoff["TV"] = time.monotonic() - 0.01
+    assert backend.info("TV") is None
+    assert calls == ["TV"]
+    assert "TV" not in castctl._helper_backoff
+
+
+def test_a_recovered_helper_answer_clears_the_backoff(monkeypatch):
+    backend = _backend(monkeypatch)
+    monkeypatch.setattr(castctl, "_catt_info", lambda d, timeout=8: OK)
+    castctl._helper_backoff["TV"] = time.monotonic() - 0.01
+    assert backend.info("TV") == OK
+    assert "TV" not in castctl._helper_backoff
+
+
+def test_a_mirror_answer_still_works_and_clears_the_backoff(monkeypatch):
+    """The kept-connection route must keep running while the helper is backed off."""
+    backend = _backend(monkeypatch)
+
+    class Mirror:
+        def info(self, host, timeout):
+            return OK
+
+        def connected(self, host):
+            return True
+
+    backend._mirror = Mirror()
+    backend._mirror_routes["TV"] = "192.0.2.9"
+    castctl._helper_backoff["TV"] = time.monotonic() + 20.0
+    assert backend.info("TV") == OK
+    assert "TV" not in castctl._helper_backoff
 
 
 def test_success_never_rediscovers(monkeypatch):
