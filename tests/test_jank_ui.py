@@ -84,3 +84,39 @@ def test_stop_is_idempotent_even_when_glib_already_dropped_the_source():
     monitor.stop()
     monitor.stop()
     assert jank_watchdog.current() is None
+
+
+def test_main_thread_stack_names_the_calling_frame():
+    frames = jank_ui.main_thread_stack()
+    assert frames
+    assert len(frames) <= jank_ui.MAX_STACK_FRAMES
+    assert any("test_jank_ui" in frame for frame in frames)
+
+
+def test_log_stall_records_a_line_and_an_all_thread_capture(monkeypatch):
+    lines: list[str] = []
+    dumps: list[str] = []
+    monkeypatch.setattr(jank_ui.error_log, "log",
+                        lambda message, **kwargs: lines.append(message))
+    monkeypatch.setattr(jank_ui.stall_diagnostics, "dump",
+                        lambda *, tag="", **kwargs: (dumps.append(tag), True)[1])
+    stall = jank_watchdog.Stall(at=1.0, lag_ms=1234.0,
+                                stack=("main.py:7 in run", "loop.py:3 in tick"))
+    jank_ui.log_stall(stall)
+    assert lines and "1234 ms" in lines[0] and "main.py:7 in run" in lines[0]
+    assert dumps == ["main-loop stall 1234 ms"]
+
+
+def test_the_default_watchdog_captures_and_logs(monkeypatch):
+    captured: list[str] = []
+    seen: list[object] = []
+    monkeypatch.setattr(jank_ui, "main_thread_stack",
+                        lambda: (captured.append("sampled"), ("x.py:1 in f",))[1])
+    monkeypatch.setattr(jank_ui, "log_stall", lambda stall: seen.append(stall))
+    monitor, _, _ = _monitor(watchdog=None)
+    monitor.watchdog.beat(now=0.0)
+    stall = monitor.watchdog.poll(now=10.0)
+    assert stall is not None and stall.stack == ("x.py:1 in f",)
+    assert captured == ["sampled"]
+    assert seen == [stall]
+
