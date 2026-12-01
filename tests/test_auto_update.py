@@ -1540,6 +1540,61 @@ def test_managed_activation_error_cannot_trigger_flat_copy(tmp_path, monkeypatch
     assert managed_activation.read_active(installed)["current"] == tip
 
 
+def test_idle_update_relaunches_the_activated_app(tmp_path, monkeypatch):
+    """#1863: an idle activation must come back by itself, not wait for a human."""
+    import launch
+
+    installed = tmp_path / "installed"
+    monkeypatch.setattr(launch, "gui_instances", lambda **_kw: [])
+    monkeypatch.setattr(A, "install_update", lambda *a, **kw: True)
+    monkeypatch.setattr(A, "defer_managed_switch", lambda *a, **kw: True)
+    calls = []
+    monkeypatch.setattr(A, "relaunch_after_update", lambda i, **kw: calls.append(i) or True)
+    assert A.install_idle(installed, tmp_path / "stage", "b" * 40, log=lambda _m: None)
+    assert calls == [installed]
+
+
+def test_relaunch_is_skipped_when_no_desktop_session_is_visible(tmp_path, monkeypatch):
+    launched, reaped = [], []
+    monkeypatch.setattr(A, "has_display", lambda _env=None: False)
+    monkeypatch.setattr(A, "relaunch", lambda i: launched.append(i))
+    monkeypatch.setattr(A, "reap_stale_launchers", lambda i, **kw: reaped.append(i) or [])
+    assert A.relaunch_after_update(tmp_path, log=lambda _m: None) is False
+    assert launched == [] and reaped == []
+
+
+def test_launcher_scan_matches_only_this_installation(tmp_path):
+    installed = tmp_path / "app"
+    (installed / "setup").mkdir(parents=True)
+    other = tmp_path / "other"
+    proc_root = tmp_path / "proc"
+    proc_root.mkdir()
+
+    def fake_process(pid: int, script, extra: bool = False):
+        entry = proc_root / str(pid)
+        entry.mkdir()
+        argv = [b"/usr/bin/python3", str(script).encode()]
+        if extra:
+            argv.append(b"--clean")
+        (entry / "cmdline").write_bytes(b"\0".join(argv) + b"\0")
+
+    fake_process(4242, installed / "sc.py", extra=True)     # this installation, with an argument
+    fake_process(4243, installed / "setup" / "launch.py")   # its fallback entry point
+    fake_process(4244, other / "sc.py")                     # a different installation
+    fake_process(4245, installed / "setup" / "auto_update.py")
+    assert sorted(A._launcher_pids(installed, proc_root=proc_root)) == [4242, 4243]
+
+
+def test_stale_launchers_are_never_reaped_while_a_primary_runs(tmp_path, monkeypatch):
+    import launch
+
+    killed = []
+    monkeypatch.setattr(launch, "gui_instances", lambda **_kw: [101])
+    monkeypatch.setattr(A.os, "kill", lambda pid, sig: killed.append(pid))
+    assert A.reap_stale_launchers(tmp_path, log=lambda _m: None) == []
+    assert killed == []
+
+
 def test_unverifiable_active_generation_allows_the_flat_repair(tmp_path, monkeypatch):
     """#1805: an active.json that names a generation the launcher cannot run must
     not deadlock the updater; the flat tree is then the live build, so a flat
