@@ -1540,6 +1540,37 @@ def test_managed_activation_error_cannot_trigger_flat_copy(tmp_path, monkeypatch
     assert managed_activation.read_active(installed)["current"] == tip
 
 
+def test_installation_primaries_accepts_a_flat_tree_primary(tmp_path, monkeypatch):
+    """#1874: a primary that started before the switch keeps the flat entry, and
+    must still be recognised as this installation's app."""
+    import launch
+
+    flat = str((tmp_path / "src" / "cast_control.py").resolve())
+    monkeypatch.setattr(A, "managed_running_commit", lambda _i: "c" * 40)
+    monkeypatch.setattr(launch, "gui_instances",
+                        lambda target=None, **_kw: [4321] if str(target) == flat else [])
+    assert A.installation_primaries(tmp_path) == [4321]
+
+
+def test_installation_primaries_accepts_the_generation_primary(tmp_path, monkeypatch):
+    import launch
+
+    release = str((tmp_path / "releases" / ("c" * 40) / "src" / "cast_control.py").resolve())
+    monkeypatch.setattr(A, "managed_running_commit", lambda _i: "c" * 40)
+    monkeypatch.setattr(launch, "gui_instances",
+                        lambda target=None, **_kw: [999] if str(target) == release else [])
+    assert A.installation_primaries(tmp_path) == [999]
+
+
+def test_installation_primaries_ignores_another_installation(tmp_path, monkeypatch):
+    import launch
+
+    monkeypatch.setattr(A, "managed_running_commit", lambda _i: None)
+    monkeypatch.setattr(launch, "gui_instances",
+                        lambda target=None, **_kw: [5] if str(target).startswith("/elsewhere") else [])
+    assert A.installation_primaries(tmp_path) == []
+
+
 def test_idle_update_relaunches_the_activated_app(tmp_path, monkeypatch):
     """#1863: an idle activation must come back by itself, not wait for a human."""
     import launch
