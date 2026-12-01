@@ -11,6 +11,9 @@ whichever cache categories the provider bills; the cache and reasoning fields
 are informational subsets and are never added again. Missing optional values
 report as unavailable (``null`` with a nonzero count), never as zero. No
 network, credentials, prompt contents or background collection.
+Outcome metrics describe supplied records, not independent closure evidence.
+Multiple attempts may be legitimate collaboration; model-level issue counts
+can overlap and must not be summed as global completions.
 """
 from __future__ import annotations
 
@@ -138,6 +141,32 @@ def _costs(records: list[dict]) -> tuple[dict[str, float], int]:
     return totals, sum(1 for record in records if "billed_cost" not in record)
 
 
+def _outcomes(records: list[dict]) -> dict:
+    """Describe supplied attempts; never infer duplicate work or verified closure."""
+    states = {state: {"attempts": 0, "billed_tokens": 0}
+              for state in ACCEPTANCE_STATES}
+    counts: dict[int, int] = {}
+    completed: set[int] = set()
+    for record in records:
+        state = record["acceptance_state"]
+        states[state]["attempts"] += 1
+        states[state]["billed_tokens"] += record["input_tokens"] + record["output_tokens"]
+        issue = record["issue"]
+        counts[issue] = counts.get(issue, 0) + 1
+        if state == "completed":
+            completed.add(issue)
+    billed = sum(s["billed_tokens"] for s in states.values())
+    unsuccessful = states["failed"]["billed_tokens"] + states["abandoned"]["billed_tokens"]
+    return {
+        "by_state": states,
+        "completed_tickets": len(completed),
+        "completed_tickets_per_million_tokens": len(completed) * 1_000_000 / billed if billed else None,
+        "failed_abandoned_token_share": unsuccessful / billed if billed else None,
+        "multi_attempt_issues": sum(count > 1 for count in counts.values()),
+        "single_attempt_completed_issues": sum(counts[n] == 1 for n in completed),
+    }
+
+
 def _summary(records: list[dict]) -> dict:
     billed = sum(record["input_tokens"] + record["output_tokens"] for record in records)
     completed = sorted({record["issue"] for record in records
@@ -165,6 +194,7 @@ def _summary(records: list[dict]) -> dict:
     summary["billed_cost"] = costs or None
     unavailable["billed_cost"] = missing_cost
     summary["unavailable"] = unavailable
+    summary["outcomes"] = _outcomes(records)
     return summary
 
 
@@ -194,6 +224,7 @@ def aggregate(records: list[dict], cohort: str) -> dict:
             "input_tokens": sum(r["input_tokens"] for r in group),
             "output_tokens": sum(r["output_tokens"] for r in group),
             "billed_cost": costs or None,
+            "outcomes": _outcomes(group),
         })
     return {"cohort": cohort, **summary, "by_issue": by_issue, "by_model": by_model}
 
@@ -205,12 +236,19 @@ def _human(report: dict) -> str:
              ", ".join(f"{currency} {report['billed_cost'][currency]}"
                        for currency in sorted(report["billed_cost"])))
     missing = ", ".join(f"{field}={count}" for field, count in report["unavailable"].items())
+    outcomes = report["outcomes"]
+    rate = outcomes["completed_tickets_per_million_tokens"]
+    share = outcomes["failed_abandoned_token_share"]
+    throughput = "unavailable" if rate is None else f"{rate:.2f}"
+    unsuccessful = "unavailable" if share is None else f"{share:.1%}"
     return "\n".join([
         f"cohort {report['cohort']}: {report['attempts']} attempts, {report['issues']} issues, "
         f"{report['completed_tickets']} completed tickets (failed/abandoned attempts included)",
         f"billed tokens {report['billed_tokens']} "
         f"(input {report['input_tokens']}, output {report['output_tokens']}); "
-        f"per completed ticket {per_ticket}",
+        f"per completed ticket {per_ticket}; completions/million tokens {throughput}; "
+        f"failed/abandoned token share {unsuccessful}; multi-attempt issues "
+        f"{outcomes['multi_attempt_issues']}",
         f"cost {costs}; unavailable {missing}",
     ])
 
