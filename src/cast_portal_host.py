@@ -110,11 +110,11 @@ class PortalHostController:
                     install_root, stage_root=stage_root,
                     channel=settings.UpdateSettings.from_config(cfg).channel,
                     installed_rev=lambda _root: version.RUNNING_REVISION,
-                    latest=lambda: auto_update.latest_qualified_tip(stage_root, version.RUNNING_REVISION),
+                    latest=lambda: auto_update.update_tip(install_root, stage_root, version.RUNNING_REVISION),
                     stage=auto_update.stage_candidate, busy=busy, intent=intent, quit_app=quit_app,
                     transaction=lambda: install_location.update_lock(install_root),
                     preserve=lambda: auto_update.qualified_handoff(install_root),
-                    qualified=auto_update.qualified_regression,
+                    qualified=lambda tip: auto_update.update_eligible(install_root, tip),
                     preflight=lambda tip: (
                         auto_update.validate_staged(stage_root / tip[:12], tip, version.RUNNING_REVISION)
                         and auto_update.health_probe(stage_root / tip[:12], installed=install_root)),

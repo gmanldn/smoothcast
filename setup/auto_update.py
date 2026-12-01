@@ -517,6 +517,18 @@ def setting_requires_ci(installed: Path) -> bool:
         return True
 
 
+def update_tip(installed: Path, stage_root: Path, running: str | None) -> str | None:
+    """Select the same candidate for a manual check and a timer cycle."""
+    if setting_requires_ci(installed):
+        return latest_qualified_tip(stage_root, running)
+    return latest_tip()
+
+
+def update_eligible(installed: Path, tip: str) -> bool:
+    """Re-read the local policy on each check/apply; default requires exact CI."""
+    return setting_requires_ci(installed) is False or qualified_regression(tip)
+
+
 def qualified_handoff(installed: Path) -> bool:
     """A saved direct cast, or an HLS cast whose server/encoder run outside the primary's service cgroup."""
     import json
