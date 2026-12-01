@@ -867,7 +867,8 @@ def cmd_start(a: argparse.Namespace) -> int:
     branch = ""
     claimed = created = False
     try:
-        code = cmd_claim(argparse.Namespace(number=number, files=chosen_files, ttl=a.ttl))
+        claim_args = argparse.Namespace(number=number, files=chosen_files, ttl=a.ttl)
+        code = cmd_claim(claim_args)
         if code:
             return code
         claimed = True
@@ -892,7 +893,9 @@ def cmd_start(a: argparse.Namespace) -> int:
                     "lease_ttl": safe_claim_ttl(a.ttl)}
         folder.joinpath("sc-agent-task.json").write_text(
             json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
-        comments = issue_comments(number)
+        comments = getattr(claim_args, "confirmed_comments", None)
+        if comments is None:
+            comments = issue_comments(number)
         packet = issue_context_packet(number, issue, comments if isinstance(comments, list) else [], head)
         brief = folder / "sc-agent-brief.md"
         brief.write_text(packet, encoding="utf-8")
@@ -982,6 +985,15 @@ def cmd_claim(a: argparse.Namespace) -> int:
             else:
                 print("CLAIM NOT CONFIRMED in GitHub comments; withdrawing and retrying")
             return 3
+        # Startup can reuse this post-claim ledger for its brief. Keep only
+        # the selected issue, including any newer rows visible in the global
+        # feed but not yet in the direct issue response.
+        selected = {c["id"]: c for c in direct if type(c.get("id")) is int}
+        for comment in recent:
+            number = comment.get("issue") or int((comment.get("issue_url") or "0").rsplit("/", 1)[-1] or 0)
+            if number == a.number and type(comment.get("id")) is int:
+                selected[comment["id"]] = comment
+        a.confirmed_comments = sorted(selected.values(), key=lambda c: c["id"])
         confirmed = True
     finally:
         if not confirmed:

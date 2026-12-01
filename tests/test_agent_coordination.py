@@ -1009,3 +1009,21 @@ def test_batch_ticket_history_matches_individual_git_searches(monkeypatch, tmp_p
     assert len(calls) == 1 and calls[0][0] == "log"
     for number in (7, 12, 123, 99):
         assert result.get(number) == next(iter(agent.ticket_commits(number, snapshot)), None)
+
+
+def test_claim_exports_only_confirmed_same_issue_comments(monkeypatch):
+    older = comment(10, 584, 5, "Progress: existing work")
+    newer = comment(20, 584, 1, "Handover: latest remaining work")
+    mine = marker_comment(55, 584, 0, "ours", ["src/a.py"])
+    other = comment(30, 585, 1, "Progress: unrelated")
+    feeds = iter([[], [newer, other, mine]])
+    monkeypatch.setattr(agent, "load_issue", lambda n: {"body": "edit src/a.py"})
+    monkeypatch.setattr(agent, "agent_id", lambda: "ours")
+    monkeypatch.setattr(agent, "utcnow", lambda: NOW)
+    monkeypatch.setattr(agent, "recent_comments", lambda: next(feeds))
+    monkeypatch.setattr(agent, "issue_comments", lambda n: [older])
+    monkeypatch.setattr(agent, "post_claim", lambda *a: 55)
+    monkeypatch.setattr(agent, "gh", lambda *a: {})
+    args = agent.build_parser().parse_args(["claim", "584"])
+    assert agent.cmd_claim(args) == 0
+    assert [c["id"] for c in args.confirmed_comments] == [10, 20, 55]
