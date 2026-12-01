@@ -299,3 +299,22 @@ def test_fast_publish_requires_opt_in_and_samples(tmp_path, monkeypatch):
     telemetry.enroll(db)
     monkeypatch.setattr(telemetry, "snapshot", lambda *_: entry(1))
     assert telemetry.main() == 2
+
+
+def test_optional_slow_callback_projection_and_ring_compatibility(tmp_path, monkeypatch):
+    db = tmp_path / "install-state.sqlite3"
+    db.touch()
+    telemetry.enroll(db)
+    sample = control_timing(1000)
+    sample["slow_callbacks"] = {"replication": {
+        "count": 2, "wall_ms": 300, "cpu_ms": 80, "max_ms": 200}}
+    telemetry.store.Store(tmp_path / "control-timing.json").write(sample)
+    assert telemetry._control_timing(db, observed_at=1000) == sample
+    old = entry(999)
+    new = dict(entry(1000), control_timing=sample)
+    ring = telemetry.advance({"schema": 1, "snapshots": [old]}, new)
+    assert ring["snapshots"] == [old, new]
+    sample["slow_callbacks"]["private-name"] = sample["slow_callbacks"]["replication"]
+    assert not telemetry.valid_snapshot(new)
+    telemetry.store.Store(tmp_path / "control-timing.json").write(sample)
+    assert telemetry._control_timing(db, observed_at=1000) is None

@@ -63,3 +63,22 @@ snapshots/256 KiB; faster publication reduces its temporal coverage. A fresh
 producer snapshot is evidence of sampling, not evidence that all stages have
 command observations. Private access is still required only for the separate
 publisher; the application never contacts GitHub for telemetry.
+
+
+## Slow callback attribution
+
+Completed mesh callbacks taking at least 50ms now accumulate fixed subsystem
+counts, total wall milliseconds, thread CPU milliseconds and maximum duration.
+Only allowlisted categories (replication, publication, discovery, membership,
+beacon, roles, rpc, udp, service, acquisition, other) are retained. No dynamic
+callback name, arguments, stack, peer or media data is included. CPU time is
+measured on the mesh thread; wall minus CPU includes blocking, descheduling
+and other wait, and does not prove I/O. Nested work is attributed to the outer
+callback. A callback still running cannot appear until it returns.
+The optional slow_callbacks field is exported by the new publisher and
+validated with the same fixed allowlist; legacy observations remain readable.
+**Refresh the dedicated publisher checkout before switching to new-format
+publication.** Older exporters omit the new field locally and refuse rings
+that already contain it. Use only one active publisher for the enrolled
+installation. The existing cache worker persists these aggregates; no extra
+disk or network operations occur on the control thread.
