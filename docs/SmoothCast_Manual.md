@@ -472,7 +472,7 @@ Canonical entry point sc.py prepares the isolated runtime, selects registered in
 
 **Identity and refresh**
 
-src/version.py is the single SemVer source. Running SHA and commit date are frozen at import. Display is vX.Y.Z - YYYY-MM-DD HHMM - Codename where metadata is available. A clean local develop checkout may refresh a Linux registered installation when quiescent, with forward ancestry and copied identity checks. A dirty checkout, unavailable platform refresh or active playback can defer update; never relabel old code as new.
+src/version.py is the single SemVer source. Running SHA and commit date are frozen at import. Display is vX.Y.Z - YYYY-MM-DD HHMMSS - Codename where metadata is available. A clean local develop checkout may refresh a Linux registered installation when quiescent, with forward ancestry and copied identity checks. A dirty checkout, unavailable platform refresh or active playback can defer update; never relabel old code as new.
 
 **Managed updates and distribution**
 

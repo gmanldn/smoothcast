@@ -1,9 +1,9 @@
 """Canonical commit display identity: committer date plus a stable weapon alias.
 
-The web room, screen and nodes headers show ``vX.Y.Z - YYYY-MM-DD HHMM - Codename``
+The web room, screen and nodes headers show ``vX.Y.Z - YYYY-MM-DD HHMMSS - Codename``
 for the commit the running process was loaded from. The date and time come from the
-commit object in its recorded timezone and the codename is derived
-deterministically from the full SHA, so both stay bound to that commit.
+commit object, normalized to UTC, and the release mnemonic uses the SHA and
+PATCH number, so successive PATCH releases always change their word.
 
 Everything here is offline and bounded: loose objects and non-delta packed
 commit objects are read directly, without a Git subprocess or network. Anything
@@ -50,7 +50,7 @@ ADJECTIVE_NAMES = (
 )
 
 _SHA = re.compile(r"(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})\Z")
-_DATE = re.compile(r"\d{4}-\d{2}-\d{2}(?: [0-9]{4})?\Z")
+_DATE = re.compile(r"\d{4}-\d{2}-\d{2}(?: [0-9]{4}(?:[0-9]{2})?)?\Z")
 _OFFSET = re.compile(rb"[+-]\d{4}\Z")
 _OBJECT_LIMIT = 4 * 1024 * 1024
 _INDEX_LIMIT = 64 * 1024 * 1024
@@ -76,6 +76,23 @@ def codename(revision: str | None) -> str | None:
     return f"{adjective}-{weapon}"
 
 
+def release_codename(version_label: str, revision: str | None) -> str | None:
+    """Adjacent PATCH releases cannot share the weapon word, even on a SHA collision.
+
+    Retain the SHA-derived adjective and the legacy SHA-only helper. The
+    finite mnemonic is not a globally unique release identifier.
+    """
+    if not revision or not _SHA.fullmatch(revision):
+        return None
+    match = re.fullmatch(r"v?(\d{1,10})\.(\d{1,10})\.(\d{1,10})", version_label)
+    if not match:
+        return codename(revision)
+    patch = int(match[3])
+    digest = hashlib.sha256(revision.lower().encode("ascii")).digest()
+    adjective = ADJECTIVE_NAMES[digest[0] % len(ADJECTIVE_NAMES)]
+    return f"{adjective}-{WEAPON_NAMES[patch % len(WEAPON_NAMES)]}"
+
+
 def _valid_date(value: str) -> bool:
     if not isinstance(value, str) or not _DATE.fullmatch(value):
         return False
@@ -83,7 +100,8 @@ def _valid_date(value: str) -> bool:
         date.fromisoformat(value[:10])
         # Legacy installed markers have a date only; never invent midnight.
         if len(value) > 10:
-            if int(value[11:13]) > 23 or int(value[13:15]) > 59:
+            if (int(value[11:13]) > 23 or int(value[13:15]) > 59
+                    or (len(value) == 17 and int(value[15:17]) > 59)):
                 return False
     except ValueError:
         return False
@@ -93,10 +111,10 @@ def _valid_date(value: str) -> bool:
 def display_label(version_label: str, revision: str | None,
                   commit_date: str | None) -> str:
     """Version, proven commit datetime and codename; mark unknown provenance explicitly."""
-    word = codename(revision)
+    word = release_codename(version_label, revision)
     if word is None:
         return f"{version_label} - Unknown - Unknown"
-    if not (isinstance(commit_date, str) and len(commit_date) == 15
+    if not (isinstance(commit_date, str) and len(commit_date) in (15, 17)
             and _valid_date(commit_date)):
         return f"{version_label} - Unknown - {word}"
     return f"{version_label} - {commit_date} - {word}"
@@ -361,12 +379,12 @@ def _commit_date(content: bytes) -> str | None:
                 int(stamp), timezone(timedelta(seconds=offset)))
         except (OverflowError, OSError, ValueError):
             return None
-        return f"{moment.date().isoformat()} {moment:%H%M}"
+        return moment.astimezone(timezone.utc).strftime("%Y-%m-%d %H%M%S")
     return None
 
 
 def read_checkout_commit_date(repo: Path, revision: str | None) -> str | None:
-    """Committer date and HHMM (commit's own timezone); legacy marker date allowed."""
+    """Committer date and HHMMSS in UTC; legacy minute/date-only markers allowed."""
     if not revision or not _SHA.fullmatch(revision):
         return None
     rev = revision.lower()
