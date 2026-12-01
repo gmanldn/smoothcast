@@ -184,6 +184,17 @@ class PanelMixin:
         )
         header.pack_start(badge)
         self.version_badge = badge
+        # A separate, initially hidden badge for a pending "Next" build. It never
+        # replaces the running identity; UpdateButton shows/hides it from the
+        # runner snapshot after an off-thread check.
+        next_badge = Gtk.Label(visible=False)
+        next_badge.add_css_class("dim-label")
+        next_badge.add_css_class("caption")
+        next_badge.set_wrap(True)
+        next_badge.set_max_width_chars(32)
+        next_badge.set_tooltip_text("The next update, once installed and restarted.")
+        header.pack_start(next_badge)
+        self._next_badge = next_badge
         return badge
 
 

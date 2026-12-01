@@ -45,6 +45,7 @@ class UpdateFacts:
     qualified: bool | None = None         # last exact-SHA verdict for a pinned stage
     journal_target: str | None = None     # exact target of the last activation transaction
     restart_scope: str | None = None      # advisory: 'none'|'core'|None (unknown, treat as core)
+    candidate_label: str | None = None    # staged "Next" identity (patch/datetime/name) or None
 
 
 @dataclass(frozen=True)

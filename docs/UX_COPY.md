@@ -13,6 +13,9 @@ merely because the local dispatcher accepted it.
 - **Receiver** is the canonical technical noun for Chromecast, Cast TVs and
   DLNA MediaRenderers. Say **TV** only in friendly actions (e.g. Cast to TV).
   Say **room** for the shared control session; **Up Next** for the shared queue.
+- The header shows the **running** build's identity. A staged update is labelled
+  **Next:** beside it and never replaces the running identity, so people can tell
+  what is running now from what would run after a restart.
 - Keep state words consistent with `src/state_labels.py`: Playing, Paused,
   Buffering…, Receiver offline and Ready. Use **reconnect** only when a client
   needs authentication, **reload** for incompatible browser code, and **retry**
