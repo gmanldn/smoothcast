@@ -12,6 +12,8 @@ from pathlib import Path
 import re
 import time
 
+import actions
+
 MAX_TRACES = 16
 MAX_STAGES = 24
 MAX_BYTES = 32 * 1024
@@ -23,6 +25,10 @@ STAGES = frozenset({
     "receiver_ack", "receiver_failed", "receiver_confirmed", "unconfirmed",
     "rejected", "completed", "replayed", "status_observed",
 })
+SOURCES = frozenset({"cli", "control_api", "desktop", "portal", "other"})
+CLI_ACTIONS = frozenset({"cast", "pause", "resume", "stop", "status", "seek",
+                         "diagnose", "clear_history"})
+COMMAND_ACTIONS = actions.WEB_ACTIONS | CLI_ACTIONS
 
 
 def enrolled(db: Path) -> bool:
@@ -44,7 +50,9 @@ def valid(value, now: int) -> bool:
         return False
     seen = set()
     for trace in traces:
-        if not isinstance(trace, dict) or set(trace) != {"id", "started_at", "stages"}:
+        if (not isinstance(trace, dict)
+                or set(trace) not in ({"id", "started_at", "stages"},
+                                      {"id", "started_at", "source", "action", "stages"})):
             return False
         identity, start, stages = trace["id"], trace["started_at"], trace["stages"]
         if (not isinstance(identity, str) or not re.fullmatch(r"[0-9a-f]{24}", identity)
@@ -53,6 +61,13 @@ def valid(value, now: int) -> bool:
                 or not isinstance(stages, list) or not 1 <= len(stages) <= MAX_STAGES):
             return False
         seen.add(identity)
+        if ("source" in trace and
+                (not isinstance(trace["source"], str) or trace["source"] not in SOURCES)):
+            return False
+        if ("action" in trace and
+                (not isinstance(trace["action"], str)
+                 or trace["action"] not in COMMAND_ACTIONS | {"other"})):
+            return False
         for event in stages:
             if (not isinstance(event, dict) or set(event) not in (
                     {"stage", "elapsed_ms"}, {"stage", "elapsed_ms", "code"})
@@ -73,8 +88,14 @@ def persist(db: Path) -> None:
         import version
 
         now = int(time.time())
-        traces = [row for row in command_trace.developer_snapshot(MAX_TRACES)
-                  if row["stages"] and -10 <= now-row["started_at"] <= TRACE_AGE]
+        traces = []
+        for row in command_trace.developer_snapshot(MAX_TRACES):
+            if not row["stages"] or not -10 <= now-row["started_at"] <= TRACE_AGE:
+                continue
+            traces.append({"id": row["id"], "started_at": row["started_at"],
+                           "source": row["source"] if row["source"] in SOURCES - {"other"} else "other",
+                           "action": row["action"] if row["action"] in COMMAND_ACTIONS else "other",
+                           "stages": row["stages"]})
         value = {"observed_at": now, "build_sha": version.RUNNING_REVISION,
                  "traces": traces}
         if valid(value, now):
