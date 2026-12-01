@@ -318,3 +318,27 @@ def test_optional_slow_callback_projection_and_ring_compatibility(tmp_path, monk
     assert not telemetry.valid_snapshot(new)
     telemetry.store.Store(tmp_path / "control-timing.json").write(sample)
     assert telemetry._control_timing(db, observed_at=1000) is None
+
+
+def test_long_running_control_counters_survive_export_and_ring(tmp_path):
+    db = tmp_path / "install-state.sqlite3"
+    db.touch()
+    telemetry.enroll(db)
+    sample = control_timing(1000)
+    sample["histograms"]["normal_run"]["counts"][0] = 262145
+    sample["histograms"]["normal_run"]["counts"][1] = 2**53 - 1
+    sample["histograms"]["normal_run"]["max_ms"] = 262145
+    path = tmp_path / "control-timing.json"
+    telemetry.store.Store(path).write(sample)
+    assert telemetry._control_timing(db, observed_at=1000) == sample
+    new = dict(entry(1000), control_timing=sample)
+    assert telemetry.valid_snapshot(new)
+    assert telemetry.advance({"schema": 1, "snapshots": [entry(999)]}, new)["snapshots"][-1] == new
+    for invalid in (True, -1, 2**53):
+        sample["histograms"]["normal_run"]["counts"][0] = invalid
+        telemetry.store.Store(path).write(sample)
+        assert telemetry._control_timing(db, observed_at=1000) is None
+        assert not telemetry.valid_snapshot(new)
+    sample["histograms"]["normal_run"]["counts"][0] = 262145
+    sample["pending"]["normal"] = 262145
+    assert not telemetry.valid_snapshot(new)
