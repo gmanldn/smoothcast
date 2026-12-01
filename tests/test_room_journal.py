@@ -1,6 +1,9 @@
 """Durable committed room journal: append, bounded recovery and commit boundaries (#1231)."""
 from __future__ import annotations
 
+import json
+import os
+
 import pytest
 
 import room_journal
@@ -418,3 +421,112 @@ def test_fifo_is_refused_without_opening(tmp_path):
     assert not room_journal.RoomJournal(path).append(_events(1)[0], "k1")
     with pytest.raises(room_journal.JournalRecoveryError, match="journal_read_failed"):
         room_journal.open_store(path)
+
+
+# ---- durable commit mark: torn acknowledged data vs uncommitted tail (#1231) -------------
+
+
+def _mark(path):
+    return path.with_name(path.name + room_journal.COMMIT_SUFFIX)
+
+
+def test_commit_mark_records_each_acknowledged_append_and_persists(tmp_path):
+    path = tmp_path / "journal.log"
+    journal = room_journal.RoomJournal(path)
+    for event in _events(3):
+        assert journal.append(event, f"k{event.seq}")
+    recorded = json.loads(_mark(path).read_text(encoding="utf-8"))
+    assert recorded == {"schema": room_journal.COMMIT_SCHEMA, "seq": 3,
+                        "offset": path.stat().st_size}
+    assert room_journal.RoomJournal(path).recover() == _events(3)   # survives a new instance
+    if os.name != "nt":
+        assert _mark(path).stat().st_mode & 0o777 == 0o600
+
+
+def test_failed_append_records_no_commit_mark(tmp_path):
+    path = tmp_path / "journal.log"
+    journal = room_journal.RoomJournal(path)
+    assert not journal.append(room_store.Event(1, room_store.ADD, "i", "x" * 9000, -1), "k1")
+    assert not _mark(path).exists()
+
+
+def test_uncommitted_tail_beyond_the_mark_is_still_repaired(tmp_path):
+    path = tmp_path / "journal.log"
+    journal = room_journal.RoomJournal(path)
+    for event in _events(3):
+        journal.append(event, f"k{event.seq}")
+    with open(path, "ab") as handle:
+        handle.write(b'deadbeef {"seq":4,')          # never acknowledged: never durable
+    assert journal.recover() == _events(3)
+    assert journal.recovery_error is None
+    assert path.read_bytes().endswith(b"\n")
+
+
+def test_torn_acknowledged_tail_fails_closed_instead_of_truncating(tmp_path):
+    path = tmp_path / "journal.log"
+    journal = room_journal.RoomJournal(path)
+    for event in _events(3):
+        assert journal.append(event, f"k{event.seq}")
+    acknowledged = path.read_bytes()
+    path.write_bytes(acknowledged[:-1])              # the acked record lost its newline
+    before = path.read_bytes()
+    assert journal.recover() == _events(2)
+    assert journal.recovery_error == "journal_commit_regression"
+    assert not journal.append(_events(3)[2], "k3")   # writer fenced
+    assert path.read_bytes() == before               # acknowledged bytes never dropped
+    with pytest.raises(room_journal.JournalRecoveryError, match="journal_commit_regression"):
+        room_journal.open_store(path)
+
+
+def test_missing_journal_with_a_commit_mark_fails_closed(tmp_path):
+    path = tmp_path / "journal.log"
+    journal = room_journal.RoomJournal(path)
+    assert journal.append(_events(1)[0], "k1")
+    path.unlink()                                    # acknowledged history is gone
+    fresh = room_journal.RoomJournal(path)
+    assert fresh.recover() == []
+    assert fresh.recovery_error == "journal_commit_regression"
+    assert not fresh.append(_events(1)[0], "k1")
+    with pytest.raises(room_journal.JournalRecoveryError, match="journal_commit_regression"):
+        room_journal.open_store(path)
+
+
+@pytest.mark.parametrize("damage", ["garbage", "symlink", "directory"])
+def test_unverifiable_commit_mark_cannot_authorise_a_repair(tmp_path, damage):
+    path = tmp_path / "journal.log"
+    journal = room_journal.RoomJournal(path)
+    for event in _events(3):
+        journal.append(event, f"k{event.seq}")
+    mark = _mark(path)
+    mark.unlink()
+    if damage == "garbage":
+        mark.write_bytes(b"{not json")
+    elif damage == "directory":
+        mark.mkdir()
+    else:
+        elsewhere = tmp_path / "elsewhere.json"
+        elsewhere.write_text('{"schema":1,"seq":3,"offset":1}', encoding="utf-8")
+        try:
+            mark.symlink_to(elsewhere)
+        except (OSError, NotImplementedError):
+            pytest.skip("symlinks unavailable")
+    with open(path, "ab") as handle:
+        handle.write(b'deadbeef {"seq":4,')
+    before = path.read_bytes()
+    assert journal.recover() == _events(3)
+    assert journal.recovery_error == "journal_commit_unreadable"
+    assert not journal.append(_events(4)[3], "k4")
+    assert path.read_bytes() == before
+
+
+def test_absent_commit_mark_keeps_the_previous_repair_behaviour(tmp_path):
+    path = tmp_path / "journal.log"
+    journal = room_journal.RoomJournal(path)
+    for event in _events(3):
+        journal.append(event, f"k{event.seq}")
+    _mark(path).unlink()                             # a legacy journal with no mark
+    with open(path, "ab") as handle:
+        handle.write(b'deadbeef {"seq":4,')
+    assert journal.recover() == _events(3)
+    assert journal.recovery_error is None
+    assert path.read_bytes().endswith(b"\n")
