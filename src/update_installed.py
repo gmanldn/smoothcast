@@ -15,7 +15,7 @@ import json
 import re
 import secrets
 import stat
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from contextlib import nullcontext
 import subprocess
 import sys
@@ -57,10 +57,18 @@ def _read_receipt(path: Path | None) -> dict | None:
         return None
     fd = None
     try:
+        before = path.lstat()
+        if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1:
+            return None
         flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
-        fd = os.open(path, flags)
+        fd = os.open(path, flags | getattr(os, "O_BINARY", 0))
         metadata = os.fstat(fd)
-        if not stat.S_ISREG(metadata.st_mode) or metadata.st_size > 4096:
+        after = path.lstat()
+        if (not stat.S_ISREG(metadata.st_mode) or not stat.S_ISREG(after.st_mode)
+                or metadata.st_nlink != 1 or after.st_nlink != 1
+                or not os.path.samestat(before, metadata)
+                or not os.path.samestat(metadata, after)
+                or metadata.st_size > 4096):
             return None
         if os.name != "nt" and (metadata.st_uid != os.getuid() or metadata.st_mode & 0o077):
             return None
@@ -79,7 +87,7 @@ def _read_receipt(path: Path | None) -> dict | None:
             return None
         if type(at) is not int or not 0 < at < 253402300799:
             return None
-    except (OSError, ValueError, TypeError, OverflowError):
+    except (OSError, ValueError, TypeError, OverflowError, RecursionError):
         return None
     finally:
         if fd is not None:
@@ -97,7 +105,9 @@ def manual_attempt_report(path: Path | None, running: str | None = None) -> dict
     if receipt is None:
         return None
     target, phase, at = receipt["target"], receipt["phase"], receipt["at"]
-    when = datetime.fromtimestamp(at, timezone.utc).strftime("%d %b %Y %H:%M UTC")
+    # Avoid platform-dependent C timestamp limits (notably Windows).
+    when = (datetime(1970, 1, 1, tzinfo=timezone.utc) + timedelta(seconds=at)).strftime(
+        "%d %b %Y %H:%M UTC")
     label = _OUTCOME_LABELS[phase]
     if running == target:
         if phase == "confirmed":
