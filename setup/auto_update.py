@@ -1,4 +1,4 @@
-"""Self-update core for an installed node: check every ~10 min, stage, then flip when safe (#626/#579).
+"""Self-update core for an installed node: check every ~5 min, stage, then flip when safe (#626/#579).
 
 Everything here is independent of any working directory: the installed revision comes from the
 install's own marker, the latest from ``git ls-remote`` and the candidate from a fresh clone, so a
@@ -25,7 +25,7 @@ from pathlib import Path
 
 ORIGIN = "https://github.com/gmanldn/smoothcast.git"
 BRANCH = "refs/heads/develop"
-INTERVAL_S = 600.0
+INTERVAL_S = 300.0
 JITTER_S = 60.0
 MAX_BACKOFF_S = 3600.0
 QUIET_S = 120.0          # an upload/transfer file touched this recently means "in flight"
@@ -79,7 +79,7 @@ def record_verdict(stage_root: Path, sha: str, qualified: bool, *, now: float | 
 
 
 def next_delay(failures: int = 0, rng=random.random) -> float:
-    """Seconds until the next check: 10 min plus jitter, doubling per consecutive failure (capped)."""
+    """Seconds until the next check: 5 min plus jitter, doubling per consecutive failure (capped)."""
     base = min(INTERVAL_S * (2 ** min(max(failures, 0), 4)), MAX_BACKOFF_S)
     return base + rng() * JITTER_S
 
@@ -403,7 +403,7 @@ def automatic_retry_blocked(installed: Path, tip: str) -> bool:
 def run_once(installed: Path, *, stage_root: Path, facts, flip, apply, enabled: bool = True,
              tip_fn=latest_tip, stage_fn=stage_candidate, verdict_fn=None,
              probe_fn=health_probe, validate_fn=None, require_ci: bool = True,
-             resume_launch=None, log=print) -> str:
+             resume_launch=None, refresh_units=None, log=print) -> str:
     """Check, stage and (only when the gate allows) switch. Returns the action taken.
 
     ``facts(installed)`` -> dict(running_commit, primaries, playback, handoff_ok, transfers);
@@ -415,6 +415,8 @@ def run_once(installed: Path, *, stage_root: Path, facts, flip, apply, enabled: 
     if (Path(installed) / ".git").exists():
         log("SmoothCast update: this is a source checkout, not an installed node; skipped.")
         return "none"
+    if refresh_units is not None:
+        refresh_units()               # idempotent: rewrite timer units only if the text changed
     if not enabled:
         log("SmoothCast update: automatic updates are disabled; enable them in Preferences.")
         return "none"                      # consent covers checks and staging, not only activation
@@ -1340,8 +1342,8 @@ def unit_files(installed: Path, python: str) -> dict[str, str]:
         f"ExecStart={_unit_quote(python)} {_unit_quote(runner)} --run\n"
         "KillMode=process\nNice=10\nIOSchedulingClass=idle\nTimeoutStartSec=3600\n")
     timer = (
-        "[Unit]\nDescription=Check for a newer SmoothCast develop build every 10 minutes\n\n"
-        "[Timer]\nOnBootSec=2min\nOnUnitActiveSec=10min\nRandomizedDelaySec=60\nPersistent=false\n\n"
+        "[Unit]\nDescription=Check for a newer SmoothCast develop build every 5 minutes\n\n"
+        "[Timer]\nOnBootSec=2min\nOnUnitActiveSec=5min\nRandomizedDelaySec=60\nPersistent=false\n\n"
         "[Install]\nWantedBy=timers.target\n")
     return {f"{UNIT}.service": service, f"{UNIT}.timer": timer}
 
@@ -1390,6 +1392,50 @@ def install_timer(installed: Path, *, home: Path | None = None, python: str | No
                 status = f"exit {exc.returncode}" if isinstance(exc, subprocess.CalledProcessError) else type(exc).__name__
                 raise OSError(f"systemctl --user {cmd[2]} failed ({status})") from exc
     return written
+
+
+def maybe_refresh_timer(installed: Path, *, home: Path | None = None, python: str | None = None,
+                        run=subprocess.run, log=print) -> bool:
+    """Rewrite the user timer units only when their text differs (existing installs).
+
+    Units are written by the installer, so an already-installed node keeps its old
+    on-disk text until something rewrites it. This idempotent refresh runs from
+    the existing periodic updater so a cadence change reaches existing installs
+    exactly once. Linux only; never raises and never enables or schedules.
+    """
+    import sys
+    if not sys.platform.startswith("linux"):
+        return False
+    try:
+        base = Path(home) if home else Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+        unit_dir = base / "systemd" / "user"
+        desired = unit_files(installed, python or sys.executable)
+        stale = []
+        for name, text in desired.items():
+            try:
+                current = (unit_dir / name).read_text(encoding="utf-8")
+            except OSError:
+                current = None
+            if current != text:
+                stale.append((unit_dir / name, text))
+        if not stale:
+            return False
+        unit_dir.mkdir(parents=True, exist_ok=True)
+        for target, text in stale:
+            tmp = target.with_suffix(target.suffix + ".tmp")
+            tmp.write_text(text, encoding="utf-8")
+            os.replace(tmp, target)
+        try:
+            run(["systemctl", "--user", "daemon-reload"], capture_output=True, timeout=30, check=True)
+        except (OSError, subprocess.SubprocessError) as exc:
+            # Units on disk may outlive a usable user manager; never fail the
+            # update cycle for a reload we cannot perform here.
+            log(f"SmoothCast update: refreshed timer units; systemd reload unavailable "
+                f"({type(exc).__name__}).")
+        return True
+    except OSError as exc:
+        log(f"SmoothCast update: could not refresh timer units ({type(exc).__name__}); continuing.")
+        return False
 
 
 def pid_alive(pid: int) -> bool:
@@ -1582,7 +1628,7 @@ def main(argv: list[str] | None = None) -> int:
     readiness = parser.add_mutually_exclusive_group()
     readiness.add_argument("--ready-fd", type=int, help=argparse.SUPPRESS)
     readiness.add_argument("--ready-notify", action="store_true", help=argparse.SUPPRESS)
-    parser.add_argument("--install-timer", action="store_true", help="enable the 10-minute systemd user timer")
+    parser.add_argument("--install-timer", action="store_true", help="enable the 5-minute systemd user timer")
     parser.add_argument("--installed", default=str(Path(__file__).resolve().parents[1]))
     args = parser.parse_args(argv)
     installed = Path(args.installed).resolve()
@@ -1648,6 +1694,7 @@ def main(argv: list[str] | None = None) -> int:
                              validate_fn=lambda stage, tip: validate_staged(
                                  stage, tip, selected_revision(installed)),
                              require_ci=require_ci,
+                             refresh_units=lambda: maybe_refresh_timer(installed, log=print),
                              resume_launch=resume_pending_launch)
                     return 0
         except OSError as exc:

@@ -1,7 +1,7 @@
 """Front-page update control for the desktop window (#138).
 
 Always visible in the app header. Checks run off the GTK thread at most every
-two minutes (one minute while awaiting qualification); a ready candidate is named before the user confirms Upgrade & Restart.
+five minutes (one minute while awaiting qualification); a ready candidate is named before the user confirms Upgrade & Restart.
 """
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import time
 
 from gi.repository import Gtk
 
-CHECK_EVERY_S = 120.0
+CHECK_EVERY_S = 300.0
 WAITING_CHECK_EVERY_S = 60.0
 UPDATE_TOOLTIP = "Check for a verified upgrade, review it, then install and restart."
 

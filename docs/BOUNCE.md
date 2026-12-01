@@ -34,7 +34,7 @@ on macOS and Windows; no gap time has been measured. Candidate signature verific
 (#579) is not part of this script yet.
 
 ## Automatic self-update for installed nodes (Linux)
-An **installed** node (not a source checkout) checks `develop` about every 10 minutes through a
+An **installed** node (not a source checkout) checks `develop` about every 5 minutes through a
 systemd user timer (`smoothcast-update.timer`, written by setup; `setup/auto_update.py --install-timer`
 to repeat). It never uses the working directory, so a dirty or missing checkout cannot block it.
 
@@ -65,7 +65,7 @@ see this node drop and rejoin during the restart (install time is not yet measur
 
 ## Front-page "Update and restart" on an installed copy (#138)
 An installed copy (no `.git`) uses `src/update_installed.py`; it never reads a source checkout.
-The button's 10-minute check compares the installed commit with the official develop tip
+The button's 5-minute check compares the installed commit with the official develop tip
 (`ls-remote`, ~1 s) and stages it at once through a persistent bare cache (first stage ~8 s,
 later ones fetch only new commits), so the button appears only when the build is **already
 downloaded**. A click writes the restart intent when the cast can survive, starts a detached

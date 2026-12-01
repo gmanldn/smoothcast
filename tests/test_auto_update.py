@@ -36,11 +36,14 @@ def test_flip_gate_requires_exact_sha_green_verdict():
     assert "regression verdict" in A.decide_flip(**{**GOOD, "qualified": False})[1]
 
 
-def test_cadence_is_ten_minutes_with_bounded_backoff():
-    assert A.next_delay(0, rng=lambda: 0) == 600
-    assert A.next_delay(0, rng=lambda: 1) == 660
-    assert A.next_delay(1, rng=lambda: 0) == 1200
-    assert A.next_delay(99, rng=lambda: 0) == 3600
+def test_cadence_is_five_minutes_with_bounded_backoff():
+    assert A.INTERVAL_S == 300.0
+    assert A.next_delay(0, rng=lambda: 0) == 300
+    assert A.next_delay(0, rng=lambda: 1) == 360
+    assert A.next_delay(1, rng=lambda: 0) == 600
+    assert A.next_delay(1, rng=lambda: 1) == 660
+    assert A.next_delay(10, rng=lambda: 0) == 3600       # 300 * 2**4 clamps to MAX_BACKOFF_S
+    assert A.next_delay(99, rng=lambda: 1) == 3660       # capped at 3600 plus jitter
 
 
 def test_automatic_update_requires_explicit_consent_and_fails_closed(tmp_path, monkeypatch):
@@ -381,7 +384,7 @@ def test_cycle_skips_source_checkouts(tmp_path):
 
 # ---- wiring ---------------------------------------------------------------------------------
 
-def test_unit_files_are_ten_minute_oneshot_that_does_not_kill_children(tmp_path):
+def test_unit_files_are_five_minute_oneshot_that_does_not_kill_children(tmp_path):
     units = A.unit_files(tmp_path, "/usr/bin/python3")
     service, timer = units["smoothcast-update.service"], units["smoothcast-update.timer"]
     assert "Type=oneshot" in service and "KillMode=process" in service
@@ -389,7 +392,8 @@ def test_unit_files_are_ten_minute_oneshot_that_does_not_kill_children(tmp_path)
     assert f"WorkingDirectory={tmp_path}" in service
     assert "Environment=PYTHONPATH=setup:src" in service
     assert f'ExecStart="/usr/bin/python3" "{tmp_path}/setup/auto_update.py" --run' in service
-    assert "OnUnitActiveSec=10min" in timer and "WantedBy=timers.target" in timer
+    assert "OnUnitActiveSec=5min" in timer and "WantedBy=timers.target" in timer
+    assert "OnUnitActiveSec=10min" not in timer
 
 
 def test_systemd_path_arguments_escape_unit_syntax():
@@ -459,6 +463,61 @@ def test_install_timer_cli_returns_failure_without_traceback(monkeypatch, capsys
     captured = capsys.readouterr()
     assert "timer not verified" in captured.err
     assert "enabled and active" not in captured.out
+
+
+def test_maybe_refresh_timer_rewrites_old_units_exactly_once(tmp_path):
+    if not sys.platform.startswith("linux"):
+        return
+    installed, home = tmp_path / "app", tmp_path / "cfg"
+    unit_dir = home / "systemd" / "user"
+    unit_dir.mkdir(parents=True)
+    for name in ("smoothcast-update.service", "smoothcast-update.timer"):
+        (unit_dir / name).write_text("old units\n", encoding="utf-8")
+    calls = []
+
+    def run(cmd, **kw):
+        calls.append(cmd)
+
+    assert A.maybe_refresh_timer(installed, home=home, python="py", run=run) is True
+    assert "OnUnitActiveSec=5min" in (unit_dir / "smoothcast-update.timer").read_text(encoding="utf-8")
+    assert calls == [["systemctl", "--user", "daemon-reload"]]
+    # A second pass finds identical text: no write and no daemon-reload.
+    calls.clear()
+    assert A.maybe_refresh_timer(installed, home=home, python="py", run=run) is False
+    assert calls == []
+
+
+def test_maybe_refresh_timer_survives_missing_systemd(tmp_path):
+    if not sys.platform.startswith("linux"):
+        return
+
+    def run(_cmd, **_kw):
+        raise FileNotFoundError("systemctl")
+
+    assert A.maybe_refresh_timer(tmp_path / "app", home=tmp_path / "cfg", python="py", run=run) is True
+    timer = (tmp_path / "cfg" / "systemd" / "user" / "smoothcast-update.timer").read_text(encoding="utf-8")
+    assert "OnUnitActiveSec=5min" in timer
+
+
+def test_run_once_refreshes_units_for_an_installed_node(tmp_path):
+    called = []
+    result = A.run_once(tmp_path, stage_root=tmp_path / "stage",
+                        facts=lambda _i: {"running_commit": TIP, "primaries": 0},
+                        tip_fn=lambda: TIP, flip=lambda *_a: True, apply=lambda *_a: True,
+                        refresh_units=lambda: called.append(True), log=lambda *_a: None)
+    assert result == "none"
+    assert called == [True]
+
+
+def test_run_once_never_refreshes_units_for_a_source_checkout(tmp_path):
+    (tmp_path / ".git").mkdir()
+    called = []
+    result = A.run_once(tmp_path, stage_root=tmp_path / "stage",
+                        facts=lambda _i: {}, tip_fn=lambda: None,
+                        flip=lambda *_a: True, apply=lambda *_a: True,
+                        refresh_units=lambda: called.append(True), log=lambda *_a: None)
+    assert result == "none"
+    assert called == []
 
 
 def test_main_off_linux_or_without_flags_is_harmless(capsys):
