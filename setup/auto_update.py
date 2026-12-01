@@ -402,7 +402,8 @@ def automatic_retry_blocked(installed: Path, tip: str) -> bool:
 
 def run_once(installed: Path, *, stage_root: Path, facts, flip, apply, enabled: bool = True,
              tip_fn=latest_tip, stage_fn=stage_candidate, verdict_fn=None,
-             probe_fn=health_probe, validate_fn=None, require_ci: bool = True, log=print) -> str:
+             probe_fn=health_probe, validate_fn=None, require_ci: bool = True,
+             resume_launch=None, log=print) -> str:
     """Check, stage and (only when the gate allows) switch. Returns the action taken.
 
     ``facts(installed)`` -> dict(running_commit, primaries, playback, handoff_ok, transfers);
@@ -418,6 +419,13 @@ def run_once(installed: Path, *, stage_root: Path, facts, flip, apply, enabled: 
         log("SmoothCast update: automatic updates are disabled; enable them in Preferences.")
         return "none"                      # consent covers checks and staging, not only activation
     f = facts(Path(installed))
+    # A selected idle generation is not yet a running build. Complete the
+    # outstanding activation before fetching or stacking another candidate.
+    if (resume_launch is not None and f.get("activation_state") == "awaiting_launch"
+            and f.get("primaries") == 0
+            and f.get("activation_target") == f.get("running_commit")
+            and _SHA.fullmatch(f.get("activation_target") or "")):
+        return "start" if resume_launch(Path(installed), f["activation_target"]) else "wait"
     tip = tip_fn()
     if tip is None:
         log("SmoothCast update: could not resolve develop; will retry next cycle.")
@@ -1117,6 +1125,37 @@ def relaunch_after_update(installed: Path, *, log=print) -> bool:
     return True
 
 
+def resume_pending_launch(installed: Path, tip: str, *, log=print) -> bool:
+    """Retry an already-selected idle switch, never disturb an existing launcher.
+
+    The initial idle activation already passed qualification. This only
+    relaunches that exact local generation; the launcher's own verification
+    and first-paint acknowledgement remain authoritative.
+    """
+    import launch
+    import managed_activation
+
+    try:
+        if not has_display() or launch.gui_instances(all_installations=True):
+            return False
+        journal = managed_activation.pending_transaction(installed)
+        if (journal is None or journal.get("state") != "awaiting_launch"
+                or journal.get("to") != tip or managed_running_commit(installed) != tip):
+            return False
+        # An adopted lease means a launcher may still be preparing the GUI.
+        # Do not reap it or spawn a competing launcher.
+        if managed_activation._lease_live(installed, time.time()) or _launcher_pids(installed):
+            return False
+        if launch.gui_instances(all_installations=True):
+            return False
+        relaunch(installed)
+    except (OSError, managed_activation.ActivationError):
+        log("SmoothCast update: pending activation relaunch deferred; will retry.")
+        return False
+    log("SmoothCast update: pending activation relaunch requested; awaiting first paint.")
+    return True
+
+
 def _launch_after_install(installed: Path, tip: str, previous: str | None,
                           snapshot: Path | None, ok: bool, launch_app, *, log=print) -> bool:
     """Recover even when installation or spawning the control plane fails."""
@@ -1491,6 +1530,21 @@ def managed_updater_supports_local_policy(installed: Path) -> bool:
             and "require_ci=require_ci" in source)
 
 
+def signal_systemd_ready() -> None:
+    """Notify only from the actual helper, after locked preflight succeeds."""
+    import socket
+
+    address = os.environ.get("NOTIFY_SOCKET")
+    if not address:
+        raise OSError("systemd readiness socket unavailable")
+    if address.startswith("@"):
+        address = "\0" + address[1:]
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as notifier:
+        notifier.settimeout(5)
+        notifier.connect(address)
+        notifier.sendall(b"READY=1")
+
+
 def main(argv: list[str] | None = None) -> int:
     import argparse
     import sys
@@ -1498,7 +1552,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--run", action="store_true", help="one check/stage/switch cycle")
     parser.add_argument("--apply", metavar="SHA", help="install this staged build (detached helper)")
     parser.add_argument("--wait-pid", type=int, help="wait for this GUI process to exit first")
-    parser.add_argument("--ready-fd", type=int, help=argparse.SUPPRESS)
+    readiness = parser.add_mutually_exclusive_group()
+    readiness.add_argument("--ready-fd", type=int, help=argparse.SUPPRESS)
+    readiness.add_argument("--ready-notify", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--install-timer", action="store_true", help="enable the 10-minute systemd user timer")
     parser.add_argument("--installed", default=str(Path(__file__).resolve().parents[1]))
     args = parser.parse_args(argv)
@@ -1542,7 +1598,8 @@ def main(argv: list[str] | None = None) -> int:
                 if args.apply:
                     import launch
                     return 0 if apply_staged(installed, args.apply, wait_pid=args.wait_pid,
-                                             ready=signal_ready if args.ready_fd is not None else None,
+                                             ready=(signal_ready if args.ready_fd is not None else
+                                                    signal_systemd_ready if args.ready_notify else None),
                                              primaries=lambda: launch.gui_instances(all_installations=True),
                                              verdict_fn=qualified_regression,
                                              require_ci=require_ci,
@@ -1563,7 +1620,8 @@ def main(argv: list[str] | None = None) -> int:
                              probe_fn=lambda stage: health_probe(stage, installed=installed),
                              validate_fn=lambda stage, tip: validate_staged(
                                  stage, tip, selected_revision(installed)),
-                             require_ci=require_ci)
+                             require_ci=require_ci,
+                             resume_launch=resume_pending_launch)
                     return 0
         except OSError as exc:
             if args.apply:

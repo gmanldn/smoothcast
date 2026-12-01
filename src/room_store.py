@@ -126,6 +126,10 @@ class RoomStore:
         # Commit boundary: an event is committed only once durably journaled, so a
         # failed write never diverges the in-memory queue from the log (#1231).
         if self.journal is not None and not self.journal.append(event, cmd.key):
+            # An fsynced record with uncertain watermark publication is not
+            # a confirmed rejection. Recover before retrying with a new key.
+            if getattr(self.journal, "recovery_error", None) == "journal_commit_uncertain":
+                return Result(False, "journal_uncertain")
             return Result(False, "journal_unavailable")
         self.events.append(event)
         self._seen[cmd.key] = event

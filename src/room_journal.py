@@ -14,6 +14,7 @@ import json
 import os
 import re
 import stat
+import tempfile
 import threading
 import zlib
 from pathlib import Path
@@ -99,25 +100,21 @@ class RoomJournal:
         return self.path.with_name(self.path.name + COMMIT_SUFFIX)
 
     def _write_commit(self, seq: int, offset: int) -> None:
-        """Durably record the low-water mark of acknowledged commits.
+        """Publish the watermark after the journal fsync, or propagate failure.
 
-        Written only *after* the record itself is fsynced, so the mark never
-        claims more than the journal durably holds. A failed or lost write
-        leaves a stale (lower) mark, which is always safe: it can only permit
-        the repairs the journal allowed before this mark existed. The atomic
-        replacement is deliberately not followed by a directory fsync — losing
-        that name only makes the mark older, and the journal's own per-event
-        cost must not gain a directory sync.
+        A successful acknowledgement requires both the mark contents and its
+        directory entry to be durable. Never truncate a journal after a failed
+        publication: replacement may already have succeeded.
         """
         payload = json.dumps({"schema": COMMIT_SCHEMA, "seq": seq, "offset": offset},
                              sort_keys=True, separators=(",", ":")).encode("utf-8") + b"\n"
         if len(payload) > MAX_COMMIT_BYTES:
-            return
+            raise OSError("commit mark exceeds limit")
         target = self._commit_path()
-        temporary = target.with_name(target.name + ".tmp")
+        temporary = None
         try:
-            fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC
-                         | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0), 0o600)
+            fd, temporary = tempfile.mkstemp(prefix=f".{target.name}-",
+                                             suffix=".tmp", dir=target.parent)
             try:
                 pending = memoryview(payload)
                 while pending:
@@ -129,11 +126,14 @@ class RoomJournal:
             finally:
                 os.close(fd)
             os.replace(temporary, target)
-        except OSError:
-            try:
-                os.unlink(temporary)
-            except OSError:
-                pass
+            temporary = None
+            self._sync_parent()
+        finally:
+            if temporary is not None:
+                try:
+                    os.unlink(temporary)
+                except OSError:
+                    pass
 
     def _read_commit(self) -> tuple[int, int] | None:
         """``(seq, offset)`` of the durable commit mark; ``None`` when absent.
@@ -321,10 +321,15 @@ class RoomJournal:
                             # recovery; a later append must not hide the fault.
                             self._write_uncertain = True
                         return False
-                    # Only now is the record acknowledged. Record the durable
-                    # mark so a later tear cannot be mistaken for an uncommitted
-                    # tail and silently truncated.
-                    self._write_commit(event.seq, size + (len(_HEADER) if not size else 0) + len(line))
+                    # The record itself is durable, but the acknowledgement
+                    # also depends on durable watermark publication. Preserve
+                    # the record if publication is ambiguous; fence this writer.
+                    try:
+                        self._write_commit(event.seq, size + (len(_HEADER) if not size else 0) + len(line))
+                    except OSError:
+                        self.recovery_error = "journal_commit_uncertain"
+                        self._write_uncertain = True
+                        return False
                 finally:
                     os.close(fd)
             return True
@@ -407,6 +412,16 @@ class RoomJournal:
                             return records
                         if consumed != size:
                             self._truncate(handle, consumed)
+                        # A complete record may survive an ambiguous watermark
+                        # write. Before exposing recovered receipts, make the
+                        # entire recovered prefix durable, including its mark.
+                        if records and self.recovery_error is None:
+                            try:
+                                os.fsync(handle.fileno())
+                                self._write_commit(records[-1][0].seq, consumed)
+                            except OSError:
+                                self.recovery_error = "journal_commit_uncertain"
+                                self._write_uncertain = True
                 if invalid_header:
                     self._quarantine()
                     self.recovery_error = "journal_header_invalid"
