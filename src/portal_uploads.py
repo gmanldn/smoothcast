@@ -368,6 +368,54 @@ class UploadManager:
         except (OSError, ValueError, sqlite3.Error) as exc:
             raise UploadError(507, "The host could not save the media catalogue") from exc
 
+    def completed_media(self) -> list[dict]:
+        """List verified published uploads that still match their saved identity.
+
+        This is an inventory for an explicit host action. It does not mutate the
+        queue or start playback. Callers must revalidate the returned path and
+        identity at the point they add it to another subsystem.
+        """
+        try:
+            catalogue = self._media_catalogue()
+            records = catalogue.list(state="published")
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            raise UploadError(507, "The host could not read the media catalogue") from exc
+
+        completed = []
+        for record in records:
+            if record.location_key != record.media_id:
+                continue
+            try:
+                _, suffix, _ = _safe_name(record.display_name)
+                path = self.root / f"{record.location_key}{suffix}"
+                info = path.lstat()
+                if not stat.S_ISREG(info.st_mode):
+                    digest, length = None, None
+                else:
+                    digest, length = media_catalogue.MediaCatalogue.digest_file(path)
+            except FileNotFoundError:
+                digest, length = None, None
+            except ValueError:
+                digest, length = None, None
+            except OSError:
+                continue
+
+            if digest != record.digest or length != record.byte_length:
+                try:
+                    catalogue.put(media_catalogue.MediaRecord(
+                        record.media_id, record.digest, record.byte_length,
+                        record.display_name, "unavailable", record.location_key))
+                except (OSError, ValueError, sqlite3.Error) as exc:
+                    raise UploadError(507, "The host could not update media availability") from exc
+                continue
+            completed.append({
+                "id": record.media_id,
+                "name": record.display_name,
+                "size": record.byte_length,
+                "path": path,
+            })
+        return completed
+
     def sweep_stale(self, *, force: bool = False) -> None:
         """Reclaim finished uploads unused for two weeks and abandoned partials.
 
