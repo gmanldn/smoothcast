@@ -836,6 +836,31 @@ def resumable_worktree(number: int, remote: str) -> tuple[Path, str] | None:
     return (best[1], best[2]) if best else None
 
 
+def worker_order(candidates: list, slot: int) -> list:
+    """Prefer distinct scoped tickets for four explicitly numbered workers.
+
+    Only examine the top twelve ready candidates. Unknown scope cannot prove
+    independence. The result is advisory; ordinary live lease checks still
+    arbitrate all claims, including different worker snapshots.
+    """
+    if slot == 1 or not candidates:
+        return candidates
+    independent = []
+    used: set[str] = set()
+    for candidate in candidates[:12]:
+        files = lease_paths(candidate[3])
+        if not files or files & used:
+            continue
+        independent.append(candidate)
+        used.update(files)
+        if len(independent) == 4:
+            break
+    if len(independent) < slot:
+        return candidates
+    preferred = independent[slot - 1]
+    return [preferred, *(c for c in candidates if c[1] != preferred[1])]
+
+
 def cmd_start(a: argparse.Namespace) -> int:
     """Pick or resume a ticket with a fresh private checkout and durable context."""
     git("fetch", "-q", "origin", "develop")
@@ -854,6 +879,8 @@ def cmd_start(a: argparse.Namespace) -> int:
         # Several workers may rank the same ticket before any lease is visible.
         # Reuse this one snapshot for a bounded fallback on definite contention.
         # Never fall through after an uncertain claim or with a custom scope.
+        if not a.files:
+            available = worker_order(available, getattr(a, "worker_slot", 1))
         for candidate in available[:1 if a.files else 4]:
             a.retry_selection = False
             code = _start_ticket(a, candidate[1])
@@ -2736,6 +2763,8 @@ def build_parser() -> argparse.ArgumentParser:
     start.add_argument("--fresh", action="store_true",
                        help="fork a new worktree even when an unmerged one can be resumed")
     start.add_argument("--lane", default="", help="limit automatically chosen tickets to a subsystem")
+    start.add_argument("--worker-slot", type=int, choices=range(1, 5), default=1,
+                       help="prefer an independent ready ticket for worker 1–4")
     start.add_argument("--later", action="store_true")
     start.add_argument("--include-skipped", action="store_true")
     start.add_argument("--limit", type=int, default=1)
