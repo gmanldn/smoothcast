@@ -1328,16 +1328,36 @@ def pid_alive(pid: int) -> bool:
     return True
 
 
+def record_apply_outcome(tip: str, phase: str) -> None:
+    """Private, bounded latest manual attempt; display evidence, never authority."""
+    if not _SHA.fullmatch(tip or ""):
+        return
+    try:
+        import paths
+        from cache_privacy import write_private_json_atomic
+        # One latest outcome per user, not an ever-growing history.
+        # No paths or raw logs stored.
+        root = paths.state_dir()
+        write_private_json_atomic(root / "last-manual-update.json", {
+            "schema": 1, "target": tip, "phase": phase, "at": int(time.time()),
+        })
+    except (OSError, ValueError, ImportError):
+        # A diagnostic write must not alter installation or recovery.
+        return
+
+
 def apply_staged(installed: Path, tip: str, *, wait_pid: int | None = None, stage_root: Path | None = None,
                  wait_s: float = 45.0, alive=pid_alive, sleep=time.sleep, install=None,
                  launch_app=None, verdict_fn=None, probe_fn=health_probe, validate_fn=None,
-                 ready=None, primaries=None, require_ci: bool = True, log=print) -> bool:
+                 ready=None, primaries=None, require_ci: bool = True, log=print, outcome=None) -> bool:
     """Detached helper: wait for the GUI that asked, install the staged build, relaunch. Never kills anything.
 
     A failed install still relaunches the previous build (the installer rolls itself back).
     """
     if not _SHA.fullmatch(tip or ""):
         return False
+    report = outcome or (lambda _phase: None)
+    report("checking")
     if stage_root is None:
         import paths
         stage_root = paths.cache_dir() / "staged-develop"
@@ -1349,11 +1369,13 @@ def apply_staged(installed: Path, tip: str, *, wait_pid: int | None = None, stag
             qualified = False
         record_verdict(Path(stage_root), tip, qualified)
         if not qualified:
+            report("qualification_refused")
             log("SmoothCast update: exact-SHA regression verdict is not green; nothing changed.")
             return False
     else:
         record_verdict(Path(stage_root), tip, True)
     if not stage.is_dir():
+        report("missing_stage")
         log("SmoothCast update: the staged build is missing; nothing changed.")
         return False
     try:
@@ -1361,9 +1383,11 @@ def apply_staged(installed: Path, tip: str, *, wait_pid: int | None = None, stag
     except Exception:  # noqa: BLE001 - an unverifiable stage must not be installed
         healthy = False
     if not healthy:
+        report("health_refused")
         log("SmoothCast update: staged build failed the GUI-free health probe; nothing changed.")
         return False
     if validate_fn is not None and not validate_fn(stage, tip):
+        report("revision_refused")
         log("SmoothCast update: staged revision or forward ancestry could not be verified; nothing changed.")
         return False
     import checkout_refresh
@@ -1371,19 +1395,24 @@ def apply_staged(installed: Path, tip: str, *, wait_pid: int | None = None, stag
     previous = checkout_refresh.installed_revision(Path(installed))
     snapshot = snapshot_install(Path(installed), paths.cache_dir(), log=log) if previous else None
     if previous and snapshot is None:
+        report("snapshot_failed")
         log("SmoothCast update: rollback copy unavailable; current build kept.")
         return False
     if install is None and not prepare_generation(installed, stage, tip, log=log):
+        report("generation_prepare_failed")
         return False
+    report("ready")
     if ready is not None:
         try:
             ready()
         except OSError:
+            report("readiness_failed")
             return False
     if wait_pid:
         deadline = time.monotonic() + wait_s
         while alive(wait_pid):
             if time.monotonic() >= deadline:
+                report("quit_timeout")
                 log("SmoothCast update: the running node did not exit; it is untouched.")
                 return False
             sleep(0.1)
@@ -1393,12 +1422,17 @@ def apply_staged(installed: Path, tip: str, *, wait_pid: int | None = None, stag
         except Exception:  # noqa: BLE001 - unknown process state must defer installation
             clear = False
         if not clear:
+            report("primary_present")
             log("SmoothCast update: another primary is running or process state is unknown; installation deferred.")
             return False
-    ok = (install or install_update)(installed, stage, tip)
+    report("installing")
+    ok = install(installed, stage, tip) if install is not None else install_update(installed, stage, tip, log=log)
     if not ok:
         log("SmoothCast update: could not verify the new build; restarting the previous one.")
-    return _launch_after_install(Path(installed), tip, previous, snapshot, ok, launch_app, log=log)
+    report("relaunching" if ok else "install_failed")
+    result = _launch_after_install(Path(installed), tip, previous, snapshot, ok, launch_app, log=log)
+    report("confirmed" if result else "not_confirmed" if ok else "install_failed")
+    return result
 
 
 def dispatch_managed_timer(installed: Path, *, execve=os.execve) -> None:
@@ -1496,6 +1530,7 @@ def main(argv: list[str] | None = None) -> int:
                                              primaries=lambda: launch.gui_instances(all_installations=True),
                                              verdict_fn=qualified_regression,
                                              require_ci=require_ci,
+                                             outcome=lambda phase: record_apply_outcome(args.apply, phase),
                                              probe_fn=lambda stage: health_probe(stage, installed=installed),
                                              validate_fn=lambda stage, tip: validate_staged(
                                                  stage, tip, selected_revision(installed))) else 1
@@ -1515,6 +1550,8 @@ def main(argv: list[str] | None = None) -> int:
                              require_ci=require_ci)
                     return 0
         except OSError as exc:
+            if args.apply:
+                record_apply_outcome(args.apply, "transaction_unavailable")
             print(f"SmoothCast update: transaction unavailable ({exc}); current build kept.")
             return 1 if args.apply else 0
     parser.print_help()

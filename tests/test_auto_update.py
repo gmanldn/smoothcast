@@ -1712,3 +1712,29 @@ def test_installed_button_uses_shared_update_policy():
         encoding="utf-8")
     assert "auto_update.update_tip(install_root, stage_root, version.RUNNING_REVISION)" in source
     assert "auto_update.update_eligible(install_root, tip)" in source
+
+
+def test_manual_apply_outcome_records_preflight_refusal(tmp_path):
+    phases = []
+    assert not A.apply_staged(tmp_path, TIP, stage_root=tmp_path / "stage",
+                              verdict_fn=lambda _: False, outcome=phases.append)
+    assert phases == ["checking", "qualification_refused"]
+    phases.clear()
+    assert not A.apply_staged(tmp_path, TIP, stage_root=tmp_path / "stage",
+                              require_ci=False, outcome=phases.append)
+    assert phases == ["checking", "missing_stage"]
+
+
+def test_manual_apply_outcome_survives_process_exit(tmp_path, monkeypatch):
+    import paths
+    monkeypatch.setattr(paths, "state_dir", lambda: tmp_path / "private")
+    A.record_apply_outcome(TIP, "ready")
+    A.record_apply_outcome(TIP, "quit_timeout")
+    path = tmp_path / "private" / "last-manual-update.json"
+    record = json.loads(path.read_text(encoding="utf-8"))
+    assert set(record) == {"schema", "target", "phase", "at"}
+    assert record["target"] == TIP and record["phase"] == "quit_timeout"
+    if os.name != "nt":
+        assert path.stat().st_mode & 0o777 == 0o600
+    A.record_apply_outcome("bad", "checking")
+    assert json.loads(path.read_text(encoding="utf-8")) == record
