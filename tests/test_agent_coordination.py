@@ -1140,3 +1140,42 @@ def test_claim_reuses_direct_start_snapshot_but_still_checks_live_conflicts(monk
     assert agent.cmd_claim(args) == 3
     assert args.retry_selection
 
+def test_automatic_claim_skips_fresh_verification_label(monkeypatch):
+    args = agent.build_parser().parse_args(["claim", "42"])
+    args.automatic = True
+    args.fresh_issue = {"state": "open", "body": "edit src/a.py",
+                        "labels": ["awaiting-verification"]}
+    monkeypatch.setattr(agent, "agent_id", lambda: "ours")
+    monkeypatch.setattr(agent, "post_claim",
+                        lambda *a: (_ for _ in ()).throw(AssertionError("must not claim")))
+    assert agent.cmd_claim(args) == 3
+    assert args.retry_selection
+
+
+def test_automatic_claim_withdraws_when_verification_receipt_appears(monkeypatch):
+    args = agent.build_parser().parse_args(["claim", "42"])
+    args.automatic = True
+    issue = {"title": "Ticket", "body": "edit src/a.py", "state": "open"}
+    args.fresh_issue = issue
+    digest = agent.acceptance_digest(issue)
+    receipt = dict(comment(9, 42, 1, "Required tests: tests/test_core.py\n"
+                           f"<!-- sc-await-tests v1 issue=42 sha={'a' * 40} acceptance={digest} -->"),
+                   author_association="OWNER")
+    ours = comment(10, 42, 0, "Claim: ours\n" +
+                   agent.claim_marker("ours", ["src/a.py"], 30, NOW.timestamp()))
+    calls = []
+    monkeypatch.setattr(agent, "agent_id", lambda: "ours")
+    monkeypatch.setattr(agent, "utcnow", lambda: NOW)
+    feeds = iter([[], [ours]])
+    monkeypatch.setattr(agent, "recent_comments", lambda: next(feeds))
+    monkeypatch.setattr(agent, "issue_comments", lambda n: [receipt, ours])
+    monkeypatch.setattr(agent, "post_claim", lambda *a: 10)
+    def gh(*argv):
+        calls.append(argv)
+        assert argv[:2] == ("-X", "DELETE")
+        return {}
+    monkeypatch.setattr(agent, "gh", gh)
+    assert agent.cmd_claim(args) == 3
+    assert args.retry_selection
+    assert calls == [("-X", "DELETE", f"repos/{agent.ISSUE_REPO}/issues/comments/10")]
+
