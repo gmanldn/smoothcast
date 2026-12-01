@@ -113,6 +113,7 @@ class PortalHostController:
                     latest=lambda: auto_update.update_tip(install_root, stage_root, version.RUNNING_REVISION),
                     stage=auto_update.stage_candidate, busy=busy, intent=intent, quit_app=quit_app,
                     transaction=lambda: install_location.update_lock(install_root),
+                    outcome_path=paths.state_dir() / "last-manual-update.json",
                     preserve=lambda: auto_update.qualified_handoff(install_root),
                     qualified=lambda tip: auto_update.update_eligible(install_root, tip),
                     preflight=lambda tip: (
