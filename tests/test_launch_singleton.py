@@ -86,7 +86,7 @@ class ProcScanTests(unittest.TestCase):
 
     def test_identity_comes_from_the_app_source(self):
         app_id, object_path = launch.app_identity()
-        self.assertIn(f'APP_ID = "{app_id}"', (ROOT / "src" / "cast_widgets.py").read_text(encoding="utf-8"))
+        self.assertIn(f'APP_ID = "{app_id}"', (ROOT / "src" / "smoothcast_assets" / "__init__.py").read_text(encoding="utf-8"))
         # Dots become path separators, dashes underscores (verified against the
         # object tree the running GTK app exports).
         self.assertEqual((app_id, object_path), ("local.cast-control", "/local/cast_control"))

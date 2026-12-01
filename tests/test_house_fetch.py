@@ -264,6 +264,36 @@ def test_fetch_remote_fails_over_to_the_next_computer_and_trims_the_cache(origin
         mesh.fetch_remote("qh:" + "9" * 32, {**sources[0], "url": "http://127.0.0.1:9/"})
 
 
+def test_fetch_remote_paces_through_the_injected_shared_budget(origin, tmp_path, monkeypatch):
+    import mesh_library
+    import replica_store as rs
+    from lan_budget import SharedBudget
+    url, key, _cache = origin
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg"))
+    local = li.LibraryIndexer(tmp_path / "local.sqlite3", probe=lambda p: {})
+    store = rs.ReplicaStore(tmp_path / "r.sqlite3")
+    clock = _FakeClock()
+    budget = SharedBudget(burst_bytes=65_536, floor_bps=100_000_000,
+                          ceiling_bps=100_000_000, clock=clock.now, sleep=clock.sleep,
+                          poll_s=0.02)
+    mesh = mesh_library.MeshLibrary(local, store=store, budget=budget)
+    store.touch_origin("live", "Study PC", 100.0)
+    store.conn.execute("UPDATE origins SET state='fresh', last_seen_at=? WHERE origin_id='live'",
+                       (100.0,))
+    store.conn.execute(
+        "INSERT INTO rentries(origin_id,content_key,kind,title,sort_title,folder_label,rel_path)"
+        " VALUES(?,?,?,?,?,?,?)", ("live", key, "video", "Film", "film", "Films", "Film (1999).mkv"))
+    store.conn.commit()
+    mesh.fetcher.set_peers([{"id": "live", "url": url, "name": "Study PC"}])
+    sources = mesh.remote_sources(key)
+    assert [s["origin"] for s in sources] == ["live"]
+    monkeypatch.setattr(hf, "fetch", lambda u, k, d, **kw: _real_fetch(u, k, d, min_free=0, **kw))
+    path = mesh.fetch_remote(key, sources[0])
+    assert path.read_bytes() == DATA
+    assert clock.sleeps                       # the copy waited on the shared interface credit
+    assert max(clock.sleeps) <= 0.02
+
+
 _real_fetch = hf.fetch
 
 

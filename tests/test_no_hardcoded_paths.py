@@ -9,8 +9,6 @@ from pathlib import Path
 SRC = Path(__file__).resolve().parents[1] / "src"
 ALLOWED = {
     "paths.py",
-    "mpris.py",         # a D-Bus desktop-entry id, not a filesystem path
-    "cast_widgets.py",  # the GApplication id
 }
 
 
