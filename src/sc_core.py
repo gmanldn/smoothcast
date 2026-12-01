@@ -21,6 +21,7 @@ import threading
 import time
 from typing import Any
 
+import core_liveness
 import lan_interfaces
 import task_runtime
 
@@ -95,6 +96,9 @@ class ScCore:
         self._scope = runtime.scope()
         self._thread = runtime.spawn_daemon("sc-core", self._scope, self._loop,
                                             thread_name="smoothcast-sc-core")
+        # Always-up core liveness heartbeat, independent of the GTK loop (#1993):
+        # a wedged GUI must look "core alive, GUI busy", not "process crashed".
+        core_liveness.start(heartbeat_path=core_liveness.default_heartbeat_path())
         return self
 
     def stop(self) -> None:
@@ -110,6 +114,10 @@ class ScCore:
         # A timed-out join must not be mistaken for a completed stop.
         if thread is not None and not thread.is_alive():
             self._thread = None
+        # Only retire the liveness heartbeat once this core is fully stopped;
+        # a retained generation keeps its "alive" signal (#1993).
+        if not self.running:
+            core_liveness.stop()
 
     @property
     def running(self) -> bool:

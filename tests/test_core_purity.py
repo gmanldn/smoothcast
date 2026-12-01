@@ -22,7 +22,7 @@ CORE = [
     "mesh_acquisition_store", "mesh_authority", "mesh_beacon", "mesh_cache", "mesh_clients",
     "mesh_diagram", "mesh_heartbeat", "mesh_membership", "mesh_model", "mesh_policy",
     "mesh_roles", "mesh_rpc", "mesh_state", "mesh_sync", "mesh_vote_protocol",
-    "peer_protocol", "task_runtime", "ui_dispatcher",
+    "peer_protocol", "task_runtime", "ui_dispatcher", "core_liveness",
 ]
 
 

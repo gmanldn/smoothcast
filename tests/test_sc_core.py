@@ -12,6 +12,14 @@ def _no_real_lan(monkeypatch):
     monkeypatch.setattr(sc_core.lan_interfaces, "select_private_lan_ip", lambda: None)
 
 
+@pytest.fixture(autouse=True)
+def _no_real_liveness(monkeypatch):
+    # The always-up heartbeat (#1993) spawns its own thread and writes a file;
+    # neutralise it here unless a test drives it explicitly.
+    monkeypatch.setattr(sc_core.core_liveness, "start", lambda **_kwargs: None)
+    monkeypatch.setattr(sc_core.core_liveness, "stop", lambda: None)
+
+
 class FakeMesh:
     def __init__(self, state="running", beat=None):
         self.state = state
@@ -281,3 +289,19 @@ def test_core_requires_exactly_one_adapter():
         sc_core.ScCore()
     with pytest.raises(ValueError):
         sc_core.ScCore(FakeWindow(), ports=ports)
+
+
+def test_starting_the_core_attaches_the_liveness_heartbeat(monkeypatch):
+    calls: list = []
+    monkeypatch.setattr(sc_core.core_liveness, "start",
+                        lambda **kwargs: calls.append(("start", kwargs)))
+    monkeypatch.setattr(sc_core.core_liveness, "stop", lambda: calls.append(("stop",)))
+    c = core(FakeWindow())
+    c.start()
+    try:
+        assert calls and calls[0][0] == "start"
+        assert "heartbeat_path" in calls[0][1]          # a file an external supervisor reads
+    finally:
+        c.stop()
+    assert ("stop",) in calls
+
