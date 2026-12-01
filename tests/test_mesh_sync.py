@@ -322,3 +322,27 @@ def test_seeded_random_churn_converges_in_content_for_40_seeds():
         ms.random_scenario(w)
         assert w.converged()
         assert w.run_until(lambda: len(fingerprints(w)) == 1, 15.0) is not None, seed
+
+
+def test_wire_packing_projects_each_record_once(monkeypatch):
+    import mesh_model as model
+    import mesh_sync
+
+    records = [model.NodeRecord(f"{i:032x}", "a" * 32, "N") for i in (1, 2)]
+    original = model.NodeRecord.to_wire
+    calls = []
+
+    def counted(record):
+        calls.append(record.node_id)
+        return original(record)
+
+    monkeypatch.setattr(model.NodeRecord, "to_wire", counted)
+    budget = sum(len(model.canonical_json(original(record))) + 1 for record in records)
+    packed, more = mesh_sync._wire_records(records, budget)
+    assert not more
+    assert packed == [original(record) for record in records]
+    assert calls == [record.node_id for record in records]
+    calls.clear()
+    packed, more = mesh_sync._wire_records(records, budget - 1)
+    assert more and packed == [original(records[0])]
+    assert calls == [record.node_id for record in records]
