@@ -18,12 +18,15 @@ ROOT = Path(__file__).resolve().parents[1]
 DOC = ROOT / "docs" / "WEB_DESKTOP_PARITY.md"
 PORTAL = ROOT / "src" / "portal.py"
 REQUIRED_AREAS = {
+    "Transport controls",
     "Tracks and subtitles",
     "Timing and seek",
     "Chapters",
     "Picture and video adjustments",
     "Audio tracks, delay and volume",
+    "Audio processing and autogain",
     "Queue / Up Next",
+    "Target selection",
     "Local preview",
     "Host settings and display name",
 }
@@ -64,16 +67,39 @@ def test_desktop_markers_still_exist():
             assert marker in source.read_text(encoding="utf-8"), (area, marker)
 
 
+CONTROL_ID = re.compile(r"`#([a-zA-Z][\w-]*)`")
+CONTROL_ACTION = re.compile(r'`data-action="([a-z_]+)"`')
+
+
+def _browser_controls(cell: str) -> list[str]:
+    """Markers that must exist in the portal: element ids and registry actions."""
+    return ([f'id="{name}"' for name in CONTROL_ID.findall(cell)]
+            + [f'data-action="{name}"' for name in CONTROL_ACTION.findall(cell)])
+
+
 def test_browser_controls_still_exist_and_gaps_are_referenced():
     portal = PORTAL.read_text(encoding="utf-8")
     for area, _desktop, browser, state in _rows():
-        controls = re.findall(r"`#([a-zA-Z][\w-]*)`", browser)
+        controls = _browser_controls(browser)
         if state.startswith(("present", "partial")):
             assert controls, (area, "a present/partial row needs a browser control")
             for control in controls:
-                assert f'id="{control}"' in portal, (area, control)
+                assert control in portal, (area, control)
         if state.startswith(("gap", "partial")):
             assert re.search(r"#\d+", state), (area, state)
+
+
+def test_the_matrix_is_the_only_parity_document():
+    """One matrix only: a second one drifted and collided on macOS/Windows (#635).
+
+    ``docs/web-desktop-parity.md`` still claimed the browser exposed no
+    soundtrack or picture control after both shipped, and a case-insensitive
+    checkout would silently overwrite this ratchet with it.
+    """
+    names = sorted(path.name for path in (ROOT / "docs").iterdir()
+                   if path.is_file()
+                   and path.name.lower().replace("-", "_") == "web_desktop_parity.md")
+    assert names == [DOC.name], names
 
 
 def test_chapter_metadata_is_bounded_and_absent_for_external_playback(tmp_path):
