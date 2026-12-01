@@ -1,16 +1,18 @@
-"""Pure, bounded transfer budget for LAN pacing (#1243 slice 1).
+"""Bounded transfer budgets and worker credit admission for LAN pacing (#1243).
 
 GTK-free and I/O-free: measured signals in, a bounded send budget out. A peer
 with no measurement is UNKNOWN, never assumed zero; an unhealthy peer is
 throttled toward the reserve floor, never starved. Sampling is bounded so a busy
 control loop cannot spin, and the rate is always clamped to
-``[floor_bps, ceiling_bps]``. It never invents bandwidth and never performs I/O.
+``[floor_bps, ceiling_bps]``. The controller is pure; shared credit admission waits only on bulk workers.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
 import math
-from typing import Literal
+import threading
+import time
+from typing import Callable, Literal
 
 State = Literal["unknown", "healthy", "congested", "unhealthy"]
 DEFAULT_FLOOR_BPS = 64 * 1024
@@ -166,3 +168,64 @@ def max_min_share(demands: dict[str, int], ceiling: int) -> dict[str, int]:
         remaining -= 1
     return result
 
+
+class SharedCredit:
+    """One aggregate token bucket for background workers sharing a bottleneck.
+
+    Only admit() waits, and it must run on a bulk worker, not the control loop.
+    Rate changes are explicit measured-policy inputs. No network I/O occurs
+    under the lock. A small bounded burst prevents idle credit accumulation.
+    """
+
+    def __init__(self, rate_bps: int, *, burst_bytes: int = 65536,
+                 clock: Callable[[], float] = time.monotonic,
+                 sleep: Callable[[float], None] = time.sleep) -> None:
+        self._validate_rate(rate_bps)
+        if type(burst_bytes) is not int or not 1 <= burst_bytes <= 1048576:
+            raise ValueError("invalid credit burst")
+        self._rate = rate_bps
+        self._burst = burst_bytes
+        self._clock = clock
+        self._sleep = sleep
+        self._lock = threading.Lock()
+        self._last = clock()
+        self._credit = 0.0
+
+    @staticmethod
+    def _validate_rate(rate_bps: int) -> None:
+        if type(rate_bps) is not int or not 1 <= rate_bps <= DEFAULT_CEILING_BPS:
+            raise ValueError("invalid credit rate")
+
+    def _refill(self) -> None:
+        now = self._clock()
+        elapsed = max(0.0, now - self._last)
+        self._last = max(now, self._last)
+        self._credit = min(float(self._burst), self._credit + elapsed * self._rate)
+
+    def set_rate(self, rate_bps: int) -> None:
+        """Apply a new limit without retroactively accruing at the new rate."""
+        self._validate_rate(rate_bps)
+        with self._lock:
+            self._refill()
+            if rate_bps < self._rate:
+                # Drop saved credits on congestion; do not release an old burst.
+                self._credit = 0.0
+            self._rate = rate_bps
+
+    def admit(self, requested: int, cancelled: Callable[[], bool]) -> int:
+        """Reserve bytes before reading; zero means cancellation only."""
+        if type(requested) is not int or requested < 1:
+            raise ValueError("invalid credit request")
+        while not cancelled():
+            with self._lock:
+                self._refill()
+                # Wait for a useful quantum rather than waking per byte.
+                quantum = min(requested, self._burst, max(1, self._rate // 20))
+                if self._credit >= quantum:
+                    grant = min(requested, int(self._credit), self._burst)
+                    self._credit -= grant
+                    return grant
+                delay = min(0.05, max(0.001, (quantum - self._credit) / self._rate))
+            # Cancellation and rate changes are reconsidered within 50 ms.
+            self._sleep(delay)
+        return 0
