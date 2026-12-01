@@ -199,8 +199,25 @@ def read_active(root: Path) -> dict:
             "runtime": _runtime_record(data.get("runtime"))}
 
 
+_BYTECODE_CACHE_DIR = "__pycache__"
+_BYTECODE_SUFFIXES = (".pyc", ".pyo")
+
+
+def _is_bytecode_cache(relative: str) -> bool:
+    """Derived interpreter bytecode, never authoritative release content.
+
+    Running a managed generation with Python writes ``__pycache__`` back into
+    the release. Those files are regenerable, are absent from the plan and
+    appear only *after* the build has run, so counting them as unexpected would
+    make every used generation fail its own verification and disable its update
+    path. A planned file is never treated as cache.
+    """
+    parts = relative.split("/")
+    return _BYTECODE_CACHE_DIR in parts[:-1] and relative.endswith(_BYTECODE_SUFFIXES)
+
+
 def verify_release(root: Path, commit: str) -> None:
-    """Re-hash a staged generation; any dirty/missing/extra/linked file fails."""
+    """Re-hash a staged generation; any dirty/missing/extra/linked source fails."""
     _commit(commit)
     root = Path(root)
     release = root / "releases" / commit
@@ -215,16 +232,20 @@ def verify_release(root: Path, commit: str) -> None:
         planned = mg._manifest(meta.get("files"))
     except mg.StageError as exc:
         raise ActivationError("Generation manifest has invalid file metadata or paths") from exc
+    planned_names = {name for name, _size, _sha in planned}
     try:
         seen = set()
         for path in release.rglob("*"):
+            relative = path.relative_to(release).as_posix()
+            if relative not in planned_names and _is_bytecode_cache(relative):
+                continue                     # interpreter cache, not release content
             info = path.lstat()
             if stat.S_ISDIR(info.st_mode):
                 continue
             if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
                 raise ActivationError("Generation contains a link or special file")
-            seen.add(path.relative_to(release).as_posix())
-        if seen != {name for name, _size, _sha in planned} | {"stage-manifest.json"}:
+            seen.add(relative)
+        if seen != planned_names | {"stage-manifest.json"}:
             raise ActivationError("Generation has missing or unexpected files (dirty source)")
         flags = os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0)
         for name, expected_size, expected_hash in planned:
