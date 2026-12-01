@@ -174,10 +174,14 @@ peers; unpaired peers receive only the public identity tier (see Security).
 
 The legacy advisory primary is `min(started_order)` over `alive` full nodes, where
 `started_order = (boot_epoch, node_id)` and `boot_epoch` is each node's own
-announced start time. Because only the order of announced values is compared,
-clock skew between machines affects only *which* node is first, never
-correctness. Hysteresis (a node must be alive for 5 s before it can displace or
-be displaced) prevents flapping.
+announced start time. This is a legacy inventory-era entry and display hint,
+not a room election or a source of room authority. Each node remains the sole
+writer of its own inventory record; peer replication and reconciliation do not
+give the advisory primary write access to another node's record or shared room
+state. Because only the order of announced values is compared, clock skew
+between machines affects only *which* node is first, never correctness.
+Hysteresis (a node must be alive for 5 s before it can displace or be displaced)
+prevents flapping.
 
 The primary:
 
@@ -194,21 +198,25 @@ room and leadership term. Cnodes submit commands, subscribe to committed
 state, and may serve permitted media directly. Only the assigned executor
 controls the receiver, under a fenced ownership lease.
 
-| Participant | Discover | Observe room state | Vote | Authoritative mutation | Execute delegated receiver actions |
-| --- | --- | --- | --- | --- | --- |
-| Legacy or authority-incompatible node | Inventory | Legacy views via existing interfaces | — | — | — |
-| Browser client | Via its host | Authorized feed | — | Submit intent via host | — |
-| Compatible full node outside the voting configuration | Inventory | Authorized feed | — | Submit intent | Only with a valid executor lease |
-| Compatible cnode in the committed voting configuration | Inventory | Authorized feed | Eligible vote | Submit intent | Only with a valid executor lease |
-| Eligible pnode in the current term | Inventory | Authorized feed | Eligible vote | Commit with quorum | Only with a valid executor lease |
+| Participant | Discover | Observe room state | Negotiate `mesh.room.authority.v1` | Vote | Submit intent | Commit shared mutation | Execute delegated receiver actions |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Legacy or authority-incompatible node | Inventory | Legacy views via existing interfaces | No | — | No | No | No |
+| Browser client | Via its host | Authorized feed | No direct peer capability | — | Via authenticated host | No | No |
+| Compatible full node outside the voting configuration | Inventory | Authorized feed | Yes | — | Via coordinator | No | Only with a valid executor lease |
+| Compatible cnode in the committed voting configuration | Inventory | Authorized feed | Yes | Eligible vote | Via coordinator | No | Only with a valid executor lease |
+| Eligible pnode in the current term | Inventory | Authorized feed | Yes | Eligible vote | Via coordinator | With quorum | Only with a valid executor lease |
 
 The table describes the planned behavior after integration. Discovery and
-observation continue during mixed-version rollout. Both peers explicitly
-negotiate the capability, and each action still requires authorization.
-Membership, heartbeats and the advisory default confer no voting, write or
-execution rights. Activation depends on durable ordering, safe elections and
-receiver fencing. Deploy and negotiate the new lane before routing production
-mutations through it. A room has only one authoritative writer in a term.
+observation continue during mixed-version rollout. Compatible full nodes must
+both negotiate the capability; a browser uses its authenticated host and is
+not a voting peer. Submitting intent is not a committed mutation, and neither
+the coordinator role nor a vote alone authorizes receiver execution. Each
+commit requires the configured quorum and each delegated action requires a
+valid executor lease. Membership, heartbeats and the legacy advisory default
+confer no voting, write or execution rights. Activation depends on durable
+ordering, safe elections and receiver fencing. Deploy and negotiate the new
+lane before routing production mutations through it. A room has only one
+authoritative writer in a term.
 
 During a partition, a minority stays visible and read-only for shared state.
 Current playback may continue while its owner and media route remain safe.
