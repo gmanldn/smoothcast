@@ -1540,3 +1540,45 @@ def test_start_reuses_confirmed_claim_ledger_for_brief(monkeypatch, tmp_path):
     target = next((tmp_path / "worktrees").glob("smoothcast-issue-584-*"))
     admin = Path(run(target, "rev-parse", "--absolute-git-dir"))
     assert "already implemented the parser" in (admin / "sc-agent-brief.md").read_text()
+
+def test_start_losing_worker_does_not_scan_worktrees(monkeypatch):
+    ticket = {"title": "Contended", "body": "Edit src/cli.py", "state": "open"}
+    reads = []
+    monkeypatch.setattr(agent, "git", lambda *args, **kwargs: "a" * 40)
+    def load(number):
+        reads.append(number)
+        return ticket
+    def claim(args):
+        assert args.fresh_issue is ticket
+        args.retry_selection = True
+        return 3
+    monkeypatch.setattr(agent, "load_issue", load)
+    monkeypatch.setattr(agent, "cmd_claim", claim)
+    monkeypatch.setattr(agent, "resumable_worktree",
+                        lambda *args: pytest.fail("worktree scan before winning lease"))
+    assert agent.cmd_start(agent.build_parser().parse_args(["start", "584"])) == 3
+    assert reads == [584]
+
+
+def test_start_scans_for_resume_only_after_confirmed_lease(monkeypatch, tmp_path):
+    _, first, _ = seed_git(tmp_path)
+    monkeypatch.setattr(agent, "ROOT", first)
+    ticket = {"title": "Resume", "body": "Edit src/cli.py", "state": "open"}
+    events = []
+    def load(number):
+        events.append("read")
+        return ticket
+    def claim(args):
+        assert args.fresh_issue is ticket
+        events.append("claim")
+        args.confirmed_comments = []
+        return 0
+    def resume(number, remote):
+        events.append("resume")
+        return None
+    monkeypatch.setattr(agent, "load_issue", load)
+    monkeypatch.setattr(agent, "cmd_claim", claim)
+    monkeypatch.setattr(agent, "resumable_worktree", resume)
+    assert agent.cmd_start(agent.build_parser().parse_args(["start", "584"])) == 0
+    assert events == ["read", "claim", "resume"]
+
