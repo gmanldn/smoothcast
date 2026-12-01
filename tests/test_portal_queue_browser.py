@@ -40,6 +40,7 @@ def test_queue_320px_no_overflow_named_buttons_and_keyboard_move():
             page.goto(origin + "/", wait_until="domcontentloaded")
             page.locator("#name").fill("Phone")
             page.locator("#loginForm button").click()
+            page.locator('nav a[href="#queuePanel"]').click()
             items = page.locator("#queue .queue-item")
             items.nth(99).wait_for()
             assert items.count() == 100
@@ -133,6 +134,7 @@ def test_two_browsers_see_each_others_moves_and_stale_move_recovers():
             page.goto(origin + "/", wait_until="domcontentloaded")
             page.locator("#name").fill(name)
             page.locator("#loginForm button").click()
+            page.locator('nav a[href="#queuePanel"]').click()
             page.locator("#queue .queue-item").nth(4).wait_for()
             pages.append(page)
         ann, ben = pages
@@ -182,6 +184,7 @@ def test_three_browsers_announce_and_converge_on_move_while_playing():
                 page.goto(origin + "/", wait_until="domcontentloaded")
                 page.locator("#name").fill(name)
                 page.locator("#loginForm button").click()
+                page.locator('nav a[href="#queuePanel"]').click()
                 page.locator("#queue .queue-item").nth(4).wait_for()
                 pages.append(page)
             ann, ben, cal = pages
@@ -237,6 +240,7 @@ def test_three_browser_queue_ack_and_revision_visibility_p95():
                 page.goto(origin + "/", wait_until="domcontentloaded")
                 page.locator("#name").fill(name)
                 page.locator("#loginForm button").click()
+                page.locator('nav a[href="#queuePanel"]').click()
                 page.locator("#queue .queue-item").nth(4).wait_for()
                 pages.append(page)
             ann, ben, cal = pages
@@ -323,6 +327,7 @@ def test_queue_over_the_status_cap_is_disclosed_not_silently_truncated():
             page.goto(f"http://{rig.host}/", wait_until="domcontentloaded")
             page.locator("#name").fill("Ann")
             page.locator("#loginForm button").click()
+            page.locator('nav a[href="#queuePanel"]').click()
             page.locator("#queue .queue-item").nth(99).wait_for()
             assert page.locator("#queueCount").text_content() == "100 of 130 shown"
             page.locator("[data-queue-more]").click()
@@ -355,6 +360,7 @@ def test_stale_move_is_rejected_explained_and_the_list_catches_up():
             page.goto(origin + "/", wait_until="domcontentloaded")
             page.locator("#name").fill("Ben")
             page.locator("#loginForm button").click()
+            page.locator('nav a[href="#queuePanel"]').click()
             page.locator("#queue .queue-item").nth(3).wait_for()
             stale_revision = page.evaluate("queueRevision")
             stale_item_id = page.locator("#queue .queue-item").nth(1).get_attribute("data-queue-id")
@@ -400,6 +406,7 @@ def test_320px_with_200_percent_text_has_no_horizontal_scroll():
             page.goto(f"http://{rig.host}/", wait_until="domcontentloaded")
             page.locator("#name").fill("Ann")
             page.locator("#loginForm button").click()
+            page.locator('nav a[href="#queuePanel"]').click()
             page.locator("#queue .queue-item").nth(5).wait_for()
             page.add_style_tag(content="html{font-size:200% !important}")
             page.wait_for_timeout(300)
@@ -421,14 +428,13 @@ def test_queue_selection_toolbar_selects_only_shown_rows_and_clears():
             page.goto(f"http://{rig.host}/", wait_until="domcontentloaded")
             page.locator("#name").fill("Queue manager")
             page.locator("#loginForm button").click()
+            page.locator('nav a[href="#queuePanel"]').click()
             page.locator("#queue .queue-item").nth(99).wait_for()
-            left = page.locator(".home-player-column").bounding_box()
-            right = page.locator("#queuePanel").bounding_box()
-            assert left is not None and right is not None
-            assert right["x"] >= left["x"] + left["width"]
-            assert abs(right["y"] - left["y"]) <= 2
+            assert page.locator("#homePanel").is_hidden()
+            assert page.locator("#queuePanel").is_visible()
+            assert page.locator('nav a[href="#queuePanel"]').get_attribute("aria-current") == "page"
             assert page.locator("#queuePanel").evaluate(
-                "el => getComputedStyle(el).gridColumnStart") == "2"
+                "el => getComputedStyle(el).gridColumnStart") == "1"
             page.locator("#selectVisibleQueue").click()
             assert page.locator("#queue .queue-select:checked").count() == 100
             assert "100" in page.locator("#queueSelectionCount").inner_text()
@@ -441,11 +447,8 @@ def test_queue_selection_toolbar_selects_only_shown_rows_and_clears():
             assert page.locator("#removeSelectedQueue").is_disabled()
             assert not any(action == "queue_remove" for action, _ in rig.calls)
             page.set_viewport_size({"width": 320, "height": 640})
-            left = page.locator(".home-player-column").bounding_box()
-            right = page.locator("#queuePanel").bounding_box()
-            assert left is not None and right is not None
-            assert abs(left["x"] - right["x"]) <= 2
-            assert right["y"] >= left["y"] + left["height"]
+            assert page.locator("#homePanel").is_hidden()
+            assert page.locator("#queuePanel").is_visible()
             width, inner = page.evaluate("[document.documentElement.scrollWidth, innerWidth]")
             assert width <= inner
         finally:
@@ -474,6 +477,7 @@ def test_batch_queue_edit_moves_then_removes_in_one_revision_each():
                 page.goto(origin + "/", wait_until="domcontentloaded")
                 page.locator("#name").fill(name)
                 page.locator("#loginForm button").click()
+                page.locator('nav a[href="#queuePanel"]').click()
                 page.locator("#queue .queue-item").nth(4).wait_for()
                 pages.append(page)
             editor, observer = pages
@@ -520,6 +524,7 @@ def test_queue_title_drag_reorders_and_file_drop_selects_without_casting():
             page.goto(f"http://{rig.host}/", wait_until="domcontentloaded")
             page.locator("#name").fill("Drag editor")
             page.locator("#loginForm button").click()
+            page.locator('nav a[href="#queuePanel"]').click()
             rows = page.locator("#queue .queue-item")
             rows.nth(3).wait_for()
             before = rows.locator("strong").all_text_contents()

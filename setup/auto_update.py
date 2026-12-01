@@ -650,27 +650,36 @@ def validate_staged(stage: Path, tip: str, installed_rev: str | None, *, run=sub
 
 
 def managed_running_commit(installed: Path) -> str | None:
-    """The commit the launcher will run from an activated generation, else None.
+    """Probe-free estimate of the launcher's current/previous selection.
 
-    Cheap, probe-free view of ``active.json``: the release must still verify and
-    the recorded runtime must still match, mirroring the launcher's own gates
-    without running the GUI-free probe on every fact gathering.
+    This is not proof of a running process; the live first-paint receipt
+    remains authoritative. Never prefer the flat tree over a verifiable
+    managed fallback just because the current release is damaged.
     """
     try:
         import managed_activation
         import managed_startup
+        import managed_probe
         installed = Path(installed)
         if not managed_startup.activated(installed):
             return None
         active = managed_activation.read_active(installed)
-        commit, runtime = active["current"], active["runtime"]
-        if commit is None:
-            return None
-        managed_activation.verify_release(installed, commit)
-        if runtime is not None and not managed_activation.runtime_matches(installed, runtime):
-            return None
-        return commit
-    except Exception:  # noqa: BLE001 - unreadable managed state means the flat tree
+        runtime = active["runtime"]
+        for commit in (active["current"], active["previous"]):
+            if commit is None:
+                continue
+            release = installed / "releases" / commit
+            try:
+                managed_activation.verify_release(installed, commit)
+                if not (release / managed_probe.APP_ENTRY).is_file():
+                    continue
+                if (any((release / part).is_file() for part in managed_probe.VENV_PYTHONS)
+                        or (runtime is not None and managed_activation.runtime_matches(installed, runtime))):
+                    return commit
+            except (OSError, managed_activation.ActivationError):
+                continue
+        return None
+    except Exception:  # noqa: BLE001 - unreadable managed state is not a verified release
         return None
 
 
@@ -690,18 +699,26 @@ def launched_app(installed: Path) -> Path:
 
 
 def installation_primaries(installed: Path) -> list[int]:
-    """PIDs of this installation's running app, by either entry point.
+    """Recognise exact current, previous and flat paths for this installation.
 
-    A primary started before a switch keeps the flat tree's ``cast_control.py``
-    while the activated generation is already selected, so recognising only the
-    selected generation's path leaves the app unidentified and defers every
-    handoff forever (#1874). Both candidate paths are absolute paths inside this
-    installation, so another installation's primary is never matched.
+    Selection can change before a primary exits, or the launcher can fall
+    back after a failed health probe. Do not confuse a selected path with
+    the identity of the process that is actually running.
     """
     import launch
+    import managed_activation
     installed = Path(installed)
-    found = set(launch.gui_instances(target=launched_app(installed)))
-    found.update(launch.gui_instances(target=installed / "src" / "cast_control.py"))
+    targets = {launched_app(installed), installed / "src" / "cast_control.py"}
+    try:
+        active = managed_activation.read_active(installed)
+        for commit in (active["current"], active["previous"]):
+            if commit is not None:
+                targets.add(installed / "releases" / commit / "src" / "cast_control.py")
+    except (OSError, managed_activation.ActivationError):
+        pass
+    found = set()
+    for target in targets:
+        found.update(launch.gui_instances(target=target))
     return sorted(found)
 
 
@@ -1182,16 +1199,26 @@ def _launch_after_install(installed: Path, tip: str, previous: str | None,
 
 def relaunch(installed: Path) -> None:
     import sys
+    import launch
     detach = ({"creationflags": 0x00000008 | 0x00000200} if os.name == "nt" else {"start_new_session": True})
+    # Move the entire successor launcher, not just its GUI, out of the
+    # updater's service cgroup. It must survive to settle the activation
+    # journal even if the helper exits immediately after first paint.
+    direct = [sys.executable, str(Path(installed) / "sc.py")]
+    command = launch.desktop_command(direct)
+    if command == direct and sys.platform.startswith("linux") and os.environ.get("NOTIFY_SOCKET"):
+        raise OSError("cannot isolate successor from the notifying update service")
     # The updater may itself run from an older managed release. Never let
-    # its import paths or one-use activation receipt leak into the successor.
+    # its import paths, service notification socket or one-use activation
+    # receipt leak into the successor.
     env = dict(os.environ)
     for name in ("PYTHONPATH", "PYTHONHOME", "SMOOTHCAST_ACTIVATION_READY",
                  "SMOOTHCAST_LAUNCH_SOURCE", "SMOOTHCAST_HANDOFF",
-                 "SMOOTHCAST_LATEST_DEVELOP_TIP"):
+                 "SMOOTHCAST_LATEST_DEVELOP_TIP", "NOTIFY_SOCKET",
+                 "WATCHDOG_PID", "WATCHDOG_USEC", "INVOCATION_ID"):
         env.pop(name, None)
     env["SMOOTHCAST_UPDATE_APPLIED"] = "1"
-    subprocess.Popen([sys.executable, str(Path(installed) / "sc.py")], cwd=str(installed),
+    subprocess.Popen(command, cwd=str(installed),
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                      env=env, **detach)
 

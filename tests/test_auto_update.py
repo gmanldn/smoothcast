@@ -1459,6 +1459,9 @@ def test_managed_preparation_precedes_automatic_quit(tmp_path, monkeypatch):
 
 
 def test_relaunch_drops_outgoing_generation_environment(tmp_path, monkeypatch):
+    import launch
+    monkeypatch.setattr(launch, "systemd_service_cgroup", lambda pid: None)
+    monkeypatch.delenv("NOTIFY_SOCKET", raising=False)
     for name in ("PYTHONPATH", "PYTHONHOME", "SMOOTHCAST_ACTIVATION_READY",
                  "SMOOTHCAST_LAUNCH_SOURCE", "SMOOTHCAST_HANDOFF",
                  "SMOOTHCAST_LATEST_DEVELOP_TIP"):
@@ -1839,3 +1842,74 @@ def test_pending_launch_checks_exact_generation_and_does_not_reap(tmp_path, monk
     monkeypatch.setattr(launch, "gui_instances", lambda **kw: [456])
     assert not A.resume_pending_launch(tmp_path, TIP)
     assert calls == [tmp_path]
+
+
+def test_managed_selection_preserves_verified_previous_generation(tmp_path, monkeypatch):
+    import managed_activation
+
+    repo, first = _candidate_repo(tmp_path)
+    installed, _runtime = _managed_install(tmp_path)
+    _green_probe(monkeypatch)
+    assert A.install_generation(installed, repo, first)
+    journal = managed_activation.pending_transaction(installed)
+    managed_activation.acknowledge(installed, journal["txn"], first)
+    (repo / "src" / "cast_control.py").write_text("# second release\n", encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "second release")
+    second = _git(repo, "rev-parse", "HEAD").stdout.strip()
+    assert A.install_generation(installed, repo, second)
+    assert A.managed_running_commit(installed) == second
+    (installed / "releases" / second / "leftover.txt").write_text("unexpected")
+    assert A.managed_running_commit(installed) == first
+    assert A.selected_revision(installed) == first
+    assert A.launched_app(installed) == installed / "releases" / first / "src" / "cast_control.py"
+
+
+def test_running_previous_primary_is_recognised_even_when_current_selected(tmp_path, monkeypatch):
+    import launch
+    import managed_activation
+
+    current, previous = "b" * 40, "c" * 40
+    old_path = tmp_path / "releases" / previous / "src" / "cast_control.py"
+    monkeypatch.setattr(A, "managed_running_commit", lambda root: current)
+    monkeypatch.setattr(managed_activation, "read_active",
+                        lambda root: {"current": current, "previous": previous})
+    monkeypatch.setattr(launch, "gui_instances",
+                        lambda **kw: [4321] if kw.get("target") == old_path else [])
+    assert A.installation_primaries(tmp_path) == [4321]
+
+
+def test_relaunch_isolates_entire_successor_from_update_service(tmp_path, monkeypatch):
+    import launch
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(launch, "systemd_service_cgroup",
+                        lambda pid: "/user.slice/user-1000.slice/app.slice/smoothcast-update-apply.service")
+    monkeypatch.setattr(launch.shutil, "which", lambda name: "/usr/bin/systemd-run")
+    for key in ("NOTIFY_SOCKET", "WATCHDOG_PID", "WATCHDOG_USEC", "INVOCATION_ID"):
+        monkeypatch.setenv(key, "old-service")
+    monkeypatch.setenv("DISPLAY", ":9")
+    calls = []
+    monkeypatch.setattr(A.subprocess, "Popen",
+                        lambda args, **kw: calls.append((args, kw)))
+    A.relaunch(tmp_path)
+    args, kw = calls[0]
+    assert args == ["systemd-run", "--user", "--scope", "--quiet", "--",
+                    sys.executable, str(tmp_path / "sc.py")]
+    assert kw["env"]["DISPLAY"] == ":9"
+    assert kw["env"]["SMOOTHCAST_UPDATE_APPLIED"] == "1"
+    assert not any(k in kw["env"] for k in
+                   ("NOTIFY_SOCKET", "WATCHDOG_PID", "WATCHDOG_USEC", "INVOCATION_ID"))
+
+
+def test_notifying_helper_refuses_unisolated_successor(tmp_path, monkeypatch):
+    import launch
+    import pytest
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setenv("NOTIFY_SOCKET", "/test/notify")
+    monkeypatch.setattr(launch, "desktop_command", lambda command: command)
+    monkeypatch.setattr(A.subprocess, "Popen",
+                        lambda *a, **kw: pytest.fail("unisolated successor"))
+    with pytest.raises(OSError, match="cannot isolate successor"):
+        A.relaunch(tmp_path)

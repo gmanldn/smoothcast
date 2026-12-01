@@ -82,3 +82,15 @@ def test_room_sections_exist_on_both_surfaces_or_state_the_gap():
     assert set(panel_ui.PANEL_TABS) == set(ui_tokens.gtk_panel_tabs())
     assert all((item["gtk"] is None or item["web"] is None) == bool(item.get("gap"))
                for item in ui_tokens.ROOM_SECTIONS)
+
+
+def test_web_home_is_first_without_reordering_gtk_tabs():
+    nav = ui_tokens.web_room_nav_html()
+    assert re.findall(r'href="#([^"]+)"', nav) == [
+        "homePanel", "queuePanel", "screensPanel", "peoplePanel", "meshPanel",
+        "advancedPanel", "findPanel",
+    ]
+    assert nav in portal._HTML
+    assert [key for key, _, _ in ui_tokens.gtk_panel_tabs()] == [
+        "queue", "devices", "room", "settings", "info",
+    ]

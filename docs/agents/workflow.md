@@ -13,7 +13,13 @@ owner-controlled.
    `python3 scripts/agent.py start [ISSUE]`. The command creates a ticket
    branch and private worktree from the latest `origin/develop`, writes a
    scoped brief and records the lease. Do not run ticket implementation from
-   the owner checkout.
+   the owner checkout. For four concurrent CLI workers, give each a different
+   `start --worker-slot 1` through `start --worker-slot 4`. Numbered workers
+   prefer independent production scopes from the same bounded ready-ticket
+   ranking. This is advisory, not a reservation; normal live claims and bounded
+   contention fallback still apply. Explicit issue and `--files` override it.
+   Automatic `start` already ranks work, so do not repeat `board`/`next` before
+   every successful pickup.
 2. Keep the change small, stage **named files** and commit via
    `python3 scripts/agent.py ship --message "fix: concrete outcome (Refs #N)"`.
    **Lazy, risk-weighted CI**: optional checks may be skipped when they delay a

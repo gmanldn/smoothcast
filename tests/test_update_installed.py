@@ -229,8 +229,8 @@ def test_apply_rechecks_exact_verdict_before_quitting():
 
 def test_apply_preflight_failure_leaves_playback_and_gui_alone():
     r, ev = make(busy=True, preserve=True)
+    assert r.check()["state"] == "available"
     r._preflight = lambda _: False
-    r.check()
     assert not r.apply()["ok"]
     assert r.snapshot()["state"] == "failed"
     assert ev == [("stage", TIP)]
@@ -245,8 +245,8 @@ def test_apply_rechecks_playback_after_slow_preflight():
         playing["active"] = True
         return True
 
+    assert r.check()["state"] == "available"
     r._preflight = preflight
-    r.check()
     assert r.apply()["needs_confirmation"]
     assert ev == [("stage", TIP)]
     assert r.snapshot()["state"] == "available"
@@ -613,3 +613,44 @@ def test_scoped_command_uses_loaded_generation_environment(monkeypatch):
                                 env={"PYTHONPATH": "/install/releases/current/setup"})
     assert "--setenv=PYTHONPATH=/install/releases/current/setup" in command
     assert "--setenv=PYTHONPATH=/obsolete" not in command
+
+
+def test_check_requires_local_preflight_before_advertising_ready():
+    r, ev = make()
+    checked = []
+    r._preflight = lambda tip: checked.append(tip) or False
+    snap = r.check()
+    assert snap["state"] == "failed" and not snap["can_update"]
+    assert "local verification" in snap["message"]
+    assert checked == [TIP]
+    assert not r.apply()["ok"]
+    assert ev == [("stage", TIP)]
+    r._preflight = lambda tip: True
+    assert r.check()["can_update"]
+
+
+def test_check_handles_preflight_exception_and_skips_unqualified_probe():
+    r, _ = make(qualified=False)
+    checked = []
+
+    def probe(tip):
+        checked.append(tip)
+        raise OSError("runtime unavailable")
+
+    r._preflight = probe
+    assert r.check()["state"] == "waiting"
+    assert checked == []
+    r._qualified = lambda tip: True
+    assert r.check()["state"] == "failed"
+    assert checked == [TIP]
+
+
+def test_deferred_apply_retains_same_target_version():
+    verdict = {"ok": True}
+    r, _ = make(qualified=lambda _: verdict["ok"])
+    r.check()
+    r.target_version = "v2.4.22+g" + TIP[:12]
+    verdict["ok"] = False
+    assert not r.apply()["ok"]
+    assert r.snapshot()["state"] == "waiting"
+    assert r.snapshot()["target_version"] == "v2.4.22+g" + TIP[:12]

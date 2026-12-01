@@ -36,18 +36,8 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
           ref: ${{ github.sha }}
-      - name: Classify MINOR/MAJOR versus PATCH-class push
+      - name: Check and classify cumulative unqualified release history
         id: classify
-        shell: bash
-        env:
-          BASE: ${{ github.event.before }}
-        run: |
-          set -euo pipefail
-          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
-            BASE="$(git rev-parse HEAD^)"
-          fi
-          python3 scripts/ci/release_class.py --before "$BASE" --after "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
-      - name: Check version history across coalesced shipments
         shell: bash
         env:
           BASE: ${{ github.event.before }}
@@ -83,6 +73,9 @@ jobs:
           fi
           echo "Version history checked from $BASE" >> "$GITHUB_STEP_SUMMARY"
           python scripts/ci/check_version_history.py --before "$BASE" --after "$GITHUB_SHA" --integrated-tip
+          # Use the same cumulative range for the release class. A skipped or
+          # failed MINOR/MAJOR cannot become qualified by a later PATCH.
+          python3 scripts/ci/release_class.py --before "$BASE" --after "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
 
   portable:
     name: Regression suite (${{ matrix.os }})

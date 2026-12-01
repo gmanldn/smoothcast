@@ -65,7 +65,11 @@ def _packed(value: object) -> bytes:
             raise VoteProtocolError("message_too_complex")
         remaining -= 1
         if type(item) is str:
-            remaining -= len(item)
+            remaining -= len(item) + 1  # closing and opening quotes
+        elif type(item) is int:
+            # log10(2) > 0.3: a conservative digit lower bound from
+            # bit length, without converting attacker-controlled integers.
+            remaining -= max(0, item.bit_length() - 1) * 3 // 10 + (item < 0)
         if remaining < 0:
             raise VoteProtocolError("message_too_large")
         if type(item) is dict:
@@ -77,11 +81,7 @@ def _packed(value: object) -> bytes:
         elif type(item) is list:
             for child in item:
                 visit(child, depth + 1)
-        elif type(item) is int:
-            # Avoid converting enormous integers to decimal strings.
-            if item.bit_length() > MAX_BYTES * 3:
-                raise VoteProtocolError("message_too_large")
-        elif item is not None and type(item) not in (str, bool, float):
+        elif item is not None and type(item) not in (str, int, bool, float):
             raise VoteProtocolError("invalid_json")
 
     visit(value, 0)
@@ -96,6 +96,8 @@ def _packed(value: object) -> bytes:
 
 
 def _object(value: object) -> dict:
+    if type(value) is not dict:
+        raise VoteProtocolError("invalid_object")
     _packed(value)
     return value
 

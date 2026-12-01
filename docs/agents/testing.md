@@ -10,8 +10,9 @@ the user's live X11/Wayland display or desktop DBus (D-Bus).
 Link behavioural changes to regression assertions (ideally red then green).
 Run available headless checks before a PR or record UNVERIFIED. Ticket PRs may
 merge without remote CI or hardware; merge is not qualification or acceptance.
-The serial release lane allocates PATCH; changelog is generated on demand.
-Full regression testing is required only for MINOR/MAJOR, not PATCH. Focused
+Each ticket PR allocates one source-bound PATCH; changelog is generated on demand.
+Full regression testing is required for a MINOR/MAJOR transition since the last
+qualified ancestor, including when a later PATCH supersedes a pending run. Focused
 checks may run asynchronously. Proven baseline failures remain recorded for
 triage but do not block unrelated integration; new/unclassified failures and
 mandatory integrity failures block checked shipments.
@@ -26,9 +27,11 @@ adding `sys.path` mutations to setup modules.
 `develop-regressions.yml` runs the portable suite on Linux, macOS and Windows
 for selected heads. GitHub keeps the newest pending run per ref; superseded
 SHAs stay unqualified, and installers may use an older qualified ancestor.
-The Linux guard checks version history cumulatively from a green ancestor (or
-pre-coalescing anchor); skipped runs cannot hide transitions. All three SHA-bound
-JUnit verdicts must pass. GTK runs where PyGObject loads (provisioned on Linux),
+The Linux guard checks and classifies version history cumulatively from a green
+ancestor (or pre-coalescing anchor); skipped runs cannot hide transitions. A
+routine PATCH needs the lightweight identity verdict, not full regression JUnit.
+A cumulative MINOR/MAJOR transition requires all three SHA-bound JUnit verdicts
+and Windows artifact qualification. GTK runs where PyGObject loads (provisioned on Linux),
 otherwise skips with a reason; optional isolated public GTK uses `SELFHOSTED_GTK=1`,
 never the private development runner. Check running identity and version transitions;
 intermediate commits are not individually qualified. Manual Verify, packaging,

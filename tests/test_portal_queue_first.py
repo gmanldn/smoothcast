@@ -32,7 +32,7 @@ def test_queue_is_first_and_links_remain_discoverable():
     assert "disabled" not in page.ids["linkInput"]
     assert "disabled" in page.ids["linkSubmit"]
     assert "#dashboard>#queuePanel{grid-column:1/-1}" in html
-    assert "#homePanel .home-workspace>#queuePanel{grid-column:2;grid-row:1}" in html
+    assert "#dashboard[data-room-blade]>#queuePanel{grid-column:1/-1}" in html
     assert "\n  #queuePanel{grid-column:1/-1}" not in html
     assert '<a id="roomRenameLink" href="#roomNameForm" hidden>Rename</a>' in html
     assert 'id="roomNameForm" hidden' in html and 'id="roomNameInput" maxlength="40"' in html
@@ -132,7 +132,7 @@ assert.equal($("linkSubmit").disabled,true);
 
 def test_find_and_now_playing_have_exclusive_full_width_blades():
     html = portal._HTML
-    for blade in ("homePanel", "peoplePanel", "screensPanel", "meshPanel",
+    for blade in ("homePanel", "queuePanel", "peoplePanel", "screensPanel", "meshPanel",
                   "findPanel", "advancedPanel"):
         assert (f'#dashboard[data-room-blade="{blade}"]>:not(nav):not(#errorDash):not(#{blade})'
                 in html), blade
@@ -157,7 +157,7 @@ const make=id=>({id,attrs:{},scrolls:0,focuses:0,parent:null,closest(){return nu
   contains(x){return x===this||x?.parent===this},scrollIntoView(){this.scrolls++},
   focus(){this.focuses++;document.activeElement=this},setAttribute(k,v){this.attrs[k]=v},
   removeAttribute(k){delete this.attrs[k]},getAttribute(k){return this.attrs[k]??null}});
-const panels=["homePanel","findPanel","peoplePanel","screensPanel","meshPanel","advancedPanel"];
+const panels=["homePanel","queuePanel","findPanel","peoplePanel","screensPanel","meshPanel","advancedPanel"];
 const elements={};
 for(const id of [...panels,"queuePanel","playback","localLivePanel","uploadCard","findInput"])elements[id]=make(id);
 for(const id of panels)elements[id].closest=()=>elements[id];
@@ -184,7 +184,7 @@ location.hash="#advancedPanel";syncRoomBlade(true);
 check(dash.getAttribute("data-room-blade")==="advancedPanel"&&current()==="advancedPanel"
   &&elements.roomSettingsHeading.focuses===1,"settings blade");
 location.hash="#queuePanel";syncRoomBlade(true);
-check(!dash.getAttribute("data-room-blade")&&elements.queuePanel.scrolls===1
+check(dash.getAttribute("data-room-blade")==="queuePanel"&&current()==="queuePanel"&&elements.queuePanel.scrolls===1
   &&elements.queueHeading.focuses===1,"queue scrolls and focuses its heading");
 location.hash="#playback";syncRoomBlade(true);
 check(!dash.getAttribute("data-room-blade")&&elements.playback.scrolls===0

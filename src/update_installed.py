@@ -184,7 +184,10 @@ class InstalledRunner:
              target_version: str | None = None) -> None:
         with self._lock:
             self.state, self.message = state, message
-            self.target_version = target_version
+            # A deferred apply of the same candidate must retain its badge.
+            if not (target_version is None and tip is not None and tip == self.tip
+                    and state in ("available", "waiting")):
+                self.target_version = target_version
             if behind is not None:
                 self.behind = behind
             if tip is not None or state != "available":
@@ -244,6 +247,17 @@ class InstalledRunner:
             qualified = False
         if not qualified:
             self._set("waiting", "A newer build is downloaded; waiting for its safety check.",
+                      1, tip, target_version)
+            return self.snapshot()
+        # The background check owns the install transaction. Do not present
+        # Upgrade as actionable until the exact stage passes local checks too.
+        # Apply and the detached helper still recheck against later changes.
+        try:
+            ready = bool(self._preflight(tip))
+        except Exception:  # noqa: BLE001 - an unverifiable candidate is not ready
+            ready = False
+        if not ready:
+            self._set("failed", "A newer build is downloaded but failed local verification. Check again.",
                       1, tip, target_version)
             return self.snapshot()
         self._set("available", "A newer build is downloaded and ready; installing takes a moment.",

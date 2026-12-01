@@ -38,12 +38,12 @@ ROOM_GLANCE_FIELDS = (
 # Room sections on both surfaces (#708). ``web`` is the browser panel id, ``gtk`` the
 # panel key; None means the surface lacks it, which must be a stated gap.
 ROOM_SECTIONS = (
-    {"key": "queue", "label": "Queue", "icon": "view-list-symbolic", "web": "queuePanel", "gtk": "queue", "web_nav": False},
+    {"key": "home", "label": "Home", "icon": "go-home-symbolic", "web": "homePanel", "gtk": None, "gap": "GTK opens on the queue tab, no separate home panel"},
+    {"key": "queue", "label": "Queue", "icon": "view-list-symbolic", "web": "queuePanel", "gtk": "queue"},
     {"key": "devices", "label": "Devices", "web_label": "Screens", "icon": "video-display-symbolic", "web": "screensPanel", "gtk": "devices"},
     {"key": "people", "label": "Room", "web_label": "People", "icon": "network-workgroup-symbolic", "web": "peoplePanel", "gtk": "room"},
     {"key": "mesh", "label": "Mesh", "icon": "network-server-symbolic", "web": "meshPanel", "gtk": "room"},
     {"key": "settings", "label": "Settings", "icon": "preferences-system-symbolic", "web": "advancedPanel", "gtk": "settings"},
-    {"key": "home", "label": "Home", "icon": "go-home-symbolic", "web": "homePanel", "gtk": None, "gap": "GTK opens on the queue tab, no separate home panel"},
     {"key": "find", "label": "Find", "icon": "system-search-symbolic", "web": "findPanel", "gtk": None, "gap": "GTK searches from the queue toolbar, no Find tab"},
     {"key": "info", "label": "Info", "icon": "dialog-information-symbolic", "web": None, "gtk": "info", "gap": "browser has no Info pane"},
 )

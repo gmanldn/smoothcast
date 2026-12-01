@@ -1049,3 +1049,80 @@ def test_issue_routes_are_independent_of_product_regression_authority(monkeypatc
     assert agent.regression_run(sha) == f"https://github.com/{agent.REPO}/actions/runs/11"
     assert all(x.startswith("repos/owner/test-ledger/issues") for x in calls[:2])
     assert calls[2].startswith(f"repos/{agent.REPO}/actions/")
+
+def test_start_reuses_ranked_snapshot_after_definite_contention(monkeypatch):
+    args = agent.build_parser().parse_args(["start"])
+    candidates = [(100, n, {}, set(), ()) for n in range(1, 7)]
+    calls = []
+    monkeypatch.setattr(agent, "git", lambda *args, **kw: "")
+    monkeypatch.setattr(agent, "ranked_candidates",
+                        lambda args: (candidates, [], [], set(), "ours"))
+    def pick(args, number):
+        calls.append(number)
+        args.retry_selection = number != 3
+        return 3 if number != 3 else 0
+    monkeypatch.setattr(agent, "_start_ticket", pick)
+    assert agent.cmd_start(args) == 0
+    assert calls == [1, 2, 3]
+
+
+def test_start_fallback_bounded_and_never_after_uncertain_claim(monkeypatch):
+    candidates = [(100, n, {}, set(), ()) for n in range(1, 7)]
+    calls = []
+    monkeypatch.setattr(agent, "git", lambda *args, **kw: "")
+    monkeypatch.setattr(agent, "ranked_candidates",
+                        lambda args: (candidates, [], [], set(), "ours"))
+    def pick(args, number):
+        calls.append(number)
+        args.retry_selection = True
+        return 3
+    monkeypatch.setattr(agent, "_start_ticket", pick)
+    assert agent.cmd_start(agent.build_parser().parse_args(["start"])) == 3
+    assert calls == [1, 2, 3, 4]
+    calls.clear()
+    assert agent.cmd_start(agent.build_parser().parse_args(["start", "5"])) == 3
+    assert calls == [5]
+    calls.clear()
+    assert agent.cmd_start(agent.build_parser().parse_args(
+        ["start", "--files", "src/x.py"])) == 3
+    assert calls == [1]
+    calls.clear()
+    def uncertain(args, number):
+        calls.append(number)
+        return 3
+    monkeypatch.setattr(agent, "_start_ticket", uncertain)
+    assert agent.cmd_start(agent.build_parser().parse_args(["start"])) == 3
+    assert calls == [1]
+
+def test_worker_slots_prefer_independent_ready_scopes():
+    candidates = [
+        (100, 1, {}, {"src/a.py"}, ()),
+        (99, 2, {}, {"src/a.py", "src/b.py"}, ()),
+        (98, 3, {}, set(), ()),
+        (97, 4, {}, {"src/c.py"}, ()),
+        (96, 5, {}, {"src/d.py"}, ()),
+        (95, 6, {}, {"src/e.py"}, ()),
+    ]
+    assert [agent.worker_order(candidates, slot)[0][1]
+            for slot in range(1, 5)] == [1, 4, 5, 6]
+    assert [c[1] for c in agent.worker_order(candidates, 2)] == [4, 1, 2, 3, 5, 6]
+    assert agent.worker_order(candidates[:3], 4) == candidates[:3]
+    assert agent.worker_order([], 4) == []
+
+
+def test_start_worker_slot_preserves_explicit_ticket_and_custom_scope(monkeypatch):
+    candidates = [(100, n, {}, {f"src/{n}.py"}, ()) for n in range(1, 5)]
+    monkeypatch.setattr(agent, "git", lambda *args, **kw: "")
+    monkeypatch.setattr(agent, "ranked_candidates",
+                        lambda args: (candidates, [], [], set(), "ours"))
+    calls = []
+    def pick(args, number):
+        calls.append(number)
+        return 0
+    monkeypatch.setattr(agent, "_start_ticket", pick)
+    for argv in (["start", "--worker-slot", "4"],
+                 ["start", "2", "--worker-slot", "4"],
+                 ["start", "--worker-slot", "4", "--files", "src/x.py"]):
+        assert agent.cmd_start(agent.build_parser().parse_args(argv)) == 0
+    assert calls == [4, 2, 1]
+
