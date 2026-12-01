@@ -207,10 +207,13 @@ def test_automatic_check_is_single_flight_until_completion(monkeypatch):
 
 
 def test_qualification_rechecks_sooner_than_normal_poll():
+    assert ub.CHECK_EVERY_S == 300.0
+    assert ub.WAITING_CHECK_EVERY_S == 60.0
+    for state in ("idle", "current", "available"):
+        assert not ub.should_check(state, 0, 299.9)
+        assert ub.should_check(state, 0, 300.0)
     assert not ub.should_check("waiting", 0, 59.9)
-    assert ub.should_check("waiting", 0, 60)
-    assert not ub.should_check("available", 0, 119.9)
-    assert ub.should_check("available", 0, 120)
+    assert ub.should_check("waiting", 0, 60.0)
 
 
 def test_slow_check_completion_does_not_immediately_requeue(monkeypatch):
