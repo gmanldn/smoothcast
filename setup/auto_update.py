@@ -566,13 +566,34 @@ def is_forward(stage: Path, installed_rev: str | None, tip: str, run=subprocess.
         return False
 
 
+def revision_version(stage: Path, revision: str, *, run=subprocess.run) -> tuple[int, int, int] | None:
+    """Read canonical version metadata from an exact Git object, never execute it."""
+    import version
+
+    if not _SHA.fullmatch(revision or ""):
+        return None
+    try:
+        source = _git("show", f"{revision}:src/version.py", cwd=stage, timeout=10.0, run=run)
+        parsed = version.parse_version_text(source)
+        if parsed is None:
+            return None
+        major, minor, patch = map(int, parsed.split("."))
+        return major, minor, patch
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
 def validate_staged(stage: Path, tip: str, installed_rev: str | None, *, run=subprocess.run) -> bool:
     """Re-prove the exact clean staged revision and forward ancestry before any quit."""
     if not _SHA.fullmatch(tip or "") or not _SHA.fullmatch(installed_rev or ""):
         return False
     try:
         _verify_stage(Path(stage), tip, run)
-        return is_forward(Path(stage), installed_rev, tip, run=run)
+        if not is_forward(Path(stage), installed_rev, tip, run=run):
+            return False
+        before = revision_version(Path(stage), installed_rev, run=run)
+        after = revision_version(Path(stage), tip, run=run)
+        return before is not None and after is not None and after >= before
     except (StageError, OSError, subprocess.SubprocessError):
         return False
 

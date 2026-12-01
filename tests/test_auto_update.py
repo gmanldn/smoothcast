@@ -886,6 +886,7 @@ def test_validate_staged_requires_known_revision_and_forward_ancestry(tmp_path, 
     assert not A.validate_staged(tmp_path, TIP, installed)
     assert checks == [(tmp_path, TIP)]
     monkeypatch.setattr(A, "is_forward", lambda *a, **kw: True)
+    monkeypatch.setattr(A, "revision_version", lambda *a, **kw: (2, 3, 100))
     assert A.validate_staged(tmp_path, TIP, installed)
 
 
@@ -1535,3 +1536,32 @@ def test_managed_activation_error_cannot_trigger_flat_copy(tmp_path, monkeypatch
     assert not A.install_update(installed, repo, "b" * 40)
     assert not calls
     assert managed_activation.read_active(installed)["current"] == tip
+
+
+def test_exact_forward_revision_must_not_regress_semver(tmp_path):
+    repo, _ = _candidate_repo(tmp_path)
+    source = repo / "src" / "version.py"
+
+    def commit_version(major, minor, patch):
+        source.write_text(f"MAJOR = {major}\nMINOR = {minor}\nPATCH = {patch}\n",
+                          encoding="utf-8")
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-qm", f"version {major}.{minor}.{patch}")
+        return _git(repo, "rev-parse", "HEAD").stdout.strip()
+
+    before = commit_version(2, 3, 999)
+    lower = commit_version(2, 3, 998)
+    assert A.is_forward(repo, before, lower)
+    assert not A.validate_staged(repo, lower, before)
+    higher = commit_version(2, 4, 0)
+    assert A.validate_staged(repo, higher, before)
+    (repo / "src" / "cast_control.py").write_text("# changed\n", encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "same version forward build")
+    equal = _git(repo, "rev-parse", "HEAD").stdout.strip()
+    assert A.validate_staged(repo, equal, higher)
+    source.write_text("MAJOR = 3\nMINOR = 0\nPATCH = -1\n", encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "malformed version")
+    malformed = _git(repo, "rev-parse", "HEAD").stdout.strip()
+    assert not A.validate_staged(repo, malformed, equal)
