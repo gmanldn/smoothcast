@@ -54,6 +54,17 @@ when re-serving. Gate new behaviour on a capability name (e.g. `search.v1`) in
 `/mesh/library/generation`, and bump the epoch rather than changing the meaning
 of an existing row. Version negotiation across the wider mesh is tracked in #387.
 
+Inventory and shared-room authority are separate capabilities. `mesh.records.v1`
+advertises base inventory exchange; it grants no room rights. Legacy peers that
+omit the handshake retain the compatible v1 inventory exchange. `mesh.room.authority.v1`
+must be explicitly negotiated by compatible full-node peers before they can
+participate in room voting or commits; discovery, membership and the legacy
+advisory primary grant no room rights. Legacy nodes remain discoverable and
+cannot vote, commit room state or execute delegated receiver actions. Browser
+clients submit intent through their host and are not voting peers. Negotiated
+peers still require the term, configuration, quorum and executor fences in
+[MESH_AUTHORITY.md](MESH_AUTHORITY.md).
+
 
 ## Acquisition observations (mesh.acquisition.telemetry.v1)
 

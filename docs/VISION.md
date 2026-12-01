@@ -133,9 +133,11 @@ revocation-as-tidiness — and drop the gatekeeping):
    playing keeps playing.
 4. **Local-first, partition-tolerant.** If the Wi-Fi splits the house in two,
    per-node inventory reconciles on reconnect. For shared room state the
-   [3.0.0 authority design](MESH_DESIGN.md#planned-room-authority-in-smoothcast-300)
-   allows writes only with quorum. A minority can observe and continue owned
-   playback where its media route remains available.
+   [3.0.0 authority design](MESH_DESIGN.md#planned-room-authority-compatibility-matrix-in-smoothcast-300)
+   is separate from inventory ownership: the legacy advisory primary is only an
+   entry/display hint, while room commits require the negotiated authority
+   capability and quorum. A minority can observe shared state and continue
+   playback it still owns where its media route remains available.
 5. **The phone is the remote; any screen is a screen.** No installs. Modern web
    platform features (PWA, Media Session, Wake Lock, Web Share Target, MSE)
    make the browser feel native.
