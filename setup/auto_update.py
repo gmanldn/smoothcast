@@ -83,6 +83,11 @@ def next_delay(failures: int = 0, rng=random.random) -> float:
 
 
 def _git(*args: str, cwd: Path | None = None, timeout: float = 30.0, run=subprocess.run) -> str:
+    # Discovery and clone must not read repository-local Git configuration
+    # from the directory that launched the installed application.
+    if cwd is None:
+        with tempfile.TemporaryDirectory(prefix="smoothcast-git-") as isolated:
+            return _git(*args, cwd=Path(isolated), timeout=timeout, run=run)
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env.update(GIT_TERMINAL_PROMPT="0", GIT_ASKPASS="true", LC_ALL="C")
     cmd, extra = _lower(["git", *(("-C", str(cwd)) if cwd else ()), *args])
@@ -258,7 +263,7 @@ def stage_candidate(stage_root: Path, tip: str, *, origin: str = ORIGIN, run=sub
         work = scratch / "src"
         # A normal local clone owns its object references. Unlike --shared,
         # deleting/rebuilding the download cache cannot invalidate this stage.
-        _git("clone", "--quiet", "--branch", "develop", str(cache), str(work),
+        _git("clone", "--quiet", "--branch", "develop", str(cache.absolute()), str(work.absolute()),
              timeout=120.0, run=run)
         if tip not in _first_parent_history(work, BRANCH, run):
             raise StageError("candidate is not on cloned develop release history")
@@ -299,16 +304,18 @@ def _verify_stage(work: Path, tip: str, run) -> None:
 def _sync_cache(stage_root: Path, origin: str, run) -> Path:
     """One persistent bare repo of develop: first run clones, later runs fetch only the new commits."""
     cache = Path(stage_root) / ".cache.git"
+    if cache.is_symlink():
+        raise StageError("download cache must not be a symlink")
     if (cache / "HEAD").is_file():
         try:
-            _git("fetch", "--quiet", "--no-tags", "origin", "+refs/heads/develop:refs/heads/develop",
+            _git("fetch", "--quiet", "--no-tags", origin, "+refs/heads/develop:refs/heads/develop",
                  cwd=cache, timeout=120.0, run=run)
             return cache
         except (OSError, subprocess.SubprocessError):
             pass                               # damaged cache: rebuild it once below
     shutil.rmtree(cache, ignore_errors=True)
     _git("clone", "--quiet", "--bare", "--no-tags", "--single-branch", "--branch", "develop", origin,
-         str(cache), timeout=600.0, run=run)
+         str(cache.absolute()), timeout=600.0, run=run)
     return cache
 
 
