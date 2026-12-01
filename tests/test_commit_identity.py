@@ -186,7 +186,7 @@ class IdentityDocumentationTests(unittest.TestCase):
             lowered = text.lower()
             self.assertIn("weapon", lowered)
             self.assertIn("committer date", lowered)
-        self.assertIn("vX.Y.Z - YYYY-MM-DD HHMM - Codename", release_flow)
+        self.assertIn("vX.Y.Z - YYYY-MM-DD HHMMSS - Codename", release_flow)
 
 
 if __name__ == "__main__":
