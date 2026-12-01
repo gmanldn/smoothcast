@@ -13,7 +13,7 @@ def test_enrolled_command_snapshot_roundtrip(tmp_path, monkeypatch):
     db = tmp_path / "install-state.sqlite3"
     monkeypatch.setattr(version, "RUNNING_REVISION", "b" * 40)
     monkeypatch.setattr(command_trace, "_RECORDS", command_trace.OrderedDict())
-    with command_trace.scope("private_source", "private_action") as trace:
+    with command_trace.scope("portal", "queue_add_key") as trace:
         command_trace.stage("receiver_ack")
     telemetry.persist(db)
     assert not db.with_name(telemetry.NAME).exists()
@@ -23,13 +23,30 @@ def test_enrolled_command_snapshot_roundtrip(tmp_path, monkeypatch):
     value = telemetry.read(db, now)
     assert value["build_sha"] == "b" * 40
     assert value["traces"][0]["id"] == trace.id
+    assert value["traces"][0]["source"] == "portal"
+    assert value["traces"][0]["action"] == "queue_add_key"
     assert [e["stage"] for e in value["traces"][0]["stages"]] == [
         "received", "receiver_ack", "completed"]
-    assert "private_source" not in json.dumps(value)
-    assert "private_action" not in json.dumps(value)
+    assert "portal" in json.dumps(value)
+    assert "queue_add_key" in json.dumps(value)
     assert telemetry.read(db, now + 130) is None
     db.with_name("developer-telemetry.enabled").unlink()
     assert telemetry.read(db, now) is None
+
+
+def test_enrolled_command_labels_are_allowlisted(tmp_path, monkeypatch):
+    db = tmp_path / "install-state.sqlite3"
+    monkeypatch.setattr(command_trace, "_RECORDS", command_trace.OrderedDict())
+    with command_trace.scope("customer_room_123", "custom_action_secret"):
+        command_trace.stage("receiver_failed", code=502)
+    db.with_name("developer-telemetry.enabled").touch()
+    telemetry.persist(db)
+    now = int(telemetry.time.time())
+    trace = telemetry.read(db, now)["traces"][0]
+    assert trace["source"] == "other"
+    assert trace["action"] == "other"
+    assert "customer_room_123" not in json.dumps(trace)
+    assert "custom_action_secret" not in json.dumps(trace)
 
 
 def test_validation_rejects_unknown_fields_and_duplicate_ids():
@@ -43,6 +60,12 @@ def test_validation_rejects_unknown_fields_and_duplicate_ids():
         {"stage": "received", "elapsed_ms": True}])]), 100)
     assert not telemetry.valid(dict(value, traces=[dict(trace, stages=[
         {"stage": "received", "elapsed_ms": 0, "reason": "private"}])]), 100)
+    labeled = dict(trace, source="portal", action="queue_add_key")
+    assert telemetry.valid(dict(value, traces=[labeled]), 100)
+    assert not telemetry.valid(dict(value, traces=[dict(labeled, source="room_abc")]), 100)
+    assert not telemetry.valid(dict(value, traces=[dict(labeled, action="secret_action")]), 100)
+    assert not telemetry.valid(dict(value, traces=[dict(labeled, source=[])]), 100)
+    assert not telemetry.valid(dict(value, traces=[dict(labeled, action={})]), 100)
 
 
 def test_existing_worker_samples_without_additional_thread():

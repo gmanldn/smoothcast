@@ -237,10 +237,11 @@ def recent(limit: int = MAX_EXPORT) -> list[dict]:
 
 
 def developer_snapshot(limit: int = 16) -> list[dict]:
-    """Detached process-local traces without source/action labels or payloads."""
+    """Detached traces with bounded labels and phases, never command payloads."""
     bounded = min(16, max(0, limit)) if type(limit) is int else 0
     with _LOCK:
         return [{"id": rec.id, "started_at": rec.started_epoch,
+                 "source": rec.source, "action": rec.action,
                  "stages": [dict(event) for event in rec.stages]}
                 for rec in list(_RECORDS.values())[-bounded:]] if bounded else []
 
