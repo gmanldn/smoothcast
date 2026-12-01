@@ -406,6 +406,27 @@ def test_release_rejects_file_larger_than_declared_without_reading_body(root, mo
 
 
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="POSIX FIFO fixture")
+def test_interpreter_bytecode_cache_never_dirties_a_generation(root):
+    """#1815: running a managed generation writes ``__pycache__`` back into it.
+    That derived cache must not fail verification and disable the update path."""
+    for name in ("__pycache__/main.cpython-313.pyc", "pkg/__pycache__/mod.cpython-313.pyc"):
+        target = root / "releases" / A / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"cache")
+    ma.verify_release(root, A)                       # still verifies clean
+    ma.activate(root, A, probe=ok, clock=Clock())    # and can still be activated
+
+
+@pytest.mark.parametrize("name", ["extra.py", "setup/leftover.pyc", "notes/readme.txt"])
+def test_unexpected_source_files_still_fail_verification(root, name):
+    """The cache exemption is narrow: any other stray file is still dirty source."""
+    target = root / "releases" / B / name
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(b"stray")
+    with pytest.raises(ma.ActivationError, match="missing or unexpected files"):
+        ma.verify_release(root, B)
+
+
 def test_fifo_manifest_and_state_files_fail_without_blocking(root):
     manifest = root / "releases" / B / "stage-manifest.json"
     manifest.unlink()
