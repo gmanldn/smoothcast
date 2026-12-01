@@ -6,6 +6,7 @@ identity and completed local HLS are confirmed. Stop must not hit other media.
 from __future__ import annotations
 
 import pathlib
+import secrets
 import textwrap
 import time
 from types import SimpleNamespace
@@ -16,6 +17,8 @@ import castctl
 import idle_slate
 import playback_state
 import reliability_metrics
+import room_events
+import room_service
 import streamer
 
 URL = "http://192.168.1.10:8767/movie.m3u8"
@@ -42,6 +45,7 @@ def extracted(*names, async_runs):
                                  async_runs.append((work, done, failed))),
         "save_config": lambda _cfg: None,
         "install_store": SimpleNamespace(record_event=lambda *_a, **_k: None),
+        "secrets": secrets,
     }
     exec(compile(code, "<hls-adoption-handlers>", "exec"), namespace)
     return namespace["Methods"]
@@ -93,6 +97,8 @@ def window(*names):
             self.device_info = None
             self.media = None
             self.queue = []
+            self._room_service = room_service.RoomService(
+                queue_store=room_events.QueueStore(self.queue))
             self.tracker = mock.Mock()
             self.tracker.value.return_value = None
             for name in ("_refresh_controls", "_poll_device", "_rebuild_queue",

@@ -66,6 +66,9 @@ def window(*, durations=None, probe=None):
             self._submit_queue = lambda kind, *args, expected_revision=None: \
                 self._room_service.submit_queue(
                     secrets.token_hex(8), kind, *args, expected_revision=expected_revision)
+            # QueueController methods the composed _enqueue relies on (no portal here).
+            self._pin_upload_paths = lambda paths: True
+            self._release_upload_pins = mock.Mock()
             self.queue_durations = MainThreadDict(durations or {})
             self.queue_durations.owner_thread = threading.get_ident()
             self.now_playing = "current-film"
