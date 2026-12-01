@@ -47,13 +47,12 @@ def route(handler, method: str, path: str) -> bool:
                           content_type="image/svg+xml")
         return True
     if path == "/api/mesh":
-        view = feed._publisher.view
-        body = mesh_clients.guest_snapshot(view, feed._primary())
+        body, cursor = feed.snapshot()
         beat = _heartbeat(handler.server)
         if beat is not None:
             body["heartbeat"] = beat
         handler._send(200, {"ok": True, "mesh": body,
-                            "event": f"{feed.generation}:{feed.last_event}"})
+                            "event": cursor})
         return True
     key = handler.server._session_key(handler._cookie_token() or "")
     try:

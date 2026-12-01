@@ -373,6 +373,7 @@ def load_issue(n: int) -> dict:
     assert isinstance(raw, dict)
     issue = td.normalize(td._rest_issue(raw))
     issue["body"] = raw.get("body") or ""
+    issue["acceptance_digest"] = acceptance_digest(raw)
     return issue
 
 
@@ -904,17 +905,25 @@ def _start_ticket(a: argparse.Namespace, number: int) -> int:
     identity = f"{previous or 'agent'}-{uuid.uuid4().hex[:8]}"
     os.environ["SC_AGENT"] = identity
     remote = git("rev-parse", "origin/develop").strip()
-    resume = None if getattr(a, "fresh", False) else resumable_worktree(number, remote)
+    resume = None
     target: Path
     branch = ""
     claimed = created = False
     try:
-        claim_args = argparse.Namespace(number=number, files=chosen_files, ttl=a.ttl)
+        # This issue was fetched directly for this attempt, not from the
+        # ranked snapshot. Reuse it rather than doing a second identical GET.
+        claim_args = argparse.Namespace(number=number, files=chosen_files, ttl=a.ttl,
+                                        fresh_issue=issue,
+                                        automatic=a.number is None and not a.include_skipped)
         code = cmd_claim(claim_args)
         if code:
             a.retry_selection = getattr(claim_args, "retry_selection", False)
             return code
         claimed = True
+        # A losing worker must never scan worktrees or prepare a checkout.
+        # Inspect resumable work only while holding the confirmed ticket lease.
+        if not getattr(a, "fresh", False):
+            resume = resumable_worktree(number, remote)
         if resume is not None:
             target, branch = resume
         else:
@@ -989,9 +998,16 @@ def post_claim(number: int, body: str) -> int:
 def cmd_claim(a: argparse.Namespace) -> int:
     a.retry_selection = False
     me = agent_id()
-    issue = load_issue(a.number)
+    issue = getattr(a, "fresh_issue", None)
+    if issue is None:
+        issue = load_issue(a.number)
     if issue.get("state", "open") != "open":
         print(f"issue #{a.number} is no longer open; refusing to claim stale work")
+        a.retry_selection = True
+        return 3
+    automatic = getattr(a, "automatic", False)
+    if automatic and set(issue.get("labels") or []) & (SKIP_LABELS | {"awaiting-verification"}):
+        print(f"issue #{a.number} is no longer eligible for automatic implementation")
         a.retry_selection = True
         return 3
     files = lease_paths(set(a.files.split(","))) if a.files else predicted_files(issue["body"])
@@ -1041,7 +1057,17 @@ def cmd_claim(a: argparse.Namespace) -> int:
             number = comment.get("issue") or int((comment.get("issue_url") or "0").rsplit("/", 1)[-1] or 0)
             if number == a.number and type(comment.get("id")) is int:
                 selected[comment["id"]] = comment
-        a.confirmed_comments = sorted(selected.values(), key=lambda c: c["id"])
+        ledger = sorted(selected.values(), key=lambda c: c["id"])
+        if automatic:
+            receipt = deferred_candidate(a.number, ledger)
+            digest = issue.get("acceptance_digest") or acceptance_digest(issue)
+            if receipt is not None and receipt[1] == digest:
+                # The ticket became verification-only after initial ranking.
+                # Withdraw this provisional claim before any checkout is made.
+                lost_race = True
+                print(f"issue #{a.number} now awaits verification; withdrawing claim")
+                return 3
+        a.confirmed_comments = ledger
         confirmed = True
     finally:
         if not confirmed:

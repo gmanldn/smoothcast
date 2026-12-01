@@ -249,3 +249,50 @@ def test_fetch_remote_fails_over_to_the_next_computer_and_trims_the_cache(origin
 
 
 _real_fetch = hf.fetch
+
+
+def test_copy_reads_are_admitted_in_bounded_grants(origin):
+    url, key, cache = origin
+    grants = []
+
+    def admit(requested, cancelled):
+        assert not cancelled()
+        grant = min(requested, 65536)
+        grants.append(grant)
+        return grant
+
+    path = hf.fetch(url, key, cache, suffix=".mkv", min_free=0, admit_read=admit)
+    assert path.read_bytes() == DATA
+    assert sum(grants) == len(DATA)
+    assert len(grants) > 1
+    assert max(grants) <= 65536
+
+
+def test_copy_cancellation_during_admission_preserves_partial(origin):
+    url, key, cache = origin
+    stopped = False
+    grants = []
+
+    def admit(requested, cancelled):
+        nonlocal stopped
+        if grants:
+            stopped = True
+            return 0
+        grants.append(min(requested, 65536))
+        return grants[-1]
+
+    with pytest.raises(hf.FetchError, match="Cancelled"):
+        hf.fetch(url, key, cache, suffix=".mkv", min_free=0,
+                 cancelled=lambda: stopped, admit_read=admit)
+    part = hf.cache_path(cache, key, ".mkv").with_suffix(".mkv.part")
+    assert part.read_bytes() == DATA[:65536]
+    assert hf.fetch(url, key, cache, suffix=".mkv", min_free=0).read_bytes() == DATA
+
+
+@pytest.mark.parametrize("invalid", [0, -1, True, 1.5, hf.CHUNK + 1])
+def test_invalid_copy_credit_fails_closed(origin, invalid):
+    url, key, cache = origin
+    with pytest.raises(hf.FetchError, match="Invalid background transfer budget"):
+        hf.fetch(url, key, cache, min_free=0,
+                 admit_read=lambda requested, cancelled: invalid)
+    assert not hf.cache_path(cache, key, ".bin").exists()
