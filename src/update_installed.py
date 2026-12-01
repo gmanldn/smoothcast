@@ -11,6 +11,10 @@ separate processes and keep running.
 from __future__ import annotations
 
 import os
+import json
+import re
+import stat
+from datetime import datetime, timezone
 from contextlib import nullcontext
 import subprocess
 import sys
@@ -18,10 +22,81 @@ import threading
 from pathlib import Path
 
 
+# The helper writes a single private receipt. Treat it as a diagnostic, never
+# an installation verdict, and expose only fixed copy and validated metadata.
+_OUTCOME_LABELS = {
+    "checking": "Helper started checks; final outcome unavailable.",
+    "qualification_refused": "Safety qualification refused the update.",
+    "missing_stage": "Downloaded build was missing.",
+    "health_refused": "Downloaded build failed its health check.",
+    "revision_refused": "Revision or forward ancestry could not be verified.",
+    "snapshot_failed": "Rollback copy could not be prepared.",
+    "generation_prepare_failed": "New generation could not be prepared.",
+    "ready": "Helper was ready; final outcome unavailable.",
+    "readiness_failed": "Restart coordination failed.",
+    "quit_timeout": "The previous process did not exit in time.",
+    "primary_present": "Another primary was present or process state was unknown.",
+    "installing": "Installation began; final outcome unavailable.",
+    "relaunching": "Relaunch began; final outcome unavailable.",
+    "install_failed": "Installation failed; check the running build.",
+    "not_confirmed": "Relaunch was not confirmed; check the running build.",
+    "confirmed": "Helper confirmed the restart.",
+    "transaction_unavailable": "Another update held the installation lock.",
+}
+
+
+def manual_attempt_message(path: Path | None, running: str | None) -> str | None:
+    """Bounded, read-only receipt parsing on the existing background check."""
+    if path is None:
+        return None
+    fd = None
+    try:
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        fd = os.open(path, flags)
+        metadata = os.fstat(fd)
+        if not stat.S_ISREG(metadata.st_mode) or metadata.st_size > 4096:
+            return None
+        if os.name != "nt" and (metadata.st_uid != os.getuid() or metadata.st_mode & 0o077):
+            return None
+        with os.fdopen(fd, "rb") as stream:
+            fd = None
+            raw = stream.read(4097)
+        if len(raw) > 4096:
+            return None
+        data = json.loads(raw)
+        if not isinstance(data, dict) or type(data.get("schema")) is not int or data["schema"] != 1:
+            return None
+        target, phase, at = data.get("target"), data.get("phase"), data.get("at")
+        if not isinstance(target, str) or not re.fullmatch(r"[0-9a-f]{40}", target):
+            return None
+        if not isinstance(phase, str) or phase not in _OUTCOME_LABELS:
+            return None
+        if type(at) is not int or not 0 < at < 253402300799:
+            return None
+        when = datetime.fromtimestamp(at, timezone.utc).strftime("%d %b %Y %H:%M UTC")
+    except (OSError, ValueError, TypeError, OverflowError):
+        return None
+    finally:
+        if fd is not None:
+            os.close(fd)
+    label = _OUTCOME_LABELS[phase]
+    if running == target:
+        if phase == "confirmed":
+            label = "Helper confirmed the restart; requested build is running."
+        elif phase == "not_confirmed":
+            label = "Requested build is running now; helper did not confirm the restart."
+        else:
+            label += " Requested build is running now."
+    elif phase == "confirmed":
+        label = "Helper previously confirmed this build; current build differs."
+    return f"Last manual update (g{target[:12]}, {when}): {label}"
+
+
 class InstalledRunner:
     def __init__(self, root, *, stage_root, installed_rev, latest, stage, spawn_apply, busy=lambda: False,
                  preserve=lambda: False, intent=None, quit_app=lambda: None, channel: str = "develop",
-                 qualified=lambda _sha: True, preflight=lambda _sha: True, transaction=nullcontext) -> None:
+                 qualified=lambda _sha: True, preflight=lambda _sha: True, transaction=nullcontext,
+                 outcome_path=None) -> None:
         self.root, self.stage_root, self.channel = Path(root), Path(stage_root), channel
         self._rev, self._latest, self._stage = installed_rev, latest, stage
         self._spawn, self._busy, self._preserve = spawn_apply, busy, preserve
@@ -31,13 +106,18 @@ class InstalledRunner:
         self._lock = threading.Lock()
         self.state, self.message, self.behind, self.tip = "idle", "Not checked yet.", 0, None
         self.target_version: str | None = None
+        self._outcome_path = Path(outcome_path) if outcome_path is not None else None
+        self._last_attempt: str | None = None
 
     def snapshot(self) -> dict:
         with self._lock:
             return self._snap()
 
     def _snap(self) -> dict:
-        return {"state": self.state, "message": self.message, "behind": self.behind,
+        message = self.message
+        if self._last_attempt and self.state in ("available", "waiting", "current", "failed", "blocked"):
+            message += " " + self._last_attempt
+        return {"state": self.state, "message": message, "behind": self.behind,
                 "channel": self.channel, "can_update": self.state == "available",
                 "target_version": self.target_version}
 
@@ -73,6 +153,9 @@ class InstalledRunner:
     def _check_owned(self) -> dict:
         try:
             running = self._rev(self.root)
+            attempt = manual_attempt_message(self._outcome_path, running)
+            with self._lock:
+                self._last_attempt = attempt
             tip = self._latest()
         except Exception:  # noqa: BLE001 - allow retry after discovery failure
             self._set("failed", "Could not check for updates. Try again.", 0)
