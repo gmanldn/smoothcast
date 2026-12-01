@@ -174,6 +174,13 @@ class QueueStore:
             )
             if indices:
                 yield Event(seq, "removed", tuple(indices))
+        elif kind == "replace":
+            if (len(args) != 1 or not isinstance(args[0], (list, tuple))
+                    or any(not isinstance(path, str) or not path for path in args[0])):
+                raise ValueError("replacement queue must be a list of non-empty paths")
+            replacement = tuple(dict.fromkeys(args[0]))
+            if replacement != tuple(items):
+                yield Event(seq, "replaced", replacement)
         elif kind == "move":
             src, dst = args
             if 0 <= src < len(items) and 0 <= dst < len(items) and src != dst:
