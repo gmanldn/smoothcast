@@ -2145,6 +2145,35 @@ def ticket_commits(number: int, revision: str = "origin/develop") -> list[str]:
                "--format=%H", revision).splitlines()
 
 
+def latest_ticket_commits(numbers: list[int], revision: str) -> dict[int, str]:
+    """Resolve a review batch with one history walk, retaining Git's log order.
+
+    Match full issue numbers in commit subjects and bodies; the same boundary
+    rule as ticket_commits excludes prefix collisions. Missing refs stay absent.
+    This is a read-only snapshot, never a substitute for the closure recheck.
+    """
+    wanted = {str(n): n for n in numbers if type(n) is int and n > 0}
+    if not wanted:
+        return {}
+    expression = "#(" + "|".join(sorted(wanted)) + ")([^0-9]|$)"
+    raw = git("log", "--extended-regexp", f"--grep={expression}",
+              "--format=%H%x00%B", "-z", revision)
+    fields = raw.split("\0")
+    if fields[-1] != "" or (len(fields) - 1) % 2:
+        raise td.DigestError("invalid batched ticket history")
+    latest: dict[int, str] = {}
+    for sha, message in zip(fields[0:-1:2], fields[1:-1:2]):
+        if not _SHA40.fullmatch(sha):
+            raise td.DigestError("invalid commit in batched ticket history")
+        for match in re.finditer(r"#([0-9]+)", message):
+            number = wanted.get(match[1])
+            if number is not None:
+                latest.setdefault(number, sha)
+        if len(latest) == len(wanted):
+            break
+    return latest
+
+
 def cmd_done(a: argparse.Namespace) -> int:
     """Legacy evidence-only handover; finish is the sole closure authority."""
     if a.close:
@@ -2359,7 +2388,8 @@ def regression_run(sha: str) -> str | None:
     return f"https://github.com/{REPO}/actions/runs/{max(run['id'] for run in runs)}"
 
 
-def _closure_ready(number: int, tested: str, *, own_claim: bool = False):
+def _closure_ready(number: int, tested: str, *, own_claim: bool = False,
+                   latest_refs: dict[int, str] | None = None):
     issue = load_issue(number)
     if issue.get("state", "open").lower() != "open":
         return None
@@ -2371,7 +2401,11 @@ def _closure_ready(number: int, tested: str, *, own_claim: bool = False):
     live = active_claims(parse_events(comments), utcnow())
     if any(c["issue"] == number and (not own_claim or c["agent"] != agent_id()) for c in live):
         return None
-    if acceptance_digest(issue) != digest or ticket_commits(number)[:1] != [source]:
+    if acceptance_digest(issue) != digest:
+        return None
+    latest = (latest_refs.get(number) if latest_refs is not None and not own_claim
+              else next(iter(ticket_commits(number)), None))
+    if latest != source:
         return None
     if not _ancestor(source, tested) or not _ancestor(tested, "origin/develop"):
         return None
@@ -2427,8 +2461,14 @@ def cmd_reconcile(a: argparse.Namespace) -> int:
                 break
     reports = None
     report_error = None
-    for number in numbers[:max(1, min(a.limit, 30))]:
-        ready = _closure_ready(number, tested) if run else None
+    batch = numbers[:max(1, min(a.limit, 30))]
+    latest_refs = None
+    if run and not a.close and len(batch) > 1:
+        snapshot = git("rev-parse", "origin/develop").strip()
+        latest_refs = latest_ticket_commits(batch, snapshot)
+    for number in batch:
+        ready = (_closure_ready(number, tested, latest_refs=latest_refs)
+                 if run else None)
         if not ready:
             if not run:
                 print(f"#{number}: WAIT — no exact-SHA green CI for review")
