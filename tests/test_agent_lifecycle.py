@@ -1523,6 +1523,7 @@ def test_start_reuses_confirmed_claim_ledger_for_brief(monkeypatch, tmp_path):
         "title": "Reuse evidence", "body": "Edit src/cli.py", "state": "open"})
     def claim(args):
         args.confirmed_comments = [{"id": 10, "issue": 584,
+                                    "created_at": "2026-01-01T00:00:00Z",
                                     "body": "Progress: already implemented the parser"}]
         return 0
     monkeypatch.setattr(agent, "cmd_claim", claim)
