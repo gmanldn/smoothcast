@@ -8,6 +8,7 @@ from mesh_roles import VoteRequest
 
 SCHEMA = 1
 MAX_BYTES = 4096
+MAX_DEPTH = 32
 MAX_COUNTER = 2**53 - 1
 
 
@@ -50,9 +51,40 @@ def _counter(value: object, field: str, *, minimum: int = 0) -> int:
     return value
 
 
-def _object(value: object) -> dict:
+def _packed(value: object) -> bytes:
     if type(value) is not dict:
         raise VoteProtocolError("invalid_object")
+    # Reject excessive structure before allocating a serialized copy. Count
+    # a conservative lower bound on JSON bytes; the final encoding still
+    # enforces the exact size (including escaping and separators).
+    remaining = MAX_BYTES
+
+    def visit(item: object, depth: int) -> None:
+        nonlocal remaining
+        if depth > MAX_DEPTH:
+            raise VoteProtocolError("message_too_complex")
+        remaining -= 1
+        if type(item) is str:
+            remaining -= len(item)
+        if remaining < 0:
+            raise VoteProtocolError("message_too_large")
+        if type(item) is dict:
+            for key, child in item.items():
+                if type(key) is not str:
+                    raise VoteProtocolError("invalid_json")
+                visit(key, depth + 1)
+                visit(child, depth + 1)
+        elif type(item) is list:
+            for child in item:
+                visit(child, depth + 1)
+        elif type(item) is int:
+            # Avoid converting enormous integers to decimal strings.
+            if item.bit_length() > MAX_BYTES * 3:
+                raise VoteProtocolError("message_too_large")
+        elif item is not None and type(item) not in (str, bool, float):
+            raise VoteProtocolError("invalid_json")
+
+    visit(value, 0)
     try:
         packed = json.dumps(value, sort_keys=True, separators=(",", ":"),
                             allow_nan=False).encode("utf-8")
@@ -60,6 +92,11 @@ def _object(value: object) -> dict:
         raise VoteProtocolError("invalid_json") from exc
     if len(packed) > MAX_BYTES:
         raise VoteProtocolError("message_too_large")
+    return packed
+
+
+def _object(value: object) -> dict:
+    _packed(value)
     return value
 
 
@@ -134,16 +171,15 @@ def parse_vote_reply(raw: object, *, authenticated_sender: str,
     sender = _identity(authenticated_sender, "authenticated_sender")
     if voter != sender:
         raise VoteProtocolError("voter_sender_mismatch")
-    if (room, value["config_epoch"], value["term"], candidate) != (
+    epoch = _counter(value["config_epoch"], "config_epoch", minimum=1)
+    term = _counter(value["term"], "term", minimum=1)
+    if (room, epoch, term, candidate) != (
             request.room_id, request.config_epoch, request.term, request.candidate):
         raise VoteProtocolError("reply_request_mismatch")
     if type(value["granted"]) is not bool:
         raise VoteProtocolError("invalid_granted")
-    return VoteReply(room, request.config_epoch, request.term, candidate, voter,
-                     value["granted"])
+    return VoteReply(room, epoch, term, candidate, voter, value["granted"])
 
 
 def encode_message(value: dict) -> bytes:
-    value = _object(value)
-    return json.dumps(value, sort_keys=True, separators=(",", ":"),
-                      allow_nan=False).encode("utf-8")
+    return _packed(value)
