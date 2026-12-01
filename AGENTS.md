@@ -2,17 +2,15 @@
 
 Python 3.10+, GTK4/libadwaita, Cast/DLNA. Route tasks via
 `python3 scripts/agent_context.py route <task-or-path>` and the
-[handbook](docs/agents/README.md). [Archive](docs/AGENT_REFERENCE.md) is history,
-not policy. [GitHub Issues](docs/ISSUES.md) are authoritative.
+[handbook](docs/agents/README.md). [GitHub Issues](docs/ISSUES.md) are authoritative.
 
 ## Transport and lifecycle (P0)
 
 Only `develop` receives agent changes; never push it. Offline/hosted agents use
 the GitHub connector; see [sandbox networking](docs/agents/sandbox-network.md).
-`main` is owner-controlled: never force-push,
-auto-promote, tag or publish main, or update another agent's branch. A ticket
-agent may refresh only its own PR branch with `--force-with-lease` after
-rebasing on `develop`.
+`main` is owner-controlled: never force-push, auto-promote, tag or publish main,
+or update another agent's branch. A ticket agent may refresh only its own PR
+branch with `--force-with-lease` after rebasing on `develop`.
 
 ```sh
 python3 scripts/agent.py start
@@ -31,17 +29,14 @@ automated tests remain). `scripts/ticket_digest.py --next` is not claim-aware.
 
 ## Version and journal (P0)
 
-Canonical SemVer lives in `src/version.py`. Every integrated ticket PR must
-advance exactly one PATCH, allocated as the final version-only commit by
-`agent.py ship` after optional checks. Hosted agents use the same exact
-`shipment_source(base, source_SHA)` and subject (see workflow). A unique
-source SHA allocation fence prevents concurrent identical numeric bumps
-silently merging. Rebase/reallocate only the agent's generated tail after
-a race. The old batched writer is manual recovery only. Each build retains
-immutable SHA, actual commit date and a two-word mnemonic. Main and
-MINOR/MAJOR remain owner-directed. Generate the journal with
-`python3 scripts/ci/changelog.py --revision origin/develop`.
-
+Canonical SemVer lives in `src/version.py`. Every integrated ticket PR advances
+exactly one PATCH, the final version-only commit by `agent.py ship` after checks. Hosted agents use the same `shipment_source(base, source_SHA)`
+and subject (see workflow). A unique source SHA allocation fence prevents
+concurrent identical bumps silently merging. Rebase/reallocate only the agent's
+generated tail after a race. Each build records its Git commit SHA, commit date
+and a two-word mnemonic; a running install prints its version with
+`smoothcast --version`. Main and MINOR/MAJOR remain owner-directed. Generate the
+journal with `python3 scripts/ci/changelog.py --revision origin/develop`.
 
 ## Product and quality (P0)
 
@@ -61,5 +56,5 @@ apply. **Never launch the real GUI** or control real receivers in tests. Use
 [testing](docs/agents/testing.md). Follow
 [Ponytail](.kilo/skills/ponytail/SKILL.md) and
 [Caveman](.kilo/skills/caveman/SKILL.md); [efficiency](docs/agents/efficiency.md).
-Both skills apply by default: Ponytail for planning/code/review; Caveman for
-reports/handover. Correctness, safety and evidence override brevity.
+Both skills apply by default.
+Correctness, safety and evidence override brevity.
