@@ -3,12 +3,27 @@ from __future__ import annotations
 
 import pytest
 
-from lan_budget import DEFAULT_CEILING_BPS, DEFAULT_FLOOR_BPS, PeerBudget, Signals
+from lan_budget import DEFAULT_CEILING_BPS, DEFAULT_FLOOR_BPS, CreditBucket, PeerBudget, Signals
 
 
 def window(*, elapsed=0.1, delivered=10_000_000, rtt=None,
            buffer_healthy=True, missed=False):
     return Signals(elapsed, delivered, rtt, buffer_healthy, missed)
+
+
+class FakeClock:
+    """Deterministic monotonic clock whose ``sleep`` advances it by the span."""
+
+    def __init__(self):
+        self.t = 0.0
+        self.sleeps = []
+
+    def now(self):
+        return self.t
+
+    def sleep(self, seconds):
+        self.sleeps.append(seconds)
+        self.t += seconds
 
 
 def test_a_peer_without_measurement_stays_at_the_reserve():
@@ -167,3 +182,80 @@ def test_invalid_measurement_cannot_poison_next_window(invalid):
     with pytest.raises(ValueError, match="invalid measurement"):
         budget.observe(window(**invalid))
     assert budget.observe(window(rtt=0.01)) > 1000
+
+
+def bucket(clock, **kwargs):
+    return CreditBucket(clock=clock.now, sleep=clock.sleep, **kwargs)
+
+
+def test_credit_bucket_paces_grants_to_the_background_rate():
+    clock = FakeClock()
+    bucket_ = bucket(clock, rate_bps=1000, burst_bytes=100, poll_s=0.05)
+    assert bucket_.admit(100, lambda: False) == 100
+    assert clock.sleeps == [0.05, 0.05]            # 50 B per poll until a whole 100 B is ready
+    assert bucket_.admit(100, lambda: False) == 100
+    assert clock.sleeps == [0.05, 0.05, 0.05, 0.05]  # granted credit is not banked
+
+
+def test_credit_bucket_reserve_is_withheld_from_background():
+    clock = FakeClock()
+    bucket_ = bucket(clock, rate_bps=1000, reserve_bps=400, burst_bytes=1000, poll_s=0.05)
+    assert bucket_.rate_bps == 1000 and bucket_.reserve_bps == 400
+    assert bucket_.background_bps == 600
+    assert bucket_.admit(100, lambda: False) == 100
+    assert clock.sleeps == [0.05, 0.05, 0.05, 0.05]  # 30 B per poll, slower than rate alone
+
+
+def test_credit_bucket_grant_never_exceeds_request_or_burst():
+    clock = FakeClock()
+    bucket_ = bucket(clock, rate_bps=10_000_000, burst_bytes=50, poll_s=0.05)
+    assert 1 <= bucket_.admit(200, lambda: False) <= 50   # capped at one burst, below the request
+    assert 1 <= bucket_.admit(50, lambda: False) <= 50
+
+
+def test_credit_bucket_credit_is_bounded_after_a_long_idle():
+    clock = FakeClock()
+    bucket_ = bucket(clock, rate_bps=1000, burst_bytes=10, poll_s=0.05)
+    clock.t += 100.0                              # a long idle cannot bank unbounded credit
+    assert 1 <= bucket_.admit(1000, lambda: False) <= 10
+
+
+def test_credit_bucket_cancellation_returns_zero_and_consumes_nothing():
+    clock = FakeClock()
+    bucket_ = bucket(clock, rate_bps=1000, burst_bytes=100, poll_s=0.05)
+    assert bucket_.admit(100, lambda: True) == 0
+    assert clock.sleeps == []                     # cancels before waiting
+
+    calls = {"n": 0}
+
+    def cancelled():
+        calls["n"] += 1
+        return calls["n"] > 2
+
+    slow = bucket(clock, rate_bps=1, burst_bytes=100_000, poll_s=0.05)
+    assert slow.admit(100_000, cancelled) == 0    # cancels mid-wait
+    assert clock.sleeps == [0.05, 0.05]
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"rate_bps": 0, "burst_bytes": 10},
+    {"rate_bps": 1000, "burst_bytes": 0},
+    {"rate_bps": 1000, "burst_bytes": 10, "reserve_bps": -1},
+    {"rate_bps": 1000, "burst_bytes": 10, "reserve_bps": 1000},
+    {"rate_bps": 1000, "burst_bytes": 10, "poll_s": 0},
+    {"rate_bps": 1000.0, "burst_bytes": 10},
+    {"rate_bps": 1000, "burst_bytes": 10.5},
+])
+def test_credit_bucket_invalid_bounds_raise(kwargs):
+    clock = FakeClock()
+    with pytest.raises(ValueError):
+        bucket(clock, **kwargs)
+
+
+@pytest.mark.parametrize("requested", [0, -1, True, 1.5, "x"])
+def test_credit_bucket_rejects_invalid_request(requested):
+    clock = FakeClock()
+    bucket_ = bucket(clock, rate_bps=1000, burst_bytes=100)
+    with pytest.raises(ValueError, match="invalid read request"):
+        bucket_.admit(requested, lambda: False)
+

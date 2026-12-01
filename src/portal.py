@@ -2438,7 +2438,41 @@ body:has(#dashboard:not([hidden])) #roomInvite .invite-how{font-size:.85rem}
 @media(min-width:820px){#homePanel .glance{grid-template-columns:repeat(4,minmax(0,1fr))}
 }
 @media(max-width:360px){#homePanel .home-actions{grid-template-columns:minmax(0,1fr)}}
-</style></head><body><noscript><p style="margin:0;padding:14px 16px;text-align:center;font:16px/1.4 system-ui,sans-serif">SmoothCast needs JavaScript to work. Turn it on in your browser settings, then reload this page.</p></noscript><header class="app-bar" id="appBar"><a class="home-btn" id="homeButton" href="#roomTop" title="Back to the top of the room"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M12 3.2 2.6 11a1 1 0 0 0 1.3 1.5l.8-.7V20a1 1 0 0 0 1 1h4.3v-5.5h4v5.5h4.3a1 1 0 0 0 1-1v-8.2l.8.7a1 1 0 1 0 1.3-1.5z"/></svg><span>Home</span></a><div class="brand"><a class="site-mark" id="homeLogo" href="#roomTop" aria-label="SmoothCast home" title="SmoothCast home">S</a><h1>SmoothCast</h1><span class="sc-version" id="scVersion" aria-label="Host version __SC_VERSION__">__SC_VERSION__</span><!--SC_DEMO--></div><button type="button" class="update-btn" id="updateBtn" hidden></button><a class="bar-now" id="barNow" href="#playback" hidden><span class="bar-dot" aria-hidden="true"></span><span class="bar-now-text"><span class="bar-now-label">Now playing</span> <span id="barNowTitle"></span></span></a></header><main><p class="site-intro" id="roomTop" tabindex="-1">Watch, listen and build the queue together, on your own Wi-Fi.</p>
+/* Refresh-only first paint; no external asset or animation. */
+#scBoot[hidden]{display:none}
+#scBoot{position:fixed;inset:0;z-index:2147483647;display:grid;place-content:center;text-align:center;color:#fff;background:radial-gradient(ellipse at top left,#074baf,transparent 45%),radial-gradient(ellipse at bottom right,#0754b9,transparent 40%),#050d2b;font-family:system-ui,sans-serif}
+#scBoot svg{width:clamp(76px,18vw,132px);height:auto;margin:0 auto 12px}
+#scBoot strong{font-size:clamp(2rem,7vw,4rem);letter-spacing:-.045em}
+#scBoot span{color:#b7d6ff;font-size:clamp(1rem,3vw,1.45rem)}
+html.sc-boot body>:not(#scBoot):not(script){visibility:hidden}
+html.sc-boot #scBoot{visibility:visible}
+</style><script id="scBootInit">
+(function(){
+  const nav=typeof performance.getEntriesByType==="function"?performance.getEntriesByType("navigation")[0]:null;
+  if(!nav||nav.type!=="reload")return;
+  document.documentElement.classList.add("sc-boot");
+  const start=performance.now();
+  let done=false,timer;
+  window.scBootPending=()=>!done;
+  window.scBootReady=()=>{
+    if(done||timer)return;
+    timer=setTimeout(reveal,Math.max(0,1000-(performance.now()-start)));
+  };
+  function reveal(){
+    if(done)return;
+    done=true;clearTimeout(timer);clearTimeout(watchdog);
+    const splash=document.getElementById("scBoot");
+    if(splash)splash.hidden=true;
+    document.documentElement.classList.remove("sc-boot");
+    if(window.scBootRoute)window.scBootRoute();
+  }
+  const watchdog=setTimeout(()=>{
+    const login=document.getElementById("login"),dash=document.getElementById("dashboard"),error=document.getElementById("error");
+    if(login&&dash&&dash.hidden){login.hidden=false;if(error&&!error.textContent)error.textContent="Room is taking longer than expected. Reload to retry or join again.";}
+    reveal();
+  },8000);
+})();
+</script></head><body><div id="scBoot" hidden role="status" aria-label="Loading SmoothCast"><svg viewBox="0 0 120 120" aria-hidden="true"><defs><linearGradient id="scBootBlue" x1="0%" y1="0%" x2="100%" y2="100%"><stop stop-color="#24e3ed"/><stop offset="1" stop-color="#2764f5"/></linearGradient></defs><g fill="none" stroke="url(#scBootBlue)" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"><path d="M18 41 Q18 30 28 35 L76 62 Q85 68 76 74 L28 102 Q18 107 18 96 Z"/><path d="M69 12 Q108 12 108 51 M69 29 Q91 29 91 51"/></g></svg><strong>SmoothCast</strong><span>Cast beautifully</span></div><script id="scBootPaint">if(window.scBootPending&&window.scBootPending())document.getElementById("scBoot").hidden=false;</script><noscript><p style="margin:0;padding:14px 16px;text-align:center;font:16px/1.4 system-ui,sans-serif">SmoothCast needs JavaScript to work. Turn it on in your browser settings, then reload this page.</p></noscript><header class="app-bar" id="appBar"><a class="home-btn" id="homeButton" href="#roomTop" title="Back to the top of the room"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M12 3.2 2.6 11a1 1 0 0 0 1.3 1.5l.8-.7V20a1 1 0 0 0 1 1h4.3v-5.5h4v5.5h4.3a1 1 0 0 0 1-1v-8.2l.8.7a1 1 0 1 0 1.3-1.5z"/></svg><span>Home</span></a><div class="brand"><a class="site-mark" id="homeLogo" href="#roomTop" aria-label="SmoothCast home" title="SmoothCast home">S</a><h1>SmoothCast</h1><span class="sc-version" id="scVersion" aria-label="Host version __SC_VERSION__">__SC_VERSION__</span><!--SC_DEMO--></div><button type="button" class="update-btn" id="updateBtn" hidden></button><a class="bar-now" id="barNow" href="#playback" hidden><span class="bar-dot" aria-hidden="true"></span><span class="bar-now-text"><span class="bar-now-label">Now playing</span> <span id="barNowTitle"></span></span></a></header><main><p class="site-intro" id="roomTop" tabindex="-1">Watch, listen and build the queue together, on your own Wi-Fi.</p>
 <div id="updateNotice" role="alert" hidden><strong>SmoothCast was updated</strong><p>Reload to reconnect safely.</p><button id="reloadNow" type="button">Reload page</button></div>
 <section id="login" aria-labelledby="joinTitle"><p class="eyebrow">Welcome to the shared room</p><h2 id="joinTitle">Join the house</h2>
 <p>Use your phone or computer as a remote, add your own music or films, and help choose what's next. No app, account or cloud connection needed.</p>
@@ -2635,6 +2669,7 @@ function showUpdateNotice(){
   document.getElementById("dashboard").hidden=true;
   document.getElementById("uploadCard").hidden=true;
   document.getElementById("reloadNow").focus?.({preventScroll:true});
+  if(window.scBootReady)window.scBootReady();
 }
 document.getElementById("reloadNow").addEventListener("click",()=>location.reload());
 function matchingBuild(data){
@@ -2747,7 +2782,7 @@ $("loginForm").addEventListener("submit",async e=>{
     void syncRemoteWakeLock();
     void restoreUpload();
     refresh();
-  }catch(err){showError("error",err.message)}
+  }catch(err){showError("error",err.message);if(window.scBootReady)window.scBootReady()}
   finally{loginButton.disabled=false}
 });
 (()=>{
@@ -2770,9 +2805,10 @@ $("loginForm").addEventListener("submit",async e=>{
     }catch(_){return false}
   }
   restoreSession().then(restored=>{
-    if(restored||PIN_REQUIRED)return;
+    if(restored)return;
     let saved="";try{saved=localStorage.getItem("sc_name")||""}catch(_){}
-    if(saved){$("name").value=saved;loginButton.click()}
+    if(!PIN_REQUIRED&&saved){$("name").value=saved;loginButton.click()}
+    else if(window.scBootReady)window.scBootReady();
   });
 })();
 function expireSession(){
@@ -2796,6 +2832,7 @@ function expireSession(){
     ?"Room access expired. Enter the current PIN to reconnect."
     :"Room access expired. Enter your name to rejoin.");
   $(PIN_REQUIRED?"pin":"name").focus();
+  if(window.scBootReady)window.scBootReady();
 }
 function clock(s){if(s==null||!Number.isFinite(s))return "--:--";s=Math.floor(Math.max(0,s));const h=Math.floor(s/3600),m=Math.floor((s%3600)/60),sec=s%60;return h?`${h}:${String(m).padStart(2,"0")}:${String(sec).padStart(2,"0")}`:`${m}:${String(sec).padStart(2,"0")}`}
 function projectPosition(s,ageMs,sinceMs){const p=Number(s.position),d=Number(s.duration),dur=Number.isFinite(d)&&d>0?d:0;if(!Number.isFinite(p)||p<0)return 0;if(s.state!=="PLAYING")return dur?Math.min(p,dur):p;const rate=s.rate,speed=typeof rate==="number"&&Number.isFinite(rate)&&rate>=0.05&&rate<=4?rate:1;const lead=Math.min(Math.max(0,Number(ageMs)||0)+Math.max(0,Number(sinceMs)||0),21600000)/1000,v=p+lead*speed;return dur?Math.min(v,dur):v}
@@ -3212,8 +3249,10 @@ function renderPlaybackToggle(state){
 function showJoinedRoom(){
   const entering=$("dashboard").hidden;
   if(entering)$("dashboard").hidden=false;
+  $("login").hidden=true;
   if($("uploadCard").hidden)$("uploadCard").hidden=false;
-  if(entering)$("homeHeading").focus({preventScroll:true});
+  if(entering&&!location.hash)$("homeHeading").focus({preventScroll:true});
+  if(window.scBootReady)window.scBootReady();
 }
 const linkForm=$("linkForm");
 let linkCapabilities={},linkOwnerEnabled=null,linkLocalPrerequisites=null,linkStorageAvailable=null,linkPosting=false,linkAttempt=null,linkSignature="",youtubeSearchBusy=false;
@@ -3686,6 +3725,7 @@ async function refresh(){
     if(!busy&&!document.hidden&&controller.signal.reason!=="superseded"){
       statusFailures=Math.min(statusFailures+1,4);
       showError("errorDash",err.name==="AbortError"?"Room update timed out. Retrying…":err.message);
+      if(window.scBootPending&&window.scBootPending())showJoinedRoom();
     }
   }finally{
     clearTimeout(deadline);
@@ -5454,6 +5494,7 @@ function syncMediaSession(s){
       }
     }
   }
+  window.scBootRoute=()=>{if(location.hash&&!dash.hidden)syncRoomBlade(true)};
   window.addEventListener("hashchange",()=>syncRoomBlade(true));
   syncRoomBlade();
   const goHome=event=>{
@@ -5481,7 +5522,7 @@ function syncMediaSession(s){
   const watch=new MutationObserver(syncPill);
   for(const node of [title,state])watch.observe(node,{childList:true,characterData:true,subtree:true});
   watch.observe(dash,{attributes:true,attributeFilter:["hidden"]});
-  const routeWatch=new MutationObserver(()=>{if(!dash.hidden&&location.hash)syncRoomBlade(true)});
+  const routeWatch=new MutationObserver(()=>{if(!dash.hidden&&location.hash)syncRoomBlade(!(window.scBootPending&&window.scBootPending()))});
   routeWatch.observe(dash,{attributes:true,attributeFilter:["hidden"]});
   syncPill();
 })();
