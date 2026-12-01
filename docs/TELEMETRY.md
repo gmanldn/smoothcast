@@ -34,3 +34,32 @@ across nodes; timestamps must not be subtracted across hosts. Receiver ACK is no
 playback confirmation. Upgrade all enrolled publishers before new fields reach
 the ring; older publishers may refuse the expanded shape rather than overwrite
 evidence.
+
+
+## Enrolled near-live installed-runtime export
+
+The default database belongs to the code tree running the exporter. A checkout
+is **not** the installed application. Select its stable installation root
+explicitly, not a generation under releases, to map to the same private
+database as the running GUI. Run as the same desktop user with the same XDG
+environment, never the CI service account or root.
+
+```sh
+python3 scripts/publish_telemetry.py --install-root "$HOME/.local/opt/SmoothCast" --doctor
+python3 scripts/publish_telemetry.py --install-root "$HOME/.local/opt/SmoothCast" --enroll
+python3 scripts/publish_telemetry.py --install-root "$HOME/.local/opt/SmoothCast" --publish --interval 60
+```
+
+Enrollment is explicit, requires an existing database, and is revocable by
+removing developer-telemetry.enabled beside it. Doctor returns only fixed
+status labels (not_enrolled, missing, stale, future, invalid, fresh); no raw
+paths or logs. The 60-second mode requires an explicit enrolled existing
+installation, the shared attempt state, and both fresh timing streams plus
+installation correlation before sending. Missing samples yield exit 2,
+without transmitting misleading count-only updates. Default cadence remains
+900 seconds for legacy explicit exports. Disable any old checkout publisher
+before switching to the new schedule. The GitHub ring remains bounded to 96
+snapshots/256 KiB; faster publication reduces its temporal coverage. A fresh
+producer snapshot is evidence of sampling, not evidence that all stages have
+command observations. Private access is still required only for the separate
+publisher; the application never contacts GitHub for telemetry.
