@@ -1078,3 +1078,19 @@ def test_unset_storage_folder_uses_the_cache_default(tmp_path, monkeypatch):
     uploads = portal_uploads.UploadManager(
         disk_usage=lambda _path: SimpleNamespace(free=10 * 1024**3))
     assert uploads.root == tmp_path / "cache" / paths.APP_DIR / "portal-uploads"
+
+
+def test_room_transfer_correlation_is_stable_and_never_exposes_upload_handle(tmp_path):
+    manager = portal_uploads.UploadManager(tmp_path)
+    try:
+        first = manager.create("first", "same.mp4", 5)
+        second = manager.create("second", "same.mp4", 5)
+        public_ids = {row["id"] for row in manager.room_transfers()}
+        assert public_ids == {first["room_transfer_id"], second["room_transfer_id"]}
+        assert len(public_ids) == 2
+        assert first["id"] not in public_ids and second["id"] not in public_ids
+        assert manager.status("first", first["id"])["room_transfer_id"] == first["room_transfer_id"]
+        with pytest.raises(portal_uploads.UploadError):
+            manager.status("second", first["id"])
+    finally:
+        manager.close()
