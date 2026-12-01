@@ -181,6 +181,15 @@ def test_lifecycle_close_uses_named_steps_and_records_a_clean_exit():
     assert body.index('plan.run("sc_core"') < body.index('plan.run("portal"')
     assert body.index('plan.run("portal"') < body.index('plan.run("house_services"')
     assert body.rstrip().endswith("return False") and "w._finish_shutdown()" in body
+    # #1849: the portal stop blocks on the mesh goodbye and a 3 s bounded server
+    # stop, so it must never run inline on the GTK main loop (a non-threaded step
+    # cannot be preempted by its deadline and wedges the window).
+    portal_step = next(line for line in body.splitlines() if 'plan.run("portal"' in line)
+    assert "threaded=True" in portal_step and "deadline=" in portal_step
+    # ...and its only GLib call is removed earlier, on the main thread.
+    timers = (Path(__file__).resolve().parents[1] / "src" / "cast_ui_timers.py").read_text(encoding="utf-8")
+    stop_timers = timers.split("def _stop_ui_timers", 1)[1].split("def ", 1)[0]
+    assert "_portal_activity_timer" in stop_timers and "GLib.source_remove" in stop_timers
     host = (Path(__file__).resolve().parents[1] / "src" / "cast_portal_host.py").read_text(encoding="utf-8")
     assert "ShutdownLedger().end(report)" in host
     control = (Path(__file__).resolve().parents[1] / "src" / "cast_control.py").read_text(encoding="utf-8")
