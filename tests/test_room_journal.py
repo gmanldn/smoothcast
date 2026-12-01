@@ -280,13 +280,13 @@ def test_first_append_requires_directory_publication(tmp_path, monkeypatch):
     assert journal.recover() == _events(1)
 
 
-def test_existing_journal_does_not_resync_parent_per_event(tmp_path, monkeypatch):
+def test_each_acknowledgement_syncs_watermark_directory(tmp_path, monkeypatch):
     journal = room_journal.RoomJournal(tmp_path / "journal.log")
     calls = []
     monkeypatch.setattr(journal, "_sync_parent", lambda: calls.append("parent"))
     for event in _events(3):
         assert journal.append(event, f"k{event.seq}")
-    assert calls == ["parent"]
+    assert calls == ["parent"] * 4  # initial journal + three watermark publications
 
 
 def test_quarantine_syncs_parent(tmp_path, monkeypatch):
@@ -616,3 +616,65 @@ def test_record_limit_last_commit_is_recoverable(tmp_path, monkeypatch):
     assert journal.append(second, "k2")
     assert not journal.append(third, "k3")
     assert room_journal.open_store(path).revision == 2
+
+
+@pytest.mark.parametrize("stage", ["replace", "directory"])
+def test_watermark_failure_never_acknowledges_and_preserves_record(tmp_path, monkeypatch, stage):
+    path = tmp_path / "journal.log"
+    journal = room_journal.RoomJournal(path)
+    first, second = _events(2)
+    assert journal.append(first, "k1")
+    previous_mark = _mark(path).read_bytes()
+
+    def fail(*args):
+        raise OSError("injected watermark publication failure")
+
+    with monkeypatch.context() as patch:
+        if stage == "replace":
+            patch.setattr(room_journal.os, "replace", fail)
+        else:
+            patch.setattr(journal, "_sync_parent", fail)
+        assert not journal.append(second, "k2")
+        assert journal.recovery_error == "journal_commit_uncertain"
+        assert not journal.append(second, "k2")
+    assert not list(tmp_path.glob(".*.tmp"))
+    if stage == "replace":
+        assert _mark(path).read_bytes() == previous_mark
+    assert path.read_bytes().endswith(room_journal.encode(second, "k2"))
+
+    # A fresh recovery publishes a durable mark before exposing the receipt.
+    recovered = room_journal.open_store(path)
+    assert recovered.revision == 2
+    assert recovered.submit(room_store.Command(room_store.ADD, "k2", second.item)).ok
+    mark = json.loads(_mark(path).read_text())
+    assert mark["seq"] == 2 and mark["offset"] == path.stat().st_size
+
+
+def test_uncertain_commit_has_distinct_store_result(tmp_path, monkeypatch):
+    path = tmp_path / "journal.log"
+    store = room_journal.open_store(path)
+    assert store.submit(room_store.Command(room_store.ADD, "k1", "one")).ok
+
+    def fail(*args):
+        raise OSError("injected publication failure")
+
+    monkeypatch.setattr(store.journal, "_write_commit", fail)
+    result = store.submit(room_store.Command(room_store.ADD, "k2", "two"))
+    assert not result.ok and result.reason == "journal_uncertain"
+    assert store.revision == 1
+    assert not store.submit(room_store.Command(room_store.ADD, "k3", "three")).ok
+
+
+def test_recovery_does_not_expose_receipts_when_watermark_publication_fails(tmp_path, monkeypatch):
+    path = tmp_path / "journal.log"
+    journal = room_journal.RoomJournal(path)
+    assert journal.append(_events(1)[0], "k1")
+    before = path.read_bytes()
+
+    def fail(*args):
+        raise OSError("injected recovery publication failure")
+
+    monkeypatch.setattr(room_journal.RoomJournal, "_write_commit", fail)
+    with pytest.raises(room_journal.JournalRecoveryError, match="journal_commit_uncertain"):
+        room_journal.open_store(path)
+    assert path.read_bytes() == before
