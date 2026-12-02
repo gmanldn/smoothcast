@@ -54,3 +54,22 @@ def test_attempt_defaults_to_the_active_command_trace_id(tmp_path):
 def test_unsafe_correlation_id_cannot_escape_the_attempts_folder(tmp_path):
     a = al.begin(tmp_path, correlation_id="../../etc/x y")
     assert a.folder.parent == tmp_path / "attempts" and "/" not in a.folder.name
+
+
+def test_windows_paths_are_redacted_in_native_and_json_escaped_forms():
+    paths = [
+        r"C:\Users\bob\private-holiday-video.mkv",
+        r"C:\Users\bob/private-holiday-video.mkv",
+        "C:/Users/bob/private-holiday-video.mkv",
+        json.dumps([r"C:\Users\bob\private-holiday-video.mkv"]),
+        json.dumps([r"C:\Users\Bob Smith\private-holiday-video.mkv"]),
+        r'"C:\Users\Bob Smith\private-holiday-video.mkv"',
+        r'"\\server\share\private-holiday-video.mkv"',
+    ]
+    for path in paths:
+        out = al.redact(f"error opening {path} failed")
+        assert "private-holiday-video" not in out, out
+        assert "Bob Smith" not in out, out
+        assert "error opening" in out and "failed" in out
+    assert json.loads(al.redact(paths[4])) == ["<path>"]
+
