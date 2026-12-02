@@ -960,11 +960,12 @@ class _Handler(BaseHTTPRequestHandler):
         state["activity"] = feed.snapshot()[-25:]
         jobs = self.server.link_jobs
         state["link_capabilities"] = jobs.capabilities() if jobs is not None else {"youtube": False, "magnet": False}
-        state["link_search_available"] = (jobs.search_available() if jobs is not None
-                                          and callable(getattr(jobs, "search_available", None))
+        discovery = jobs if jobs is not None else getattr(self.server, "link_readiness_provider", None)
+        state["link_search_available"] = (discovery.search_available() if discovery is not None
+                                          and callable(getattr(discovery, "search_available", None))
                                           else bool(state["link_capabilities"].get("youtube")))
-        state["magnet_search_available"] = bool(jobs is not None
-            and callable(getattr(jobs, "magnet_search_available", None)) and jobs.magnet_search_available())
+        state["magnet_search_available"] = bool(discovery is not None
+            and callable(getattr(discovery, "magnet_search_available", None)) and discovery.magnet_search_available())
         state["link_storage_available"] = jobs.storage_available() if jobs is not None else None
         provider = getattr(self.server, "link_readiness_provider", None)
         if provider is not None:
@@ -1597,22 +1598,28 @@ class _Handler(BaseHTTPRequestHandler):
             if not isinstance(values, dict):
                 return self._error(503, "Host appearance setting could not be saved")
             return self._send(200, {"ok": True, "settings": values})
-        if handler_name == "search_magnets":
+        if handler_name in {"search_magnets", "search_youtube"}:
             jobs = self.server.link_jobs
-            if jobs is None or not callable(getattr(jobs, "search_magnets", None)):
-                return self._error(503, "Archive search is unavailable in this room.")
+            provider = getattr(self.server, "link_readiness_provider", None)
             owner = self.server._session_key(self._cookie_token() or "")
+            target = jobs if jobs is not None else provider
+            search = getattr(target, handler_name, None)
+            unavailable = ("Magnet discovery is unavailable in this room."
+                           if handler_name == "search_magnets" else guest_messages.YOUTUBE_OFF)
+            if not callable(search):
+                return self._error(503, unavailable)
+            def cancelled():
+                return not self.server.session_key_active(owner)
             try:
-                return self._send(200, {"results": jobs.search_magnets(owner, body.get("q"))})
-            except link_acquisition.LinkError as exc:
-                return self._error(exc.status, exc.message)
-        if handler_name == "search_youtube":
-            jobs = self.server.link_jobs
-            if jobs is None:
-                return self._error(503, guest_messages.YOUTUBE_OFF)
-            owner = self.server._session_key(self._cookie_token() or "")
-            try:
-                return self._send(200, {"results": jobs.search_youtube(owner, body.get("q"))})
+                if cancelled():
+                    raise link_acquisition.LinkError(403, guest_messages.ACCESS_REMOVED)
+                # Read-only discovery can use a qualified HTTPS provider even
+                # if there is no peer-capable or storage-backed download worker.
+                results = (search(owner, body.get("q")) if jobs is not None
+                           else search(body.get("q"), cancelled))
+                if cancelled():
+                    raise link_acquisition.LinkError(403, guest_messages.ACCESS_REMOVED)
+                return self._send(200, {"results": results})
             except link_acquisition.LinkError as exc:
                 return self._error(exc.status, exc.message)
         if handler_name in {"link_jobs", "link_jobs_cancel", "link_jobs_retry"}:
@@ -3602,7 +3609,7 @@ function updateLinkControls(){
   const magnetSearch=$("magnetSearch"),magnetAvailability=$("magnetAvailability");
   if(magnetSearch&&magnetAvailability){
     magnetSearch.disabled=false;
-    magnetAvailability.textContent=linkCapabilities.magnet_search?"Search titles, artists and subjects across open films and audio.":"Magnet search needs a qualified local torrent worker and curl.";
+    magnetAvailability.textContent=linkCapabilities.magnet_search?(linkCapabilities.magnet?"Search titles, artists and subjects across open films and audio.":"Search and copy magnets now; no qualified download worker available."):"Magnet discovery needs a qualified HTTPS search worker and curl. Download readiness is separate.";
   }
   const input=$("linkInput"),consent=$("linkAuthorised"),button=$("linkSubmit"),label=$("linkAvailability");
   if(!input||!consent||!button||!label)return false;
@@ -4070,15 +4077,19 @@ function renderGlanceQueue(items,total){
   if(link.textContent!==text)link.textContent=text;
   if(link.getAttribute("aria-label")!==label)link.setAttribute("aria-label",label);
 }
-let magnetSettingsLoaded=false,magnetSettingsLoading=false;
+let magnetSettingsLoaded=false,magnetSettingsLoading=false,magnetDefaults=null;
 function renderMagnetSettings(data){
   const policy=data.policy,health=data.health||{};
+  if(data.defaults)magnetDefaults=data.defaults;
   if(!policy)return;
   $("magnetSettingArchive").checked=policy.archive;
   $("magnetSettingWebtorrent").checked=policy.webtorrent;
   $("magnetSettingDht").checked=policy.dht;
   $("magnetSettingLimit").value=String(policy.result_limit);
   $("magnetSettingTrackers").value=policy.trackers.join("\n");
+  renderMagnetHealth(health);
+}
+function renderMagnetHealth(health){
   for(const [key,id] of [["archive","magnetHealthArchive"],["webtorrent","magnetHealthWebtorrent"]]){
     const row=health[key];if(!row){$(id).textContent="";continue}
     const when=row.last_success?new Date(row.last_success*1000).toLocaleString():"Not yet verified";
@@ -4096,7 +4107,19 @@ async function loadMagnetSettings(){
   }catch(_){/* host can retry after the next room update */}
   finally{magnetSettingsLoading=false}
 }
-$("magnetSettingsDefaults").addEventListener("click",()=>renderMagnetSettings({policy:{archive:true,webtorrent:true,dht:true,result_limit:8,trackers:[]}}));
+$("magnetSettingsDefaults").addEventListener("click",()=>{if(magnetDefaults)renderMagnetSettings({policy:magnetDefaults})});
+$("magnetSettingsRefresh").addEventListener("click",async()=>{
+  if(!csrf||stalePage||lastRoom?.can_rename!==true||magnetSettingsLoading)return;
+  const session=csrf,button=$("magnetSettingsRefresh"),status=$("magnetSettingsStatus");
+  button.disabled=true;magnetSettingsLoading=true;
+  try{
+    const response=await fetch("/api/settings/magnets",{credentials:"same-origin",cache:"no-store",headers:clientHeaders});
+    const data=await response.json();
+    if(!response.ok)throw Error(data.error||"Provider health unavailable.");
+    if(session===csrf&&lastRoom?.can_rename===true){renderMagnetHealth(data.health||{});status.textContent="Provider health refreshed. Unsaved settings preserved."}
+  }catch(error){if(session===csrf)status.textContent=error.message||"Could not refresh provider health."}
+  finally{button.disabled=false;magnetSettingsLoading=false}
+});
 $("magnetSettingsForm").addEventListener("submit",async event=>{
   event.preventDefault();if(!csrf||stalePage||lastRoom?.can_rename!==true)return;
   const save=$("magnetSettingsSave"),status=$("magnetSettingsStatus"),session=csrf;
@@ -5928,7 +5951,7 @@ function syncMediaSession(s){
         const info=document.createElement("div"),title=document.createElement("strong"),meta=document.createElement("div");
         title.textContent=result.title||"Open media";meta.className="muted";
         const downloads=Number.isSafeInteger(result.downloads)?result.downloads.toLocaleString()+" Archive downloads":"";
-        meta.textContent=[result.source||"Internet Archive",result.creator||"",downloads,Number.isFinite(result.size)?(result.size/1048576).toFixed(0)+" MiB":""].filter(Boolean).join(" · ");
+        meta.textContent=[result.source||"Internet Archive",result.creator||"",downloads,"Seed count unverified",Number.isFinite(result.size)?(result.size/1048576).toFixed(0)+" MiB":""].filter(Boolean).join(" · ");
         info.append(title,meta);
         const source=document.createElement("a");
         if(typeof result.archive_id==="string"&&/^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$/.test(result.archive_id)){
@@ -5938,6 +5961,14 @@ function syncMediaSession(s){
         }
         const add=document.createElement("button");add.type="button";add.className="tiny";add.textContent="Download & add";
         const actions=document.createElement("div");actions.className="queue-actions";actions.append(add);
+        const copy=document.createElement("button");copy.type="button";copy.className="tiny secondary";copy.textContent="Copy magnet";
+        const link=document.createElement("input");link.type="text";link.readOnly=true;link.hidden=true;link.value="magnet:?xt=urn:btih:"+result.id;link.setAttribute("aria-label","Canonical magnet link");
+        copy.addEventListener("click",async()=>{
+          if(!current())return;
+          try{if(!navigator.clipboard)throw Error("Clipboard unavailable");await navigator.clipboard.writeText(link.value);if(current())status.textContent="Magnet copied."}
+          catch(_){if(current()){link.hidden=false;link.focus();link.select();status.textContent="Select and copy the magnet link."}}
+        });
+        actions.append(copy);info.append(link);
         const request_id="magnet-"+Date.now()+"-"+Math.random().toString(36).slice(2);
         add.addEventListener("click",async()=>{
           if(add.disabled||!current())return;
@@ -5952,7 +5983,7 @@ function syncMediaSession(s){
         });
         row.append(info,actions);out.append(row);
       }
-      status.textContent=out.children.length?out.children.length+" compatible open torrents. Check the licence and choose a download.":"No compatible openly licensed torrents found.";
+      status.textContent=out.children.length?out.children.length+" compatible open torrents. Check the licence and "+(linkCapabilities.magnet?"choose a download or copy a magnet.":"copy a magnet; no qualified download worker available."):"No compatible openly licensed torrents found.";
     }catch(err){if(current())status.textContent=err.message||"Magnet search unavailable."}
     finally{busy=false;if(pending)void drain()}
   }

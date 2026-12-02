@@ -801,9 +801,12 @@ class CommandProvider:
             raise LinkError(400, "Enter a search of 3 to 200 characters.")
         text = _search_text(value)
         if not self.magnet_search_available():
-            raise LinkError(503, "Archive search is unavailable in this room. Try again later.")
+            raise LinkError(503, "Magnet discovery is unavailable in this room. Try again later.")
+        policy = magnet_sources.Policy().read()
+        if not any(policy[key] for key in magnet_sources.ORIGINS):
+            raise LinkError(503, "Both magnet catalogues are disabled in host Settings.")
         return _archive_search_command(self.launcher, str(self.archive_curl), text, cancelled,
-                                       registry=magnet_sources.Registry(), policy=magnet_sources.Policy().read())
+                                       registry=magnet_sources.Registry(), policy=policy)
 
     def readiness_text(self, kind: str) -> str:
         row = self.readiness()[kind]

@@ -2409,3 +2409,37 @@ def test_magnet_settings_are_host_only_csrf_validated_and_persistent(rig, tmp_pa
     status, body, _ = rig.request("GET", path, cookie=host_cookie)
     assert status == 200 and decode(body)["policy"] == policy
     assert set(decode(body)["health"]) == {"archive", "webtorrent"}
+
+
+def test_qualified_discovery_without_download_jobs(rig):
+    class Discovery:
+        kinds = {"youtube", "magnet"}
+        tools = {}
+        probe = None
+        launcher = "/qualified"
+        def search_available(self):
+            return True
+        def magnet_search_available(self):
+            return True
+        def search_magnets(self, query, cancelled):
+            assert not cancelled()
+            return [{"id": "a" * 40, "title": query}]
+        def search_youtube(self, query, cancelled):
+            assert not cancelled()
+            return [{"id": "abcdefghijk", "title": query}]
+
+    rig.server.link_readiness_provider = Discovery()
+    assert rig.server.link_jobs is None
+    token, csrf, _ = rig.server.login("127.0.0.2", PIN, "Guest")
+    cookie = f"sc_portal_session={token}"
+    origin = f"http://{rig.host}"
+    status, body, _ = rig.request("GET", "/api/status", cookie=cookie)
+    state = decode(body)["state"]
+    assert status == 200 and state["magnet_search_available"] and state["link_search_available"]
+    assert state["link_capabilities"] == {"youtube": False, "magnet": False}
+    for path in ("/api/search/magnets", "/api/search/youtube"):
+        status, _, _ = rig.request("POST", path, {"q": "Open film"}, cookie=cookie, origin=origin)
+        assert status == 403
+        status, body, _ = rig.request("POST", path, {"q": "Open film"},
+                                      cookie=cookie, csrf=csrf, origin=origin)
+        assert status == 200 and decode(body)["results"][0]["title"] == "Open film"
