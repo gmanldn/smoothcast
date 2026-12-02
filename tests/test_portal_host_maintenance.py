@@ -57,6 +57,40 @@ def test_diagnostics_write_failure_and_concurrency(monkeypatch, tmp_path):
         hm._write_lock.release()
 
 
+def test_first_status_read_starts_a_check_only_while_the_runner_is_idle(monkeypatch):
+    import portal_update_http as http
+    import task_runtime
+    started = []
+
+    class Runtime:
+        def scope(self, **_kw): return "scope"
+        def submit(self, lane, scope, fn, *a):
+            started.append((lane, fn(None)))
+
+    monkeypatch.setattr(task_runtime, "shared", lambda: Runtime())
+    monkeypatch.setattr(hm, "release_notes", lambda: [])
+    monkeypatch.setattr(hm, "link_setup_status", lambda: {})
+    runs = []
+    state = {"state": "idle"}
+
+    class Runner:
+        def snapshot(self): return dict(state)
+        def check(self):
+            runs.append(1)
+            return {}
+
+    class H(_Handler):
+        client_address = ("192.168.1.9", 1)
+        def __init__(self):
+            super().__init__(False)
+            self.server.update_runner = Runner()
+        def _body(self): return {}
+
+    assert http.route(H(), "GET", "/api/update") and len(runs) == 1
+    state["state"] = "current"
+    assert http.route(H(), "GET", "/api/update") and len(runs) == 1, "settled runners are not re-checked"
+
+
 def test_update_route_serves_notes_and_routes_diagnostics(monkeypatch):
     import portal_update_http as http
     monkeypatch.setattr(hm, "release_notes", lambda: ["Faster seeks"])
