@@ -164,7 +164,7 @@ class DesktopIntegrationTests(unittest.TestCase):
 
     def test_default_install_wins_when_no_saved_location(self):
         target = self._installation(self.home / ".local/opt/SmoothCast")
-        self.assertEqual(desktop.registration_root(), target)
+        self.assertEqual(desktop.registration_root().resolve(), target.resolve())
 
     def test_installer_explicit_new_target_wins_before_pointer_commit(self):
         old = self._installation(self.home / "Old installation")
@@ -172,7 +172,7 @@ class DesktopIntegrationTests(unittest.TestCase):
         desktop.install(data_home=self.data_home, repair_pins=False, installer_target=True)
         entry = (self.data_home / "applications/local.cast-control.desktop").read_bytes()
         self.assertEqual(entry, desktop.desktop_entry(self.root / "sc.py"))
-        self.assertEqual(desktop.registration_root(), old)
+        self.assertEqual(desktop.registration_root().resolve(), old.resolve())
 
     def test_broken_saved_install_does_not_overwrite_existing_dock(self):
         desktop.install(data_home=self.data_home, repair_pins=False)
