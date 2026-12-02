@@ -58,7 +58,20 @@ in #535 records results.
   `setup/winsetup.bat` is never changed or migrated. Both can exist, which may
   show two Start Menu entries; remove each with its own method.
 - **Scope:** per-user only. A per-machine MSI is a different Windows Installer
-  context and is not an upgrade of this one.
+  context and is not an upgrade of this one. An all-users request (`ALLUSERS`)
+  and an install by the SYSTEM account are refused with a message before
+  anything changes; repair and removal of an existing install stay allowed.
+- **Damaged earlier copy:** every install and repair rewrites all files
+  (`REINSTALLMODE=amus`), and each SmoothCast subfolder (`_internal`, `ffmpeg`
+  and below) is emptied of files before the payload is copied and again on
+  removal. A stale DLL, a half-deleted folder or a file another tool modified
+  cannot survive a "successful" install. The install root itself is never
+  swept, because `INSTALLFOLDER` can be pointed at a folder holding your files.
+  A stale *subfolder* the payload does not know is left alone.
+- **Adverse-condition evidence:** `scripts/ci/msi_adverse_matrix.py` runs the
+  exact MSI on a hosted Windows worker over a damaged unregistered copy, through
+  a default repair (`/fomus`) after damage, through uninstall with files the app
+  created, and against a refused `ALLUSERS=1` install.
 
 The build script is the only supported builder; it never signs or publishes.
 The Windows lifecycle job reads the manifest from the checksummed frozen
