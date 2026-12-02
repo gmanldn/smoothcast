@@ -17,6 +17,7 @@ OWNER_CALLS = {
     "favourite_toggle": "_toggle_favourite",
     "history_clear": "_clear_watch_history",
     "queue_shuffle": "_shuffle_queue",
+    "receiver_pin_toggle": "_toggle_device_favourite",
 }
 
 
@@ -65,6 +66,20 @@ def apply(w, payload: dict) -> dict:
             return {**state(w.cfg), "target": {"path": str(path), "position": max(0.0, float(position))}}
         elif op in {"bookmark_add", "bookmark_open"}:
             _bookmark_change(w, op, payload)
+        elif op == "playlist_load":
+            items = payload.get("items")
+            if not isinstance(items, list) or not all(isinstance(i, str) for i in items):
+                raise PlaybackChoiceError("Choose a playlist from the list.")
+            additions = [item for item in items if item not in w.queue]
+            if additions:
+                w._enqueue(additions)
+            result = state(w.cfg)
+            result["playlist"] = {"added": len(additions), "skipped": int(payload.get("skipped") or 0)}
+            return result
+        elif op == "playlist_save":
+            result = state(w.cfg)
+            result["playlist"] = {"saved": _save_playlist(w, payload.get("folder"), payload.get("name"))}
+            return result
         elif op in OWNER_CALLS:
             getattr(w, OWNER_CALLS[op])()
         elif op == "bookmark_clear":
@@ -115,3 +130,28 @@ def _bookmark_change(w, op: str, payload: dict) -> None:
     if item["fingerprint"] != digest:
         raise PlaybackChoiceError(f"This bookmark belongs to {item['media']}; open that file first.")
     w.seek_to(item["position"])
+
+
+def _save_playlist(w, folder: object, name: object) -> str:
+    """Write the queue as an .m3u under an allowed folder; never replaces an existing file."""
+    import playlist_control
+    import portal_host_folders
+    if not w.queue:
+        raise PlaybackChoiceError("The queue is empty.")
+    if (not isinstance(name, str) or not name or len(name) > 120 or "/" in name or "\\" in name
+            or "\0" in name or name.startswith(".")):
+        raise PlaybackChoiceError("Use a plain file name such as smoothcast_playlist.m3u.")
+    if not name.lower().endswith((".m3u", ".m3u8")):
+        name += ".m3u"
+    try:
+        base = portal_host_folders.resolve_allowed(folder)
+    except portal_host_folders.FolderError as exc:
+        raise PlaybackChoiceError(str(exc)) from exc
+    target = base / name
+    if target.exists():
+        raise PlaybackChoiceError(f"{name} already exists there; choose another name.")
+    try:
+        playlist_control.save_playlist(target, list(w.queue))
+    except OSError as exc:
+        raise PlaybackChoiceError(f"Could not save the playlist ({exc.strerror or 'denied'}).") from exc
+    return name

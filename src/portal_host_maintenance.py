@@ -9,6 +9,7 @@ lands.
 """
 from __future__ import annotations
 
+import os
 import pathlib
 import threading
 
@@ -99,7 +100,8 @@ def browse_response(handler) -> None:
     import portal_host_folders
     try:
         handler._send(200, {"ok": True, **portal_host_folders.browse(
-            handler._body_cache.get("path"), files=handler._body_cache.get("files") is True)})
+            handler._body_cache.get("path"),
+            files=handler._body_cache.get("files") if handler._body_cache.get("files") in (True, "playlist") else False)})
     except portal_host_folders.FolderError as exc:
         handler._error(400, str(exc))
 
@@ -126,9 +128,21 @@ def playback_response(handler) -> None:
         return
     from portal_errors import PortalRequestError
     body = handler._body_cache
-    payload = {k: body[k] for k in ("op", "speed", "minutes", "index", "name") if k in body}
+    payload = {k: body[k] for k in ("op", "speed", "minutes", "index", "name", "path", "folder") if k in body}
     payload["_portal_auth_key"] = handler.server._session_key(handler._cookie_token() or "")
     try:
+        if payload.get("op") == "playlist_load":
+            import playlist_control
+            import portal_host_folders
+            try:
+                playlist = portal_host_folders.resolve_playlist_file(payload.pop("path", None))
+                loaded, skipped = playlist_control.load_playlist(playlist)
+            except (portal_host_folders.FolderError, playlist_control.PlaylistError) as exc:
+                handler._error(400, str(exc))
+                return
+            roots = portal_host_folders.roots()
+            inside = [p for p in loaded if any(portal_host_folders._inside(pathlib.Path(os.path.realpath(p)), r) for r in roots)]
+            payload.update(items=inside, skipped=skipped + len(loaded) - len(inside))
         if payload.get("op") in {"bookmark_add", "bookmark_open"}:
             import bookmarks
             target = handler.server.dispatch("host_playback", {**payload, "op": "bookmark_target"})["target"]
@@ -193,7 +207,8 @@ _PANEL = r"""<section id="hostMaintenance" class="preference-map" hidden aria-la
 <button id="hostFavouriteClear" type="button" class="secondary">Clear favourites</button></span></div>
 <div class="host-setting"><strong>Queue and history</strong>
 <span id="hostHousekeepStatus" class="field-hint" role="status">Shuffling reorders the queue; clearing never deletes files.</span>
-<span><button id="hostQueueShuffle" type="button" class="secondary">Shuffle queue</button>
+<span><button id="hostReceiverPin" type="button" class="secondary">Pin or unpin receiver</button>
+<button id="hostQueueShuffle" type="button" class="secondary">Shuffle queue</button>
 <button id="hostRecentsClear" type="button" class="secondary">Clear recent files</button>
 <button id="hostHistoryClear" type="button" class="secondary">Clear watch history</button></span></div>
 <div class="host-setting"><strong>Sleep timer</strong>
@@ -295,6 +310,7 @@ async function loadPlayback(){
   };
   document.getElementById("hostFavouriteToggle").addEventListener("click",()=>housekeep("favourite_toggle","Favourites updated."));
   document.getElementById("hostFavouriteClear").addEventListener("click",()=>housekeep("favourites_clear","Favourites cleared.","Clear all favourites?"));
+  document.getElementById("hostReceiverPin").addEventListener("click",()=>housekeep("receiver_pin_toggle","Receiver pin updated."));
   document.getElementById("hostQueueShuffle").addEventListener("click",()=>housekeep("queue_shuffle","Queue shuffled."));
   document.getElementById("hostRecentsClear").addEventListener("click",()=>housekeep("recents_clear","Recent files cleared.","Clear the recent files list?"));
   document.getElementById("hostHistoryClear").addEventListener("click",()=>housekeep("history_clear","Watch history cleared.","Clear watch history?"));

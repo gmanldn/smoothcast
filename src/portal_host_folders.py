@@ -58,6 +58,26 @@ def resolve_allowed(requested: object) -> Path:
     return real
 
 
+PLAYLIST_EXTS = {".m3u", ".m3u8"}
+
+
+def _file_exts(kind: object) -> set[str]:
+    import streamer
+    return PLAYLIST_EXTS if kind == "playlist" else streamer.SUBTITLE_EXTS
+
+
+def resolve_playlist_file(requested: object) -> Path:
+    """Resolve *requested* to an existing playlist under a browsable root, or refuse."""
+    if not isinstance(requested, str) or not requested or len(requested) > MAX_PATH or "\0" in requested \
+            or not os.path.isabs(requested):
+        raise FolderError("Choose a playlist from the list.")
+    real = Path(os.path.realpath(requested))
+    if real.suffix.lower() not in PLAYLIST_EXTS or not real.is_file() \
+            or not any(_inside(real, root) for root in roots()):
+        raise FolderError("Choose an existing .m3u or .m3u8 playlist.")
+    return real
+
+
 def resolve_subtitle_file(requested: object) -> Path:
     """Resolve *requested* to an existing subtitle file under a browsable root, or refuse."""
     import streamer
@@ -71,12 +91,13 @@ def resolve_subtitle_file(requested: object) -> Path:
     return real
 
 
-def browse(requested: object = None, files: bool = False) -> dict:
+def browse(requested: object = None, files: object = False) -> dict:
     """List sub-folders of *requested* (the home folder by default).
 
-    With ``files`` true, subtitle files (by extension) are listed too, so the host can pick one.
+    ``files`` is ``True``/``"subtitle"`` to list subtitle files too, or ``"playlist"`` to list
+    .m3u/.m3u8 playlists, so the host can pick one.
     """
-    import streamer
+    exts = _file_exts(files)
     base = resolve_allowed(requested) if requested else roots()[0]
     entries = []
     subtitles = []
@@ -92,7 +113,7 @@ def browse(requested: object = None, files: bool = False) -> dict:
             real = Path(os.path.realpath(child))
             if not any(_inside(real, root) for root in roots()):
                 continue
-            if files and child.is_file() and real.suffix.lower() in streamer.SUBTITLE_EXTS:
+            if files and child.is_file() and real.suffix.lower() in exts:
                 if len(subtitles) < MAX_ENTRIES:
                     subtitles.append({"name": name, "path": str(real)})
                 continue
