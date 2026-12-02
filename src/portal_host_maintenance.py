@@ -1,0 +1,130 @@
+"""Host-only maintenance routes that the native Preferences window offered (#2094).
+
+``POST /api/update {"action": "diagnostics"}`` writes the redacted diagnostics
+bundle on the SmoothCast computer (same writer as the desktop "Save diagnostics
+bundle" row); the host session only, guests get 403. ``GET /api/update`` carries
+the "What's new" list from the local changelog as ``notes``. The response never carries
+a host filesystem path, only the file name and a fixed description of where it
+lands.
+"""
+from __future__ import annotations
+
+import pathlib
+import threading
+
+_ROOT = pathlib.Path(__file__).resolve().parent.parent
+_write_lock = threading.Lock()
+
+
+def _is_host(handler) -> bool:
+    server = handler.server
+    try:
+        return bool(server.session_key_is_host(server._session_key(handler._cookie_token() or "")))
+    except Exception:  # noqa: BLE001 - an unreadable session is never the host
+        return False
+
+
+def write_diagnostics() -> dict:
+    """Write the bundle; one at a time so repeated clicks cannot pile up writers."""
+    import diagnose_bundle
+    import paths
+    if not _write_lock.acquire(blocking=False):
+        return {"ok": False, "status": 409, "error": "A diagnostics bundle is already being saved"}
+    try:
+        try:
+            saved = diagnose_bundle.write_default(paths.cache_dir(), paths.home())
+        except OSError as exc:
+            return {"ok": False, "status": 500,
+                    "error": f"Could not save: {exc.strerror or 'write failed'}"}
+        return {"ok": True, "status": 200, "file": saved.name,
+                "where": "the home folder on the SmoothCast computer",
+                "note": "Media paths and tokens are removed. Nothing is sent anywhere."}
+    finally:
+        _write_lock.release()
+
+
+def release_notes() -> list[str]:
+    import update_release_notes
+    return update_release_notes.load(_ROOT)
+
+
+def diagnostics_response(handler) -> None:
+    """Answer ``POST /api/update {action: diagnostics}`` for the host session only."""
+    if not _is_host(handler):
+        handler._error(403, "Only the host computer can use this")
+        return
+    result = write_diagnostics()
+    if result.pop("ok"):
+        handler._send(result.pop("status"), {"ok": True, **result})
+    else:
+        handler._error(result["status"], result["error"])
+
+
+def panel_html() -> str:
+    """Host-only buttons for the Settings pane; revealed with the host controls."""
+    return _PANEL
+
+
+_PANEL = r"""<section id="hostMaintenance" class="preference-map" hidden aria-labelledby="hostMaintenanceHeading">
+<h4 id="hostMaintenanceHeading">Maintenance</h4>
+<div class="host-setting"><strong>Current version</strong>
+<span id="hostUpdateStatus" class="field-hint" role="status">Not checked yet.</span>
+<span><button id="hostUpdateCheck" type="button" class="secondary">Check now</button>
+<button id="hostUpdateApply" type="button" hidden>Update and restart</button></span></div>
+<div class="host-setting"><strong>Save diagnostics bundle</strong>
+<button id="hostDiagnosticsSave" type="button" class="secondary">Save</button>
+<span class="field-hint">Writes recent cast attempts and timings to the home folder on the SmoothCast computer with media paths and tokens removed. Nothing is sent anywhere.</span></div>
+<details id="hostReleaseNotes" class="host-setting"><summary><strong>What's new</strong> <span class="field-hint">Recent changes in this build</span></summary>
+<ul id="hostReleaseNotesList"><li class="empty">Loading…</li></ul></details>
+<p id="hostMaintenanceStatus" class="field-hint" role="status" aria-live="polite"></p>
+<script type="text/javascript">
+(()=>{
+const box=document.getElementById("hostMaintenance"),gate=document.getElementById("hostSettingsControls");
+if(!box||!gate)return;
+const status=document.getElementById("hostMaintenanceStatus"),list=document.getElementById("hostReleaseNotesList");
+const upStatus=document.getElementById("hostUpdateStatus"),upCheck=document.getElementById("hostUpdateCheck"),upApply=document.getElementById("hostUpdateApply");
+let loaded=false,poll=0;
+function showUpdate(d){
+  upStatus.textContent=(d.message||"Not checked yet.")+(d.channel?" Channel: "+d.channel+".":"");
+  upApply.hidden=!(d.state==="available"&&d.can_start);
+  upCheck.disabled=d.state==="updating"||d.state==="restarting";
+}
+async function loadUpdate(){
+  try{
+    const r=await fetch("/api/update",{credentials:"same-origin",cache:"no-store",headers:clientHeaders});
+    const d=await r.json();if(!r.ok)throw Error(d.error||"Update status is unavailable");
+    showUpdate(d);
+    if(!loaded){loaded=true;list.replaceChildren(...(d.notes&&d.notes.length?d.notes:["No release notes in this build."]).map(text=>{const li=document.createElement("li");li.textContent=text;return li}))}
+    return d;
+  }catch(error){upStatus.textContent=error.message||"Update status is unavailable"}
+}
+function sync(){box.hidden=gate.hidden;if(!gate.hidden)void loadUpdate()}
+new MutationObserver(sync).observe(gate,{attributes:true,attributeFilter:["hidden"]});sync();
+upCheck.addEventListener("click",async()=>{
+  upCheck.disabled=true;upStatus.textContent="Checking for updates… playback is not interrupted.";
+  try{
+    await post("/api/update",{action:"check"});
+    for(let n=0;n<30;n++){await new Promise(done=>setTimeout(done,2000));const d=await loadUpdate();if(d&&d.state!=="checking")break}
+  }catch(error){upStatus.textContent=error.message||"Could not check for updates."}
+  finally{upCheck.disabled=false}
+});
+upApply.addEventListener("click",async()=>{
+  upApply.disabled=true;
+  try{
+    let d=await post("/api/update",{});
+    if(d.needs_confirmation){if(!confirm(d.message+" Update anyway?")){return}d=await post("/api/update",{confirmed:true})}
+    upStatus.textContent=d.message||"Restarting SmoothCast…";setTimeout(()=>location.reload(),15000);
+  }catch(error){upStatus.textContent=error.message||"Could not update."}
+  finally{upApply.disabled=false}
+});
+const save=document.getElementById("hostDiagnosticsSave");
+save.addEventListener("click",async()=>{
+  save.disabled=true;status.textContent="Saving diagnostics bundle…";
+  try{
+    const d=await post("/api/update",{action:"diagnostics"});
+    status.textContent="Saved "+d.file+" in "+d.where+". "+d.note;
+  }catch(error){status.textContent=error.message||"Could not save the diagnostics bundle."}
+  finally{save.disabled=false}
+});
+})();
+</script></section>"""

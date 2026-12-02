@@ -1,0 +1,79 @@
+"""Host-only diagnostics and release-notes routes (#2094)."""
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import portal_host_maintenance as hm
+
+
+class _Handler:
+    def __init__(self, host=True):
+        self.server = SimpleNamespace(session_key_is_host=lambda key: host,
+                                      _session_key=lambda token: "k")
+        self.sent = []
+        self.errors = []
+
+    def _authorized(self, *a, **k): return True
+    def _throttle(self, *a, **k): return False
+    def _cookie_token(self): return "t"
+    def _send(self, status, payload): self.sent.append((status, payload))
+    def _error(self, status, message): self.errors.append((status, message))
+
+
+def test_guest_is_denied_diagnostics(monkeypatch):
+    monkeypatch.setattr(hm, "write_diagnostics", lambda: (_ for _ in ()).throw(AssertionError("ran")))
+    handler = _Handler(host=False)
+    hm.diagnostics_response(handler)
+    assert handler.errors == [(403, "Only the host computer can use this")] and not handler.sent
+
+
+def test_host_diagnostics_reports_file_name_never_a_path(monkeypatch, tmp_path):
+    import diagnose_bundle
+    import paths
+    saved = tmp_path / "smoothcast-diagnostics-1.json"
+    monkeypatch.setattr(diagnose_bundle, "write_default", lambda root, dest: saved)
+    monkeypatch.setattr(paths, "cache_dir", lambda: tmp_path)
+    monkeypatch.setattr(paths, "home", lambda: tmp_path)
+    handler = _Handler()
+    hm.diagnostics_response(handler)
+    (status, body), = handler.sent
+    assert status == 200 and body["file"] == saved.name
+    assert str(tmp_path) not in repr(body)
+
+
+def test_diagnostics_write_failure_and_concurrency(monkeypatch, tmp_path):
+    import diagnose_bundle
+    import paths
+    monkeypatch.setattr(paths, "cache_dir", lambda: tmp_path)
+    monkeypatch.setattr(paths, "home", lambda: tmp_path)
+    def boom(root, dest): raise OSError(13, "denied", "/secret/path")
+    monkeypatch.setattr(diagnose_bundle, "write_default", boom)
+    failed = hm.write_diagnostics()
+    assert failed["status"] == 500 and "/secret" not in failed["error"]
+    assert hm._write_lock.acquire(blocking=False)
+    try:
+        assert hm.write_diagnostics()["status"] == 409
+    finally:
+        hm._write_lock.release()
+
+
+def test_update_route_serves_notes_and_routes_diagnostics(monkeypatch):
+    import portal_update_http as http
+    monkeypatch.setattr(hm, "release_notes", lambda: ["Faster seeks"])
+    monkeypatch.setattr(hm, "write_diagnostics", lambda: {"ok": True, "status": 200, "file": "f.json"})
+
+    class H(_Handler):
+        client_address = ("192.168.1.9", 1)
+        def __init__(self, body, host=True):
+            super().__init__(host)
+            self.server.update_runner = SimpleNamespace(snapshot=lambda: {"state": "idle"})
+            self._b = body
+        def _body(self): return self._b
+
+    get = H({})
+    assert http.route(get, "GET", "/api/update")
+    assert get.sent[0][1]["notes"] == ["Faster seeks"]
+    ok = H({"action": "diagnostics"})
+    assert http.route(ok, "POST", "/api/update") and ok.sent == [(200, {"ok": True, "file": "f.json"})]
+    denied = H({"action": "diagnostics"}, host=False)
+    assert http.route(denied, "POST", "/api/update") and denied.errors[0][0] == 403

@@ -31,6 +31,13 @@ EXEMPT = {
     "No extra folders": "empty-state label of the subtitle search folder list",
 }
 
+# Action rows (buttons, lists) served by the web Settings pane: native title -> element id.
+WEB_ACTIONS = {
+    "Save diagnostics bundle": "hostDiagnosticsSave",
+    "What's new": "hostReleaseNotesList",
+    "Current version": "hostUpdateCheck",
+}
+
 # Native rows with no writable web control yet. Delete the entry in the PR that
 # closes the gap. Never add one: new desktop rows must ship with a web control.
 KNOWN_GAPS = {
@@ -44,9 +51,6 @@ KNOWN_GAPS = {
     "External subtitle file": "subtitle file choose (#2094)",
     "Embedded subtitle track": "per-film embedded subtitle picker (#2094)",
     "Restore original colours": "reset picture preset (#2094)",
-    "Current version": "update status, check, cancel (#2094)",
-    "What's new": "release notes list (#2094)",
-    "Save diagnostics bundle": "diagnostics bundle route (#2094)",
     "Set up link isolation": "link isolation setup route (#2094)",
 }
 
@@ -73,7 +77,9 @@ def native_rows() -> set[str]:
 
 
 def writable_web_titles() -> set[str]:
-    return {control["title"] for control in settings_catalog.HOST_CONTROLS.values()}
+    html = settings_catalog.web_overview_html()
+    actions = {title for title, ident in WEB_ACTIONS.items() if f'id="{ident}"' in html}
+    return actions | {control["title"] for control in settings_catalog.HOST_CONTROLS.values()}
 
 
 def test_inventory_finds_the_native_rows():
@@ -96,3 +102,9 @@ def test_known_gaps_are_real_and_shrink_only():
     closed = set(KNOWN_GAPS) & writable_web_titles()
     assert not closed, "delete closed gaps from KNOWN_GAPS: " + ", ".join(sorted(closed))
     assert not set(EXEMPT) - rows, "EXEMPT lists rows that no longer exist"
+
+
+def test_web_actions_are_rendered_in_the_settings_pane():
+    html = settings_catalog.web_overview_html()
+    for title, ident in WEB_ACTIONS.items():
+        assert f'id="{ident}"' in html, f"{title}: #{ident} missing from the web Settings pane"
