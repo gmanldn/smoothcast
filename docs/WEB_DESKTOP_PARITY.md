@@ -71,6 +71,7 @@ control. The gap list is empty when the web UI can replace the native window.
 - Per-film soundtrack and embedded subtitle choices are the player's Soundtrack and Subtitles pickers (`#audioTrackJump`, `#subtitleTrackJump`).
 - Lip-sync: Audio earlier/later/reset buttons (`#audioDelayEarlier`, `#audioDelayLater`, `#audioDelayReset`) drive the fenced `audio_delay` command and appear when `can_adjust_audio_delay` is published (#2036).
 - Playback speed, the sleep timer and bookmarks (add, open, clear) are host-only controls in the Settings pane (`#hostSpeed`, `#hostSleep`, `#hostBookmarkList`, `portal_host_playback`); bookmark film hashing runs off the owner thread.
+- `tests/test_menu_item_inventory.py` ratchets the native app menu: every item maps to a web control, an exemption or a shrink-only known gap (#2094).
 - Host file locations (library folders, buffering/upload storage, subtitle search,
   folders, and one external subtitle file) are editable by the host session in the web Folders section, through a
   server-side directory browser limited to the home folder and mount points
