@@ -97,6 +97,7 @@ def test_apply_merges_only_watch_state_into_settings(tmp_path, monkeypatch):
     config = xdg / "cast-control/config.json"
     config.write_text(json.dumps({"quality": "720p", "custom_key": [1, 2]}), encoding="utf-8")
     monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg))
+    monkeypatch.setenv("APPDATA", str(xdg))  # the config root on Windows
     media = library(tmp_path, LOCAL)
     args = ["plex", str(FIXTURES / "plex_library.csv"), "--media", str(media), "--apply"]
     assert importers.main(args) == 0
