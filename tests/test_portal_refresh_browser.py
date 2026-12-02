@@ -44,7 +44,7 @@ def test_refresh_reveals_hydrated_queue_once_and_keeps_route():
                 # Start a fresh document with a deterministic slow first snapshot.
                 # Observe actual computed visibility on every animation frame,
                 # including before the application attaches its event handlers.
-                page.add_init_script("""() => {
+                page.add_init_script("""(() => {
                   window.refreshFrames = [];
                   function sample() {
                     const visible = id => {
@@ -64,7 +64,7 @@ def test_refresh_reveals_hydrated_queue_once_and_keeps_route():
                     requestAnimationFrame(sample);
                   }
                   requestAnimationFrame(sample);
-                }""")
+                })()""")
                 delayed = False
 
                 def delay_first_status(route):
