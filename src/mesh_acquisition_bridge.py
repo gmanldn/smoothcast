@@ -217,7 +217,8 @@ class AcquisitionBridge:
                         and m.status == membership.ALIVE), None)
         failed = []
         if error:
-            failed.append(f"rpc error {type(error).__name__}")
+            # The RPC layer reports short codes ("failed", "protocol", ...), never payloads.
+            failed.append("rpc error " + (error[:40] if isinstance(error, str) else type(error).__name__))
         if not isinstance(value, dict):
             failed.append("reply is not an object")
         else:
