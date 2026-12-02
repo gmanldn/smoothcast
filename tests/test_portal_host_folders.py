@@ -25,7 +25,9 @@ def home(tmp_path, monkeypatch):
 def test_browse_lists_only_visible_folders_inside_roots(home):
     top = hf.browse(None)
     real_home = os.path.realpath(home)  # Windows temp dirs use 8.3 short names
-    assert top["path"] == real_home and top["parent"] is None
+    assert top["path"] == real_home
+    if os.name != "nt":  # on Windows the home sits under a drive root, which is itself a root
+        assert top["parent"] is None
     assert [f["name"] for f in top["folders"]] == ["Films", "Music"]
     inner = hf.browse(str(home / "Films"))
     assert inner["parent"] == real_home and [f["name"] for f in inner["folders"]] == ["Action"]

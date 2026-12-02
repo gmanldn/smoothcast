@@ -27,7 +27,8 @@ def test_ten_item_queue_order_round_trips_without_session_data(tmp_path):
     assert result.unavailable == 0
     raw = json.loads(checkpoint.read_text(encoding="utf-8"))
     assert set(raw) == {"schema_version", "items"}
-    assert stat.S_IMODE(checkpoint.stat().st_mode) == 0o600
+    if os.name != "nt":  # POSIX permission bits do not exist on Windows
+        assert stat.S_IMODE(checkpoint.stat().st_mode) == 0o600
     if os.name != "nt":
         assert stat.S_IMODE(checkpoint.parent.stat().st_mode) == 0o700
 

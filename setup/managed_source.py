@@ -90,7 +90,8 @@ def export_manifest(repo: Path, commit: str, scratch: Path,
     archive = Path(scratch) / "candidate.tar"
     try:
         with archive.open("wb") as sink:
-            result = subprocess.run(["git", "-C", str(repo), "archive", "--format=tar", commit],
+            result = subprocess.run(["git", "-c", "core.autocrlf=false", "-c", "core.eol=lf", "-C", str(repo),
+                                     "archive", "--format=tar", commit],
                                     stdout=sink, stderr=subprocess.PIPE, timeout=timeout,
                                     stdin=subprocess.DEVNULL, env=_git_env(), check=False)
     except (OSError, subprocess.SubprocessError) as exc:
