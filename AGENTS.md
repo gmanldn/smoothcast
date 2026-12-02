@@ -2,7 +2,7 @@
 
 Python 3.10+, GTK4/libadwaita, Cast/DLNA. Route tasks via
 `python3 scripts/agent_context.py route <task-or-path>` and the
-[handbook](docs/agents/README.md); [Issues](docs/ISSUES.md) are authoritative
+[handbook](docs/agents/README.md); [GitHub Issues](docs/ISSUES.md) are authoritative
 with the full [reference](docs/AGENT_REFERENCE.md).
 
 ## Transport and lifecycle (P0)
