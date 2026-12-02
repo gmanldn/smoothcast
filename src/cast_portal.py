@@ -156,6 +156,7 @@ class PortalController:
         entry, w._entry_name = getattr(w, "_entry_name", None), None
         current, w._portal = getattr(w, "_portal", None), None
         goodbye = None
+        scope = None
         deadline = 0.0
         if entry is not None:
             if current is not None and getattr(w, "_closing", False):
@@ -167,7 +168,9 @@ class PortalController:
 
                 deadline = time.monotonic() + 0.3
                 runtime = task_runtime.shared()
-                scope = runtime.scope(deadline=0.3)
+                # No wall-clock deadline: submit() returns None for a cancelled
+                # scope, which would silently drop the goodbye on a busy runtime.
+                scope = runtime.scope()
                 w._entry_close_scope = scope
                 goodbye = runtime.submit("network", scope, lambda _scope: close_entry())
                 if goodbye is None:
@@ -201,6 +204,8 @@ class PortalController:
                     goodbye.result(timeout=max(0.0, deadline - time.monotonic()))
                 except FutureTimeoutError:
                     _status_log("SmoothCast entry-name shutdown timed out")
+            if scope is not None:
+                scope.cancel()
         if hasattr(w, "portal_url_label"):
             w.portal_status_label.set_text("Portal stopped")
             w.portal_copy_button.set_sensitive(False)
