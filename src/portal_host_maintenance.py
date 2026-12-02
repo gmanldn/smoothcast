@@ -119,7 +119,23 @@ def folders_response(handler) -> None:
         handler._error(exc.status, str(exc))
 
 
+def playback_response(handler) -> None:
+    """Answer ``POST /api/update {action: playback, op, ...}`` through the app owner."""
+    if not _is_host(handler):
+        handler._error(403, "Only the host computer can use this")
+        return
+    from portal_errors import PortalRequestError
+    body = handler._body_cache
+    payload = {k: body[k] for k in ("op", "speed", "minutes") if k in body}
+    payload["_portal_auth_key"] = handler.server._session_key(handler._cookie_token() or "")
+    try:
+        handler._send(200, {"ok": True, **handler.server.dispatch("host_playback", payload)})
+    except PortalRequestError as exc:
+        handler._error(exc.status, str(exc))
+
+
 ACTIONS = {
+    "playback": "playback_response",
     "link_setup": "link_setup_response",
     "diagnostics": "diagnostics_response",
     "browse": "browse_response",
@@ -150,6 +166,12 @@ _PANEL = r"""<section id="hostMaintenance" class="preference-map" hidden aria-la
 <span id="hostUpdateStatus" class="field-hint" role="status">Not checked yet.</span>
 <span><button id="hostUpdateCheck" type="button" class="secondary">Check now</button>
 <button id="hostUpdateApply" type="button" hidden>Update and restart</button></span></div>
+<div class="host-setting"><strong>Playback speed</strong>
+<span class="field-hint">Changing speed during a cast restarts it at the same position.</span>
+<select id="hostSpeed" aria-label="Playback speed"></select></div>
+<div class="host-setting"><strong>Sleep timer</strong>
+<span id="hostSleepStatus" class="field-hint" role="status"></span>
+<select id="hostSleep" aria-label="Sleep timer"></select></div>
 <div class="host-setting"><strong>Set up link isolation</strong>
 <span id="hostLinkSetupStatus" class="field-hint" role="status">Installs the bundled launcher and attack-tests it. Nothing is enabled for guests.</span>
 <button id="hostLinkSetup" type="button" class="secondary">Set up</button></div>
@@ -218,6 +240,21 @@ function addPictureReset(){
   });
 }
 if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",addPictureReset);else addPictureReset();
+async function loadPlayback(){
+  const speed=document.getElementById("hostSpeed"),sleep=document.getElementById("hostSleep"),note=document.getElementById("hostSleepStatus");
+  if(!speed||!sleep)return;
+  const apply=d=>{
+    speed.replaceChildren(...d.speeds.map(v=>{const o=document.createElement("option");o.value=String(v);o.textContent=v+"x";o.selected=v===d.speed;return o}));
+    if(!d.speeds.includes(d.speed)){const o=document.createElement("option");o.value=String(d.speed);o.textContent=d.speed+"x";o.selected=true;speed.append(o)}
+    sleep.replaceChildren(...d.sleep_choices.map(m=>{const o=document.createElement("option");o.value=String(m);o.textContent=m?m+" min":"Off";o.selected=m===0?d.sleep_minutes_left===0:m===d.sleep_minutes_left;return o}));
+    if(d.sleep_minutes_left&&!d.sleep_choices.includes(d.sleep_minutes_left)){const o=document.createElement("option");o.value="";o.textContent=d.sleep_minutes_left+" min left";o.selected=true;o.disabled=true;sleep.append(o)}
+    note.textContent=d.sleep_minutes_left?"Stops playback in about "+d.sleep_minutes_left+" min.":"Off.";
+  };
+  const run=async body=>{try{apply(await post("/api/update",{action:"playback",...body}))}catch(error){note.textContent=error.message||"Could not change that."}};
+  speed.addEventListener("change",()=>run({op:"speed_set",speed:Number(speed.value)}));
+  sleep.addEventListener("change",()=>{if(sleep.value!=="")run({op:"sleep_set",minutes:Number(sleep.value)})});
+  await run({op:"state"});
+}
 function addAudioSync(){
   const row=document.getElementById("audioTrackRow");
   if(!row||document.getElementById("audioDelayRow"))return;
@@ -256,6 +293,7 @@ function addSettingsSearch(){
   });
 }
 addSettingsSearch();
+void loadPlayback();
 linkButton.addEventListener("click",async()=>{
   linkButton.disabled=true;linkStatus.textContent="Testing isolation… this takes a few seconds.";
   try{
