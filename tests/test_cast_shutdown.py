@@ -302,6 +302,55 @@ class GuardTests(unittest.TestCase):
         portal.server.shutdown.assert_called_once()
         portal.server.server_close.assert_called_once()
 
+    def test_entry_name_goodbye_is_admitted_without_a_wall_clock_deadline(self):
+        """A busy runtime must not silently drop the goodbye (#2090).
+
+        ``submit`` returns ``None`` once its scope is cancelled. With a wall-clock
+        deadline on the admission scope, a runtime lock held past that deadline
+        cancelled the scope before the task was accepted, and only the portal
+        goodbye ran.
+        """
+        runtime = task_runtime.shared()
+        entry_zeroconf, portal_zeroconf = mock.Mock(), mock.Mock()
+        starts: list[float] = []
+
+        def unregister(_info):
+            starts.append(time.monotonic())
+
+        for zeroconf in (entry_zeroconf, portal_zeroconf):
+            zeroconf.unregister_service.side_effect = unregister
+        entry = EntryName("127.0.0.1", 12345,
+                          zeroconf_factory=lambda _ip: entry_zeroconf,
+                          info_factory=mock.Mock())
+        entry.apply(True)
+        portal = Portal.__new__(Portal)
+        portal.peers = None
+        portal._zeroconf, portal._service_info = portal_zeroconf, object()
+        portal.thread = SimpleNamespace(is_alive=lambda: True, join=mock.Mock())
+        portal.server = mock.Mock(uploads=None)
+        obj = window()
+        obj._closing = True
+        obj._entry_name, obj._portal = entry, portal
+
+        deadlines: list[object] = []
+        real_scope = runtime.scope
+
+        def spy(deadline=None):
+            deadlines.append(deadline)
+            return real_scope(deadline)
+
+        with mock.patch.object(runtime, "scope", spy), mock.patch("cast_mesh.stop"):
+            obj._stop_portal()
+
+        self.assertTrue(deadlines)
+        self.assertIsNone(deadlines[0], "entry-name admission used a wall-clock deadline")
+        limit = time.monotonic() + 2.0
+        while len(starts) < 2 and time.monotonic() < limit:
+            time.sleep(0.01)
+        self.assertEqual(len(starts), 2)
+        for zeroconf in (entry_zeroconf, portal_zeroconf):
+            zeroconf.unregister_service.assert_called_once()
+
     def test_portal_rebind_closes_entry_before_stopping_server(self):
         obj = window()
         order = []

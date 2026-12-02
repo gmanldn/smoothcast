@@ -54,7 +54,13 @@ class ReleaseIdentityMonotonicityTests(unittest.TestCase):
             except (guard.VersionHistoryError, subprocess.CalledProcessError):
                 continue                      # historical or unreadable format: not our window
             date = self._when(self._git("show", "-s", "--format=%cI", revision))
-            builds.append((version, date, commit_identity.codename(revision)))
+            label = f"v{version[0]}.{version[1]}.{version[2]}"
+            # The word a released build displays is release_codename: its weapon is
+            # PATCH-derived, so it is distinct for every build in the window.
+            # codename() alone is a finite SHA alias (64 x 64 shapes): over a
+            # 40-draw window it collides by birthday luck and is not the released
+            # word. See commit_identity.release_codename.
+            builds.append((version, date, commit_identity.release_codename(label, revision)))
         return builds
 
     def test_released_builds_advance_in_version_date_and_word(self):
