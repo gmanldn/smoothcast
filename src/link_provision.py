@@ -7,11 +7,13 @@ nothing is enabled for guests until the owner turns a provider on. GTK-free.
 """
 from __future__ import annotations
 
+import hashlib
 import os
 from pathlib import Path
 import shlex
 import shutil
 import sys
+import tempfile
 
 _SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "link_sandbox_bwrap.py"
 
@@ -44,14 +46,28 @@ def install() -> tuple[bool, str]:
     if reason:
         return False, reason
     path = wrapper_path()
-    body = f"#!/bin/sh\nexec {shlex.quote(sys.executable)} {shlex.quote(str(_SCRIPT))} \"$@\"\n"
+    tmp = None
     try:
+        # Bind cached qualification to the actual bundled policy, not just the
+        # wrapper text. Preserve an unchanged wrapper across room restarts.
+        policy = hashlib.sha256(_SCRIPT.read_bytes() +
+                                (_SCRIPT.parent.parent / "src" / "link_egress.py").read_bytes()).hexdigest()
+        body = (f"#!/bin/sh\n# SmoothCast policy {policy}\n"
+                f"exec {shlex.quote(sys.executable)} {shlex.quote(str(_SCRIPT))} \"$@\"\n")
         path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_name(path.name + ".tmp")
-        tmp.write_text(body, encoding="utf-8")
+        if path.is_file() and not path.is_symlink() and os.access(path, os.X_OK):
+            if path.read_text(encoding="utf-8") == body:
+                return True, str(path)
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
+                                         prefix=".link-sandbox-", delete=False) as handle:
+            tmp = Path(handle.name)
+            handle.write(body)
         tmp.chmod(0o700)
         os.replace(tmp, path)
-    except OSError as exc:
-        return False, f"could not write {path}: {exc.strerror or exc}"
+    except (OSError, UnicodeError) as exc:
+        return False, f"could not write launcher: {exc}"
+    finally:
+        if tmp is not None:
+            tmp.unlink(missing_ok=True)
     return True, str(path)
 

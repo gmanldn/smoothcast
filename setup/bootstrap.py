@@ -550,6 +550,23 @@ def install_link_tools(target: str, env: dict[str, str], *, check: bool = False)
         "an owner-configured isolated worker is still required.")
 
 
+def install_link_search_tools(env: dict[str, str]) -> None:
+    """Default Linux search prerequisites from the trusted native repository."""
+    packages = {"yt-dlp": "yt-dlp", "curl": "curl", "bwrap": "bubblewrap"}
+    missing = [package for command, package in packages.items()
+               if not shutil.which(command, path=env.get("PATH"))]
+    if not missing:
+        return
+    manager = manager_for_linux()
+    if manager not in LINUX_PACKAGES:
+        raise SetupError("No supported Linux package manager for search tools.")
+    command = ([manager, "-S", "--needed", "--noconfirm"] if manager == "pacman"
+               else [manager, "install", "-y"])
+    checked_run(privileged([*command, *missing]), env=env)
+    if any(not shutil.which(tool, path=env.get("PATH")) for tool in packages):
+        raise SetupError("Search tool installation incomplete.")
+
+
 class _DeferredInterrupt:
     """Defer Ctrl+C until setup reaches a rollback-safe boundary."""
 
@@ -720,6 +737,12 @@ def main(argv: list[str] | None = None) -> int:
         python, env = install(check=args.check)
         if args.link_tools:
             install_link_tools(args.target, env, check=args.check)
+        if args.target == "linux" and not args.check:
+            try:
+                install_link_search_tools(env)
+            except SetupError as exc:
+                # Local casting remains usable on restricted/unsupported hosts.
+                say(f"External search prerequisites unavailable: {exc}")
         isolated = ensure_venv(python, env, check=args.check)
         if not args.check:
             native_runtime.save(VENV, target=args.target, native_python=python, env=env)
