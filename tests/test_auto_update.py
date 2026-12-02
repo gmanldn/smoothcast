@@ -5,6 +5,8 @@ import sys
 import time
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "setup"))
 import auto_update as A  # noqa: E402
@@ -46,6 +48,7 @@ def test_cadence_is_five_minutes_with_bounded_backoff():
     assert A.next_delay(99, rng=lambda: 1) == 3660       # capped at 3600 plus jitter
 
 
+@pytest.mark.skipif(os.name == "nt", reason="managed-generation updater is a POSIX/systemd flow")
 def test_automatic_update_requires_explicit_consent_and_fails_closed(tmp_path, monkeypatch):
     config_root = tmp_path / "config"
     monkeypatch.setenv("XDG_CONFIG_HOME", str(config_root))
@@ -242,6 +245,7 @@ def test_stage_candidate_accepts_unsigned_exact_sha(tmp_path):
     assert not [p for p in tmp_path.iterdir() if p.name.startswith(".stage-")]   # scratch cleaned
 
 
+@pytest.mark.skipif(os.name == "nt", reason="managed-generation updater is a POSIX/systemd flow")
 def test_stage_metadata_tracks_only_the_current_stage(tmp_path):
     A.stage_candidate(tmp_path, TIP, run=_clone_runner(TIP))
     marker = tmp_path / "staged.json"
@@ -384,6 +388,7 @@ def test_cycle_skips_source_checkouts(tmp_path):
 
 # ---- wiring ---------------------------------------------------------------------------------
 
+@pytest.mark.skipif(os.name == "nt", reason="managed-generation updater is a POSIX/systemd flow")
 def test_unit_files_are_five_minute_oneshot_that_does_not_kill_children(tmp_path):
     units = A.unit_files(tmp_path, "/usr/bin/python3")
     service, timer = units["smoothcast-update.service"], units["smoothcast-update.timer"]
@@ -651,6 +656,7 @@ def test_forward_only_guard_blocks_downgrade_and_allows_unknown(tmp_path):
     assert not A.is_forward(tmp_path, "b" * 40, TIP, run=bad)
 
 
+@pytest.mark.skipif(os.name == "nt", reason="managed-generation updater is a POSIX/systemd flow")
 def test_install_build_runs_bootstrap_with_install_dir_and_verifies(monkeypatch, tmp_path):
     import types
     seen = {}
@@ -1177,6 +1183,7 @@ def _green_probe(monkeypatch):
     monkeypatch.setattr(managed_probe, "default_probe", lambda _release, **_kw: True)
 
 
+@pytest.mark.skipif(os.name == "nt", reason="managed-generation updater is a POSIX/systemd flow")
 def test_install_generation_stages_and_activates_on_the_shared_runtime(tmp_path, monkeypatch):
     import managed_activation
     repo, tip = _candidate_repo(tmp_path)
@@ -1190,6 +1197,7 @@ def test_install_generation_stages_and_activates_on_the_shared_runtime(tmp_path,
     assert not (installed / "src").exists()  # the flat tree is never touched
 
 
+@pytest.mark.skipif(os.name == "nt", reason="managed-generation updater is a POSIX/systemd flow")
 def test_install_generation_preserves_flat_install_and_user_state(tmp_path, monkeypatch):
     import managed_activation
 
@@ -1223,6 +1231,7 @@ def test_install_generation_preserves_flat_install_and_user_state(tmp_path, monk
     assert active["runtime"]["python"] == str(runtime)
 
 
+@pytest.mark.skipif(os.name == "nt", reason="managed-generation updater is a POSIX/systemd flow")
 def test_install_generation_is_idempotent_for_the_active_generation(tmp_path, monkeypatch):
     import managed_activation
     repo, tip = _candidate_repo(tmp_path)
@@ -1279,6 +1288,7 @@ def test_install_update_keeps_the_flat_build_when_already_current(tmp_path, monk
     assert A.install_update(installed, tmp_path / "stage", tip, log=lambda _m: None)
 
 
+@pytest.mark.skipif(os.name == "nt", reason="managed-generation updater is a POSIX/systemd flow")
 def test_managed_running_commit_and_launched_app(tmp_path, monkeypatch):
     repo, tip = _candidate_repo(tmp_path)
     installed, runtime = _managed_install(tmp_path)
@@ -1293,6 +1303,7 @@ def test_managed_running_commit_and_launched_app(tmp_path, monkeypatch):
     assert A.launched_app(installed) == installed / "src" / "cast_control.py"
 
 
+@pytest.mark.skipif(os.name == "nt", reason="managed-generation updater is a POSIX/systemd flow")
 def test_gather_facts_reports_the_managed_generation_when_idle(tmp_path, monkeypatch):
     import types
     repo, tip = _candidate_repo(tmp_path)
@@ -1311,6 +1322,7 @@ def test_gather_facts_reports_the_managed_generation_when_idle(tmp_path, monkeyp
     assert facts["running_commit"] == tip and facts["primaries"] == 0
 
 
+@pytest.mark.skipif(os.name == "nt", reason="managed-generation updater is a POSIX/systemd flow")
 def test_failed_managed_switch_is_rolled_back_explicitly(tmp_path, monkeypatch):
     import types
     import managed_activation
@@ -1330,6 +1342,7 @@ def test_failed_managed_switch_is_rolled_back_explicitly(tmp_path, monkeypatch):
     assert managed_activation.pending_transaction(installed) is None
 
 
+@pytest.mark.skipif(os.name == "nt", reason="managed-generation updater is a POSIX/systemd flow")
 def test_rollback_managed_switch_ignores_other_commits(tmp_path, monkeypatch):
     import managed_activation
     repo, tip = _candidate_repo(tmp_path)
@@ -1342,6 +1355,7 @@ def test_rollback_managed_switch_ignores_other_commits(tmp_path, monkeypatch):
     assert managed_activation.read_active(installed)["current"] is None
 
 
+@pytest.mark.skipif(os.name == "nt", reason="managed-generation updater is a POSIX/systemd flow")
 def test_failed_managed_switch_keeps_state_when_a_node_is_running(tmp_path, monkeypatch):
     import types
     import managed_activation
@@ -1357,6 +1371,7 @@ def test_failed_managed_switch_keeps_state_when_a_node_is_running(tmp_path, monk
     assert managed_activation.pending_transaction(installed) is not None
 
 
+@pytest.mark.skipif(os.name == "nt", reason="managed-generation updater is a POSIX/systemd flow")
 def test_defer_managed_switch_requires_the_next_primary_to_acknowledge(tmp_path, monkeypatch):
     """The installer cannot stand in for the new primary's health receipt."""
     import managed_activation
@@ -1374,6 +1389,7 @@ def test_defer_managed_switch_requires_the_next_primary_to_acknowledge(tmp_path,
     assert managed_activation.read_active(installed)["current"] == tip
 
 
+@pytest.mark.skipif(os.name == "nt", reason="managed-generation updater is a POSIX/systemd flow")
 def test_defer_managed_switch_ignores_other_commits(tmp_path, monkeypatch):
     import managed_activation
     repo, tip = _candidate_repo(tmp_path)
@@ -1390,6 +1406,7 @@ def test_defer_managed_switch_is_a_noop_without_a_pending_switch(tmp_path):
     assert A.defer_managed_switch(installed, "a" * 40, log=lambda _m: None) is None
 
 
+@pytest.mark.skipif(os.name == "nt", reason="managed-generation updater is a POSIX/systemd flow")
 def test_idle_install_waits_for_a_primary_before_commit(tmp_path, monkeypatch):
     import types
     import managed_activation
@@ -1481,6 +1498,7 @@ def test_timer_without_verified_generation_remains_on_flat_updater(tmp_path, mon
     assert not calls
 
 
+@pytest.mark.skipif(os.name == "nt", reason="managed-generation updater is a POSIX/systemd flow")
 def test_prepare_generation_does_not_switch_active_reference(tmp_path, monkeypatch):
     import managed_activation
 
@@ -1570,6 +1588,7 @@ def test_automatic_cycle_defers_if_activation_journal_is_corrupt(tmp_path):
     assert any("unreadable activation state" in message for message in messages)
 
 
+@pytest.mark.skipif(os.name == "nt", reason="managed-generation updater is a POSIX/systemd flow")
 def test_managed_refusal_never_falls_back_to_flat_copy(tmp_path, monkeypatch):
     import managed_activation
 
@@ -1585,6 +1604,7 @@ def test_managed_refusal_never_falls_back_to_flat_copy(tmp_path, monkeypatch):
     assert managed_activation.read_active(installed)["current"] == tip
 
 
+@pytest.mark.skipif(os.name == "nt", reason="managed-generation updater is a POSIX/systemd flow")
 def test_managed_activation_error_cannot_trigger_flat_copy(tmp_path, monkeypatch):
     import managed_activation
 
@@ -1658,6 +1678,7 @@ def test_relaunch_is_skipped_when_no_desktop_session_is_visible(tmp_path, monkey
     assert launched == [] and reaped == []
 
 
+@pytest.mark.skipif(os.name == "nt", reason="managed-generation updater is a POSIX/systemd flow")
 def test_launcher_scan_matches_only_this_installation(tmp_path):
     installed = tmp_path / "app"
     (installed / "setup").mkdir(parents=True)
@@ -1690,6 +1711,7 @@ def test_stale_launchers_are_never_reaped_while_a_primary_runs(tmp_path, monkeyp
     assert killed == []
 
 
+@pytest.mark.skipif(os.name == "nt", reason="managed-generation updater is a POSIX/systemd flow")
 def test_unverifiable_active_generation_allows_the_flat_repair(tmp_path, monkeypatch):
     """#1805: an active.json that names a generation the launcher cannot run must
     not deadlock the updater; the flat tree is then the live build, so a flat
@@ -1842,6 +1864,7 @@ def test_notify_readiness_requires_socket(monkeypatch):
         A.signal_systemd_ready()
 
 
+@pytest.mark.skipif(os.name == "nt", reason="managed-generation updater is a POSIX/systemd flow")
 def test_notify_readiness_sends_from_helper(monkeypatch):
     import socket
     from unittest.mock import MagicMock
@@ -1905,6 +1928,7 @@ def test_pending_launch_checks_exact_generation_and_does_not_reap(tmp_path, monk
     assert calls == [tmp_path]
 
 
+@pytest.mark.skipif(os.name == "nt", reason="managed-generation updater is a POSIX/systemd flow")
 def test_managed_selection_preserves_verified_previous_generation(tmp_path, monkeypatch):
     import managed_activation
 
