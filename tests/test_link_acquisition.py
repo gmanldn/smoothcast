@@ -1305,3 +1305,40 @@ def test_archive_failure_preserves_verified_webtorrent_result(monkeypatch):
     results = acquisition._archive_search_command("launcher", "curl", "Open film", lambda: False)
     assert [row["id"] for row in results] == [digest]
     assert results[0]["source"] == "WebTorrent · Blender Foundation"
+
+
+def test_archive_search_covers_creators_subjects_and_exact_titles():
+    licence = "https://creativecommons.org/licenses/by/4.0/"
+    rows = [
+        {"identifier": "artist", "title": "Concert recording",
+         "creator": ["Open Orchestra"], "licenseurl": licence, "downloads": 100},
+        {"identifier": "subject", "title": "A documentary",
+         "subject": ["Open Orchestra"], "licenseurl": licence, "downloads": 500},
+        {"identifier": "exact", "title": "Open Orchestra",
+         "licenseurl": licence, "downloads": 1},
+        {"identifier": "unlicensed", "title": "Open Orchestra", "downloads": 10000},
+    ]
+    results = acquisition.archive_candidates(
+        json.dumps({"response": {"docs": rows}}).encode(), "Open Orchestra")
+    assert results[0]["archive_id"] == "exact"
+    assert {row["archive_id"] for row in results} == {"artist", "subject", "exact"}
+    assert next(row for row in results if row["archive_id"] == "artist")["creator"] == "Open Orchestra"
+
+
+def test_archive_request_searches_metadata_and_keeps_licence_filter(monkeypatch):
+    from urllib.parse import parse_qs, urlsplit
+    calls = []
+
+    def fetch(_launcher, _curl, url, _limit, _cancelled, _deadline):
+        calls.append(url)
+        return _archive_search_rows(0)
+
+    monkeypatch.setattr(acquisition, "_archive_fetch", fetch)
+    assert acquisition._archive_search_command(
+        "launcher", "curl", "Open Orchestra", lambda: False) == []
+    query = parse_qs(urlsplit(calls[0]).query)["q"][0]
+    assert 'creator:"Orchestra"' in query
+    assert 'subject:"Orchestra"' in query
+    assert 'description:"Orchestra"' in query
+    assert "licenseurl:*" in query
+    assert acquisition.ARCHIVE_RESULT_LIMIT == 8

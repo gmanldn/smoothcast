@@ -30,6 +30,7 @@ import time
 from urllib.parse import parse_qs, quote, urlencode, urlsplit
 from typing import Callable
 import media_tools
+import magnet_sources
 import task_runtime
 
 MAX_LINK = 1500
@@ -405,12 +406,18 @@ def _youtube_search_command(launcher: str, executable: str, text: str, cancelled
         _SEARCH_SLOT.release()
 
 
-ARCHIVE_CANDIDATE_LIMIT = 8
-ARCHIVE_RESULT_LIMIT = 4
+ARCHIVE_CANDIDATE_LIMIT = 12
+ARCHIVE_RESULT_LIMIT = 8
 _ARCHIVE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,119}\Z")
 _ARCHIVE_LICENSE = re.compile(
     r"https?://creativecommons\.org/(?:licenses/(?:by|by-sa)/[1-4]\.0(?:/[a-z]{2})?"
     r"|licenses/publicdomain|publicdomain/(?:zero|mark)/1\.0)/?\Z", re.I)
+
+
+def _archive_field(value: object, limit: int = 512) -> str:
+    """Bound multi-valued search fields before ranking or presentation."""
+    values = value[:8] if isinstance(value, list) else [value]
+    return " ".join(_search_label(part, limit) for part in values)[:limit]
 
 
 def archive_candidates(raw: bytes, query: str) -> list[dict]:
@@ -424,7 +431,8 @@ def archive_candidates(raw: bytes, query: str) -> list[dict]:
         raise LinkError(502, "Archive search returned invalid data.") from None
     if not isinstance(rows, list):
         raise LinkError(502, "Archive search returned invalid results.")
-    terms = set(re.findall(r"\w+", query.casefold()))
+    phrase = " ".join(re.findall(r"[^\W_]+", query.casefold()))
+    terms = set(phrase.split())
     found = []
     seen = set()
     for row in rows[:30]:
@@ -441,18 +449,26 @@ def archive_candidates(raw: bytes, query: str) -> list[dict]:
         title = _search_label(row.get("title"), 200)
         if not title:
             continue
-        overlap = len(terms & set(re.findall(r"\w+", title.casefold())))
+        title_phrase = " ".join(re.findall(r"[^\W_]+", title.casefold()))
+        creator = _archive_field(row.get("creator"), 160)
+        context = " ".join((creator, _archive_field(row.get("subject")),
+                            _archive_field(row.get("description"), 1024)))
+        title_terms = set(title_phrase.split())
+        context_terms = set(re.findall(r"[^\W_]+", context.casefold()))
+        overlap = len(terms & (title_terms | context_terms))
         if not overlap:
             continue
+        exact = int(bool(phrase) and title_phrase == phrase)
+        title_overlap = len(terms & title_terms)
         downloads = row.get("downloads")
         downloads = downloads if type(downloads) is int and 0 <= downloads <= 10**12 else 0
         seen.add(ident)
-        found.append((overlap, downloads, ident, {
+        found.append((exact, overlap, title_overlap, downloads, ident, {
             "archive_id": ident, "title": title, "license": license_url,
-            "downloads": downloads,
+            "downloads": downloads, "creator": creator,
         }))
-    found.sort(key=lambda item: (-item[0], -item[1], item[2]))
-    return [item[3] for item in found[:ARCHIVE_CANDIDATE_LIMIT]]
+    found.sort(key=lambda item: (-item[0], -item[1], -item[2], -item[3], item[4]))
+    return [item[5] for item in found[:ARCHIVE_CANDIDATE_LIMIT]]
 
 
 def archive_torrent_result(candidate: dict, data: bytes) -> dict:
@@ -562,11 +578,14 @@ def _archive_search_results(launcher: str, curl: str, text: str, cancelled,
     terms = re.findall(r"[^\W_]+", text, re.UNICODE)[:12]
     if not terms:
         return []
+    fields = ("title", "creator", "subject", "description")
+    clauses = ["(" + " OR ".join(f'{field}:"{term}"' for field in fields) + ")"
+               for term in terms]
     query = ('format:"Archive BitTorrent" AND mediatype:(movies OR audio) '
-             'AND licenseurl:* AND title:('
-             + " AND ".join('"' + term + '"' for term in terms) + ")")
-    params = [("q", query), ("rows", "30"), ("output", "json"), ("sort[]", "downloads desc")]
-    params += [("fl[]", field) for field in ("identifier", "title", "licenseurl", "downloads")]
+             'AND licenseurl:* AND ' + " AND ".join(clauses))
+    params = [("q", query), ("rows", "30"), ("output", "json")]
+    params += [("fl[]", field) for field in ("identifier", "title", "licenseurl", "downloads",
+                                             "creator", "subject", "description")]
     raw = _archive_fetch(launcher, curl, "https://archive.org/advancedsearch.php?" + urlencode(params),
                          SEARCH_OUTPUT_LIMIT, cancelled, deadline)
     results = []
@@ -605,7 +624,8 @@ def _archive_search_results(launcher: str, curl: str, text: str, cancelled,
     return results
 
 
-def _archive_search_command(launcher: str, curl: str, text: str, cancelled) -> list[dict]:
+def _archive_search_command(launcher: str, curl: str, text: str, cancelled,
+                            registry: magnet_sources.Registry | None = None) -> list[dict]:
     """Search curated films and Archive under one admission slot and deadline."""
     if not _SEARCH_SLOT.acquire(blocking=False):
         raise LinkError(429, "External search is busy. Try again shortly.")
@@ -614,8 +634,18 @@ def _archive_search_command(launcher: str, curl: str, text: str, cancelled) -> l
         results = []
         failure = None
         # Reserve most of the existing budget for the broad Archive catalogue.
-        for search, limit in ((_webtorrent_results, min(deadline, time.monotonic() + 6)),
-                              (_archive_search_results, deadline)):
+        providers = (("webtorrent", _webtorrent_results, 6),
+                     ("archive", _archive_search_results, SEARCH_SECONDS))
+        for provider, search, budget in providers:
+            if provider == "webtorrent":
+                terms = set(re.findall(r"[^\W_]+", text.casefold()))
+                if not terms or not any(terms.issubset(set(re.findall(r"[^\W_]+", title.casefold())))
+                                        for title, _, _ in _WEBTORRENT_FILMS):
+                    continue
+            if registry is not None and not registry.ready(provider):
+                failure = LinkError(503, "A magnet source is temporarily cooling down. Try again shortly.")
+                continue
+            limit = min(deadline, time.monotonic() + budget)
             if cancelled():
                 raise LinkError(403, guest_messages.ACCESS_REMOVED)
             if limit - time.monotonic() < 1:
@@ -623,12 +653,18 @@ def _archive_search_command(launcher: str, curl: str, text: str, cancelled) -> l
                 continue
             try:
                 results.extend(search(launcher, curl, text, cancelled, limit))
+                if registry is not None and not cancelled():
+                    registry.record(provider, success=True)
             except LinkError as exc:
                 if exc.status not in (413, 422, 502, 503, 504):
                     raise
                 failure = exc
+                if registry is not None and not cancelled() and exc.status in (502, 503, 504):
+                    registry.record(provider, success=False)
             except (OSError, subprocess.TimeoutExpired):
                 failure = LinkError(503, "Magnet source unavailable.")
+                if registry is not None and not cancelled():
+                    registry.record(provider, success=False)
         if cancelled():
             raise LinkError(403, guest_messages.ACCESS_REMOVED)
         unique = {}
@@ -730,7 +766,8 @@ class CommandProvider:
         text = _search_text(value)
         if not self.magnet_search_available():
             raise LinkError(503, "Archive search is unavailable in this room. Try again later.")
-        return _archive_search_command(self.launcher, str(self.archive_curl), text, cancelled)
+        return _archive_search_command(self.launcher, str(self.archive_curl), text, cancelled,
+                                       registry=magnet_sources.Registry())
 
     def readiness_text(self, kind: str) -> str:
         row = self.readiness()[kind]
