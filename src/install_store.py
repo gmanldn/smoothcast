@@ -483,21 +483,22 @@ def clear_activity(*, path: Path | None = None) -> int:
         connection.close()
 
 
-def start_activity_recorder(*, runtime=None) -> None:
-    """Start the bounded off-foreground activity recorder once (idempotent, never raises)."""
+def start_activity_recorder(*, runtime=None, after_drain=None) -> None:
+    """Start the bounded off-foreground activity recorder once (idempotent, never raises).
+
+    ``after_drain`` is an optional zero-argument sampler run on the recorder worker
+    after each drain. The caller supplies it, so this module never imports the
+    diagnostics that read its metadata (no import cycle, #2173).
+    """
     global _recorder
     if _recorder is not None:
         return
     try:
         import activity_recorder
 
-        def sample_commands():
-            import developer_command_telemetry
-            developer_command_telemetry.persist(database_path())
-
         _recorder = activity_recorder.start(
             lambda event_type, details: append_activity(event_type, details),
-            after_drain=sample_commands,
+            after_drain=after_drain,
             **({} if runtime is None else {"runtime": runtime}))
     except Exception:  # noqa: BLE001 - diagnostics must never affect activation or playback
         _recorder = None
