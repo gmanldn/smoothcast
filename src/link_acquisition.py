@@ -30,6 +30,7 @@ import time
 from urllib.parse import parse_qs, quote, urlencode, urlsplit
 from typing import Callable
 import media_tools
+import magnet_sources
 import task_runtime
 
 MAX_LINK = 1500
@@ -623,7 +624,8 @@ def _archive_search_results(launcher: str, curl: str, text: str, cancelled,
     return results
 
 
-def _archive_search_command(launcher: str, curl: str, text: str, cancelled) -> list[dict]:
+def _archive_search_command(launcher: str, curl: str, text: str, cancelled,
+                            registry: magnet_sources.Registry | None = None) -> list[dict]:
     """Search curated films and Archive under one admission slot and deadline."""
     if not _SEARCH_SLOT.acquire(blocking=False):
         raise LinkError(429, "External search is busy. Try again shortly.")
@@ -634,7 +636,15 @@ def _archive_search_command(launcher: str, curl: str, text: str, cancelled) -> l
         # Reserve most of the existing budget for the broad Archive catalogue.
         providers = (("webtorrent", _webtorrent_results, 6),
                      ("archive", _archive_search_results, SEARCH_SECONDS))
-        for _provider, search, budget in providers:
+        for provider, search, budget in providers:
+            if provider == "webtorrent":
+                terms = set(re.findall(r"[^\W_]+", text.casefold()))
+                if not terms or not any(terms.issubset(set(re.findall(r"[^\W_]+", title.casefold())))
+                                        for title, _, _ in _WEBTORRENT_FILMS):
+                    continue
+            if registry is not None and not registry.ready(provider):
+                failure = LinkError(503, "A magnet source is temporarily cooling down. Try again shortly.")
+                continue
             limit = min(deadline, time.monotonic() + budget)
             if cancelled():
                 raise LinkError(403, guest_messages.ACCESS_REMOVED)
@@ -643,12 +653,18 @@ def _archive_search_command(launcher: str, curl: str, text: str, cancelled) -> l
                 continue
             try:
                 results.extend(search(launcher, curl, text, cancelled, limit))
+                if registry is not None and not cancelled():
+                    registry.record(provider, success=True)
             except LinkError as exc:
                 if exc.status not in (413, 422, 502, 503, 504):
                     raise
                 failure = exc
+                if registry is not None and not cancelled() and exc.status in (502, 503, 504):
+                    registry.record(provider, success=False)
             except (OSError, subprocess.TimeoutExpired):
                 failure = LinkError(503, "Magnet source unavailable.")
+                if registry is not None and not cancelled():
+                    registry.record(provider, success=False)
         if cancelled():
             raise LinkError(403, guest_messages.ACCESS_REMOVED)
         unique = {}
@@ -750,7 +766,8 @@ class CommandProvider:
         text = _search_text(value)
         if not self.magnet_search_available():
             raise LinkError(503, "Archive search is unavailable in this room. Try again later.")
-        return _archive_search_command(self.launcher, str(self.archive_curl), text, cancelled)
+        return _archive_search_command(self.launcher, str(self.archive_curl), text, cancelled,
+                                       registry=magnet_sources.Registry())
 
     def readiness_text(self, kind: str) -> str:
         row = self.readiness()[kind]
