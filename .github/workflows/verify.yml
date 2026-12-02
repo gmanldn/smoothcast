@@ -139,6 +139,24 @@ jobs:
       - name: Verify bounded room activity privacy and command receipts
         run: python -m pytest -q tests/test_room_activity.py tests/test_room_activity_safety.py
 
+      - name: Verify the client-coherence gates the matrix cites (#630)
+        run: >-
+          python -m pytest -q
+          tests/test_client_coherence.py
+          tests/test_action_parity.py
+          tests/test_state_parity.py
+          tests/test_web_desktop_parity.py
+          tests/test_portal_status.py
+          tests/test_room_event_replay.py
+          tests/test_room_conformance.py
+          tests/test_interaction_latency_benchmark.py
+
+      - name: Verify the UI-thread jank gates the matrix cites (#442)
+        run: >-
+          python -m pytest -q
+          tests/test_jank_watchdog.py
+          tests/test_jank_ui.py
+
   mesh-protocol-contract:
     name: Mesh protocol safety (headless)
     runs-on: ubuntu-24.04
