@@ -140,7 +140,10 @@ def test_backend_reconnects_and_refreshes_status_after_receiver_reboot():
             assert wait_for(lambda: any(
                 namespace == NS_RECEIVER and data.get("type") == "SET_VOLUME"
                 for namespace, data in receiver.calls
-            ), timeout=10)
+            ), timeout=10), (
+                f"SET_VOLUME never reached the receiver; calls since reboot="
+                f"{receiver.calls[-10:]}; info={backend.info('Loopback Receiver')}"
+            )
             unsubscribe()
         finally:
             backend.close()
