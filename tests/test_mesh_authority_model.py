@@ -5,6 +5,11 @@ Extended lane (opt-in, ``SMOOTHCAST_MESH_MODEL=extended``): larger complete
 bounds plus a capped three-node, two-term, two-command search. The cap is a
 memory limit: breadth-first order means every behaviour up to the reported
 depth is covered, and nothing deeper is claimed.
+Full lane (opt-in, ``SMOOTHCAST_MESH_MODEL=full``, about 20 minutes): the same
+three-node, two-term, two-command bound exhausted with node-renaming symmetry
+and hash-compact visited states: 818,705 states, 3,821,754 transitions, depth
+24, no violation. That bound has no restart; restart with three nodes is
+covered only with one term or without commands.
 
 Each negative control removes one safeguard and must produce the pinned
 shortest counterexample. See ``mesh_authority_model`` for the abstractions.
@@ -69,6 +74,14 @@ def test_three_nodes_two_terms_two_commands_to_a_memory_cap():
     result = model.explore(Bound(nodes=3, restarts=0), max_states=400_000)
     assert result.violation is None, (result.violation, result.trace)
     assert result.depth >= 12   # every behaviour of up to this many steps was checked
+
+
+@pytest.mark.skipif(os.environ.get("SMOOTHCAST_MESH_MODEL") != "full",
+                    reason="opt-in, about 20 minutes: SMOOTHCAST_MESH_MODEL=full")
+def test_three_nodes_two_terms_two_commands_exhausted_with_symmetry():
+    result = model.explore(Bound(nodes=3, restarts=0), symmetry=True, compact=True)
+    assert result.complete and result.violation is None
+    assert (result.states, result.transitions, result.depth) == (818705, 3821754, 24)
 
 
 def test_the_search_reaches_committed_and_executed_commands():
