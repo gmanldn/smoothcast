@@ -16,7 +16,9 @@ def _bash_works() -> bool:
     if not exe:
         return False
     try:
-        done = subprocess.run([exe, "-c", "echo ok; git --version >/dev/null"], capture_output=True,
+        # Probe the bare name the code under test spawns: CreateProcess resolves it to the
+        # System32 WSL stub even when shutil.which finds Git's bash first.
+        done = subprocess.run(["bash", "-c", "echo ok; git --version >/dev/null"], capture_output=True,
                               timeout=20)
         return done.returncode == 0 and done.stdout.strip() == b"ok"
     except (OSError, subprocess.SubprocessError):
