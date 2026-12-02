@@ -46,6 +46,12 @@ def test_target_is_selected_deduplicated_and_bounded():
     assert receivers.remember_manual_target({"cast_targets": "broken"}, "10.1.2.3") == "10.1.2.3"
 
 
+def test_saved_targets_discard_invalid_config_entries():
+    cfg = {"cast_targets": [None, 123, "", "192.168.1.9"]}
+    receivers.remember_manual_target(cfg, "192.168.1.40")
+    assert cfg["cast_targets"] == ["192.168.1.9", "192.168.1.40"]
+
+
 def test_apply_refuses_guests_and_unknown_actions():
     w = _window()
     for payload in ({"op": "scan"}, {"op": "scan", "_portal_auth_key": "g" * 64}):

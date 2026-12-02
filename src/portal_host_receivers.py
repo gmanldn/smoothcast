@@ -10,10 +10,7 @@ from __future__ import annotations
 
 MAX_TARGETS = 32
 MAX_ADDRESS = 64
-
-
-def _value(cfg: dict, key: str):
-    return cfg.get(key)
+_INVALID_ADDRESS = "Enter a valid private IPv4 address for a Google Cast receiver."
 
 
 def remember_manual_target(cfg: dict, address: object) -> str:
@@ -22,14 +19,14 @@ def remember_manual_target(cfg: dict, address: object) -> str:
     Raises ``ValueError`` for anything but a private unicast IPv4 address.
     """
     import cast_contract
+    from settings import TargetSettings
     if not isinstance(address, str) or len(address) > MAX_ADDRESS:
-        raise ValueError("Enter a valid private IPv4 address for a Google Cast receiver.")
+        raise ValueError(_INVALID_ADDRESS)
     try:
         target = cast_contract.validate_manual_target(address)
     except ValueError as exc:
-        raise ValueError("Enter a valid private IPv4 address for a Google Cast receiver.") from exc
-    saved = _value(cfg, "cast_targets")
-    targets = list(saved) if isinstance(saved, list) else []
+        raise ValueError(_INVALID_ADDRESS) from exc
+    targets = list(TargetSettings.from_config(cfg).cast_targets)
     if target not in targets:
         targets.append(target)
     cfg["cast_targets"] = targets[-MAX_TARGETS:]
@@ -59,9 +56,8 @@ def apply(w, payload: dict) -> dict:
             raise PortalRequestError(409, "Stop this cast before switching receivers.")
         try:
             target = remember_manual_target(w.cfg, payload.get("address"))
-        except ValueError as exc:
-            raise PortalRequestError(
-                400, "Enter a valid private IPv4 address for a Google Cast receiver.") from exc
+        except ValueError:
+            raise PortalRequestError(400, _INVALID_ADDRESS) from None
         import config_persistence
         config_persistence.save_config(w.cfg)
         w._scan_done(w.devices)
