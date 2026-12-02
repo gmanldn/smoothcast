@@ -68,8 +68,8 @@ control. The gap list is empty when the web UI can replace the native window.
   Sound & subtitles / Appearance pages and group order as the desktop window) and
   guests see the read-only map. The ratchet test asserts no desktop preference
   key is left uncovered.
-- Host file locations (library folders, buffering/upload storage, subtitle search
-  folders) are editable by the host session in the web Folders section, through a
+- Host file locations (library folders, buffering/upload storage, subtitle search,
+  folders, and one external subtitle file) are editable by the host session in the web Folders section, through a
   server-side directory browser limited to the home folder and mount points
   (`portal_host_folders`). Guests never receive paths. Room name has its own
   host-only rename form; the sleep timer remains player-side runtime state.
