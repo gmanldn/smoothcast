@@ -113,6 +113,8 @@ def test_server_snapshot_uses_tracked_source_playback_rate():
                                   accessible="Playing", icon="play")
     namespace = {
         "PortalRequestError": RuntimeError,
+        "pathlib": __import__("pathlib"),
+        "media_names": __import__("media_names"),
         "castctl": SimpleNamespace(volume_percent=lambda _: 50),
         "state_labels": SimpleNamespace(present=lambda _: state_label),
         "network_activity": SimpleNamespace(portal_entries=lambda *_: []),
@@ -155,6 +157,11 @@ def test_server_snapshot_uses_tracked_source_playback_rate():
     window._portal_fence = None
 
     assert window._portal_handle("status", {})["rate"] == 2.0
+    window.np_title = SimpleNamespace(get_text=lambda: "")
+    window.now_playing = "/media/Dune.Part.Two.2024.2160p.UHD.BluRay.REMUX.HDR10.DV.HEVC-GRP.mkv"
+    assert window._portal_handle("status", {})["title"] == "Dune Part Two"
+    window.np_title = SimpleNamespace(get_text=lambda: "Film")
+    window.now_playing = None
     window.tracker.rate = 0.5
     assert window._portal_handle("status", {})["rate"] == 0.5
     window.tracker.rate = float("inf")
