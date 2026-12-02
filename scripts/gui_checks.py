@@ -56,6 +56,7 @@ SCENARIOS: dict[str, str | None] = {
     "network-view": None,
     "demo-journey-keys": None,  # same journey, each step a real xdotool key press
     "demo-journey": None,  # runs against the loopback fake receiver (demo runtime)
+    "demo-failed-receiver": None,  # the fake receiver refuses LOAD: failure must be visible and recoverable
 }
 
 
@@ -82,7 +83,15 @@ def journey_wire_checks(calls: list, name: str = "demo-journey") -> list[tuple[s
     return [(name, "receiver saw LOAD, PAUSE, a seek and STOP in order", ok, " ".join(order))]
 
 
-def _demo_runtime(stack, env: dict[str, str], holder: dict):
+def failed_wire_checks(calls: list, name: str = "demo-failed-receiver") -> list[tuple[str, str, bool, str]]:
+    """The refusal really happened on the wire: the receiver was asked to LOAD and nothing was played."""
+    seen = [str(data.get("type", "")) for _ns, data in calls]
+    order = [t for t in seen if t in JOURNEY_WIRE]
+    return [(name, "receiver was asked to LOAD and never accepted playback", "LOAD" in order
+             and "PAUSE" not in order and "SEEK" not in order, " ".join(order))]
+
+
+def _demo_runtime(stack, env: dict[str, str], holder: dict, *, refuse_load: bool = False):
     """Swap the scratch profile for the loopback demo runtime (isolated and token-gated)."""
     import site
     sys.path[:0] = [str(ROOT), str(ROOT / "src")]
@@ -97,6 +106,8 @@ def _demo_runtime(stack, env: dict[str, str], holder: dict):
     # Pace HLS consumption so the journey can pause/seek/stop a live stream
     # instead of the fake fetching all segments instantly (#1987).
     holder["receiver"].slow_segments(4.0)
+    if refuse_load:  # deterministic protocol ERROR for every LOAD (#1987)
+        holder["receiver"].error_command("LOAD", "Demo receiver refused the media")
     env.update(runtime.environment())
     env.setdefault("PYTHONUSERBASE", site.getuserbase())
     env.pop("SMOOTHCAST_CAST_BACKEND", None)
@@ -108,7 +119,7 @@ def _demo_runtime(stack, env: dict[str, str], holder: dict):
 
 def run_scenario(name: str) -> tuple[int, list[tuple[str, str, bool, str]]]:
     scratch = Path(tempfile.mkdtemp(prefix="smoothcast-guicheck-"))
-    demo = name in ("demo-journey", "demo-journey-keys")
+    demo = name in ("demo-journey", "demo-journey-keys", "demo-failed-receiver")
     holder: dict = {}
     try:
         with contextlib.ExitStack() as stack:
@@ -119,7 +130,7 @@ def run_scenario(name: str) -> tuple[int, list[tuple[str, str, bool, str]]]:
                 config_dir.mkdir(parents=True, exist_ok=True)
                 (config_dir / "config.json").write_text(seed, encoding="utf-8")
             if demo:
-                _demo_runtime(stack, env, holder)
+                _demo_runtime(stack, env, holder, refuse_load=name == "demo-failed-receiver")
             limit = DEMO_SECONDS if demo else MAX_SECONDS
             command = [shutil.which("xvfb-run") or "xvfb-run", "-a", "-s",
                        "-screen 0 1280x800x24 -nolisten tcp",
@@ -136,7 +147,9 @@ def run_scenario(name: str) -> tuple[int, list[tuple[str, str, bool, str]]]:
             if process.returncode not in (0, 1) and err.strip():
                 print(f"[{name}] child stderr:\n{err.strip()[-1500:]}", file=sys.stderr)
             checks = parse_checks(out)
-            if demo:
+            if name == "demo-failed-receiver":
+                checks += failed_wire_checks(holder["receiver"].calls, name)
+            elif demo:
                 checks += journey_wire_checks(holder["receiver"].calls, name)
             return process.returncode, checks
     finally:

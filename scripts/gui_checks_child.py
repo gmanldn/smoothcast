@@ -927,6 +927,29 @@ def demo_journey(app, window) -> None:
     check("Stop TV is disabled again", not window.stop_tv_button.get_sensitive())
 
 
+def demo_failed_receiver(app, window) -> None:
+    """A receiver that refuses LOAD must leave a visible failure, no stuck state and the queue intact (#1987)."""
+    clip = Path(os.environ["SMOOTHCAST_DEMO_MEDIA"]) / "demo-video.mp4"
+    window.open_paths([str(clip)])
+    pump(0.3)
+    import castctl
+    castctl.scan(timeout=8)
+    app.selftest = False
+    try:
+        window.cast_selected()
+        _settle(window, lambda: not window.busy and (window._cast_feedback or {}).get("state") == "failed", 60)
+    finally:
+        app.selftest = True
+    feedback = getattr(window, "_cast_feedback", None) or {}
+    check("refused cast is reported as failed", feedback.get("state") == "failed", str(feedback))
+    check("the failure message names a reason", bool(str(feedback.get("message", "")).strip()), str(feedback))
+    check("no session or busy state is left behind", window.session is None and not window.busy,
+          f"busy={window.busy} session={window.session}")
+    check("Stop TV stays disabled", not window.stop_tv_button.get_sensitive())
+    check("the queued film and selection survive", window.queue[:1] == [str(clip)] and window.selected_index is not None,
+          f"queue={window.queue[:2]} selected={window.selected_index}")
+
+
 def _key(window, widget, key: str) -> None:
     """Give ``widget`` keyboard focus and press ``key`` as a real X key event."""
     import shutil
@@ -1043,7 +1066,8 @@ def demo_journey_keys(app, window) -> None:
     check("Return on Stop TV ends the session", window.session is None and not window.busy)
 
 
-SCENARIOS = {"demo-journey-keys": demo_journey_keys, "demo-journey": demo_journey, "network-view": network_view, "first-run": first_run, "saved-device": saved_device, "report-problem": report_problem,
+SCENARIOS = {"demo-journey-keys": demo_journey_keys, "demo-journey": demo_journey,
+             "demo-failed-receiver": demo_failed_receiver, "network-view": network_view, "first-run": first_run, "saved-device": saved_device, "report-problem": report_problem,
              "local-video-runtime": local_video_runtime, "thumbnail-strip": thumbnail_strip,
              "room-recovery": room_recovery,
              "picture-options": picture_options, "aspect-override": aspect_override_preferences, "accent": accent_choice,
