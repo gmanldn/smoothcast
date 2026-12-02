@@ -93,6 +93,10 @@ def test_valid_zip_unpacks_and_feeds_the_stager(tmp_path):
 ])
 @pytest.mark.parametrize("kind", ["tar", "zip"])
 def test_unsafe_names_are_rejected_and_scratch_removed(tmp_path, name, kind):
+    if kind == "zip" and "\\" in name and os.name == "nt":
+        # zipfile itself turns a backslash into "/" on Windows (writing and reading),
+        # so the entry is an ordinary safe name there; traversal still reduces to "..".
+        pytest.skip("zipfile normalises backslashes on Windows")
     members = [("smoothcast-1/ok.py", b"ok"), (name, b"x")]
     archive = (make_tar(tmp_path / "c.tar", members) if kind == "tar"
                else make_zip(tmp_path / "c.zip", members))

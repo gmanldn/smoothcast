@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import http.client
 
 import mesh_acquisition_assignment as core
@@ -44,7 +45,8 @@ def test_fetch_downloads_verifies_and_publishes_atomically(server, tmp_path):
     out = transfer.fetch("127.0.0.1", server.port, job, token, tmp_path / "in" / "x.mp4",
                          expect_size=len(DATA), expect_sha=SHA)
     assert out.read_bytes() == DATA and not list((tmp_path / "in").glob("*.part"))
-    assert (out.stat().st_mode & 0o777) == 0o600
+    if os.name != "nt":  # POSIX permission bits do not exist on Windows
+        assert (out.stat().st_mode & 0o777) == 0o600
 
 
 def test_wrong_hash_or_size_is_never_published(server, tmp_path):

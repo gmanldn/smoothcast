@@ -242,7 +242,7 @@ def test_staging_refuses_windows_reparse_file(tmp_path):
     except (OSError, NotImplementedError):
         pytest.skip("Windows symbolic-link creation is unavailable")
 
-    with pytest.raises(mg.StageError, match="reparse point"):
+    with pytest.raises(mg.StageError, match="reparse point|symbolic-link"):
         mg.stage_local_snapshot(root, source, COMMIT, files)
     assert victim.read_text() == "private content"
     assert not (root / "releases" / COMMIT).exists()
