@@ -1183,6 +1183,7 @@ def test_archive_search_empty_when_all_metadata_is_incompatible(monkeypatch):
 def test_provisioned_wrapper_is_discovered_but_not_trusted(tmp_path, monkeypatch):
     import link_provision
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setenv("APPDATA", str(tmp_path))  # the config root on Windows
     monkeypatch.delenv("SMOOTHCAST_LINK_SANDBOX", raising=False)
     body = "#!/bin/sh\nexit 0\n"
     monkeypatch.setattr(link_provision, "unsupported_reason", lambda: "")
@@ -1200,6 +1201,7 @@ def test_provisioned_wrapper_is_discovered_but_not_trusted(tmp_path, monkeypatch
 def test_install_reports_actionable_repair_when_unsupported(tmp_path, monkeypatch):
     import link_provision
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setenv("APPDATA", str(tmp_path))  # the config root on Windows
     monkeypatch.setattr(link_provision.shutil, "which", lambda _n: None)
     monkeypatch.setattr(link_provision.sys, "platform", "linux")
     ok, message = link_provision.install()
@@ -1211,6 +1213,7 @@ def test_setup_and_qualify_reports_unsupported_without_writing(monkeypatch, tmp_
     import link_provision
     import link_setup
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setenv("APPDATA", str(tmp_path))  # the config root on Windows
     monkeypatch.setattr(link_provision, "unsupported_reason", lambda: "install bubblewrap")
     ok, text = link_setup.setup_and_qualify()
     assert not ok and "bubblewrap" in text
