@@ -592,6 +592,7 @@ def test_fake_time_ages_out_and_keeps_order_across_a_restart(tmp_path, monkeypat
     assert events[0] == "fresh"                      # newest first after the restart
 
 
+@pytest.mark.skipif(os.name == "nt", reason="the root half needs POSIX os.name; SYSTEM half is covered by the Windows path itself")
 def test_privileged_owner_detects_root_and_windows_system(monkeypatch):
     """#820: a machine-wide install runs as root or SYSTEM, never as the user."""
     monkeypatch.setattr(install_store.os, "geteuid", lambda: 1000, raising=False)

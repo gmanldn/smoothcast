@@ -14,6 +14,7 @@ def test_bind_only_private_explicit(addr, ok):
     assert tp.bind_ok(addr)[0] is ok
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits do not exist on Windows")
 def test_key_permissions_fail_closed(tmp_path):
     k = tmp_path / "k.pem"
     k.write_text("x")
