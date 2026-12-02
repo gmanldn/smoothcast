@@ -20,6 +20,7 @@ def test_launch_script_quotes_values_and_loads_the_profile():
     script = std.launch_script("p'w", "msiexec.exe", ["/i", "C:\\a b\\x.msi"], 60)
     assert "'p''w'" in script and "'C:\\a b\\x.msi'" in script and "-LoadUserProfile" in script
     assert "'.\\Zoë Ünï'" in script and "WaitForExit(60000)" in script
+    assert "-RedirectStandardOutput" in script and "-RedirectStandardError" in script
     assert "-WorkingDirectory" in script and "/" not in script.split("-WorkingDirectory")[1].split("-PassThru")[0]
 
 

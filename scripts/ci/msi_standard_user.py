@@ -60,10 +60,12 @@ def launch_script(password: str, exe: str, args: list[str], timeout: int) -> str
         f"$pw = ConvertTo-SecureString {quote(password)} -AsPlainText -Force; "
         "$cred = New-Object System.Management.Automation.PSCredential("
         f"{LOCAL_ACCOUNT}, $pw); "
+        f"$o = Join-Path {quote(PUBLIC)} ('std-' + [guid]::NewGuid().ToString('N')); "
         f"$p = Start-Process -FilePath {quote(exe)} -ArgumentList @({argument}) -Credential $cred "
         f"-LoadUserProfile -WorkingDirectory {quote(PUBLIC)} "
-        f"-PassThru; if ($p.WaitForExit({timeout * 1000})) {{ $p.ExitCode }} "
-        "else { $p.Kill(); -1 }")
+        "-RedirectStandardOutput ($o + '.out') -RedirectStandardError ($o + '.err') -PassThru; "
+        f"$r = if ($p.WaitForExit({timeout * 1000})) {{ $p.ExitCode }} else {{ $p.Kill(); -1 }}; "
+        "Remove-Item ($o + '.out'), ($o + '.err') -ErrorAction SilentlyContinue; $r")
 
 
 def run_as_user(password: str, exe: str, args: list[str], *, timeout: int = 900) -> int:
