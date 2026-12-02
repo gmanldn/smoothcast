@@ -208,7 +208,7 @@ def test_direct_rejection_starts_one_hls_fallback():
     first.stop.assert_called_once_with("TV A", send_stop=False)
     first.start_transcode.assert_not_called()
     second.start_transcode.assert_called_once()
-    probe.assert_called_once_with("TV A", "film")
+    probe.assert_called_once_with("TV A", "film", content_id="")
     assert fake.Session.call_count == 2
 
 
@@ -225,7 +225,7 @@ def test_direct_command_failure_falls_back_only_after_explicit_idle_rejection(co
     first.start_direct.assert_called_once()
     first.stop.assert_called_once_with("TV A", send_stop=False)
     second.start_transcode.assert_called_once()
-    probe.assert_called_once_with("TV A", "film")
+    probe.assert_called_once_with("TV A", "film", content_id=None)
 
 
 def test_direct_command_failure_with_ambiguous_status_does_not_fallback():
@@ -239,13 +239,13 @@ def test_direct_command_failure_with_ambiguous_status_does_not_fallback():
 
     first.stop.assert_called_once_with("TV A", send_stop=False)
     second.start_transcode.assert_not_called()
-    probe.assert_called_once_with("TV A", "film")
+    probe.assert_called_once_with("TV A", "film", content_id=None)
 
 
 def test_cancel_after_direct_rejection_starts_zero_hls_encoders():
     window, work, _done = cast_worker(status="rejected", include_completion=True)
     first, second = window._test_sessions
-    window._test_probe.side_effect = lambda *_args: (
+    window._test_probe.side_effect = lambda *_args, **_kwargs: (
         window._dlna_cancel.set(), "rejected",
     )[1]
 
@@ -363,3 +363,30 @@ def test_confirmed_cast_reuses_worker_subtitle_discovery(changed):
 
     assert w._subs_cache == (("", None) if changed else ("/film.mp4", "/captions.srt"))
     w._resolve_subs.assert_called_once()
+
+
+@pytest.mark.parametrize("state", ["PLAYING", "PAUSED", "BUFFERING"])
+def test_handoff_rejects_same_title_replacement_with_different_identity(state):
+    with pytest.raises(direct_probe.ForeignPlayback):
+        direct_probe.verify_direct_start(
+            "TV A", "Film", content_id="http://host/ours.mp4",
+            get_info=lambda _: {"player_state": state, "title": "Film",
+                                "content_id": "http://host/other.mp4"},
+            pause=lambda _: pytest.fail("foreign content should abort immediately"),
+        )
+
+
+def test_handoff_requires_content_identity_even_if_title_matches():
+    info = {"player_state": "PLAYING", "title": "Film"}
+    assert direct_probe.classify(info, "Film", content_id="http://host/ours.mp4") == "uncertain"
+    assert direct_probe.classify(info, "Film", content_id="") == "uncertain"
+    info = {"player_state": "PLAYING", "content_id": "http://host/ours.mp4"}
+    assert direct_probe.classify(info, "Film", content_id="http://host/ours.mp4") == "accepted"
+
+
+def test_worker_passes_captured_identity_to_handoff_probe():
+    work, first, _, probe, _ = cast_worker(status="accepted")
+    first.state = SimpleNamespace(direct_content_id="http://host/ours.mp4")
+    selected, _media = work()
+    assert selected is first
+    probe.assert_called_once_with("TV A", "film", content_id="http://host/ours.mp4")
