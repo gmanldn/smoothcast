@@ -9,6 +9,11 @@ commit. ``main`` is owner-controlled and is never read or written here.
     promote_test.py plan --sha SHA              # qualify this push? (GITHUB_OUTPUT lines)
     promote_test.py promote --sha SHA --run-url URL
     promote_test.py red --sha SHA --run-url URL --lane NAME=RESULT ...
+    promote_test.py mark --from PREVIOUS_TEST --sha SHA --run-url URL
+
+``mark`` comments once on every open ticket referenced by a commit in
+``PREVIOUS_TEST..SHA`` after that range qualified green: the singleton run
+tested them together. The comment is a notice; the run stays the evidence.
 
 Exit status: 0 done, 10 nothing to do, 1 refused (ancestry, API or bad input).
 Only git and the ``gh`` CLI are needed; no third-party packages.
@@ -31,7 +36,11 @@ LABEL = "develop-not-promotable"
 ISSUE_TITLE = "develop is not promotable to test"
 NOTHING = 10
 JOURNAL_LIMIT = 40
+MARK_LIMIT = 100  # tickets commented per run; the rest are listed, not dropped silently
+MARK_LOOKBACK_DAYS = 7  # a rerun of the same qualification finds its own markers
 SHA = re.compile(r"[0-9a-f]{40}\Z")
+# Same boundary rule as agent.py ticket_commits: #12 never matches #123 or 1#2.
+_TICKET = re.compile(r"(?:^|[^0-9A-Za-z_&])#([1-9][0-9]{0,6})(?![0-9])")
 _PART = re.compile(r"^(MAJOR|MINOR|PATCH)\s*=\s*(\d+)\s*$", re.MULTILINE)
 
 Ancestor = Callable[[str, str], bool]
@@ -154,6 +163,35 @@ def issue_body(*, sha: str, test: str, behind: int, run_url: str, lanes: dict[st
     return "\n".join(lines) + "\n"
 
 
+def covered_tickets(messages: str) -> list[int]:
+    """Ticket numbers referenced by the tested commits, ascending. Pure.
+
+    Pull requests and closed issues share the namespace; the caller skips them.
+    """
+    return sorted({int(number) for number in _TICKET.findall(messages)})
+
+
+def tested_marker(issue: int, sha: str) -> str:
+    return f"<!-- sc-tested v1 issue={issue} sha={sha} -->"
+
+
+def tested_comment(*, issue: int, sha: str, previous: str, version: str, run_url: str) -> str:
+    """Notice on a ticket covered by a green singleton qualification. Pure.
+
+    Never starts with "claim" or mentions a claim release: agent.py's lease
+    parser must ignore it. It records CI evidence only, never acceptance.
+    """
+    return (
+        f"Tested: develop `{sha[:12]}` ({version}) passed every qualification lane "
+        f"and was promoted to `test`. It includes this ticket's commits since the "
+        f"previous test `{previous[:12]}`.\n"
+        f"Evidence: {run_url}\n"
+        "CI evidence only: acceptance, hardware and device checks are not asserted, "
+        "and the ticket stays open until its acceptance is demonstrated.\n"
+        f"{tested_marker(issue, sha)}\n"
+    )
+
+
 # ---------------------------------------------------------------- git / gh
 
 def _run(command: list[str], stdin: Optional[str] = None) -> subprocess.CompletedProcess:
@@ -223,7 +261,51 @@ def cmd_plan(args) -> int:
     qualify, reason = plan(sha, develop, test, is_ancestor)
     print(f"qualify={'true' if qualify else 'false'}")
     print(f"reason={reason}")
+    # The range this run will test; promotion moves test, so record it first.
+    print(f"previous_test={test}")
     return 0
+
+
+def cmd_mark(args) -> int:
+    """Comment once on each open ticket the green range covered. Never fatal per ticket."""
+    sha, previous, repo = _check_sha(args.sha), _check_sha(args.previous), args.repo
+    if not is_ancestor(previous, sha):
+        raise PromoteError("previous test is not an ancestor of the tested commit")
+    if previous == sha:
+        print("nothing to mark: the range is empty")
+        return NOTHING
+    version = version_label(git("show", f"{sha}:src/version.py"))
+    tickets = covered_tickets(git("log", "--no-merges", "--format=%B", f"{previous}..{sha}"))
+    since = time.strftime("%Y-%m-%dT%H:%M:%SZ",
+                          time.gmtime(time.time() - MARK_LOOKBACK_DAYS * 86400))
+    marked, skipped, failed, overflow = [], 0, [], []
+    for number in tickets:
+        if len(marked) >= args.limit:
+            overflow.append(number)
+            continue
+        try:
+            issue = api(f"repos/{repo}/issues/{number}", ok_missing=True)
+            if not issue or "pull_request" in issue or issue.get("state") != "open":
+                skipped += 1
+                continue
+            comments = api(f"repos/{repo}/issues/{number}/comments?per_page=100&since={since}")
+            marker = tested_marker(number, sha)
+            if any(marker in str(c.get("body") or "") for c in comments or []):
+                skipped += 1
+                continue
+            api(f"repos/{repo}/issues/{number}/comments", "POST", {"body": tested_comment(
+                issue=number, sha=sha, previous=previous, version=version, run_url=args.run_url)})
+            marked.append(number)
+        except PromoteError as exc:
+            failed.append(number)
+            print(f"::warning::could not mark #{number}: {exc}")
+    print(f"marked {len(marked)} ticket(s) tested at {sha[:12]} ({version}): "
+          + (" ".join(f"#{n}" for n in marked) or "none"))
+    print(f"skipped {skipped} closed, pull-request or already-marked reference(s)")
+    if overflow:
+        print(f"::warning::{len(overflow)} ticket(s) over the {args.limit}-per-run limit were not "
+              "marked: " + " ".join(f"#{n}" for n in overflow))
+    return 1 if failed else 0
 
 
 def cmd_promote(args) -> int:
@@ -312,15 +394,21 @@ def cmd_red(args) -> int:
 def main(argv: Optional[list[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
-    for name, handler in (("plan", cmd_plan), ("promote", cmd_promote), ("red", cmd_red)):
+    for name, handler in (("plan", cmd_plan), ("promote", cmd_promote), ("red", cmd_red),
+                          ("mark", cmd_mark)):
         command = sub.add_parser(name)
         command.add_argument("--sha", required=True)
         command.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", REPOSITORY))
         if name != "plan":
             command.add_argument("--run-url", required=True)
+        if name in ("promote", "red"):
             command.add_argument("--lane", action="append", default=[], metavar="NAME=RESULT")
         if name == "promote":
             command.add_argument("--merge-wait", type=int, default=30, help="polls, 2 s apart")
+        if name == "mark":
+            command.add_argument("--from", dest="previous", required=True,
+                                 help="the test tip before this run promoted")
+            command.add_argument("--limit", type=int, default=MARK_LIMIT)
         command.set_defaults(handler=handler)
     args = parser.parse_args(argv)
     try:

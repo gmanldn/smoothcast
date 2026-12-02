@@ -3,7 +3,9 @@ name: Qualify develop and promote test
 # develop is never gated: nothing here blocks, delays or reverts a push.
 # This lazy pipeline qualifies the newest develop commit with every lane and,
 # only when all of them ran and passed, fast-forwards the CI-owned `test`
-# branch to that exact commit through an automatic promotion PR.
+# branch to that exact commit through an automatic promotion PR. Each open
+# ticket referenced by the commits that run covered is then marked tested.
+# Pushes during a run queue the newest head, which is qualified next.
 # main is owner-controlled and is never read or written by this workflow.
 on:
   push:
@@ -29,6 +31,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       qualify: ${{ steps.plan.outputs.qualify }}
+      previous_test: ${{ steps.plan.outputs.previous_test }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -101,3 +104,36 @@ jobs:
             --lane "regressions=$REGRESSIONS" --lane "verify=$VERIFY" | tee -a "$GITHUB_STEP_SUMMARY" || status=$?
           # 10 means test already contains this commit: success, nothing to do.
           if [ "$status" != 0 ] && [ "$status" != 10 ]; then exit "$status"; fi
+
+  # Every open ticket whose commits this green run covered is told so, once.
+  # Only after the lanes passed and test was promoted; the run stays the evidence.
+  mark:
+    name: Mark covered tickets tested
+    needs: [plan, regressions, verify, promote]
+    if: >-
+      needs.regressions.result == 'success' && needs.verify.result == 'success' &&
+      needs.promote.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: ${{ github.sha }}
+      - name: Comment on each covered open ticket
+        env:
+          # Same owner token as promotion; the job token stays read-only.
+          GH_TOKEN: ${{ secrets.SC_PATCH_TOKEN }}
+          PREVIOUS_TEST: ${{ needs.plan.outputs.previous_test }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          test -n "$GH_TOKEN" || { echo "::warning::SC_PATCH_TOKEN is not set; tickets were not marked"; exit 0; }
+          status=0
+          python3 scripts/ci/promote_test.py mark --from "$PREVIOUS_TEST" --sha "$GITHUB_SHA" \
+            --run-url "$RUN_URL" | tee -a "$GITHUB_STEP_SUMMARY" || status=$?
+          # Marking is a notice: a comment failure must never turn a green qualification red.
+          if [ "$status" != 0 ] && [ "$status" != 10 ]; then
+            echo "::warning::some covered tickets were not marked (exit $status)"
+          fi
