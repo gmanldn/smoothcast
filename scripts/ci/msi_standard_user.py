@@ -126,6 +126,25 @@ def profile_of_account() -> str:
     return path
 
 
+POLICY_KEY = r"HKLM\SOFTWARE\Policies\Microsoft\Windows\Installer"
+
+
+def set_installer_policy(value: str) -> str:
+    """Set the machine DisableMSI policy to ``value`` ("" removes it); returns the previous one."""
+    query = subprocess.run(["reg", "query", POLICY_KEY, "/v", "DisableMSI"],
+                           capture_output=True, text=True, timeout=30, check=False)
+    previous = ""
+    if query.returncode == 0:
+        previous = (query.stdout.split()[-1:] or [""])[0]
+        previous = str(int(previous, 16)) if previous.lower().startswith("0x") else previous
+    args = (["reg", "add", POLICY_KEY, "/v", "DisableMSI", "/t", "REG_DWORD", "/d", value, "/f"]
+            if value != "" else ["reg", "delete", POLICY_KEY, "/v", "DisableMSI", "/f"])
+    done = subprocess.run(args, capture_output=True, text=True, timeout=30, check=False)
+    if done.returncode and value != "":
+        raise StandardUserError(f"could not set the Windows Installer policy: {done.stdout.strip()[:200]}")
+    return previous
+
+
 def text_of(path: Path) -> str:
     return path.read_text(encoding="utf-8", errors="replace") if path.exists() else ""
 
@@ -147,6 +166,7 @@ def run(directory: Path, report: Path, *, commit: str) -> dict:
     password = "Sc!" + secrets.token_hex(5) + "Z"
     work = Path(tempfile.mkdtemp(prefix="smoothcast-std-", dir=PUBLIC))
     created = False
+    policy_was: str | None = None
 
     def finish(name: str, status: str, detail: str) -> None:
         steps[name] = {"status": status, "detail": detail[:900]}
@@ -164,6 +184,10 @@ def run(directory: Path, report: Path, *, commit: str) -> dict:
         if add.returncode:
             raise StandardUserError(f"could not create the test account: {add.stdout.strip()[:200]}")
         created = True
+        # The hosted Windows Server image ships DisableMsi=1 ("managed apps only"), which
+        # rejects any unmanaged MSI from a standard user with 1625 (native evidence). Windows
+        # 10/11 client SKUs default to 0, so this disposable runner is set to the client default.
+        policy_was = set_installer_policy("0")
         # The work folder was made by the runner administrator; the standard user needs
         # to read the MSI and write its logs and probe output there (native evidence:
         # "Access to the path ... probe.txt is denied").
@@ -230,6 +254,8 @@ def run(directory: Path, report: Path, *, commit: str) -> dict:
         pending = next((n for n in STEPS if n not in steps), STEPS[-1])
         finish(pending, "fail", f"{type(exc).__name__}: {exc}")
     finally:
+        if policy_was is not None:
+            set_installer_policy(policy_was)
         if created:
             subprocess.run(["net", "user", USER, "/delete"], capture_output=True, timeout=60, check=False)
         shutil.rmtree(work, ignore_errors=True)

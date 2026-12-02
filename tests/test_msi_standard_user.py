@@ -69,3 +69,19 @@ def test_throwaway_password_fits_net_user_without_a_prompt():
     source = inspect.getsource(std.run)
     assert 'password = "Sc!" + secrets.token_hex(5) + "Z"' in source
     assert len("Sc!" + "0" * 10 + "Z") == 14
+
+
+import subprocess
+
+
+def test_installer_policy_is_set_for_the_run_and_the_previous_value_returned(monkeypatch):
+    calls = []
+
+    def fake(args, **_kw):
+        calls.append(args)
+        out = "    DisableMSI    REG_DWORD    0x1\n" if args[1] == "query" else ""
+        return subprocess.CompletedProcess(args, 0, out, "")
+
+    monkeypatch.setattr(std.subprocess, "run", fake)
+    assert std.set_installer_policy("0") == "1"
+    assert calls[-1][1] == "add" and calls[-1][calls[-1].index("/d") + 1] == "0"
