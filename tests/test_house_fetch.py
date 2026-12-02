@@ -214,8 +214,8 @@ def test_remote_result_is_copied_then_queued_with_its_title():
     assert "Copying “Alien” from Study PC" in message and host.enqueued == []
     assert host._portal_queue_action("queue_add_key", {"key": KEY}).startswith("Already fetching")
     host.finish()
-    assert host.enqueued == ["/cache/film.mkv"]
-    assert host._portal_queue_display_names["/cache/film.mkv"] == "Alien"
+    assert host.enqueued == [str(Path("/cache/film.mkv"))]
+    assert host._portal_queue_display_names[str(Path("/cache/film.mkv"))] == "Alien"
     assert KEY not in host._portal_fetching
 
 

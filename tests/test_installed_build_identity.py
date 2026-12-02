@@ -1,4 +1,5 @@
 """Installed build identity regressions: no GUI, receiver or network."""
+import os
 from pathlib import Path
 import shutil
 from datetime import datetime, timezone
@@ -117,7 +118,11 @@ class InstalledBuildIdentityTests(unittest.TestCase):
         self.assertEqual(version.read_checkout_commit_date(self.target), old_date)
 
     def test_unknown_or_forged_source_marker_is_not_copied(self):
-        shutil.rmtree(self.source / ".git")
+        def _writable(func, path, _exc):  # git objects are read-only; Windows refuses to delete them
+            os.chmod(path, 0o700)
+            func(path)
+
+        shutil.rmtree(self.source / ".git", onerror=_writable)
         (self.source / "src" / install_location.BUILD_MARKER).write_text("a" * 40)
         with install_location.installed_sources(self.source, self.target):
             self.assertIsNone(version.read_checkout_revision(self.target))
