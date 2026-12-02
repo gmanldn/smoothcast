@@ -11,10 +11,12 @@ on:
         description: Set to full to run every lane regardless of the change class
         type: string
         default: ''
-      native_suite:
-        description: Run the macOS/Windows suite (false when the caller already runs it)
+      # Inverted on purpose: on a manual run the input is null, and `null != false`
+      # is false in Actions expressions, which would silently skip the suite.
+      skip_native_suite:
+        description: Skip the macOS/Windows suite because the caller already runs it
         type: boolean
-        default: true
+        default: false
 
 permissions:
   contents: read
@@ -395,7 +397,7 @@ jobs:
   portable-tests-native:
     name: Portable regressions (${{ matrix.os }})
     needs: [scope]
-    if: needs.scope.outputs.lane == 'full' && inputs.native_suite != false
+    if: needs.scope.outputs.lane == 'full' && !inputs.skip_native_suite
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
