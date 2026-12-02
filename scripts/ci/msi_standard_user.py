@@ -48,6 +48,12 @@ PUBLIC = os.environ.get("PUBLIC") or r"C:\Users\Public"
 PWSH = "pwsh"
 
 
+def throwaway_password() -> str:
+    """A 14-character password that fits `net user` without a prompt (<= 14) and meets the
+    upper/lower/digit/symbol complexity policy. Throwaway; never logged."""
+    return "Sc!" + secrets.token_hex(5) + "Z"
+
+
 def launch_script(password: str, exe: str, args: list[str], timeout: int) -> str:
     """PowerShell run by the admin worker: start ``exe args`` as the account with its
     profile loaded, wait, and print the process exit code (-1 on timeout)."""
@@ -163,7 +169,7 @@ def run(directory: Path, report: Path, *, commit: str) -> dict:
     manifest = smoke._verified_payload_manifest(directory, version)
     # 14 characters is the longest `net user` accepts without an interactive prompt;
     # upper, lower, digit and symbol satisfy the complexity policy. Throwaway, never logged.
-    password = "Sc!" + secrets.token_hex(5) + "Z"
+    password = throwaway_password()
     work = Path(tempfile.mkdtemp(prefix="smoothcast-std-", dir=PUBLIC))
     created = False
     policy_was: str | None = None
