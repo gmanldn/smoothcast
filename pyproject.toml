@@ -160,6 +160,7 @@ py-modules = [
     "error_tail",
     "errors",
     "exporters",
+    "external_duration",
     "failure_boundary",
     "federated_search",
     "ffmpeg_compat",
