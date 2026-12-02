@@ -632,7 +632,8 @@ def _archive_search_results(launcher: str, curl: str, text: str, cancelled,
 
 
 def _archive_search_command(launcher: str, curl: str, text: str, cancelled,
-                            registry: magnet_sources.Registry | None = None) -> list[dict]:
+                            registry: magnet_sources.Registry | None = None,
+                            policy: dict | None = None) -> list[dict]:
     """Search curated films and Archive under one admission slot and deadline."""
     if not _SEARCH_SLOT.acquire(blocking=False):
         raise LinkError(429, "External search is busy. Try again shortly.")
@@ -640,10 +641,13 @@ def _archive_search_command(launcher: str, curl: str, text: str, cancelled,
         deadline = time.monotonic() + SEARCH_SECONDS
         results = []
         failure = None
+        policy = magnet_sources.validate_policy(policy) if policy is not None else magnet_sources.DEFAULT_POLICY
         # Reserve most of the existing budget for the broad Archive catalogue.
         providers = (("webtorrent", _webtorrent_results, 6),
                      ("archive", _archive_search_results, SEARCH_SECONDS))
         for provider, search, budget in providers:
+            if not policy[provider]:
+                continue
             if provider == "webtorrent":
                 terms = set(re.findall(r"[^\W_]+", text.casefold()))
                 if not terms or not any(terms.issubset(set(re.findall(r"[^\W_]+", title.casefold())))
@@ -679,7 +683,7 @@ def _archive_search_command(launcher: str, curl: str, text: str, cancelled,
             unique.setdefault(row["id"], row)
         if not unique and failure is not None:
             raise failure
-        return list(unique.values())[:ARCHIVE_RESULT_LIMIT]
+        return list(unique.values())[:min(ARCHIVE_RESULT_LIMIT, policy["result_limit"])]
     finally:
         _SEARCH_SLOT.release()
 
@@ -799,7 +803,7 @@ class CommandProvider:
         if not self.magnet_search_available():
             raise LinkError(503, "Archive search is unavailable in this room. Try again later.")
         return _archive_search_command(self.launcher, str(self.archive_curl), text, cancelled,
-                                       registry=magnet_sources.Registry())
+                                       registry=magnet_sources.Registry(), policy=magnet_sources.Policy().read())
 
     def readiness_text(self, kind: str) -> str:
         row = self.readiness()[kind]
@@ -903,7 +907,8 @@ class CommandProvider:
             # First download only metadata, authenticate and inspect it.
             common = [
                 "--no-conf=true", "--enable-rpc=false", "--seed-time=0",
-                "--enable-dht=true", "--enable-dht6=false", "--bt-enable-lpd=false",
+                *magnet_sources.tracker_options(magnet_sources.Policy().read()),
+                "--enable-dht6=false", "--bt-enable-lpd=false",
                 "--enable-peer-exchange=false", "--file-allocation=none",
                 "--bt-max-peers=32", "--max-overall-download-limit=8M",
                 "--max-overall-upload-limit=128K", "--summary-interval=1",

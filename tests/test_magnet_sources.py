@@ -53,3 +53,49 @@ def test_cooling_provider_does_not_block_healthy_result(tmp_path, monkeypatch):
         "launcher", "curl", "Sintel", lambda: False, registry=registry) == [row]
     assert registry.store.read()["webtorrent"]["last_success"] == 1000.0
     assert not registry.ready("archive")
+
+
+def test_owner_policy_persists_deduplicates_and_builds_bounded_worker_options(tmp_path):
+    settings = magnet_sources.Policy(tmp_path / "magnet-policy.json")
+    assert settings.read() == magnet_sources.DEFAULT_POLICY
+    policy = {**settings.read(), "archive": False, "result_limit": 3,
+              "dht": False, "trackers": ["https://Tracker.example.org:443/announce",
+                                         "https://tracker.example.org/announce"]}
+    saved = settings.save(policy)
+    assert saved["trackers"] == ["https://tracker.example.org/announce"]
+    assert magnet_sources.Policy(settings.store.path).read() == saved
+    assert magnet_sources.tracker_options(saved) == [
+        "--enable-dht=false", "--bt-tracker=https://tracker.example.org/announce",
+        "--bt-tracker-connect-timeout=10", "--bt-tracker-timeout=15"]
+
+
+@pytest.mark.parametrize("tracker", [
+    "http://tracker.example.org/announce", "https://localhost/announce",
+    "https://127.0.0.1/announce", "https://[::1]/announce",
+    "https://foo.local/announce", "https://user:pass@tracker.example.org/announce",
+    "https://tracker.example.org/announce?passkey=x",
+    "https://tracker.example.org:8443/announce", "https://tracker.example.org/announce,evil",
+    "https://tracker.example.org/announce#fragment",
+])
+def test_owner_policy_rejects_unsafe_tracker_syntax(tracker):
+    with pytest.raises(ValueError):
+        magnet_sources.validate_policy({**magnet_sources.DEFAULT_POLICY, "trackers": [tracker]})
+
+
+def test_provider_selection_and_result_limit(monkeypatch):
+    rows = [{"id": str(i), "title": "Sintel"} for i in range(4)]
+    monkeypatch.setattr(acquisition, "_archive_search_results",
+                        lambda *_: pytest.fail("disabled provider called"))
+    monkeypatch.setattr(acquisition, "_webtorrent_results", lambda *_: rows)
+    policy = {**magnet_sources.DEFAULT_POLICY, "archive": False, "result_limit": 2}
+    assert acquisition._archive_search_command("launcher", "curl", "Sintel", lambda: False,
+                                                policy=policy) == rows[:2]
+    policy["webtorrent"] = False
+    assert acquisition._archive_search_command("launcher", "curl", "Sintel", lambda: False,
+                                                policy=policy) == []
+
+
+def test_default_dht_and_invalid_policy():
+    assert magnet_sources.tracker_options(magnet_sources.DEFAULT_POLICY) == ["--enable-dht=true"]
+    with pytest.raises(ValueError):
+        magnet_sources.validate_policy({**magnet_sources.DEFAULT_POLICY, "dht": False})
