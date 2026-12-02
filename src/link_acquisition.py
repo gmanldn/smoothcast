@@ -688,6 +688,56 @@ def _archive_search_command(launcher: str, curl: str, text: str, cancelled,
         _SEARCH_SLOT.release()
 
 
+def _title_duration_result(query: tuple, fetch, cancelled) -> float | None:
+    """Exact title identity, never first-result guesses; provider runtimes are estimates.
+
+    TV episode metadata: TVmaze (https://www.tvmaze.com/api).
+    Film metadata: Apple iTunes Search API. Editions can differ from the cast.
+    """
+    kind, name, first, second = query
+    if cancelled():
+        return None
+
+    def normalized(value):
+        return " ".join(re.findall(r"[^\W_]+", value.casefold())) if isinstance(value, str) else ""
+
+    def seconds(value, multiplier):
+        if type(value) not in (int, float) or not 0 < value <= 7 * 86400 / multiplier:
+            return None
+        return float(value * multiplier)
+
+    if kind == "episode":
+        rows = fetch("https://api.tvmaze.com/search/shows?" + urlencode({"q": name}))
+        if not isinstance(rows, list):
+            return None
+        ids = {row["show"]["id"] for row in rows[:50]
+               if isinstance(row, dict) and isinstance(row.get("show"), dict)
+               and normalized(row["show"].get("name")) == normalized(name)
+               and type(row["show"].get("id")) is int and row["show"]["id"] > 0}
+        if len(ids) != 1 or cancelled():
+            return None
+        show_id = next(iter(ids))
+        episode = fetch(f"https://api.tvmaze.com/shows/{show_id}/episodebynumber?"
+                        + urlencode({"season": first, "number": second}))
+        if (isinstance(episode, dict) and episode.get("season") == first
+                and episode.get("number") == second):
+            return seconds(episode.get("runtime"), 60)
+        return None
+    if kind == "film":
+        data = fetch("https://itunes.apple.com/search?" + urlencode(
+            {"term": name, "media": "movie", "entity": "movie", "limit": 50}))
+        rows = data.get("results") if isinstance(data, dict) else None
+        if not isinstance(rows, list):
+            return None
+        matches = {seconds(row.get("trackTimeMillis"), .001) for row in rows[:50]
+                   if isinstance(row, dict) and row.get("kind") == "feature-movie"
+                   and normalized(row.get("trackName")) == normalized(name)
+                   and isinstance(row.get("releaseDate"), str)
+                   and row["releaseDate"][:4] == str(first)}
+        return next(iter(matches)) if len(matches) == 1 and None not in matches else None
+    return None
+
+
 class CommandProvider:
     """Real command adapters; only an owner-configured isolation launcher may run them.
 
@@ -792,6 +842,30 @@ class CommandProvider:
         if len(rows) != 1 or rows[0]["id"] != video_id:
             return None
         return rows[0]["duration"]
+
+    def title_duration(self, query: tuple, cancelled) -> float | None:
+        """Opt-in caller uses the existing qualified, bounded public HTTPS worker."""
+        if (not self._platform_supported() or not self.launcher or not self.archive_curl
+                or cancelled()):
+            return None
+        import link_sandbox_probe
+        if not link_sandbox_probe.is_verified(self.launcher, {"curl": self.archive_curl}):
+            return None
+        if not _SEARCH_SLOT.acquire(blocking=False):
+            return None
+        try:
+            deadline = time.monotonic() + 12
+
+            def fetch(url):
+                raw = _archive_fetch(self.launcher, self.archive_curl, url,
+                                     SEARCH_OUTPUT_LIMIT, cancelled, deadline)
+                return json.loads(raw)
+
+            return _title_duration_result(query, fetch, cancelled)
+        except (OSError, ValueError, RecursionError, subprocess.TimeoutExpired):
+            return None
+        finally:
+            _SEARCH_SLOT.release()
 
     def magnet_search_available(self) -> bool:
         return self._search_verified("magnet", "curl", self.archive_curl)

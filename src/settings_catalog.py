@@ -206,6 +206,15 @@ HOST_CONTROLS: dict[str, HostControl] = {
         "kind": "boolean", "default": False,
         "apply_timing": "Applies to the next external video.",
     },
+    "external_title_duration_lookup": {
+        "group": "Shared room",
+        "title": "Estimate external film and episode duration",
+        "description": "When duration is missing, sends the receiver's recognised title and year "
+                       "or season/episode to Apple iTunes or TVmaze (tvmaze.com/api). "
+                       "Off by default; no private URLs or paths. Results are estimates.",
+        "kind": "boolean", "default": False,
+        "apply_timing": "Applies to the next external video.",
+    },
     "burn_subs": {
         "group": "Captions",
         "title": "Burn subtitles into the video",

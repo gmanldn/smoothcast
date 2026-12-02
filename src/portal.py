@@ -4014,7 +4014,8 @@ function applyStatus(d){
     seek.hidden=!seekable;pr.hidden=seekable;
     const seekHelp=$("seekHelp");seekHelp.hidden=seekable||!s.active;
     if(!seekHelp.hidden)monitorText("seekHelp",duration>0?"Position is read-only for this playback session.":"Source duration unavailable; seeking is disabled.");
-    const length=duration>0?clock(duration):(typeof s.length_label==="string"&&s.length_label?s.length_label:(s.active?"length not reported":"—"));
+    const estimated=typeof s.length_label==="string"&&s.length_label.endsWith(" (estimated)");
+    const length=duration>0?(estimated?s.length_label:clock(duration)):(typeof s.length_label==="string"&&s.length_label?s.length_label:(s.active?"length not reported":"—"));
     if(durationText.textContent!==length)durationText.textContent=length;
     trackPlayhead(s);
     if(!editingControls.has("volume")){
