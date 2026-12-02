@@ -60,3 +60,48 @@ def test_controls_are_served_in_the_settings_pane():
     import settings_catalog
     html = settings_catalog.web_overview_html()
     assert 'id="hostSpeed"' in html and 'id="hostSleep"' in html
+
+
+def _bookmark_window(path="/films/a.mkv", position=12.5):
+    w, calls = _window()
+    w._bookmark_current = lambda: (path, position)
+    w.seek_to = lambda t: calls.append(("seek", t))
+    return w, calls
+
+
+DIGEST = "a" * 64
+
+
+def test_bookmark_add_open_and_clear(monkeypatch):
+    import cast_widgets
+    monkeypatch.setattr(cast_widgets, "save_config", lambda cfg: None)
+    w, calls = _bookmark_window()
+    target = _call(w, op="bookmark_target")["target"]
+    assert target == {"path": "/films/a.mkv", "position": 12.5}
+    state = _call(w, op="bookmark_add", name="Good bit", path=target["path"],
+                  position=target["position"], digest=DIGEST)
+    assert [(b["name"], b["media"], b["position"]) for b in state["bookmarks"]] == [("Good bit", "a.mkv", 12.5)]
+    _call(w, op="bookmark_open", index=0, path="/films/a.mkv", digest=DIGEST)
+    assert calls == [("seek", 12.5)]
+    assert _call(w, op="bookmark_clear")["bookmarks"] == []
+
+
+def test_bookmark_refusals_never_seek_or_save(monkeypatch):
+    import cast_widgets
+    monkeypatch.setattr(cast_widgets, "save_config", lambda cfg: None)
+    w, calls = _bookmark_window()
+    _call(w, op="bookmark_add", name="x", path="/films/a.mkv", position=1, digest=DIGEST)
+    for payload in (
+        {"op": "bookmark_open", "index": 0, "path": "/films/a.mkv", "digest": "b" * 64},   # other film
+        {"op": "bookmark_open", "index": 5, "path": "/films/a.mkv", "digest": DIGEST},     # no such mark
+        {"op": "bookmark_open", "index": 0, "path": "/films/other.mkv", "digest": DIGEST},  # playback moved
+        {"op": "bookmark_open", "index": 0, "path": "/films/a.mkv", "digest": "zz"},
+        {"op": "bookmark_add", "name": 3, "path": "/films/a.mkv", "position": 1, "digest": DIGEST},
+    ):
+        with pytest.raises(PortalRequestError) as refused:
+            _call(w, **payload)
+        assert refused.value.status == 400
+    assert calls == []
+    idle, _ = _bookmark_window(path=None, position=None)
+    with pytest.raises(PortalRequestError):
+        _call(idle, op="bookmark_target")

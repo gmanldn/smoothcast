@@ -126,10 +126,22 @@ def playback_response(handler) -> None:
         return
     from portal_errors import PortalRequestError
     body = handler._body_cache
-    payload = {k: body[k] for k in ("op", "speed", "minutes") if k in body}
+    payload = {k: body[k] for k in ("op", "speed", "minutes", "index", "name") if k in body}
     payload["_portal_auth_key"] = handler.server._session_key(handler._cookie_token() or "")
     try:
-        handler._send(200, {"ok": True, **handler.server.dispatch("host_playback", payload)})
+        if payload.get("op") in {"bookmark_add", "bookmark_open"}:
+            import bookmarks
+            target = handler.server.dispatch("host_playback", {**payload, "op": "bookmark_target"})["target"]
+            try:
+                # Hashing reads the whole film, so it runs here and never on the app owner thread.
+                digest = bookmarks.fingerprint(target["path"])
+            except (bookmarks.BookmarkError, OSError):
+                handler._error(400, "Could not read this media file. Check that it is still available.")
+                return
+            payload.update(path=target["path"], position=target["position"], digest=digest)
+        result = handler.server.dispatch("host_playback", payload)
+        result.pop("target", None)
+        handler._send(200, {"ok": True, **result})
     except PortalRequestError as exc:
         handler._error(exc.status, str(exc))
 
@@ -169,6 +181,12 @@ _PANEL = r"""<section id="hostMaintenance" class="preference-map" hidden aria-la
 <div class="host-setting"><strong>Playback speed</strong>
 <span class="field-hint">Changing speed during a cast restarts it at the same position.</span>
 <select id="hostSpeed" aria-label="Playback speed"></select></div>
+<div class="host-setting"><strong>Bookmarks</strong>
+<span id="hostBookmarkStatus" class="field-hint" role="status"></span>
+<ul id="hostBookmarkList" class="host-folder-list"></ul>
+<span><input id="hostBookmarkName" type="text" maxlength="100" aria-label="Bookmark name" placeholder="Bookmark name">
+<button id="hostBookmarkAdd" type="button" class="secondary">Add bookmark here</button>
+<button id="hostBookmarkClear" type="button" class="secondary">Clear bookmarks</button></span></div>
 <div class="host-setting"><strong>Sleep timer</strong>
 <span id="hostSleepStatus" class="field-hint" role="status"></span>
 <select id="hostSleep" aria-label="Sleep timer"></select></div>
@@ -250,7 +268,17 @@ async function loadPlayback(){
     if(d.sleep_minutes_left&&!d.sleep_choices.includes(d.sleep_minutes_left)){const o=document.createElement("option");o.value="";o.textContent=d.sleep_minutes_left+" min left";o.selected=true;o.disabled=true;sleep.append(o)}
     note.textContent=d.sleep_minutes_left?"Stops playback in about "+d.sleep_minutes_left+" min.":"Off.";
   };
-  const run=async body=>{try{apply(await post("/api/update",{action:"playback",...body}))}catch(error){note.textContent=error.message||"Could not change that."}};
+  const marks=document.getElementById("hostBookmarkList"),mnote=document.getElementById("hostBookmarkStatus");
+  const fmt=t=>{t=Math.floor(t);const h=Math.floor(t/3600),m=Math.floor(t%3600/60),s=t%60;return(h?h+":"+String(m).padStart(2,"0"):m)+":"+String(s).padStart(2,"0")};
+  const drawMarks=d=>{
+    marks.replaceChildren(...d.bookmarks.map(b=>{const li=document.createElement("li");const go=document.createElement("button");go.type="button";go.className="secondary";
+      go.textContent=b.name+" — "+b.media+" ("+fmt(b.position)+")";go.addEventListener("click",()=>run({op:"bookmark_open",index:b.index},"Jumping to the bookmark…"));li.append(go);return li}));
+    if(!d.bookmarks.length){const li=document.createElement("li");li.className="empty";li.textContent="No bookmarks yet.";marks.append(li)}
+  };
+  const run=async(body,done)=>{mnote.textContent=done||"";try{const d=await post("/api/update",{action:"playback",...body});apply(d);drawMarks(d);note2(done)}catch(error){note.textContent=error.message||"Could not change that.";mnote.textContent=error.message||"Could not change that."}};
+  const note2=done=>{if(done)mnote.textContent=done.replace("…",".")};
+  document.getElementById("hostBookmarkAdd").addEventListener("click",()=>{const name=document.getElementById("hostBookmarkName");run({op:"bookmark_add",name:name.value||"Bookmark"},"Saving bookmark…").then(()=>{name.value=""})});
+  document.getElementById("hostBookmarkClear").addEventListener("click",()=>{if(confirm("Clear all bookmarks?"))run({op:"bookmark_clear"},"Bookmarks cleared.")});
   speed.addEventListener("change",()=>run({op:"speed_set",speed:Number(speed.value)}));
   sleep.addEventListener("change",()=>{if(sleep.value!=="")run({op:"sleep_set",minutes:Number(sleep.value)})});
   await run({op:"state"});
