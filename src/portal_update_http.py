@@ -30,13 +30,11 @@ def route(handler, method: str, path: str) -> bool:
     if method == "GET" and policy.throttle and handler._throttle(policy.throttle):
         return True
     handler._body_cache = handler._body() if method == "POST" else {}
-    if handler._body_cache.get("action") == "diagnostics":
-        import portal_host_maintenance
-        portal_host_maintenance.diagnostics_response(handler)
-        return True
-    if handler._body_cache.get("action") == "link_setup":
-        import portal_host_maintenance
-        portal_host_maintenance.link_setup_response(handler)
+    import portal_host_maintenance
+    name = handler._body_cache.get("action")
+    action = portal_host_maintenance.ACTIONS.get(name) if isinstance(name, str) else None
+    if action is not None:
+        getattr(portal_host_maintenance, action)(handler)
         return True
     runner = getattr(handler.server, "update_runner", None)
     if runner is None:

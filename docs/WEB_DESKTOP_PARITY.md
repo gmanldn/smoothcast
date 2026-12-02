@@ -68,14 +68,11 @@ control. The gap list is empty when the web UI can replace the native window.
   Sound & subtitles / Appearance pages and group order as the desktop window) and
   guests see the read-only map. The ratchet test asserts no desktop preference
   key is left uncovered.
-- Host file locations and runtime state (library folders, buffering/upload
-  storage, subtitle search folders, room name, sleep timer) stay on the computer.
-  They are never sent to the browser, and the browser still lists each one
-  read-only via `settings_catalog.host_local_html` with the reason it is
-  computer-only, from the `settings_catalog.HOST_LOCAL_ONLY` map. The ratchet
-  test now also resolves keys a Preferences row binds through a sibling
-  `CONFIG_KEY` constant (upload storage is referenced that way), so an indirectly
-  referenced row cannot slip past a literal-only scan.
+- Host file locations (library folders, buffering/upload storage, subtitle search
+  folders) are editable by the host session in the web Folders section, through a
+  server-side directory browser limited to the home folder and mount points
+  (`portal_host_folders`). Guests never receive paths. Room name has its own
+  host-only rename form; the sleep timer remains player-side runtime state.
 
 ## Qualification notes
 
