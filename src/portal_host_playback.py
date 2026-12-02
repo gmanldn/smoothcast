@@ -10,6 +10,16 @@ SPEEDS = (0.5, 0.75, 1.0, 1.25, 1.5, 2.0)
 SLEEP_MINUTES = (0, 15, 30, 45, 60)
 
 
+# Desktop menu items the browser can trigger: op -> the window method the menu itself calls.
+OWNER_CALLS = {
+    "recents_clear": "_clear_recents",
+    "favourites_clear": "_clear_favourites",
+    "favourite_toggle": "_toggle_favourite",
+    "history_clear": "_clear_watch_history",
+    "queue_shuffle": "_shuffle_queue",
+}
+
+
 class PlaybackChoiceError(ValueError):
     """A refused request; the message is authored copy safe to show the host."""
 
@@ -21,7 +31,9 @@ def state(cfg: dict) -> dict:
     import bookmarks
     saved = [{"index": i, "name": item["name"], "media": item["media"], "position": item["position"]}
              for i, item in enumerate(bookmarks.clean(cfg.get("bookmarks")))]
-    return {"bookmarks": saved, "speeds": list(SPEEDS), "speed": float(cfg.get("playback_speed") or 1.0),
+    import pathlib
+    favourites = [pathlib.Path(p).name for p in (cfg.get("favourites") or []) if isinstance(p, str)]
+    return {"favourites": favourites, "bookmarks": saved, "speeds": list(SPEEDS), "speed": float(cfg.get("playback_speed") or 1.0),
             "sleep_choices": list(SLEEP_MINUTES), "sleep_minutes_left": left}
 
 
@@ -53,6 +65,8 @@ def apply(w, payload: dict) -> dict:
             return {**state(w.cfg), "target": {"path": str(path), "position": max(0.0, float(position))}}
         elif op in {"bookmark_add", "bookmark_open"}:
             _bookmark_change(w, op, payload)
+        elif op in OWNER_CALLS:
+            getattr(w, OWNER_CALLS[op])()
         elif op == "bookmark_clear":
             w.cfg["bookmarks"] = []
             _save(w)

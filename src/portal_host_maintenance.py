@@ -187,6 +187,15 @@ _PANEL = r"""<section id="hostMaintenance" class="preference-map" hidden aria-la
 <span><input id="hostBookmarkName" type="text" maxlength="100" aria-label="Bookmark name" placeholder="Bookmark name">
 <button id="hostBookmarkAdd" type="button" class="secondary">Add bookmark here</button>
 <button id="hostBookmarkClear" type="button" class="secondary">Clear bookmarks</button></span></div>
+<div class="host-setting"><strong>Favourites</strong>
+<span id="hostFavouriteList" class="field-hint"></span>
+<span><button id="hostFavouriteToggle" type="button" class="secondary">Pin or unpin current film</button>
+<button id="hostFavouriteClear" type="button" class="secondary">Clear favourites</button></span></div>
+<div class="host-setting"><strong>Queue and history</strong>
+<span id="hostHousekeepStatus" class="field-hint" role="status">Shuffling reorders the queue; clearing never deletes files.</span>
+<span><button id="hostQueueShuffle" type="button" class="secondary">Shuffle queue</button>
+<button id="hostRecentsClear" type="button" class="secondary">Clear recent files</button>
+<button id="hostHistoryClear" type="button" class="secondary">Clear watch history</button></span></div>
 <div class="host-setting"><strong>Sleep timer</strong>
 <span id="hostSleepStatus" class="field-hint" role="status"></span>
 <select id="hostSleep" aria-label="Sleep timer"></select></div>
@@ -275,8 +284,20 @@ async function loadPlayback(){
       go.textContent=b.name+" — "+b.media+" ("+fmt(b.position)+")";go.addEventListener("click",()=>run({op:"bookmark_open",index:b.index},"Jumping to the bookmark…"));li.append(go);return li}));
     if(!d.bookmarks.length){const li=document.createElement("li");li.className="empty";li.textContent="No bookmarks yet.";marks.append(li)}
   };
-  const run=async(body,done)=>{mnote.textContent=done||"";try{const d=await post("/api/update",{action:"playback",...body});apply(d);drawMarks(d);note2(done)}catch(error){note.textContent=error.message||"Could not change that.";mnote.textContent=error.message||"Could not change that."}};
+  const run=async(body,done)=>{mnote.textContent=done||"";try{const d=await post("/api/update",{action:"playback",...body});apply(d);drawMarks(d);drawFavs(d);note2(done)}catch(error){note.textContent=error.message||"Could not change that.";mnote.textContent=error.message||"Could not change that."}};
   const note2=done=>{if(done)mnote.textContent=done.replace("…",".")};
+  const favs=document.getElementById("hostFavouriteList"),hk=document.getElementById("hostHousekeepStatus");
+  const drawFavs=d=>{favs.textContent=d.favourites.length?d.favourites.join(", "):"No favourites pinned."};
+  const housekeep=async(op,done,ask)=>{
+    if(ask&&!confirm(ask))return;
+    try{const d=await post("/api/update",{action:"playback",op});apply(d);drawMarks(d);drawFavs(d);hk.textContent=done}
+    catch(error){hk.textContent=error.message||"Could not do that."}
+  };
+  document.getElementById("hostFavouriteToggle").addEventListener("click",()=>housekeep("favourite_toggle","Favourites updated."));
+  document.getElementById("hostFavouriteClear").addEventListener("click",()=>housekeep("favourites_clear","Favourites cleared.","Clear all favourites?"));
+  document.getElementById("hostQueueShuffle").addEventListener("click",()=>housekeep("queue_shuffle","Queue shuffled."));
+  document.getElementById("hostRecentsClear").addEventListener("click",()=>housekeep("recents_clear","Recent files cleared.","Clear the recent files list?"));
+  document.getElementById("hostHistoryClear").addEventListener("click",()=>housekeep("history_clear","Watch history cleared.","Clear watch history?"));
   document.getElementById("hostBookmarkAdd").addEventListener("click",()=>{const name=document.getElementById("hostBookmarkName");run({op:"bookmark_add",name:name.value||"Bookmark"},"Saving bookmark…").then(()=>{name.value=""})});
   document.getElementById("hostBookmarkClear").addEventListener("click",()=>{if(confirm("Clear all bookmarks?"))run({op:"bookmark_clear"},"Bookmarks cleared.")});
   speed.addEventListener("change",()=>run({op:"speed_set",speed:Number(speed.value)}));
