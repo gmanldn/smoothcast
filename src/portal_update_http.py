@@ -45,6 +45,7 @@ def route(handler, method: str, path: str) -> bool:
         import portal_host_maintenance
         import portal_update_status
         snapshot = runner.snapshot()
+        portal_update_status.start_first_check(runner, snapshot)
         handler._send(200, {"ok": True, "can_start": host,
                             "notes": portal_host_maintenance.release_notes(),
                             "link_setup": portal_host_maintenance.link_setup_status(),
