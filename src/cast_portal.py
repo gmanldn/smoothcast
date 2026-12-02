@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import guest_messages
+import media_names
 import pathlib
 import time
 from typing import Any
@@ -294,7 +295,9 @@ class PortalController:
             position, duration = w._portal_timing()
             title = w.np_title.get_text()
             if not title and w.now_playing:
-                title = pathlib.Path(w.now_playing).name
+                # A release filename is never a title: show what a person would call the film.
+                name = pathlib.Path(w.now_playing).name
+                title = media_names.clean_title(name) or name
             queue = w._portal_queue_status()
             volume = castctl.volume_percent(w.device_info)
             active = bool(w.session is not None or w.external)
