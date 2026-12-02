@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import settings_catalog
 
-API_VERSION = "1.7"  # bumped only when the HTTP contract changes
+API_VERSION = "1.8"  # bumped only when the HTTP contract changes
 
 JSON = "application/json"
 ERR = {"description": "Error", "content": {JSON: {"schema": {"$ref": "#/components/schemas/Error"}}}}
@@ -51,6 +51,15 @@ PATHS: dict[str, dict] = {
         "post": _op("Update one allowlisted host appearance setting", csrf=True,
                      method_body="HostSetting", tag="settings")},
     "/api/status": {"get": _op("Playback, queue, room presence, receiver state and link acquisitions")},
+    "/api/preview": {"post": {
+        **_op("Request a lazy source-video still by opaque preview identifier", csrf=True,
+              method_body="Preview", content="image/jpeg", ok="Cached JPEG frame"),
+        "security": [{"session": [], "csrf": []}],
+        "responses": {
+            "200": {"description": "Cached JPEG frame", "content": {"image/jpeg": {}},
+                    "headers": {"X-Preview-Position": {"schema": {"type": "number"}}}},
+            "202": {"description": "Frame pending", "content": {JSON: {}}},
+            "4XX": ERR}}},
     "/api/link-jobs": {"post": _op("Acquire an authorised YouTube video or magnet into Up Next",
                                    csrf=True, method_body="LinkStart", tag="acquisition")},
     "/api/link-jobs/cancel": {"post": _op("Cancel your pending or downloading acquisition",
@@ -170,6 +179,7 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str | None] = {
     # Authenticated read: a paired session cookie.
     ("/api/session", "get"): "room:read",
     ("/api/status", "get"): "room:read",
+    ("/api/preview", "post"): "room:read",
     ("/api/search", "get"): "room:read",
     ("/api/search/stream", "get"): "room:read",
     ("/api/events", "get"): "room:read",
@@ -227,6 +237,11 @@ SCHEMAS = {
     "Login": {"type": "object", "properties": {
         "name": {"type": "string", "maxLength": 40}, "pin": {"type": "string", "pattern": "^[0-9]{6}$"}}},
     "Profile": {"type": "object", "required": ["name"], "properties": {"name": {"type": "string"}}},
+    "Preview": {"type": "object", "required": ["preview_id", "position"],
+                "additionalProperties": False, "properties": {
+                    "preview_id": {"type": "string", "minLength": 32, "maxLength": 32},
+                    "position": {"type": "number", "minimum": 0, "maximum": 86400},
+                    "exact": {"type": "boolean"}}},
     "RoomName": {"type": "object", "required": ["name"], "properties": {
         "name": {"type": "string", "maxLength": 40}}},
     "HostSetting": {"type": "object", "required": ["key", "value"], "properties": {
