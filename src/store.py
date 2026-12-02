@@ -215,7 +215,7 @@ class Store:
             )
             tmp = Path(name)
             # mkstemp creates the file owner-only (0600) on every OS.
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:  # same bytes on every OS
                 handle.write(payload)
                 handle.flush()
                 os.fsync(handle.fileno())

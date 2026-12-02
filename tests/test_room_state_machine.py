@@ -96,7 +96,7 @@ class SharedRoomMachine(RuleBasedStateMachine):
     @rule()
     def add(self):
         self.media_number += 1
-        item = f"/media/{self.media_number}.mp4"
+        item = str(Path(f"/media/{self.media_number}.mp4"))
         self.host._enqueue([item])
         self.model_queue.append(item)
         self.host._portal_observe_queue()

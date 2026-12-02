@@ -71,7 +71,7 @@ def test_canonical_demo_never_hands_off_or_probes_single_instance(capsys):
     demo_launch.run = mock.Mock(return_value=0)
     with mock.patch.dict(sys.modules, {"launch": fake_launch, "demo_launch": demo_launch}):
         assert launcher["main"](["--demo"]) == 0
-    demo_launch.run.assert_called_once_with(["--demo"], "/venv/python", {"PATH": "/bin"})
+    demo_launch.run.assert_called_once_with(["--demo"], str(Path("/venv/python")), {"PATH": "/bin"})
 
 
 def test_setup_launcher_bare_demo_delegates_before_instance_probe():
@@ -84,6 +84,6 @@ def test_setup_launcher_bare_demo_delegates_before_instance_probe():
          mock.patch.object(launch, "ensure_single_instance", side_effect=AssertionError("probed real app")):
         assert launch.main(["--demo"]) == 0
     command, = call.call_args.args
-    assert command[:2] == ["/venv/python", "-c"]
+    assert command[:2] == [str(Path("/venv/python")), "-c"]
     assert command[-1] == "--demo"
     assert call.call_args.kwargs["env"]["PYTHONPATH"].endswith("/src")
