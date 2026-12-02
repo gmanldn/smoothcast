@@ -119,7 +119,7 @@ def test_completed_guest_upload_joins_queue_during_cast_preparation():
     payload = {"name": "Background film.mp4", "_portal_auth_key": "guest-b"}
     for _ in range(2):
         assert host._portal_queue_action("queue_add", payload) == "Added to the queue."
-    assert host.queue == ["/private/priority.mkv", "/private/background.mp4"]
+    assert host.queue == ["/private/priority.mkv", str(pathlib.Path("/private/background.mp4"))]
     assert host.busy and host.selected_index == 0 and host.session is active_session
     row = host._portal_queue_status()[1]
     assert row["title"] == "Background film.mp4" and row["contributor"] == "Sam"
