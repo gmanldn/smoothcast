@@ -436,6 +436,7 @@ py-modules = [
     "slider_accessibility",
     "slo_gate",
     "speaker_presets",
+    "stall_capture_analysis",
     "stall_diagnostics",
     "start_minimised",
     "startup_cleanup",
