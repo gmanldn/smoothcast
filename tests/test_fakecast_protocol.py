@@ -135,10 +135,12 @@ def test_backend_reconnects_and_refreshes_status_after_receiver_reboot():
 
             # The same persistent backend can issue control after reconnection.
             assert backend.command("Loopback Receiver", "volumemute", "true", timeout=3) == (True, "")
+            # Mute goes to the media namespace (per-stream volume) when a session is live and to
+            # the receiver namespace otherwise; which one depends on host timing, so accept both.
             # The command was accepted above; hosted macOS/Windows runners deliver it to the
             # fake receiver well after Linux does, so allow a generous (still bounded) wait.
             assert wait_for(lambda: any(
-                namespace == NS_RECEIVER and data.get("type") == "SET_VOLUME"
+                namespace in {NS_RECEIVER, NS_MEDIA} and data.get("type") == "SET_VOLUME"
                 for namespace, data in receiver.calls
             ), timeout=10), (
                 f"SET_VOLUME never reached the receiver; calls since reboot="
