@@ -22,21 +22,25 @@ OWNER_CALLS = {
 }
 
 
+def _value(cfg: dict, key: str):
+    return cfg.get(key)
+
+
 class PlaybackChoiceError(ValueError):
     """A refused request; the message is authored copy safe to show the host."""
 
 
 def state(cfg: dict) -> dict:
     import time
-    deadline = float(cfg.get("sleep_timer_deadline") or 0.0)
+    deadline = float(_value(cfg, "sleep_timer_deadline") or 0.0)
     left = max(0, int((deadline - time.time()) // 60) + 1) if deadline > time.time() else 0
     import bookmarks
     saved = [{"index": i, "name": item["name"], "media": item["media"], "position": item["position"]}
-             for i, item in enumerate(bookmarks.clean(cfg.get("bookmarks")))]
+             for i, item in enumerate(bookmarks.clean(_value(cfg, "bookmarks")))]
     import pathlib
-    favourites = [pathlib.Path(p).name for p in (cfg.get("favourites") or []) if isinstance(p, str)]
-    recents = [pathlib.Path(p).name for p in (cfg.get("recents") or []) if isinstance(p, str)]
-    return {"recents": recents, "favourites": favourites, "bookmarks": saved, "speeds": list(SPEEDS), "speed": float(cfg.get("playback_speed") or 1.0),
+    favourites = [pathlib.Path(p).name for p in (_value(cfg, "favourites") or []) if isinstance(p, str)]
+    recents = [pathlib.Path(p).name for p in (_value(cfg, "recents") or []) if isinstance(p, str)]
+    return {"recents": recents, "favourites": favourites, "bookmarks": saved, "speeds": list(SPEEDS), "speed": float(_value(cfg, "playback_speed") or 1.0),
             "sleep_choices": list(SLEEP_MINUTES), "sleep_minutes_left": left}
 
 
@@ -84,7 +88,7 @@ def apply(w, payload: dict) -> dict:
             return result
         elif op == "recent_open":
             index = payload.get("index")
-            recents = w.cfg.get("recents") or []
+            recents = _value(w.cfg, "recents") or []
             if type(index) is not int or not 0 <= index < len(recents):
                 raise PlaybackChoiceError("That recent file is no longer in the list.")
             w.open_recent(index)
@@ -138,13 +142,13 @@ def _bookmark_change(w, op: str, payload: dict) -> None:
         if type(position) not in (int, float) or not isinstance(name, str):
             raise PlaybackChoiceError("Enter a bookmark name and use a valid playback position.")
         try:
-            w.cfg["bookmarks"] = bookmarks.add(w.cfg.get("bookmarks"), digest, name,
+            w.cfg["bookmarks"] = bookmarks.add(_value(w.cfg, "bookmarks"), digest, name,
                                                pathlib.Path(path).name, float(position), time.time())
         except ValueError as exc:
             raise PlaybackChoiceError("Enter a bookmark name and use a valid playback position.") from exc
         _save(w)
         return
-    item = bookmarks.at(w.cfg.get("bookmarks"), payload.get("index"))
+    item = bookmarks.at(_value(w.cfg, "bookmarks"), payload.get("index"))
     if item is None:
         raise PlaybackChoiceError("That bookmark no longer exists.")
     if item["fingerprint"] != digest:
