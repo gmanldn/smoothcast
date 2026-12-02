@@ -528,7 +528,12 @@ def test_queue_title_drag_reorders_and_file_drop_selects_without_casting():
             rows = page.locator("#queue .queue-item")
             rows.nth(3).wait_for()
             before = rows.locator("strong").all_text_contents()
-            rows.nth(0).locator("[data-queue-drag]").drag_to(rows.nth(2))
+            # Chromium starts an HTML5 drag only after intermediate pointer moves.
+            rows.nth(0).locator("[data-queue-drag]").hover()
+            page.mouse.down()
+            target = rows.nth(2).bounding_box()
+            page.mouse.move(target["x"] + target["width"] / 2, target["y"] + target["height"] / 2, steps=8)
+            page.mouse.up()
             page.wait_for_function(
                 "(expected) => JSON.stringify([...document.querySelectorAll('#queue [data-queue-id] strong')].map(x=>x.textContent)) === JSON.stringify(expected)",
                 arg=[before[i] for i in (1, 2, 0, 3)])
