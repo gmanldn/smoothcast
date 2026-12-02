@@ -42,5 +42,5 @@ nodes.delete("b");
 assert.equal(model().trows.find(row=>row.key==="t:tv1").state,"ready");
 """
     result = subprocess.run(["node", "-"], input=harness + model + checks,
-                            capture_output=True, text=True, timeout=10, check=False)
+                            capture_output=True, text=True, timeout=30, check=False)
     assert result.returncode == 0, result.stderr

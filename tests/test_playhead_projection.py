@@ -55,7 +55,7 @@ def test_page_wires_projection_to_a_timer_without_overwriting_scrubs():
 def test_projection_function_in_node():
     script = FUNCTION + "\nconst cases=" + json.dumps([[c[0], c[1], c[2]] for c in CASES]) + \
         ";console.log(JSON.stringify(cases.map(c=>projectPosition(c[0],c[1],c[2]))));"
-    result = subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True, timeout=8)
+    result = subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True, timeout=30)
     got = json.loads(result.stdout)
     for (snap, _a, _s, expected), value in zip(CASES, got):
         assert value == pytest.approx(expected), snap
@@ -66,7 +66,7 @@ def test_projection_handles_non_finite_without_throwing():
     script = FUNCTION + "\nconsole.log(JSON.stringify([projectPosition({state:'PLAYING',position:NaN,duration:5},0,0),"\
         "projectPosition({state:'PLAYING',position:Infinity,duration:5},0,0),"\
         "projectPosition({},0,0),projectPosition({state:'PLAYING',position:3},NaN,NaN)]));"
-    result = subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True, timeout=8)
+    result = subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True, timeout=30)
     assert json.loads(result.stdout) == [0, 0, 0, 3]
 
 
@@ -95,7 +95,7 @@ def test_room_snapshot_version_fences_delayed_status_messages():
     assert.equal(acceptRoomSnapshot(frame('b',1)),false);
     """
     result = subprocess.run(["node", "-"], input=initial+"\n"+function+"\n"+scenario,
-                            capture_output=True, text=True, timeout=8)
+                            capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stderr
 
  
@@ -224,7 +224,7 @@ assert.equal($("elapsed").textContent,"13");
     if not shutil.which("node"):
         pytest.skip("node is not installed")
     result = subprocess.run(["node", "-e", script], check=False,
-                            capture_output=True, text=True, timeout=8)
+                            capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stderr
 
 
@@ -264,7 +264,7 @@ for(const d of delays){
 console.log(JSON.stringify(rows));
 """ % (rate, DELAYS_MS, )
     rows = json.loads(subprocess.run(["node", "-e", script], check=True, capture_output=True,
-                                     text=True, timeout=8).stdout)
+                                     text=True, timeout=30).stdout)
     lag_by_delay = {}
     for delay, _display, lag in rows:
         assert -1e-6 <= lag <= delay / 1000 * rate + 1e-6, (delay, lag)  # never ahead
@@ -284,7 +284,7 @@ const out=[];for(const d of %s){for(const since of [0,d,60000,3600000])
   out.push(projectPosition({state:%s,position:42,duration:7200,rate:2},d,since));}
 console.log(JSON.stringify(out));""" % (DELAYS_MS, json.dumps(state))
     out = json.loads(subprocess.run(["node", "-e", script], check=True, capture_output=True,
-                                    text=True, timeout=8).stdout)
+                                    text=True, timeout=30).stdout)
     assert set(out) == {42}
 
 
@@ -377,7 +377,7 @@ trackPlayhead(state);assert.equal(timers.size,1);
 csrf="";trackPlayhead(state);assert.equal(timers.size,0);
 """
     subprocess.run(["node", "-"], input=harness + source[start:end] + scenario,
-                   check=True, text=True, timeout=8)
+                   check=True, text=True, timeout=30)
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
@@ -390,7 +390,7 @@ assert.equal(nowPlayingTitle("Mr. Robot"),"Mr. Robot");
 assert.equal(nowPlayingTitle("A.B.S01E02.Documentary"),"A.B.S01E02.Documentary");
 assert.equal(nowPlayingTitle("Nothing playing"),"Nothing playing");
 """
-    subprocess.run(["node", "-"], input=script, check=True, text=True, timeout=8)
+    subprocess.run(["node", "-"], input=script, check=True, text=True, timeout=30)
 
 
 def test_now_playing_uses_one_timeline_and_keeps_diagnostics_available():

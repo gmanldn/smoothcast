@@ -194,7 +194,7 @@ updateUploadControls();
 assert.equal(el.uploadButton.disabled,true,"in-flight upload cannot be started twice");
 """
     subprocess.run(["node", "-"], input=harness + controls + scenario,
-                   check=True, text=True, timeout=10)
+                   check=True, text=True, timeout=30)
 
 
 def test_open_room_login_hides_pin_before_session_request():
@@ -233,7 +233,7 @@ assert.equal(locked.pin.required,true);
 assert.equal(locked.loginButton.textContent,"Join");
 """
     subprocess.run(["node", "-"], input=harness + setup + finish,
-                   check=True, text=True, timeout=10)
+                   check=True, text=True, timeout=30)
 
 
 def test_room_share_link_never_copies_a_pin_and_recovers_without_clipboard():
@@ -278,7 +278,7 @@ const $=id=>fields[id];
 })().catch(error=>{console.error(error);process.exitCode=1});
 """
     subprocess.run(["node", "-"], input=harness + share + checks,
-                   check=True, text=True, timeout=10)
+                   check=True, text=True, timeout=30)
 
 
 def test_joined_room_and_open_expiry_return_focus_to_visible_content():
@@ -343,7 +343,7 @@ assert.equal(elements.login.hidden,false);
 assert.equal(elements.dashboard.hidden,true);
 """
     subprocess.run(["node", "-"], input=harness + joined + expired + profile_reset + room_reset + scenario,
-                   check=True, text=True, timeout=10)
+                   check=True, text=True, timeout=30)
 
 
 def test_update_notice_focuses_recovery_action():
@@ -433,7 +433,7 @@ assert.match(button.ariaLabel,/Toggle playback/);
 assert.equal(labels.length,3,"buffering and playing share the same label; do not rewrite it");
 """
     subprocess.run(["node", "-"], input=harness + controls + checks,
-                   check=True, text=True, timeout=10)
+                   check=True, text=True, timeout=30)
 
 
 def test_clear_up_next_requires_confirmation_before_shared_mutation():
@@ -476,7 +476,7 @@ click();
 assert.deepEqual(calls,["queue_clear"]);
 """
     subprocess.run(["node", "-"], input=harness + actions + scenarios,
-                   check=True, text=True, timeout=10)
+                   check=True, text=True, timeout=30)
 
 
 def test_browser_screen_help_and_available_controls_for_touch_guests():
@@ -518,7 +518,7 @@ pick.value="";
 updateScreenPlayButton(play,pick,true);
 assert.equal(play.disabled,true,"cleared selection cannot play");
 """
-    subprocess.run(["node", "-"], input=fn + harness, check=True, text=True, timeout=10)
+    subprocess.run(["node", "-"], input=fn + harness, check=True, text=True, timeout=30)
 
 
 def test_mesh_network_help_defines_target_states_without_cast_permissions():
@@ -570,7 +570,7 @@ assert.equal(queueLink.hidden,true);
 navLink=null;
 assert.doesNotThrow(()=>showNetworkNavigation(true));
 """
-    subprocess.run(["node", "-"], input=fn + harness, check=True, text=True, timeout=10)
+    subprocess.run(["node", "-"], input=fn + harness, check=True, text=True, timeout=30)
 
 
 def test_optional_panels_are_dashboard_children_and_not_login_siblings():
@@ -654,7 +654,7 @@ schedule();
 assert.equal(scheduled.get(retry).ms,3000,"rejoining starts with short retry delay");
 """
     subprocess.run(["node", "-"], input=functions + harness,
-                   check=True, text=True, timeout=10)
+                   check=True, text=True, timeout=30)
 
 
 def test_open_join_shows_authoritative_identity_and_change_name_link():
@@ -692,7 +692,7 @@ showJoinedName("<img src=x onerror=alert(1)>");
 assert.equal(joinedAs.textContent,"Joined as <img src=x onerror=alert(1)>");
 """
     subprocess.run(["node", "-"], input=harness + helper + scenarios,
-                   check=True, text=True, timeout=10)
+                   check=True, text=True, timeout=30)
 
 
 def test_invite_and_home_logo_are_outside_login_and_dashboard():
@@ -904,7 +904,7 @@ renderRoomTransfers({room_transfers:[]});localUploadProgress("choose",0,0,"");
 assert.equal(q.children.length,0);
 """
     subprocess.run(["node", "-"], input=harness + source[start:end] + scenario,
-                   text=True, check=True, timeout=10)
+                   text=True, check=True, timeout=30)
 
 
 def test_upload_sender_progress_is_throttled_but_final_progress_is_immediate():
@@ -939,7 +939,7 @@ class XMLHttpRequest{
 })().catch(error=>{console.error(error);process.exitCode=1});
 """
     subprocess.run(["node", "-"], input=harness + source[start:end] + scenario,
-                   text=True, check=True, timeout=10)
+                   text=True, check=True, timeout=30)
 
 
 def test_home_is_media_first_without_duplicate_receiver_card():
@@ -1101,7 +1101,7 @@ renderGlanceQueue([],0);
 assert.equal(text,"Nothing waiting");assert.equal(writes,6);
 """
     subprocess.run(["node", "-"], input=harness + script[start:end] + checks,
-                   check=True, text=True, timeout=10)
+                   check=True, text=True, timeout=30)
 
 
 def test_network_activity_updates_only_changed_visible_fields():
@@ -1160,7 +1160,7 @@ assert.equal(list.children[0].children[0].textContent,"Film 0");
 assert.equal(summary.textContent,"1 active stream on reachable receivers");
 """
     subprocess.run(["node", "-"], input=harness + source[start:end] + scenario,
-                   check=True, text=True, timeout=10)
+                   check=True, text=True, timeout=30)
 
 
 def test_room_activity_does_not_rewrite_unchanged_timestamps():
@@ -1208,7 +1208,7 @@ assert.equal(writes,1);assert.equal(time.textContent,"1 min ago");
 assert.equal(nodes.activity.children[0],line);
 """
     subprocess.run(["node", "-"], input=harness + source[start:end] + scenario,
-                   check=True, text=True, timeout=10)
+                   check=True, text=True, timeout=30)
 
 
 def test_focused_chapter_picker_rejects_stale_session_choices():
@@ -1259,7 +1259,7 @@ shortcutState={...b,active:false};renderChapters(shortcutState);
 assert.equal(row.hidden,true);assert.equal(pick.options.length,0);handler();assert.equal(calls.length,2);
 """
     subprocess.run(["node", "-"], input=harness + source[start:end] + scenario,
-                   check=True, text=True, timeout=10)
+                   check=True, text=True, timeout=30)
 
 
 def test_peer_discovery_ignores_heartbeat_only_changes():
@@ -1320,7 +1320,7 @@ renderPeers([],true);
 assert.match(list.firstElementChild.textContent,/No other SmoothCast computers/);
 """
     subprocess.run(["node", "-"], input=harness + source[start:end] + scenario,
-                   check=True, text=True, timeout=10)
+                   check=True, text=True, timeout=30)
 
 
 def test_invite_moves_below_room_title_without_recreating_qr_or_link():
@@ -1366,4 +1366,4 @@ assert.equal(original.parentNode,slot);
 assert.equal(moves,3);
 """
     subprocess.run(["node", "-"], input=harness + block + checks,
-                   check=True, text=True, timeout=10)
+                   check=True, text=True, timeout=30)

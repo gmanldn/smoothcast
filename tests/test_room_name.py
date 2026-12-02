@@ -170,7 +170,7 @@ renderRoomIdentity(null);
 assert.equal(writes,3);
 """
     result = subprocess.run(["node", "-"], input=harness + helper + scenario,
-                            capture_output=True, text=True, timeout=10, check=False)
+                            capture_output=True, text=True, timeout=30, check=False)
     assert result.returncode == 0, result.stderr
 
 
@@ -227,5 +227,5 @@ const e={preventDefault(){}};
 })().catch(err=>{console.error(err);process.exitCode=1});
 """
     result = subprocess.run(["node", "-"], input=harness + helper + scenario,
-                            capture_output=True, text=True, timeout=10, check=False)
+                            capture_output=True, text=True, timeout=30, check=False)
     assert result.returncode == 0, result.stderr

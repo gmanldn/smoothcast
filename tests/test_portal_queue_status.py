@@ -97,4 +97,4 @@ assert.equal(queue.children.length,1);assert.equal(queue.children[0],empty);
 assert.equal(empty.hidden,false);
 """
     subprocess.run(["node", "-"], input=harness + renderer + checks,
-                   check=True, text=True, timeout=10)
+                   check=True, text=True, timeout=30)

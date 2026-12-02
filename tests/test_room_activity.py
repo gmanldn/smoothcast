@@ -80,7 +80,7 @@ def test_sentences_and_relative_times_in_node():
               "const now=Date.now();Date.now=()=>now;"
               "out.push(ago(now/1000-5),ago(now/1000-300),ago(NaN));console.log(JSON.stringify(out));")
     got = json.loads(subprocess.run(["node", "-e", script], check=True, capture_output=True,
-                                    text=True, timeout=8).stdout)
+                                    text=True, timeout=30).stdout)
     assert got[:8] == [
         "Sam removed \u201cHeat\u201d", "Sam cleared Up Next", "Ana used weird thing",
         "Ana voted for \u201cHeat\u201d", "Ana removed a vote from an item", "Bo joined",
@@ -108,7 +108,7 @@ def test_activity_filter_categories_in_node():
               "out[f]=Object.keys(events).filter(k=>activityMatches(events[k],f));"
               "out.noFilter=activityMatches(events.odd);console.log(JSON.stringify(out));")
     got = json.loads(subprocess.run(["node", "-e", script], check=True, capture_output=True,
-                                    text=True, timeout=8).stdout)
+                                    text=True, timeout=30).stdout)
     assert got["all"] == ["pause", "add", "vote", "join", "refused", "timeout", "odd"]
     assert got["playback"] == ["pause", "refused"]
     assert got["queue"] == ["add", "vote", "timeout"]

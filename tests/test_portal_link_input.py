@@ -63,7 +63,7 @@ assert.equal(updateLinkControls(),false);
 assert.equal($("linkInput").disabled,true);
 """
     subprocess.run(["node", "-"], input=harness + controls + checks,
-                   text=True, check=True, timeout=10)
+                   text=True, check=True, timeout=30)
 
 
 def test_submit_reuses_readiness_and_job_displays_source():

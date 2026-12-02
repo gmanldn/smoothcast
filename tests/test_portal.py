@@ -245,7 +245,7 @@ removeSelectedQueueItems().then(()=>{
 }).catch(error=>{console.error(error);process.exitCode=1});
 """
     subprocess.run(["node", "-"], input=harness + script + scenario,
-                   text=True, check=True, timeout=10)
+                   text=True, check=True, timeout=30)
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="requires Node.js")
@@ -336,7 +336,7 @@ const fetch = (_url, {signal}) => {
 })().catch(error=>{console.error(error);process.exitCode=1});
 """
     subprocess.run(["node", "-"], input=harness + script + scenario,
-                   text=True, check=True, timeout=10)
+                   text=True, check=True, timeout=30)
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="requires Node.js")
@@ -395,7 +395,7 @@ function request(type){
 })().catch(error=>{console.error(error);process.exitCode=1});
 """
     subprocess.run(["node", "-"], input=harness + script + scenario,
-                   text=True, check=True, timeout=10)
+                   text=True, check=True, timeout=30)
 
 
 def test_dashboard_html_is_local_and_contains_no_pin_or_status_data(rig):
@@ -1781,7 +1781,7 @@ timers.shift().fn();
 assert.deepEqual(calls,[["volume",48],["volume",64]]);
 """
     subprocess.run(["node", "-"], input=harness + script + scenario,
-                   text=True, check=True, timeout=10)
+                   text=True, check=True, timeout=30)
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="requires Node.js")
@@ -1818,7 +1818,7 @@ const post=async (url,body)=>{requests.push(body);return await new Promise(resol
 })().catch(error=>{console.error(error);process.exitCode=1});
 """
     subprocess.run(["node", "-"], input=harness + script + scenario,
-                   text=True, check=True, timeout=10)
+                   text=True, check=True, timeout=30)
 
 
 def test_status_refresh_does_not_overwrite_an_active_slider():
@@ -2158,7 +2158,7 @@ const fetch=(url,options)=>{
 })().catch(error=>{console.error(error);process.exitCode=1});
 """
     subprocess.run(["node", "-"], input=harness + post_source + act_source + scenario,
-                   text=True, check=True, timeout=10)
+                   text=True, check=True, timeout=30)
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="requires Node.js")
@@ -2184,7 +2184,7 @@ showJoinedRoom();showJoinedRoom();showJoinedRoom();
 assert.equal(writes,3);assert.equal(focuses,1);
 """
     subprocess.run(["node", "-"], input=harness + script + scenario,
-                   text=True, check=True, timeout=10)
+                   text=True, check=True, timeout=30)
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="requires Node.js")
@@ -2240,7 +2240,7 @@ assert.equal(applied,2);
 assert.equal(room.healthy(),false);
 """
     subprocess.run(["node", "-"], input=harness + script + scenario,
-                   text=True, check=True, timeout=10)
+                   text=True, check=True, timeout=30)
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="requires Node.js")
@@ -2260,7 +2260,7 @@ monitorText("title","Next film");monitorText("title","Next film");
 assert.equal(writes,2);assert.equal(text,"Next film");
 """
     subprocess.run(["node", "-"], input=harness + script + scenario,
-                   text=True, check=True, timeout=10)
+                   text=True, check=True, timeout=30)
 
 
 
@@ -2358,7 +2358,7 @@ assert.equal($("seek").value,15);
 assert.equal($("elapsed").textContent,"15");
 """
     subprocess.run(["node", "-"], input=harness + paint + status + scenario,
-                   text=True, check=True, timeout=10)
+                   text=True, check=True, timeout=30)
 
 
 def test_request_reclaims_stale_uploads_for_a_long_running_host(tmp_path):

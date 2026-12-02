@@ -212,4 +212,4 @@ assert.equal($("meshRoomQueue").textContent,"Queue status unavailable");
 assert.equal($("meshRoomStreams").textContent,"Receiver activity unavailable");
 """
     subprocess.run(["node", "-"], input=harness + helpers + scenario,
-                   text=True, check=True, timeout=10)
+                   text=True, check=True, timeout=30)

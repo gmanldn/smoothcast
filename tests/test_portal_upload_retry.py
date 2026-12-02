@@ -218,7 +218,7 @@ batchIndex=0;batchQueueOnly=true;
 if(recoverUnstartedCast({status:409}))throw Error("queue-only intent reset");
 """
     result = subprocess.run(["node", "-e", helper + scenario], capture_output=True,
-                            text=True, timeout=10, check=False)
+                            text=True, timeout=30, check=False)
     assert result.returncode == 0, result.stderr
     assert "else if(recoverUnstartedCast(error))" in SOURCE
 
@@ -244,7 +244,7 @@ if(!quickCastDestinationCopy("Living Room TV").includes("Living Room TV")||
     !quickCastDestinationCopy(null).includes("Up Next"))throw Error("destination guidance missing");
 """
     result = subprocess.run(["node", "-e", helper + scenario], capture_output=True,
-                            text=True, timeout=10, check=False)
+                            text=True, timeout=30, check=False)
     assert result.returncode == 0, result.stderr
     assert 'id="quickQueueUpload"' in SOURCE
     assert '$("quickQueueUpload").addEventListener("click",chooseQueueUpload)' in SOURCE

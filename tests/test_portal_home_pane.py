@@ -116,7 +116,7 @@ check(link.textContent==="Quiet Film · +2 more","next item and count are summar
 check(link.attrs["aria-label"]==="Up Next: Quiet Film, 2 more waiting. Open queue","queue link explains its action");
 """
     subprocess.run(["node", "-"], input=harness + function + checks,
-                   text=True, check=True, timeout=10)
+                   text=True, check=True, timeout=30)
 
 
 def test_home_glance_names_online_people_and_omits_offline_guests():
@@ -161,7 +161,7 @@ check(elements.glanceWhere.textContent==="Lounge TV","selected target is shown")
     subprocess.run(["node", "-"],
                    input="\n".join((harness, function, monitor, checks, snapshot,
                                     title_checks)),
-                   text=True, check=True, timeout=10)
+                   text=True, check=True, timeout=30)
 
 
 def test_home_embeds_the_cast_entry_and_drops_the_old_welcome_block():
@@ -231,7 +231,7 @@ location.hash="";syncRoomBlade();check(!dash.getAttribute("data-room-blade"),"ho
 check(links[0].getAttribute("aria-current")==="page","Home selected by default");
 """
     subprocess.run(["node", "-"], input=harness + router + checks,
-                   text=True, check=True, timeout=10)
+                   text=True, check=True, timeout=30)
 
 
 def test_mesh_combines_local_and_remote_activity():

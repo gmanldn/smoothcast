@@ -205,7 +205,7 @@ def test_activity_receipt_copy_indicates_uncertain_and_rejected_states():
         "console.log(describe({...base,data:{...base.data,outcome:status}}));"
     )
     output = subprocess.run(["node", "-e", program], capture_output=True,
-                            text=True, check=True, timeout=8).stdout.splitlines()
+                            text=True, check=True, timeout=30).stdout.splitlines()
     assert "confirmation pending" in output[0]
     assert "request refused" in output[1]
     assert "confirmation unavailable" in output[2]

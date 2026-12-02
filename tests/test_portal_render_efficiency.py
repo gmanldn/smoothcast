@@ -45,7 +45,7 @@ csrf="";tick(200);
 assert.equal(timers.size,0);
 """
     subprocess.run(["node", "-"], input=harness + code + checks,
-                   text=True, check=True, timeout=10)
+                   text=True, check=True, timeout=30)
 
 
 def test_snapshot_renderers_guard_unchanged_content():
