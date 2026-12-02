@@ -397,6 +397,7 @@ def test_apply_does_not_restart_already_running_candidate():
     assert ev == [("stage", TIP)]
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="the installed updater and its systemd scope are Linux-only")
 def test_managed_spawn_uses_loaded_helper_and_stable_install_root(tmp_path, monkeypatch):
     import os
 
@@ -487,6 +488,7 @@ def linux_host(monkeypatch):
     monkeypatch.setattr(U, "_has_systemd_run", lambda: True)
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="the installed updater and its systemd scope are Linux-only")
 def test_scoped_command_gives_the_helper_its_own_unit(monkeypatch, linux_host):
     """#1879: the app's systemd scope must not be able to kill the apply helper."""
     monkeypatch.setattr(U, "_user_manager_group", lambda: "/user.slice/user-1000.slice/session-1.scope")
