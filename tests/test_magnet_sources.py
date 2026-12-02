@@ -70,7 +70,8 @@ def test_owner_policy_persists_deduplicates_and_builds_bounded_worker_options(tm
 
 
 @pytest.mark.parametrize("tracker", [
-    "http://tracker.example.org/announce", "https://localhost/announce",
+    "http://tracker.example.org:443/announce", "https://localhost/announce",
+    "udp://tracker.example.org:1337/announce", "http://127.0.0.1/announce",
     "https://127.0.0.1/announce", "https://[::1]/announce",
     "https://foo.local/announce", "https://user:pass@tracker.example.org/announce",
     "https://tracker.example.org/announce?passkey=x",
@@ -96,6 +97,18 @@ def test_provider_selection_and_result_limit(monkeypatch):
 
 
 def test_default_dht_and_invalid_policy():
-    assert magnet_sources.tracker_options(magnet_sources.DEFAULT_POLICY) == ["--enable-dht=true"]
+    assert magnet_sources.tracker_options({**magnet_sources.DEFAULT_POLICY, "trackers": []}) == ["--enable-dht=true"]
+    assert magnet_sources.DEFAULT_POLICY["trackers"] == list(magnet_sources.RECOMMENDED_TRACKERS)
+    assert magnet_sources.tracker_options(magnet_sources.DEFAULT_POLICY)[1].startswith("--bt-tracker=https://")
     with pytest.raises(ValueError):
-        magnet_sources.validate_policy({**magnet_sources.DEFAULT_POLICY, "dht": False})
+        magnet_sources.validate_policy({**magnet_sources.DEFAULT_POLICY, "dht": False, "trackers": []})
+
+
+def test_http_announce_canonicalisation_and_explicit_empty_policy(tmp_path):
+    settings = magnet_sources.Policy(tmp_path / "policy.json")
+    policy = {**settings.read(), "trackers": ["http://Tracker.example.org:80/announce",
+                                             "http://tracker.example.org/announce"]}
+    assert settings.save(policy)["trackers"] == ["http://tracker.example.org/announce"]
+    assert magnet_sources.tracker_options(settings.read())[1] == "--bt-tracker=http://tracker.example.org/announce"
+    settings.save({**policy, "trackers": []})
+    assert settings.read()["trackers"] == []

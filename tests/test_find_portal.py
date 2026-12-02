@@ -249,3 +249,12 @@ const event=type=>input.dispatchEvent(new Event(type));
 """
     subprocess.run(["node", "-"], input=harness + source + checks,
                    text=True, check=True, timeout=10)
+
+
+def test_magnets_are_copyable_without_acquisition_worker():
+    html = page()
+    assert 'copy.textContent="Copy magnet"' in html
+    assert 'link.value="magnet:?xt=urn:btih:"+result.id' in html
+    assert 'navigator.clipboard.writeText(link.value)' in html
+    assert "no qualified download worker available" in html
+    assert 'link.select()' in html
