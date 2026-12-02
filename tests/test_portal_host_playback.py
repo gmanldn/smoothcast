@@ -162,3 +162,18 @@ def test_playlist_browse_lists_only_playlists(tmp_path, monkeypatch):
     assert names == ["a.m3u"]
     with pytest.raises(hf.FolderError):
         hf.resolve_playlist_file(str(tmp_path / "b.srt"))
+
+
+def test_recent_open_and_report_link(monkeypatch):
+    w, calls = _window()
+    w.cfg["recents"] = ["/films/a.mkv", "/films/b.mkv"]
+    w.open_recent = lambda i: calls.append(("open", i))
+    assert _call(w, op="state")["recents"] == ["a.mkv", "b.mkv"]
+    _call(w, op="recent_open", index=1)
+    assert calls == [("open", 1)]
+    for bad in (2, -1, "0", True, None):
+        with pytest.raises(PortalRequestError) as refused:
+            _call(w, op="recent_open", index=bad)
+        assert refused.value.status == 400
+    assert calls == [("open", 1)]
+    assert _call(w, op="report_link")["report_url"].startswith("https://github.com/")

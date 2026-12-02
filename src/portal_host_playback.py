@@ -34,7 +34,8 @@ def state(cfg: dict) -> dict:
              for i, item in enumerate(bookmarks.clean(cfg.get("bookmarks")))]
     import pathlib
     favourites = [pathlib.Path(p).name for p in (cfg.get("favourites") or []) if isinstance(p, str)]
-    return {"favourites": favourites, "bookmarks": saved, "speeds": list(SPEEDS), "speed": float(cfg.get("playback_speed") or 1.0),
+    recents = [pathlib.Path(p).name for p in (cfg.get("recents") or []) if isinstance(p, str)]
+    return {"recents": recents, "favourites": favourites, "bookmarks": saved, "speeds": list(SPEEDS), "speed": float(cfg.get("playback_speed") or 1.0),
             "sleep_choices": list(SLEEP_MINUTES), "sleep_minutes_left": left}
 
 
@@ -79,6 +80,18 @@ def apply(w, payload: dict) -> dict:
         elif op == "playlist_save":
             result = state(w.cfg)
             result["playlist"] = {"saved": _save_playlist(w, payload.get("folder"), payload.get("name"))}
+            return result
+        elif op == "recent_open":
+            index = payload.get("index")
+            recents = w.cfg.get("recents") or []
+            if type(index) is not int or not 0 <= index < len(recents):
+                raise PlaybackChoiceError("That recent file is no longer in the list.")
+            w.open_recent(index)
+        elif op == "report_link":
+            import issue_report
+            import version
+            result = state(w.cfg)
+            result["report_url"] = issue_report.report_url(version.label())
             return result
         elif op in OWNER_CALLS:
             getattr(w, OWNER_CALLS[op])()

@@ -45,6 +45,8 @@ WEB = {
     "Keyboard shortcuts": ("id", "shortcutsHelp"),
     "Save diagnostics…": ("id", "hostDiagnosticsSave"),
     "About SmoothCast": ("id", "scVersion"),
+    "Open recent": ("id", "hostRecentList"),
+    "Report a problem…": ("id", "hostReportPrepare"),
     "Pin or unpin receiver": ("id", "hostReceiverPin"),
     "Save playlist": ("id", "hostPlaylistSave"),
     "Load playlist": ("id", "hostPlaylistLoad"),
@@ -70,10 +72,8 @@ EXEMPT = {
 # Native menu items with no web control yet. Delete the entry in the PR that closes the
 # gap. Never add one: new desktop menu items must ship with a web control.
 KNOWN_GAPS = {
-    "Open recent": "re-open a recent file from the browser (#2094)",
     "Screenshot": "host screenshot (#2094)",
     "Benchmark playback quality…": "playback benchmark (#2094)",
-    "Report a problem…": "problem report (#2094)",
 }
 
 
