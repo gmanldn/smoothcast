@@ -126,7 +126,7 @@ def test_free_space_check_needs_two_generations(tmp_path, monkeypatch):
 def test_commit_display_date_matches_the_commit_in_its_own_timezone(checkout):
     sha = managed_source.pin_channel_commit(checkout, "develop")
     value = managed_source.commit_display_date(checkout, sha)
-    assert value is not None and re.fullmatch(r"\d{4}-\d{2}-\d{2} \d{4}", value)
+    assert value is not None and re.fullmatch(r"\d{4}-\d{2}-\d{2} \d{6}", value)
     assert managed_source.commit_display_date(checkout, "0" * 40) is None
 
 
