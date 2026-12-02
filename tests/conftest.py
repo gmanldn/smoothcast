@@ -314,6 +314,12 @@ def _node_scripts_from_files_on_windows(monkeypatch):
     real_run = _sp.run
 
     def run(args, *a, **kw):
+        # Node writes UTF-8; Windows text mode would decode with cp1252, which
+        # cannot read bytes such as 0x9D (the closing curly quote) and crashes
+        # the reader thread, leaving stdout as None.
+        if (isinstance(args, (list, tuple)) and args and args[0] == "node"
+                and (kw.get("text") or kw.get("universal_newlines")) and "encoding" not in kw):
+            kw["encoding"] = "utf-8"
         if (isinstance(args, (list, tuple)) and len(args) >= 2 and args[0] == "node"
                 and args[1] == "-" and kw.get("input") is not None):
             source = kw.pop("input")
