@@ -224,6 +224,21 @@ class PortSelectionTests(unittest.TestCase):
         terminate.assert_called_once_with(4242, "server")
         popen.assert_called_once()
 
+    def test_unverifiable_smoothcast_server_is_left_alone_and_a_free_port_used(self):
+        # Another install/profile serves HLS on the preferred port, bound
+        # elsewhere (or obsolete), and its PID is not provably ours (#215, #1987).
+        for bound in ("10.9.9.9", None):
+            with self.subTest(bound=bound), \
+                 mock.patch.object(streamer, "_pid_is_ours", return_value=False), \
+                 mock.patch.object(streamer, "_terminate_pid") as terminate:
+                session, popen, error = self.start(open_ports={8767},
+                                                   healthy={8767: (bound, 4242)})
+                self.assertIsNone(error)
+                terminate.assert_not_called()
+                self.assertEqual(session.port, 8768)
+                command = popen.call_args.args[0]
+                self.assertEqual(command[command.index("--port") + 1], "8768")
+
     def test_every_port_taken_gives_a_clear_error_and_starts_nothing(self):
         everything = set(range(streamer.PORT, streamer.PORT + streamer.FALLBACK_PORTS))
         session, popen, error = self.start(open_ports=everything)
