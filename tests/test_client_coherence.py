@@ -142,7 +142,7 @@ def test_every_cited_gate_is_wired_into_a_ci_job(row):
         if token == "none":  # rejected by the status test; keeps this one total
             continue
         path = token.split("::")[0]
-        parent = str(Path(path).parent)
+        parent = Path(path).parent.as_posix()  # workflows spell paths with "/" on every OS
         candidates = [path] + ([parent] if parent not in (".", "tests") else [])
         assert any(candidate in text for candidate in candidates), (
             f"{row['property']}: {path} is cited as an automated gate but no workflow "
