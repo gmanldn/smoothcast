@@ -347,6 +347,33 @@ def test_picture_changes_without_a_film_update_the_global_defaults():
     assert "picture_by_file" not in prefs.owner.cfg
 
 
+def test_picture_change_reconciles_with_the_live_room_command():
+    UI = extracted_preferences("_picture_changed")
+    prefs = UI()
+    prefs._syncing = False
+    prefs._refresh_picture_preview = mock.Mock()
+    applied = mock.Mock(return_value=True)
+    prefs.owner = SimpleNamespace(
+        media=SimpleNamespace(path=Path("/films/a.mkv")),
+        _apply_picture_choice=applied,
+        cfg={**picture_adjustments.DEFAULTS, "picture_by_file": {}})
+    prefs._picture_changed(
+        "picture_brightness", SimpleNamespace(get_value=lambda: 0.3))
+    applied.assert_called_once_with("picture_brightness", 0.3)
+    # The shared live command owns the save and the running-cast re-encode, so
+    # the idle local preview is not refreshed while a film is live.
+    prefs._refresh_picture_preview.assert_not_called()
+    assert prefs.owner.cfg["picture_by_file"] == {}
+
+    applied.return_value = False
+    prefs._picture_changed(
+        "picture_brightness", SimpleNamespace(get_value=lambda: 0.45))
+    assert prefs.owner.cfg["picture_by_file"] == {
+        "/films/a.mkv": {**picture_adjustments.DEFAULTS, "picture_brightness": 0.45},
+    }
+    prefs._refresh_picture_preview.assert_called_once_with()
+
+
 def test_cancelling_a_manual_update_check_restores_retry_and_ignores_late_result():
     UI = extracted_preferences("_check_updates_now", "_cancel_update_check")
     UI._check_updates_now.__globals__["_ROOT"] = ROOT
