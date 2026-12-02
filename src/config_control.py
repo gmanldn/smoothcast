@@ -272,9 +272,28 @@ def _advisory_lock(path: Path) -> Iterator[None]:
                     fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
 
 
+#: Windows reports a transient PermissionError while another process has just
+#: replaced the file and still holds it (antivirus, a reader's handle). Without
+#: a retry ``save_file`` reads "unreadable" and refuses to save (#2142).
+_RETRY_TRANSIENT_READS = os.name == "nt"
+
+
+def _read_text_retrying(path: Path) -> str:
+    deadline = time.monotonic() + (2.0 if _RETRY_TRANSIENT_READS else 0.0)
+    delay = 0.005
+    while True:
+        try:
+            return path.read_text(encoding="utf-8")
+        except PermissionError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(delay)
+            delay = min(delay * 2, 0.05)
+
+
 def _read_object(path: Path) -> dict | None:
     try:
-        value = json.loads(path.read_text(encoding="utf-8"))
+        value = json.loads(_read_text_retrying(path))
     except (OSError, ValueError):
         return None
     return value if isinstance(value, dict) else None
