@@ -2469,6 +2469,10 @@ body:has(#dashboard:not([hidden])[data-room-blade]:not([data-room-blade="homePan
 #playback #state{font-size:.85rem;font-weight:700;border-radius:99px;padding:4px 10px;background:color-mix(in srgb,currentColor 9%,transparent)}
 #playback #title.big{font-size:var(--sc-type-hero);font-weight:800;line-height:1.2;overflow-wrap:anywhere}
 #playback #receiver,#playback #nowDetails{font-size:.95rem}
+.update-status{margin:0 0 var(--sc-space-sm);padding:6px 10px;border:1px solid var(--line);border-radius:var(--sc-radius-md);font-size:.9rem}
+.update-status[data-tone=good]{border-color:var(--ok,#2f9e44)}
+.update-status[data-tone=warn]{border-color:var(--warn,#e8a317)}
+.update-status[data-tone=bad]{border-color:var(--bad,#d64545)}
 .glance{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:var(--sc-space-sm);margin:0 0 var(--sc-space-md)}
 .glance-tile{background:var(--card);border:1px solid var(--line);border-radius:var(--sc-radius-md);padding:var(--sc-space-md);min-width:0}
 .glance-label{display:block;color:var(--accent);font-size:.75rem;font-weight:800;letter-spacing:1px;text-transform:uppercase;margin-bottom:4px}
@@ -2789,7 +2793,7 @@ html.sc-boot #scBoot{visibility:visible}
     reveal();
   },8000);
 })();
-</script></head><body><div id="scBoot" hidden role="status" aria-label="Loading SmoothCast">__SC_BOOT_BRAND__<strong>SmoothCast</strong><span>__SC_TAGLINE__</span></div><script id="scBootPaint">if(window.scBootPending&&window.scBootPending())document.getElementById("scBoot").hidden=false;</script><noscript><p style="margin:0;padding:14px 16px;text-align:center;font:16px/1.4 system-ui,sans-serif">SmoothCast needs JavaScript to work. Turn it on in your browser settings, then reload this page.</p></noscript><header class="app-bar" id="appBar"><a class="home-btn" id="homeButton" href="#roomTop" title="Back to the top of the room"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M12 3.2 2.6 11a1 1 0 0 0 1.3 1.5l.8-.7V20a1 1 0 0 0 1 1h4.3v-5.5h4v5.5h4.3a1 1 0 0 0 1-1v-8.2l.8.7a1 1 0 1 0 1.3-1.5z"/></svg><span>Home</span></a><div class="brand"><a class="site-mark" id="homeLogo" href="#roomTop" aria-label="SmoothCast home" title="SmoothCast home">__SC_HEADER_BRAND__</a><div class="brand-text"><h1>SmoothCast</h1><span class="sc-version" id="scVersion" aria-label="Host version __SC_VERSION__">__SC_VERSION__</span></div><!--SC_DEMO--></div><button type="button" class="update-btn" id="updateBtn" hidden></button><a class="bar-now" id="barNow" href="#playback" hidden><span class="bar-dot" aria-hidden="true"></span><span class="bar-now-text"><span class="bar-now-label">Now playing</span> <span id="barNowTitle"></span></span></a></header><main><p class="site-tagline">__SC_TAGLINE__</p><p class="site-intro" id="roomTop" tabindex="-1">Watch, listen and build the queue together, on your own Wi-Fi.</p>
+</script></head><body><div id="scBoot" hidden role="status" aria-label="Loading SmoothCast">__SC_BOOT_BRAND__<strong>SmoothCast</strong><span>__SC_TAGLINE__</span></div><script id="scBootPaint">if(window.scBootPending&&window.scBootPending())document.getElementById("scBoot").hidden=false;</script><noscript><p style="margin:0;padding:14px 16px;text-align:center;font:16px/1.4 system-ui,sans-serif">SmoothCast needs JavaScript to work. Turn it on in your browser settings, then reload this page.</p></noscript><header class="app-bar" id="appBar"><a class="home-btn" id="homeButton" href="#roomTop" title="Back to the top of the room"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M12 3.2 2.6 11a1 1 0 0 0 1.3 1.5l.8-.7V20a1 1 0 0 0 1 1h4.3v-5.5h4v5.5h4.3a1 1 0 0 0 1-1v-8.2l.8.7a1 1 0 1 0 1.3-1.5z"/></svg><span>Home</span></a><div class="brand"><a class="site-mark" id="homeLogo" href="#roomTop" aria-label="SmoothCast home" title="SmoothCast home">__SC_HEADER_BRAND__</a><div class="brand-text"><h1>SmoothCast</h1><span class="sc-version" id="scVersion" aria-label="Host version __SC_VERSION__">__SC_VERSION__</span></div><!--SC_DEMO--></div><button type="button" class="update-btn" id="updateBtn" hidden></button><a class="bar-now" id="barNow" href="#playback" hidden><span class="bar-dot" aria-hidden="true"></span><span class="bar-now-text"><span class="bar-now-label">Now playing</span> <span id="barNowTitle"></span></span></a></header><main><p class="update-status" id="updateStatus" role="status" hidden></p><p class="site-tagline">__SC_TAGLINE__</p><p class="site-intro" id="roomTop" tabindex="-1">Watch, listen and build the queue together, on your own Wi-Fi.</p>
 <div id="updateNotice" role="alert" hidden><strong>SmoothCast was updated</strong><p>Reload to reconnect safely.</p><button id="reloadNow" type="button">Reload page</button></div>
 <section id="login" aria-labelledby="joinTitle"><p class="eyebrow">Welcome to the shared room</p><h2 id="joinTitle">Join the house</h2>
 <p>Use your phone or computer as a remote, add your own music or films, and help choose what's next. No app, account or cloud connection needed.</p>
@@ -6117,19 +6121,34 @@ function syncMediaSession(s){
 })();
 
 (function(){
-  const btn=document.getElementById("updateBtn");if(!btn)return;
-  let busy=false;
+  const btn=document.getElementById("updateBtn"),line=document.getElementById("updateStatus");if(!btn)return;
+  let busy=false,timer=0;
   function show(d){
-    if(!d||!d.ok){btn.hidden=true;return}
+    if(!d||!d.ok){btn.hidden=true;if(line)line.hidden=true;return}
+    const h=d.home;
+    if(line&&h){line.hidden=false;line.dataset.tone=h.tone||"";line.textContent=h.headline+(h.detail?" — "+h.detail:"")}
     btn.title=d.message||"";
-    if(d.state==="available"&&d.can_start){btn.hidden=false;btn.disabled=busy;btn.textContent="Update and restart"}
+    if(d.state==="available"&&d.can_start){btn.hidden=false;btn.disabled=busy;btn.textContent=h&&h.restarts?"Update and restart page":"Update"}
     else if(d.state==="updating"||d.state==="restarting"){btn.hidden=false;btn.disabled=true;btn.textContent=d.state==="updating"?"Updating…":"Restarting…"}
     else if(d.state==="blocked"&&d.can_start){btn.hidden=false;btn.disabled=true;btn.textContent="Update unavailable"}
     else btn.hidden=true;
+    const fast=h&&h.busy;if(fast&&!timer)timer=setInterval(load,3000);else if(!fast&&timer){clearInterval(timer);timer=0}
   }
   async function load(){
     if(document.hidden||typeof csrf==="undefined"||!csrf)return;
     try{const r=await fetch("/api/update",{credentials:"same-origin",cache:"no-store"});show(r.ok?await r.json():null)}catch(_){}
+  }
+  // The portal goes away while it restarts. Reload (splash included) only once it has come back,
+  // instead of guessing a delay; give up quietly if it never went down (nothing to restart).
+  async function reloadWhenBack(){
+    let down=false;
+    for(let i=0;i<90;i++){
+      await new Promise(r=>setTimeout(r,1000));
+      try{await fetch("/api/session",{credentials:"same-origin",cache:"no-store"});if(down)return location.reload()}
+      catch(_){down=true}
+      if(!down&&i>=20)break;
+    }
+    busy=false;load();
   }
   btn.addEventListener("click",async()=>{
     busy=true;btn.disabled=true;
@@ -6138,12 +6157,13 @@ function syncMediaSession(s){
       if(d.needs_confirmation){if(!confirm(d.message+" Update anyway?")){busy=false;return load()}d=await post("/api/update",{confirmed:true})}
       btn.textContent="Restarting…";
       showError("errorDash",d.message||"Restarting SmoothCast…");
-      setTimeout(()=>location.reload(),15000);
+      reloadWhenBack();
     }catch(e){showError("errorDash",e.message);busy=false;load()}
   });
   let last=0;
   window.updateTick=function(){const n=Date.now();if(n-last<60000)return;last=n;load()};
 })();
+
 </script></body></html>"""
 _HTML = (_HTML.replace("/*TOKENS*/", design_tokens.css() + ui_tokens.web_css())
          .replace("__SC_SETTINGS_CATALOG__", settings_catalog.web_overview_html() + magnet_sources.panel_html()

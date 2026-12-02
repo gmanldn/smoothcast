@@ -1419,3 +1419,47 @@ assert.equal(moves,3);
 """
     subprocess.run(["node", "-"], input=harness + block + checks,
                    check=True, text=True, timeout=30)
+
+
+def test_home_shows_update_status_and_reloads_only_after_the_portal_returns():
+    """The update status is always visible; the page waits for the restart, not a guess (#2285)."""
+    import shutil
+    import subprocess
+    import pytest
+
+    script = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
+    assert 'id="updateStatus"' in portal._HTML
+    assert "setTimeout(()=>location.reload(),15000)" not in script
+    if not shutil.which("node"):
+        pytest.skip("Node.js required to run the page script")
+    start = script.index("async function reloadWhenBack(")
+    depth, i = 0, script.index("{", start)
+    while True:
+        depth += script[i] == "{"
+        depth -= script[i] == "}"
+        i += 1
+        if depth == 0:
+            break
+    fn = script[start:i]
+    harness = r"""
+const assert=require("node:assert/strict");
+let busy=true,loads=0,reloads=0,calls=0,script=[];
+const load=()=>{loads++};
+const location={reload:()=>{reloads++}};
+const realSetTimeout=setTimeout;
+global.setTimeout=(f)=>realSetTimeout(f,0);
+async function fetch(){const step=script[calls++];if(step==="down")throw new Error("refused");return {ok:true}}
+"""
+    scenario = r"""
+(async()=>{
+  script=["up","up","down","down","up"];
+  await reloadWhenBack();
+  assert.equal(reloads,1,"reloads once the portal answers again after being down");
+  assert.equal(loads,0);
+  calls=0;reloads=0;script=Array(30).fill("up");
+  await reloadWhenBack();
+  assert.equal(reloads,0,"a portal that never went down is not reloaded");
+  assert.equal(busy,false);assert.equal(loads,1);
+})().catch(error=>{console.error(error);process.exitCode=1});
+"""
+    subprocess.run(["node", "-"], input=harness + fn + scenario, check=True, text=True, timeout=30)
