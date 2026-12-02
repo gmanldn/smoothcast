@@ -27,7 +27,7 @@ DEFAULT_NEGATIVE_TTL = 300.0
 DEFAULT_MAX_ENTRIES = 64
 DEFAULT_MAX_INFLIGHT = 4
 
-Lookup = Callable[[str], "ExternalDuration | None"]
+Lookup = Callable[..., "ExternalDuration | None"]
 Start = Callable[[Callable[[], None]], bool | None]
 Clock = Callable[[], float]
 
@@ -46,10 +46,12 @@ class DurationResolver:
     def __init__(self, lookup: Lookup, start: Start, *, clock: Clock = time.monotonic,
                  ttl: float = DEFAULT_TTL, negative_ttl: float = DEFAULT_NEGATIVE_TTL,
                  max_entries: int = DEFAULT_MAX_ENTRIES,
-                 max_inflight: int = DEFAULT_MAX_INFLIGHT) -> None:
+                 max_inflight: int = DEFAULT_MAX_INFLIGHT,
+                 generation_aware: bool = False) -> None:
         if not callable(lookup) or not callable(start):
             raise TypeError("lookup and start must be callable")
         self._lookup = lookup
+        self._generation_aware = generation_aware
         self._start = start
         self._clock = clock
         self._ttl = max(0.0, float(ttl))
@@ -113,7 +115,8 @@ class DurationResolver:
 
     def _finish(self, identity: str, generation: int) -> None:
         try:
-            result = self._lookup(identity)
+            result = (self._lookup(identity, generation) if self._generation_aware
+                      else self._lookup(identity))
         except Exception:
             result = None
         if result is not None and (getattr(result, "video_id", None) != identity
