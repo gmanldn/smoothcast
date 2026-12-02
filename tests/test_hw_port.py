@@ -125,6 +125,14 @@ def test_qsv_and_videotoolbox_are_platform_gated_and_probe_ffmpeg():
 def test_streamer_hwaccel_args_follow_probed_node(monkeypatch):
     import streamer
     monkeypatch.setattr(__import__("render_nodes"), "render_nodes", lambda *a: ["/dev/dri/renderD129"])
+    # Probing render nodes is Linux-only; keep the real probe but pin the platform.
+    real_available = streamer.hw_port.Vaapi.available
+
+    def available(self):
+        self.platform = "linux"
+        return real_available(self)
+
+    monkeypatch.setattr(streamer.hw_port.Vaapi, "available", available)
     session = streamer.Session(port=8768)
     args = session._hwaccel_args(False)
     assert "/dev/dri/renderD129" in args and "/dev/dri/renderD128" not in args
