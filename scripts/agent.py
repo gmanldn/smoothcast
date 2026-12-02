@@ -831,7 +831,9 @@ def resumable_worktree(number: int, remote: str) -> tuple[Path, str] | None:
                         if key in prior]
             if receipts:
                 if (prior.get("branch") != branch or len(receipts) != 1
-                        or not isinstance(receipts[0], dict) or receipts[0].get("sha") != head):
+                        or not isinstance(receipts[0], dict)
+                        or (receipts[0].get("sha") != head and not (
+                            receipts[0].get("queued") is True and receipts[0].get("merge_sha") == head))):
                     raise td.DigestError("pending delivery journal needs manual review; no new branch created")
                 pending = True
         if ancestry == 0 and not pending:
@@ -2183,6 +2185,8 @@ def cmd_ship(a: argparse.Namespace) -> int:
     if task is not None and git("branch", "--show-current").strip() != task.get("branch"):
         print("refusing to ship: switch to this ticket's private branch/worktree")
         return 2
+    if queued_receipt(task) is not None:
+        return resume_queued_shipment(task)
     if task is not None and task.get("pending_pr"):
         try:
             git("fetch", "-q", "origin", "develop")
@@ -2364,6 +2368,14 @@ def cmd_ship(a: argparse.Namespace) -> int:
         if a.dry_run:
             print(f"dry run ok: {len(changed)} files, rebased={rebased}")
             return 0
+        if getattr(a, "queue", False) or os.environ.get("SC_INTEGRATION_QUEUE") == "1":
+            receipt = {"queued": True, "sha": git("rev-parse", "HEAD").strip(),
+                       "remote_sha": remote_branch_sha, "files": changed,
+                       "verification": shipment_verification(a.skip_checks, checks_run, unverified_checks),
+                       "next": a.next}
+            if not queue_journal(task, receipt):
+                return 7
+            return resume_queued_shipment(task)
         try:
             sha = ship_patch.assign_shipment_patch(ROOT, remote_before)
         except ship_patch.PatchAllocationError as exc:
@@ -2592,6 +2604,13 @@ def cmd_finish(a: argparse.Namespace) -> int:
     # A lost push acknowledgement may also have lost its follow-up fetch.
     # Resolve that exact SHA before completion; never release an unrecorded
     # delivery or treat the remote's new HEAD as sufficient evidence.
+    if queued_receipt(task) is not None:
+        result = resume_queued_shipment(task)
+        if result:
+            return result
+        task = private_task()
+        if task is None:
+            return 7
     if not recover_uncertain_push(task):
         print("finish blocked by uncertain push; rerun 'agent.py ship'")
         return 5
@@ -3095,6 +3114,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--message", default="", help="commit tracked edits in a private worktree with this message")
     s.add_argument("--files", default="", help="explicit named paths to stage, including newly created files")
     s.add_argument("--next", default="", help="durable next action after PR integration")
+    s.add_argument("--queue", action="store_true", help="hand source-only PR to the serial integration coordinator")
     s.add_argument("--assign-patch", action="store_true",
                    help="deprecated compatibility flag; ticket shipping never allocates PATCH")
     s.add_argument("--skip-checks", action="store_true",
