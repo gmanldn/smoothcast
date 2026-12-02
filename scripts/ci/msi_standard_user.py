@@ -82,7 +82,9 @@ def run(directory: Path, report: Path, *, commit: str) -> dict:
     steps: dict[str, dict] = {}
     msi, digest, version = smoke.candidate_from(directory)
     manifest = smoke._verified_payload_manifest(directory, version)
-    password = "Sc!" + secrets.token_urlsafe(18)       # local throwaway; never logged
+    # 14 characters is the longest `net user` accepts without an interactive prompt;
+    # upper, lower, digit and symbol satisfy the complexity policy. Throwaway, never logged.
+    password = "Sc!" + secrets.token_hex(5) + "Z"
     public = Path(os.environ.get("PUBLIC", r"C:\Users\Public"))
     work = Path(tempfile.mkdtemp(prefix="smoothcast-std-", dir=public))
     created = False

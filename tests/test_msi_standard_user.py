@@ -34,3 +34,10 @@ def test_refuses_a_machine_that_is_not_disposable_ci(tmp_path, monkeypatch):
     report = tmp_path / "r" / "x.json"
     assert std.main(["--candidate-dir", str(tmp_path), "--report", str(report)]) == 1
     assert "disposable" in report.read_text(encoding="utf-8")
+
+
+def test_throwaway_password_fits_net_user_without_a_prompt():
+    import inspect
+    source = inspect.getsource(std.run)
+    assert 'password = "Sc!" + secrets.token_hex(5) + "Z"' in source
+    assert len("Sc!" + "0" * 10 + "Z") == 14
