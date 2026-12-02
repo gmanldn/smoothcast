@@ -2,8 +2,6 @@
 from __future__ import annotations
 
 import math
-import re
-from urllib.parse import urlsplit
 from pathlib import Path
 import time
 
