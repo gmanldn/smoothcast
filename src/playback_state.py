@@ -130,6 +130,19 @@ def direct_session_matches(info: dict | None, saved_title: str) -> bool:
     return True
 
 
+def direct_content_identity(info: dict | None) -> str:
+    """Opaque receiver identity, not a URL to fetch or a title to compare."""
+    value = info.get("content_id") if isinstance(info, dict) else None
+    return value.strip() if isinstance(value, str) and len(value) <= 4096 else ""
+
+
+def direct_owned_matches(info: dict | None, saved_title: str, content_id: str) -> bool:
+    """Require the exact previously observed direct LOAD identity for recovery."""
+    return bool(isinstance(content_id, str) and content_id
+                and direct_content_identity(info) == content_id
+                and direct_session_matches(info, saved_title))
+
+
 def hls_session_matches(info: dict | None, saved_url: str, saved_title: str) -> bool:
     """Do not adopt an unrelated cast after the HLS encoder has exited.
 
