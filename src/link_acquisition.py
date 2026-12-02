@@ -405,12 +405,18 @@ def _youtube_search_command(launcher: str, executable: str, text: str, cancelled
         _SEARCH_SLOT.release()
 
 
-ARCHIVE_CANDIDATE_LIMIT = 8
-ARCHIVE_RESULT_LIMIT = 4
+ARCHIVE_CANDIDATE_LIMIT = 12
+ARCHIVE_RESULT_LIMIT = 8
 _ARCHIVE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,119}\Z")
 _ARCHIVE_LICENSE = re.compile(
     r"https?://creativecommons\.org/(?:licenses/(?:by|by-sa)/[1-4]\.0(?:/[a-z]{2})?"
     r"|licenses/publicdomain|publicdomain/(?:zero|mark)/1\.0)/?\Z", re.I)
+
+
+def _archive_field(value: object, limit: int = 512) -> str:
+    """Bound multi-valued search fields before ranking or presentation."""
+    values = value[:8] if isinstance(value, list) else [value]
+    return " ".join(_search_label(part, limit) for part in values)[:limit]
 
 
 def archive_candidates(raw: bytes, query: str) -> list[dict]:
@@ -424,7 +430,8 @@ def archive_candidates(raw: bytes, query: str) -> list[dict]:
         raise LinkError(502, "Archive search returned invalid data.") from None
     if not isinstance(rows, list):
         raise LinkError(502, "Archive search returned invalid results.")
-    terms = set(re.findall(r"\w+", query.casefold()))
+    phrase = " ".join(re.findall(r"[^\W_]+", query.casefold()))
+    terms = set(phrase.split())
     found = []
     seen = set()
     for row in rows[:30]:
@@ -441,18 +448,26 @@ def archive_candidates(raw: bytes, query: str) -> list[dict]:
         title = _search_label(row.get("title"), 200)
         if not title:
             continue
-        overlap = len(terms & set(re.findall(r"\w+", title.casefold())))
+        title_phrase = " ".join(re.findall(r"[^\W_]+", title.casefold()))
+        creator = _archive_field(row.get("creator"), 160)
+        context = " ".join((creator, _archive_field(row.get("subject")),
+                            _archive_field(row.get("description"), 1024)))
+        title_terms = set(title_phrase.split())
+        context_terms = set(re.findall(r"[^\W_]+", context.casefold()))
+        overlap = len(terms & (title_terms | context_terms))
         if not overlap:
             continue
+        exact = int(bool(phrase) and title_phrase == phrase)
+        title_overlap = len(terms & title_terms)
         downloads = row.get("downloads")
         downloads = downloads if type(downloads) is int and 0 <= downloads <= 10**12 else 0
         seen.add(ident)
-        found.append((overlap, downloads, ident, {
+        found.append((exact, overlap, title_overlap, downloads, ident, {
             "archive_id": ident, "title": title, "license": license_url,
-            "downloads": downloads,
+            "downloads": downloads, "creator": creator,
         }))
-    found.sort(key=lambda item: (-item[0], -item[1], item[2]))
-    return [item[3] for item in found[:ARCHIVE_CANDIDATE_LIMIT]]
+    found.sort(key=lambda item: (-item[0], -item[1], -item[2], -item[3], item[4]))
+    return [item[5] for item in found[:ARCHIVE_CANDIDATE_LIMIT]]
 
 
 def archive_torrent_result(candidate: dict, data: bytes) -> dict:
@@ -562,11 +577,14 @@ def _archive_search_results(launcher: str, curl: str, text: str, cancelled,
     terms = re.findall(r"[^\W_]+", text, re.UNICODE)[:12]
     if not terms:
         return []
+    fields = ("title", "creator", "subject", "description")
+    clauses = ["(" + " OR ".join(f'{field}:"{term}"' for field in fields) + ")"
+               for term in terms]
     query = ('format:"Archive BitTorrent" AND mediatype:(movies OR audio) '
-             'AND licenseurl:* AND title:('
-             + " AND ".join('"' + term + '"' for term in terms) + ")")
-    params = [("q", query), ("rows", "30"), ("output", "json"), ("sort[]", "downloads desc")]
-    params += [("fl[]", field) for field in ("identifier", "title", "licenseurl", "downloads")]
+             'AND licenseurl:* AND ' + " AND ".join(clauses))
+    params = [("q", query), ("rows", "30"), ("output", "json")]
+    params += [("fl[]", field) for field in ("identifier", "title", "licenseurl", "downloads",
+                                             "creator", "subject", "description")]
     raw = _archive_fetch(launcher, curl, "https://archive.org/advancedsearch.php?" + urlencode(params),
                          SEARCH_OUTPUT_LIMIT, cancelled, deadline)
     results = []
@@ -614,8 +632,10 @@ def _archive_search_command(launcher: str, curl: str, text: str, cancelled) -> l
         results = []
         failure = None
         # Reserve most of the existing budget for the broad Archive catalogue.
-        for search, limit in ((_webtorrent_results, min(deadline, time.monotonic() + 6)),
-                              (_archive_search_results, deadline)):
+        providers = (("webtorrent", _webtorrent_results, 6),
+                     ("archive", _archive_search_results, SEARCH_SECONDS))
+        for _provider, search, budget in providers:
+            limit = min(deadline, time.monotonic() + budget)
             if cancelled():
                 raise LinkError(403, guest_messages.ACCESS_REMOVED)
             if limit - time.monotonic() < 1:
