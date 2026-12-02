@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import shutil
 import tempfile
 import unittest
 
@@ -18,6 +19,21 @@ VERSION = "MAJOR = 1\nMINOR = 0\nPATCH = {}\n"
 ENV = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
        "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid",
        "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull}
+
+
+
+def _bash_works() -> bool:
+    """True only if bash really runs: Windows runners ship a WSL stub that cannot."""
+    exe = shutil.which("bash")
+    if not exe:
+        return False
+    try:
+        return subprocess.run([exe, "-c", "exit 0"], capture_output=True, timeout=20).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+NO_BASH = not _bash_works()
 
 
 class Repo:
@@ -269,6 +285,7 @@ class MainSyncRecoveryTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
         self.assertEqual(self.remote_sha("develop"), tip)
 
+    @unittest.skipIf(NO_BASH, "requires a working Bash")
     def test_divergent_main_is_merged_without_erasing_develop_changes(self):
         self.source.git("checkout", "-q", "-b", "develop")
         previous = self.source.commit({"develop.txt": "unreleased"}, "unreleased")
