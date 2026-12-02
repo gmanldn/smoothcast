@@ -16,7 +16,9 @@ def _bash_works() -> bool:
     if not exe:
         return False
     try:
-        return subprocess.run([exe, "-c", "exit 0"], capture_output=True, timeout=20).returncode == 0
+        done = subprocess.run([exe, "-c", "echo ok; git --version >/dev/null"], capture_output=True,
+                              timeout=20)
+        return done.returncode == 0 and done.stdout.strip() == b"ok"
     except (OSError, subprocess.SubprocessError):
         return False
 
