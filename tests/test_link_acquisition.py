@@ -699,7 +699,7 @@ def test_youtube_search_uses_isolated_metadata_only_command(monkeypatch):
     provider.launcher = "/trusted/sandbox"
     provider.tools["youtube"] = "/trusted/yt-dlp"
     provider.probe = "/trusted/ffprobe"
-    monkeypatch.setattr(provider, "_isolation_verified", lambda kind: True)
+    monkeypatch.setattr(provider, "_search_verified", lambda *_a, **_k: True)
 
     def launch(command, **kwargs):
         assert command[:2] == [provider.launcher, provider.tools["youtube"]]
@@ -1184,10 +1184,13 @@ def test_provisioned_wrapper_is_discovered_but_not_trusted(tmp_path, monkeypatch
     import link_provision
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     monkeypatch.delenv("SMOOTHCAST_LINK_SANDBOX", raising=False)
+    body = "#!/bin/sh\nexit 0\n"
+    monkeypatch.setattr(link_provision, "unsupported_reason", lambda: "")
+    monkeypatch.setattr(link_provision, "_wrapper_body", lambda: body)
     assert acquisition.CommandProvider().launcher == ""
     wrapper = link_provision.wrapper_path()
     wrapper.parent.mkdir(parents=True)
-    wrapper.write_text("#!/bin/sh\nexit 0\n")
+    wrapper.write_text(body)
     wrapper.chmod(0o700)
     provider = acquisition.CommandProvider(("youtube",))
     assert provider.launcher == str(wrapper)
@@ -1241,7 +1244,7 @@ def test_start_setup_scopes_qualification_to_its_process_timeout(monkeypatch):
     runtime = Runtime()
     monkeypatch.setattr(task_runtime, "shared", lambda: runtime)
     link_setup.start_setup(lambda *_: None)
-    assert runtime.deadline == 35.0
+    assert runtime.deadline == 70.0
 
 
 def test_setup_and_qualify_failed_probe_stays_off(monkeypatch, tmp_path):
@@ -1252,10 +1255,11 @@ def test_setup_and_qualify_failed_probe_stays_off(monkeypatch, tmp_path):
     monkeypatch.setattr(link_provision, "unsupported_reason", lambda: "")
     saved = []
     monkeypatch.setattr(link_sandbox_probe, "qualify",
-                        lambda _l: link_sandbox_probe.Qualification(False, {}, "lan reachable"))
-    monkeypatch.setattr(link_sandbox_probe, "save", lambda _l, r: saved.append(r.verified))
+                        lambda _l, **_kwargs: link_sandbox_probe.Qualification(False, {}, "lan reachable"))
+    monkeypatch.setattr(link_sandbox_probe, "save",
+                        lambda _l, r, *_a, **_k: saved.append(r.verified))
     ok, text = link_setup.setup_and_qualify()
-    assert not ok and "lan reachable" in text and saved == [False]
+    assert not ok and "lan reachable" in text and saved == []
 
 
 def test_webtorrent_pins_infohash_and_federates_without_duplicates(monkeypatch):
