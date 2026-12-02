@@ -177,3 +177,40 @@ def test_recent_open_and_report_link(monkeypatch):
         assert refused.value.status == 400
     assert calls == [("open", 1)]
     assert _call(w, op="report_link")["report_url"].startswith("https://github.com/")
+
+
+def test_screenshot_and_benchmark_input_use_the_owner_only_for_cheap_reads():
+    w, calls = _window()
+    w._screenshot = lambda: calls.append("shot")
+    _call(w, op="screenshot")
+    assert calls == ["shot"]
+    w.media = SimpleNamespace(fps=23.976)
+    assert _call(w, op="benchmark_input")["fps"] == 23.976
+    w.media = SimpleNamespace(fps=0)
+    assert _call(w, op="benchmark_input")["fps"] == 30.0
+    w.media = None
+    assert _call(w, op="benchmark_input")["fps"] == 30.0
+
+
+def test_benchmark_runs_one_at_a_time_off_the_owner(monkeypatch):
+    import benchmark
+    import portal_host_maintenance as hm
+    monkeypatch.setattr(benchmark, "run_probe", lambda: 90.0)
+    monkeypatch.setattr(benchmark, "recommend",
+                        lambda fps, src: {"tier": "1080p", "reason": "fast", "tradeoff": "none"})
+
+    class Handler:
+        errors = []
+        server = SimpleNamespace(dispatch=lambda op, payload: {"fps": 30.0})
+
+        def _error(self, status, message):
+            self.errors.append((status, message))
+
+    handler = Handler()
+    assert hm._run_benchmark(handler, {})["benchmark"]["tier"] == "1080p"
+    assert hm._BENCHMARK_LOCK.acquire(blocking=False)
+    try:
+        assert hm._run_benchmark(handler, {}) is None
+    finally:
+        hm._BENCHMARK_LOCK.release()
+    assert handler.errors == [(409, "A benchmark is already running.")]

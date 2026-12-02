@@ -45,6 +45,8 @@ WEB = {
     "Keyboard shortcuts": ("id", "shortcutsHelp"),
     "Save diagnostics…": ("id", "hostDiagnosticsSave"),
     "About SmoothCast": ("id", "scVersion"),
+    "Screenshot": ("id", "hostScreenshot"),
+    "Benchmark playback quality…": ("id", "hostBenchmarkRun"),
     "Open recent": ("id", "hostRecentList"),
     "Report a problem…": ("id", "hostReportPrepare"),
     "Pin or unpin receiver": ("id", "hostReceiverPin"),
@@ -72,8 +74,6 @@ EXEMPT = {
 # Native menu items with no web control yet. Delete the entry in the PR that closes the
 # gap. Never add one: new desktop menu items must ship with a web control.
 KNOWN_GAPS = {
-    "Screenshot": "host screenshot (#2094)",
-    "Benchmark playback quality…": "playback benchmark (#2094)",
 }
 
 

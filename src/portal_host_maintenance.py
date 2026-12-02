@@ -121,6 +121,27 @@ def folders_response(handler) -> None:
         handler._error(exc.status, str(exc))
 
 
+_BENCHMARK_LOCK = threading.Lock()
+
+
+def _run_benchmark(handler, payload: dict) -> dict | None:
+    """Run the desktop's short 1080p encode probe off every UI thread, one at a time."""
+    import benchmark
+    if not _BENCHMARK_LOCK.acquire(blocking=False):
+        handler._error(409, "A benchmark is already running.")
+        return None
+    try:
+        fps = handler.server.dispatch("host_playback", {**payload, "op": "benchmark_input"})["fps"]
+        rec = benchmark.recommend(benchmark.run_probe(), fps)
+        return {"benchmark": {"tier": str(rec["tier"]), "reason": str(rec["reason"]),
+                              "tradeoff": str(rec["tradeoff"])}}
+    except Exception as exc:  # noqa: BLE001 - a failed probe is reported to the host, not raised
+        handler._error(500, f"Benchmark failed: {exc}")
+        return None
+    finally:
+        _BENCHMARK_LOCK.release()
+
+
 def playback_response(handler) -> None:
     """Answer ``POST /api/update {action: playback, op, ...}`` through the app owner."""
     if not _is_host(handler):
@@ -131,6 +152,12 @@ def playback_response(handler) -> None:
     payload = {k: body[k] for k in ("op", "speed", "minutes", "index", "name", "path", "folder") if k in body}
     payload["_portal_auth_key"] = handler.server._session_key(handler._cookie_token() or "")
     try:
+        if payload.get("op") == "benchmark":
+            result = _run_benchmark(handler, payload)
+            if result is None:
+                return
+            handler._send(200, {"ok": True, **result})
+            return
         if payload.get("op") == "playlist_load":
             import playlist_control
             import portal_host_folders
@@ -211,6 +238,12 @@ _PANEL = r"""<section id="hostMaintenance" class="preference-map" hidden aria-la
 <span class="field-hint">Opens a prefilled GitHub form. Nothing is sent from this computer; attach the diagnostics bundle yourself.</span>
 <a id="hostReportLink" href="#" target="_blank" rel="noopener noreferrer" hidden>Open the report form</a>
 <button id="hostReportPrepare" type="button" class="secondary">Prepare report link</button></div>
+<div class="host-setting"><strong>Playback-quality benchmark</strong>
+<span id="hostBenchmarkResult" class="field-hint" role="status">Measures this computer's 1080p encode speed and recommends a quality tier. Takes a few seconds.</span>
+<button id="hostBenchmarkRun" type="button" class="secondary">Run benchmark</button></div>
+<div class="host-setting"><strong>Screenshot</strong>
+<span class="field-hint">Saves the current frame in the host's Pictures folder. Nothing is sent to this browser.</span>
+<button id="hostScreenshot" type="button" class="secondary">Take screenshot</button></div>
 <div class="host-setting"><strong>Queue and history</strong>
 <span id="hostHousekeepStatus" class="field-hint" role="status">Shuffling reorders the queue; clearing never deletes files.</span>
 <span><button id="hostReceiverPin" type="button" class="secondary">Pin or unpin receiver</button>
@@ -318,6 +351,14 @@ async function loadPlayback(){
     try{const d=await post("/api/update",{action:"playback",...body});apply(d);drawRecents(d);drawFavs(d);hk.textContent=done}
     catch(error){hk.textContent=error.message||"Could not do that."}
   };
+  document.getElementById("hostScreenshot").addEventListener("click",()=>housekeep("screenshot","Screenshot requested; it is saved on the host computer."));
+  const bench=document.getElementById("hostBenchmarkRun"),benchOut=document.getElementById("hostBenchmarkResult");
+  bench.addEventListener("click",async()=>{
+    bench.disabled=true;benchOut.textContent="Running a short 1080p encode test…";
+    try{const d=await post("/api/update",{action:"playback",op:"benchmark"});const r=d.benchmark;benchOut.textContent="Recommend "+r.tier+". "+r.reason+" Trade-off: "+r.tradeoff}
+    catch(error){benchOut.textContent=error.message||"Benchmark failed."}
+    finally{bench.disabled=false}
+  });
   document.getElementById("hostReportPrepare").addEventListener("click",async()=>{
     try{const d=await post("/api/update",{action:"playback",op:"report_link"});const a=document.getElementById("hostReportLink");
       if(/^https:\/\/github\.com\//.test(d.report_url)){a.href=d.report_url;a.hidden=false;hk.textContent="Report link ready."}}
