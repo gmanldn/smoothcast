@@ -43,6 +43,26 @@ def _thread_lock(path: Path) -> threading.RLock:
         return _PATH_LOCKS.setdefault(key, threading.RLock())
 
 
+def _replace(src: Path | str, dst: Path | str) -> None:
+    """``os.replace`` that waits out a transient Windows sharing violation.
+
+    A scanner or reader briefly holding the target or temp file makes Windows raise
+    PermissionError; the hold lasts milliseconds, so retry for a bounded time. POSIX
+    never needs it and fails on the first attempt.
+    """
+    delay = 0.01
+    deadline = time.monotonic() + 5
+    while True:
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if os.name != "nt" or time.monotonic() >= deadline:
+                raise
+            time.sleep(delay)
+            delay = min(delay * 2, 0.1)
+
+
 def replace_bytes(path: Path | str, payload: bytes, *, durable: bool = True) -> None:
     """Atomically replace *path* with exact *payload* bytes, owner-only (#2163).
 
@@ -67,7 +87,7 @@ def replace_bytes(path: Path | str, payload: bytes, *, durable: bool = True) -> 
                 os.fsync(fd)
         finally:
             os.close(fd)
-        os.replace(name, target)
+        _replace(name, target)
     except BaseException:  # noqa: BLE001 - remove the temp file, then re-raise unchanged
         try:
             os.unlink(name)
@@ -219,7 +239,7 @@ class Store:
                 handle.write(payload)
                 handle.flush()
                 os.fsync(handle.fileno())
-            os.replace(tmp, self.path)
+            _replace(tmp, self.path)
         except OSError as exc:
             if raise_errors:
                 raise
