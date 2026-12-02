@@ -122,3 +122,22 @@ def test_singular_unknown_item_uses_authoritative_rejection():
     assert reply.status == 404
     assert reply.error_code == "room.queue_item_gone"
     assert host.calls == [("participant", command, None)]
+
+
+def test_add_key_routes_through_the_receipt_and_revision_fence():
+    host = FakePortalHost()
+    body = {"action": "queue_add_key", "key": "qh:" + "a" * 32,
+            "queue_revision": 2, "queue_command_id": "add-key-1"}
+    reply = portal_queue_http.dispatch_queue_edit(host, "participant", "queue_add_key", body)
+    assert reply == portal_queue_http.QueueReply(202, "Queue updated", "add-key-1")
+    assert host.calls == [("participant", body, None)]
+
+
+def test_add_key_rejects_a_malformed_search_key_before_host_dispatch():
+    host = FakePortalHost()
+    for bad in ("../etc/passwd", "qh:short", 5, None, "qh:" + "G" * 32):
+        reply = portal_queue_http.dispatch_queue_edit(
+            host, "participant", "queue_add_key",
+            {"action": "queue_add_key", "key": bad})
+        assert reply == portal_queue_http.QueueReply(400, "That search result is not valid"), bad
+    assert not host.calls

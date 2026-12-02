@@ -398,6 +398,11 @@ class PortalQueueController:
             w._portal_observe_queue()
             return "Queued next." if operation == "queue_next" else "Queue order updated."
         if operation == "queue_add_key":
+            if "queue_revision" in payload:
+                # HTTP clients fence the add against the revision they were shown
+                # (#414); in-process callers (GTK Find, CLI helpers) already act
+                # on the live queue they hold.
+                w._portal_check_queue_revision(payload)
             try:
                 path = w._portal_library_path(payload.get("key"))
             except PortalRequestError:
