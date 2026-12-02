@@ -146,7 +146,8 @@ def test_windows_setup_repair_uses_saved_msys2_root():
         )
         with mock.patch.object(bootstrap, "VENV", venv), mock.patch.dict(
                 os.environ, {"MSYS2_ROOT": ""}):
-            assert bootstrap.msys2_root() == prefix
+            # The persisted manifest canonicalises symlinks and Windows short paths.
+            assert bootstrap.msys2_root() == prefix.resolve(strict=True)
         with mock.patch.object(bootstrap, "VENV", venv), mock.patch.dict(
                 os.environ, {"MSYS2_ROOT": str(temp / "Explicit repair")}):
             assert bootstrap.msys2_root() == temp / "Explicit repair"
