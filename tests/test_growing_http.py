@@ -124,7 +124,8 @@ def test_stalled_readers_are_bounded_and_release_capacity(monkeypatch, tmp_path)
         first.request("GET", target.path, headers={"Connection": "close"})
         response = first.getresponse()
         excess.request("HEAD", target.path)
-        with pytest.raises(http.client.RemoteDisconnected):
+        # RemoteDisconnected is a ConnectionResetError; macOS surfaces the bare reset.
+        with pytest.raises(ConnectionResetError):
             excess.getresponse()
 
         g.append(DATA, 0, "id")
@@ -135,7 +136,7 @@ def test_stalled_readers_are_bounded_and_release_capacity(monkeypatch, tmp_path)
             try:
                 assert excess.getresponse().status == 200
                 break
-            except http.client.RemoteDisconnected:
+            except ConnectionResetError:
                 assert time.monotonic() < deadline
                 time.sleep(0.01)
     finally:

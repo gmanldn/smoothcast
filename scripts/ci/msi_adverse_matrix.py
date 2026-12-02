@@ -129,8 +129,15 @@ class Holder:
                 os.kill(self.pid, 0)    # POSIX only: signal 0 just probes
             except OSError:
                 return False
-            return Path(f"/proc/{self.pid}/stat").exists() and "Z" not in Path(
-                f"/proc/{self.pid}/stat").read_text().split(")")[-1][:3]
+            stat = Path(f"/proc/{self.pid}/stat")
+            if stat.exists():
+                return "Z" not in stat.read_text(encoding="utf-8", errors="replace").split(")")[-1][:3]
+            if Path("/proc/self").exists():
+                return False            # procfs host and the process is gone
+            # No procfs (macOS): ask ps for the state; a zombie is not alive.
+            state = subprocess.run(["ps", "-o", "stat=", "-p", str(self.pid)], capture_output=True,
+                                   text=True, timeout=30, check=False).stdout.strip()
+            return bool(state) and not state.startswith("Z")
         out = subprocess.run(["tasklist", "/FI", f"PID eq {self.pid}", "/NH", "/FO", "CSV"],
                              capture_output=True, text=True, timeout=30, check=False).stdout
         return f'"{self.pid}"' in out
