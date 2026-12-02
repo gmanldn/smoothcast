@@ -6,6 +6,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -87,14 +88,17 @@ def test_malformed_commit_is_refused(checkout):
 
 
 @pytest.mark.skipif(shutil.which("gpg") is None, reason="gpg is not installed")
-def test_signed_commit_passes_the_keyring_trust_policy(tmp_path, checkout, monkeypatch):
-    home = tmp_path / "gnupg"
-    home.mkdir(mode=0o700)
+def test_signed_commit_passes_the_keyring_trust_policy(request, checkout, monkeypatch):
+    # gpg-agent binds a Unix socket inside GNUPGHOME; macOS temp paths exceed the
+    # ~104-byte socket path limit, so keep this home short.
+    home = Path(tempfile.mkdtemp(prefix="sc-gpg-", dir="/tmp" if Path("/tmp").is_dir() else None))
+    request.addfinalizer(lambda: shutil.rmtree(home, ignore_errors=True))
     monkeypatch.setenv("GNUPGHOME", str(home))
     env = {**ENV, "GNUPGHOME": str(home)}
-    subprocess.run(["gpg", "--batch", "--passphrase", "", "--quick-generate-key",
-                    "SmoothCast Test <t@t>", "ed25519", "sign", "0"],
-                   check=True, capture_output=True, text=True, env=env)
+    made = subprocess.run(["gpg", "--batch", "--passphrase", "", "--quick-generate-key",
+                           "SmoothCast Test <t@t>", "ed25519", "sign", "0"],
+                          capture_output=True, text=True, env=env)
+    assert made.returncode == 0, made.stderr
     (checkout / "src" / "a.py").write_text("x = 2\n", encoding="utf-8")
     run(checkout, "add", "-A")
     subprocess.run(["git", "-C", str(checkout), "commit", "-qS", "-m", "signed"],
