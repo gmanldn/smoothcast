@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import config_control
 
 WRITER = """
-import sys, json
+import sys, json, time
 sys.path.insert(0, sys.argv[1])
 import config_control
 from pathlib import Path
@@ -19,7 +19,17 @@ cfg = config_control.load_file(path, {})
 for i in range(200):
     cfg[name] = i
     assert config_control.save_file(path, cfg)
-    json.loads(path.read_text())  # always valid JSON
+    # Always valid JSON. Windows may briefly refuse to open a file a peer is replacing
+    # (PermissionError); that is not a partial read, so retry it, never invalid JSON.
+    for attempt in range(200):
+        try:
+            text = path.read_text()
+            break
+        except PermissionError:
+            if attempt == 199:
+                raise
+            time.sleep(0.01)
+    json.loads(text)
 """
 
 

@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from unittest import mock
 
@@ -162,7 +163,14 @@ class ConfigSchemaTests(unittest.TestCase):
             worker.start()
         gate.wait(timeout=20)
         while any(worker.is_alive() for worker in workers):
-            self.assertIsInstance(json.loads(self.path.read_text(encoding="utf-8")), dict)
+            try:
+                text = self.path.read_text(encoding="utf-8")
+            except PermissionError:
+                # Windows can briefly refuse to open a file a peer is replacing; that is
+                # not a partial read. Invalid JSON below still fails the test.
+                time.sleep(0.005)
+                continue
+            self.assertIsInstance(json.loads(text), dict)
         for worker in workers:
             worker.join(timeout=5)
             self.assertEqual(worker.exitcode, 0)
