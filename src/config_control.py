@@ -245,7 +245,9 @@ def _advisory_lock(path: Path) -> Iterator[None]:
                     lock_file.flush()
                 deadline = time.monotonic() + 30
                 while True:
-                    lock_file.seek(0)
+                    # Lock byte 1, not the byte-0 data above: Windows locks are mandatory, so a
+                    # second process reading byte 0 while we held it would fail with EACCES.
+                    lock_file.seek(1)
                     try:
                         msvcrt.locking(lock_file.fileno(), msvcrt.LK_NBLCK, 1)
                         break
@@ -258,7 +260,7 @@ def _advisory_lock(path: Path) -> Iterator[None]:
                 try:
                     yield
                 finally:
-                    lock_file.seek(0)
+                    lock_file.seek(1)
                     msvcrt.locking(lock_file.fileno(), msvcrt.LK_UNLCK, 1)
             else:
                 import fcntl
