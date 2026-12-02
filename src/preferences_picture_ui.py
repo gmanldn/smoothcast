@@ -13,7 +13,7 @@ class PicturePreferencesMixin:
         low, high = picture_adjustments.BOUNDS[key]
         row = Adw.ActionRow(
             title=title,
-            subtitle="Preview updates now; TV output changes on the next cast or restart.",
+            subtitle="Applies live to the running cast, and to the preview and the next cast.",
         )
         control = Gtk.SpinButton.new_with_range(low, high, step)
         control.set_digits(0 if step >= 1 else 2)
@@ -40,6 +40,14 @@ class PicturePreferencesMixin:
             return
         owner = self.owner
         value = picture_adjustments.validated(key, spin.get_value())
+        # Reconcile with the browser room picture panel: when a film is live,
+        # apply through the same shared command the web panel calls, so the
+        # running cast re-encodes at its current position. It returns False
+        # when no matching session can take the change, so the idle local
+        # preview path below still runs (and previews the next cast).
+        apply_choice = getattr(owner, "_apply_picture_choice", None)
+        if callable(apply_choice) and apply_choice(key, value):
+            return
         media = getattr(owner, "media", None)
         path = str(media.path) if media is not None else None
         if path is None:
