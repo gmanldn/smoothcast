@@ -1256,3 +1256,52 @@ def test_setup_and_qualify_failed_probe_stays_off(monkeypatch, tmp_path):
     monkeypatch.setattr(link_sandbox_probe, "save", lambda _l, r: saved.append(r.verified))
     ok, text = link_setup.setup_and_qualify()
     assert not ok and "lan reachable" in text and saved == [False]
+
+
+def test_webtorrent_pins_infohash_and_federates_without_duplicates(monkeypatch):
+    raw, digest, _ = _torrent(_info())
+    monkeypatch.setattr(acquisition, "_WEBTORRENT_FILMS",
+                        (("Open film", "open-film", digest),))
+    urls = []
+
+    def fetch(_launcher, _curl, url, _limit, _cancelled, _deadline):
+        urls.append(url)
+        return _archive_search_rows(1) if "advancedsearch" in url else raw
+
+    monkeypatch.setattr(acquisition, "_archive_fetch", fetch)
+    results = acquisition._archive_search_command("launcher", "curl", "Open film", lambda: False)
+    assert [row["id"] for row in results] == [digest]
+    assert results[0]["source"] == "WebTorrent · Blender Foundation"
+    assert urls[0] == "https://webtorrent.io/torrents/open-film.torrent"
+    assert any("advancedsearch" in url for url in urls)
+    assert "127.0.0.1" not in str(results)
+
+
+def test_webtorrent_hash_mismatch_does_not_hide_archive_result(monkeypatch):
+    raw, digest, _ = _torrent(_info())
+    monkeypatch.setattr(acquisition, "_WEBTORRENT_FILMS",
+                        (("Open film", "open-film", "0" * 40),))
+
+    def fetch(_launcher, _curl, url, _limit, _cancelled, _deadline):
+        return _archive_search_rows(1) if "advancedsearch" in url else raw
+
+    monkeypatch.setattr(acquisition, "_archive_fetch", fetch)
+    results = acquisition._archive_search_command("launcher", "curl", "Open film", lambda: False)
+    assert [row["id"] for row in results] == [digest]
+    assert results[0]["source"] == "Internet Archive"
+
+
+def test_archive_failure_preserves_verified_webtorrent_result(monkeypatch):
+    raw, digest, _ = _torrent(_info())
+    monkeypatch.setattr(acquisition, "_WEBTORRENT_FILMS",
+                        (("Open film", "open-film", digest),))
+
+    def fetch(_launcher, _curl, url, _limit, _cancelled, _deadline):
+        if "archive.org" in url:
+            raise acquisition.LinkError(502, "Source unavailable.")
+        return raw
+
+    monkeypatch.setattr(acquisition, "_archive_fetch", fetch)
+    results = acquisition._archive_search_command("launcher", "curl", "Open film", lambda: False)
+    assert [row["id"] for row in results] == [digest]
+    assert results[0]["source"] == "WebTorrent · Blender Foundation"

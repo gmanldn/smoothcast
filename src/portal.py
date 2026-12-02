@@ -2632,7 +2632,7 @@ __SC_ROOM_GLANCE__
 <div class="find-search">
 <form id="findForm" role="search" aria-label="Search shared libraries">
 <label for="findInput">Search films, shows, music and online sources</label><div class="find-field"><input id="findInput" type="search" placeholder="Title, artist, album or keyword" autocomplete="off" maxlength="200" enterkeyhint="search"><button id="findClear" type="button" class="secondary">Clear</button></div>
-<div class="find-sources"><div class="find-source"><button type="submit" id="findSubmit">Search shared libraries</button><p class="field-hint">Searches your house as you type. Stays on your local network.</p></div><div class="find-source"><button id="youtubeSearch" type="button" class="secondary" aria-describedby="youtubeAvailability" disabled>Search YouTube</button><p id="youtubeAvailability" class="field-hint">Checking YouTube search availability…</p></div><div class="find-source"><button id="magnetSearch" type="button" class="secondary" disabled>Find open torrents</button><p id="magnetAvailability" class="field-hint">Checking Archive search availability…</p><label class="toggle"><input id="magnetAuto" type="checkbox"><span>Search open torrents as I type (sends terms to Internet Archive)</span></label></div></div>
+<div class="find-sources"><div class="find-source"><button type="submit" id="findSubmit">Search shared libraries</button><p class="field-hint">Searches your house as you type. Stays on your local network.</p></div><div class="find-source"><button id="youtubeSearch" type="button" class="secondary" aria-describedby="youtubeAvailability" disabled>Search YouTube</button><p id="youtubeAvailability" class="field-hint">Checking YouTube search availability…</p></div><div class="find-source"><button id="magnetSearch" type="button" class="secondary" disabled>Magnet search</button><p id="magnetAvailability" class="field-hint">Checking magnet search availability…</p><label class="toggle"><input id="magnetAuto" type="checkbox"><span>Search open torrents as I type (sends terms to Internet Archive)</span></label></div></div>
 </form>
 <div id="findChips" role="group" aria-label="Filter search results"><button type="button" class="tiny secondary" data-kind="film" aria-pressed="false">Films</button><button type="button" class="tiny secondary" data-kind="show" aria-pressed="false">Shows</button><button type="button" class="tiny secondary" data-kind="music" aria-pressed="false">Music</button><button type="button" class="tiny secondary" data-kind="video" aria-pressed="false">Videos</button><button type="button" class="tiny secondary" data-available="1" aria-pressed="false">Available now</button></div>
 </div>
@@ -2641,7 +2641,7 @@ __SC_ROOM_GLANCE__
 <section id="youtubeResultsPanel" aria-labelledby="youtubeResultsHeading" hidden><h3 id="youtubeResultsHeading">YouTube results</h3>
 <p id="youtubeSearchStatus" role="status" aria-live="polite"></p><label class="toggle" for="youtubeAuthorised"><input id="youtubeAuthorised" type="checkbox"><span>I am authorised to download the selected media.</span></label>
 <ul id="youtubeResults" class="find-list" aria-label="YouTube videos"></ul></section>
-<section id="magnetResultsPanel" aria-labelledby="magnetResultsHeading" hidden><h3 id="magnetResultsHeading">Open torrents · Internet Archive</h3><p id="magnetSearchStatus" role="status" aria-live="polite"></p><label class="toggle"><input id="magnetAuthorised" type="checkbox"><span>I am authorised to download the selected media.</span></label><ul id="magnetResults" class="find-list" aria-label="Open torrent results"></ul></section>
+<section id="magnetResultsPanel" aria-labelledby="magnetResultsHeading" hidden><h3 id="magnetResultsHeading">Magnet search results</h3><p id="magnetSearchStatus" role="status" aria-live="polite"></p><label class="toggle"><input id="magnetAuthorised" type="checkbox"><span>I am authorised to download the selected media.</span></label><ul id="magnetResults" class="find-list" aria-label="Open torrent results"></ul></section>
 <details id="libraries" class="help"><summary>Browse libraries on the network</summary><button id="libRefresh" type="button" class="tiny secondary">Refresh shared libraries</button><p id="libStatus" class="field-hint" role="status" aria-live="polite"></p><div id="libBody" class="muted">Loading libraries...</div></details>
 <details class="help"><summary>How search and availability work</summary><div class="help-body"><p>Search finds films and music on the SmoothCast computers in your home. <strong>Available now</strong> limits results to items that can currently be reached; a computer that is switched off may come back later.</p><p>Use a house result to add it to Up Next, or select <strong>Search YouTube</strong> to send your query to YouTube. YouTube results are downloaded and checked before they enter Up Next. If you have a file on your own device, use <a href="#uploadCard">Add files in Queue</a> instead.</p></div></details>
 </section>
@@ -3320,7 +3320,7 @@ function updateLinkControls(){
   const magnetSearch=$("magnetSearch"),magnetAvailability=$("magnetAvailability");
   if(magnetSearch&&magnetAvailability){
     magnetSearch.disabled=!linkCapabilities.magnet_search;
-    magnetAvailability.textContent=linkCapabilities.magnet_search?"Openly licensed Archive media; ranked by title and downloads.":"Archive search needs a qualified local torrent worker and curl.";
+    magnetAvailability.textContent=linkCapabilities.magnet_search?"Open films and audio from Internet Archive and WebTorrent.":"Magnet search needs a qualified local torrent worker and curl.";
   }
   const input=$("linkInput"),consent=$("linkAuthorised"),button=$("linkSubmit"),label=$("linkAvailability");
   if(!input||!consent||!button||!label)return false;
@@ -5463,7 +5463,7 @@ function syncMediaSession(s){
     const current=()=>job.generation===generation&&csrf===job.session;
     try{
       if(!current())return;
-      status.textContent="Searching Internet Archive…";
+      status.textContent="Searching trusted open-media sources…";
       const response=await post("/api/search/magnets",{q:job.q});
       if(!current())return;
       const results=Array.isArray(response.results)?response.results.slice(0,4):[];
@@ -5471,17 +5471,19 @@ function syncMediaSession(s){
         if(!result||typeof result.id!=="string"||!/^[a-f0-9]{40}$/.test(result.id))continue;
         const row=document.createElement("li");row.className="queue-item";
         const info=document.createElement("div"),title=document.createElement("strong"),meta=document.createElement("div");
-        title.textContent=result.title||"Archive media";meta.className="muted";
+        title.textContent=result.title||"Open media";meta.className="muted";
         const downloads=Number.isSafeInteger(result.downloads)?result.downloads.toLocaleString()+" Archive downloads":"";
         meta.textContent=[result.source||"Internet Archive",downloads,Number.isFinite(result.size)?(result.size/1048576).toFixed(0)+" MiB":""].filter(Boolean).join(" · ");
         info.append(title,meta);
         const source=document.createElement("a");
         if(typeof result.archive_id==="string"&&/^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$/.test(result.archive_id)){
           source.href="https://archive.org/details/"+encodeURIComponent(result.archive_id);source.target="_blank";source.rel="noopener noreferrer";source.textContent="Check source and licence";info.append(source);
+        }else if(result.source==="WebTorrent · Blender Foundation"){
+          source.href="https://webtorrent.io/free-torrents";source.target="_blank";source.rel="noopener noreferrer";source.textContent="Check source and licence";info.append(source);
         }
         const add=document.createElement("button");add.type="button";add.className="tiny";add.textContent="Download & add";
         const actions=document.createElement("div");actions.className="queue-actions";actions.append(add);
-        const request_id="archive-"+Date.now()+"-"+Math.random().toString(36).slice(2);
+        const request_id="magnet-"+Date.now()+"-"+Math.random().toString(36).slice(2);
         add.addEventListener("click",async()=>{
           if(add.disabled||!current())return;
           if(!linkCapabilities.magnet||linkStorageAvailable===false){status.textContent="No eligible download worker or storage.";return}
@@ -5496,7 +5498,7 @@ function syncMediaSession(s){
         row.append(info,actions);out.append(row);
       }
       status.textContent=out.children.length?out.children.length+" compatible open torrents. Check the licence and choose a download.":"No compatible openly licensed torrents found.";
-    }catch(err){if(current())status.textContent=err.message||"Archive search unavailable."}
+    }catch(err){if(current())status.textContent=err.message||"Magnet search unavailable."}
     finally{busy=false;if(pending)void drain()}
   }
   input.addEventListener("input",schedule);

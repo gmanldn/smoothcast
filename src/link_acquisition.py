@@ -516,57 +516,127 @@ def _archive_fetch(launcher: str, curl: str, url: str, limit: int, cancelled,
                     process.wait(timeout=5)
 
 
+# Curated publisher-authorised films from https://webtorrent.io/free-torrents.
+# Pin the published infohash; never trust a replacement torrent or its trackers.
+_WEBTORRENT_FILMS = (
+    ("Big Buck Bunny", "big-buck-bunny", "dd8255ecdc7ca55fb0bbf81323d87062db1f6d1c"),
+    ("Sintel", "sintel", "08ada5a7a6183aae1e09d831df6748d566095a10"),
+    ("Tears of Steel", "tears-of-steel", "209c8226b299b308beaf2b9cd3fb49212dbd13ec"),
+)
+
+
+def _webtorrent_results(launcher: str, curl: str, text: str, cancelled,
+                        deadline: float) -> list[dict]:
+    terms = set(re.findall(r"[^\W_]+", text.casefold()))
+    if not terms:
+        return []
+    results = []
+    failure = None
+    for title, slug, digest in _WEBTORRENT_FILMS:
+        if not terms.issubset(set(re.findall(r"[^\W_]+", title.casefold()))):
+            continue
+        if cancelled():
+            raise LinkError(403, guest_messages.ACCESS_REMOVED)
+        if deadline - time.monotonic() < 1:
+            failure = LinkError(504, "Open film metadata search timed out.")
+            break
+        try:
+            raw = _archive_fetch(launcher, curl, f"https://webtorrent.io/torrents/{slug}.torrent",
+                                 2 * 1024**2, cancelled, deadline)
+            media = inspect_torrent(raw, digest)
+        except LinkError as exc:
+            if exc.status not in (413, 422, 502, 503, 504):
+                raise
+            failure = exc
+            continue
+        results.append({"id": digest, "title": title, "size": media.size,
+                        "license": "https://creativecommons.org/licenses/by/3.0/",
+                        "source": "WebTorrent · Blender Foundation"})
+    if not results and failure is not None:
+        raise failure
+    return results
+
+
+def _archive_search_results(launcher: str, curl: str, text: str, cancelled,
+                            deadline: float) -> list[dict]:
+    terms = re.findall(r"[^\W_]+", text, re.UNICODE)[:12]
+    if not terms:
+        return []
+    query = ('format:"Archive BitTorrent" AND mediatype:(movies OR audio) '
+             'AND licenseurl:* AND title:('
+             + " AND ".join('"' + term + '"' for term in terms) + ")")
+    params = [("q", query), ("rows", "30"), ("output", "json"), ("sort[]", "downloads desc")]
+    params += [("fl[]", field) for field in ("identifier", "title", "licenseurl", "downloads")]
+    raw = _archive_fetch(launcher, curl, "https://archive.org/advancedsearch.php?" + urlencode(params),
+                         SEARCH_OUTPUT_LIMIT, cancelled, deadline)
+    results = []
+    seen = set()
+    failure: LinkError | None = None
+    for candidate in archive_candidates(raw, text):
+        if cancelled():
+            raise LinkError(403, guest_messages.ACCESS_REMOVED)
+        if deadline - time.monotonic() < 1:
+            failure = LinkError(504, "Archive search timed out before all candidates could be checked.")
+            break
+        ident = quote(candidate["archive_id"], safe="")
+        url = f"https://archive.org/download/{ident}/{ident}_archive.torrent"
+        try:
+            data = _archive_fetch(launcher, curl, url, 2 * 1024**2, cancelled, deadline)
+        except LinkError as exc:
+            if exc.status not in (502, 503, 504):
+                raise
+            failure = exc
+            continue
+        try:
+            row = archive_torrent_result(candidate, data)
+        except LinkError as exc:
+            if exc.status not in (413, 422):
+                raise
+            continue
+        if row["id"] not in seen:
+            seen.add(row["id"])
+            results.append(row)
+            if len(results) >= ARCHIVE_RESULT_LIMIT:
+                break
+    if cancelled():
+        raise LinkError(403, guest_messages.ACCESS_REMOVED)
+    if not results and failure is not None:
+        raise failure
+    return results
+
+
 def _archive_search_command(launcher: str, curl: str, text: str, cancelled) -> list[dict]:
+    """Search curated films and Archive under one admission slot and deadline."""
     if not _SEARCH_SLOT.acquire(blocking=False):
         raise LinkError(429, "External search is busy. Try again shortly.")
     try:
-        terms = re.findall(r"[^\W_]+", text, re.UNICODE)[:12]
-        if not terms:
-            return []
-        query = ('format:"Archive BitTorrent" AND mediatype:(movies OR audio) '
-                 'AND licenseurl:* AND title:('
-                 + " AND ".join('"' + term + '"' for term in terms) + ")")
-        params = [("q", query), ("rows", "30"), ("output", "json"), ("sort[]", "downloads desc")]
-        params += [("fl[]", field) for field in ("identifier", "title", "licenseurl", "downloads")]
         deadline = time.monotonic() + SEARCH_SECONDS
-        raw = _archive_fetch(launcher, curl, "https://archive.org/advancedsearch.php?" + urlencode(params),
-                             SEARCH_OUTPUT_LIMIT, cancelled, deadline)
         results = []
-        seen = set()
-        failure: LinkError | None = None
-        for candidate in archive_candidates(raw, text):
+        failure = None
+        # Reserve most of the existing budget for the broad Archive catalogue.
+        for search, limit in ((_webtorrent_results, min(deadline, time.monotonic() + 6)),
+                              (_archive_search_results, deadline)):
             if cancelled():
                 raise LinkError(403, guest_messages.ACCESS_REMOVED)
-            if deadline - time.monotonic() < 1:
-                failure = LinkError(504, "Archive search timed out before all candidates could be checked.")
-                break
-            ident = quote(candidate["archive_id"], safe="")
-            url = f"https://archive.org/download/{ident}/{ident}_archive.torrent"
+            if limit - time.monotonic() < 1:
+                failure = LinkError(504, "Magnet search timed out.")
+                continue
             try:
-                data = _archive_fetch(launcher, curl, url, 2 * 1024**2, cancelled, deadline)
+                results.extend(search(launcher, curl, text, cancelled, limit))
             except LinkError as exc:
-                if exc.status not in (502, 503, 504):
+                if exc.status not in (413, 422, 502, 503, 504):
                     raise
                 failure = exc
-                continue
-            try:
-                row = archive_torrent_result(candidate, data)
-            except LinkError as exc:
-                if exc.status not in (413, 422):
-                    raise
-                continue
-            if row["id"] not in seen:
-                seen.add(row["id"])
-                results.append(row)
-                if len(results) >= ARCHIVE_RESULT_LIMIT:
-                    break
+            except (OSError, subprocess.TimeoutExpired):
+                failure = LinkError(503, "Magnet source unavailable.")
         if cancelled():
             raise LinkError(403, guest_messages.ACCESS_REMOVED)
-        if not results and failure is not None:
+        unique = {}
+        for row in results:
+            unique.setdefault(row["id"], row)
+        if not unique and failure is not None:
             raise failure
-        return results
-    except (OSError, subprocess.TimeoutExpired):
-        raise LinkError(503, guest_messages.ARCHIVE_OFF) from None
+        return list(unique.values())[:ARCHIVE_RESULT_LIMIT]
     finally:
         _SEARCH_SLOT.release()
 
