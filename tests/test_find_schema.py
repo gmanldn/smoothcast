@@ -145,3 +145,35 @@ def test_schema_module_is_gtk_free_and_pure():
     source = (ROOT / "src" / "find_schema.py").read_text(encoding="utf-8")
     for forbidden in ("import gi", "Gtk", "subprocess", "socket", "requests"):
         assert forbidden not in source
+
+
+def test_magnet_identity_rejects_truncated_and_ambiguous_hashes():
+    for bad in (
+        f"magnet:?xt=urn:btih:{HEX}0",
+        f"magnet:?xt=urn:btih:{HEX}&xt=urn:btih:{OTHER}",
+        f"magnet:?xt=urn:btih:{HEX}&xt=",
+        f"https://example.org/?xt=urn:btih:{HEX}",
+        f"magnet:?dn=xt=urn:btih:{HEX}",
+        f"magnet:?xt=urn:btih:{HEX}#fragment",
+    ):
+        assert fs.canonical_infohash(bad) is None
+    assert fs.canonical_infohash(f"magnet:?xt=urn%3Abtih%3A{HEX}") == HEX
+
+
+def test_invalid_seed_times_and_zero_size():
+    for stamp in (10 ** 1000, float("inf"), "1969-12-31T00:00:00Z"):
+        assert fs.seed_observation(5, stamp, "observed") == (None, None, "unknown")
+    result = fs.normalise_result({"seeders": 5, "seed_provenance": "observed",
+                                  "observed_at": NOW + 1, "size": 0, "length": 200}, now=NOW)
+    assert result.seeders is None and result.availability == "unknown"
+    assert result.size == 0
+    assert fs.availability_status(5, NOW + 1, now=NOW) == "unknown"
+
+
+def test_dedupe_prefers_newest_measurement_even_when_seed_count_falls():
+    old = observed("Film", "film", 200, at=NOW - 1000, infohash=HEX)
+    new = observed("Film", "film", 0, at=NOW - 10, infohash=HEX)
+    assert fs.dedupe([old, new])[0].seeders == 0
+    assert fs.dedupe([new, old])[0].seeders == 0
+    future = observed("Future", "film", 1000, at=NOW + 1, key="future")
+    assert [r.key for r in fs.order_results([future, new], now=NOW)] == [new.key, "future"]
