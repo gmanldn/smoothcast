@@ -147,3 +147,11 @@ def test_subtitle_file_pick_is_confined_and_clearable(home, monkeypatch, tmp_pat
             _call(w, op="subtitle_file", path=bad)
         assert refused.value.status == 400
     assert _call(w, op="subtitle_file_clear")["subtitle_file"] == "" and w.cfg["subs"] == "auto"
+
+
+def test_lip_sync_buttons_are_served_with_the_player_scripts():
+    import settings_catalog
+    html = settings_catalog.web_overview_html()
+    for ident in ("audioDelayEarlier", "audioDelayLater", "audioDelayReset"):
+        assert ident in html
+    assert '"audio_delay"' in html and "can_adjust_audio_delay" in html

@@ -218,6 +218,23 @@ function addPictureReset(){
   });
 }
 if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",addPictureReset);else addPictureReset();
+function addAudioSync(){
+  const row=document.getElementById("audioTrackRow");
+  if(!row||document.getElementById("audioDelayRow"))return;
+  const box=document.createElement("div");box.id="audioDelayRow";box.setAttribute("role","group");box.setAttribute("aria-label","Lip-sync timing");
+  const mk=(id,text,value,hint)=>{const b=document.createElement("button");b.id=id;b.type="button";b.className="secondary";b.disabled=true;b.textContent=text;b.title=hint;
+    b.addEventListener("click",()=>{
+      const state=shortcutState;
+      if(busy||stalePage||!csrf||!state||!state.can_adjust_audio_delay||typeof state.session_id!=="string"||!Number.isSafeInteger(state.revision))return;
+      void act("audio_delay",undefined,{client_id:extraTransportClient,command_id:"control-"+(++extraTransportSequence),
+        expected_session_id:state.session_id,expected_revision:state.revision,payload:{value}});
+    });return b};
+  box.append(mk("audioDelayEarlier","Audio earlier",-1,"Move the sound 50 ms earlier"),mk("audioDelayLater","Audio later",1,"Move the sound 50 ms later"),mk("audioDelayReset","Reset audio timing",0,"Remove the lip-sync correction for this film"));
+  row.after(box);
+  const sync=()=>{const ok=Boolean(shortcutState&&shortcutState.can_adjust_audio_delay)&&!busy;box.hidden=!shortcutState||!shortcutState.can_adjust_audio_delay;box.querySelectorAll("button").forEach(b=>{b.disabled=!ok})};
+  setInterval(sync,1000);sync();
+}
+if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",addAudioSync);else addAudioSync();
 function addSettingsSearch(){
   const heading=document.getElementById("hostSettingsHeading");
   if(!heading||document.getElementById("hostSettingsSearch"))return;
