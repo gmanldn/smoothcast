@@ -57,16 +57,15 @@ class ReplicaStore:
         self.conn = self._open()
 
     def _open(self) -> sqlite3.Connection:
+        conn = None
         try:
             conn = self._connect()
             if conn.execute("PRAGMA quick_check").fetchone()[0] != "ok":
                 raise sqlite3.DatabaseError("quick_check failed")
             return conn
         except sqlite3.DatabaseError:
-            try:
-                self.conn.close()
-            except Exception:  # noqa: BLE001 - best-effort close of a corrupt database
-                pass
+            if conn is not None:
+                conn.close()
             if self.path.exists():
                 self.path.rename(self.path.with_name(
                     f"{self.path.name}.corrupt-{int(self.clock())}"))
@@ -80,9 +79,12 @@ class ReplicaStore:
                 os.chmod(self.path, 0o600)
             except OSError:
                 pass
-        conn.executescript(SCHEMA)
-        conn.commit()
-        self.conn = conn
+        try:
+            conn.executescript(SCHEMA)
+            conn.commit()
+        except BaseException:  # noqa: BLE001 - close the local handle before quarantine, then re-raise
+            conn.close()
+            raise
         return conn
 
     # -- origins ----------------------------------------------------------
