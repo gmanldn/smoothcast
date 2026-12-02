@@ -1,5 +1,7 @@
 import stat
 import sys
+
+import pytest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -24,6 +26,7 @@ def test_allow_list_rejects_everything_else_before_spawning():
         assert cec.allowed(good)
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="fake CEC client is a POSIX shell script")
 def test_real_subprocess_with_fake_cec_client(tmp_path):
     exe = fake(tmp_path, 'read cmd; echo "got:$cmd"; echo "power status: on"')
     r = cec.send("on 0", exe=exe)
@@ -33,6 +36,7 @@ def test_real_subprocess_with_fake_cec_client(tmp_path):
     assert cec.send("on 0", exe=fake(tmp_path, "echo \"can't open CEC adapter\"; exit 0", "noadapter"))["reason"] == "busy"
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="fake CEC client is a POSIX shell script")
 def test_timeout_is_bounded_and_reported(tmp_path, monkeypatch):
     monkeypatch.setattr(cec, "TIMEOUT_S", 0.3)
     import time

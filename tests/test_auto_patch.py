@@ -10,6 +10,20 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
 import auto_patch
 
 
+def _bash_works() -> bool:
+    """True only if bash really runs: Windows runners ship a WSL stub that cannot."""
+    exe = shutil.which("bash")
+    if not exe:
+        return False
+    try:
+        return subprocess.run([exe, "-c", "exit 0"], capture_output=True, timeout=20).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+NO_BASH = not _bash_works()
+
+
 def source(version):
     return "\n".join(f"{key} = {value}" for key, value in
                      zip(("MAJOR", "MINOR", "PATCH"), version))
@@ -73,7 +87,7 @@ def test_workflow_scopes_admin_token_to_exact_head_merge():
     assert "python3 scripts/ci/auto_patch.py" in publish.split("      - name: Publish candidate branch and PR", 1)[0]
 
 
-@pytest.mark.skipif(shutil.which("bash") is None, reason="requires Bash")
+@pytest.mark.skipif(NO_BASH, reason="requires Bash")
 @pytest.mark.parametrize("status,expected", [(0, "fetch"), (2, "push"), (128, "")])
 def test_release_branch_probe_fails_closed(status, expected):
     workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/auto-patch.yml").read_text()
@@ -102,7 +116,7 @@ probe_status=0
     assert result.stdout.strip() == expected
 
 
-@pytest.mark.skipif(shutil.which("bash") is None, reason="requires Bash")
+@pytest.mark.skipif(NO_BASH, reason="requires Bash")
 def test_release_branch_probe_with_status_two_and_ref_row_fails_closed():
     workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/auto-patch.yml").read_text()
     block = workflow.split("          probe_status=0", 1)[1].split(
@@ -125,7 +139,7 @@ probe_status=0
     assert result.stdout.strip() == ""
 
 
-@pytest.mark.skipif(shutil.which("bash") is None, reason="requires Bash")
+@pytest.mark.skipif(NO_BASH, reason="requires Bash")
 @pytest.mark.parametrize("current,expected", [("old", 0), ("new", 1)])
 def test_superseded_release_is_rejected_before_branch_publication(current, expected):
     import os

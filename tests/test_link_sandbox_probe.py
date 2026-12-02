@@ -18,6 +18,7 @@ def script(tmp_path, body, name="launcher"):
     return str(path)
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="shell-script launchers are POSIX-only")
 def test_pass_through_launcher_is_rejected_with_the_failing_checks_named(tmp_path):
     result = probe.qualify(script(tmp_path, 'exec "$@"'))
     assert result.verified is False and result.checks["probe_ran"] == "pass"
@@ -29,6 +30,7 @@ def test_pass_through_launcher_is_rejected_with_the_failing_checks_named(tmp_pat
     assert result.detail.startswith("NOT isolated:")
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="shell-script launchers are POSIX-only")
 def test_launcher_that_never_runs_the_probe_is_not_verified(tmp_path):
     result = probe.qualify(script(tmp_path, "exit 0"))
     assert result.verified is False and set(result.checks.values()) == {"not_run"}
@@ -81,6 +83,7 @@ def test_real_bubblewrap_launcher_with_no_network_and_a_blank_home_verifies(tmp_
     assert result.verified is (result.checks["private_lan_denied"] == "pass")
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="shell-script launchers are POSIX-only")
 def test_qualification_is_cached_only_for_the_exact_launcher_file(tmp_path):
     launcher = script(tmp_path, 'exec "$@"')
     good = probe.Qualification(True, {n: "pass" for n in probe.CHECKS}, "isolation verified")
@@ -115,6 +118,7 @@ def test_provider_reports_verification_and_requires_it(tmp_path, monkeypatch):
     assert provider.capabilities()["youtube"] is False
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="shell-script launchers are POSIX-only")
 def test_diagnostic_receipt_does_not_enable_engine_refused_by_launcher(
         tmp_path, monkeypatch, capsys):
     import json
@@ -149,6 +153,7 @@ def test_diagnostic_receipt_does_not_enable_engine_refused_by_launcher(
         provider.readiness()["magnet"]["missing"])
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="shell-script launchers are POSIX-only")
 def test_link_check_qualify_prints_checks_and_fails_for_an_unsafe_launcher(tmp_path, monkeypatch, capsys):
     import json
     import link_acquisition as links
@@ -159,6 +164,7 @@ def test_link_check_qualify_prints_checks_and_fails_for_an_unsafe_launcher(tmp_p
     assert report["isolation_checks"]["loopback_denied"] == "FAIL"
     assert report["isolation_detail"].startswith("NOT isolated")
 
+@pytest.mark.skipif(sys.platform == "win32", reason="shell-script launchers are POSIX-only")
 def test_same_size_and_mtime_launcher_edit_invalidates_qualification(tmp_path, monkeypatch):
     import os
     monkeypatch.setattr(probe, "cache_path", lambda: tmp_path / "verdict.json")
