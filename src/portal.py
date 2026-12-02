@@ -5279,7 +5279,7 @@ function syncMediaSession(s){
     const current=()=>generation===searchGeneration&&csrf===session;
     const complete=()=>{
       if(current()&&localReceived&&!localHit&&!kind&&!availableOnly&&typed.length>=3&&
-         !/[\\w-]+:/.test(typed)&&input.value.trim()===typed)
+         !/[\w-]+:/.test(typed)&&input.value.trim()===typed)
         input.dispatchEvent(new Event("sc-local-miss"));
     };
     if(!session)return;
