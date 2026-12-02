@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 import time
 
+import sys
+
 import pytest
 
 import gui_link_add
@@ -95,6 +97,7 @@ def test_unavailable_message_names_missing_tools_without_launching_anything(monk
     assert "yt-dlp" in message and "ffprobe" in message and "Use other devices" in message
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="link-tool isolation qualification is Linux-only")
 def test_unavailable_message_points_at_the_owner_switch_when_tools_exist(monkeypatch, tmp_path):
     launcher = tmp_path / "sandbox"
     launcher.write_text("#!/bin/sh\n")

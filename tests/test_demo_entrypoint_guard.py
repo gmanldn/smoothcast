@@ -86,4 +86,4 @@ def test_setup_launcher_bare_demo_delegates_before_instance_probe():
     command, = call.call_args.args
     assert command[:2] == [str(Path("/venv/python")), "-c"]
     assert command[-1] == "--demo"
-    assert call.call_args.kwargs["env"]["PYTHONPATH"].endswith("/src")
+    assert Path(call.call_args.kwargs["env"]["PYTHONPATH"]).as_posix().endswith("/src")

@@ -2,6 +2,8 @@ import os
 import stat
 from collections import namedtuple
 
+import json
+
 import pytest
 
 import storage_folder as sf
@@ -83,7 +85,7 @@ def test_configured_uses_a_valid_choice_and_ignores_bad_ones(tmp_path):
     assert sf.configured(app, config_file=cfg) is None                       # no file
     cfg.write_text('{"storage_folder": "relative"}')
     assert sf.configured(app, config_file=cfg) is None                       # invalid
-    cfg.write_text('{"storage_folder": "%s"}' % (tmp_path / "big"))
+    cfg.write_text(json.dumps({"storage_folder": str(tmp_path / "big")}))  # escapes backslashes
     got = sf.configured(app, config_file=cfg)
     assert got == (tmp_path / "big").resolve() / sf.MARKER
     cfg.write_text("[1]")

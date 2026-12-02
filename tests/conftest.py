@@ -325,6 +325,14 @@ def _node_scripts_from_files_on_windows(monkeypatch):
                     handle.write(source)
                 kw["stdin"] = _sp.DEVNULL
                 return real_run(["node", script, *args[2:]], *a, **kw)
+        if (isinstance(args, (list, tuple)) and len(args) == 3 and args[0] == "node"
+                and args[1] == "-e"):
+            with tempfile.TemporaryDirectory() as directory:
+                script = os.path.join(directory, "script.js")
+                with open(script, "w", encoding="utf-8", newline="\n") as handle:
+                    handle.write(args[2])
+                kw["stdin"] = _sp.DEVNULL
+                return real_run(["node", script], *a, **kw)
         return real_run(args, *a, **kw)
 
     monkeypatch.setattr(_sp, "run", run)

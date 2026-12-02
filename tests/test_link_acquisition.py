@@ -1189,7 +1189,7 @@ def test_provisioned_wrapper_is_discovered_but_not_trusted(tmp_path, monkeypatch
     monkeypatch.setattr(link_provision, "_wrapper_body", lambda: body)
     assert acquisition.CommandProvider().launcher == ""
     wrapper = link_provision.wrapper_path()
-    wrapper.parent.mkdir(parents=True)
+    wrapper.parent.mkdir(parents=True, exist_ok=True)
     wrapper.write_text(body)
     wrapper.chmod(0o700)
     provider = acquisition.CommandProvider(("youtube",))
