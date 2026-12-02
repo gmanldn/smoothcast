@@ -31,7 +31,8 @@ def test_best_copy_prefers_local_then_resolution_fit_and_skips_offline():
 
 
 def test_offline_only_items_sort_last_with_reason():
-    c = three(); c.set_online("B", False)
+    c = three()
+    c.set_online("B", False)
     rows = c.entries()
     assert rows[-1]["title"] == "Alien" and not rows[-1]["playable"]
     assert rows[-1]["availability"] == "Only on Dad's laptop (offline)"

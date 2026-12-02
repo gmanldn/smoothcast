@@ -48,7 +48,8 @@ def test_button_label_target_and_credits_next_episode():
     ms = [{"kind": "intro", "start": 60, "end": 150, "source": "chapter"}, {"kind": "credits", "start": 2400, "end": 2500, "source": "chapter"}]
     assert ss.button(ms, 30) is None and ss.button(ms, 70) == {"label": "Skip intro", "kind": "intro", "target": 150, "next_episode": False}
     assert ss.button(ms, 149.5) is None                                   # last second: no pointless button
-    c = ss.button(ms, 2410, duration=2500); assert c["label"] == "Skip credits" and c["next_episode"] and c["target"] == 2500
+    c = ss.button(ms, 2410, duration=2500)
+    assert c["label"] == "Skip credits" and c["next_episode"] and c["target"] == 2500
 
 
 def test_auto_skip_is_opt_in_never_first_episode_and_once():

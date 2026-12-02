@@ -24,12 +24,14 @@ def test_policy_persists_atomically_and_never_defaults_to_host(tmp_path):
     f = tmp_path / "sub" / "policy.json"
     p = pp.Policy(f)
     assert p.role_for_new_guest() == "viewer" and not p.set_default_role("host")
-    assert p.set_default_role("controller"); p.set_locked(True)
+    assert p.set_default_role("controller")
+    p.set_locked(True)
     q = pp.Policy(f)
     assert q.default_role == "controller" and q.locked and q.role_for_new_guest() is None
     assert [x.name for x in f.parent.iterdir() if x.suffix != ".lock"] == ["policy.json"]
 
 
 def test_corrupt_policy_falls_back_to_safe_defaults(tmp_path):
-    f = tmp_path / "p.json"; f.write_text("{nope")
+    f = tmp_path / "p.json"
+    f.write_text("{nope")
     assert pp.Policy(f).default_role == "viewer"

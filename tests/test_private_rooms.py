@@ -31,7 +31,8 @@ def test_temporary_share_expires_and_only_owner_can_share():
     assert not pr.share(r, "mum", 3600, 0)[0] and pr.share(r, "sam", 7200, 100)[0]
     assert pr.can_see(r, None, "guest", 7299) and not pr.can_see(r, None, "guest", 7300)
     assert pr.unshare(r, "sam") and not pr.can_see(r, None, "guest", 200) and not pr.unshare(r, "mum")
-    pr.share(r, "sam", 10**9, 0); assert r["share_until"] == pr.SHARE_MAX_S
+    pr.share(r, "sam", 10**9, 0)
+    assert r["share_until"] == pr.SHARE_MAX_S
 
 
 def test_host_stop_is_always_allowed_and_logged():

@@ -412,7 +412,8 @@ def test_slow_callback_attribution_is_bounded_and_redacted(monkeypatch):
     def callback():
         pass
     callback.__module__ = "mesh_sync"
-    unknown = lambda: None
+    def unknown():
+        return None
     unknown.__module__ = "private.module.never.export"
     ticks = iter([1.0, 1.125, 2.0, 2.25, 3.0, 3.001])
     cpu = iter([0, 20_000_000, 30_000_000, 40_000_000, 50_000_000])

@@ -17,7 +17,8 @@ def test_replayed_vote_counts_once_and_unvote_removes():
 def test_revoked_or_invalid_voters_are_rejected_and_not_counted():
     v = qv.Votes()
     assert not v.vote("a", "gone", active={"u1"}) and not v.vote("", "u1") and not v.vote("a", "")
-    v.vote("a", "u1"); v.vote("a", "u2")
+    v.vote("a", "u1")
+    v.vote("a", "u2")
     assert v.count("a", active={"u1"}) == 1
 
 

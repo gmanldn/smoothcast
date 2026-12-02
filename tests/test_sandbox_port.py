@@ -1,6 +1,7 @@
 import sandbox_port as sp
 
-HAVE = lambda n: "/usr/bin/" + n
+def HAVE(n):
+    return "/usr/bin/" + n
 
 
 def test_bubblewrap_confines_network_and_paths():

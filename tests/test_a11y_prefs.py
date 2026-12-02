@@ -38,13 +38,15 @@ def test_captions_modes_prefer_hearing_impaired_and_skip_forced():
 
 
 def test_no_captions_toast_once_per_film():
-    seen = set(); always = ap.clean({"captions": "always"})
+    seen = set()
+    always = ap.clean({"captions": "always"})
     assert ap.choose([EN], [], always, ["en"], "k1", toasted=seen)["toast"] == "No captions for this film."
     assert ap.choose([EN], [], always, ["en"], "k1", toasted=seen)["toast"] is None and ap.choose([EN], [], always, ["en"], "k2", toasted=seen)["toast"]
 
 
 def test_misflagged_ad_override_remembered_per_content_key():
-    want_ad = ap.clean({"ad_track": True}); ov = {"film": 1}
+    want_ad = ap.clean({"ad_track": True})
+    ov = {"film": 1}
     assert ap.choose([EN, MISFLAG], [], want_ad, ["en"])["audio"] == 4                 # flag trusted by default
     assert ap.choose([EN, MISFLAG], [], want_ad, ["en"], "film", ov)["audio"] == 1     # user chose track 1 as the AD
     assert ap.choose([EN, MISFLAG], [], ap.clean({}), ["en"], "other", ov)["audio"] == 1
@@ -52,7 +54,8 @@ def test_misflagged_ad_override_remembered_per_content_key():
 
 def test_add_my_captions_keeps_audio_and_starter_prefs_apply():
     cur = {"audio": 2, "subtitle": None}
-    r = ap.add_my_captions(cur, [SUBFORCED, SUBEN], ["en"]); assert r["audio"] == 2 and r["subtitle"] == 10 and r["toast"] is None
+    r = ap.add_my_captions(cur, [SUBFORCED, SUBEN], ["en"])
+    assert r["audio"] == 2 and r["subtitle"] == 10 and r["toast"] is None
     assert ap.add_my_captions(cur, [], ["en"])["toast"] == "No captions for this film."
     assert ap.prefs_for({"a11y": {"captions": "always"}})["captions"] == "always" and ap.prefs_for(None) == ap.DEFAULT
 

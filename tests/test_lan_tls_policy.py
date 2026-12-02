@@ -15,9 +15,12 @@ def test_bind_only_private_explicit(addr, ok):
 
 
 def test_key_permissions_fail_closed(tmp_path):
-    k = tmp_path / "k.pem"; k.write_text("x")
-    os.chmod(k, 0o644); assert not tp.key_file_ok(str(k))[0]
-    os.chmod(k, 0o600); assert tp.key_file_ok(str(k))[0]
+    k = tmp_path / "k.pem"
+    k.write_text("x")
+    os.chmod(k, 0o644)
+    assert not tp.key_file_ok(str(k))[0]
+    os.chmod(k, 0o600)
+    assert tp.key_file_ok(str(k))[0]
     assert not tp.key_file_ok(str(tmp_path / "nope"))[0] and not tp.key_file_ok(str(tmp_path))[0]
 
 

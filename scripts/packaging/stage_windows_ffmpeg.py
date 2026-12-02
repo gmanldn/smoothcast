@@ -133,7 +133,8 @@ def check_capabilities(version_text: str, encoders_text: str, filters_text: str,
         missing.append("version: unreadable")
     elif major < MIN_FFMPEG_MAJOR:
         missing.append(f"version: {major} < {MIN_FFMPEG_MAJOR}")
-    words = lambda t: set(re.findall(r"[A-Za-z0-9_]+", t or ""))
+    def words(t):
+        return set(re.findall(r"[A-Za-z0-9_]+", t or ""))
     enc, fil = words(encoders_text), words(filters_text)
     missing += [f"encoder: {e}" for e in need_encoders if e not in enc]
     missing += [f"filter: {f}" for f in need_filters if f not in fil]

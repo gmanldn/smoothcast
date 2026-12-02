@@ -14,7 +14,8 @@ ATOM = b"""<feed xmlns="http://www.w3.org/2005/Atom"><title>A</title><entry><tit
 def test_parses_rss_and_atom_newest_first_and_skips_non_audio():
     f, _ = rp.parse_feed(RSS)
     assert f["title"] == "Show" and [e["guid"] for e in f["episodes"]] == ["g2", "g1"] and f["episodes"][1]["duration"] == 3723.0
-    a, _ = rp.parse_feed(ATOM); assert a["episodes"][0]["url"].endswith("e.m4a")
+    a, _ = rp.parse_feed(ATOM)
+    assert a["episodes"][0]["url"].endswith("e.m4a")
 
 
 def test_rejects_entity_expansion_doctype_oversize_and_deep_nesting_and_junk():
@@ -46,7 +47,8 @@ def test_url_safety_reused_for_stations_and_feeds():
 
 
 def test_conditional_get_304_keeps_data_and_etag_roundtrip():
-    s = rp.Subscriptions(); u, _ = s.add_feed("https://feeds.example.com/a.xml")
+    s = rp.Subscriptions()
+    u, _ = s.add_feed("https://feeds.example.com/a.xml")
     assert s.conditional_headers(u) == {} and s.due(0) == [u]
     assert s.handle_response(u, 200, {"ETag": '"v1"', "Last-Modified": "Tue, 02 Jan 2025 00:00:00 GMT"}, RSS, 100)[0]
     assert s.conditional_headers(u) == {"If-None-Match": '"v1"', "If-Modified-Since": "Tue, 02 Jan 2025 00:00:00 GMT"}
@@ -57,8 +59,13 @@ def test_conditional_get_304_keeps_data_and_etag_roundtrip():
 
 
 def test_new_badge_and_per_resident_progress():
-    s = rp.Subscriptions(); u, _ = s.add_feed("https://feeds.example.com/a.xml"); s.handle_response(u, 200, {}, RSS, 1)
+    s = rp.Subscriptions()
+    u, _ = s.add_feed("https://feeds.example.com/a.xml")
+    s.handle_response(u, 200, {}, RSS, 1)
     assert s.new_count(u) == 2 and s.total_new() == 2
-    s.mark_seen(u); assert s.total_new() == 0
-    s.set_progress("sam", "g1", 600); s.set_progress("mum", "g1", 30); s.set_progress("", "g1", 5)
+    s.mark_seen(u)
+    assert s.total_new() == 0
+    s.set_progress("sam", "g1", 600)
+    s.set_progress("mum", "g1", 30)
+    s.set_progress("", "g1", 5)
     assert s.get_progress("sam", "g1") == 600 and s.get_progress("mum", "g1") == 30 and s.get_progress(None, "g1") == 0.0

@@ -12,13 +12,19 @@ import stage_windows_ffmpeg as s
 
 
 def pe(machine=0x8664):
-    b = bytearray(0x100); b[:2] = b"MZ"; struct.pack_into("<I", b, 0x3C, 0x80); b[0x80:0x84] = b"PE\0\0"; struct.pack_into("<H", b, 0x84, machine); return bytes(b)
+    b = bytearray(0x100)
+    b[:2] = b"MZ"
+    struct.pack_into("<I", b, 0x3C, 0x80)
+    b[0x80:0x84] = b"PE\0\0"
+    struct.pack_into("<H", b, 0x84, machine)
+    return bytes(b)
 
 
 def make_zip(files, extra=()):
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as z:
-        for name, data in {**files, **dict(extra)}.items(): z.writestr(name, data)
+        for name, data in {**files, **dict(extra)}.items():
+            z.writestr(name, data)
     return buf.getvalue()
 
 
@@ -32,7 +38,8 @@ def lock_for(blob, **kw):
 
 
 def test_good_archive_stages_only_allowlisted_files_atomically(tmp_path):
-    blob = make_zip(GOOD); dest = tmp_path / "ffmpeg"
+    blob = make_zip(GOOD)
+    dest = tmp_path / "ffmpeg"
     names = s.stage(blob, lock_for(blob), dest)
     assert names == ["LICENSE.txt", "PROVENANCE.txt", "THIRD_PARTY_NOTICES.txt", "avcodec-60.dll", "ffmpeg.exe", "ffplay.exe", "ffprobe.exe"]
     assert sorted(p.name for p in dest.iterdir()) == names and not (dest / "readme.md").exists() and [p for p in tmp_path.iterdir() if p.name.startswith(".stage")] == []
@@ -41,8 +48,11 @@ def test_good_archive_stages_only_allowlisted_files_atomically(tmp_path):
 @pytest.mark.parametrize("mutate,msg", [
     (lambda b: b + b"x", "size"), (lambda b: b[:-5], "size"), (lambda b: bytes([b[0] ^ 1]) + b[1:], "SHA-256")])
 def test_tampered_or_truncated_archive_fails_before_extract(tmp_path, mutate, msg):
-    blob = make_zip(GOOD); lock = lock_for(blob); dest = tmp_path / "ffmpeg"
-    with pytest.raises(s.StageError, match=msg): s.stage(mutate(blob), lock, dest)
+    blob = make_zip(GOOD)
+    lock = lock_for(blob)
+    dest = tmp_path / "ffmpeg"
+    with pytest.raises(s.StageError, match=msg):
+        s.stage(mutate(blob), lock, dest)
     assert not dest.exists() and list(tmp_path.iterdir()) == []
 
 
@@ -58,28 +68,44 @@ def test_missing_nonx64_traversal_and_duplicates_fail_with_no_partial_dest(tmp_p
         "not pe": ({**GOOD, "bin/ffprobe.exe": b"MZ-not-really"}, "not a Windows x64"),
     }
     for label, (files, msg) in cases.items():
-        blob = make_zip(files); dest = tmp_path / label / "ff"; dest.parent.mkdir()
-        with pytest.raises(s.StageError, match=msg): s.stage(blob, lock_for(blob), dest)
+        blob = make_zip(files)
+        dest = tmp_path / label / "ff"
+        dest.parent.mkdir()
+        with pytest.raises(s.StageError, match=msg):
+            s.stage(blob, lock_for(blob), dest)
         assert not dest.exists() and list(dest.parent.iterdir()) == [], label
-    dup = make_zip(GOOD, extra={"other/ffmpeg.exe": pe()}); d = tmp_path / "dup"; d.mkdir()
-    with pytest.raises(s.StageError, match="duplicate"): s.stage(dup, lock_for(dup), d / "ff")
-    junk = b"not a zip"; j = tmp_path / "junk"; j.mkdir()
-    with pytest.raises(s.StageError, match="valid zip"): s.stage(junk, lock_for(junk), j / "ff")
+    dup = make_zip(GOOD, extra={"other/ffmpeg.exe": pe()})
+    d = tmp_path / "dup"
+    d.mkdir()
+    with pytest.raises(s.StageError, match="duplicate"):
+        s.stage(dup, lock_for(dup), d / "ff")
+    junk = b"not a zip"
+    j = tmp_path / "junk"
+    j.mkdir()
+    with pytest.raises(s.StageError, match="valid zip"):
+        s.stage(junk, lock_for(junk), j / "ff")
 
 
 def test_lock_validation_rejects_unreviewed_or_malformed_locks():
-    blob = make_zip(GOOD); ok = lock_for(blob); assert s.validate_lock(ok) is ok
+    blob = make_zip(GOOD)
+    ok = lock_for(blob)
+    assert s.validate_lock(ok) is ok
     for bad in ({"sha256": "ABC"}, {"sha256": "G" * 64}, {"url": "http://x/ff.zip"}, {"filename": "../x.zip"}, {"size": 0}, {"size": True},
                 {"tools": ["ffmpeg.exe"]}, {"dlls": ["../x.dll"]}, {"dlls": ["x.exe"]}):
-        with pytest.raises(s.StageError): s.validate_lock({**ok, **bad})
+        with pytest.raises(s.StageError):
+            s.validate_lock({**ok, **bad})
     for k in ("sha256", "license", "configure"):
-        with pytest.raises(s.StageError, match="missing"): s.validate_lock({a: b for a, b in ok.items() if a != k})
-    with pytest.raises(s.StageError): s.validate_lock([])
+        with pytest.raises(s.StageError, match="missing"):
+            s.validate_lock({a: b for a, b in ok.items() if a != k})
+    with pytest.raises(s.StageError):
+        s.validate_lock([])
 
 
 def test_pe_detection():
     assert s.pe_is_x64(pe()) and not s.pe_is_x64(pe(0x014c)) and not s.pe_is_x64(b"") and not s.pe_is_x64(b"MZ" + b"\0" * 100)
-    bad = bytearray(pe()); struct.pack_into("<I", bad, 0x3C, 0xFFFFFF); assert not s.pe_is_x64(bytes(bad))
+    bad = bytearray(pe())
+    struct.pack_into("<I", bad, 0x3C, 0xFFFFFF)
+    assert not s.pe_is_x64(bytes(bad))
 
 
 def test_capability_check_names_the_exact_missing_feature():

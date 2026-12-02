@@ -37,8 +37,10 @@ def seed_profile(kind: str, value: str, library: list[dict]) -> dict:
     if not rows:
         return {}
     genres = sorted({g for t in rows for g in t.get("genres") or []})
-    nums = lambda k: [t[k] for t in rows if t.get(k) is not None]
-    avg = lambda xs: sum(xs) / len(xs) if xs else None
+    def nums(k):
+        return [t[k] for t in rows if t.get(k) is not None]
+    def avg(xs):
+        return sum(xs) / len(xs) if xs else None
     return {"artist": rows[0].get("artist") if kind in ("track", "artist", "album") else None,
             "album_artist": rows[0].get("album_artist") if kind in ("album", "artist") else None,
             "genres": genres if kind != "track" else rows[0].get("genres") or [], "year": avg(nums("year")), "bpm": avg(nums("bpm")),
