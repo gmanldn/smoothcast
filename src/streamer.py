@@ -1947,13 +1947,15 @@ class Session:
             if not healthy:
                 busy.append(port)         # another program owns it: leave it alone
                 continue
-            self.port = port
             if bound is not None and (bind_ip is None or bound == bind_ip):
+                self.port = port
                 return  # Verified compatible server left alive by keep-streaming.
             if not _pid_is_ours(pid, "server"):
-                raise StreamError(
-                    f"A SmoothCast streaming server on port {port} is outdated or bound to a different "
-                    "address and could not be verified for replacement; stop it and retry")
+                # Another SmoothCast install or profile serves here and we
+                # cannot prove ownership: never signal it, fall back instead.
+                busy.append(port)
+                continue
+            self.port = port
             _terminate_pid(pid, "server")
             if _port_open(port):
                 raise errors.coded(StreamError(f"Port {port} is still in use by the previous streaming server"), "network.port_in_use")

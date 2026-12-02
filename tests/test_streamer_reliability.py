@@ -392,7 +392,9 @@ class StreamerReliabilityTests(unittest.TestCase):
              mock.patch.object(streamer, "_pid_is_ours", return_value=False), \
              mock.patch.object(streamer, "_terminate_pid") as terminate, \
              mock.patch.object(streamer.subprocess, "Popen") as popen:
-            with self.assertRaisesRegex(streamer.StreamError, "different address"):
+            # Every candidate is held, so the unverifiable server is left alone
+            # and no fallback port exists (#215): fail clearly, start nothing.
+            with self.assertRaisesRegex(streamer.StreamError, "occupied"):
                 session._start_server("192.168.1.23", "192.168.1.50")
         terminate.assert_not_called()
         popen.assert_not_called()
