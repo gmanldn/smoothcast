@@ -40,7 +40,21 @@ STEPS = (
     "default_repair_after_damage",   # msiexec /fomus heals app-owned subfolders
     "uninstall_with_leftovers",      # runtime-created files do not keep folders alive
     "all_users_install_refused",     # ALLUSERS=1 fails before changing anything
+    "uninstall_with_file_in_use",    # a running app holds a file: no corruption, honest code
+    "reinstall_after_in_use_removal",  # the next install still ends byte-exact
 )
+# Windows Installer may finish a removal that hit a locked file and ask for a
+# restart (3010). That is honest. Failure (1603), a hang or a half-registered
+# product is not. 1641 means it restarted the machine itself.
+IN_USE_ACCEPTED = (0, 3010)
+HOLDER = """import os, sys, time
+held, marker, stop = sys.argv[1:4]
+handle = open(held, 'rb')
+open(marker, 'w').write('held')
+deadline = time.time() + 600
+while not os.path.exists(stop) and time.time() < deadline:
+    time.sleep(0.2)
+"""
 
 
 class AdverseError(InstallerError):
@@ -69,6 +83,64 @@ def run(argv: list[str], *, timeout: int = 300, runner=subprocess.run) -> int:
         raise AdverseError("MSI operation timed out; discard the target") from exc
     except OSError as exc:
         raise AdverseError("could not start Windows Installer") from exc
+
+
+class Holder:
+    """A process, outside this harness's process tree, that keeps one file open.
+
+    Stands in for the running app. Windows Installer's Restart Manager shuts
+    down what holds an installed file; the first native attempt lost the whole
+    harness when the holder was its child, so on Windows the holder is created
+    through WMI (parented by the WMI provider, not this process). It signals
+    readiness and receives its release through marker files, never a pipe."""
+
+    def __init__(self, directory: Path, held: Path) -> None:
+        self.script = directory / "holder.py"
+        self.marker, self.stop = directory / "holder.ready", directory / "holder.stop"
+        self.script.write_text(HOLDER, encoding="utf-8")
+        argv = [sys.executable, "-I", str(self.script), str(held), str(self.marker), str(self.stop)]
+        self.pid = self._start(argv)
+        for _ in range(100):
+            if self.marker.exists():
+                return
+            time.sleep(0.1)
+        self.release()
+        raise AdverseError("could not hold the file open for the in-use check")
+
+    @staticmethod
+    def _start(argv: list[str]) -> int:
+        if os.name != "nt":
+            return subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL).pid
+        command = " ".join(f'"{part}"' for part in argv).replace("'", "''")
+        script = ("$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create "
+                  f"-Arguments @{{CommandLine='{command}'}}; "
+                  "if ($r.ReturnValue -ne 0) { exit 3 }; $r.ProcessId")
+        done = subprocess.run(["pwsh", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script],
+                              capture_output=True, text=True, timeout=60, check=False)
+        digits = done.stdout.strip().splitlines()[-1:] or [""]
+        if done.returncode or not digits[0].isdigit():
+            raise AdverseError(f"could not start the holder outside the harness ({done.returncode})")
+        return int(digits[0])
+
+    def alive(self) -> bool:
+        if os.name != "nt":
+            try:
+                os.kill(self.pid, 0)    # POSIX only: signal 0 just probes
+            except OSError:
+                return False
+            return Path(f"/proc/{self.pid}/stat").exists() and "Z" not in Path(
+                f"/proc/{self.pid}/stat").read_text().split(")")[-1][:3]
+        out = subprocess.run(["tasklist", "/FI", f"PID eq {self.pid}", "/NH", "/FO", "CSV"],
+                             capture_output=True, text=True, timeout=30, check=False).stdout
+        return f'"{self.pid}"' in out
+
+    def release(self) -> None:
+        self.stop.write_text("stop", encoding="utf-8")
+        for _ in range(100):
+            if not self.alive():
+                return
+            time.sleep(0.1)
 
 
 def log_text(log: Path) -> str:
@@ -179,6 +251,11 @@ def record(*, commit: str, version: str | None, sha256: str | None, os_build: st
             "ok": list(steps) == list(STEPS) and all(s["status"] == "pass" for s in steps.values())}
 
 
+def write_report(report: Path, result: dict) -> None:
+    report.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n",
+                      encoding="utf-8", newline="\n")
+
+
 def run_matrix(directory: Path, report: Path, *, commit: str) -> dict:
     smoke.require_disposable(dict(os.environ), platform.system())
     steps: dict[str, dict] = {}
@@ -240,6 +317,34 @@ def run_matrix(directory: Path, report: Path, *, commit: str) -> dict:
                     detail = (f"{len(left)} runtime-created files removed, no file left, registration "
                               f"gone; {len(tolerated)} empty folders that existed before the install "
                               "were kept, as Windows Installer does")
+                elif name == "uninstall_with_file_in_use":
+                    # Fresh exact install first, so the held file is a real payload file.
+                    code = msiexec("fresh_install_for_in_use", "/i")
+                    if code:
+                        raise AdverseError(f"install before the in-use check failed ({code})")
+                    healthy(work)
+                    held = _local(install, victims(manifest)["shallow"])
+                    child = Holder(work, held)
+                    try:
+                        code = msiexec(name, "/x")
+                        holder = ("was left running" if child.alive()
+                                  else "was terminated by Windows Installer")
+                    finally:
+                        child.release()
+                    if code not in IN_USE_ACCEPTED:
+                        raise AdverseError(f"uninstall with {held.name} in use returned {code}; "
+                                           f"accepted {IN_USE_ACCEPTED}")
+                    if upgrade.registered_version():
+                        raise AdverseError("uninstall with a file in use left a registered product")
+                    detail = (f"uninstall with {held.name} held open returned {code} "
+                              f"({'finished' if code == 0 else 'asks for a restart'}); the process "
+                              f"holding it {holder}; product unregistered")
+                elif name == "reinstall_after_in_use_removal":
+                    code = msiexec(name, "/i")
+                    if code:
+                        raise AdverseError(f"reinstall after an in-use removal failed ({code})")
+                    healthy(work)
+                    detail = "reinstall after an in-use removal succeeded; payload exact"
                 else:
                     before = snapshot(install)
                     code = msiexec(name, "/i", "ALLUSERS=1")
@@ -253,9 +358,13 @@ def run_matrix(directory: Path, report: Path, *, commit: str) -> dict:
                         raise AdverseError("refused all-users install registered a product")
                     detail = "refused with the authored message; install folder unchanged, nothing registered"
                 steps[name] = {"status": "pass", "detail": detail}
-            except (InstallerError, OSError, subprocess.SubprocessError) as exc:
-                steps[name] = {"status": "fail", "detail": str(exc)[:1200]}
+            except Exception as exc:  # noqa: BLE001 - evidence must survive any harness fault
+                steps[name] = {"status": "fail",
+                               "detail": f"{type(exc).__name__}: {str(exc)[:1100]}"}
                 break
+            finally:
+                write_report(report, record(commit=commit, version=version, sha256=digest,
+                                            os_build=platform.version(), steps=steps))
     return record(commit=commit, version=version, sha256=digest,
                   os_build=platform.version(), steps=steps)
 

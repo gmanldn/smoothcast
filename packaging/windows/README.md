@@ -48,9 +48,15 @@ in #535 records results.
 - **Return codes:** `0` is success. `3010` means a restart is needed to finish
   and must not be reported as plain success. Any other nonzero code is a failure
   and Windows Installer rolls the install back to the previous working version.
-- **While SmoothCast is running:** close it before upgrading. Windows Installer
-  reports files in use instead of overwriting them halfway, and SmoothCast never
-  force-stops ffmpeg or another Cast session on your behalf.
+- **While SmoothCast is running:** close it first. If an installed file is
+  still open, Windows Installer's Restart Manager shuts down the process that
+  holds it and the install, upgrade or uninstall then finishes in one pass
+  (verified on Windows with a held-open payload file: exit `0`, product
+  unregistered, the next install byte-exact; `msi_adverse_matrix.py`). It does
+  not restart the app, and it ends a running cast, so an update in the middle of
+  playback stops that playback. The MSI authors no custom action that could ask
+  first. Deferring to a reboot instead (`MSIRESTARTMANAGERCONTROL=Disable`) was
+  not chosen because the install would then not finish in one pass.
 - **Uninstall** removes only application files, the Start Menu shortcut and the
   product registration. Uninstalling twice reports that the product is not
   installed instead of failing partway.
