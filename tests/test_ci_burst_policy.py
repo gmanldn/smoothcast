@@ -99,7 +99,9 @@ class BurstCiWorkflowTests(unittest.TestCase):
         self.assertIn("uses: ./.github/workflows/package.yml", release)
 
     def test_verify_is_manual_codeql_is_weekly_and_package_is_explicit_or_scoped(self):
-        self.assertEqual(events(workflow("verify.yml")).strip(), "workflow_dispatch:")
+        verify = events(workflow("verify.yml"))
+        self.assertEqual(re.findall(r"(?m)^  ([a-z_]+):", verify),
+                         ["workflow_dispatch", "workflow_call"])
         codeql = workflow("codeql.yml")
         self.assertIn("workflow_dispatch:", events(codeql))
         self.assertIn("cron:", event(codeql, "schedule"))

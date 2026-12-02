@@ -67,6 +67,37 @@ the tested head.
 Pending, failed, cancelled, missing or stale results never qualify another SHA.
 Intermediate commits require their own run before becoming deployment candidates.
 
+## The `test` branch: newest fully tested develop (#2123)
+
+Three branches, three owners: `develop` is free and instant, `test` is moved
+only by CI, `main` is moved only by the owner.
+
+[Qualify develop and promote test](../.github/workflows/qualify-test.yml) never
+gates, delays or reverts a `develop` push:
+
+- **Lazy cycles.** One qualification runs at a time and always finishes. GitHub
+  keeps only the newest pending run, so a burst of pushes costs one more cycle,
+  on the latest head. Heads already in `test`, or superseded before their turn,
+  are skipped without testing.
+- **Every lane, no free pass.** The cycle forces the regression gate above for
+  every release class (three-OS suite, version history, Windows artifact) and
+  the full [Verify](../.github/workflows/verify.yml) lane. A skipped, cancelled
+  or failed lane never promotes. There is no known-failure allowlist.
+- **Fast-forward promotion.** When all lanes pass, `promote_test.py` opens a
+  `promote/test-<sha>` PR recording the range, journal and run evidence, then
+  moves `test` to the tested commit with a non-forced ref update. GitHub records
+  the PR as merged and `test` is byte-for-byte the tested commit. A tested
+  commit is still promoted after `develop` has moved on.
+- **Red is visible, not blocking.** A failed cycle rewrites one open
+  `develop-not-promotable` issue in place; the next promotion closes it.
+- **Guard rails.** A ruleset blocks deletion and non-fast-forward updates of
+  `test` and limits who may move it. Never push, merge or rebase `test` by hand.
+  Workflow job tokens stay read-only: only the owner token (`SC_PATCH_TOKEN`)
+  passes the ruleset, so a missing or expired token stops promotion loudly.
+
+`test` proves automated lanes only: hardware and device acceptance stay
+separate, and integrating `test` or `develop` into `main` is the owner's call.
+
 Rolling deployment stages immutable trusted candidates while the current generation
 stays live. New trusted stages require the exact committer date/time; missing
 provenance is an error, not a reduced identity badge. Preserve current, previous,

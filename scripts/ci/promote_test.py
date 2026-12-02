@@ -1,0 +1,334 @@
+#!/usr/bin/env python3
+"""Plan lazy qualification of ``develop`` and fast-forward ``test`` to a green SHA.
+
+``develop`` integrates instantly and is never gated. ``test`` is CI-owned and
+always names the newest develop commit on which *every* qualification lane ran
+and passed. It only ever fast-forwards, so its tip is byte-for-byte the tested
+commit. ``main`` is owner-controlled and is never read or written here.
+
+    promote_test.py plan --sha SHA              # qualify this push? (GITHUB_OUTPUT lines)
+    promote_test.py promote --sha SHA --run-url URL
+    promote_test.py red --sha SHA --run-url URL --lane NAME=RESULT ...
+
+Exit status: 0 done, 10 nothing to do, 1 refused (ancestry, API or bad input).
+Only git and the ``gh`` CLI are needed; no third-party packages.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from typing import Callable, Optional
+
+REPOSITORY = "gmanldn/smoothcast"
+TEST = "test"
+DEVELOP = "develop"
+LABEL = "develop-not-promotable"
+ISSUE_TITLE = "develop is not promotable to test"
+NOTHING = 10
+JOURNAL_LIMIT = 40
+SHA = re.compile(r"[0-9a-f]{40}\Z")
+_PART = re.compile(r"^(MAJOR|MINOR|PATCH)\s*=\s*(\d+)\s*$", re.MULTILINE)
+
+Ancestor = Callable[[str, str], bool]
+
+
+class PromoteError(Exception):
+    """Promotion is unsafe or could not be proven; nothing may be written."""
+
+
+# ---------------------------------------------------------------- decisions
+
+def plan(sha: str, develop: str, test: Optional[str], is_ancestor: Ancestor) -> tuple[bool, str]:
+    """Should this push be qualified? Returns (qualify, reason). Pure."""
+    if test is None:
+        raise PromoteError("the test branch does not exist; the owner must seed it")
+    if is_ancestor(sha, test):
+        return False, "already promoted: test contains this commit"
+    if not is_ancestor(test, sha):
+        raise PromoteError("test is not an ancestor of this commit; refusing a non-fast-forward")
+    if sha != develop:
+        # Every develop push starts a run and only the newest pending run is
+        # kept, so a newer head is always queued behind this one.
+        return False, "superseded: a newer develop head is queued"
+    return True, "newest develop head, not yet promoted"
+
+
+def promotable(sha: str, develop: str, test: Optional[str], is_ancestor: Ancestor) -> bool:
+    """May the tested SHA become test now? False means nothing to do. Pure.
+
+    develop may have moved on while the lanes ran: the tested commit is still
+    promoted, provided it is on develop and test fast-forwards to it.
+    """
+    if test is None:
+        raise PromoteError("the test branch does not exist; the owner must seed it")
+    if not is_ancestor(sha, develop):
+        raise PromoteError("tested commit is no longer on develop; refusing to promote")
+    if is_ancestor(sha, test):
+        return False
+    if not is_ancestor(test, sha):
+        raise PromoteError("test is not an ancestor of the tested commit; refusing a non-fast-forward")
+    return True
+
+
+def qualified(lanes: dict[str, str]) -> bool:
+    """Every lane must have run and passed; skipped or missing is never a pass."""
+    return bool(lanes) and all(result == "success" for result in lanes.values())
+
+
+def parse_lanes(items: list[str]) -> dict[str, str]:
+    lanes = {}
+    for item in items:
+        name, sep, result = item.partition("=")
+        if not sep or not name or not result:
+            raise PromoteError(f"lane must be NAME=RESULT, got {item!r}")
+        lanes[name] = result
+    return lanes
+
+
+def version_label(source: str) -> str:
+    parts = {name: int(value) for name, value in _PART.findall(source)}
+    if set(parts) != {"MAJOR", "MINOR", "PATCH"}:
+        raise PromoteError("cannot read MAJOR.MINOR.PATCH from src/version.py")
+    return "v{MAJOR}.{MINOR}.{PATCH}".format(**parts)
+
+
+def promote_branch(sha: str) -> str:
+    return f"promote/test-{sha[:12]}"
+
+
+def pr_title(version: str, sha: str) -> str:
+    return f"Promote {version} ({sha[:8]}) to test"
+
+
+def pr_body(*, sha: str, previous: str, version: str, previous_version: str,
+            subjects: list[str], total: int, run_url: str, lanes: dict[str, str]) -> str:
+    """Promotion record: what moved, what proved it. Pure."""
+    lines = [
+        "Automatic promotion of a fully qualified `develop` commit to `test`.",
+        "",
+        f"- Tested commit: `{sha}` ({version})",
+        f"- Previous test: `{previous}` ({previous_version})",
+        f"- Integrated changes: {total}",
+        f"- Evidence: {run_url}",
+        "",
+        "## Qualification (exact commit, every lane ran)",
+    ]
+    lines += [f"- {name}: **{result}**" for name, result in sorted(lanes.items())]
+    lines += ["", "## Changes since the previous test"]
+    lines += [f"- {subject}" for subject in subjects[:JOURNAL_LIMIT]]
+    if total > JOURNAL_LIMIT:
+        lines.append(f"- ... and {total - JOURNAL_LIMIT} more (`git log {previous[:12]}..{sha[:12]}`)")
+    lines += [
+        "",
+        "`test` is fast-forwarded to the tested commit, so this PR is recorded as "
+        "merged without a merge commit. CI evidence only: no hardware or device "
+        "acceptance is claimed, and `main` stays owner-controlled.",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def issue_body(*, sha: str, test: str, behind: int, run_url: str, lanes: dict[str, str]) -> str:
+    """Single tracking issue body, rewritten in place on every red run. Pure."""
+    lines = [
+        "The newest fully tested `develop` commit could not advance `test`.",
+        "",
+        f"- Failing commit: `{sha}`",
+        f"- Last promoted (test): `{test}`",
+        f"- Unpromoted changes on develop: {behind}",
+        f"- Run: {run_url}",
+        "",
+        "## Lanes",
+    ]
+    lines += [f"- {name}: **{result}**" for name, result in sorted(lanes.items())]
+    lines += [
+        "",
+        "Nothing here blocks `develop`. Fix the failing lanes; the next green run "
+        "promotes `test` and closes this issue. Updated in place by "
+        "`scripts/ci/promote_test.py`; do not edit by hand.",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+# ---------------------------------------------------------------- git / gh
+
+def _run(command: list[str], stdin: Optional[str] = None) -> subprocess.CompletedProcess:
+    try:
+        return subprocess.run(command, input=stdin, capture_output=True, text=True, timeout=120)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise PromoteError(f"{command[0]} could not run: {type(exc).__name__}") from exc
+
+
+def git(*args: str) -> str:
+    result = _run(["git", *args])
+    if result.returncode:
+        raise PromoteError(f"git {' '.join(args)} failed: {result.stderr.strip()}")
+    return result.stdout.strip()
+
+
+def is_ancestor(ancestor: str, descendant: str) -> bool:
+    code = _run(["git", "merge-base", "--is-ancestor", ancestor, descendant]).returncode
+    if code not in (0, 1):
+        raise PromoteError(f"cannot compare {ancestor[:12]} and {descendant[:12]}")
+    return code == 0
+
+
+def remote_tip(branch: str) -> Optional[str]:
+    """Fetch and return the remote branch tip, or None when it does not exist."""
+    listed = git("ls-remote", "--heads", "origin", f"refs/heads/{branch}")
+    if not listed:
+        return None
+    tip = listed.split()[0]
+    git("fetch", "--no-tags", "--quiet", "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}")
+    if git("rev-parse", f"origin/{branch}") != tip:
+        raise PromoteError(f"{branch} moved while fetching; retry")
+    return tip
+
+
+def api(path: str, method: str = "GET", payload: Optional[dict] = None, ok_missing: bool = False):
+    command = ["gh", "api", "-X", method, path]
+    if payload is not None:
+        command += ["--input", "-"]
+    result = _run(command, json.dumps(payload) if payload is not None else None)
+    if result.returncode:
+        if ok_missing and ("HTTP 404" in result.stderr or "HTTP 422" in result.stderr):
+            return None
+        raise PromoteError(f"gh api {method} {path} failed: {result.stderr.strip()[:300]}")
+    return json.loads(result.stdout) if result.stdout.strip() else {}
+
+
+def _check_sha(sha: str) -> str:
+    if not SHA.fullmatch(sha):
+        raise PromoteError("a full 40-character commit SHA is required")
+    return sha
+
+
+def _tracking_issues(repo: str) -> list[int]:
+    """Open tracking issues, oldest first. Normally one; listing can lag a write."""
+    found = api(f"repos/{repo}/issues?state=open&labels={LABEL}&per_page=10")
+    return sorted(item["number"] for item in found if "pull_request" not in item)
+
+
+# ---------------------------------------------------------------- commands
+
+def cmd_plan(args) -> int:
+    sha = _check_sha(args.sha)
+    develop, test = remote_tip(DEVELOP), remote_tip(TEST)
+    if develop is None:
+        raise PromoteError("develop does not exist")
+    qualify, reason = plan(sha, develop, test, is_ancestor)
+    print(f"qualify={'true' if qualify else 'false'}")
+    print(f"reason={reason}")
+    return 0
+
+
+def cmd_promote(args) -> int:
+    sha, repo = _check_sha(args.sha), args.repo
+    lanes = parse_lanes(args.lane)
+    if not qualified(lanes):
+        raise PromoteError("not every lane ran and passed; refusing to promote")
+    develop, test = remote_tip(DEVELOP), remote_tip(TEST)
+    if develop is None:
+        raise PromoteError("develop does not exist")
+    if not promotable(sha, develop, test, is_ancestor):
+        print(f"nothing to promote: test already contains {sha}")
+        return NOTHING
+    assert test is not None
+    version = version_label(git("show", f"{sha}:src/version.py"))
+    previous_version = version_label(git("show", f"{test}:src/version.py"))
+    subjects = git("log", "--first-parent", "--format=%s", f"-n{JOURNAL_LIMIT}", f"{test}..{sha}").splitlines()
+    total = int(git("rev-list", "--first-parent", "--count", f"{test}..{sha}"))
+    body = pr_body(sha=sha, previous=test, version=version, previous_version=previous_version,
+                   subjects=subjects, total=total, run_url=args.run_url, lanes=lanes)
+
+    # 1. Pin the evidence: a branch at the exact tested commit, and its PR.
+    branch = promote_branch(sha)
+    owner = repo.split("/")[0]
+    if api(f"repos/{repo}/git/refs", "POST",
+           {"ref": f"refs/heads/{branch}", "sha": sha}, ok_missing=True) is None:
+        existing = api(f"repos/{repo}/git/ref/heads/{branch}")
+        if existing["object"]["sha"] != sha:
+            raise PromoteError(f"{branch} exists at a different commit")
+    opened = api(f"repos/{repo}/pulls?state=open&base={TEST}&head={owner}:{branch}")
+    pull = opened[0] if opened else api(f"repos/{repo}/pulls", "POST", {
+        "title": pr_title(version, sha), "body": body, "head": branch, "base": TEST})
+    number = pull["number"]
+    if pull["head"]["sha"] != sha or pull["base"]["ref"] != TEST:
+        raise PromoteError(f"PR #{number} does not pin the tested commit")
+
+    # 2. Atomic, non-forced fast-forward. GitHub rejects it if test moved.
+    api(f"repos/{repo}/git/refs/heads/{TEST}", "PATCH", {"sha": sha, "force": False})
+    if api(f"repos/{repo}/git/ref/heads/{TEST}")["object"]["sha"] != sha:
+        raise PromoteError("test does not name the tested commit after the update")
+    print(f"test fast-forwarded {test[:12]} -> {sha[:12]} ({version}); PR #{number}")
+
+    # 3. Bookkeeping. test is already correct; failures here are reported, not fatal.
+    try:
+        merged = False
+        for _ in range(args.merge_wait):
+            if api(f"repos/{repo}/pulls/{number}").get("merged"):
+                merged = True
+                break
+            time.sleep(2)
+        if not merged:
+            api(f"repos/{repo}/issues/{number}/comments", "POST", {
+                "body": f"`test` was fast-forwarded to `{sha}`; GitHub did not record the merge in time."})
+            api(f"repos/{repo}/pulls/{number}", "PATCH", {"state": "closed"})
+        api(f"repos/{repo}/git/refs/heads/{branch}", "DELETE", ok_missing=True)
+        for issue in _tracking_issues(repo):
+            api(f"repos/{repo}/issues/{issue}/comments", "POST", {
+                "body": f"`test` advanced to `{sha}` ({version}) via #{number}. Evidence: {args.run_url}"})
+            api(f"repos/{repo}/issues/{issue}", "PATCH", {"state": "closed", "state_reason": "completed"})
+    except PromoteError as exc:
+        print(f"::warning::promotion succeeded but bookkeeping did not: {exc}")
+    return 0
+
+
+def cmd_red(args) -> int:
+    sha, repo = _check_sha(args.sha), args.repo
+    lanes = parse_lanes(args.lane)
+    if qualified(lanes):
+        raise PromoteError("every lane passed; this is not a red run")
+    test = remote_tip(TEST)
+    if test is None:
+        raise PromoteError("the test branch does not exist; the owner must seed it")
+    behind = int(git("rev-list", "--first-parent", "--count", f"{test}..{sha}"))
+    body = issue_body(sha=sha, test=test, behind=behind, run_url=args.run_url, lanes=lanes)
+    issues = _tracking_issues(repo)
+    if not issues:
+        created = api(f"repos/{repo}/issues", "POST",
+                      {"title": ISSUE_TITLE, "body": body, "labels": [LABEL]})
+        print(f"opened tracking issue #{created['number']}")
+    else:
+        api(f"repos/{repo}/issues/{issues[0]}", "PATCH", {"body": body})
+        print(f"updated tracking issue #{issues[0]}")
+    return 0
+
+
+def main(argv: Optional[list[str]] = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    sub = parser.add_subparsers(dest="command", required=True)
+    for name, handler in (("plan", cmd_plan), ("promote", cmd_promote), ("red", cmd_red)):
+        command = sub.add_parser(name)
+        command.add_argument("--sha", required=True)
+        command.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", REPOSITORY))
+        if name != "plan":
+            command.add_argument("--run-url", required=True)
+            command.add_argument("--lane", action="append", default=[], metavar="NAME=RESULT")
+        if name == "promote":
+            command.add_argument("--merge-wait", type=int, default=30, help="polls, 2 s apart")
+        command.set_defaults(handler=handler)
+    args = parser.parse_args(argv)
+    try:
+        return args.handler(args)
+    except PromoteError as exc:
+        print(f"::error::{exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,103 @@
+name: Qualify develop and promote test
+
+# develop is never gated: nothing here blocks, delays or reverts a push.
+# This lazy pipeline qualifies the newest develop commit with every lane and,
+# only when all of them ran and passed, fast-forwards the CI-owned `test`
+# branch to that exact commit through an automatic promotion PR.
+# main is owner-controlled and is never read or written by this workflow.
+on:
+  push:
+    branches: [develop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+# One qualification in flight and one pending. GitHub keeps only the newest
+# pending run, so a burst of pushes costs one more cycle, on the latest head.
+# A running qualification always finishes: cancelling it would starve `test`.
+concurrency:
+  group: smoothcast-qualify-test
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: Plan qualification
+    if: github.repository == 'gmanldn/smoothcast' && github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      qualify: ${{ steps.plan.outputs.qualify }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: ${{ github.sha }}
+      - name: Skip promoted or superseded heads; refuse a diverged test
+        id: plan
+        run: |
+          set -euo pipefail
+          python3 scripts/ci/promote_test.py plan --sha "$GITHUB_SHA" | tee -a "$GITHUB_OUTPUT" >> "$GITHUB_STEP_SUMMARY"
+
+  # The complete three-OS regression suite (real GTK on Linux), cumulative
+  # version history and Windows artifact qualification, forced for every class.
+  regressions:
+    name: Regressions
+    needs: plan
+    if: needs.plan.outputs.qualify == 'true'
+    uses: ./.github/workflows/develop-regressions.yml
+    with:
+      full: true
+
+  # Lint, types, dependency audit, FFmpeg, installed wheels, setup contracts,
+  # performance budgets and the Python 3.10/3.13 suites. The macOS/Windows
+  # suite already runs in the regression lane above, so it is not repeated.
+  verify:
+    name: Verify
+    needs: plan
+    if: needs.plan.outputs.qualify == 'true'
+    uses: ./.github/workflows/verify.yml
+    with:
+      lane: full
+      native_suite: false
+
+  promote:
+    name: Promote test or record red
+    needs: [plan, regressions, verify]
+    # Cancelled or skipped lanes prove nothing: neither promote nor report.
+    if: >-
+      always() && needs.plan.outputs.qualify == 'true' &&
+      !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: ${{ github.sha }}
+      - name: Fast-forward test to the tested commit, or update the tracking issue
+        env:
+          # The test ruleset admits only the owner token, so the job token stays
+          # read-only and there is no fallback (proven in the #2123 rehearsal).
+          GH_TOKEN: ${{ secrets.SC_PATCH_TOKEN }}
+          REGRESSIONS: ${{ needs.regressions.result }}
+          VERIFY: ${{ needs.verify.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          test -n "$GH_TOKEN" || { echo "::error::SC_PATCH_TOKEN is not set; test cannot be promoted or reported"; exit 1; }
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          echo "Tested commit: $GITHUB_SHA; regressions=$REGRESSIONS verify=$VERIFY" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$REGRESSIONS" = success ] && [ "$VERIFY" = success ]; then
+            command=promote
+          else
+            command=red
+          fi
+          status=0
+          python3 scripts/ci/promote_test.py "$command" --sha "$GITHUB_SHA" --run-url "$RUN_URL" \
+            --lane "regressions=$REGRESSIONS" --lane "verify=$VERIFY" | tee -a "$GITHUB_STEP_SUMMARY" || status=$?
+          # 10 means test already contains this commit: success, nothing to do.
+          if [ "$status" != 0 ] && [ "$status" != 10 ]; then exit "$status"; fi

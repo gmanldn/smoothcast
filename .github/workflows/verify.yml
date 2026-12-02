@@ -4,6 +4,17 @@ name: Verify SmoothCast
 # and CI is never used to promote main.
 on:
   workflow_dispatch:
+  # Reused by qualify-test.yml, which forces the full lane on an exact develop SHA.
+  workflow_call:
+    inputs:
+      lane:
+        description: Set to full to run every lane regardless of the change class
+        type: string
+        default: ''
+      native_suite:
+        description: Run the macOS/Windows suite (false when the caller already runs it)
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -36,7 +47,13 @@ jobs:
         id: scope
         env:
           BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          FORCE_LANE: ${{ inputs.lane }}
         run: |
+          if [ "$FORCE_LANE" = full ]; then
+            echo "lane=full" >> "$GITHUB_OUTPUT"
+            echo "Test lane: **full** (forced by the caller)" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           # Manual diagnostics compare against the preceding develop revision.
           # Do not read main or use it as a development baseline.
           if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
@@ -378,7 +395,7 @@ jobs:
   portable-tests-native:
     name: Portable regressions (${{ matrix.os }})
     needs: [scope]
-    if: needs.scope.outputs.lane == 'full'
+    if: needs.scope.outputs.lane == 'full' && inputs.native_suite != false
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
