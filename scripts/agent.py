@@ -831,7 +831,9 @@ def resumable_worktree(number: int, remote: str) -> tuple[Path, str] | None:
                         if key in prior]
             if receipts:
                 if (prior.get("branch") != branch or len(receipts) != 1
-                        or not isinstance(receipts[0], dict) or receipts[0].get("sha") != head):
+                        or not isinstance(receipts[0], dict)
+                        or (receipts[0].get("sha") != head and not (
+                            receipts[0].get("queued") is True and receipts[0].get("merge_sha") == head))):
                     raise td.DigestError("pending delivery journal needs manual review; no new branch created")
                 pending = True
         if ancestry == 0 and not pending:
@@ -2020,6 +2022,161 @@ def resume_pending_shipment(task: dict) -> int | None:
     return None
 
 
+
+QUEUE_LABEL = "sc-integration-ready"
+
+
+def queued_receipt(task: dict | None) -> dict | None:
+    receipt = (task or {}).get("pending_pr")
+    return receipt if isinstance(receipt, dict) and receipt.get("queued") is True else None
+
+
+def queue_journal(task: dict, receipt: dict | None) -> bool:
+    newer = dict(task)
+    if receipt is None:
+        newer.pop("pending_pr", None)
+    else:
+        newer["pending_pr"] = receipt
+    if not persist_private_task(newer):
+        return False
+    task.clear()
+    task.update(newer)
+    return True
+
+
+def queue_json(*args):
+    response = gh_cli(*args, "--repo", REPO)
+    if response.returncode:
+        raise td.DigestError("queue PR operation failed: " + (response.stderr or response.stdout).strip()[:240])
+    try:
+        return json.loads(response.stdout)
+    except ValueError as exc:
+        raise td.DigestError("invalid queue PR response") from exc
+
+
+def resume_queued_shipment(task: dict) -> int:
+    """Resume source-only submission; never allocate or rewrite after handoff."""
+    receipt = queued_receipt(task)
+    if receipt is None:
+        return 7
+    source, branch = receipt.get("sha"), task.get("branch")
+    if (not isinstance(source, str) or not re.fullmatch(r"[0-9a-f]{40}", source)
+            or not isinstance(branch, str) or not re.fullmatch(
+                rf"sc/issue-{task['issue']}-[a-zA-Z0-9._-]+", branch)
+            or git("branch", "--show-current").strip() != branch
+            or git("rev-parse", "HEAD").strip() not in (source, receipt.get("merge_sha"))
+            or git("status", "--porcelain").strip()):
+        print("queued delivery identity or clean worktree not confirmed; preserving receipt")
+        return 7
+    try:
+        git("fetch", "-q", "origin", "develop")
+        number = receipt.get("pr")
+        if number is None:
+            if not ensure_live_task_claim(task):
+                return 7
+            # Receipt precedes network mutations; discover a PR whose create
+            # acknowledgement was lost instead of submitting a second one.
+            rows = queue_json("pr", "list", "--head", branch, "--base", "develop",
+                              "--state", "open", "--json", "number,headRefOid")
+            if not isinstance(rows, list) or len(rows) > 1:
+                return 7
+            if rows:
+                if rows[0].get("headRefOid") != source:
+                    return 7
+                number = rows[0].get("number")
+            else:
+                expected = receipt.get("remote_sha")
+                if not isinstance(expected, str) or (expected and not re.fullmatch(r"[0-9a-f]{40}", expected)):
+                    return 7
+                probe = subprocess.run(["git", "ls-remote", "origin", f"refs/heads/{branch}"],
+                                       cwd=ROOT, capture_output=True, text=True)
+                if probe.returncode:
+                    return 7
+                actual = probe.stdout.split()[0] if probe.stdout.split() else ""
+                if actual != source:
+                    if actual != expected:
+                        print("queue branch changed; refusing overwrite")
+                        return 7
+                    push = agent_network.remote_command(
+                        ["push", f"--force-with-lease=refs/heads/{branch}:{expected}",
+                         "origin", f"{source}:refs/heads/{branch}"], cwd=ROOT)
+                    if push.returncode:
+                        return 7
+                title = git("log", "-1", "--format=%s", source).strip()[:240]
+                created = gh_cli("pr", "create", "--repo", REPO, "--head", branch, "--base", "develop",
+                                 "--title", title, "--body",
+                                 f"Refs #{task['issue']}\n\nQueued source SHA: {source}\n"
+                                 f"Source checks: {receipt.get('verification', 'not run (unverified)')}\n"
+                                 "Serial coordinator owns PATCH allocation; integrated tree unverified.")
+                if created.returncode:
+                    return 7
+                suffix = created.stdout.strip().rsplit("/", 1)[-1]
+                number = int(suffix) if suffix.isdigit() else None
+            if type(number) is not int or number < 1:
+                return 7
+            receipt = dict(receipt, pr=number)
+            if not queue_journal(task, receipt):
+                return 7
+        if type(number) is not int or number < 1:
+            return 7
+        row = queue_json("pr", "view", str(number), "--json",
+                         "number,headRefName,headRefOid,baseRefName,isCrossRepository,"
+                         "isDraft,state,labels,autoMergeRequest,mergeCommit")
+        if (not isinstance(row, dict) or row.get("number") != number
+                or row.get("headRefName") != branch or row.get("baseRefName") != "develop"
+                or row.get("isCrossRepository") is not False or row.get("isDraft") is not False):
+            return 7
+        if row.get("state") == "OPEN":
+            labels = {label.get("name") for label in row.get("labels", [])}
+            if row.get("autoMergeRequest") is not None:
+                print("independent auto-merge is enabled; refusing queue handoff")
+                return 7
+            if QUEUE_LABEL not in labels:
+                if row.get("headRefOid") != source or not ensure_live_task_claim(task):
+                    return 7
+                label = gh_cli("pr", "edit", str(number), "--repo", REPO, "--add-label", QUEUE_LABEL)
+                if label.returncode:
+                    return 7
+            print(f"PR #{number} handed to serial integration; source {source[:12]}; rerun ship to reconcile")
+            return 7
+        if row.get("state") != "MERGED":
+            print("queued PR closed without merge; preserving source and receipt")
+            return 7
+        head = row.get("headRefOid")
+        merge = (row.get("mergeCommit") or {}).get("oid")
+        if not all(isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{40}", sha)
+                   for sha in (head, merge)):
+            return 7
+        git("fetch", "-q", "origin", "develop")
+        parents = git("show", "-s", "--format=%P", merge).split()
+        if (len(parents) != 2 or parents[1] != head
+                or any(subprocess.run(["git", "merge-base", "--is-ancestor", a, b],
+                                      cwd=ROOT, capture_output=True).returncode
+                       for a, b in ((source, head), (merge, "origin/develop")))):
+            print("queued merge ancestry not confirmed; preserving receipt")
+            return 7
+        if receipt.get("merge_sha") not in (None, merge):
+            return 7
+        receipt = dict(receipt, merge_sha=merge)
+        if not queue_journal(task, receipt):
+            return 7
+        # A restart after this fast-forward can still match the durable merge
+        # SHA. The local branch never loses source commits.
+        git("merge", "--ff-only", merge)
+        verification = (str(receipt.get("verification") or "not run (unverified)")
+                        + "; source checks only; integrated tree UNVERIFIED")
+        if not publish_ship_handover(task, merge, receipt.get("files") or [],
+                                     verification, receipt.get("next") or ""):
+            return 7
+        if not queue_journal(task, None):
+            return 7
+        print(f"PR #{number} integrated at {merge[:12]}; queued source reconciled")
+        return 0
+    except (td.DigestError, SystemExit, OSError, ValueError) as exc:
+        print(f"queued delivery preserved: {exc}")
+        return 7
+
+
 def cmd_ship(a: argparse.Namespace) -> int:
     if refusal := primary_checkout_refusal():
         print(refusal)
@@ -2028,6 +2185,8 @@ def cmd_ship(a: argparse.Namespace) -> int:
     if task is not None and git("branch", "--show-current").strip() != task.get("branch"):
         print("refusing to ship: switch to this ticket's private branch/worktree")
         return 2
+    if queued_receipt(task) is not None:
+        return resume_queued_shipment(task)
     if task is not None and task.get("pending_pr"):
         try:
             git("fetch", "-q", "origin", "develop")
@@ -2209,6 +2368,14 @@ def cmd_ship(a: argparse.Namespace) -> int:
         if a.dry_run:
             print(f"dry run ok: {len(changed)} files, rebased={rebased}")
             return 0
+        if getattr(a, "queue", False) or os.environ.get("SC_INTEGRATION_QUEUE") == "1":
+            receipt = {"queued": True, "sha": git("rev-parse", "HEAD").strip(),
+                       "remote_sha": remote_branch_sha, "files": changed,
+                       "verification": shipment_verification(a.skip_checks, checks_run, unverified_checks),
+                       "next": a.next}
+            if not queue_journal(task, receipt):
+                return 7
+            return resume_queued_shipment(task)
         try:
             sha = ship_patch.assign_shipment_patch(ROOT, remote_before)
         except ship_patch.PatchAllocationError as exc:
@@ -2437,6 +2604,13 @@ def cmd_finish(a: argparse.Namespace) -> int:
     # A lost push acknowledgement may also have lost its follow-up fetch.
     # Resolve that exact SHA before completion; never release an unrecorded
     # delivery or treat the remote's new HEAD as sufficient evidence.
+    if queued_receipt(task) is not None:
+        result = resume_queued_shipment(task)
+        if result:
+            return result
+        task = private_task()
+        if task is None:
+            return 7
     if not recover_uncertain_push(task):
         print("finish blocked by uncertain push; rerun 'agent.py ship'")
         return 5
@@ -2940,6 +3114,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--message", default="", help="commit tracked edits in a private worktree with this message")
     s.add_argument("--files", default="", help="explicit named paths to stage, including newly created files")
     s.add_argument("--next", default="", help="durable next action after PR integration")
+    s.add_argument("--queue", action="store_true", help="hand source-only PR to the serial integration coordinator")
     s.add_argument("--assign-patch", action="store_true",
                    help="deprecated compatibility flag; ticket shipping never allocates PATCH")
     s.add_argument("--skip-checks", action="store_true",
