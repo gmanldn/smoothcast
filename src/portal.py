@@ -2413,6 +2413,32 @@ body:has(#dashboard:not([hidden])[data-room-blade]:not([data-room-blade="homePan
 #homePanel #quickCastCard,#homePanel #playback{margin:0;padding:14px}
 #homePanel #playback{background-image:none}
 #homePanel #playback .actions button{min-height:44px}
+/* Now Playing: one timeline, compact metadata, distinct transport and audio. */
+#homePanel #playback{padding:clamp(14px,2.5vw,24px);background:var(--card);border:1px solid var(--line)}
+#playback .room-heading{align-items:center;margin-bottom:14px}
+#playback .room-heading h2{margin:0}
+#playback #title.big{font-size:clamp(1.15rem,2.4vw,1.75rem);font-weight:750;line-height:1.25;margin:0 0 6px;letter-spacing:-.02em;overflow-wrap:anywhere}
+#playback #receiver,#playback #nowDetails{font-size:.84rem;margin:4px 0}
+#playback .np-timeline{margin:18px 0 14px;padding:12px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+#playback .np-time-labels{font-size:.85rem;font-variant-numeric:tabular-nums;color:var(--muted);align-items:center}
+#playback #elapsed{color:var(--text);font-weight:650}
+#playback #progress{margin:12px 0 6px;height:6px;display:block}
+#playback #progress[hidden],#playback #seek[hidden],#playback #seekHelp[hidden]{display:none}
+#playback #seek{display:block;margin:2px 0 0;min-height:44px}
+#playback #seekHelp{font-size:.78rem;margin:8px 0 0}
+#playback .np-transport{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+#homePanel #playback .np-transport button{min-width:0;padding:8px 4px;min-height:44px;border-radius:10px;font-size:.85rem;white-space:normal}
+#homePanel #playback .np-transport button[data-action="play_pause"]{min-height:44px;font-size:.95rem;border-radius:10px}
+#playback .np-secondary{margin-top:8px;display:grid;grid-template-columns:repeat(auto-fit,minmax(86px,1fr));gap:8px}
+#playback .np-secondary button{min-width:0;font-size:.8rem;padding:8px 4px}
+#playback .np-audio{margin-top:16px;padding-top:12px;border-top:1px solid var(--line)}
+#playback .np-audio label{margin:0;font-size:.85rem;color:var(--muted)}
+#playback .np-audio #volumeText{margin:0;font-size:.85rem;color:var(--text)}
+#playback .np-audio #volume{margin:0}
+#playback .np-diagnostics{margin-top:12px;font-size:.85rem}
+#playback .np-diagnostics #activityLog{margin-top:10px}
+@media(max-width:400px){#playback .np-transport{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
 #queuePanel{padding:14px;border:1px solid var(--border);border-top:3px solid var(--accent);background:var(--card)}
 #queuePanel .queue-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:8px;margin:8px 0;border:1px solid var(--line);border-radius:10px;background:var(--input)}
 #queuePanel .queue-toolbar button{min-height:44px}
@@ -2530,16 +2556,19 @@ __SC_ROOM_GLANCE__
 </section>
 <section id="playback" aria-labelledby="playbackHeading">
 <div class="room-heading"><h2 id="playbackHeading" tabindex="-1">Now Playing</h2><span id="state" class="muted">—</span></div>
-<p id="recoveryBanner" role="status" aria-live="polite" hidden></p><ol id="activityLog" aria-label="Activity" aria-live="off"></ol><p id="title" class="big">Nothing playing</p><p id="idleHint" class="field-hint">Nothing is playing yet. Choose something under Find something to play.</p><p id="nowDetails" class="muted" hidden></p><p id="receiver">Playing on: —</p>
+<p id="recoveryBanner" role="status" aria-live="polite" hidden></p><p id="title" class="big">Nothing playing</p><p id="idleHint" class="field-hint">Nothing is playing yet. Choose something under Find something to play.</p><p id="nowDetails" class="muted" hidden></p><p id="receiver">Playing on: —</p>
+<div class="np-timeline">
+<div class="row np-time-labels"><span id="elapsed">0:00</span><span id="duration">—</span></div>
 <progress id="progress" max="1" value="0" aria-label="Playback progress"></progress>
-<div class="row"><span id="elapsed">0:00</span><span id="duration">—</span></div>
-<label for="seek">Playback position</label><p id="seekHelp" class="field-hint">Seeking needs a connected TV or speaker and a known length.</p>
-<input id="seek" type="range" min="0" max="1" value="0" aria-describedby="seekHelp" title="Seek within the current film or track" disabled>
-<div class="actions"><button data-action="play_pause" title="Play or pause for everyone watching this TV or speaker">Play / pause</button><button class="secondary" data-action="stop" title="Stop playing on the TV or speaker">Stop</button><button class="secondary" data-action="previous" title="Go to the previous item for everyone">Previous</button><button class="secondary" data-action="next" title="Skip to the next item for everyone">Next</button></div>
-<div id="chapterRow" hidden><label for="chapterJump">Chapter</label><select id="chapterJump" disabled title="Jump to a chapter of the current film"></select></div><div id="audioTrackRow" hidden><label for="audioTrackJump">Soundtrack</label><select id="audioTrackJump" disabled title="Change the soundtrack on the current TV or speaker"></select></div><div id="subtitleTrackRow" hidden><label for="subtitleTrackJump">Subtitles</label><select id="subtitleTrackJump" disabled title="Choose an embedded subtitle track for the current film"></select></div><div class="actions" role="group" aria-label="Fine playback controls"><button id="seekBackTen" type="button" class="secondary" disabled aria-label="Seek back 10 seconds">−10 s</button><button id="seekForwardTen" type="button" class="secondary" disabled aria-label="Seek forward 10 seconds">+10 s</button><button id="toggleMute" type="button" class="secondary" disabled>Toggle mute</button><button id="subtitlesOpen" type="button" class="secondary">Subtitles</button><button id="pictureOpen" type="button" class="secondary" disabled>Picture</button></div>
-<label for="volume">TV or speaker volume</label><span class="field-hint" id="volumeHelp" hidden>Changes the volume on the TV or speaker, not this device.</span>
-<input id="volume" type="range" min="0" max="100" value="0" aria-describedby="volumeHelp" title="Change the TV or speaker volume" disabled><p id="volumeText" class="muted">—</p>
-<details class="help"><summary>Explain playback controls</summary><div class="help-body"><p><strong>Play / pause</strong> resumes or pauses the TV or speaker. <strong>Stop</strong> ends its current playback. <strong>Previous</strong> and <strong>Next</strong> change what everybody hears or sees.</p><p><strong>Seek</strong> changes the current position without changing the shared queue. If a control is dimmed, the TV or speaker is not ready or cannot do that.</p></div></details>
+<input id="seek" type="range" min="0" max="1" step="any" value="0" aria-label="Playback position" aria-describedby="seekHelp" title="Seek within the current film or track" disabled hidden>
+<p id="seekHelp" class="field-hint">Seeking needs a connected TV or speaker and a known length.</p>
+</div>
+<div class="actions np-transport" role="group" aria-label="Playback controls"><button data-action="play_pause" title="Play or pause for everyone watching this TV or speaker">Play / pause</button><button class="secondary" data-action="stop" title="Stop playing on the TV or speaker">Stop</button><button class="secondary" data-action="previous" title="Go to the previous item for everyone">Previous</button><button class="secondary" data-action="next" title="Skip to the next item for everyone">Next</button></div>
+<div id="chapterRow" hidden><label for="chapterJump">Chapter</label><select id="chapterJump" disabled title="Jump to a chapter of the current film"></select></div><div id="audioTrackRow" hidden><label for="audioTrackJump">Soundtrack</label><select id="audioTrackJump" disabled title="Change the soundtrack on the current TV or speaker"></select></div><div id="subtitleTrackRow" hidden><label for="subtitleTrackJump">Subtitles</label><select id="subtitleTrackJump" disabled title="Choose an embedded subtitle track for the current film"></select></div><div class="actions np-secondary" role="group" aria-label="Fine playback controls"><button id="seekBackTen" type="button" class="secondary" disabled aria-label="Seek back 10 seconds">−10 s</button><button id="seekForwardTen" type="button" class="secondary" disabled aria-label="Seek forward 10 seconds">+10 s</button><button id="toggleMute" type="button" class="secondary" disabled>Toggle mute</button><button id="subtitlesOpen" type="button" class="secondary">Subtitles</button><button id="pictureOpen" type="button" class="secondary" disabled>Picture</button></div>
+<div class="np-audio"><div class="row"><label for="volume">TV or speaker volume</label><p id="volumeText" class="muted">—</p></div><span class="field-hint" id="volumeHelp" hidden>Changes the volume on the TV or speaker, not this device.</span>
+<input id="volume" type="range" min="0" max="100" value="0" aria-describedby="volumeHelp" title="Change the TV or speaker volume" disabled></div>
+<details class="help np-diagnostics"><summary>Playback activity</summary><ol id="activityLog" aria-label="Activity" aria-live="off"></ol></details>
+<details class="help np-diagnostics"><summary>Explain playback controls</summary><div class="help-body"><p><strong>Play / pause</strong> resumes or pauses the TV or speaker. <strong>Stop</strong> ends its current playback. <strong>Previous</strong> and <strong>Next</strong> change what everybody hears or sees.</p><p><strong>Seek</strong> changes the current position without changing the shared queue. If a control is dimmed, the TV or speaker is not ready or cannot do that.</p></div></details>
 </section>
 <div class="home-actions" role="group" aria-label="Quick actions">
 <a class="home-action" id="homeUpload" href="#uploadCard" title="Send a file from this phone or computer to the room"><span class="home-icon" aria-hidden="true">⬆</span><strong>Upload or transfer</strong><span>Send a file from this device</span></a>
@@ -2862,6 +2891,8 @@ function expireSession(){
   if(window.scBootReady)window.scBootReady();
 }
 function clock(s){if(s==null||!Number.isFinite(s))return "--:--";s=Math.floor(Math.max(0,s));const h=Math.floor(s/3600),m=Math.floor((s%3600)/60),sec=s%60;return h?`${h}:${String(m).padStart(2,"0")}:${String(sec).padStart(2,"0")}`:`${m}:${String(sec).padStart(2,"0")}`}
+// Format only recognisable dot-separated episode release names; preserve original in tooltip.
+function nowPlayingTitle(title){const text=String(title||"");const match=/^(.+?)\.S(\d{2,3})E(\d{2,3})\.(?:\d{3,4}p|WEB(?:Rip|-DL)|HDTV|BluRay|DVDRip)(?:[.\s-]|$)/i.exec(text);return match&&match[1].includes(".")?match[1].replace(/\./g," ")+" · S"+match[2]+" E"+match[3]:text}
 function projectPosition(s,ageMs,sinceMs){const p=Number(s.position),d=Number(s.duration),dur=Number.isFinite(d)&&d>0?d:0;if(!Number.isFinite(p)||p<0)return 0;if(s.state!=="PLAYING")return dur?Math.min(p,dur):p;const rate=s.rate,speed=typeof rate==="number"&&Number.isFinite(rate)&&rate>=0.05&&rate<=4?rate:1;const lead=Math.min(Math.max(0,Number(ageMs)||0)+Math.max(0,Number(sinceMs)||0),21600000)/1000,v=p+lead*speed;return dur?Math.min(v,dur):v}
 let playhead=null,paintedAt=-1,playheadTimer=null;
 function stopPlayhead(){if(playheadTimer!==null){clearTimeout(playheadTimer);playheadTimer=null}}
@@ -2869,7 +2900,7 @@ function schedulePlayhead(){
   if(playheadTimer!==null||!playhead||document.hidden||!csrf||stalePage||playhead.s.state!=="PLAYING")return;
   const duration=Number(playhead.s.duration)||0;
   if(duration>0&&paintedAt>=duration)return;
-  playheadTimer=setTimeout(()=>{playheadTimer=null;if(document.hidden||!csrf||stalePage)return;paintPlayhead();schedulePlayhead()},200);
+  playheadTimer=setTimeout(()=>{playheadTimer=null;if(document.hidden||!csrf||stalePage)return;paintPlayhead();schedulePlayhead()},duration>0?33:250);
 }
 function trackPlayhead(s){
   // Refresh the authoritative anchor, not the timer. Frequent SSE snapshots
@@ -2880,7 +2911,7 @@ function trackPlayhead(s){
   if(s.state!=="PLAYING"||document.hidden||!csrf||stalePage||(duration>0&&paintedAt>=duration))stopPlayhead();
   else schedulePlayhead();
 }
-function paintPlayhead(){if(!playhead)return;const pos=projectPosition(playhead.s,playhead.age,performance.now()-playhead.at);const dur=Number(playhead.s.duration)||0;if(Math.abs(pos-paintedAt)<0.2&&!(dur>0&&pos>=dur&&paintedAt<dur))return;paintedAt=pos;const value=Math.min(pos,dur||pos),pr=$("progress");if(dur>0||playhead.s.state!=="PLAYING"){if(pr.value!==value||pr.hasAttribute?.("value")===false)pr.value=value}if(!editingControls.has("seek")){const elapsed=$("elapsed"),seek=$("seek"),label=clock(pos);if(elapsed.textContent!==label)elapsed.textContent=label;if(Number(seek.value)!==value)$("seek").value=value}}
+function paintPlayhead(){if(!playhead)return;const pos=projectPosition(playhead.s,playhead.age,performance.now()-playhead.at);const dur=Number(playhead.s.duration)||0;if(Math.abs(pos-paintedAt)<(dur>0?0.03:0.2)&&!(dur>0&&pos>=dur&&paintedAt<dur))return;paintedAt=pos;const value=Math.min(pos,dur||pos),pr=$("progress");if(dur>0||playhead.s.state!=="PLAYING"){if(pr.value!==value||pr.hasAttribute?.("value")===false)pr.value=value}if(!editingControls.has("seek")){const elapsed=$("elapsed"),seek=$("seek"),label=clock(pos);if(elapsed.textContent!==label)elapsed.textContent=label;if(Number(seek.value)!==value)$("seek").value=value}}
 let queueRenderKey=null,queuePressed=false,deferredQueue=null,queueState=[],queueLimit=100,queueTotal=0;
 const selectedQueueIds=new Set();
 let queueBulkRemoving=false;
@@ -3683,7 +3714,7 @@ function applyStatus(d){
     {const rb=$("recoveryBanner"),r=s.recovery;if(rb){const on=!!(r&&r.show);rb.hidden=!on;rb.dataset.level=on?r.level:"";rb.textContent=on?r.title+" — "+r.detail:""}}
     monitorText("state",playbackFeedback(s)||(!s.active&&s.preparing?"Preparing playback":s.state_label||"State unavailable"));
     const titleCopy=s.active?(s.title||"Media title unavailable"):s.preparing?"Preparing playback…":"Nothing playing";
-    monitorText("title",titleCopy);monitorText("glanceTitle",titleCopy);
+    monitorText("title",nowPlayingTitle(titleCopy));const titleNode=$("title");if(titleNode.title!==titleCopy)titleNode.title=titleCopy;monitorText("glanceTitle",nowPlayingTitle(titleCopy));
     {const h=$("idleHint");if(h)h.hidden=!!(s.active||s.preparing)||["OFFLINE","ERROR","UNKNOWN","EXTERNAL"].includes(String(s.state||"").toUpperCase())}
     {const d=$("nowDetails"),parts=[];if(s.active&&typeof s.media_details==="string"&&s.media_details)parts.push(s.media_details);if(s.active&&typeof s.media_size==="string"&&s.media_size)parts.push(s.media_size);const t=parts.join(" · ");if(d){d.textContent=t;d.hidden=!t}}
     const receiverCopy=(s.receiver||"—")+(s.active&&mediaKindLabel(s.media_kind)?" · "+mediaKindLabel(s.media_kind):"");
@@ -3703,7 +3734,11 @@ function applyStatus(d){
       if(seek.disabled!==(!s.can_seek||!duration))seek.disabled=!s.can_seek||!duration;
       const label=clock(position);if(elapsed.textContent!==label)elapsed.textContent=label;
     }
-    const length=typeof s.length_label==="string"&&s.length_label?s.length_label:(duration>0?clock(duration):(s.active?"length not reported":"—"));
+    const seekable=!!s.can_seek&&duration>0;
+    seek.hidden=!seekable;pr.hidden=seekable;
+    const seekHelp=$("seekHelp");seekHelp.hidden=seekable||!s.active;
+    if(!seekHelp.hidden)monitorText("seekHelp",duration>0?"Position is read-only for this playback session.":"Source duration unavailable; seeking is disabled.");
+    const length=duration>0?clock(duration):(typeof s.length_label==="string"&&s.length_label?s.length_label:(s.active?"length not reported":"—"));
     if(durationText.textContent!==length)durationText.textContent=length;
     trackPlayhead(s);
     if(!editingControls.has("volume")){
