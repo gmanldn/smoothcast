@@ -286,7 +286,8 @@ class DeviceDiscoveryController:
         w._detect_external()
         if w.external and info:
             title, _size = playback_state.external_media_labels(info)
-            details = playback_state.external_details(info)
+            details = playback_state.external_details(
+                info, length_label=getattr(w, "_external_duration_label", None))
             if w.np_title.get_text() != title:
                 w.np_title.set_text(title)
             if details and w.np_meta.get_text() != details:
@@ -449,11 +450,14 @@ class DeviceDiscoveryController:
             w._poll_device()
 
     def _detect_external(self) -> None:
+        import external_duration_observation as observation
+
         w = self.w
         info = w.device_info
         idle = (w.device_state in {"OFFLINE", "IDLE", "UNKNOWN"}
                 or w._join_slate_showing(info))  # our own idle slate is not user playback (#420)
         if idle:
+            observation.reset_window(w)
             w._external_runtime = None
             w._external_display_clock = None
             if w.external:
@@ -471,13 +475,16 @@ class DeviceDiscoveryController:
                     playback_state.hls_session_matches(
                         info, state.stream_url, state.title,
                     )):
+                observation.reset_window(w)
                 w.external = False  # Exact saved HLS URL; encoder may be done.
                 return
             if (state.mode == "direct" and
                     playback_state.direct_session_matches(info, state.title)):
+                observation.reset_window(w)
                 w.external = False
                 return
             if state.mode not in {"transcode", "direct"} and w.session.active():
+                observation.reset_window(w)
                 w.external = False
                 return
         # A matching port, title or playlist suffix is NOT ownership proof.
@@ -491,7 +498,12 @@ class DeviceDiscoveryController:
         w.external = True
         w.tracker.clear()
         w._external_runtime = None
-        clock = playback_state.external_display_clock(info, w.device_state)
+        metadata, generation = observation.observe_window(w, info, submit=Async.run)
+        clock = playback_state.external_display_clock(info, w.device_state, metadata,
+                                                      generation=generation)
+        total, provenance = playback_state.external_display_duration(info, metadata,
+                                                                     generation=generation)
+        w._external_duration_label = observation.label(info, total, provenance)
         w._external_display_clock = clock
         # Paint the first receiver sample immediately, including paused media.
         # The separate display clock never makes the external stream seekable.
@@ -499,14 +511,14 @@ class DeviceDiscoveryController:
             title, size = playback_state.external_media_labels(info)
             w.np_title.set_text(title)
             w.np_title.set_tooltip_text(title)
-            length = fmt_time(clock.duration) if clock.duration else "not reported by the source"
+            length = w._external_duration_label
             w.np_meta.set_text(f"{size} · Length: {length} · External stream")
         if hasattr(w, "seekbar"):
             position = clock.value()
             w.seekbar.set_state(position, clock.duration, None, unknown_length=position is not None)
             if not getattr(w.seekbar, "scrubbing", False):
                 w.elapsed_label.set_text(fmt_time(position))
-                w.remaining_label.set_text(playback_state.external_length_label(info))
+                w.remaining_label.set_text(w._external_duration_label)
 
     def _device(self) -> str:
         w = self.w
