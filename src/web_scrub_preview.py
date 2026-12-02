@@ -21,6 +21,9 @@ MAX_FRAMES = 48
 SLOT_SECONDS = 2.0
 NEARBY_SECONDS = 6.0
 FAILURE_BACKOFF = 2.0
+# Background backfill cadence: one coarse still every five seconds (#2071).
+PREFETCH_SECONDS = 5.0
+PREFETCH_MAX_FAILURES = 3
 
 
 @dataclass(frozen=True)
@@ -57,6 +60,9 @@ class ScrubPreview:
         self._generation = 0
         self._busy = False
         self._retry_at = 0.0
+        self._prefetch = False
+        self._prefetch_at = 0.0
+        self._prefetch_failures = 0
         self._frames: OrderedDict[float, Frame] = OrderedDict()
 
     def set_source(self, source: Source | None) -> None:
@@ -72,6 +78,9 @@ class ScrubPreview:
                 self._generation += 1
                 self._frames.clear()
                 self._retry_at = 0.0
+                self._prefetch = False
+                self._prefetch_at = 0.0
+                self._prefetch_failures = 0
 
     def request(self, session_id: str, position: float, *, exact: bool = False,
                 allow_decode: bool = True) -> Frame | None:
@@ -105,7 +114,7 @@ class ScrubPreview:
             generation = self._generation
         try:
             self._start(lambda: self._finish(source, generation, target))
-        except Exception:
+        except Exception:  # noqa: BLE001 - rejected admission defers, never breaks the caller
             with self._lock:
                 self._busy = False
                 if generation == self._generation:
@@ -113,15 +122,66 @@ class ScrubPreview:
         with self._lock:
             return fallback if generation == self._generation else None
 
-    def _finish(self, source: Source, generation: int, target: float) -> None:
+    def prefetch(self, position: float = 0.0) -> None:
+        """Backfill coarse stills in the background from ``position`` onwards.
+
+        Called by the trusted owner once a verified seekable source is playing.
+        At most one decode is in flight and the walk stops at the source end,
+        when the bounded cache is full, after repeated failures, or as soon as
+        the source or generation changes. It never blocks and starts no thread
+        here: every step uses the injected lazy-worker admission.
+        """
+        if type(position) not in (int, float) or not math.isfinite(position) or position < 0:
+            position = 0.0
+        with self._lock:
+            source = self._source
+            if source is None:
+                self._prefetch = False
+                return
+            self._prefetch = True
+            self._prefetch_at = math.floor(position / PREFETCH_SECONDS) * PREFETCH_SECONDS
+            self._prefetch_failures = 0
+            generation = self._generation
+        self._prefetch_step(source, generation)
+
+    def stop_prefetch(self) -> None:
+        """Stop the background walk; frames already decoded stay cached."""
+        with self._lock:
+            self._prefetch = False
+
+    def _prefetch_step(self, source: Source, generation: int) -> None:
+        """Schedule one more background slot, if the walk is still valid."""
+        with self._lock:
+            while True:
+                if (not self._prefetch or generation != self._generation
+                        or self._source != source or self._busy
+                        or len(self._frames) >= MAX_FRAMES):
+                    return
+                target = self._prefetch_at
+                if target >= source.duration:
+                    self._prefetch = False
+                    return
+                if target not in self._frames:
+                    break
+                self._prefetch_at = target + PREFETCH_SECONDS
+            self._busy = True
+        try:
+            self._start(lambda: self._finish(source, generation, target, prefetch=True))
+        except Exception:  # noqa: BLE001 - a rejected admission stops the walk, never the caller
+            with self._lock:
+                self._busy = False
+                self._prefetch = False
+
+    def _finish(self, source: Source, generation: int, target: float, *,
+                prefetch: bool = False) -> None:
         image = None
         try:
             with self._lock:
                 if generation != self._generation:
                     return
             image = self._decoder(source, target)
-        except Exception:
-            pass  # a preview failure must not affect casting
+        except Exception:  # noqa: BLE001 - a preview decode failure must never affect casting
+            pass
         finally:
             with self._lock:
                 self._busy = False
@@ -132,5 +192,17 @@ class ScrubPreview:
                         self._frames.move_to_end(target)
                         while len(self._frames) > MAX_FRAMES:
                             self._frames.popitem(last=False)
+                        if prefetch:
+                            self._prefetch_failures = 0
+                            self._prefetch_at = target + PREFETCH_SECONDS
                     else:
                         self._retry_at = self._clock() + FAILURE_BACKOFF
+                        if prefetch:
+                            self._prefetch_failures += 1
+                            if self._prefetch_failures >= PREFETCH_MAX_FAILURES:
+                                self._prefetch = False
+                            else:
+                                self._prefetch_at = target + PREFETCH_SECONDS
+                resume = generation == self._generation and self._prefetch
+        if resume:
+            self._prefetch_step(source, generation)
