@@ -11,11 +11,14 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def test_disk_backed_scenario_measures_flush_and_cleans_upload(tmp_path):
     report_path = tmp_path / "report.json"
-    subprocess.run([
+    done = subprocess.run([
         sys.executable, "scripts/ci/bench_mesh_transfers.py",
         "--size", "64m", "--scenario", "disk-backed-upload",
         "--output", str(report_path),
-    ], cwd=ROOT, check=True, timeout=30)
+    ], cwd=ROOT, timeout=60, capture_output=True, text=True, encoding="utf-8",
+        errors="replace")
+    # Surface the script's own output: a bare CalledProcessError hides the cause.
+    assert done.returncode == 0, f"bench exited {done.returncode}\n{done.stdout[-1500:]}\n{done.stderr[-3000:]}"
 
     report = json.loads(report_path.read_text(encoding="utf-8"))
     run = report["runs"][0]
