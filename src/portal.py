@@ -4499,7 +4499,8 @@ function commitSeekPreview(){
 }
 $("seek").addEventListener("pointerdown",()=>{seekCanceled=false});
 $("seek").addEventListener("input",()=>{
-  if(!seekCanceled){$("elapsed").textContent=clock(Number($("seek").value));scrubAt(Number($("seek").value));}
+  if(!seekCanceled)$("elapsed").textContent=clock(Number($("seek").value));
+  if(!seekCanceled)scrubAt(Number($("seek").value));
 });
 $("seek").addEventListener("pointercancel",cancelSeekPreview);
 $("seek").addEventListener("keydown",event=>{
