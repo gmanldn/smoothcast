@@ -35,9 +35,10 @@ ALLOWED = {
     # Receiver memory keeps a pre-parse byte cap plus nested digest validation;
     # its semantic quarantine and read-modify-write need a bounded Store hook.
     "receiver_memory.py": 2,
-    # 2 = Store write + quarantine; 2 = replace_bytes/quarantine, the one audited
-    # primitive for exact-byte records (share ledger, journal mark, liveness #2163).
-    "store.py": 4,
+    # 1 = _replace, the one Windows sharing-violation retry that every Store
+    # write goes through (#2142); 2 = the quarantine renames in replace_bytes and
+    # Store._load, the audited primitive for exact-byte records (#2163).
+    "store.py": 3,
     "streamer_generation.py": 1,
     "subtitle_encoding.py": 1,
 }
