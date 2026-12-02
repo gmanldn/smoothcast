@@ -12,6 +12,10 @@ MAX_TARGETS = 32
 MAX_ADDRESS = 64
 
 
+def _value(cfg: dict, key: str):
+    return cfg.get(key)
+
+
 def remember_manual_target(cfg: dict, address: object) -> str:
     """Validate *address* and make it the selected saved Cast target; returns it.
 
@@ -24,7 +28,7 @@ def remember_manual_target(cfg: dict, address: object) -> str:
         target = cast_contract.validate_manual_target(address)
     except ValueError as exc:
         raise ValueError("Enter a valid private IPv4 address for a Google Cast receiver.") from exc
-    saved = cfg.get("cast_targets")
+    saved = _value(cfg, "cast_targets")
     targets = list(saved) if isinstance(saved, list) else []
     if target not in targets:
         targets.append(target)
@@ -56,7 +60,8 @@ def apply(w, payload: dict) -> dict:
         try:
             target = remember_manual_target(w.cfg, payload.get("address"))
         except ValueError as exc:
-            raise PortalRequestError(400, str(exc)) from exc
+            raise PortalRequestError(
+                400, "Enter a valid private IPv4 address for a Google Cast receiver.") from exc
         import config_persistence
         config_persistence.save_config(w.cfg)
         w._scan_done(w.devices)
