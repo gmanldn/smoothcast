@@ -38,8 +38,15 @@ name the tracking issue. Browser controls are named by `#id` or by the
 - The browser can toggle captions, adjust subtitle timing, choose the soundtrack
   and pick a specific embedded subtitle track (`#subtitleTrackJump`), and it has
   a colour panel (`#pictureOpen`) for brightness, contrast, saturation and hue.
-  Video adjustments beyond colour (rotation, speed) and audio delay/sync stay
-  host-side until a fenced envelope exists for them (#635).
+  Lip-sync now has a fenced envelope as well: `audio_delay` (`src/actions.py`,
+  validated and dispatched by `src/portal_commands.py`) steps the per-film audio
+  timing 50 ms earlier or later (or resets it), and the room status document
+  publishes `can_adjust_audio_delay`, so a browser client can fix drift without
+  the desktop (#2036). The room-page buttons are the remaining slice; until they
+  land, the desktop's Audio delay menu items and Shift+G/Shift+H stay the only
+  in-UI control.
+- Video adjustments beyond colour (rotation, speed) still stay host-side until a
+  fenced envelope exists for them (#635).
 - Audio processing is a shared on/off preference (`#musicAutogain`) with no live
   meter or per-band control; the desktop meters stay host-side (#635).
 - Local preview stays desktop-only: the browser must not mirror the host screen.
