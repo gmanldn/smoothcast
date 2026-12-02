@@ -51,6 +51,9 @@ import portal_media
 import portal_mesh_http
 import portal_update_http
 import portal_mesh_panel
+import portal_network_panel
+import portal_pool
+import portal_pool_panel
 import portal_queue_http
 import portal_browser_ranges
 import portal_preview
@@ -158,6 +161,7 @@ def page_build() -> str:
     """Version plus the served page's hash, never a duplicated release constant."""
     return version.__version__ + "-" + hashlib.sha256(
         (_HTML + portal_screen_page.panel_html() + portal_mesh_panel.panel_html()
+         + portal_network_panel.panel_html() + portal_pool_panel.panel_html()
          + shortcut_map.browser_json()).encode("utf-8")
     ).hexdigest()[:12]
 
@@ -167,7 +171,9 @@ def _page(*, room_name: object = None, pin_required: bool | None = None) -> byte
     # visibility must follow the rest of the authenticated room controls.
     dashboard_close = '</div>\n<dialog id="shortcutsHelp"'
     markup = _HTML.replace("<!--SC_MESH_DETAILS-->", portal_mesh_panel.panel_html(), 1)
-    markup = markup.replace(dashboard_close, portal_screen_page.panel_html() + dashboard_close, 1)
+    markup = markup.replace("<!--SC_NETWORK_PANEL-->", portal_network_panel.panel_html(), 1)
+    markup = markup.replace(dashboard_close, portal_screen_page.panel_html()
+                            + portal_pool_panel.panel_html() + dashboard_close, 1)
     markup = (markup.replace("__SC_BUILD__", page_build())
             .replace("__SC_VERSION__", version.identity_label())
             .replace("<!--SC_DEMO-->", _demo_badge())
@@ -1317,7 +1323,15 @@ class _Handler(BaseHTTPRequestHandler):
         "session": lambda self, path: self._get_session(),
         "settings": lambda self, path: self._get_host_settings(),
         "status": lambda self, path: self._get_status(),
+        "pool": lambda self, path: self._pool_read(path),
+        "network": lambda self, path: self._pool_read(path),
     }
+
+    def _pool_read(self, path: str) -> None:
+        """Media pool and network facts for paired room members (#2093)."""
+        if not self._authorized(path, "GET") or self._throttle("read"):
+            return
+        portal_pool.get(self, path)
 
     def do_GET(self) -> None:  # noqa: N802
         path = self._path()
@@ -1429,6 +1443,7 @@ class _Handler(BaseHTTPRequestHandler):
                 if not self.server.session_key_active(key):
                     self.server.uploads.revoke_owner_keys({key})
                     return self._error(403, guest_messages.ACCESS_REMOVED)
+                portal_pool.note_started(self.server, created.get("id"), token)
             except PortalRequestError as exc:
                 return self._exception_error(exc)
             except portal_uploads.UploadError as exc:
@@ -1480,6 +1495,7 @@ class _Handler(BaseHTTPRequestHandler):
                             self._cookie_token() or "", upload_id, accepted=False)
                         raise PortalRequestError(503, "SmoothCast could not start this upload") from exc
                     self.server.uploads.finish_dispatch(token, upload_id, accepted=True)
+                portal_pool.note_finished(self.server, upload_id, complete=True)
                 message = ("Added to the shared queue." if queue_only else
                            "Upload received; playback request accepted.")
                 return self._send(202, {"ok": True, "message": message, "queue_only": queue_only})
@@ -1495,6 +1511,8 @@ class _Handler(BaseHTTPRequestHandler):
             body = self._body(allow_queue_batch=handler_name == "action")
         except PortalRequestError as exc:
             return self._exception_error(exc)
+        if handler_name == "pool_action":
+            return portal_pool.post(self, body)
         if handler_name == "login":
             pin = body.get("pin")
             if not isinstance(pin, str):
@@ -1826,6 +1844,7 @@ class _Handler(BaseHTTPRequestHandler):
             return self._error(503, guest_messages.UPLOAD_STORAGE_UNAVAILABLE)
         try:
             self.server.uploads.cancel(self._cookie_token() or "", upload_id)
+            portal_pool.note_finished(self.server, upload_id, complete=False)
             return self._send(200, {"ok": True})
         except portal_uploads.UploadError as exc:
             return self._exception_error(exc)
@@ -2287,11 +2306,13 @@ main{padding-top:6px}
 #dashboard[data-room-blade="screensPanel"]>:not(nav):not(#errorDash):not(#screensPanel),
 #dashboard[data-room-blade="meshPanel"]>:not(nav):not(#errorDash):not(#meshPanel),
 #dashboard[data-room-blade="findPanel"]>:not(nav):not(#errorDash):not(#findPanel),
+#dashboard[data-room-blade="mediaPanel"]>:not(nav):not(#errorDash):not(#mediaPanel),
 #dashboard[data-room-blade="advancedPanel"]>:not(nav):not(#errorDash):not(#advancedPanel){display:none}
 #dashboard:not([data-room-blade])>:not(nav):not(#errorDash):not(#homePanel){display:none}
 #dashboard[data-room-blade]>#findPanel,#dashboard[data-room-blade]>#advancedPanel{grid-column:1/-1}
 #dashboard[data-room-blade]>#queuePanel{grid-column:1/-1}
 #dashboard[data-room-blade]>#homePanel,#dashboard[data-room-blade]>#peoplePanel,#dashboard[data-room-blade]>#screensPanel,#dashboard[data-room-blade]>#meshPanel{grid-column:1/-1}
+#dashboard>#mediaPanel{grid-column:1/-1}
 #dashboard nav a[aria-current="page"]{border-color:var(--accent);font-weight:750}
 #dashboard section,#advancedPanel{scroll-margin-top:calc(var(--bar-h) + 70px)}
 section,.welcome,#advancedPanel{border-radius:var(--r-lg);border:1px solid var(--line);box-shadow:0 1px 0 color-mix(in srgb,var(--text) 6%,transparent) inset,0 14px 34px var(--shadow)}
@@ -2830,7 +2851,7 @@ __SC_ROOM_GLANCE__
 </section>
 </section></div>
 <section id="hostStorageReadout" aria-labelledby="hostStorageHeading" hidden><h3 id="hostStorageHeading">Upload storage on this computer</h3><p>New room uploads are saved in <code id="hostStoragePath"></code>.</p></section><p>Every desktop Preference is available to the room host; guests see this read-only map. Host file locations stay on the computer.</p><div class="preference-catalog">__SC_SETTINGS_CATALOG__</div></section>
-<section id="meshPanel" aria-labelledby="meshTitle"><h2 id="meshTitle" tabindex="-1">Mesh</h2><p class="section-desc">Live room and network activity, transfers, playback targets, connected computers and mesh health in one place.</p><p id="meshAvailability" class="field-hint" role="status">Checking mesh availability…</p><section id="localLivePanel" aria-labelledby="localLiveHeading"><h2 id="localLiveHeading" tabindex="-1">This room · live activity</h2><p class="section-desc">Local activity remains available even when the mesh service is offline.</p><div class="advanced-grid"><section aria-labelledby="livePlaybackHeading"><h3 id="livePlaybackHeading">Current playback</h3><p id="liveRoomTarget">TV or speaker status unavailable</p><p id="liveRoomPlayback">Playback state unavailable</p><div class="quick-links"><a href="#playback">Playback controls</a><a href="#queuePanel">Shared queue</a><a href="#uploadCard">Transfer monitor</a></div></section><section aria-label="Recent room activity"><h3 style="margin:18px 0 8px;font-size:1rem">Recent activity</h3><label for="activityFilter" class="muted">Show</label> <select id="activityFilter" aria-controls="activity"><option value="all">Everything</option><option value="playback">Playback</option><option value="queue">Up Next</option><option value="people">People</option><option value="problems">Problems</option></select><p id="activityEmpty" class="muted" hidden>Nothing here yet for this filter.</p><div id="activity" class="activity" role="log" aria-live="polite" aria-relevant="additions" aria-label="Room activity"></div></section><section aria-labelledby="peerHeading"><h3 id="peerHeading">Other SmoothCast computers</h3><p class="section-desc">Open another SmoothCast computer's room to switch to it. It has its own House PIN and settings; seeing it here does not give you access.</p><ul id="peers"><li class="empty">No other SmoothCast computers found</li></ul></section>
+<section id="meshPanel" aria-labelledby="meshTitle"><h2 id="meshTitle" tabindex="-1">Mesh</h2><p class="section-desc">Live room and network activity, transfers, playback targets, connected computers and mesh health in one place.</p><p id="meshAvailability" class="field-hint" role="status">Checking mesh availability…</p><!--SC_NETWORK_PANEL--><section id="localLivePanel" aria-labelledby="localLiveHeading"><h2 id="localLiveHeading" tabindex="-1">This room · live activity</h2><p class="section-desc">Local activity remains available even when the mesh service is offline.</p><div class="advanced-grid"><section aria-labelledby="livePlaybackHeading"><h3 id="livePlaybackHeading">Current playback</h3><p id="liveRoomTarget">TV or speaker status unavailable</p><p id="liveRoomPlayback">Playback state unavailable</p><div class="quick-links"><a href="#playback">Playback controls</a><a href="#queuePanel">Shared queue</a><a href="#uploadCard">Transfer monitor</a></div></section><section aria-label="Recent room activity"><h3 style="margin:18px 0 8px;font-size:1rem">Recent activity</h3><label for="activityFilter" class="muted">Show</label> <select id="activityFilter" aria-controls="activity"><option value="all">Everything</option><option value="playback">Playback</option><option value="queue">Up Next</option><option value="people">People</option><option value="problems">Problems</option></select><p id="activityEmpty" class="muted" hidden>Nothing here yet for this filter.</p><div id="activity" class="activity" role="log" aria-live="polite" aria-relevant="additions" aria-label="Room activity"></div></section><section aria-labelledby="peerHeading"><h3 id="peerHeading">Other SmoothCast computers</h3><p class="section-desc">Open another SmoothCast computer's room to switch to it. It has its own House PIN and settings; seeing it here does not give you access.</p><ul id="peers"><li class="empty">No other SmoothCast computers found</li></ul></section>
 <section id="networkActivity" aria-labelledby="networkHeading"><h3 id="networkHeading">On your network</h3><p class="section-desc">Shows what is playing on other TVs and speakers in your home, updated every 15 seconds. Nothing here controls them.</p><p id="networkActivitySummary" class="muted" role="status" aria-live="polite">Looking for other TVs and speakers…</p><ul id="networkActivityRows"><li>Nothing is playing on other TVs or speakers</li></ul></section>
 </div></section><!--SC_MESH_DETAILS--></section></div>
 <dialog id="shortcutsHelp" aria-labelledby="shortcutsHeading"><h2 id="shortcutsHeading">Keyboard shortcuts</h2><p>Available when you are not typing in a field.</p><ul id="shortcutsList"></ul><button id="shortcutsClose" type="button">Close</button></dialog></main>
@@ -3836,7 +3857,7 @@ function applyStatus(d){
     // Mesh and room observations are read-only and must remain live during a
     // pending local playback command, just like the shared contribution queue.
     renderRoom(s.room);renderPeers(s.peers,s.peer_discovery_available);
-    window.scRenderMeshRoom&&window.scRenderMeshRoom(s);renderNetworkActivity(s.network_activity);
+    window.scRenderMeshRoom&&window.scRenderMeshRoom(s);window.scRenderNetwork&&window.scRenderNetwork(s);renderNetworkActivity(s.network_activity);
     if(busy)return true;
     applyAccentPreset(s.accent);shortcutState=s;renderExtraTransport(s);
     renderPlaybackToggle(s.state);
@@ -5791,7 +5812,7 @@ function syncMediaSession(s){
   const still=()=>typeof matchMedia==="function"&&matchMedia("(prefers-reduced-motion: reduce)").matches;
   function syncRoomBlade(navigate=false){
     const target=$(location.hash.slice(1));
-    const blade=target&&dash.contains(target)&&target.closest("#homePanel,#queuePanel,#findPanel,#peoplePanel,#screensPanel,#meshPanel,#advancedPanel");
+    const blade=target&&dash.contains(target)&&target.closest("#homePanel,#queuePanel,#findPanel,#mediaPanel,#peoplePanel,#screensPanel,#meshPanel,#advancedPanel");
     const selected=blade?blade.id:"";
     const previous=dash.getAttribute("data-room-blade")||"";
     if(selected)dash.setAttribute("data-room-blade",selected);

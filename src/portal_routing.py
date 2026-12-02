@@ -90,6 +90,9 @@ ROUTES: tuple[Route, ...] = (
     _post("/api/screens/", "screen_command", prefix=True, throttle="mutation", body_schema="debt"),
     _delete("/api/screens/", "screen_delete", prefix=True, throttle="mutation", body_schema="none"),
     _get("/api/media/", "media", prefix=True),
+    _get("/api/pool", "pool", throttle="read"),
+    _post("/api/pool", "pool_action", throttle="mutation", body_schema="PoolAction"),
+    _get("/api/network", "network", throttle="read"),
     _get("/screen", "screen_page", auth=False),
 )
 

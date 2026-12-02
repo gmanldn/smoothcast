@@ -190,6 +190,88 @@ class MeshLibrary:
         return {"origin": origin, "folder": folder, "path": library_browse.clean_path(path).rstrip("/"),
                 "dirs": dirs, "items": items, "next": nxt}
 
+    # -- the Media pane's pooled listing (#2093) ---------------------------
+    POOL_PAGE = 120
+    POOL_MAX_OFFSET = 20000
+    _POOL_COLS = "content_key, kind, title, sort_title, artist, album, show, duration, size"
+
+    def pool(self, kind: str | None = None, offset: int = 0, limit: int = POOL_PAGE,
+             text: str = "") -> dict:
+        """Every shared file known on this computer or a peer replica, by title.
+
+        One row per content key with every copy that holds it, online or not.
+        Read-only and bounded; titles and relative facts only, never a path.
+        """
+        limit = max(1, min(int(limit), self.POOL_PAGE))
+        offset = max(0, min(int(offset), self.POOL_MAX_OFFSET))
+        want = offset + limit + 1
+        where, args = [], []
+        if kind in ("video", "music"):
+            where.append("kind = ?")
+            args.append(kind)
+        needle = " ".join(str(text or "").split())[:80]
+        if needle:
+            where.append("title LIKE ? ESCAPE '\\'")
+            args.append("%" + needle.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%")
+        shared = [f for f in self.indexer._folders if f.shared]
+        merged: dict[str, dict] = {}
+        counts: dict[str, int] = {}
+
+        def add(row, copy) -> None:
+            key = row[0]
+            item = merged.get(key)
+            if item is None:
+                item = merged[key] = {
+                    "id": key, "kind": row[1], "title": row[2], "sort": row[3] or "",
+                    "artist": row[4], "album": row[5], "show": row[6],
+                    "duration": row[7], "size": row[8], "copies": []}
+            item["copies"].append(copy)
+
+        if shared:
+            marks = ",".join("?" * len(shared))
+            scope = [f"folder_id IN ({marks})", *where]
+            scope_args = [f.id for f in shared] + args
+            with self.indexer._lock:
+                rows = self.indexer._conn.execute(
+                    f"SELECT {self._POOL_COLS} FROM entries WHERE {' AND '.join(scope)} "
+                    "ORDER BY sort_title LIMIT ?", [*scope_args, want]).fetchall()
+                for found_kind, count in self.indexer._conn.execute(
+                        f"SELECT kind, COUNT(*) FROM entries WHERE folder_id IN ({marks}) GROUP BY kind",
+                        [f.id for f in shared]).fetchall():
+                    counts[found_kind] = counts.get(found_kind, 0) + count
+            for row in rows:
+                add(row, {"origin": "local", "origin_name": "This computer", "online": True})
+        origins = self._origins()
+        with self._lock:
+            rows = self.store.conn.execute(
+                f"SELECT origin_id, {self._POOL_COLS} FROM rentries"
+                + (f" WHERE {' AND '.join(where)}" if where else "")
+                + " ORDER BY sort_title LIMIT ?", [*args, want]).fetchall()
+            for found_kind, count in self.store.conn.execute(
+                    "SELECT kind, COUNT(*) FROM rentries GROUP BY kind").fetchall():
+                counts[found_kind] = counts.get(found_kind, 0) + count
+        for row in rows:
+            info = origins.get(row[0])
+            if info is not None:
+                add(row[1:], federated_search._copy(row[0], info))
+        ordered = sorted(merged.values(), key=lambda item: (item["sort"].casefold(), item["id"]))
+        page = ordered[offset:offset + limit]
+        for item in page:
+            del item["sort"]
+        return {"items": page, "counts": counts,
+                "next": offset + limit if len(ordered) > offset + limit else None}
+
+    def known_copy(self, key: str) -> dict | None:
+        """Title and holder of a replicated item, whether or not its computer is online."""
+        with self._lock:
+            row = self.store.conn.execute(
+                "SELECT r.title, r.origin_id, o.name FROM rentries r JOIN origins o "
+                "ON o.origin_id = r.origin_id WHERE r.content_key = ? "
+                "ORDER BY o.last_seen_at DESC LIMIT 1", (key,)).fetchone()
+        if row is None:
+            return None
+        return {"title": row[0], "origin": row[1], "origin_name": row[2] or "Another computer"}
+
     @property
     def cache_dir(self) -> Path:
         base = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")

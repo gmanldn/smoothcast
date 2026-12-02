@@ -101,6 +101,14 @@ PATHS: dict[str, dict] = {
     "/api/mesh/profiles": {"get": _op("Per-node hardware profiles for the mesh panel", tag="mesh")},
     "/api/mesh/diagram.svg": {"get": _op("Rendered mesh diagram", content="image/svg+xml",
                                          tag="mesh")},
+    "/api/pool": {
+        "get": _op("Media known to the room: shared libraries, earlier uploads and unfinished shares",
+                   params=[_p("kind", desc="video, music, pictures or other"), _p("q"), _p("cursor")],
+                   tag="search"),
+        "post": _op("Ask for a file again, note a wanted library item, or queue an earlier upload",
+                    csrf=True, method_body="PoolAction", tag="search")},
+    "/api/network": {"get": _op("This computer's measured LAN link and discovered SmoothCast computers",
+                                tag="mesh")},
     "/api/update": {"get": _op("One-click update availability (host only)"),
                     "post": _op("Start the one-click update (host only)", csrf=True)},
     "/api/browser-source/{id}/poll": {"get": _op(
@@ -191,6 +199,8 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str | None] = {
     ("/api/mesh/profiles", "get"): "mesh:read",
     ("/api/mesh/diagram.svg", "get"): "mesh:read",
     ("/api/update", "get"): "room:read",
+    ("/api/pool", "get"): "room:read",
+    ("/api/network", "get"): "mesh:read",
     ("/api/screens", "get"): "room:read",
     ("/api/screens/{id}", "get"): "room:read",
     ("/api/screens/{id}/poll", "get"): "room:read",
@@ -201,6 +211,7 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str | None] = {
     ("/api/settings", "get"): "room:host",
     ("/api/settings", "post"): "room:host",
     ("/api/action", "post"): "room:write",
+    ("/api/pool", "post"): "room:write",
     ("/api/screens", "post"): "room:write",
     ("/api/screens/{id}", "delete"): "room:write",
     ("/api/screens/{id}/report", "post"): "room:write",
@@ -262,6 +273,9 @@ SCHEMAS = {
     "LinkCancel": {"type": "object", "required": ["id"], "properties": {
         "id": {"type": "string"}}},
     "LinkRetry": {"type": "object", "required": ["id"], "properties": {
+        "id": {"type": "string"}}},
+    "PoolAction": {"type": "object", "required": ["action", "id"], "properties": {
+        "action": {"type": "string", "enum": ["ask", "dismiss", "play", "want", "unwant"]},
         "id": {"type": "string"}}},
     "UploadStart": {"type": "object", "required": ["name", "size"], "properties": {
         "name": {"type": "string"}, "size": {"type": "integer"}, "queue": {"type": "boolean"}}},

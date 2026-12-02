@@ -87,7 +87,7 @@ def test_room_sections_exist_on_both_surfaces_or_state_the_gap():
 def test_web_nav_orders_find_third_mesh_fourth_with_settings_last():
     nav = ui_tokens.web_room_nav_html()
     assert re.findall(r'href="#([^"]+)"', nav) == [
-        "homePanel", "queuePanel", "findPanel", "meshPanel", "screensPanel",
+        "homePanel", "queuePanel", "findPanel", "mediaPanel", "meshPanel", "screensPanel",
         "peoplePanel", "advancedPanel",
     ]
     assert nav in portal._HTML
