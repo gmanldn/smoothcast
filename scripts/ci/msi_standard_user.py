@@ -68,7 +68,7 @@ def task_script(password: str, exe: str, argument: str, timeout: int) -> str:
         "$s = (Get-ScheduledTask -TaskName $n).State; if ($s -eq 'Running') { $seen = $true }; "
         "$done = ($s -ne 'Running') -and ($seen -or $i.LastTaskResult -ne 267011) } "
         "until ($done -or (Get-Date) -gt $end); "
-        "if (-not $done) { exit 9 }; $i.LastTaskResult } "
+        "if (-not $done) { \"timeout state=$s lastresult=$($i.LastTaskResult)\"; exit 9 }; $i.LastTaskResult } "
         "finally { Unregister-ScheduledTask -TaskName $n -Confirm:$false -ErrorAction SilentlyContinue }")
 
 
@@ -77,12 +77,13 @@ def run_as_user(password: str, exe: str, args: list[str], *, timeout: int = 900)
                       timeout=timeout + 120)
     last = (done.stdout.strip().splitlines() or [""])[-1]
     if done.returncode or not last.lstrip("-").isdigit():
-        raise StandardUserError(f"could not run {Path(exe).name} as the standard user: "
-                                f"{(done.stderr or done.stdout).strip()[:300]}")
+        raise StandardUserError(f"could not run {Path(exe).name} as the standard user "
+                                f"(pwsh exit {done.returncode}): "
+                                f"{(done.stdout + ' ' + done.stderr).strip()[:400]}")
     return int(last)
 
 
-def run_script_as_user(password: str, script: str, out: Path, *, timeout: int = 300) -> int:
+def run_script_as_user(password: str, script: str, out: Path, *, timeout: int = 90) -> int:
     """Run PowerShell ``script`` as the account; its output is written to ``out`` as UTF-8."""
     wrapped = (f"$ErrorActionPreference = 'Stop'; & {{ {script} }} | "
                f"Out-File -LiteralPath {quote(str(out))} -Encoding utf8")
