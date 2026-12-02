@@ -103,12 +103,17 @@ class UiMixin(PanelMixin, BookmarkUiMixin):
             self._syncing = False
 
 
-    def present(self) -> None:
-        """A launch must always end with a visible, focused window.
+    def present(self, minimised: bool = False) -> None:
+        """An ordinary launch ends with a visible, focused window.
 
         GTK's own present() raises and focuses, but a minimised window stays
-        minimised on some sessions, so clear that first.
+        minimised on some sessions, so clear that first. ``minimised`` (#2100,
+        automated relaunch) maps it minimised without raising or focusing.
         """
+        if minimised:
+            self.minimize()
+            self.set_visible(True)
+            return
         self.unminimize()
         super().present()
 

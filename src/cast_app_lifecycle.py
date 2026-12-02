@@ -13,7 +13,10 @@ import signal
 import sys
 from typing import Protocol
 
+import demo_mode
 import error_banner_ui
+import error_log
+import paths
 import version
 
 class _StaleRuntimeWindow(Protocol):
@@ -73,6 +76,30 @@ class AppLifecycleMixin:
         if self._mpris is not None:
             self._mpris.refresh()
         return True
+    def _show_launch_window(self, window) -> None:
+        """Present per the launch intent (#2100): show, minimise, or leave as is."""
+        mode = self._launch_window_mode
+        self._launch_window_mode = "show"  # one-shot: a later user launch presents
+        if mode == "keep":
+            return
+        window.present(minimised=(mode == "minimise"))
+        if mode == "minimise":
+            # A minimised window may never map or paint, and the updater settles
+            # a relaunch on this receipt, so do not wait for a first frame.
+            self._publish_live_build()
+
+    def _publish_live_build(self) -> None:
+        """Publish this primary's loaded commit for the updater (idempotent)."""
+        if not sys.platform.startswith("linux") or self.selftest or demo_mode.active():
+            return
+        # A managed generation runs from releases/<sha>; its identity is bound
+        # to the installation, matching how the updater looks it up.
+        if not version.publish_live_revision(
+                paths.cache_dir(),
+                root=version.installation_root(pathlib.Path(__file__).resolve().parents[1]),
+                revision=self._run_revision):
+            error_log.log("Could not publish running build identity")
+
     def _publish_activation_ready(self) -> None:
         """Tell a waiting launcher which commit is live."""
         path = os.environ.get("SMOOTHCAST_ACTIVATION_READY")
