@@ -223,6 +223,7 @@ py-modules = [
     "library_index_v2",
     "library_replication",
     "link_acquisition",
+    "magnet_sources",
     "link_diagnostics",
     "link_egress",
     "link_provision",
