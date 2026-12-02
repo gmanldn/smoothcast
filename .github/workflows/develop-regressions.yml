@@ -7,6 +7,13 @@ on:
   push:
     branches: [develop]
   workflow_dispatch:
+  # Reused by qualify-test.yml: promotion to test needs every lane to really run.
+  workflow_call:
+    inputs:
+      full:
+        description: Run the full gate whatever the release class
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -18,7 +25,7 @@ env:
 
 # Preserve a running full qualification; superseded pending builds remain unqualified.
 concurrency:
-  group: smoothcast-develop-regression-${{ github.ref }}
+  group: smoothcast-develop-regression-${{ github.ref }}${{ inputs.full && '-qualify' || '' }}
   cancel-in-progress: false
 
 jobs:
@@ -42,6 +49,7 @@ jobs:
         env:
           BASE: ${{ github.event.before }}
           GH_TOKEN: ${{ github.token }}
+          FORCE_FULL: ${{ inputs.full }}
         run: |
           set -euo pipefail
           if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
@@ -76,6 +84,11 @@ jobs:
           # Use the same cumulative range for the release class. A skipped or
           # failed MINOR/MAJOR cannot become qualified by a later PATCH.
           python3 scripts/ci/release_class.py --before "$BASE" --after "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+          # Qualification for test never takes the PATCH free pass (last value wins).
+          if [ "$FORCE_FULL" = true ]; then
+            echo "class=minor_major" >> "$GITHUB_OUTPUT"
+            echo "Full gate forced by the caller." >> "$GITHUB_STEP_SUMMARY"
+          fi
 
   portable:
     name: Regression suite (${{ matrix.os }})
