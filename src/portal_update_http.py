@@ -45,13 +45,7 @@ def route(handler, method: str, path: str) -> bool:
         import portal_host_maintenance
         import portal_update_status
         snapshot = runner.snapshot()
-        if snapshot.get("state") == "idle":
-            # Nothing has checked yet (headless, or the desktop window is unmapped): start
-            # one so the home screen learns about updates. check() claims its state first,
-            # so concurrent polls cannot overlap fetches (#2285).
-            import task_runtime
-            rt = task_runtime.shared()
-            rt.submit("network", rt.scope(deadline=120.0), lambda _s: runner.check())
+        portal_update_status.start_first_check(runner, snapshot)
         handler._send(200, {"ok": True, "can_start": host,
                             "notes": portal_host_maintenance.release_notes(),
                             "link_setup": portal_host_maintenance.link_setup_status(),

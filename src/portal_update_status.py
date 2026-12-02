@@ -46,3 +46,14 @@ def home_status(snapshot: object, *, can_start: bool) -> dict:
             "tone": tone, "action": action, "action_label": action_label,
             "restarts": bool(restarts and state in ("available", "updating", "restarting")),
             "busy": tone == "busy"}
+
+
+def start_first_check(runner: object, snapshot: dict) -> bool:
+    """Start one background check when nothing has checked yet (headless, or the desktop
+    window is unmapped), so the home screen learns about updates. ``check()`` claims its
+    state first, so concurrent polls cannot overlap fetches. Returns whether one started."""
+    if snapshot.get("state") != "idle":
+        return False
+    import task_runtime
+    rt = task_runtime.shared()
+    return rt.submit("network", rt.scope(deadline=120.0), lambda _s: runner.check()) is not None
