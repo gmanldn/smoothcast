@@ -14,6 +14,10 @@ import sys
 
 import install_location
 
+# Linux /proc is how GUI discovery proves quiescence; a constant so tests do not
+# depend on the host OS having it.
+PROC_MARKER = Path("/proc/self/cmdline")
+
 
 def read_version(root: Path) -> tuple[int, int, int] | None:
     try:
@@ -158,7 +162,7 @@ def refresh(root: Path, installed: Path, target: str, running,
             return 0
     # Linux /proc provides the existing launcher with cross-install GUI discovery.
     # Do not pretend that the same scan proves quiescence on macOS or Windows.
-    if target != "linux" or not Path("/proc/self/cmdline").is_file():
+    if target != "linux" or not PROC_MARKER.is_file():
         print("SmoothCast: newer checkout available, but automatic refresh is unavailable "
               "on this platform; loading the installed build. Quit and run the platform "
               "setup script to update the installed copy.", file=sys.stderr)
