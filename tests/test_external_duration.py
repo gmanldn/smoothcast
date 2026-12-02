@@ -172,3 +172,39 @@ def test_resolver_module_stays_pure_and_injected():
                         "typing", "playback_state"}, imported
     for forbidden in ("urlopen", "urlretrieve", "ffprobe", "subprocess", "socket"):
         assert forbidden not in source, forbidden
+
+
+def test_superseded_work_still_counts_against_real_concurrency_budget():
+    queue = []
+    resolver = DurationResolver(lambda identity: None, deferred_start(queue),
+                                max_inflight=2)
+    assert resolver.request(VIDEO, 1)
+    assert resolver.request(VIDEO, 2)
+    assert not resolver.request(VIDEO, 3)
+    assert not resolver.request("aaaaaaaaaaa", 1)
+    assert len(queue) == 2
+    queue.pop(0)()
+    assert resolver.request(VIDEO, 3)
+    assert len(queue) == 2
+    queue.pop(0)()
+    queue.pop(0)()
+
+
+def test_worker_rejection_is_negative_cached_not_a_stuck_flight():
+    clock = FakeClock()
+    calls = []
+
+    def reject(fn):
+        calls.append(fn)
+        return False
+
+    resolver = DurationResolver(lambda identity: None, reject, clock=clock,
+                                negative_ttl=10, max_inflight=1)
+    assert not resolver.request(VIDEO, 1)
+    assert not resolver.request(VIDEO, 1)
+    assert len(calls) == 1
+    assert not resolver.request("aaaaaaaaaaa", 1)
+    assert len(calls) == 2
+    clock.now = 11
+    assert not resolver.request(VIDEO, 1)
+    assert len(calls) == 3

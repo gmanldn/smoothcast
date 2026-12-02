@@ -28,7 +28,7 @@ DEFAULT_MAX_ENTRIES = 64
 DEFAULT_MAX_INFLIGHT = 4
 
 Lookup = Callable[[str], "ExternalDuration | None"]
-Start = Callable[[Callable[[], None]], None]
+Start = Callable[[Callable[[], None]], bool | None]
 Clock = Callable[[], float]
 
 
@@ -58,6 +58,8 @@ class DurationResolver:
         self._max_inflight = max(1, int(max_inflight))
         self._lock = threading.Lock()
         self._entries: dict[str, _Entry] = {}
+        # Count actual running work, including superseded generations.
+        self._running: set[tuple[str, int]] = set()
 
     def get(self, identity: str, generation: int) -> ExternalDuration | None:
         """Fresh provider result for *this* identity and generation, else None."""
@@ -88,19 +90,25 @@ class DurationResolver:
             if entry is not None and entry.generation == generation and (
                     entry.inflight or entry.expires > now):
                 return False
-            if self._inflight_locked() >= self._max_inflight:
+            key = (identity, generation)
+            if key in self._running or len(self._running) >= min(self._max_inflight, self._max_entries):
                 return False
+            self._running.add(key)
             self._entries[identity] = _Entry(generation=generation, result=None,
                                              expires=now + self._ttl, inflight=True)
             self._trim_locked(now)
         try:
-            self._start(lambda: self._finish(identity, generation))
+            admitted = self._start(lambda: self._finish(identity, generation))
+            if admitted is False:
+                raise RuntimeError("duration worker unavailable")
         except Exception:
             with self._lock:
+                self._running.discard((identity, generation))
                 current = self._entries.get(identity)
-                if current is not None and current.generation == generation:
-                    self._entries.pop(identity, None)
-            raise
+                if current is not None and current.generation == generation and current.inflight:
+                    current.inflight = False
+                    current.expires = self._clock() + self._negative_ttl
+            return False
         return True
 
     def _finish(self, identity: str, generation: int) -> None:
@@ -113,6 +121,7 @@ class DurationResolver:
             result = None  # a provider must never relabel another stream or epoch
         now = self._clock()
         with self._lock:
+            self._running.discard((identity, generation))
             entry = self._entries.get(identity)
             if entry is None or entry.generation != generation:
                 return  # a newer generation superseded this lookup; drop the result
@@ -120,9 +129,6 @@ class DurationResolver:
             entry.inflight = False
             entry.expires = now + (self._ttl if result is not None else self._negative_ttl)
             self._trim_locked(now)
-
-    def _inflight_locked(self) -> int:
-        return sum(entry.inflight for entry in self._entries.values())
 
     def _trim_locked(self, now: float) -> None:
         if len(self._entries) <= self._max_entries:
@@ -142,7 +148,7 @@ def runtime_starter(runtime, work_class: str = "network") -> Start:
     The lookup runs off the control thread on the runtime's ``work_class`` pool,
     so provider latency never blocks the GTK or mesh-urgent threads.
     """
-    def start(fn: Callable[[], None]) -> None:
+    def start(fn: Callable[[], None]) -> bool:
         scope = runtime.scope()
-        runtime.submit(work_class, scope, lambda _scope: fn())
+        return runtime.submit(work_class, scope, lambda _scope: fn()) is not None
     return start

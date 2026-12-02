@@ -1751,6 +1751,7 @@ function $(id){
     addEventListener(name,fn){this.listeners[name]=fn}});
   return elements.get(id);
 }
+const document={addEventListener(){}};
 const editingControls=new Set(),calls=[],timers=[];
 const act=(...args)=>calls.push(args);
 let now=1000;
@@ -2323,6 +2324,7 @@ let shortcutState,queueRevision,busy=false,statusFailures=0;
 const document={querySelectorAll:()=>[]},window={};
 const matchingBuild=()=>true,acceptRoomSnapshot=()=>true;
 const noop=()=>{};
+const syncScrubPreview=noop;
 const applyAccentPreset=noop,renderPlaybackToggle=noop,monitorText=(id,value)=>{$(id).textContent=String(value)},nowPlayingTitle=String,playbackFeedback=noop,
 mediaKindLabel=noop,syncMediaSession=noop,trackPlayhead=noop,renderQueueDestination=noop,
 renderQueue=noop,renderHomeQueue=noop,renderRoomTransfers=noop,renderLibraryCopies=noop,
