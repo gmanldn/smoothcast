@@ -321,7 +321,12 @@ class StartupCleanupTests(unittest.TestCase):
         activation = source.split("    def do_activate(self)", 1)[1].split(
             "    def _watch_first_paint", 1
         )[0]
-        self.assertLess(activation.index("window.present()"), activation.index("self._start_startup_cleanup(window)"))
+        # Presentation now follows the launch intent (#2100) but still precedes cleanup.
+        self.assertLess(activation.index("self._show_launch_window(window)"),
+                        activation.index("self._start_startup_cleanup(window)"))
+        lifecycle = (Path(__file__).resolve().parents[1] / "src" / "cast_app_lifecycle.py").read_text()
+        self.assertIn('window.present(minimised=(mode == "minimise"))',
+                      lifecycle.split("    def _show_launch_window", 1)[1])
         worker = source.split("    def _start_startup_cleanup", 1)[1].split(
             "    def _report_startup_cleanup", 1
         )[0]

@@ -37,12 +37,13 @@ def retry(window, upload_id, path):
     {"cancelled": True}, {"queue_only": True}, {"dispatch_pending": True},
     {"dispatch_queue_only": True}, {"directory_synced": False},
     {"complete_path": None}, {"complete_path": Path("different.mp4")},
-    {"cast_target": None},
+    {"cast_target": None}, {"media_catalogued": False},
 ])
 def test_recovery_consent_rejects_stale_or_unsafe_upload(change):
     upload = dict(cancelled=False, queue_only=False, dispatch_pending=False,
                   dispatch_queue_only=False, directory_synced=True,
-                  complete_path=Path("film.mp4"), cast_target="confirmed")
+                  complete_path=Path("film.mp4"), cast_target="confirmed",
+                  media_catalogued=True)
     upload.update(change)
     manager = SimpleNamespace(_lock=threading.RLock(),
                               _uploads={"id": SimpleNamespace(**upload)})

@@ -197,7 +197,8 @@ def test_turning_the_setting_off_takes_down_only_our_slate(rig, monkeypatch):
 def test_setting_and_wiring_are_registered():
     from pathlib import Path
     src = Path(__file__).resolve().parents[1] / "src"
-    assert '"idle_join_slate": False' in (src / "cast_widgets.py").read_text()
+    from config_defaults import DEFAULTS  # defaults moved out of cast_widgets
+    assert DEFAULTS["idle_join_slate"] is False
     prefs = (src / "preferences_ui.py").read_text()
     assert "join_slate_ui.add_switch(self, room)" in (src / "preferences_room_ui.py").read_text()
     assert '"Show join code on the TV when idle"' in (src / "join_slate_ui.py").read_text()
