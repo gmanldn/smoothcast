@@ -82,7 +82,7 @@ def _defined_names(path: Path) -> set[str]:
 
 def test_committed_quarantine_file_is_well_formed_and_unexpired():
     """Every committed entry names an owner, a ticket and a future date, or it is not excused."""
-    entries = json.loads((REPO / "tests" / "quarantine.json").read_text())["entries"]
+    entries = json.loads((REPO / "tests" / "quarantine.json").read_text(encoding="utf-8"))["entries"]
     problems = []
     for node, entry in entries.items():
         if "::" not in node or not (REPO / node.split("::", 1)[0]).is_file():

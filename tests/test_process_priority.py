@@ -75,7 +75,7 @@ class WiringTests(unittest.TestCase):
 
     def test_encoder_launches_use_the_helper(self):
         for name in ("streamer.py", "dlna.py"):
-            text = (ROOT / "src" / name).read_text()
+            text = (ROOT / "src" / name).read_text(encoding="utf-8")
             self.assertIn("process_priority.launch_kwargs", text, name)
             self.assertIn("process_priority.lower(", text, name)
 

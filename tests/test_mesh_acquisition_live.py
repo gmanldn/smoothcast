@@ -76,10 +76,10 @@ def test_host_shows_delegated_jobs_as_waiting_not_as_a_second_download(tmp_path)
 
 def test_job_ids_issued_to_workers_are_valid_telemetry_ids():
     assert activity.ID.fullmatch(app.secrets.token_hex(12))
-    source = (ROOT / "src" / "mesh_acquisition_app.py").read_text()
+    source = (ROOT / "src" / "mesh_acquisition_app.py").read_text(encoding="utf-8")
     assert "secrets.token_hex(12)" in source
 
 
 def test_panel_labels_remote_rows():
-    panel = (ROOT / "src" / "portal_mesh_panel.py").read_text()
+    panel = (ROOT / "src" / "portal_mesh_panel.py").read_text(encoding="utf-8")
     assert "running for another room" in panel and "job.remote===true" in panel

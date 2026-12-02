@@ -80,24 +80,24 @@ def test_volume_text_and_clamp():
 
 
 def test_widgets_are_wired_to_the_helpers():
-    widgets = (ROOT / "src/cast_widgets.py").read_text()
+    widgets = (ROOT / "src/cast_widgets.py").read_text(encoding="utf-8")
     assert "accessible_role=Gtk.AccessibleRole.SLIDER" in widgets
     assert '["Playback position"]' in widgets
     assert "slider_accessibility.sync_position(self, Gtk, self.position" in widgets
     assert "slider_accessibility.sync_percent(scale, Gtk, value)" in (
-        ROOT / "src/cast_av.py").read_text()
+        ROOT / "src/cast_av.py").read_text(encoding="utf-8")
     assert "slider_accessibility.sync_percent(self.volume_scale, Gtk, 50)" in (
-        ROOT / "src/cast_ui.py").read_text()
+        ROOT / "src/cast_ui.py").read_text(encoding="utf-8")
 
 
 def test_seekbar_is_a_visible_tab_stop():
-    assert "self.set_focusable(True)" in (ROOT / "src/cast_widgets.py").read_text()
-    assert ".seekbar:focus-visible" in (ROOT / "src/ui_theme.py").read_text()
+    assert "self.set_focusable(True)" in (ROOT / "src/cast_widgets.py").read_text(encoding="utf-8")
+    assert ".seekbar:focus-visible" in (ROOT / "src/ui_theme.py").read_text(encoding="utf-8")
 
 
 def test_window_shortcuts_reach_a_focused_seekbar():
     """Seeking keys must be window shortcuts, not seekbar key handlers."""
-    ui = (ROOT / "src/cast_ui.py").read_text()
+    ui = (ROOT / "src/cast_ui.py").read_text(encoding="utf-8")
     for accel in ('"Left", self._skip_back10', '"Right", self._skip_forward10',
                   '"Home", self._back_to_start', '"<Shift>Left"', '"<Shift>Right"'):
         assert f"add({accel}" in ui
@@ -108,7 +108,7 @@ def test_seekbar_unchanged_state_skips_redraw_but_changes_remain_immediate():
     from types import SimpleNamespace
     from unittest.mock import Mock
 
-    tree = ast.parse((ROOT / "src/cast_widgets.py").read_text())
+    tree = ast.parse((ROOT / "src/cast_widgets.py").read_text(encoding="utf-8"))
     cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "SeekBar")
     method = next(n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == "set_state")
     sync = Mock()

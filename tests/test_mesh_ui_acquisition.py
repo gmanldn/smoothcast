@@ -57,7 +57,7 @@ def test_saved_keys_round_trip_through_the_real_settings_reader(tmp_path):
 
 
 def test_popover_builds_both_switches_with_accessible_labels_and_a_guarded_handler():
-    source = (ROOT / "src" / "mesh_ui.py").read_text()
+    source = (ROOT / "src" / "mesh_ui.py").read_text(encoding="utf-8")
     tree = ast.parse(source)
     assert '"remote_acquisition"' in source and '"accept_acquisition"' in source
     options = ast.get_source_segment(source, next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "_link_download_options"))

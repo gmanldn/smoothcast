@@ -14,7 +14,7 @@ def test_web_front_page_has_live_recovery_banner():
 
 
 def test_room_state_publishes_recovery_from_the_watchdog():
-    source = (SRC / "cast_portal.py").read_text()
+    source = (SRC / "cast_portal.py").read_text(encoding="utf-8")
     assert '"recovery": recovery_view.view(' in source and "_stream_watchdog" in source
 
 
@@ -58,7 +58,7 @@ def test_native_banner_follows_watchdog_without_redundant_redraws():
 
 
 def test_native_window_builds_the_banner():
-    assert "self.recovery_banner = Gtk.Label" in (SRC / "cast_ui.py").read_text()
+    assert "self.recovery_banner = Gtk.Label" in (SRC / "cast_ui.py").read_text(encoding="utf-8")
 
 
 def test_defaults_detect_stalls_fast_and_allow_two_restarts():

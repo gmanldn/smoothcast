@@ -17,7 +17,7 @@ def test_every_section_exists_on_the_web():
 
 
 def test_every_section_has_a_gtk_builder():
-    source = "".join(p.read_text() for p in SRC.glob("cast_*.py"))
+    source = "".join(p.read_text(encoding="utf-8") for p in SRC.glob("cast_*.py"))
     for section in room_layout.FRONT_PAGE + room_layout.DISCLOSED:
         assert f"def {section.gtk_builder}(" in source, section.key
 
