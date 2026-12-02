@@ -47,6 +47,7 @@ from __future__ import annotations
 from collections import deque
 from dataclasses import dataclass
 from functools import lru_cache
+from itertools import permutations
 from typing import Iterator, NamedTuple
 
 from mesh_authority import CAPABILITY, AuthorityError, Fence, check_admission, parse_command
@@ -337,9 +338,51 @@ def violation(state, bound: Bound) -> str | None:
     return None
 
 
-def explore(bound: Bound, *, max_states: int | None = None) -> Result:
-    """Breadth-first search; the first violation found has a shortest trace."""
-    start = initial(bound)
+def canonical(state):
+    """One representative of the states that differ only by renaming nodes.
+
+    Sound because no rule depends on a node's index: each representative is a
+    real reachable state up to renaming, and the invariants are symmetric.
+    """
+    nodes, msgs, published, acks, receiver, ghost, budget = state
+    count = len(nodes)
+    if count == 1:
+        return state
+    best = best_key = None
+    for order in permutations(range(count)):      # order[old index] = new index
+        moved = [None] * count
+        for old, (term, voted, log, role, commit, sent) in enumerate(nodes):
+            moved[order[old]] = (term, voted if voted < 0 else order[voted], log, role, commit,
+                                 tuple(sorted(sent)))
+        renamed = sorted(
+            (m[0], m[1], order[m[2]], *m[3:]) if m[0] == "rv" else
+            (m[0], m[1], order[m[2]], order[m[3]]) if m[0] == "vote" else m
+            for m in msgs)
+        rows = []
+        for row in acks:
+            new_row = [0] * count
+            for old, match in enumerate(row):
+                new_row[order[old]] = match
+            rows.append(tuple(new_row))
+        key = (tuple(moved), tuple(renamed), tuple(rows))
+        if best_key is None or key < best_key:
+            best_key = key
+            best = (tuple(node[:5] + (frozenset(node[5]),) for node in moved),
+                    frozenset(renamed), published, tuple(rows), receiver, ghost, budget)
+    return best
+
+
+def explore(bound: Bound, *, max_states: int | None = None, symmetry: bool = False,
+            compact: bool = False) -> Result:
+    """Breadth-first search; the first violation found has a shortest trace.
+
+    ``symmetry`` explores one representative per node renaming. ``compact``
+    remembers visited states by 64-bit hash only, trading the trace (and a
+    negligible chance of a hash collision hiding a state) for memory.
+    """
+    start = canonical(initial(bound)) if symmetry else initial(bound)
+    if compact:
+        return _explore_compact(start, bound, max_states, symmetry)
     parents: dict = {start: None}
     frontier = deque([(start, 0)])
     transitions = depth = 0
@@ -350,6 +393,8 @@ def explore(bound: Bound, *, max_states: int | None = None) -> Result:
         depth = max(depth, level)
         for label, following in successors(state, bound):
             transitions += 1
+            if symmetry:
+                following = canonical(following)
             if following in parents:
                 continue
             parents[following] = (state, label)
@@ -369,12 +414,41 @@ def explore(bound: Bound, *, max_states: int | None = None) -> Result:
                   tuple(reversed(trace)), True)
 
 
-def replay(bound: Bound, trace: tuple[str, ...]) -> str | None:
-    """Re-run a saved trace by label; return the invariant broken at its end."""
-    state = initial(bound)
+def _explore_compact(start, bound: Bound, max_states: int | None, symmetry: bool) -> Result:
+    seen = {hash(start)}
+    frontier = deque([(start, 0)])
+    transitions = depth = 0
+    broken = violation(start, bound)
+    while frontier and not broken:
+        state, level = frontier.popleft()
+        depth = max(depth, level)
+        for _label, following in successors(state, bound):
+            transitions += 1
+            if symmetry:
+                following = canonical(following)
+            mark = hash(following)
+            if mark in seen:
+                continue
+            seen.add(mark)
+            broken = violation(following, bound)
+            if broken:
+                break
+            frontier.append((following, level + 1))
+        if max_states is not None and len(seen) >= max_states:
+            return Result(len(seen), transitions, depth, None, (), False)
+    return Result(len(seen), transitions, depth, broken, (), True)
+
+
+def replay(bound: Bound, trace: tuple[str, ...], *, symmetry: bool = False) -> str | None:
+    """Re-run a saved trace by label; return the invariant broken at its end.
+
+    A trace found with ``symmetry`` names nodes of each step's representative
+    state, so it must be replayed with the same setting.
+    """
+    state = canonical(initial(bound)) if symmetry else initial(bound)
     for step in trace:
         choices = dict(successors(state, bound))
         if step not in choices:
             raise AssertionError(f"action not enabled: {step}")
-        state = choices[step]
+        state = canonical(choices[step]) if symmetry else choices[step]
     return violation(state, bound)

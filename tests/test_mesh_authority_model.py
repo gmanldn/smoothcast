@@ -240,3 +240,41 @@ def test_every_invariant_names_its_production_owner():
         for owner in owners:
             if isinstance(owner, tuple):
                 assert hasattr(importlib.import_module(owner[0]), owner[1]), owner
+
+
+# Node-renaming symmetry (second slice): one representative per renaming.
+@pytest.mark.parametrize("bound,full,reduced", [
+    (Bound(nodes=2, restarts=0), 6499, 3251),
+    (Bound(nodes=3, commands=0), 8266, 1416),
+], ids=["n2", "n3-elections"])
+def test_symmetry_reduction_keeps_the_verdict_with_fewer_states(bound, full, reduced):
+    plain = model.explore(bound)
+    folded = model.explore(bound, symmetry=True)
+    compact = model.explore(bound, symmetry=True, compact=True)
+    assert (plain.states, folded.states, compact.states) == (full, reduced, reduced)
+    assert plain.violation is folded.violation is compact.violation is None
+    assert folded.complete and compact.complete and folded.depth == plain.depth
+
+
+def test_canonical_form_is_the_same_for_every_renaming_of_a_state():
+    bound = Bound(nodes=3, commands=1, restarts=0)
+    left = right = model.initial(bound)
+    for step in ("timeout n0 t1", "deliver-vote-request n1 from n0 t1", "lead n0 t1",
+                 "append n0 c0", "deliver-append n2 t1 len1"):
+        left = dict(model.successors(left, bound))[step]
+    for step in ("timeout n2 t1", "deliver-vote-request n0 from n2 t1", "lead n2 t1",
+                 "append n2 c0", "deliver-append n1 t1 len1"):
+        right = dict(model.successors(right, bound))[step]
+    assert left != right
+    assert model.canonical(left) == model.canonical(right)
+    assert model.canonical(model.canonical(left)) == model.canonical(left)
+
+
+@pytest.mark.parametrize("mutation", model.MUTATIONS)
+def test_symmetry_reduction_still_finds_every_counterexample(mutation):
+    bound, invariant, trace = COUNTEREXAMPLES[mutation]
+    folded = model.explore(bound, symmetry=True)
+    assert folded.violation == invariant
+    assert len(folded.trace) == len(trace)
+    assert model.replay(bound, folded.trace, symmetry=True) == invariant
+    assert model.explore(bound, symmetry=True, compact=True).violation == invariant
