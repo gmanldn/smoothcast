@@ -1531,7 +1531,7 @@ def test_relaunch_drops_outgoing_generation_environment(tmp_path, monkeypatch):
                         lambda args, **kw: calls.append((args, kw)))
     A.relaunch(tmp_path)
     args, kw = calls[0]
-    assert args == [sys.executable, str(tmp_path / "sc.py")]
+    assert args == [sys.executable, str(tmp_path / "sc.py"), "--minimised"]
     assert kw["cwd"] == str(tmp_path)
     assert kw["env"]["SMOOTHCAST_UPDATE_APPLIED"] == "1"
     assert kw["env"]["DISPLAY"] == ":9"
@@ -1954,7 +1954,7 @@ def test_relaunch_isolates_entire_successor_from_update_service(tmp_path, monkey
     A.relaunch(tmp_path)
     args, kw = calls[0]
     assert args == ["systemd-run", "--user", "--scope", "--quiet", "--",
-                    sys.executable, str(tmp_path / "sc.py")]
+                    sys.executable, str(tmp_path / "sc.py"), "--minimised"]
     assert kw["env"]["DISPLAY"] == ":9"
     assert kw["env"]["SMOOTHCAST_UPDATE_APPLIED"] == "1"
     assert not any(k in kw["env"] for k in
