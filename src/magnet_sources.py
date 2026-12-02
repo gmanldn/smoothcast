@@ -187,7 +187,7 @@ def panel_html() -> str:
 <label class="host-setting"><strong>Enable DHT peer discovery</strong><input id="magnetSettingDht" type="checkbox"><span class="field-hint">Default on; works without additional trackers on a qualified peer-capable worker.</span></label>
 </div>
 <label class="host-setting" for="magnetSettingTrackers"><strong>Additional HTTP(S) announce trackers (one per line)</strong>
-<textarea id="magnetSettingTrackers" rows="5" maxlength="2055" spellcheck="false" placeholder="https://your-reviewed-tracker.example.org/announce"></textarea>
+<textarea id="magnetSettingTrackers" rows="5" maxlength="2055" spellcheck="false" placeholder="Tracker address, one per line (HTTPS, port 443)"></textarea>
 <span class="field-hint">Optional, maximum eight; public HTTPS port 443 (preferred) or HTTP port 80. HTTP is unencrypted. A tracker learns your IP and selected infohash. UDP awaits separate isolation qualification. No guest-supplied trackers, credentials or automatic downloads.</span></label>
 <div class="queue-actions"><button type="submit" id="magnetSettingsSave">Save magnet settings</button><button type="button" class="secondary" id="magnetSettingsDefaults">Restore defaults</button><button type="button" class="secondary" id="magnetSettingsRefresh">Refresh provider health</button></div>
 <p id="magnetSettingsStatus" role="status" aria-live="polite"></p>

@@ -74,6 +74,7 @@ control. The gap list is empty when the web UI can replace the native window.
 - Playlists (load an .m3u from the host browser, save the queue without overwriting) and receiver pinning are host-only controls in the Settings pane; loaded entries must lie inside the browsable roots.
 - Open recent (casts a recent file as the desktop menu does) and a prepared Report-a-problem link are host-only controls in the Settings pane.
 - Screenshot (saved on the host only) and the playback-quality benchmark (one at a time, off the UI thread) are host-only controls; the menu ratchet has no known gaps left.
+- Desktop-only player keys (K, J, L, comma, period, Home, Shift+arrows, G/H subtitle delay, Shift+G/H lip-sync, S stop) work in the room page through the Settings-pane script; `/` focuses house search in place of Ctrl+F. A ratchet in `tests/test_menu_item_inventory.py` keeps them in step.
 - Host file locations (library folders, buffering/upload storage, subtitle search,
   folders, and one external subtitle file) are editable by the host session in the web Folders section, through a
   server-side directory browser limited to the home folder and mount points

@@ -214,3 +214,11 @@ def test_benchmark_runs_one_at_a_time_off_the_owner(monkeypatch):
     finally:
         hm._BENCHMARK_LOCK.release()
     assert handler.errors == [(409, "A benchmark is already running.")]
+
+
+def test_desktop_only_shortcuts_are_served_with_the_player_scripts():
+    import settings_catalog
+    html = settings_catalog.web_overview_html()
+    for needle in ('key==="k"', 'key==="j"', 'key==="l"', 'key===","', 'key==="."', 'key==="Home"',
+                   'key==="g"', 'key==="h"', 'key==="s"', 'shift&&key==="ArrowLeft"', 'shift&&key==="g"'):
+        assert needle in html, needle
