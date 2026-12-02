@@ -27,7 +27,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 ENTRY = "cast_control"
-MAX_MODULES = 460            # measured 394 on 24 Nov 2026
+MAX_MODULES = 500            # measured 394 on 24 Nov 2026, 475 on 2 Dec 2026 after the web-parity modules
 MAX_MS = 3000.0              # measured 700-1300 ms depending on load; only catches disasters
 # Loaded on first use, not at startup. Third-party first, then our own heavy stacks.
 DENYLIST = ("zeroconf", "ifaddr", "pychromecast", "catt", "PIL", "requests", "numpy",
