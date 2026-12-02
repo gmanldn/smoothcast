@@ -27,6 +27,10 @@ def roots(tmp_path, monkeypatch):
     (source / ".git").mkdir()
     version(installed, 2)
     monkeypatch.setattr(refresh.install_location, "_clean_source_revision", lambda _: SHA)
+    # These tests exercise the Linux refresh path whatever the host OS provides.
+    marker = tmp_path / "proc-cmdline"
+    marker.write_bytes(b"python\0")
+    monkeypatch.setattr(refresh, "PROC_MARKER", marker)
     def git(_root, *args):
         return Mock(returncode=0, stdout="develop" if args[0] == "symbolic-ref" else SHA)
     monkeypatch.setattr(refresh, "git", git)
