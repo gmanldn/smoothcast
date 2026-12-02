@@ -2137,9 +2137,9 @@ main{max-width:1120px;padding:clamp(12px,3vw,28px)}
 #findPanel .find-intro{display:flex;justify-content:space-between;gap:12px;align-items:baseline;flex-wrap:wrap}
 #findPanel .find-intro h2{margin:0}
 #findPanel .find-search{background:var(--input);border:1px solid var(--line);border-radius:16px;padding:clamp(12px,2.5vw,22px);margin:14px 0 18px;min-width:0}
-#findPanel .find-field{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center}
+#findPanel .find-field{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px;align-items:center}
 #findPanel #findInput{min-width:0;margin:0;font-size:1.05rem;min-height:48px;background:var(--card)}
-#findPanel #findClear{min-height:48px;padding-inline:12px}
+#findPanel #findClear,#findPanel #findSubmit{min-height:48px;padding-inline:12px}
 #findPanel .find-sources{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:8px;margin-top:12px}
 #findPanel .find-source{padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--card);min-width:0}
 #findPanel .find-source button{width:100%;min-height:44px}
@@ -2896,8 +2896,8 @@ __SC_ROOM_GLANCE__
 <p class="section-desc">Search your house instantly, then discover YouTube or openly licensed torrent media.</p>
 <div class="find-search">
 <form id="findForm" role="search" aria-label="Search shared libraries">
-<label for="findInput">Search films, shows, music and online sources</label><div class="find-field"><input id="findInput" type="search" placeholder="Title, artist, album or keyword" autocomplete="off" maxlength="200" enterkeyhint="search"><button id="findClear" type="button" class="secondary">Clear</button></div>
-<div class="find-sources"><div class="find-source"><button type="submit" id="findSubmit">Search shared libraries</button><p class="field-hint">Searches your house first. External fallback is optional.</p></div><div class="find-source"><button id="youtubeSearch" type="button" class="secondary" aria-describedby="youtubeAvailability" disabled>Search YouTube</button><p id="youtubeAvailability" class="field-hint">Checking YouTube search availability…</p></div><div class="find-source"><button id="magnetSearch" type="button" class="secondary" disabled>Magnet search</button><p id="magnetAvailability" class="field-hint">Checking magnet search availability…</p><label class="toggle"><input id="magnetAuto" type="checkbox"><span>Automatically search magnets if the mesh has no available match (sends search terms to external providers)</span></label></div></div>
+<label for="findInput">Search films, shows, music and online sources</label><div class="find-field"><input id="findInput" type="search" placeholder="Title, artist, album or keyword" autocomplete="off" maxlength="200" enterkeyhint="search"><button type="submit" id="findSubmit">Find</button><button id="findClear" type="button" class="secondary">Clear</button></div>
+<div class="find-sources"><div class="find-source"><p class="field-hint">Searches your house first, then YouTube, then magnets if enabled. Press Find or Enter to search external providers; typing stays local.</p></div><div class="find-source"><button id="youtubeSearch" type="button" aria-describedby="youtubeAvailability">Search YouTube</button><p id="youtubeAvailability" class="field-hint">Checking YouTube search availability…</p></div><div class="find-source"><button id="magnetSearch" type="button" aria-describedby="magnetAvailability">Magnet search</button><p id="magnetAvailability" class="field-hint">Checking magnet search availability…</p><label class="toggle"><input id="magnetAuto" type="checkbox" checked><span>Magnet auto: if local and YouTube searches have no available match (sends search terms to external providers)</span></label></div></div>
 </form>
 <div id="findChips" role="group" aria-label="Filter search results"><button type="button" class="tiny secondary" data-kind="film" aria-pressed="false">Films</button><button type="button" class="tiny secondary" data-kind="show" aria-pressed="false">Shows</button><button type="button" class="tiny secondary" data-kind="music" aria-pressed="false">Music</button><button type="button" class="tiny secondary" data-kind="video" aria-pressed="false">Videos</button><button type="button" class="tiny secondary" data-available="1" aria-pressed="false">Available now</button></div>
 </div>
@@ -3581,12 +3581,12 @@ function updateLinkControls(){
   const search=$("youtubeSearch"),availability=$("youtubeAvailability");
   if(search&&availability){
     const ready=linkCapabilities.youtube_search??linkCapabilities.youtube;
-    search.disabled=!ready||youtubeSearchBusy;
+    search.disabled=false;
     availability.textContent=ready?"Search YouTube explicitly; your house search stays local.":"YouTube search is unavailable. "+linkWorkerExplanation("youtube");
   }
   const magnetSearch=$("magnetSearch"),magnetAvailability=$("magnetAvailability");
   if(magnetSearch&&magnetAvailability){
-    magnetSearch.disabled=!linkCapabilities.magnet_search;
+    magnetSearch.disabled=false;
     magnetAvailability.textContent=linkCapabilities.magnet_search?"Search titles, artists and subjects across open films and audio.":"Magnet search needs a qualified local torrent worker and curl.";
   }
   const input=$("linkInput"),consent=$("linkAuthorised"),button=$("linkSubmit"),label=$("linkAvailability");
@@ -5632,13 +5632,13 @@ function syncMediaSession(s){
       (pending?"Still checking "+pending+(pending===1?" computer":" computers")+"…":availableOnly?"No currently available matches. Turn off Available now to see offline media.":input.value.trim()?"No shared library matches "+JSON.stringify(input.value.trim())+". Try another title or search YouTube.":"No shared media matches this filter.");
   }
   function stop(){searchGeneration++;if(source){source.close();source=null}if(controller){controller.abort();controller=null}}
-  async function run(){
+  async function run(external=false){
     clearTimeout(timer);stop();const typed=input.value.trim();
     const generation=searchGeneration,session=csrf;
     localHit=false;localReceived=false;
     const current=()=>generation===searchGeneration&&csrf===session;
     const complete=()=>{
-      if(current()&&localReceived&&!localHit&&!kind&&!availableOnly&&typed.length>=3&&
+      if(external&&current()&&localReceived&&!localHit&&!kind&&!availableOnly&&typed.length>=3&&
          !/[\w-]+:/.test(typed)&&input.value.trim()===typed)
         input.dispatchEvent(new Event("sc-local-miss"));
     };
@@ -5675,7 +5675,7 @@ function syncMediaSession(s){
   }
   const lib=$("libraries"),body=$("libBody");
   const form=$("findForm"),clear=$("findClear"),browseLink=$("findBrowse");
-  if(form)form.addEventListener("submit",event=>{event.preventDefault();run()});
+  if(form)form.addEventListener("submit",event=>{event.preventDefault();input.dispatchEvent(new Event("sc-find-submit"));run(true)});
   function resetFilters(){kind="";availableOnly=false;for(const chip of document.querySelectorAll("#findChips button"))chip.setAttribute("aria-pressed","false");}
   if(reset)reset.addEventListener("click",()=>{resetFilters();run()});
   if(clear)clear.addEventListener("click",()=>{resetFilters();input.value="";input.dispatchEvent(new Event("input"));run();input.focus()});
@@ -5755,17 +5755,34 @@ function syncMediaSession(s){
   const input=$("findInput"),search=$("youtubeSearch"),panel=$("youtubeResultsPanel"),
     status=$("youtubeSearchStatus"),out=$("youtubeResults"),consent=$("youtubeAuthorised");
   if(!input||!search||!panel||!status||!out||!consent)return;
-  let generation=0;
-  input.addEventListener("input",()=>{
-    generation++;panel.hidden=true;out.replaceChildren();consent.checked=false;
-  });
-  search.addEventListener("click",async()=>{
-    const q=input.value.trim();
-    if(youtubeSearchBusy||!(linkCapabilities.youtube_search??linkCapabilities.youtube))return;
+  let generation=0,pending=null;
+  function invalidate(){
+    generation++;pending=null;panel.hidden=true;out.replaceChildren();consent.checked=false;
+  }
+  input.addEventListener("input",invalidate);
+  input.addEventListener("sc-find-submit",invalidate);
+  function request(automatic=false){
+    const q=input.value.trim(),session=csrf;
+    if(!session)return;
     panel.hidden=false;out.replaceChildren();consent.checked=false;
+    const current=++generation;
+    pending=null;
     if(!q){status.textContent="Type something to search on YouTube.";input.focus();return}
-    const current=++generation,session=csrf;
-    youtubeSearchBusy=true;updateLinkControls();status.textContent="Searching YouTube…";
+    if(!(linkCapabilities.youtube_search??linkCapabilities.youtube)){
+      status.textContent=$("youtubeAvailability").textContent;
+      if(automatic)input.dispatchEvent(new Event("sc-youtube-miss"));
+      return;
+    }
+    pending={q,session,current,automatic};
+    status.textContent=youtubeSearchBusy?"Waiting for the previous YouTube search…":"Searching YouTube…";
+    void drain();
+  }
+  async function drain(){
+    if(youtubeSearchBusy||!pending)return;
+    const {q,session,current,automatic}=pending;pending=null;
+    youtubeSearchBusy=true;updateLinkControls();
+    status.textContent="Searching YouTube…";
+    let hit=false;
     try{
       const response=await post("/api/search/youtube",{q});
       if(current!==generation||csrf!==session)return;
@@ -5799,10 +5816,18 @@ function syncMediaSession(s){
         });
         actions.append(add);row.append(info,actions);out.append(row);
       }
-      status.textContent=out.children.length?out.children.length+" YouTube results. Choose a video to download.":"No YouTube videos found.";
-    }catch(err){if(current===generation&&csrf===session)status.textContent=err.message}
-    finally{youtubeSearchBusy=false;updateLinkControls()}
-  });
+      hit=out.children.length>0;
+      status.textContent=hit?out.children.length+" YouTube results. Choose a video to download.":"No YouTube videos found.";
+    }catch(err){if(current===generation&&csrf===session)status.textContent=err.message||"YouTube search unavailable."}
+    finally{
+      youtubeSearchBusy=false;updateLinkControls();
+      if(automatic&&!hit&&current===generation&&csrf===session&&input.value.trim()===q)
+        input.dispatchEvent(new Event("sc-youtube-miss"));
+      if(pending)void drain();
+    }
+  }
+  search.addEventListener("click",()=>request());
+  input.addEventListener("sc-local-miss",()=>request(true));
 })();
 (()=>{
   const input=$("findInput"),button=$("magnetSearch"),auto=$("magnetAuto"),panel=$("magnetResultsPanel"),
@@ -5812,16 +5837,17 @@ function syncMediaSession(s){
   function invalidate(){
     generation++;pending=null;lastAutomatic=null;lastRequested=null;panel.hidden=true;out.replaceChildren();consent.checked=false;
   }
-  try{auto.checked=localStorage.getItem("sc_magnet_fallback")==="1"}catch(_){}
+  try{auto.checked=localStorage.getItem("sc_magnet_fallback")!=="0"}catch(_){}
   function fallback(){
-    if(!auto.checked||!csrf||!linkCapabilities.magnet_search)return;
+    if(!auto.checked||!csrf)return;
     const q=input.value.trim();
     if(q.length<3||lastRequested===q||lastAutomatic===q)return;
     lastAutomatic=q;request();
   }
   function request(){
     const q=input.value.trim(),session=csrf;
-    if(!session||!linkCapabilities.magnet_search)return;
+    if(!session)return;
+    if(!linkCapabilities.magnet_search){panel.hidden=false;status.textContent=$("magnetAvailability").textContent;return}
     if(q.length<3){panel.hidden=false;status.textContent="Enter at least three characters.";input.focus();return}
     lastRequested=q;pending={q,session,generation:++generation};
     out.replaceChildren();consent.checked=false;panel.hidden=false;
@@ -5873,11 +5899,12 @@ function syncMediaSession(s){
     finally{busy=false;if(pending)void drain()}
   }
   input.addEventListener("input",invalidate);
-  input.addEventListener("sc-local-miss",fallback);
+  input.addEventListener("sc-find-submit",invalidate);
+  input.addEventListener("sc-youtube-miss",fallback);
   auto.addEventListener("change",()=>{
     try{localStorage.setItem("sc_magnet_fallback",auto.checked?"1":"0")}catch(_){}
     if(!auto.checked){invalidate();return}
-    const form=$("findForm");if(form&&typeof form.requestSubmit==="function")form.requestSubmit();
+    // Re-enabling auto applies to the next explicit Find; never transmit on toggle.
   });
   button.addEventListener("click",request);
 })();

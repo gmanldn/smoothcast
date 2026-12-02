@@ -145,8 +145,13 @@ def test_find_open_torrents_are_explicit_and_use_existing_acquisition():
     html = page()
     for ident in ("magnetSearch", "magnetAuto", "magnetResultsPanel", "magnetAuthorised"):
         assert html.count(f'id="{ident}"') == 1
-    assert 'type="checkbox"><span>Automatically search magnets if the mesh has no available match' in html
-    assert 'input.addEventListener("sc-local-miss",fallback)' in html
+    assert 'id="magnetAuto" type="checkbox" checked' in html
+    assert 'localStorage.getItem("sc_magnet_fallback")!=="0"' in html
+    assert 'id="findSubmit">Find</button><button id="findClear"' in html
+    assert 'id="youtubeSearch" type="button" aria-describedby=' in html
+    assert 'id="magnetSearch" type="button" aria-describedby=' in html
+    assert 'input.addEventListener("sc-youtube-miss",fallback)' in html
+    assert 'input.addEventListener("sc-local-miss",()=>request(true))' in html
     assert 'sc_magnet_fallback' in html
     assert 'post("/api/search/magnets",{q:job.q})' in html
     assert 'url:"magnet:?xt=urn:btih:"+result.id' in html
@@ -164,7 +169,7 @@ def test_magnet_fallback_requires_completed_current_local_miss_and_opt_in():
 const assert=require("node:assert/strict");
 let events=0, requests=0;
 let csrf="paired",session=csrf,typed="Open film",localReceived=false,localHit=false;
-let kind="",availableOnly=false,live=true;
+let kind="",availableOnly=false,live=true,external=false;
 let lastRequested=null,lastAutomatic=null;
 const auto={checked:false},linkCapabilities={magnet_search:true};
 const current=()=>live&&csrf===session;
@@ -173,7 +178,8 @@ function request(){requests++;lastRequested=input.value.trim()}
 """
     checks = r"""
 complete();assert.equal(events,0);
-localReceived=true;complete();assert.equal(events,1);assert.equal(requests,0);
+localReceived=true;complete();assert.equal(events,0);assert.equal(requests,0);
+external=true;complete();assert.equal(events,1);assert.equal(requests,0);
 auto.checked=true;localHit=true;complete();assert.equal(requests,0);
 localHit=false;complete();complete();assert.equal(requests,1);
 lastRequested=null;lastAutomatic=null;typed="artist:local";input.value=typed;
@@ -185,4 +191,61 @@ live=true;input.value="Changed query";complete();assert.equal(requests,1);
 input.value=typed;complete();assert.equal(requests,2);
 """
     subprocess.run(["node", "-"], input=harness + complete + fallback + checks,
+                   text=True, check=True, timeout=10)
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node.js required")
+def test_explicit_find_youtube_then_magnet_on_empty_failure_or_unavailable():
+    html = page()
+    start = html.index('(()=>{\n  const input=$("findInput"),search=$("youtubeSearch")')
+    end = html.index('// #591:', start)
+    source = html[start:end]
+    harness = r"""
+const assert=require("node:assert/strict");
+class Element {
+  constructor(){this.listeners={};this.children=[];this.value="Open film";this.checked=false;this.textContent="Unavailable"}
+  addEventListener(type,fn){(this.listeners[type]??=[]).push(fn)}
+  dispatchEvent(e){for(const fn of this.listeners[e.type]||[])fn(e)}
+  replaceChildren(){this.children=[]} append(...children){this.children.push(...children)}
+  setAttribute(){} focus(){}
+}
+const elements={},$=id=>elements[id]??=new Element();
+const document={createElement:()=>new Element()};
+const localStorage={getItem:()=>null,setItem(){}};
+let csrf="paired",youtubeSearchBusy=false,linkCapabilities={youtube_search:true,magnet_search:true};
+let linkStorageAvailable=true, calls=[],mode="empty",resolveOld;
+const updateLinkControls=()=>{},clock=()=>"",refresh=()=>{};
+async function post(url,{q}){
+  calls.push([url,q]);
+  if(url.endsWith("youtube")){
+    if(mode==="error")throw Error("provider failed");
+    if(mode==="hit")return {results:[{id:"abcdefghijk"}]};
+    if(mode==="delay")return new Promise(resolve=>{resolveOld=resolve});
+  }
+  return {results:[]};
+}
+const input=$("findInput"),tick=()=>new Promise(resolve=>setImmediate(resolve));
+const event=type=>input.dispatchEvent(new Event(type));
+"""
+    checks = r"""
+(async()=>{
+  assert.equal($("magnetAuto").checked,true);
+  event("input");await tick();assert.deepEqual(calls,[]);
+  event("sc-find-submit");event("sc-local-miss");await tick();
+  assert.deepEqual(calls.map(c=>c[0]),["/api/search/youtube","/api/search/magnets"]);
+  for(const next of ["hit","error","unavailable","optout"]){
+    calls=[];mode=next;linkCapabilities.youtube_search=next!=="unavailable";
+    $("magnetAuto").checked=next!=="optout";
+    event("sc-find-submit");event("sc-local-miss");await tick();
+    const expected=next==="unavailable"?["/api/search/magnets"]:next==="error"?["/api/search/youtube","/api/search/magnets"]:["/api/search/youtube"];
+    assert.deepEqual(calls.map(c=>c[0]),expected);
+  }
+  calls=[];mode="delay";$("magnetAuto").checked=true;
+  event("sc-find-submit");event("sc-local-miss");await tick();
+  input.value="Another film";event("input");event("sc-find-submit");event("sc-local-miss");
+  mode="empty";resolveOld({results:[]});await tick();await tick();
+  assert.deepEqual(calls,[["/api/search/youtube","Open film"],["/api/search/youtube","Another film"],["/api/search/magnets","Another film"]]);
+})().catch(err=>{console.error(err);process.exitCode=1});
+"""
+    subprocess.run(["node", "-"], input=harness + source + checks,
                    text=True, check=True, timeout=10)
