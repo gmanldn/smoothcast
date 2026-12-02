@@ -53,6 +53,7 @@ import portal_update_http
 import portal_mesh_panel
 import portal_queue_http
 import portal_browser_ranges
+import portal_preview
 from browser_range_transport import RangeRegistry
 import settings_catalog
 import portal_routing
@@ -993,6 +994,7 @@ class _Handler(BaseHTTPRequestHandler):
         fields = tuple(state.get(k) for k in (
             "title", "state", "receiver", "duration", "volume", "can_seek", "active", "busy",
             "session_id", "revision", "queue_revision", "queue_total", "music_autogain",
+            "preview_id", "can_preview",
             "can_delay_subtitles", "can_toggle_subtitles",
             "length_label", "media_size", "media_details", "media_kind",
             "preparing", "cast_feedback", "library_copies",
@@ -1363,6 +1365,9 @@ class _Handler(BaseHTTPRequestHandler):
         if route is None:
             return self._error(404, "Not found")
         handler_name = route.handler
+        if handler_name == "preview":
+            portal_preview.route(self, "POST", path)
+            return
         if (handler_name in {"login", "action", "profile", "room_rename", "settings_update",
                              "link_jobs", "link_jobs_cancel", "link_jobs_retry",
                              "search_youtube", "search_magnets"}
@@ -2546,6 +2551,10 @@ input[type="file"]::file-selector-button{font:inherit;font-weight:650;min-height
 @media(min-width:900px){#homePanel .home-player-column{grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);grid-template-rows:auto 1fr;align-items:start}#homePanel #playback{grid-row:1/3}}
 #dashboard #homePanel #playback{padding:clamp(18px,3vw,30px);border:var(--hair);border-radius:var(--r-lg)}
 #playback .np-timeline{margin:18px 0 12px;padding:0;border:0}
+#playback #scrubPreview{margin:8px 0;font-size:.85rem}
+#playback #scrubPreview[hidden],#playback #scrubFrame[hidden]{display:none}
+#playback #scrubFrame{display:block;width:min(100%,320px);height:auto;max-height:180px;object-fit:contain;background:var(--input);border-radius:8px;margin:8px 0}
+#playback #scrubPreviewStatus{font-size:.78rem;margin:4px 0;color:var(--muted)}
 #dashboard #homePanel #playback .np-transport button{display:inline-flex;align-items:center;justify-content:center;gap:9px;min-height:52px;border-radius:14px;font-size:.9rem}
 #playback .np-transport button::before{content:"";flex:none;width:13px;height:13px;background:currentColor;clip-path:polygon(12% 4%,96% 50%,12% 96%)}
 #playback .np-transport button[data-action="play_pause"][title^="Pause"]::before{clip-path:polygon(8% 4%,38% 4%,38% 96%,8% 96%,8% 4%,62% 4%,92% 4%,92% 96%,62% 96%,62% 4%)}
@@ -2684,6 +2693,7 @@ __SC_ROOM_GLANCE__
 <progress id="progress" max="1" value="0" aria-label="Playback progress"></progress>
 <input id="seek" type="range" min="0" max="1" step="any" value="0" aria-label="Playback position" aria-describedby="seekHelp" title="Seek within the current film or track" disabled hidden>
 <p id="seekHelp" class="field-hint">Seeking needs a connected TV or speaker and a known length.</p>
+<details id="scrubPreview" hidden><summary>Frame preview</summary><canvas id="scrubFrame" width="320" height="180" role="img" aria-label="Preview of the current video" hidden></canvas><p id="scrubPreviewStatus" role="status" aria-live="polite">Move the playback position to preview a frame.</p></details>
 </div>
 <div class="actions np-transport" role="group" aria-label="Playback controls"><button data-action="play_pause" title="Play or pause for everyone watching this TV or speaker">Play / pause</button><button class="secondary" data-action="stop" title="Stop playing on the TV or speaker">Stop</button><button class="secondary" data-action="previous" title="Go to the previous item for everyone">Previous</button><button class="secondary" data-action="next" title="Skip to the next item for everyone">Next</button></div>
 <div id="chapterRow" hidden><label for="chapterJump">Chapter</label><select id="chapterJump" disabled title="Jump to a chapter of the current film"></select></div><div id="audioTrackRow" hidden><label for="audioTrackJump">Soundtrack</label><select id="audioTrackJump" disabled title="Change the soundtrack on the current TV or speaker"></select></div><div id="subtitleTrackRow" hidden><label for="subtitleTrackJump">Subtitles</label><select id="subtitleTrackJump" disabled title="Choose an embedded subtitle track for the current film"></select></div><div class="actions np-secondary" role="group" aria-label="Fine playback controls"><button id="seekBackTen" type="button" class="secondary" disabled aria-label="Seek back 10 seconds">−10 s</button><button id="seekForwardTen" type="button" class="secondary" disabled aria-label="Seek forward 10 seconds">+10 s</button><button id="toggleMute" type="button" class="secondary" disabled>Toggle mute</button><button id="subtitlesOpen" type="button" class="secondary">Subtitles</button><button id="pictureOpen" type="button" class="secondary" disabled>Picture</button></div>
@@ -3819,6 +3829,7 @@ function applyStatus(d){
   if(!matchingBuild(d))return false;
   if(!acceptRoomSnapshot(d))return true;
     const s=d.state||{};
+    syncScrubPreview(s);
     // Queue and contribution progress are independent of pending transport commands.
     // Do not discard their SSE snapshots while a control is awaiting acknowledgement.
     renderSharedQueue(s);renderRoomTransfers(s);renderLibraryCopies(s);renderLinkJobs(s);
@@ -4383,6 +4394,92 @@ for(const id of ["seek","volume"]){
 // Preview source-film time while dragging, without ever issuing a seek.
 // A cancelled pointer gesture must not submit a delayed change event.
 let seekCanceled=false;
+// Lazy stills: one browser request in flight, latest position wins.
+let previewToken=null,previewWanted=null,previewTimer=null,previewSettle=null,previewFlight=null,previewLastAt=0;
+const previewPanel=$("scrubPreview"),previewCanvas=$("scrubFrame");
+function previewVisible(){const dash=$("dashboard");return !!(previewToken&&csrf&&!stalePage&&!document.hidden&&previewPanel.open&&!previewPanel.hidden&&(!dash?.dataset.roomBlade||dash.dataset.roomBlade==="homePanel"))}
+function clearScrubPreview(){
+  clearTimeout(previewTimer);clearTimeout(previewSettle);
+  previewTimer=null;previewSettle=null;previewWanted=null;
+  if(previewFlight)previewFlight.abort();
+  previewCanvas.hidden=true;
+  previewCanvas.getContext("2d")?.clearRect(0,0,previewCanvas.width,previewCanvas.height);
+}
+function syncScrubPreview(s){
+  const next=s.can_preview&&typeof s.preview_id==="string"?s.preview_id:null;
+  if(next===previewToken)return;
+  clearScrubPreview();previewToken=next;previewPanel.hidden=!next;
+  monitorText("scrubPreviewStatus","Move the playback position to preview a frame.");
+  if(!next)previewPanel.open=false;
+  else if(previewPanel.open&&typeof s.position==="number")queueScrubPreview(s.position);
+}
+function scheduleScrubPreview(){
+  if(!previewWanted||!previewVisible()||previewFlight||previewTimer!==null)return;
+  previewTimer=setTimeout(()=>{previewTimer=null;void fetchScrubPreview()},Math.max(0,400-(performance.now()-previewLastAt)));
+}
+function queueScrubPreview(position,exact=false){
+  if(!previewVisible()||!Number.isFinite(position)||position<0)return;
+  previewWanted={position,exact,tries:0};scheduleScrubPreview();
+}
+function scrubAt(position){
+  if(!previewToken||!Number.isFinite(position)||position<0)return;
+  previewPanel.open=true;queueScrubPreview(position,false);
+  clearTimeout(previewSettle);
+  previewSettle=setTimeout(()=>queueScrubPreview(position,true),300);
+}
+async function fetchScrubPreview(){
+  if(!previewVisible()||!previewWanted||previewFlight)return;
+  const wanted=previewWanted,token=previewToken,session=csrf,controller=new AbortController();
+  previewFlight=controller;previewLastAt=performance.now();
+  const deadline=setTimeout(()=>controller.abort(),5000);
+  const current=()=>token===previewToken&&session===csrf&&previewVisible()&&!controller.signal.aborted;
+  try{
+    const r=await fetch("/api/preview",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-CSRF-Token":session,...clientHeaders},body:JSON.stringify({preview_id:token,position:wanted.position,exact:wanted.exact}),signal:controller.signal});
+    if(!current())return;
+    if(r.status===202||r.status===429){
+      if(previewWanted===wanted&&++wanted.tries>=12){previewWanted=null;monitorText("scrubPreviewStatus","Frame unavailable. Move the playhead to retry.");}
+      else if(previewCanvas.hidden)monitorText("scrubPreviewStatus","Preparing frame…");
+      return;
+    }
+    if(!r.ok||r.headers.get("Content-Type")!=="image/jpeg"){
+      if(previewWanted===wanted){previewWanted=null;monitorText("scrubPreviewStatus","Preview unavailable for this position.");}
+      return;
+    }
+    const rawStamp=r.headers.get("X-Preview-Position"),stamp=Number(rawStamp),blob=await r.blob();
+    if(!current())return;
+    if(rawStamp===null||!Number.isFinite(stamp)||blob.size>262144||typeof createImageBitmap!=="function"){
+      if(previewWanted===wanted){previewWanted=null;monitorText("scrubPreviewStatus","Preview unavailable in this browser.");}
+      return;
+    }
+    const bitmap=await createImageBitmap(blob);
+    try{
+      const latest=previewWanted;
+      if(!current()||!latest||Math.abs(stamp-latest.position)>6){if(latest===wanted&&++wanted.tries>=12)previewWanted=null;return;}
+      previewCanvas.width=Math.min(320,bitmap.width);
+      previewCanvas.height=Math.max(1,Math.round(bitmap.height*previewCanvas.width/bitmap.width));
+      previewCanvas.getContext("2d").drawImage(bitmap,0,0,previewCanvas.width,previewCanvas.height);
+      previewCanvas.hidden=false;
+      previewCanvas.setAttribute("aria-label","Video frame at "+clock(stamp));
+      monitorText("scrubPreviewStatus","Frame at "+clock(stamp));
+      if(previewWanted===wanted){
+        if(!wanted.exact||Math.abs(stamp-wanted.position)<=0.05)previewWanted=null;
+        else if(++wanted.tries>=12)previewWanted=null;
+      }
+    }finally{bitmap.close()}
+  }catch(_){
+    if(current()&&previewWanted===wanted){previewWanted=null;monitorText("scrubPreviewStatus","Preview unavailable. Move the playhead to retry.");}
+  }finally{
+    clearTimeout(deadline);
+    if(previewFlight===controller)previewFlight=null;
+    if(previewWanted===wanted&&controller.signal.aborted)previewWanted=null;
+    scheduleScrubPreview();
+  }
+}
+previewPanel.addEventListener("toggle",()=>{
+  if(!previewPanel.open){clearScrubPreview();return}
+  if(!editingControls.has("seek")&&playhead&&typeof playhead.s.position==="number")queueScrubPreview(projectPosition(playhead.s,playhead.age,performance.now()-playhead.at));
+});
+document.addEventListener("visibilitychange",()=>{if(document.hidden)clearScrubPreview()});
 function cancelSeekPreview(){
   seekCanceled=true;
   editingControls.delete("seek");
@@ -4402,7 +4499,7 @@ function commitSeekPreview(){
 }
 $("seek").addEventListener("pointerdown",()=>{seekCanceled=false});
 $("seek").addEventListener("input",()=>{
-  if(!seekCanceled)$("elapsed").textContent=clock(Number($("seek").value));
+  if(!seekCanceled){$("elapsed").textContent=clock(Number($("seek").value));scrubAt(Number($("seek").value));}
 });
 $("seek").addEventListener("pointercancel",cancelSeekPreview);
 $("seek").addEventListener("keydown",event=>{
