@@ -263,3 +263,41 @@ a `partial`/`gap`/`manual` row drops its ticket, when a status leaves the
 documented vocabulary, or when a cited automated gate is not run by any
 workflow. Rows with no gate are the remaining work of #630, so the epic closes
 only when every row is `present` or `manual` with recorded evidence.
+
+## V3 qualification contract (2 December 2026, #206, #511)
+
+The objective is reproducible evidence of competitive responsiveness and
+reliability, not commit volume. The following are **candidate targets**, not
+observed results or a replacement for existing stricter gates. Calibrate
+each on a named reference machine, OS, network and receiver cohort before
+making it a new CI gate. Keep incompatible cohorts separate.
+
+| Indicator | Candidate target | Measurement boundary |
+| --- | --- | --- |
+| Local browser response | p95 < 50 ms | input event to painted accepted/pending state |
+| Mesh committed control ACK | p95 < 150 ms | submitting client to durable committed ACK; not provisional acceptance |
+| Queue convergence | p95 < 200 ms | committed queue revision to observation by all connected eligible clients |
+| Compatible direct cast | p95 < 2 s | user command to first decoded frame on qualified receiver; PLAYING is a separate proxy |
+| Idle host CPU | < 1% | entire process tree CPU seconds / elapsed seconds, one logical CPU = 100%; record hardware |
+| Control-plane recovery | < 2 s | injected node loss to first newly committed command with surviving quorum; report no-quorum separately |
+| Control-only restart | zero playback interruptions | measure actual media continuity when receiver and transport survive |
+| Concurrent controllers | 32+ | simultaneous connected clients with competing bounded actions and uploads |
+| Soak | 168 real hours | wall-clock workload; simulated hours are a separate test |
+| Installation success | >= 99% | successful clean supported-platform installations / attempted installations; disclose cohort and failures |
+| Release-blocking regressions | zero | exact-SHA required qualification verdict, not a source-merge count |
+
+Report p50/p95/p99, sample count, failures/timeouts and configuration. Do not
+discard failed attempts from success denominators, treat a missing observation
+as zero, or mix provisional ACK with committed ACK. Report per-action,
+per-protocol and direct/transcode cohorts. Keep p99 descriptive until sample
+size supports it; publish the quantile convention. Physical-device first
+frame and continuity require the explicit device run sheet (#208); native
+installation evidence belongs in #209 and platform status.
+
+Runner may collect owner-enrolled, redacted exact-SHA timing/resource
+summaries privately. Keep raw logs, credentials, paths and media names out of
+public evidence; local/opt-in diagnostics remain the default. A private run
+does not qualify a public deployment. Reuse existing benchmark/telemetry
+paths rather than introduce duplicate instrumentation. Acceptance of #206
+still requires the existing checklist and a matching-run baseline; these
+targets alone do not close it.
