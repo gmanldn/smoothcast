@@ -765,3 +765,24 @@ def test_failed_recovery_observes_backoff(tmp_path, monkeypatch):
     assert service.request_recovery(lambda: pytest.fail("not recovered"))
     service._recovery_future.result(timeout=2)
     assert service._recovery_after == 103
+
+
+def test_restart_waits_for_retiring_heartbeat_generation(tmp_path, monkeypatch):
+    service = make(tmp_path, "retiring-heartbeat")
+    alive = [True]
+    beat = SimpleNamespace(stop=lambda: not alive[0])
+    # Property-like running flag is updated when the simulated sampler exits.
+    beat.running = True
+    service.heartbeat = beat
+    service._teardown()
+    assert service._retired_heartbeat is beat
+    builds = []
+    monkeypatch.setattr(service, "_build", lambda: builds.append(True))
+    assert not service.start()
+    assert "heartbeat is still stopping" in service.status()["error"]
+    assert builds == []
+    alive[0] = False
+    beat.running = False
+    assert service.start()
+    assert service._retired_heartbeat is None
+    assert builds == [True]
