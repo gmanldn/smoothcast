@@ -2634,6 +2634,85 @@ input[type="file"]::file-selector-button{font:inherit;font-weight:650;min-height
 .toggle #musicAutogain{width:20px;height:20px;min-height:20px;margin:1px 0 0}
 #dashboard #meshPanel .advanced-grid>section{margin:0;padding:14px 16px;border:var(--hair);border-radius:var(--r-md);background:var(--input)}
 #dashboard #meshPanel .advanced-grid h3{margin:0 0 8px!important}
+/* Ticket 2113: queue first with one add area and transfers last; compact power-user Settings. */
+#queuePanel #queueFeedback{margin:0 0 6px}
+#queuePanel #queue{margin-bottom:14px}
+#queuePanel .contribute{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;margin:0 0 10px;padding:12px 14px}
+#queuePanel .contribute>.field-hint{display:none}
+#queuePanel .contribute h3{font-size:.72rem;font-weight:750;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
+#queuePanel .queue-add-links{grid-template-columns:repeat(3,minmax(0,1fr));margin-top:0;gap:8px}
+#queuePanel .queue-add-links a{min-height:48px;padding:8px 12px}
+#queuePanel .queue-add-links span{font-size:.74rem;line-height:1.3}
+@media(max-width:560px){#queuePanel .queue-add-links span{display:none}#queuePanel .queue-add-links a{align-items:center;text-align:center;padding:8px 6px}}
+/* The chooser above is the one way in; the card is the detail of that choice, not a second picker. */
+#queuePanel #uploadCard{padding:12px 14px;margin:0 0 10px}
+#queuePanel #uploadCard>h3,#queuePanel #uploadCard>.section-desc,#queuePanel #uploadCard>label[for="videoFile"]{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+#queuePanel #uploadCard{position:relative}
+#queuePanel #uploadCard #videoFile{min-height:44px;margin:0;font-size:.9rem}
+#queuePanel #uploadCard #uploadSelectionHint{font-size:.76rem;line-height:1.4;margin:6px 0 0;color:var(--dim)}
+#queuePanel #uploadCard #uploadSelectionSummary{margin:4px 0 0}
+#queuePanel #uploadCard .toggle{margin:8px 0}
+#queuePanel #uploadCard .toggle .field-hint{font-size:.76rem;line-height:1.4}
+#queuePanel .transfer-journey{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;padding:10px 12px;margin:8px 0}
+#queuePanel .transfer-steps{display:flex;flex-wrap:wrap;gap:4px 6px;margin:0}
+#queuePanel .transfer-steps li{display:inline-flex;align-items:center;gap:6px;padding:3px 10px 3px 3px;border:var(--hair);border-radius:999px;font-size:.72rem;white-space:nowrap}
+#queuePanel .transfer-steps li:not(:last-child)::after{content:"";display:none}
+#queuePanel .stage-dot{width:20px;height:20px;font-size:.68rem}
+#queuePanel .transfer-route{justify-content:flex-start;padding:0;border:0;font-size:.76rem;color:var(--muted)}
+#queuePanel .transfer-meter{margin:0}
+#queuePanel .transfer-stats{margin:0}
+#queuePanel .transfer-journey progress{margin:0}
+#queuePanel #transferTech{margin:0}
+@media(min-width:900px){
+  #queuePanel .transfer-journey{grid-template-columns:minmax(0,1fr) auto;align-items:center}
+  #queuePanel .transfer-journey>.transfer-meter,#queuePanel .transfer-journey>progress,#queuePanel .transfer-journey>.transfer-stats,#queuePanel .transfer-journey>#transferTech,#queuePanel .transfer-journey>#transferExplanation{grid-column:1/-1}
+}
+#queuePanel #uploadCard .actions{margin-top:8px}
+#queuePanel #linkAcquisition{margin:0 0 10px}
+#queuePanel .queue-transfer-summary{margin:0 0 4px;padding:8px 14px;gap:4px 12px}
+#queuePanel .queue-transfer-summary>div{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;min-width:0}
+#queuePanel .queue-transfer-summary strong{font-size:.72rem;font-weight:750;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
+#queuePanel .queue-transfer-summary p{margin:0}
+/* Settings */
+#advancedPanel .advanced-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:10px}
+#advancedPanel .advanced-grid>section{padding:12px 14px}
+#advancedPanel .advanced-grid .field-hint{font-size:.78rem;line-height:1.4}
+#advancedPanel .advanced-grid .toggle{margin:6px 0}
+#advancedPanel .preference-note{font-size:.8rem;color:var(--muted);margin:12px 0 6px}
+#advancedPanel .preference-catalog{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:10px;align-items:start}
+#advancedPanel .preference-catalog>*{margin:0;min-width:0}
+#advancedPanel .preference-catalog>#hostSettingsControls,#advancedPanel .preference-catalog>#hostLocalSettings,#advancedPanel .preference-catalog>:not(.preference-map){grid-column:1/-1}
+#advancedPanel .preference-map{padding:12px 14px}
+#advancedPanel .preference-map>h4{font-size:.72rem;font-weight:750;letter-spacing:.08em;text-transform:uppercase;color:var(--dim);margin:0 0 8px}
+#advancedPanel .preference-map li{font-size:.84rem}
+#advancedPanel .preference-map li span{font-size:.76rem;line-height:1.4}
+/* The host has the real controls, so the read-only map of the same pages would only repeat them. */
+#advancedPanel .preference-catalog:has(#hostSettingsControls:not([hidden]))>section[aria-label$=" preferences"],
+#advancedPanel:has(#hostSettingsControls:not([hidden])) .preference-note{display:none}
+#hostSettingsControls{order:-1}
+#hostSettingsControls>p:not([id]){display:none}
+#hostSettingsControls>section{margin-top:14px;padding-top:12px;border-top:var(--hair)}
+#hostSettingsControls>section>h4{font-size:1.02rem;font-weight:720;margin:0 0 4px;color:var(--text)}
+#hostSettingsControls h5{font-size:.7rem;font-weight:750;letter-spacing:.08em;text-transform:uppercase;color:var(--dim);margin:12px 0 4px}
+#hostSettingsControls .host-setting-grid{grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));gap:0 22px}
+#hostSettingsControls .host-setting{grid-template-columns:minmax(0,1fr) minmax(0,170px);gap:1px 12px;align-items:center;padding:7px 0;border-top:var(--hair);min-height:44px}
+#hostSettingsControls .host-setting>strong{font-size:.88rem;font-weight:650;line-height:1.3}
+#hostSettingsControls .host-setting>select,#hostSettingsControls .host-setting>input{grid-column:2;grid-row:1/3;justify-self:end;width:100%;min-height:36px;margin:0;padding:4px 8px;font-size:.86rem}
+#hostSettingsControls .host-setting>input[type="checkbox"]{width:20px;height:20px;min-height:20px;padding:0;accent-color:var(--accent)}
+#hostSettingsControls .host-setting>.field-hint{grid-column:1;font-size:.72rem;line-height:1.35;color:var(--dim);margin:0;display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden}
+#hostSettingsControls .host-setting:hover>.field-hint,#hostSettingsControls .host-setting:focus-within>.field-hint{-webkit-line-clamp:unset;color:var(--muted)}
+#queuePanel #uploadCard #videoFile::file-selector-button{display:none}
+#queuePanel #uploadCard #videoFile{padding:10px 12px;cursor:pointer}
+#queuePanel>.quick-links{margin:0 0 6px}
+@media(min-width:1000px){#advancedPanel .advanced-grid{grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.5fr)}#advancedPanel .advanced-grid>section{grid-column:auto!important}}
+#advancedPanel #nameForm .actions,#advancedPanel #roomNameForm .actions{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}
+#advancedPanel #nameForm button,#advancedPanel #roomNameForm button{white-space:nowrap;min-height:44px;padding:0 14px}
+#advancedPanel #hostStorageReadout{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;padding:10px 14px;margin:10px 0}
+#advancedPanel #hostStorageReadout h3{margin:0;font-size:.72rem;font-weight:750;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
+#advancedPanel #hostStorageReadout p{margin:0;font-size:.86rem;overflow-wrap:anywhere}
+#hostSettingsControls .host-setting:has(>input[type="checkbox"]){grid-template-columns:minmax(0,1fr) auto}
+@media(max-width:480px){#hostSettingsControls .host-setting{grid-template-columns:minmax(0,1fr) minmax(0,140px)}}
+#hostLocalSettings ul{grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:6px 22px}
 /* Refresh-only first paint; no external asset or animation. */
 #scBoot[hidden]{display:none}
 #scBoot{position:fixed;inset:0;z-index:2147483647;display:grid;place-content:center;text-align:center;color:var(--boot-title);background:radial-gradient(ellipse at top left,var(--boot-glow-from),transparent 45%),radial-gradient(ellipse at bottom right,var(--boot-glow-to),transparent 40%),var(--boot-bg);font-family:system-ui,sans-serif}
@@ -2745,9 +2824,7 @@ __SC_ROOM_GLANCE__
 
 <section id="queuePanel" aria-labelledby="queueHeading"><div class="room-heading"><h2 id="queueHeading" tabindex="-1">Shared Up Next</h2><span id="queueCount" class="muted"></span></div>
 <div class="quick-links"><a href="#meshPanel" id="queueMeshLink" hidden>Mesh targets</a></div>
-<div class="contribute" aria-labelledby="contributeHeading"><h3 id="contributeHeading">Add something to play</h3><p class="field-hint">Choose a file, paste a link or find media. Up Next keeps current playback uninterrupted.</p><div class="queue-add-links"><a href="#uploadCard" id="openUploadEntry"><strong>Choose files</strong><span>From your phone or computer</span></a><a href="#linkAcquisition" id="openLinkAcquisition"><strong>Paste a video link</strong><span>YouTube or magnet</span></a><a href="#findPanel" id="openFindEntry"><strong>Find media</strong><span>Shared libraries and YouTube</span></a></div></div>
 <p id="queueFeedback" class="field-hint" role="status" aria-live="polite">Queue changes appear here once the SmoothCast computer accepts them.</p>
-
 <div class="queue-toolbar" role="group" aria-label="Manage shared queue selection">
 <span id="queueSelectionCount" role="status" aria-live="polite">No items selected</span>
 <button id="selectVisibleQueue" class="secondary tiny" type="button" disabled>Select all shown</button>
@@ -2757,11 +2834,10 @@ __SC_ROOM_GLANCE__
 <button id="removeSelectedQueue" class="secondary tiny" type="button" disabled>Remove selected (0)</button>
 <button id="clearQueue" class="secondary tiny" type="button" title="Remove waiting items without stopping what is playing" disabled>Clear Up Next</button>
 </div>
-<div class="queue-transfer-summary" aria-label="Room file transfers">
-<div><strong>File transfers</strong><p id="queueTransferSummary" class="field-hint" role="status" aria-live="polite">No active uploads</p></div><a href="#uploadCard">Upload controls</a></div>
 <ul id="queue" aria-label="Shared Up Next queue" tabindex="-1"><li class="empty">Up Next is empty. Find something to play and add it; everyone in the room will see it.</li></ul>
 <section id="queueIncomingPanel" aria-labelledby="queueIncomingHeading" hidden><h3 id="queueIncomingHeading">Incoming media</h3><ul id="queueIncomingRows" aria-label="Files arriving before queue acceptance"></ul><p class="field-hint">Files appear here immediately, then move into playback or Up Next when accepted.</p></section>
 <section id="libraryCopiesPanel" aria-labelledby="libraryCopiesHeading" hidden><h3 id="libraryCopiesHeading">Shared-library transfers</h3><ul id="libraryCopyRows" aria-label="Shared library transfer activity"></ul></section>
+<div class="contribute" aria-labelledby="contributeHeading"><h3 id="contributeHeading">Add something to play</h3><p class="field-hint">Choose a file, paste a link or find media. Up Next keeps current playback uninterrupted.</p><div class="queue-add-links"><a href="#uploadCard" id="openUploadEntry"><strong>Choose files</strong><span>From your phone or computer</span></a><a href="#linkAcquisition" id="openLinkAcquisition"><strong>Paste a video link</strong><span>YouTube or magnet</span></a><a href="#findPanel" id="openFindEntry"><strong>Find media</strong><span>Shared libraries and YouTube</span></a></div></div>
 <section id="uploadCard" aria-labelledby="uploadHeading" hidden><h3 id="uploadHeading" tabindex="-1">Add files from this device</h3>
 <p class="section-desc">Choose music or video stored on your phone or computer; SmoothCast sends it to the SmoothCast computer over your Wi-Fi.</p>
 <label for="videoFile">Audio or video files</label><input id="videoFile" type="file" accept=".mp4,.m4v,.mkv,.mov,.avi,.webm,.ts,.mpeg,.mpg,.wmv,.mp3,.aac,.m4a,.flac,.ogg,.opus,.wav,.aiff,.aif" multiple title="Choose media stored on this device">
@@ -2810,6 +2886,8 @@ __SC_ROOM_GLANCE__
 <p id="linkFeedback" class="field-hint" role="status" aria-live="polite"></p>
 <section id="linkJobPanel" aria-labelledby="linkJobsHeading" hidden><h4 id="linkJobsHeading">Downloads</h4><ul id="linkJobs" aria-label="Room downloads"></ul></section>
 </details>
+<div class="queue-transfer-summary" aria-label="Room file transfers">
+<div><strong>File transfers</strong><p id="queueTransferSummary" class="field-hint" role="status" aria-live="polite">No active uploads</p></div><a href="#uploadCard">Upload controls</a></div>
 <details class="help"><summary>What do the queue buttons mean?</summary><div class="help-body"><p><strong>Vote</strong> shows you want this item played; it does not automatically reorder the queue. <strong>Play now</strong> starts the item on the TV or speaker; <strong>Next</strong> moves it to be played after the current item.</p><p><strong>↑ / ↓</strong> move a waiting item earlier or later. <strong>×</strong> removes it from Up Next. <strong>Clear Up Next</strong> empties waiting items without stopping the currently playing item.</p><p>Drag a queued title to reorder it, and drop media files anywhere in this pane to choose them for upload. Everyone here can reorder or remove waiting items.</p><p>If someone else edits the queue at the same time, SmoothCast refreshes before letting you retry.</p></div></details>
 </section>
 <p id="errorDash" role="status" aria-live="polite"></p>
@@ -2836,7 +2914,7 @@ __SC_ROOM_GLANCE__
 <div id="people" class="participants"></div>
 <details class="help"><summary>Who can see my name and actions?</summary><div class="help-body"><p>Your display name and activity such as joining, voting and queue changes can be seen by people in this shared room. Only you can change your display name.</p></div></details>
 </section>
-<section id="advancedPanel" aria-labelledby="roomSettingsHeading"><h2 id="roomSettingsHeading" tabindex="-1">Settings</h2><ul class="settings-scope-list" aria-label="Settings and where they apply"><li><strong>Your profile:</strong> your display name in this room.</li><li><strong>This browser:</strong> lock-screen controls and keeping this display awake.</li><li><strong>Everyone in this room:</strong> audio normalisation.</li><li><strong>Room host only:</strong> rename the room and change the playback, sound, appearance and update preferences below.</li></ul><div class="advanced-grid">
+<section id="advancedPanel" aria-labelledby="roomSettingsHeading"><h2 id="roomSettingsHeading" tabindex="-1">Settings</h2><div class="advanced-grid">
 <section aria-labelledby="profileHeading"><h3 id="profileHeading">Your profile</h3><p class="field-hint">Your display name is shown to people in this room. Changing it does not change the room name.</p><form id="nameForm"><label for="displayName">Your display name</label><div class="actions"><input id="displayName" maxlength="40" autocomplete="nickname" aria-describedby="profileStatus" required><button id="saveDisplayName" class="secondary" type="submit">Update name</button></div><p id="profileStatus" class="field-hint" role="status" aria-live="polite"></p></form></section>
 <section aria-labelledby="phoneHeading"><h3 id="phoneHeading">This browser only</h3>
 <label class="toggle"><input id="lockControls" type="checkbox" checked><span><strong>Lock-screen controls</strong><span class="field-hint" style="display:block">Use play, pause and skip from your phone's lock screen or headphones while this page is open.</span></span></label>
@@ -2850,7 +2928,7 @@ __SC_ROOM_GLANCE__
 <details class="help"><summary>Audio normalisation details</summary><div class="help-body"><p>Targets -16 LUFS with a -1.5 dBTP true-peak ceiling. This applies to music and other audio-only playback when the SmoothCast computer supports it.</p></div></details>
 </section>
 </section></div>
-<section id="hostStorageReadout" aria-labelledby="hostStorageHeading" hidden><h3 id="hostStorageHeading">Upload storage on this computer</h3><p>New room uploads are saved in <code id="hostStoragePath"></code>.</p></section><p>Every desktop Preference is available to the room host; guests see this read-only map. Host file locations stay on the computer.</p><div class="preference-catalog">__SC_SETTINGS_CATALOG__</div></section>
+<section id="hostStorageReadout" aria-labelledby="hostStorageHeading" hidden><h3 id="hostStorageHeading">Upload storage on this computer</h3><p>New room uploads are saved in <code id="hostStoragePath"></code>.</p></section><p class="preference-note">Every desktop Preference is available to the room host; guests see this read-only map. Host file locations stay on the computer.</p><div class="preference-catalog">__SC_SETTINGS_CATALOG__</div></section>
 <section id="meshPanel" aria-labelledby="meshTitle"><h2 id="meshTitle" tabindex="-1">Mesh</h2><p class="section-desc">Live room and network activity, transfers, playback targets, connected computers and mesh health in one place.</p><p id="meshAvailability" class="field-hint" role="status">Checking mesh availability…</p><!--SC_NETWORK_PANEL--><section id="localLivePanel" aria-labelledby="localLiveHeading"><h2 id="localLiveHeading" tabindex="-1">This room · live activity</h2><p class="section-desc">Local activity remains available even when the mesh service is offline.</p><div class="advanced-grid"><section aria-labelledby="livePlaybackHeading"><h3 id="livePlaybackHeading">Current playback</h3><p id="liveRoomTarget">TV or speaker status unavailable</p><p id="liveRoomPlayback">Playback state unavailable</p><div class="quick-links"><a href="#playback">Playback controls</a><a href="#queuePanel">Shared queue</a><a href="#uploadCard">Transfer monitor</a></div></section><section aria-label="Recent room activity"><h3 style="margin:18px 0 8px;font-size:1rem">Recent activity</h3><label for="activityFilter" class="muted">Show</label> <select id="activityFilter" aria-controls="activity"><option value="all">Everything</option><option value="playback">Playback</option><option value="queue">Up Next</option><option value="people">People</option><option value="problems">Problems</option></select><p id="activityEmpty" class="muted" hidden>Nothing here yet for this filter.</p><div id="activity" class="activity" role="log" aria-live="polite" aria-relevant="additions" aria-label="Room activity"></div></section><section aria-labelledby="peerHeading"><h3 id="peerHeading">Other SmoothCast computers</h3><p class="section-desc">Open another SmoothCast computer's room to switch to it. It has its own House PIN and settings; seeing it here does not give you access.</p><ul id="peers"><li class="empty">No other SmoothCast computers found</li></ul></section>
 <section id="networkActivity" aria-labelledby="networkHeading"><h3 id="networkHeading">On your network</h3><p class="section-desc">Shows what is playing on other TVs and speakers in your home, updated every 15 seconds. Nothing here controls them.</p><p id="networkActivitySummary" class="muted" role="status" aria-live="polite">Looking for other TVs and speakers…</p><ul id="networkActivityRows"><li>Nothing is playing on other TVs or speakers</li></ul></section>
 </div></section><!--SC_MESH_DETAILS--></section></div>
@@ -5082,7 +5160,7 @@ function chooseQueueUpload(){
   return true;
 }
 $("quickQueueUpload").addEventListener("click",chooseQueueUpload);
-$("openUploadEntry").addEventListener("click",chooseQueueUpload);
+$("openUploadEntry").addEventListener("click",()=>{if(chooseQueueUpload())$("videoFile").click();});
 function recoverUnstartedCast(error){
   // A target fence can fail after confirmation but before the first upload
   // is created. Retain the file input, discard only the obsolete cast intent.
