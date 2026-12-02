@@ -53,9 +53,11 @@ def write_checkpoint(path: Path, items: Iterable[str], *,
     names = queue_display_names(values, display_names or {})
     if names:
         payload["display_names"] = dict(names)
-    # Match the private writer's JSON encoding before replacing the last
-    # readable checkpoint: escaped Unicode may be much larger than its path.
-    if len(json.dumps(payload).encode("utf-8")) > MAX_CHECKPOINT_BYTES:
+    # Match the private writer's JSON encoding (store.Store pretty-prints with
+    # sorted keys) before replacing the last readable checkpoint: escaped Unicode
+    # and indentation may be much larger than the paths, and load_checkpoint
+    # rejects any file above the limit.
+    if len(json.dumps(payload, indent=2, sort_keys=True).encode("utf-8")) > MAX_CHECKPOINT_BYTES:
         raise ValueError("Checkpoint is larger than the supported limit")
     cache_privacy.write_private_json_atomic(path, payload)
 
