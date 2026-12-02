@@ -13,6 +13,13 @@ import playback_state
 import progress_model
 
 
+# A receiver reading older than this is unverified, not "stalled". The GUI keeps the
+# last good status through missed polls (a busy TV, an 8 s status-helper timeout),
+# so its playhead freezes while the TV plays on; judging that frozen number would
+# tear down and rebuild a healthy stream (a 13-28 s interruption each time).
+STALE_RECEIVER_STATUS_SECONDS = 8.0
+
+
 class StreamWatchdog:
     """Differentiate encoder and receiver stalls with at most ``max_restarts`` recoveries (default 2, detected after 12 s / 20 s).
 
@@ -72,7 +79,7 @@ class StreamWatchdog:
         receiver_state: str, owned: bool, busy: bool,
         encoder_seconds: object, receiver_seconds: object,
         encoder_done: bool = False, seconds_remaining: float | None = None,
-        buffer_ahead_seconds: object = None,
+        buffer_ahead_seconds: object = None, receiver_age: object = None,
     ) -> str | None:
         if session is None:
             self.reset()
@@ -102,7 +109,9 @@ class StreamWatchdog:
 
         # The TV's actual media URL is the ownership authority. Never
         # restart playback merely because something is visible on the port.
+        age = self._seconds(receiver_age)
         if (not owned or busy or receiver_state not in {"PLAYING", "BUFFERING"}
+                or (age is not None and age > STALE_RECEIVER_STATUS_SECONDS)
                 or encoder_done or
                 (seconds_remaining is not None and seconds_remaining <= 8)):
             # Resume from pause/network loss without counting those seconds
@@ -238,6 +247,9 @@ def recover_window(window, snapshot: progress_model.Progress, position: float | 
         encoded_position - position
         if encoded_position is not None and position is not None else None
     )
+    seen_at = getattr(window, "_receiver_seen_at", None)
+    receiver_age = (time.monotonic() - seen_at
+                    if type(seen_at) in (int, float) else None)
     outcome = window._stream_watchdog.observe(
         session=session, epoch=state.started_at, now=time.monotonic(),
         receiver_state=window.device_state,
@@ -246,7 +258,7 @@ def recover_window(window, snapshot: progress_model.Progress, position: float | 
         receiver_seconds=info.get("current_time") if info else None,
         encoder_done=snapshot.done,
         seconds_remaining=remaining,
-        buffer_ahead_seconds=buffer_ahead,
+        buffer_ahead_seconds=buffer_ahead, receiver_age=receiver_age,
     )
     show_recovery(window)
     if outcome in {"encoder_stalled", "receiver_stalled"}:

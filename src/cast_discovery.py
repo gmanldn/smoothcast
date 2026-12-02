@@ -260,6 +260,8 @@ class DeviceDiscoveryController:
             w._poll_misses = getattr(w, "_poll_misses", 0) + 1
             return
         w._poll_misses = 0
+        if info is not None:
+            w._receiver_seen_at = time.monotonic()  # age of device_info, for the stall watchdog
         self._observe_room_status(info)
         previous = w.device_state
         w.device_info = info
