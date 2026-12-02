@@ -50,15 +50,13 @@ control. The gap list is empty when the web UI can replace the native window.
   validated and dispatched by `src/portal_commands.py`) steps the per-film audio
   timing 50 ms earlier or later (or resets it), and the room status document
   publishes `can_adjust_audio_delay`, so a browser client can fix drift without
-  the desktop (#2036). The room-page buttons are the remaining slice; until they
-  land, the desktop's Audio delay menu items and Shift+G/Shift+H stay the only
-  in-UI control.
-- Video adjustments beyond colour (rotation, speed) still stay host-side until a
-  The desktop Preferences picture page (`src/preferences_picture_ui.py`) applies
+  the desktop (#2036). The room-page buttons have landed (see the lip-sync bullet
+  below).
+- The desktop Preferences picture page (`src/preferences_picture_ui.py`) applies
   a colour change through the same live command, so a running cast re-encodes at
   its current position instead of waiting for the next cast. Video adjustments
-  beyond colour (rotation, speed) and audio delay/sync stay host-side until a
-  fenced envelope exists for them (#635).
+  beyond colour (rotation) stay host-side until a fenced envelope exists
+  for them (#635).
 - Audio processing is a shared on/off preference (`#musicAutogain`) with no live
   meter or per-band control; the desktop meters stay host-side (#635).
 - Local preview stays desktop-only: the browser must not mirror the host screen.
