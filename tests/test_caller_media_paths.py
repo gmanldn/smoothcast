@@ -26,7 +26,9 @@ def command_line_method():
     # Only this method's source is needed; GTK-independent fake window.
     text = ast.get_source_segment(source, method)
     code = "class TestApp:\n" + textwrap.indent(textwrap.dedent(text), "    ")
-    namespace = {"os": os, "pathlib": __import__("pathlib"), "GLib": mock.MagicMock()}
+    # The real launch-intent parser (#2100): pure, so the handler keeps its behaviour.
+    namespace = {"os": os, "pathlib": __import__("pathlib"), "GLib": mock.MagicMock(),
+                 "start_minimised": __import__("start_minimised")}
     exec(compile(code, "<real-command-line-handler>", "exec"), namespace)
     return namespace["TestApp"]
 
@@ -96,6 +98,8 @@ class CallerMediaPathTests(unittest.TestCase):
             app.activate = mock.Mock()
             window = mock.Mock()
             app._window = lambda: window
+            app.window = None  # first launch: no window yet (#2100 launch intent)
+            app._show_launch_window = mock.Mock()
             command = mock.Mock()
             command.get_arguments.return_value = ["smoothcast", "film.mkv"]
             for passed_cwd in (str(caller), os.fsencode(str(caller))):
@@ -106,6 +110,7 @@ class CallerMediaPathTests(unittest.TestCase):
                     window.open_paths.assert_called_with([str(caller / "film.mkv")])
             self.assertEqual(window.open_paths.call_count, 2)
             self.assertEqual(app.activate.call_count, 2)
+            app._show_launch_window.assert_called_with(window)
 
     def test_forwarded_missing_caller_file_does_not_use_decoy(self):
         cls = command_line_method()
@@ -119,6 +124,8 @@ class CallerMediaPathTests(unittest.TestCase):
             app.activate = mock.Mock()
             window = mock.Mock()
             app._window = lambda: window
+            app.window = None  # first launch: no window yet (#2100 launch intent)
+            app._show_launch_window = mock.Mock()
             command = mock.Mock()
             command.get_arguments.return_value = ["smoothcast", "film.mkv"]
             command.get_cwd.return_value = str(caller)

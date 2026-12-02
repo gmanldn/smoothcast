@@ -78,7 +78,8 @@ def test_the_host_can_turn_screens_off(tmp_path):
 
 def test_desktop_wiring_for_screens_is_present():
     source = combined_source()
-    assert '"portal_screens": True' in source               # on by default
+    from config_defaults import DEFAULTS                    # defaults moved out of cast_widgets
+    assert DEFAULTS["portal_screens"] is True               # on by default
     assert '"portal_screens"' in source.split("def _change_switch", 1)[1]
     assert "Let room browsers play the queue" in source
     assert "row.get(\"ready\")" in source                    # activity line

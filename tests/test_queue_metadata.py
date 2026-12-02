@@ -80,6 +80,9 @@ def window(*, durations=None, probe=None):
             self.set_selection = mock.Mock()
             self._next_queue_item = mock.Mock(return_value=None)
             self._cancel_queue_prewarm = mock.Mock()
+            # No portal: the real pin is a no-op success (cast_queue._pin_upload_paths).
+            self._pin_upload_paths = mock.Mock(return_value=True)
+            self._release_upload_pins = mock.Mock()
             self._prewarm_queue_media = mock.Mock()
             self._queue_duration_paths = mock.Mock(
                 side_effect=lambda paths: tuple(dict.fromkeys(

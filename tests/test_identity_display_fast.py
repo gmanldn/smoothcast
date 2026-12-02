@@ -103,6 +103,12 @@ def test_gtk_header_uses_full_identity_and_wraps_instead_of_truncating():
         def new_from_icon_name(name):
             return Widget(icon=name)
 
+    class GLibError(Exception):
+        pass
+
+    def undecodable(_data):
+        raise GLibError("no pixbuf loader in this headless test")
+
     class MissingIcon:
         @staticmethod
         def exists():
@@ -135,7 +141,13 @@ def test_gtk_header_uses_full_identity_and_wraps_instead_of_truncating():
             UpdateButton=lambda _window: SimpleNamespace(button=Widget())),
         "demo_mode": SimpleNamespace(active=lambda: False),
         "idle_chrome": SimpleNamespace(IdleChrome=lambda *_args: object()),
-        "smoothcast_assets": SimpleNamespace(icon_path=lambda: MissingIcon(), ICON_NAME="smoothcast"),
+        "smoothcast_assets": SimpleNamespace(
+            icon_path=lambda: MissingIcon(), ICON_NAME="smoothcast",
+            brand_svg=lambda _variant: "<svg/>"),
+        # The real header mark (#2005) on its fallback path: decoding fails
+        # without GdkPixbuf, so the named icon is used and nothing is drawn.
+        "GLib": SimpleNamespace(Error=GLibError, Bytes=SimpleNamespace(new=undecodable)),
+        "Gio": SimpleNamespace(), "GdkPixbuf": SimpleNamespace(), "Gdk": SimpleNamespace(),
         "version": SimpleNamespace(
             label=lambda: FIXTURE_VERSION,
             running_label=lambda: f"{FIXTURE_VERSION}+g{FIXTURE_SHA[:12]}",
@@ -148,9 +160,13 @@ def test_gtk_header_uses_full_identity_and_wraps_instead_of_truncating():
                  if isinstance(node, ast.ClassDef) and node.name == "PanelMixin")
     methods = [node for node in panel.body if isinstance(node, ast.FunctionDef)
                and node.name in {"_build_ui", "_build_version_identity_badge"}]
+    helpers = [node for node in tree.body if isinstance(node, ast.FunctionDef)
+               and node.name == "_brand_header_image"]
+    for helper in helpers:
+        helper.returns = None  # the annotation names real Gtk
     cls = ast.ClassDef(name="PanelMixin", bases=[], keywords=[], body=methods,
                        decorator_list=[])
-    module = ast.fix_missing_locations(ast.Module(body=[cls], type_ignores=[]))
+    module = ast.fix_missing_locations(ast.Module(body=[*helpers, cls], type_ignores=[]))
     exec(compile(module, str(path), "exec"), namespace)
 
     class Window(namespace["PanelMixin"]):
@@ -174,6 +190,9 @@ def test_gtk_header_uses_full_identity_and_wraps_instead_of_truncating():
 
     window = Window()
     window._build_ui()
+    assert helpers, "panel_ui must keep its header mark helper"
+    assert any(getattr(child, "props", {}).get("icon") == "smoothcast"
+               for child in window.header.children)
 
     badge = window.version_badge
     assert badge in window.header.children
