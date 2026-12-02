@@ -340,6 +340,7 @@ py-modules = [
     "portal_pool_panel",
     "portal_preview",
     "portal_queue_http",
+    "portal_receiver_diagnostics",
     "portal_room",
     "portal_room_access",
     "portal_routing",

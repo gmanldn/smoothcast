@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import portal
 from portal_errors import PortalRequestError
 import portal_host_receivers as receivers
+import portal_receiver_diagnostics as diagnostics
 from test_portal import PIN, PortalRig
 import pytest
 
@@ -172,11 +173,11 @@ def test_check_route_runs_one_probe_at_a_time(monkeypatch):
     import network_routes
     monkeypatch.setattr(network_routes, "report", lambda host: {"h": host})
     monkeypatch.setattr(network_route_ui, "summary", lambda r: "route " + r["h"])
-    assert receivers.check_route("192.168.1.9") == "route 192.168.1.9"
-    assert receivers._CHECK.acquire(blocking=False)
+    assert diagnostics.check_route("192.168.1.9") == "route 192.168.1.9"
+    assert diagnostics._CHECK.acquire(blocking=False)
     try:
         with pytest.raises(PortalRequestError) as caught:
-            receivers.check_route("192.168.1.9")
+            diagnostics.check_route("192.168.1.9")
         assert caught.value.status == 429
     finally:
-        receivers._CHECK.release()
+        diagnostics._CHECK.release()
