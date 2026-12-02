@@ -45,6 +45,7 @@ import local_playback
 import demo_mode
 import paths
 import restart_intent
+import start_minimised
 import startup_cleanup
 from cast_widgets import APP_ID, APP_NAME, ICON_NAME, CSS, load_config, save_config, LevelMeter, PreviewScreen, Async
 from cast_ui import UiMixin
@@ -426,6 +427,7 @@ class CastControlApp(AppLifecycleMixin, jank_ui.JankMonitorMixin,
         self._pending_files: list[str] = []
         self._mpris = None
         self._paint_handler: int | None = None
+        self._launch_window_mode = "show"
         # Identity captured before checkout changes; never swap modules live.
         self._run_revision = version.RUNNING_REVISION
         self._noticed_runtime_key: tuple[str | None, str | None] | None = None
@@ -618,7 +620,7 @@ class CastControlApp(AppLifecycleMixin, jank_ui.JankMonitorMixin,
     def do_activate(self) -> None:
         startup_timeline.mark("activate")
         window = self._window()
-        window.present()
+        self._show_launch_window(window)
         self._publish_activation_ready()
         self._show_stale_runtime_notice(window)
         startup_timeline.mark("presented")
@@ -681,14 +683,7 @@ class CastControlApp(AppLifecycleMixin, jank_ui.JankMonitorMixin,
     def _after_first_paint(self, clock, window: MainWindow) -> None:
         clock.disconnect(self._paint_handler)
         startup_timeline.mark("first_frame")
-        if sys.platform.startswith("linux") and not self.selftest and not demo_mode.active():
-            # A managed generation runs from releases/<sha>; its identity is
-            # bound to the installation, matching how the updater looks it up.
-            if not version.publish_live_revision(
-                    paths.cache_dir(),
-                    root=version.installation_root(pathlib.Path(__file__).resolve().parents[1]),
-                    revision=self._run_revision):
-                error_log.log("Could not publish running build identity")
+        self._publish_live_build()
         GLib.idle_add(self._guard_glib(self._after_paint_idle), window)
 
     def _after_paint_idle(self, window: MainWindow) -> bool:
@@ -843,7 +838,7 @@ class CastControlApp(AppLifecycleMixin, jank_ui.JankMonitorMixin,
             if path:
                 paths.append(path)
         window = self._window()
-        window.present()
+        self._show_launch_window(window)
         self._show_stale_runtime_notice(window)
         startup_timeline.mark("presented")
         if paths:
@@ -889,9 +884,11 @@ class CastControlApp(AppLifecycleMixin, jank_ui.JankMonitorMixin,
                     # from opening or cause a fallback to the checkout cwd.
                     pass
             index += 1
+        # Decide before activate() so every present() on this path agrees (#2100).
+        self._launch_window_mode = start_minimised.intent(raw, window_exists=self.window is not None)
         self.activate()
         window = self._window()
-        window.present()
+        self._show_launch_window(window)
         if paths:
             window.open_paths(paths)
         if action:

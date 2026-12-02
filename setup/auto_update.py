@@ -1426,7 +1426,8 @@ def relaunch(installed: Path) -> None:
     # Move the entire successor launcher, not just its GUI, out of the
     # updater's service cgroup. It must survive to settle the activation
     # journal even if the helper exits immediately after first paint.
-    direct = [sys.executable, str(Path(installed) / "sc.py")]
+    # An automated relaunch must not raise or focus a window over the user's work (#2100).
+    direct = [sys.executable, str(Path(installed) / "sc.py"), "--minimised"]
     command = launch.desktop_command(direct)
     if command == direct and sys.platform.startswith("linux") and os.environ.get("NOTIFY_SOCKET"):
         raise OSError("cannot isolate successor from the notifying update service")

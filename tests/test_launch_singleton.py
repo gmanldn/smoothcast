@@ -226,7 +226,10 @@ class AppFailureTests(unittest.TestCase):
     def test_activation_always_presents_the_window(self):
         for handler in ("do_activate", "do_open", "do_command_line"):
             segment = self.methods("CastControlApp")[handler]
-            self.assertIn("window.present()", segment)
+            # Every entry point presents through one intent-aware helper (#2100).
+            self.assertIn("self._show_launch_window(window)", segment)
+        helper = (Path(__file__).resolve().parents[1] / "src" / "cast_app_lifecycle.py").read_text(encoding="utf-8")
+        self.assertIn("window.present(minimised=", helper)
 
     def test_window_failure_is_fatal(self):
         methods = self.methods("CastControlApp")
