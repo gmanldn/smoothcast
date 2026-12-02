@@ -21,12 +21,15 @@ MAX_FILE = 64 * 1024
 
 _TOKEN = re.compile(r"(?i)\b(token|csrf|pin|authorization|cookie|secret|password)(=|:)\s*\S+")
 _PATH = re.compile(r"(?:(?<=\s)|^|(?<=[=\"']))/(?:[^\s\"':]+/)*[^\s\"':]+")
-_WIN = re.compile(r"\b[A-Za-z]:\\(?:[^\s\\\"']+\\)*[^\s\\\"']+")
+# Quoted Windows paths may contain spaces and JSON-escaped separators.
+_WIN_QUOTED = re.compile(r"""(["'])(?:[A-Za-z]:[\\/]+|\\{2,})[^"'\r\n]+\1""")
+_WIN = re.compile(r"""\b[A-Za-z]:[\\/]+[^\s"']+""")
 
 
 def redact(text: str) -> str:
     """Remove secrets and filesystem paths (media names can identify people)."""
     text = _TOKEN.sub(lambda m: f"{m.group(1)}{m.group(2)}<redacted>", text)
+    text = _WIN_QUOTED.sub(lambda m: m.group(1) + "<path>" + m.group(1), text)
     text = _WIN.sub("<path>", text)
     return _PATH.sub("<path>", text)
 
