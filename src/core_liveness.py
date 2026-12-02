@@ -35,6 +35,7 @@ import time
 from typing import Any
 
 import paths
+import store
 import task_runtime
 
 INTERVAL_S = 1.0           # seconds between beats
@@ -228,21 +229,8 @@ class CoreLiveness:
 
 def _replace_atomically(path: Path, payload: bytes) -> None:
     """Write one bounded owner-only record and rename it over *path*."""
-    tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
-    try:
-        descriptor = os.open(tmp, flags, 0o600)
-        try:
-            os.write(descriptor, payload)
-        finally:
-            os.close(descriptor)
-        os.replace(tmp, path)
-    except OSError:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
+    # A heartbeat, rewritten every interval: atomic but not fsynced, as before.
+    store.replace_bytes(path, payload, durable=False)
 
 
 def _not_alive(reason: str, *, seq: int = 0, interval_s: float = INTERVAL_S,

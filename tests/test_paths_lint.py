@@ -11,7 +11,6 @@ SRC = pathlib.Path(__file__).resolve().parents[1] / "src"
 PATTERN = re.compile(r"Path\.home\(\)|cast-control")
 BASELINE = {
     "src/cast_lifecycle.py": 1,
-    "src/cast_widgets.py": 1,
     "src/castctl.py": 4,
     "src/demo_session.py": 1,
     "src/diagnostics.py": 2,
@@ -19,7 +18,6 @@ BASELINE = {
     "src/library_index_v2.py": 1,
     "src/link_sandbox_probe.py": 1,
     "src/mesh_library.py": 1,
-    "src/mpris.py": 1,
     "src/portal_uploads.py": 1,
     "src/preferences_update_ui.py": 1,
     "src/reliability_metrics.py": 3,

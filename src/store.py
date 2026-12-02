@@ -43,6 +43,49 @@ def _thread_lock(path: Path) -> threading.RLock:
         return _PATH_LOCKS.setdefault(key, threading.RLock())
 
 
+def replace_bytes(path: Path | str, payload: bytes, *, durable: bool = True) -> None:
+    """Atomically replace *path* with exact *payload* bytes, owner-only (#2163).
+
+    For records that cannot use ``Store`` framing (exact bytes, compact ASCII
+    protocols). The temp file is created exclusively next to the target, every
+    byte is written (short writes retried), fsynced when *durable*, then renamed
+    over the target. Raises ``OSError`` and leaves no temp file on failure.
+    Directory durability stays with the caller, which owns its ordering.
+    """
+    target = Path(path)
+    fd, name = tempfile.mkstemp(prefix=f".{target.name}-", suffix=".tmp", dir=target.parent)
+    try:
+        try:
+            # mkstemp already creates the file owner-only (0600) on every OS.
+            pending = memoryview(payload)
+            while pending:
+                written = os.write(fd, pending)
+                if written <= 0:
+                    raise OSError(errno.EIO, "atomic write made no progress")
+                pending = pending[written:]
+            if durable:
+                os.fsync(fd)
+        finally:
+            os.close(fd)
+        os.replace(name, target)
+    except BaseException:
+        try:
+            os.unlink(name)
+        except OSError:
+            pass
+        raise
+
+
+def quarantine(path: Path | str, suffix: str) -> bool:
+    """Move an unreadable record aside, never deleting user data. False if it failed."""
+    source = Path(path)
+    try:
+        os.replace(source, source.with_name(source.name + suffix))
+    except OSError:
+        return False
+    return True
+
+
 def _report_write_error(store: "Store", exc: OSError) -> None:
     store.last_error = classify_error(exc)
     try:
@@ -171,9 +214,8 @@ class Store:
                 prefix=f".{self.path.name}-", suffix=".tmp", dir=self.path.parent,
             )
             tmp = Path(name)
+            # mkstemp creates the file owner-only (0600) on every OS.
             with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                if os.name != "nt":
-                    os.fchmod(handle.fileno(), 0o600)
                 handle.write(payload)
                 handle.flush()
                 os.fsync(handle.fileno())

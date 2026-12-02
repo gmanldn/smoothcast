@@ -14,7 +14,6 @@ import json
 import os
 import re
 import stat
-import tempfile
 import threading
 import zlib
 from pathlib import Path
@@ -110,30 +109,8 @@ class RoomJournal:
                              sort_keys=True, separators=(",", ":")).encode("utf-8") + b"\n"
         if len(payload) > MAX_COMMIT_BYTES:
             raise OSError("commit mark exceeds limit")
-        target = self._commit_path()
-        temporary = None
-        try:
-            fd, temporary = tempfile.mkstemp(prefix=f".{target.name}-",
-                                             suffix=".tmp", dir=target.parent)
-            try:
-                pending = memoryview(payload)
-                while pending:
-                    written = os.write(fd, pending)
-                    if written <= 0:
-                        raise OSError("commit mark write made no progress")
-                    pending = pending[written:]
-                os.fsync(fd)
-            finally:
-                os.close(fd)
-            os.replace(temporary, target)
-            temporary = None
-            self._sync_parent()
-        finally:
-            if temporary is not None:
-                try:
-                    os.unlink(temporary)
-                except OSError:
-                    pass
+        store.replace_bytes(self._commit_path(), payload, durable=True)
+        self._sync_parent()
 
     def _read_commit(self) -> tuple[int, int] | None:
         """``(seq, offset)`` of the durable commit mark; ``None`` when absent.
