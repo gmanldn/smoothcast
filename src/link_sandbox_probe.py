@@ -297,11 +297,12 @@ def _identity(launcher: str) -> dict | None:
             payload = handle.read((16 << 20) + 1)
             after = os.fstat(handle.fileno())
         current = Path(launcher).stat()
-        if (len(payload) != before.st_size or
-                (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns, before.st_ctime_ns)
-                != (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns)
-                or (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns)
-                != (current.st_dev, current.st_ino, current.st_size, current.st_mtime_ns, current.st_ctime_ns)):
+        full = lambda s: (s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns)  # noqa: E731
+        # Path-based stat on Windows can report device/inode differently from an open
+        # handle, so against the path compare only what both views agree on there.
+        same_path = (full(after) == full(current) if os.name != "nt"
+                     else (after.st_size, after.st_mtime_ns) == (current.st_size, current.st_mtime_ns))
+        if len(payload) != before.st_size or full(before) != full(after) or not same_path:
             return None
     except OSError:
         return None
