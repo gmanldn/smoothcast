@@ -238,16 +238,14 @@ def _advisory_lock(path: Path) -> Iterator[None]:
             if os.name == "nt":
                 import msvcrt
 
-                lock_file.seek(0)
-                if lock_file.read(1) == b"":
-                    lock_file.seek(0)
-                    lock_file.write(b"0")
-                    lock_file.flush()
                 deadline = time.monotonic() + 30
                 while True:
-                    # Lock byte 1, not the byte-0 data above: Windows locks are mandatory, so a
-                    # second process reading byte 0 while we held it would fail with EACCES.
-                    lock_file.seek(1)
+                    # No data is ever read or written in the lock file, so lock byte 0 even
+                    # while the file is empty (Windows allows locking past EOF). Writing a
+                    # seed byte raced: two first-time writers both appended, and the loser's
+                    # write landed on the byte the winner had locked, a mandatory-lock
+                    # PermissionError that save_file reported as a refused save (#2142).
+                    lock_file.seek(0)
                     try:
                         msvcrt.locking(lock_file.fileno(), msvcrt.LK_NBLCK, 1)
                         break
@@ -260,7 +258,7 @@ def _advisory_lock(path: Path) -> Iterator[None]:
                 try:
                     yield
                 finally:
-                    lock_file.seek(1)
+                    lock_file.seek(0)
                     msvcrt.locking(lock_file.fileno(), msvcrt.LK_UNLCK, 1)
             else:
                 import fcntl
@@ -452,6 +450,20 @@ def load_file(path: Path, defaults: dict) -> dict:
     return _remember(path, cfg)
 
 
+_LAST_SAVE_ERROR = ""
+
+
+def last_save_error() -> str:
+    """Why the most recent ``save_file`` in this process returned False (diagnostics)."""
+    return _LAST_SAVE_ERROR
+
+
+def _refused(reason: str) -> bool:
+    global _LAST_SAVE_ERROR
+    _LAST_SAVE_ERROR = reason
+    return False
+
+
 def save_file(path: Path, cfg: dict, *, snapshot_only: bool = False) -> bool:
     """Merge this process's changed keys and durably replace the config."""
     path = Path(path)
@@ -460,19 +472,19 @@ def save_file(path: Path, cfg: dict, *, snapshot_only: bool = False) -> bool:
         key = _path_key(path)
         with _STATE_LOCK:
             if key in _PROTECTED:
-                return False
+                return _refused("protected: unreadable or newer-schema file")
             may_replace_corrupt = key in _CORRUPT_BACKED_UP
             baseline = deepcopy(_BASELINES.get(key, cfg))
         with _advisory_lock(path):
             raw = _read_object(path)
             if raw is None and path.exists() and not may_replace_corrupt:
-                return False
+                return _refused("existing file unreadable or not a JSON object")
             try:
                 disk_config = _as_current_config(raw, baseline)
             except ConfigSchemaError:
                 with _STATE_LOCK:
                     _PROTECTED.add(key)
-                return False
+                return _refused("schema error: file cannot be migrated")
             changed = {
                 name for name in set(baseline) | set(cfg)
                 if baseline.get(name, _MISSING) != cfg.get(name, _MISSING)
@@ -491,8 +503,8 @@ def save_file(path: Path, cfg: dict, *, snapshot_only: bool = False) -> bool:
         with _STATE_LOCK:
             _BASELINES[key] = saved_baseline
             _CORRUPT_BACKED_UP.discard(key)
-    except (OSError, TypeError, ValueError):
-        return False
+    except (OSError, TypeError, ValueError) as exc:
+        return _refused(f"{type(exc).__name__}: {exc}")
     return True
 
 

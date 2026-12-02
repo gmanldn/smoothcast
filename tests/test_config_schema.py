@@ -27,7 +27,8 @@ def _write_config_key(path: str, key: str, gate) -> None:
     for value in range(1, 201):
         cfg[key] = value
         if not cc.save_file(config_path, cfg):
-            raise RuntimeError(f"config save failed for {key}={value}")
+            raise RuntimeError(
+                f"config save failed for {key}={value}: {cc.last_save_error()}")
 
 
 class ConfigSchemaTests(unittest.TestCase):

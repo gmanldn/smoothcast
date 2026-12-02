@@ -215,10 +215,23 @@ class AcquisitionBridge:
         value, error = outcome[0]
         current = next((m for m in self.members() if m.node_id == node_id
                         and m.status == membership.ALIVE), None)
-        if (error or not isinstance(value, dict) or current is None
-                or (current.boot_id, current.endpoint) != (peer.boot_id, peer.endpoint)
-                or value.get("node") != peer.node_id or value.get("boot") != peer.boot_id
-                or not self._agrees(value.get("hello"), peer.node_id, capability)
-                or not isinstance(value.get("reply"), dict)):
-            raise ConnectionError("unverified reply from peer")
+        failed = []
+        if error:
+            failed.append(f"rpc error {type(error).__name__}")
+        if not isinstance(value, dict):
+            failed.append("reply is not an object")
+        else:
+            if current is None:
+                failed.append("peer no longer alive")
+            elif (current.boot_id, current.endpoint) != (peer.boot_id, peer.endpoint):
+                failed.append("peer boot or endpoint changed")
+            if value.get("node") != peer.node_id or value.get("boot") != peer.boot_id:
+                failed.append("reply names another node or boot")
+            if not self._agrees(value.get("hello"), peer.node_id, capability):
+                failed.append("hello does not agree")
+            if not isinstance(value.get("reply"), dict):
+                failed.append("reply has no body")
+        if failed:
+            # Check names only, never payloads: they say which verification refused.
+            raise ConnectionError("unverified reply from peer (" + "; ".join(failed) + ")")
         return value["reply"]
