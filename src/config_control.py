@@ -291,6 +291,26 @@ def _fsync_directory(path: Path) -> None:
         os.close(fd)
 
 
+def _replace_with_retry(src: Path, dst: Path) -> None:
+    """``os.replace`` that rides out a concurrent reader on Windows.
+
+    Windows refuses to replace a file another process has open without
+    FILE_SHARE_DELETE and raises PermissionError (WinError 5/32). Readers hold
+    the config only for microseconds, so a short bounded retry makes the
+    atomic swap succeed. POSIX never needs it, so it fails on the first try.
+    """
+    delay = 0.01
+    for attempt in range(12):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if os.name != "nt" or attempt == 11:
+                raise
+            time.sleep(delay)
+            delay = min(delay * 2, 0.25)
+
+
 def _atomic_write(path: Path, cfg: dict) -> None:
     # Deliberate Store exemption: config save merges only locally changed keys
     # under its sidecar lock, protects unreadable/newer-schema files, and
@@ -309,7 +329,7 @@ def _atomic_write(path: Path, cfg: dict) -> None:
             handle.write("\n")
             handle.flush()
             os.fsync(handle.fileno())
-        os.replace(tmp, path)
+        _replace_with_retry(tmp, path)
         _fsync_directory(path.parent)
     finally:
         try:
