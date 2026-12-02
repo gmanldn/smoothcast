@@ -7,6 +7,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 
 from gi.repository import GLib, Gtk
+import math
 import time
 import castctl
 import state_labels
@@ -270,34 +271,7 @@ class DeviceDiscoveryController:
             "offline" if w.device_state == "OFFLINE" else "online",
         )
         reliability_metrics.observe(w, w.device_state)
-        w.tracker.set_state(w.device_state in {"PLAYING", "BUFFERING"})
-        if w.session and info:
-            # Chromecast reports the *new HLS playlist's* current_time from
-            # zero after each seek. Convert it to source-file seconds, including
-            # the original -ss offset and any non-1× playback rate. Direct play
-            # already uses the source timeline and needs no conversion.
-            current_time = info.get("current_time")
-            duration = info.get("duration")
-            if current_time is not None:
-                try:
-                    device_time = float(current_time)
-                    state = w.session.state
-                    if w.session.mode == "transcode" and state is not None:
-                        absolute = playback_state.absolute_encoded_position(
-                            state.offset, device_time, state.duration,
-                            speed=state.speed,
-                        )
-                        if absolute is not None:
-                            w.tracker.device_update(
-                                absolute, state.duration, rate=state.speed,
-                            )
-                    else:
-                        w.tracker.device_update(
-                            device_time, float(duration) if duration else None,
-                            rate=1.0,
-                        )
-                except (TypeError, ValueError, OverflowError):
-                    pass
+        self._update_owned_clock(info)
         volume = castctl.volume_percent(info)
         if volume is not None and time.monotonic() - w._volume_user_ts > 3:
             w._syncing = True
@@ -333,6 +307,52 @@ class DeviceDiscoveryController:
         w._join_slate_observe(info)
         w._refresh_controls()
         w._update_header_subtitle()
+
+    def _update_owned_clock(self, info) -> None:
+        """Track the source timeline, not the receiver's encoded presentation."""
+        w = self.w
+        # BUFFERING does not establish that source time is advancing.
+        w.tracker.set_state(w.device_state == "PLAYING")
+        if not w.session or not info:
+            return
+        state = w.session.state
+        if state is None:
+            return
+        # A verified local session already carries its probed source runtime.
+        # A receiver can omit duration, mark finite HLS LIVE, or report only
+        # the remaining presentation length after a seek.
+        try:
+            source_duration = float(state.duration)
+        except (TypeError, ValueError, OverflowError):
+            source_duration = 0.0
+        if math.isfinite(source_duration) and source_duration > 0:
+            w.tracker.duration = source_duration
+        else:
+            source_duration = None
+        current_time = info.get("current_time")
+        if current_time is None or isinstance(current_time, bool):
+            return  # do not invent a position when the receiver has none
+        try:
+            device_time = float(current_time)
+            if not math.isfinite(device_time) or device_time < 0:
+                return
+            if w.session.mode == "transcode":
+                absolute = playback_state.absolute_encoded_position(
+                    state.offset, device_time, source_duration or 0.0,
+                    speed=state.speed,
+                )
+                if absolute is not None:
+                    w.tracker.device_update(absolute, source_duration, rate=state.speed)
+            else:
+                reported = info.get("duration")
+                if source_duration is None and reported is not None:
+                    try:
+                        source_duration = float(reported)
+                    except (TypeError, ValueError, OverflowError):
+                        source_duration = None
+                w.tracker.device_update(device_time, source_duration, rate=1.0)
+        except (TypeError, ValueError, OverflowError):
+            pass
 
     def _poll_failed(self, message) -> None:
         w = self.w
