@@ -10,23 +10,31 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 10
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - shell: pwsh
         run: |
           $name = 'Zoë Ünï'; $pw = 'Sc!' + (-join ((48..57)+(97..102) | Get-Random -Count 10 | % {[char]$_})) + 'Z'
           net user $name $pw /add /expires:never | Out-Null
-          $cred = New-Object System.Management.Automation.PSCredential(('.\' + $name), (ConvertTo-SecureString $pw -AsPlainText -Force))
-          $pub = 'C:\Users\Public'; $sub = Join-Path $pub 'probe-sub'; New-Item -ItemType Directory $sub -Force | Out-Null
-          $enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes('$null'))
-          $variants = [ordered]@{
-            'A bare-pwsh -Command, subdir wd, -Wait'  = { Start-Process -FilePath 'pwsh' -ArgumentList @('-NoProfile','-Command','$null') -Credential $cred -LoadUserProfile -WorkingDirectory $sub -RedirectStandardOutput "$sub\a.out" -RedirectStandardError "$sub\a.err" -Wait -PassThru }
-            'B EncodedCommand, subdir wd, -Wait'      = { Start-Process -FilePath 'pwsh' -ArgumentList @('-NoProfile','-EncodedCommand',$enc) -Credential $cred -LoadUserProfile -WorkingDirectory $sub -RedirectStandardOutput "$sub\b.out" -RedirectStandardError "$sub\b.err" -Wait -PassThru }
-            'C -Command, Public root wd, -Wait'       = { Start-Process -FilePath 'pwsh' -ArgumentList @('-NoProfile','-Command','$null') -Credential $cred -LoadUserProfile -WorkingDirectory $pub -RedirectStandardOutput "$sub\c.out" -RedirectStandardError "$sub\c.err" -Wait -PassThru }
-            'D -Command, subdir wd, no -Wait'         = { Start-Process -FilePath 'pwsh' -ArgumentList @('-NoProfile','-Command','$null') -Credential $cred -LoadUserProfile -WorkingDirectory $sub -RedirectStandardOutput "$sub\d.out" -RedirectStandardError "$sub\d.err" -PassThru }
-            'E no wd, -Wait'                          = { Start-Process -FilePath 'pwsh' -ArgumentList @('-NoProfile','-Command','$null') -Credential $cred -LoadUserProfile -RedirectStandardOutput "$sub\e.out" -RedirectStandardError "$sub\e.err" -Wait -PassThru }
-            'F redirect paths as parenthesised expr'  = { $o = Join-Path $sub 'f'; Start-Process -FilePath 'pwsh' -ArgumentList @('-NoProfile','-Command','$null') -Credential $cred -LoadUserProfile -WorkingDirectory $sub -RedirectStandardOutput ($o + '.out') -RedirectStandardError ($o + '.err') -Wait -PassThru }
-          }
-          foreach ($k in $variants.Keys) {
-            try { $p = & $variants[$k]; if (-not $p.HasExited) { $p.WaitForExit(30000) | Out-Null }; "$k => OK exit=$($p.ExitCode)" }
-            catch { "$k => FAIL $($_.Exception.Message)" }
-          }
-          net user $name /delete | Out-Null
+          "PROBE_PW=$pw" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+      - name: reproduce with the real functions
+        shell: pwsh
+        run: |
+          py -3 -I -c @'
+          import os, sys
+          sys.path.insert(0, "scripts/ci")
+          import msi_standard_user as m
+          pw = os.environ["PROBE_PW"]
+          print("PUBLIC =", repr(m.PUBLIC), "PWSH =", m.PWSH, "ACCOUNT =", m.LOCAL_ACCOUNT)
+          script = m.launch_script(pw, m.PWSH, ["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", m.encoded("$null")], 60)
+          print(script.replace(pw, "<pw>"))
+          for label, args in (("with -NonInteractive", ["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", m.encoded("$null")]),
+                              ("without -NonInteractive", ["-NoLogo", "-NoProfile", "-EncodedCommand", m.encoded("$null")]),
+                              ("-Command", ["-NoProfile", "-Command", "$null"])):
+              try:
+                  print(label, "=>", m.run_as_user(pw, m.PWSH, args, timeout=60))
+              except Exception as exc:
+                  print(label, "=> FAIL", str(exc)[:300])
+          '@
+      - if: always()
+        shell: pwsh
+        run: net user 'Zoë Ünï' /delete
