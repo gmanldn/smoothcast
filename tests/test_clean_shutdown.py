@@ -10,6 +10,7 @@ import threading
 import time
 
 import psutil
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import entry_name
@@ -79,6 +80,7 @@ def test_ledger_survives_corruption_and_unwritable_locations(tmp_path):
     assert blocked.begin() == "none"                                      # never raises
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="XDG state/cache dirs are POSIX; Windows uses APPDATA")
 def test_default_ledger_migrates_legacy_cache_state_without_removing_backup(
         monkeypatch, tmp_path):
     cache = tmp_path / "cache"
