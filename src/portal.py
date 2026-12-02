@@ -2632,7 +2632,7 @@ __SC_ROOM_GLANCE__
 <div class="find-search">
 <form id="findForm" role="search" aria-label="Search shared libraries">
 <label for="findInput">Search films, shows, music and online sources</label><div class="find-field"><input id="findInput" type="search" placeholder="Title, artist, album or keyword" autocomplete="off" maxlength="200" enterkeyhint="search"><button id="findClear" type="button" class="secondary">Clear</button></div>
-<div class="find-sources"><div class="find-source"><button type="submit" id="findSubmit">Search shared libraries</button><p class="field-hint">Searches your house as you type. Stays on your local network.</p></div><div class="find-source"><button id="youtubeSearch" type="button" class="secondary" aria-describedby="youtubeAvailability" disabled>Search YouTube</button><p id="youtubeAvailability" class="field-hint">Checking YouTube search availability…</p></div><div class="find-source"><button id="magnetSearch" type="button" class="secondary" disabled>Magnet search</button><p id="magnetAvailability" class="field-hint">Checking magnet search availability…</p><label class="toggle"><input id="magnetAuto" type="checkbox"><span>Search open torrents as I type (sends terms to Internet Archive)</span></label></div></div>
+<div class="find-sources"><div class="find-source"><button type="submit" id="findSubmit">Search shared libraries</button><p class="field-hint">Searches your house as you type. Stays on your local network.</p></div><div class="find-source"><button id="youtubeSearch" type="button" class="secondary" aria-describedby="youtubeAvailability" disabled>Search YouTube</button><p id="youtubeAvailability" class="field-hint">Checking YouTube search availability…</p></div><div class="find-source"><button id="magnetSearch" type="button" class="secondary" disabled>Magnet search</button><p id="magnetAvailability" class="field-hint">Checking magnet search availability…</p><label class="toggle"><input id="magnetAuto" type="checkbox"><span>Search open torrents as I type (sends terms to external search providers)</span></label></div></div>
 </form>
 <div id="findChips" role="group" aria-label="Filter search results"><button type="button" class="tiny secondary" data-kind="film" aria-pressed="false">Films</button><button type="button" class="tiny secondary" data-kind="show" aria-pressed="false">Shows</button><button type="button" class="tiny secondary" data-kind="music" aria-pressed="false">Music</button><button type="button" class="tiny secondary" data-kind="video" aria-pressed="false">Videos</button><button type="button" class="tiny secondary" data-available="1" aria-pressed="false">Available now</button></div>
 </div>
@@ -3320,7 +3320,7 @@ function updateLinkControls(){
   const magnetSearch=$("magnetSearch"),magnetAvailability=$("magnetAvailability");
   if(magnetSearch&&magnetAvailability){
     magnetSearch.disabled=!linkCapabilities.magnet_search;
-    magnetAvailability.textContent=linkCapabilities.magnet_search?"Open films and audio from Internet Archive and WebTorrent.":"Magnet search needs a qualified local torrent worker and curl.";
+    magnetAvailability.textContent=linkCapabilities.magnet_search?"Search titles, artists and subjects across open films and audio.":"Magnet search needs a qualified local torrent worker and curl.";
   }
   const input=$("linkInput"),consent=$("linkAuthorised"),button=$("linkSubmit"),label=$("linkAvailability");
   if(!input||!consent||!button||!label)return false;
@@ -5466,14 +5466,14 @@ function syncMediaSession(s){
       status.textContent="Searching trusted open-media sources…";
       const response=await post("/api/search/magnets",{q:job.q});
       if(!current())return;
-      const results=Array.isArray(response.results)?response.results.slice(0,4):[];
+      const results=Array.isArray(response.results)?response.results.slice(0,8):[];
       for(const result of results){
         if(!result||typeof result.id!=="string"||!/^[a-f0-9]{40}$/.test(result.id))continue;
         const row=document.createElement("li");row.className="queue-item";
         const info=document.createElement("div"),title=document.createElement("strong"),meta=document.createElement("div");
         title.textContent=result.title||"Open media";meta.className="muted";
         const downloads=Number.isSafeInteger(result.downloads)?result.downloads.toLocaleString()+" Archive downloads":"";
-        meta.textContent=[result.source||"Internet Archive",downloads,Number.isFinite(result.size)?(result.size/1048576).toFixed(0)+" MiB":""].filter(Boolean).join(" · ");
+        meta.textContent=[result.source||"Internet Archive",result.creator||"",downloads,Number.isFinite(result.size)?(result.size/1048576).toFixed(0)+" MiB":""].filter(Boolean).join(" · ");
         info.append(title,meta);
         const source=document.createElement("a");
         if(typeof result.archive_id==="string"&&/^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$/.test(result.archive_id)){
