@@ -147,6 +147,7 @@ class MeshService:
         self._recovery_after = 0.0
         self._pending_clients: tuple | None = None
         self._retired_thread: threading.Thread | None = None
+        self._retired_heartbeat: mesh_heartbeat.HeartbeatCoordinator | None = None
         self._regen_loop: mesh_udp.MeshLoop | None = None
         self.state = "stopped"          # stopped | starting | running | stopping | disabled | unavailable
         self.error = ""
@@ -174,6 +175,11 @@ class MeshService:
                 self.state, self.error = "unavailable", "Previous mesh generation is still stopping"
                 return False
             self._retired_thread = None
+            if self._retired_heartbeat is not None:
+                if self._retired_heartbeat.running:
+                    self.state, self.error = "unavailable", "Previous mesh heartbeat is still stopping"
+                    return False
+                self._retired_heartbeat = None
             if self._retired_cache_writer is not None:
                 if self._retired_cache_writer.thread.is_alive():
                     self.state, self.error = "unavailable", "Previous mesh cache is still stopping"
@@ -468,9 +474,12 @@ class MeshService:
         beat = getattr(self, "heartbeat", None)
         if beat is not None:
             try:
-                beat.stop()
-            except Exception:  # noqa: BLE001 - teardown closes everything best-effort
-                pass
+                if not beat.stop():
+                    self._retired_heartbeat = beat
+                    self._on_error(RuntimeError("Mesh heartbeat exceeded its shutdown budget"))
+            except Exception as exc:  # noqa: BLE001 - retain owner on uncertain retirement
+                self._retired_heartbeat = beat
+                self._on_error(exc)
         if self._loop is not None:
             loop = self._loop
             loop.stop()
