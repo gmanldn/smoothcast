@@ -210,6 +210,11 @@ def record(*, commit: str, version: str | None, sha256: str | None, os_build: st
             "ok": list(steps) == list(STEPS) and all(s["status"] == "pass" for s in steps.values())}
 
 
+def write_report(report: Path, result: dict) -> None:
+    report.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n",
+                      encoding="utf-8", newline="\n")
+
+
 def run_matrix(directory: Path, report: Path, *, commit: str) -> dict:
     smoke.require_disposable(dict(os.environ), platform.system())
     steps: dict[str, dict] = {}
@@ -281,6 +286,8 @@ def run_matrix(directory: Path, report: Path, *, commit: str) -> dict:
                     child = hold_open(held)
                     try:
                         code = msiexec(name, "/x")
+                        holder = ("was terminated by Windows Installer" if child.poll() is not None
+                                  else "was left running")
                     finally:
                         release(child)
                     if code not in IN_USE_ACCEPTED:
@@ -289,7 +296,8 @@ def run_matrix(directory: Path, report: Path, *, commit: str) -> dict:
                     if upgrade.registered_version():
                         raise AdverseError("uninstall with a file in use left a registered product")
                     detail = (f"uninstall with {held.name} held open returned {code} "
-                              f"({'finished' if code == 0 else 'asks for a restart'}); product unregistered")
+                              f"({'finished' if code == 0 else 'asks for a restart'}); the process "
+                              f"holding it {holder}; product unregistered")
                 elif name == "reinstall_after_in_use_removal":
                     code = msiexec(name, "/i")
                     if code:
@@ -309,9 +317,13 @@ def run_matrix(directory: Path, report: Path, *, commit: str) -> dict:
                         raise AdverseError("refused all-users install registered a product")
                     detail = "refused with the authored message; install folder unchanged, nothing registered"
                 steps[name] = {"status": "pass", "detail": detail}
-            except (InstallerError, OSError, subprocess.SubprocessError) as exc:
-                steps[name] = {"status": "fail", "detail": str(exc)[:1200]}
+            except Exception as exc:  # noqa: BLE001 - evidence must survive any harness fault
+                steps[name] = {"status": "fail",
+                               "detail": f"{type(exc).__name__}: {str(exc)[:1100]}"}
                 break
+            finally:
+                write_report(report, record(commit=commit, version=version, sha256=digest,
+                                            os_build=platform.version(), steps=steps))
     return record(commit=commit, version=version, sha256=digest,
                   os_build=platform.version(), steps=steps)
 
