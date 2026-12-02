@@ -80,6 +80,9 @@ def open_regular(path: str | os.PathLike[str]) -> tuple[BinaryIO, int]:
     """Open *path* read-only, refusing symlinks, devices and directories."""
     flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
     try:
+        # Windows has no O_NOFOLLOW, so a link would be followed: refuse it explicitly.
+        if not hasattr(os, "O_NOFOLLOW") and os.path.islink(path):
+            raise MediaError(404, "That media is no longer available")
         fd = os.open(os.fspath(path), flags)
     except OSError:
         raise MediaError(404, "That media is no longer available") from None
