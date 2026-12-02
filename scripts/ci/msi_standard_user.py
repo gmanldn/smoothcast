@@ -9,7 +9,6 @@ deletes the account. Windows only; refuses any machine that is not disposable CI
 from __future__ import annotations
 
 import argparse
-import base64
 import json
 import os
 from pathlib import Path
@@ -47,11 +46,6 @@ PUBLIC = os.environ.get("PUBLIC") or r"C:\Users\Public"
 # Bare name on purpose: a credentialed launch of a full path containing spaces
 # ("C:\\Program Files\\PowerShell\\7\\pwsh.exe") fails with "The parameter is incorrect".
 PWSH = "pwsh"
-
-
-def encoded(script: str) -> str:
-    """``-EncodedCommand`` argument: no quoting layer between us and PowerShell."""
-    return base64.b64encode(script.encode("utf-16-le")).decode("ascii")
 
 
 def launch_script(password: str, exe: str, args: list[str], timeout: int) -> str:
@@ -100,8 +94,16 @@ def run_script_as_user(password: str, script: str, out: Path | None, *, profile:
     body = (profile_environment(profile) if profile else "") + script
     sink = f" | Out-File -LiteralPath {quote(str(out))} -Encoding utf8" if out else ""
     wrapped = f"$ErrorActionPreference = 'Stop'; & {{ {body} }}{sink}; exit $LASTEXITCODE"
-    return run_as_user(password, PWSH, ["-NoLogo", "-NoProfile", "-NonInteractive",
-                                        "-EncodedCommand", encoded(wrapped)], timeout=timeout)
+    # A script file, not -Command/-EncodedCommand: CreateProcessWithLogonW rejects a command
+    # line over 1,024 characters with "The parameter is incorrect" (native evidence).
+    path = Path(PUBLIC) / f"std-{secrets.token_hex(8)}.ps1"
+    path.write_text(wrapped, encoding="utf-8-sig")
+    try:
+        return run_as_user(password, PWSH, ["-NoLogo", "-NoProfile", "-NonInteractive",
+                                            "-ExecutionPolicy", "Bypass", "-File", str(path)],
+                           timeout=timeout)
+    finally:
+        path.unlink(missing_ok=True)
 
 
 def profile_of_account() -> str:

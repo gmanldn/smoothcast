@@ -31,10 +31,22 @@ def test_child_environment_is_pinned_to_the_accounts_own_profile():
     assert "'C:\\Users\\Zoë Ünï\\AppData\\Local'" in env
 
 
-def test_encoded_command_round_trips_without_any_quoting_layer():
-    import base64
-    text = "'a' + \"b\" ; $x"
-    assert base64.b64decode(std.encoded(text)).decode("utf-16-le") == text
+def test_long_scripts_go_through_a_file_never_a_long_command_line(tmp_path, monkeypatch):
+    seen = {}
+
+    def fake_run(password, exe, args, *, timeout):
+        seen["args"] = args
+        seen["text"] = Path(args[-1]).read_text(encoding="utf-8-sig")
+        return 0
+
+    monkeypatch.setattr(std, "PUBLIC", str(tmp_path))
+    monkeypatch.setattr(std, "run_as_user", fake_run)
+    long_script = "'x' * 5000 + ' " + "y" * 3000 + "'"
+    assert std.run_script_as_user("pw", long_script, tmp_path / "o.txt", profile="C:\\Users\\Zoë Ünï") == 0
+    assert seen["args"][-2] == "-File" and len(" ".join(seen["args"])) < 400
+    assert long_script in seen["text"] and "$env:LOCALAPPDATA" in seen["text"]
+    assert "Out-File" in seen["text"] and seen["text"].rstrip().endswith("exit $LASTEXITCODE")
+    assert not list(tmp_path.glob("std-*.ps1"))        # removed afterwards
 
 
 def test_record_is_green_only_with_every_step_in_order():
