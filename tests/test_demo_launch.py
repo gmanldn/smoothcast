@@ -33,7 +33,7 @@ def test_child_gets_demo_environment_without_real_session_channels(tmp_path):
                            media_run=fake_media, out=io.StringIO())
     env = seen["env"]
     assert code == 7 and seen["command"][0] == "/venv/python"
-    assert seen["command"][1].endswith("src/cast_control.py")
+    assert Path(seen["command"][1]).as_posix().endswith("src/cast_control.py")
     for gone in ("DBUS_SESSION_BUS_ADDRESS", "WAYLAND_DISPLAY", "SMOOTHCAST_CAST_BACKEND"):
         assert gone not in env
     assert env["SMOOTHCAST_DEMO"] == "1" and env["HOME"] != "/home/real"
