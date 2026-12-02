@@ -728,6 +728,8 @@ def test_invite_and_home_logo_are_outside_login_and_dashboard():
         assert "login" not in page.ancestors[element]
         assert "dashboard" not in page.ancestors[element]
     assert "roomInvite" in page.ancestors["roomLinkText"]
+    assert "homePanel" in page.ancestors["homeInviteSlot"]
+    assert html.index('id="homeHeading"') < html.index('id="homeInviteSlot"')
     logo = page.attrs["homeLogo"]
     assert logo["href"] == "#roomTop" and logo["aria-label"] == "SmoothCast home"
     assert 'id="roomTop" tabindex="-1"' in html
@@ -1313,4 +1315,50 @@ renderPeers([],true);
 assert.match(list.firstElementChild.textContent,/No other SmoothCast computers/);
 """
     subprocess.run(["node", "-"], input=harness + source[start:end] + scenario,
+                   check=True, text=True, timeout=10)
+
+
+def test_invite_moves_below_room_title_without_recreating_qr_or_link():
+    """Joined and pre-join screens share one invitation element."""
+    import shutil
+    import subprocess
+
+    import pytest
+
+    if not shutil.which("node"):
+        pytest.skip("node required")
+    script = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
+    start = script.index("// Move, never clone, the invite")
+    block = script[start:script.index("})();", start) + 5]
+    harness = r"""
+const assert = require("node:assert/strict");
+let observer, moves = 0;
+const original = {copyHandler:()=>{}, qr:{src:"/join-qr.png"}};
+const dash = {hidden:true,before(node){
+  moves++;node.parentNode=null;node.nextElementSibling=this;
+}};
+const slot = {appendChild(node){
+  moves++;node.parentNode=this;node.nextElementSibling=null;
+}};
+original.nextElementSibling=dash;
+const $=id=>({dashboard:dash,roomInvite:original,homeInviteSlot:slot})[id];
+class MutationObserver {
+  constructor(callback){observer=callback}
+  observe(node,options){assert.equal(node,dash);assert.deepEqual(options.attributeFilter,["hidden"])}
+}
+"""
+    checks = r"""
+assert.equal(moves,0);
+dash.hidden=false;observer();
+assert.equal(original.parentNode,slot);
+assert.equal(original.qr.src,"/join-qr.png");
+observer();assert.equal(moves,1);
+dash.hidden=true;observer();
+assert.equal(original.nextElementSibling,dash);
+assert.equal(moves,2);
+dash.hidden=false;observer();
+assert.equal(original.parentNode,slot);
+assert.equal(moves,3);
+"""
+    subprocess.run(["node", "-"], input=harness + block + checks,
                    check=True, text=True, timeout=10)

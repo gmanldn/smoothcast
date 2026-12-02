@@ -2435,10 +2435,18 @@ body:has(#dashboard:not([hidden])[data-room-blade]:not([data-room-blade="homePan
 #queuePanel .queue-add-links a{padding:8px;min-height:44px}
 #queuePanel .queue-add-links span{font-size:.75rem}
 #queuePanel .section-desc{margin-bottom:6px}
-body:has(#dashboard:not([hidden])) #roomInvite{padding:10px 14px;margin-bottom:6px;gap:12px;box-shadow:none}
-body:has(#dashboard:not([hidden])) #roomInvite .invite-qr img{width:96px;height:96px;padding:6px}
-body:has(#dashboard:not([hidden])) #roomInvite .room-link{margin-top:6px}
-body:has(#dashboard:not([hidden])) #roomInvite .invite-how{font-size:.85rem}
+/* Joined room: one compact, scan-safe invitation strip beneath its name. */
+#homeInviteSlot:empty{display:none}
+#homeInviteSlot .invite{max-width:none;margin:0 0 10px;padding:8px 12px;gap:12px;box-shadow:none;background:var(--input);border-radius:var(--r-md)}
+#homeInviteSlot .invite h2{font-size:.9rem;margin:0 0 3px}
+#homeInviteSlot .invite-how{font-size:.8rem;color:var(--muted);margin:0}
+#homeInviteSlot .room-link{grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:6px;margin:4px 0 0}
+#homeInviteSlot .room-link label,#homeInviteSlot #roomLinkHint{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+#homeInviteSlot .room-link input{min-height:44px;font-size:.85rem}
+#homeInviteSlot .room-link button{width:auto;padding-inline:12px;font-size:.85rem}
+#homeInviteSlot .invite-qr img{width:88px;height:88px;padding:6px;border-radius:10px}
+#homeInviteSlot .invite-qr figcaption{max-width:6rem;font-size:.75rem}
+@media(max-width:360px){#homeInviteSlot .invite{grid-template-columns:minmax(0,1fr) auto;gap:8px;padding:8px}#homeInviteSlot .room-link{grid-template-columns:minmax(0,1fr)}#homeInviteSlot .room-link button{width:100%}#homeInviteSlot .invite-qr img{width:80px;height:80px}}
 @media(min-width:820px){#homePanel .glance{grid-template-columns:repeat(4,minmax(0,1fr))}
 }
 @media(max-width:360px){#homePanel .home-actions{grid-template-columns:minmax(0,1fr)}}
@@ -2489,11 +2497,12 @@ html.sc-boot #scBoot{visibility:visible}
 <p id="error" role="alert" aria-live="polite"></p><button type="submit">Join</button></form>
 <details class="help"><summary>Room privacy and what guests can do</summary><div class="help-body"><p>Everyone who joins can control playback and contribute to the same Up Next queue. Playback actions affect the selected TV or speaker, not just your phone.</p><p>The room runs on a computer in this home, not in the cloud. Only join rooms you trust, and ask the person who runs SmoothCast if you are unsure.</p></div></details>
 </section>
-<section id="roomInvite" class="invite" aria-labelledby="inviteHeading"><div class="invite-text"><h2 id="inviteHeading">Invite someone</h2><p class="invite-how" id="inviteHow">Point a phone camera at the code to join this room. The phone must be on the same Wi-Fi.</p><div class="room-link"><label for="roomLinkText">Or send this link</label><input id="roomLinkText" type="text" readonly aria-describedby="roomLinkHint" title="Local address guests can open in their browser"><button id="roomLinkCopy" type="button">Copy link</button><p id="roomLinkHint" class="field-hint">Send this address to someone on the same Wi-Fi. The link contains no PIN or account information.</p><p id="roomLinkStatus" role="status" aria-live="polite"></p></div></div><figure class="invite-qr"><img id="inviteQr" width="144" height="144" alt="QR code that opens this SmoothCast room" hidden><figcaption id="inviteQrFallback" hidden>The code isn't available right now. Send the link instead.</figcaption></figure></section>
+<section id="roomInvite" class="invite" aria-labelledby="inviteHeading"><div class="invite-text"><h2 id="inviteHeading">Invite someone</h2><p class="invite-how" id="inviteHow">Scan to join · same Wi-Fi only.</p><div class="room-link"><label for="roomLinkText">Room link</label><input id="roomLinkText" type="text" readonly aria-describedby="roomLinkHint" title="Local address guests can open in their browser"><button id="roomLinkCopy" type="button">Copy link</button><p id="roomLinkHint" class="field-hint">The link contains no PIN or account information.</p><p id="roomLinkStatus" role="status" aria-live="polite"></p></div></div><figure class="invite-qr"><img id="inviteQr" width="144" height="144" alt="QR code that opens this SmoothCast room" hidden><figcaption id="inviteQrFallback" hidden>The code isn't available right now. Send the link instead.</figcaption></figure></section>
 <div id="dashboard" hidden>
 __SC_ROOM_NAV__
 <section id="homePanel" aria-labelledby="homeHeading">
 <div class="room-heading"><div class="home-room-title"><h2 id="homeHeading" tabindex="-1">Your room</h2><a id="roomRenameLink" href="#roomNameForm" hidden>Rename</a></div><span class="home-lead"><span id="joinedAs" aria-live="polite"></span> · <a href="#nameForm">Change my display name</a></span></div>
+<div id="homeInviteSlot"></div>
 __SC_ROOM_GLANCE__
 <dialog id="subtitlesDialog" aria-labelledby="subtitlesHeading">
 <h2 id="subtitlesHeading">Subtitles</h2>
@@ -5561,6 +5570,19 @@ function syncMediaSession(s){
   img.addEventListener("load",()=>{img.hidden=false;fallback.hidden=true});
   img.addEventListener("error",()=>{img.hidden=true;img.removeAttribute("src");fallback.hidden=false});
   img.src="/join-qr.png";
+})();
+// Move, never clone, the invite so the same QR, link and listeners serve both states.
+(function(){
+  const dash=$("dashboard"),invite=$("roomInvite"),slot=$("homeInviteSlot");
+  if(!dash||!invite||!slot||!dash.before||!slot.appendChild)return;
+  function syncInvitePlacement(){
+    if(dash.hidden){if(invite.nextElementSibling!==dash)dash.before(invite)}
+    else if(invite.parentNode!==slot)slot.appendChild(invite);
+  }
+  syncInvitePlacement();
+  if(typeof MutationObserver==="function"){
+    new MutationObserver(syncInvitePlacement).observe(dash,{attributes:true,attributeFilter:["hidden"]});
+  }
 })();
 
 (function(){
