@@ -267,7 +267,7 @@ SCHEMAS = {
     "RoomName": {"type": "object", "required": ["name"], "properties": {
         "name": {"type": "string", "maxLength": 40}}},
     "HostReceiver": {"type": "object", "required": ["op"], "properties": {
-        "op": {"type": "string", "enum": ["add", "scan", "check", "clear_activity"]},
+        "op": {"type": "string", "enum": ["add", "scan", "check", "clear_activity", "check_film"]},
         "address": {"type": "string", "maxLength": 64}}},
     "RoomAccess": {"type": "object", "required": ["op"], "properties": {
         "op": {"type": "string", "enum": ["remove", "sign_out_all"]},
