@@ -44,7 +44,9 @@ def quote(text: str) -> str:
 
 LOCAL_ACCOUNT = quote(".\\" + USER)
 PUBLIC = os.environ.get("PUBLIC") or r"C:\Users\Public"
-PWSH = shutil.which("pwsh") or r"C:\Program Files\PowerShell\7\pwsh.exe"
+# Bare name on purpose: a credentialed launch of a full path containing spaces
+# ("C:\\Program Files\\PowerShell\\7\\pwsh.exe") fails with "The parameter is incorrect".
+PWSH = "pwsh"
 
 
 def encoded(script: str) -> str:
