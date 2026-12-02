@@ -18,7 +18,10 @@ def state(cfg: dict) -> dict:
     import time
     deadline = float(cfg.get("sleep_timer_deadline") or 0.0)
     left = max(0, int((deadline - time.time()) // 60) + 1) if deadline > time.time() else 0
-    return {"speeds": list(SPEEDS), "speed": float(cfg.get("playback_speed") or 1.0),
+    import bookmarks
+    saved = [{"index": i, "name": item["name"], "media": item["media"], "position": item["position"]}
+             for i, item in enumerate(bookmarks.clean(cfg.get("bookmarks")))]
+    return {"bookmarks": saved, "speeds": list(SPEEDS), "speed": float(cfg.get("playback_speed") or 1.0),
             "sleep_choices": list(SLEEP_MINUTES), "sleep_minutes_left": left}
 
 
@@ -43,8 +46,58 @@ def apply(w, payload: dict) -> dict:
             if type(minutes) is not int or minutes not in SLEEP_MINUTES:
                 raise PlaybackChoiceError("Choose Off, 15, 30, 45 or 60 minutes.")
             w._sleep_timer(minutes)
+        elif op == "bookmark_target":
+            path, position = w._bookmark_current()
+            if not path or position is None:
+                raise PlaybackChoiceError("Open or play a local video before using bookmarks.")
+            return {**state(w.cfg), "target": {"path": str(path), "position": max(0.0, float(position))}}
+        elif op in {"bookmark_add", "bookmark_open"}:
+            _bookmark_change(w, op, payload)
+        elif op == "bookmark_clear":
+            w.cfg["bookmarks"] = []
+            _save(w)
         else:
             raise PlaybackChoiceError("Unknown playback action.")
     except PlaybackChoiceError as exc:
         raise PortalRequestError(400, str(exc)) from exc
     return state(w.cfg)
+
+
+def _save(w) -> None:
+    from cast_widgets import save_config
+    save_config(w.cfg)
+    button = getattr(w, "menu_button", None)
+    if button is not None:
+        button.set_menu_model(w._build_menu())
+
+
+def _bookmark_change(w, op: str, payload: dict) -> None:
+    """Add or open a bookmark once the handler has hashed the film off the owner thread."""
+    import pathlib
+    import time
+
+    import bookmarks
+    digest, path = payload.get("digest"), payload.get("path")
+    if not isinstance(digest, str) or not bookmarks.HASH_RE.match(digest) or not isinstance(path, str):
+        raise PlaybackChoiceError("Could not identify this film for the bookmark.")
+    active, _ = w._bookmark_current()
+    if str(active) != path:
+        raise PlaybackChoiceError("Playback changed; try the bookmark again.")
+    if op == "bookmark_add":
+        position = payload.get("position")
+        name = payload.get("name")
+        if type(position) not in (int, float) or not isinstance(name, str):
+            raise PlaybackChoiceError("Enter a bookmark name and use a valid playback position.")
+        try:
+            w.cfg["bookmarks"] = bookmarks.add(w.cfg.get("bookmarks"), digest, name,
+                                               pathlib.Path(path).name, float(position), time.time())
+        except ValueError as exc:
+            raise PlaybackChoiceError("Enter a bookmark name and use a valid playback position.") from exc
+        _save(w)
+        return
+    item = bookmarks.at(w.cfg.get("bookmarks"), payload.get("index"))
+    if item is None:
+        raise PlaybackChoiceError("That bookmark no longer exists.")
+    if item["fingerprint"] != digest:
+        raise PlaybackChoiceError(f"This bookmark belongs to {item['media']}; open that file first.")
+    w.seek_to(item["position"])
