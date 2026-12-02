@@ -335,7 +335,7 @@ h3{font-size:10.6pt;line-height:1.25;font-weight:740;letter-spacing:-.012em;marg
 .guide .topic p:last-child{margin-bottom:.3em}
 .guide .topic:last-child:nth-child(odd),.guide .topic.wide{grid-column:1/-1}
 .reference .topic{display:grid;grid-template-columns:35mm 1fr;gap:0 5mm;padding:3mm 0 1.2mm;border-top:.2mm solid var(--line)}
-.reference .topic h3{font-size:9.2pt;color:var(--accent);padding-top:.25mm}
+.reference .topic h3{font-size:9.2pt;color:#334155;padding-top:.25mm}
 .reference{font-size:8.9pt;line-height:1.47}
 .reference .topics{margin-bottom:3mm}
 table{width:100%;border-collapse:collapse;margin:1mm 0 4mm;font-size:8.5pt;line-height:1.38}
