@@ -42,6 +42,8 @@ def quote(text: str) -> str:
     return "'" + text.replace("'", "''") + "'"
 
 
+LOCAL_ACCOUNT = quote(".\\" + USER)
+PUBLIC = os.environ.get("PUBLIC") or r"C:\Users\Public"
 PWSH = shutil.which("pwsh") or r"C:\Program Files\PowerShell\7\pwsh.exe"
 
 
@@ -57,9 +59,9 @@ def launch_script(password: str, exe: str, args: list[str], timeout: int) -> str
     return (
         f"$pw = ConvertTo-SecureString {quote(password)} -AsPlainText -Force; "
         "$cred = New-Object System.Management.Automation.PSCredential("
-        f"($env:COMPUTERNAME + '\\' + {quote(USER)}), $pw); "
+        f"{LOCAL_ACCOUNT}, $pw); "
         f"$p = Start-Process -FilePath {quote(exe)} -ArgumentList @({argument}) -Credential $cred "
-        f"-LoadUserProfile -WorkingDirectory {quote(os.environ.get('PUBLIC', 'C:/Users/Public'))} "
+        f"-LoadUserProfile -WorkingDirectory {quote(PUBLIC)} "
         f"-PassThru; if ($p.WaitForExit({timeout * 1000})) {{ $p.ExitCode }} "
         "else { $p.Kill(); -1 }")
 
@@ -129,8 +131,7 @@ def run(directory: Path, report: Path, *, commit: str) -> dict:
     # 14 characters is the longest `net user` accepts without an interactive prompt;
     # upper, lower, digit and symbol satisfy the complexity policy. Throwaway, never logged.
     password = "Sc!" + secrets.token_hex(5) + "Z"
-    public = Path(os.environ.get("PUBLIC", r"C:\Users\Public"))
-    work = Path(tempfile.mkdtemp(prefix="smoothcast-std-", dir=public))
+    work = Path(tempfile.mkdtemp(prefix="smoothcast-std-", dir=PUBLIC))
     created = False
 
     def finish(name: str, status: str, detail: str) -> None:
