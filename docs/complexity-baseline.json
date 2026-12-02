@@ -79,7 +79,7 @@
   "config_persistence.py": 68,
   "control_api.py": 372,
   "control_lease.py": 49,
-  "core_liveness.py": 347,
+  "core_liveness.py": 335,
   "crossfade_plan.py": 67,
   "demo_cast_helper.py": 37,
   "demo_launch.py": 91,
@@ -362,7 +362,7 @@
   "room_checkpoint_ui.py": 89,
   "room_event_replay.py": 77,
   "room_events.py": 207,
-  "room_journal.py": 474,
+  "room_journal.py": 451,
   "room_layout.py": 43,
   "room_playback.py": 160,
   "room_queues.py": 99,
@@ -379,7 +379,7 @@
   "server.py": 675,
   "settings.py": 281,
   "settings_catalog.py": 569,
-  "share_ledger.py": 229,
+  "share_ledger.py": 219,
   "share_target.py": 103,
   "shortcut_map.py": 42,
   "shutdown_plan.py": 177,
@@ -396,7 +396,7 @@
   "state_labels.py": 37,
   "state_parity.py": 141,
   "storage_folder.py": 93,
-  "store.py": 210,
+  "store.py": 252,
   "stream_health.py": 157,
   "stream_health_view.py": 43,
   "stream_route.py": 314,
@@ -445,6 +445,6 @@
   "win_console.py": 36,
   "zoom_pan.py": 78
  },
- "src_lines": 89506,
+ "src_lines": 89503,
  "src_modules": 442
 }
