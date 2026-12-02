@@ -33,6 +33,14 @@ name the tracking issue. Browser controls are named by `#id` or by the
 | Find and link acquisition | `src/link_acquisition.py` | `#findPanel` | present |
 | Room activity and mesh health | `src/cast_control.py::_reload_services` | `#meshPanel` `#localLivePanel` | present |
 
+## Row-level ratchet (#2094)
+
+`tests/test_prefs_row_inventory.py` walks every native "All preferences…" row
+(not just config-key literals) and fails unless it is a writable web control, a
+reasoned exemption or in `KNOWN_GAPS`. A read-only listing does not count. Each
+parity PR deletes its `KNOWN_GAPS` entries; new desktop rows must ship with a web
+control. The gap list is empty when the web UI can replace the native window.
+
 ## Remaining work to reach parity
 
 - The browser can toggle captions, adjust subtitle timing, choose the soundtrack

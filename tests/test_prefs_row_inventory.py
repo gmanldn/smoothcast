@@ -1,0 +1,98 @@
+"""Row-level parity ratchet for the native "All preferences…" window (#2094).
+
+``test_every_desktop_preference_is_covered_by_the_web_catalogue`` only matches
+config-key literals, so it cannot see action rows (diagnostics, link isolation,
+picture reset, folder pickers) and it counts a read-only listing as parity. This
+test walks the row builders themselves. Every native row must be a writable web
+control (same title in ``settings_catalog.HOST_CONTROLS``), have a reasoned
+exemption, or sit in ``KNOWN_GAPS``. Each parity PR deletes its entries; an
+entry whose row is now writable, or whose row no longer exists, fails the test.
+"""
+from __future__ import annotations
+
+import ast
+from pathlib import Path
+
+import settings_catalog
+
+ROOT = Path(__file__).resolve().parents[1]
+ROW_CALLS = {"ActionRow", "ComboRow", "EntryRow", "ExpanderRow", "SwitchRow", "SpinRow"}
+BUILDERS = {"_choice", "_switch", "add_switch"}
+SOURCES = (
+    sorted((ROOT / "src").glob("*preferences*ui.py"))
+    + [ROOT / "src/join_slate_ui.py", ROOT / "src/library_folders_ui.py"]
+)
+
+# Rows that are not a HOST_CONTROLS entry because a dedicated web control exists.
+EXEMPT = {
+    "Room name": "host-only rename form (roomNameForm, gated on can_rename)",
+    # Dynamic or placeholder rows, not settings.
+    "No library folders yet": "empty-state label of the library folder list",
+    "No extra folders": "empty-state label of the subtitle search folder list",
+}
+
+# Native rows with no writable web control yet. Delete the entry in the PR that
+# closes the gap. Never add one: new desktop rows must ship with a web control.
+KNOWN_GAPS = {
+    "Look up external video duration": "read-only listing only (#2094)",
+    "Buffering & upload storage": "folder picker, host-only directory browser (#2094)",
+    "Search other folders": "subtitle search folder add/remove (#2094)",
+    "Name": "library folder rename (#2094)",
+    "Contains": "library folder kind (#2094)",
+    "Stop indexing this folder": "library folder removal (#2094)",
+    "Film audio track": "per-film audio picker (#2094)",
+    "External subtitle file": "subtitle file choose (#2094)",
+    "Embedded subtitle track": "per-film embedded subtitle picker (#2094)",
+    "Restore original colours": "reset picture preset (#2094)",
+    "Current version": "update status, check, cancel (#2094)",
+    "What's new": "release notes list (#2094)",
+    "Save diagnostics bundle": "diagnostics bundle route (#2094)",
+    "Set up link isolation": "link isolation setup route (#2094)",
+}
+
+
+def native_rows() -> set[str]:
+    titles: set[str] = set()
+    for path in SOURCES:
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if not isinstance(node, ast.Call):
+                continue
+            func = node.func
+            name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
+            if name in ROW_CALLS:
+                titles.update(k.value.value for k in node.keywords
+                              if k.arg == "title" and isinstance(k.value, ast.Constant)
+                              and isinstance(k.value.value, str))
+            elif name in BUILDERS:
+                for arg in node.args:
+                    if (isinstance(arg, ast.Constant) and isinstance(arg.value, str)
+                            and " " in arg.value and arg.value[:1].isupper()):
+                        titles.add(arg.value)
+                        break
+    return titles
+
+
+def writable_web_titles() -> set[str]:
+    return {control["title"] for control in settings_catalog.HOST_CONTROLS.values()}
+
+
+def test_inventory_finds_the_native_rows():
+    rows = native_rows()
+    assert len(rows) >= 50, "row walker stopped seeing the Preferences window"
+    assert {"Video quality", "Save diagnostics bundle", "Current version"} <= rows
+
+
+def test_every_native_row_is_writable_on_the_web_or_a_declared_gap():
+    unaccounted = native_rows() - writable_web_titles() - set(EXEMPT) - set(KNOWN_GAPS)
+    assert not unaccounted, (
+        "native Preferences rows with no writable web control or declared gap: "
+        + ", ".join(sorted(unaccounted)))
+
+
+def test_known_gaps_are_real_and_shrink_only():
+    rows = native_rows()
+    stale = set(KNOWN_GAPS) - rows
+    assert not stale, "KNOWN_GAPS lists rows that no longer exist: " + ", ".join(sorted(stale))
+    closed = set(KNOWN_GAPS) & writable_web_titles()
+    assert not closed, "delete closed gaps from KNOWN_GAPS: " + ", ".join(sorted(closed))
+    assert not set(EXEMPT) - rows, "EXEMPT lists rows that no longer exist"
