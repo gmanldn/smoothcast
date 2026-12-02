@@ -113,6 +113,12 @@ def render(paths: list[str], source_dir: str = "$(PayloadDir)") -> str:
 
     def walk(node: dict, trail: tuple[str, ...], depth: int) -> None:
         pad = "  " * (depth + 3)
+        # One file per application-owned subfolder also clears every other file
+        # there before the payload is copied and again on removal, so a stale
+        # DLL, plug-in or cache from a damaged earlier copy cannot be loaded and
+        # cannot keep the folder alive after uninstall. Never in the install
+        # root: a caller may point INSTALLFOLDER at a folder holding their files.
+        sweep = bool(trail)
         for name in sorted(node, key=str.casefold):
             child = node[name]
             if isinstance(child, dict):
@@ -123,10 +129,14 @@ def render(paths: list[str], source_dir: str = "$(PayloadDir)") -> str:
             else:
                 cid = _identifier("C", child)
                 components.append(cid)
+                clean = ""
+                if sweep:
+                    clean = f'<RemoveFile Id="{_identifier("R", "/".join(trail))}" Name="*.*" On="both" />'
+                    sweep = False
                 lines.append(
                     f'{pad}<Component Id="{cid}" Guid="{component_guid(child)}" Bitness="always64">'
                     f'<File Id="{_identifier("F", child)}" KeyPath="yes" Name={quoteattr(name)} '
-                    f"Source={quoteattr(source_dir + chr(92) + child.replace('/', chr(92)))} /></Component>")
+                    f"Source={quoteattr(source_dir + chr(92) + child.replace('/', chr(92)))} />{clean}</Component>")
 
     walk(tree, (), 0)
     lines += ["    </DirectoryRef>", "  </Fragment>", "  <Fragment>", '    <ComponentGroup Id="PayloadFiles">']

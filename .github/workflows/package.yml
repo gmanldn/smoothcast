@@ -262,6 +262,31 @@ jobs:
             dist/*.log
           if-no-files-found: warn
 
+  windows-msi-adverse:
+    name: Windows MSI / adverse conditions
+    needs: windows
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: smoothcast-windows
+          path: candidate
+      # Damaged earlier copy, default repair after damage, leftovers at
+      # uninstall and a refused all-users install, on the exact candidate (#532).
+      - name: Install, repair and remove the exact MSI on a dirty target (headless)
+        shell: pwsh
+        run: py -3 scripts/ci/msi_adverse_matrix.py --candidate-dir candidate --report dist/windows-msi-adverse-results.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: windows-msi-adverse-evidence
+          path: |
+            dist/windows-msi-adverse-results.json
+            dist/msi-adverse-logs/
+          if-no-files-found: warn
+
   windows-msi-upgrade:
     name: Windows MSI / A-B upgrade and downgrade rejection
     needs: windows
