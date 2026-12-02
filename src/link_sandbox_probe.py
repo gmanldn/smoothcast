@@ -347,5 +347,8 @@ def is_verified(launcher: str, engines: dict[str, str] | None = None) -> bool:
     if engines is None:
         return True
     saved = data["engines"]
-    return all(saved.get(name) == _identity(executable)
-               for name, executable in engines.items())
+    for name, executable in engines.items():
+        current = _identity(executable)
+        if current is None or saved.get(name) != current:
+            return False
+    return True

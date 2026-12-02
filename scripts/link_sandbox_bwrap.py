@@ -95,7 +95,9 @@ def main(argv: list[str]) -> int:
                                            if a.startswith("/") and Path(a).is_file())}:
         if folder != staging and str(folder).startswith(str(home) + os.sep):
             command += ["--ro-bind", str(folder), str(folder)]  # the tool itself lives under $HOME
-    command += ["--", sys.executable, "-c", INSIDE, *argv]
+    # A venv Python under the masked home may be invisible inside bwrap.
+    # The relay is stdlib-only and can use the resolved system interpreter.
+    command += ["--", str(Path(sys.executable).resolve()), "-c", INSIDE, *argv]
     child = subprocess.Popen(command, start_new_session=True, stdin=subprocess.DEVNULL)
 
     def stop(*_: object) -> None:
