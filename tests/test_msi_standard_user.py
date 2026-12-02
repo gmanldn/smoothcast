@@ -65,10 +65,12 @@ def test_refuses_a_machine_that_is_not_disposable_ci(tmp_path, monkeypatch):
 
 
 def test_throwaway_password_fits_net_user_without_a_prompt():
-    import inspect
-    source = inspect.getsource(std.run)
-    assert 'password = "Sc!" + secrets.token_hex(5) + "Z"' in source
-    assert len("Sc!" + "0" * 10 + "Z") == 14
+    password = std.throwaway_password()
+    assert len(password) == 14  # `net user` prompts for confirmation past 14 characters
+    assert password != std.throwaway_password()
+    # The fixed frame guarantees upper, lower and symbol; the random hex is the entropy.
+    assert password.startswith("Sc!") and password.endswith("Z")
+    int(password[3:-1], 16)
 
 
 import subprocess
