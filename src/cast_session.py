@@ -808,6 +808,17 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
 
 
     def _adopt_session(self) -> bool:
+        import math
+
+        def finite_seconds(value):
+            if isinstance(value, bool):
+                return None
+            try:
+                seconds = float(value)
+            except (TypeError, ValueError, OverflowError):
+                return None
+            return seconds if math.isfinite(seconds) and seconds >= 0 else None
+
         state = streamer.load_session()
         if state is None:
             return False
@@ -845,14 +856,14 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
         device = self._device()
         rate = state.speed if session.mode == "transcode" else 1.0
         def probe():
-            current = 0.0
+            current = None
             info = None
             try:
                 info = castctl.info(device)
                 if info:
-                    current = float(info.get("current_time") or 0.0)
-            except (OSError, TypeError, ValueError):
-                current = 0.0
+                    current = finite_seconds(info.get("current_time"))
+            except (OSError, TypeError, ValueError, OverflowError):
+                current = None
             if session.mode == "direct" and not playback_state.direct_session_matches(
                 info, state.title,
             ):
@@ -903,25 +914,31 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
                     secrets.token_hex(8), "add", [state.file],
                 )
                 self._rebuild_queue()
-            elapsed = max(0.0, time.time() - state.started_at) if state.started_at else 0.0
-            self.tracker.start(
-                min(state.offset + elapsed * rate, state.duration or 1e18),
-                state.duration, True, rate=rate,
-            )
             self.toast(f"Reconnected to {pathlib.Path(state.file).name}")
             self.media = media
-            if current > 0:
+            # The saved/probed source length is independent of the receiver's
+            # HLS presentation length. Wall time since LOAD includes pauses
+            # and buffering, so it is not evidence of the current position.
+            duration = finite_seconds(state.duration) or finite_seconds(media.duration) or 0.0
+            state.duration = duration
+            absolute = None
+            if current is not None:
                 absolute = (
                     playback_state.absolute_encoded_position(
-                        state.offset, current, media.duration, speed=rate,
+                        state.offset, current, duration, speed=rate,
                     )
                     if session.mode == "transcode" else current
                 )
-                if absolute is not None:
-                    self.tracker.start(
-                        min(absolute, media.duration or absolute),
-                        media.duration, True, rate=rate,
-                    )
+            if absolute is not None:
+                self.tracker.start(
+                    min(absolute, duration) if duration else absolute,
+                    duration, (info or {}).get("player_state") == "PLAYING", rate=rate,
+                )
+            else:
+                # Preserve runtime but withhold seekability until a valid
+                # receiver observation arrives; do not invent a playhead.
+                self.tracker.clear()
+                self.tracker.duration = duration
             gain = state.audio_gain_db
             if session.mode == "transcode":
                 chain, hint = streamer.monitor_summary(
@@ -929,8 +946,8 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
             else:
                 chain = []
                 hint = "Original audio (direct play)"
-            position = self.tracker.value() or state.offset
-            self._start_monitor(media.path, position, chain)
+            position = self.tracker.value()
+            self._start_monitor(media.path, state.offset if position is None else position, chain)
             self._set_levels_hint(hint)
             self._set_now_playing_labels(media, session)
             self._poll_device()
