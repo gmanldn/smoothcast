@@ -293,7 +293,7 @@ def build_symbol_index(root: Path | None = None) -> dict:
     imports: dict[str, list[str]] = {}
     skipped = 0
     for path in _symbol_files(root):
-        relative = str(path.relative_to(root))
+        relative = path.relative_to(root).as_posix()
         try:
             if path.stat().st_size > SYMBOL_MAX_FILE_BYTES:
                 skipped += 1
