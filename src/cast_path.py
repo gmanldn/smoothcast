@@ -371,7 +371,14 @@ class CastPathMixin:
                         }:
                             raise
                         direct_error = exc
-                    outcome = direct_probe.verify_direct_start(device, title)
+                    # After a successful LOAD use the captured identity, not
+                    # a later matching title. Failed LOADs still use the
+                    # conservative readiness probe to allow explicit IDLE fallback.
+                    direct_id = (getattr(session.state, "direct_content_id", "")
+                                 if direct_error is None else None)
+                    outcome = direct_probe.verify_direct_start(
+                        device, title, content_id=direct_id,
+                    )
                     if direct_error is not None and outcome != "rejected":
                         raise direct_error
                     if outcome == "rejected":
