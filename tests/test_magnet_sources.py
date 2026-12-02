@@ -70,12 +70,12 @@ def test_owner_policy_persists_deduplicates_and_builds_bounded_worker_options(tm
 
 
 @pytest.mark.parametrize("tracker", [
-    "http://tracker.example.org:443/announce", "https://localhost/announce",
-    "udp://tracker.example.org:1337/announce", "http://127.0.0.1/announce",
+    "https://localhost/announce", "udp://tracker.example.org/announce",
+    "ftp://tracker.example.org/announce", "http://127.0.0.1/announce",
     "https://127.0.0.1/announce", "https://[::1]/announce",
     "https://foo.local/announce", "https://user:pass@tracker.example.org/announce",
     "https://tracker.example.org/announce?passkey=x",
-    "https://tracker.example.org:8443/announce", "https://tracker.example.org/announce,evil",
+    "https://tracker.example.org:99999/announce", "https://tracker.example.org/announce,evil",
     "https://tracker.example.org/announce#fragment",
 ])
 def test_owner_policy_rejects_unsafe_tracker_syntax(tracker):

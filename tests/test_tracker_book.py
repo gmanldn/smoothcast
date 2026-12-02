@@ -1,0 +1,120 @@
+"""Tracker book (#2270): untrusted harvest, ranking, eviction, ordering. No network."""
+import magnet_sources
+import tracker_book as tb
+
+
+def book(tmp_path, now):
+    return tb.Book(tmp_path / "book.json", clock=lambda: now[0])
+
+
+def test_canonical_accepts_public_and_rejects_unsafe():
+    assert tb.canonical("udp://Tracker.Example.org:6969/announce") == "udp://tracker.example.org:6969/announce"
+    assert tb.canonical("udp://tracker.example.org:6969") == "udp://tracker.example.org:6969/announce"
+    assert tb.canonical("https://t.example.org:443/announce") == "https://t.example.org/announce"
+    assert tb.canonical("http://t.example.org:8080/announce") == "http://t.example.org:8080/announce"
+    assert tb.canonical("udp://1.2.3.4:80/announce") == "udp://1.2.3.4:80/announce"
+    for bad in ("udp://t.example.org/announce", "ftp://t.example.org/announce", "wss://t.example.org",
+                "http://127.0.0.1/announce", "http://10.0.0.1/announce", "http://host.local/announce",
+                "http://u:p@t.example.org/announce", "http://t.example.org/announce?k=v",
+                "http://t.example.org/a,http://x.example.org/announce", "http://localhost/announce",
+                "udp://t.example.org:0/announce", "udp://t.example.org:99999/announce",
+                "http://t.example.org/an nounce", "http://[::1]/announce", "http://t.example.org/%2e", "", 5):
+        assert tb.canonical(bad) is None, bad
+
+
+def test_parse_list_dedups_and_drops_junk():
+    text = "udp://a.example.org:1/announce\n\nudp://A.example.org:1/announce\njunk\nhttp://127.0.0.1/announce\n"
+    assert tb.parse_list(text) == ["udp://a.example.org:1/announce"]
+    assert tb.parse_list(None) == []
+
+
+def test_ranking_favours_more_sources_and_demotes_failures(tmp_path):
+    now = [1000.0]
+    b = book(tmp_path, now)
+    both, one, bad = "udp://a.example.org:1/announce", "udp://b.example.org:1/announce", "udp://c.example.org:1/announce"
+    b.ingest({"newtrackon-stable": [both, bad], "ngosang-best": [both, one, bad]})
+    assert [u for u, _ in b.ranked()][0] == both
+    for _ in range(3):
+        b.record_failure(bad)
+    order = [u for u, _ in b.ranked()]
+    assert order.index(bad) > order.index(one)
+    assert bad not in b.ordered()  # inside its failure backoff
+    now[0] += 3 * 86400
+    assert bad in b.ordered()  # backoff expires; ranking still reflects failures
+
+
+def test_usage_lifts_priority(tmp_path):
+    now = [1000.0]
+    b = book(tmp_path, now)
+    a, c = "udp://a.example.org:1/announce", "udp://b.example.org:1/announce"
+    b.ingest({"ngosang-all": [a, c]})
+    first = [u for u, _ in b.ranked()][0]
+    other = c if first == a else a
+    b.record_use([other] * 1)
+    b.record_use([other], success=True)
+    for _ in range(20):
+        b.record_use([other])
+    assert [u for u, _ in b.ranked()][0] == other
+
+
+def test_book_capped_and_stale_entries_evicted(tmp_path):
+    now = [1000.0]
+    b = book(tmp_path, now)
+    many = [f"udp://t{i}.example.org:1/announce" for i in range(150)]
+    assert b.ingest({"ngosang-all": many}) == tb.MAX_BOOK
+    now[0] += tb.STALE_SECONDS + 10
+    b.ingest({"ngosang-all": ["udp://fresh.example.org:1/announce"]})
+    assert [u for u, _ in b.ranked()] == ["udp://fresh.example.org:1/announce"]
+
+
+def test_ordered_puts_owner_first_filters_scheme_and_toggle(tmp_path):
+    now = [1000.0]
+    b = book(tmp_path, now)
+    b.ingest({"newtrackon-stable": ["udp://u.example.org:1/announce", "https://h.example.org/announce"]})
+    owner = ["http://mine.example.org/announce"]
+    got = b.ordered(owner)
+    assert got[0] == owner[0] and set(got[1:]) == {"udp://u.example.org:1/announce", "https://h.example.org/announce"}
+    assert b.ordered(owner, schemes=("http", "https")) == [owner[0], "https://h.example.org/announce"]
+    assert len(b.ordered(owner, limit=2)) == 2
+    b.set_enabled(False)
+    assert b.ordered(owner) == owner and not b.enabled()
+
+
+def test_corrupt_rows_and_foreign_urls_are_ignored(tmp_path):
+    now = [1000.0]
+    b = book(tmp_path, now)
+    b.store.write({"trackers": {"http://127.0.0.1/announce": {}, "udp://ok.example.org:1/announce": "junk", "x": 1}})
+    assert [u for u, _ in b.ranked()] == ["udp://ok.example.org:1/announce"]
+
+
+def test_refresh_merges_sources_and_survives_failures(tmp_path):
+    now = [1000.0]
+    b = book(tmp_path, now)
+
+    def fetch(url, limit):
+        if "newtrackon" in url:
+            raise OSError("down")
+        return b"udp://a.example.org:1/announce\nbogus\nhttp://10.0.0.1/announce\n"
+
+    assert tb.refresh(fetch, b) == 1
+    assert not b.due()
+    now[0] += tb.REFRESH_SECONDS + 1
+    assert b.due()
+    assert tb.refresh(lambda u, n: (_ for _ in ()).throw(OSError()), b) == -1
+    assert not b.due()  # failed refresh waits RETRY_SECONDS
+    now[0] += tb.RETRY_SECONDS + 1
+    assert b.due()
+    assert [u for u, _ in b.ranked()] == ["udp://a.example.org:1/announce"]  # untouched by failure
+
+
+def test_tracker_options_orders_owner_then_harvest():
+    policy = {**magnet_sources.DEFAULT_POLICY, "trackers": ["http://mine.example.org/announce"]}
+    opts = magnet_sources.tracker_options(policy, ["udp://a.example.org:1/announce", "http://127.0.0.1/announce",
+                                                   "http://mine.example.org/announce"])
+    assert opts[1] == "--bt-tracker=http://mine.example.org/announce,udp://a.example.org:1/announce"
+
+
+def test_owner_policy_now_accepts_udp_and_ports():
+    saved = magnet_sources.validate_policy({**magnet_sources.DEFAULT_POLICY,
+                                            "trackers": ["udp://t.example.org:6969/announce"]})
+    assert saved["trackers"] == ["udp://t.example.org:6969/announce"]

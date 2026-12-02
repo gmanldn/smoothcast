@@ -8,6 +8,7 @@ from pathlib import Path
 import time
 
 import paths
+import tracker_book
 from store import Store
 
 # Adapter identities survive a reviewed origin change. Never use a URL read
@@ -92,7 +93,6 @@ MAX_RESULTS = 8
 RECOMMENDED_TRACKERS = ("https://open.ftorrent.com/announce",)
 DEFAULT_POLICY = {"archive": True, "webtorrent": True, "dht": True,
                   "result_limit": MAX_RESULTS, "trackers": list(RECOMMENDED_TRACKERS)}
-_HOST = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\Z", re.ASCII)
 
 
 def validate_policy(value: object) -> dict:
@@ -107,27 +107,14 @@ def validate_policy(value: object) -> dict:
         raise ValueError("Result limit must be between 1 and 8.")
     raw = value["trackers"]
     if not isinstance(raw, list) or len(raw) > MAX_TRACKERS:
-        raise ValueError("Supply no more than eight HTTP or HTTPS announce trackers.")
+        raise ValueError("Supply no more than eight owner-entered announce trackers.")
     trackers = []
     for item in raw:
-        if (not isinstance(item, str) or not 1 <= len(item) <= 256
-                or any(ord(c) <= 32 or ord(c) >= 127 for c in item)
-                or any(c in item for c in (",", "\\", "%", "@", "?", "#"))):
-            raise ValueError("Use public HTTP(S) tracker announce URLs without credentials or parameters.")
-        try:
-            url = urlsplit(item)
-            host = url.hostname or ""
-            port = {"https": 443, "http": 80}.get(url.scheme)
-            if (port is None or not _HOST.fullmatch(host)
-                    or host.endswith((".local", ".localhost", ".internal", ".lan", ".home"))
-                    or url.port not in (None, port) or url.path != "/announce"
-                    or url.netloc.lower() not in (host, host + ":" + str(port))):
-                raise ValueError
-        except ValueError as exc:
-            raise ValueError("Use public DNS HTTP(S) tracker URLs ending in /announce (HTTP port 80 or HTTPS port 443). UDP requires separate isolation qualification.") from exc
-        canonical = url.scheme + "://" + host + "/announce"
-        if canonical not in trackers:
-            trackers.append(canonical)
+        canon = tracker_book.canonical(item)
+        if canon is None:
+            raise ValueError("Use public http, https or udp tracker announce URLs without credentials or parameters.")
+        if canon not in trackers:
+            trackers.append(canon)
     if not value["dht"] and not trackers:
         raise ValueError("Keep DHT on or configure at least one tracker.")
     return {**value, "trackers": trackers}
@@ -151,12 +138,16 @@ class Policy:
         return clean
 
 
-def tracker_options(policy: dict) -> list[str]:
-    """Only explicit owner-approved trackers; worker must already be qualified."""
+def tracker_options(policy: dict, harvested=()) -> list[str]:
+    """Owner trackers first, then ``harvested`` in priority order; worker must be qualified."""
     clean = validate_policy(policy)
+    trackers = list(clean["trackers"])
+    for url in harvested:
+        if tracker_book.canonical(url) == url and url not in trackers:
+            trackers.append(url)
     options = ["--enable-dht=" + ("true" if clean["dht"] else "false")]
-    if clean["trackers"]:
-        options += ["--bt-tracker=" + ",".join(clean["trackers"]),
+    if trackers:
+        options += ["--bt-tracker=" + ",".join(trackers),
                     "--bt-tracker-connect-timeout=10", "--bt-tracker-timeout=15"]
     return options
 
@@ -171,7 +162,8 @@ def settings_snapshot() -> dict:
                             "last_failure": row["last_failure"], "failures": row["failures"],
                             "ready": registry.ready(provider)}
     return {"policy": Policy().read(), "health": health,
-            "defaults": {**DEFAULT_POLICY, "trackers": list(RECOMMENDED_TRACKERS)}}
+            "defaults": {**DEFAULT_POLICY, "trackers": list(RECOMMENDED_TRACKERS)},
+            "tracker_book": tracker_book.Book().snapshot()}
 
 
 def panel_html() -> str:
@@ -189,6 +181,7 @@ def panel_html() -> str:
 <label class="host-setting" for="magnetSettingTrackers"><strong>Additional HTTP(S) announce trackers (one per line)</strong>
 <textarea id="magnetSettingTrackers" rows="5" maxlength="2055" spellcheck="false" placeholder="Tracker address, one per line (HTTPS, port 443)"></textarea>
 <span class="field-hint">Optional, maximum eight; public HTTPS port 443 (preferred) or HTTP port 80. HTTP is unencrypted. A tracker learns your IP and selected infohash. UDP awaits separate isolation qualification. No guest-supplied trackers, credentials or automatic downloads.</span></label>
+<label class="host-setting"><strong>Use the managed tracker list</strong><input id="magnetSettingHarvested" type="checkbox"><span id="magnetBookStatus" class="field-hint"></span></label>
 <div class="queue-actions"><button type="submit" id="magnetSettingsSave">Save magnet settings</button><button type="button" class="secondary" id="magnetSettingsDefaults">Restore defaults</button><button type="button" class="secondary" id="magnetSettingsRefresh">Refresh provider health</button></div>
 <p id="magnetSettingsStatus" role="status" aria-live="polite"></p>
 </form></section>"""
