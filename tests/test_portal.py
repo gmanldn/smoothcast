@@ -74,7 +74,8 @@ class PortalRig:
             elif content_type:
                 headers["Content-Type"] = content_type
         headers.update(extra_headers or {})
-        conn = HTTPConnection("127.0.0.1", self.port, timeout=3)
+        # 30 s: completing an upload hashes and fsyncs, which is slow on loaded Windows runners.
+        conn = HTTPConnection("127.0.0.1", self.port, timeout=30)
         try:
             conn.request(method, path, body=body, headers=headers)
             response = conn.getresponse()
