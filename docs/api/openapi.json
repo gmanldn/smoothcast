@@ -48,7 +48,8 @@
               "add",
               "scan",
               "check",
-              "clear_activity"
+              "clear_activity",
+              "check_film"
             ],
             "type": "string"
           }

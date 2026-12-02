@@ -29,7 +29,7 @@ WEB = {
     "Choose folder…": 'id="hostStorageChoose"', "Choose…": 'id="hostSubtitleFileChoose"',
     "Reset to default": 'id="hostStorageReset"', "Copy join link": 'id="roomLinkCopy"',
     "Copy link": 'id="roomLinkCopy"', "Remove (0)": 'id="removeSelectedQueue"',
-    "Check connection": 'id="hostReceiverCheck"', "Clear activity": 'id="hostActivityClear"',
+    "Check": 'id="hostFilmCheck"', "Check connection": 'id="hostReceiverCheck"', "Clear activity": 'id="hostActivityClear"',
     "Add IP": 'id="hostReceiverAdd"', "Scan again": 'id="hostReceiverScan"',
     "Remove guest": 'id="roomAccessList"', "Sign everyone out": 'id="roomAccessSignOutAll"',
     "Reset picture": 'reset.id="pictureReset"', "Run benchmark": 'id="hostBenchmarkRun"',
@@ -46,7 +46,6 @@ EXEMPT = {
 
 # Native buttons with no web control yet.
 KNOWN_GAPS = {
-    "Check": "Check this film: preview automatic crop and deinterlace",
 }
 
 

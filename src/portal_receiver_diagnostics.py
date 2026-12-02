@@ -9,8 +9,9 @@ import threading
 
 from portal_errors import PortalRequestError
 
-OPS = ("check", "clear_activity")
+OPS = ("check", "clear_activity", "check_film")
 _CHECK = threading.Lock()
+_FILM = threading.Lock()
 
 
 def run(w, server, op: str) -> dict:
@@ -23,6 +24,12 @@ def run(w, server, op: str) -> dict:
         if callable(clear):
             clear()
         return {"cleared": True}
+    if op == "check_film":
+        media = getattr(w, "media", None)
+        if media is None:
+            raise PortalRequestError(400, "Select a film first.")
+        return {"film": [str(media.path), media.duration, media.width, media.height,
+                         getattr(media, "video_stream_index", 0)]}
     device = w._device()
     if w._dlna_renderer(device) is not None:
         raise PortalRequestError(400, "Connection check supports Google Cast receivers, not DLNA.")
@@ -43,8 +50,24 @@ def check_route(host: str) -> str:
         _CHECK.release()
 
 
+def check_film(film: list) -> str:
+    """Preview crop/deinterlace detection for the selected film; applies nothing."""
+    import video_policy
+    if not _FILM.acquire(blocking=False):
+        raise PortalRequestError(429, "A film check is already running.")
+    try:
+        path, duration, width, height, stream = film
+        found = video_policy.preview(path, duration, width, height, video_stream=stream)
+        return video_policy.describe(found, width, height)
+    finally:
+        _FILM.release()
+
+
 def finish(result: dict) -> dict:
-    """Request-thread half: run the probe for a resolved host."""
+    """Request-thread half: run the probe for a resolved host or film."""
+    film = result.pop("film", None)
+    if film:
+        result["detail"] = check_film(film)
     host = result.pop("check_host", None)
     if host:
         result["detail"] = check_route(host)
@@ -52,7 +75,8 @@ def finish(result: dict) -> dict:
 
 
 BUTTONS = ('<button type="button" class="secondary" id="hostReceiverCheck">Check connection</button>\n'
-           '<button type="button" class="secondary" id="hostActivityClear">Clear activity</button>')
+           '<button type="button" class="secondary" id="hostActivityClear">Clear activity</button>\n'
+           '<button type="button" class="secondary" id="hostFilmCheck">Check this film</button>')
 DETAIL = '<pre id="hostReceiverDetail" class="field-hint" hidden></pre>'
 SCRIPT = r"""
 (()=>{
@@ -64,6 +88,13 @@ check.addEventListener("click",async()=>{
   try{const d=await post("/api/receivers",{op:"check"});detail.textContent=d.detail||"";detail.hidden=!d.detail;status.textContent="Connection check finished."}
   catch(error){status.textContent=error.message||"Could not check the connection."}
   finally{check.disabled=false}
+});
+const film=document.getElementById("hostFilmCheck");
+if(film)film.addEventListener("click",async()=>{
+  film.disabled=true;detail.hidden=true;status.textContent="Checking this film…";
+  try{const d=await post("/api/receivers",{op:"check_film"});detail.textContent=d.detail||"";detail.hidden=!d.detail;status.textContent="Film check finished. Nothing was changed."}
+  catch(error){status.textContent=error.message||"Could not check this film."}
+  finally{film.disabled=false}
 });
 clear.addEventListener("click",async()=>{
   clear.disabled=true;
