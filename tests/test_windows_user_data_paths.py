@@ -1,4 +1,5 @@
 """On Windows, user data lives in the profile, never in the MSI install tree (#533)."""
+import os
 import sys
 from pathlib import Path
 
@@ -6,14 +7,16 @@ import pytest
 
 import paths
 
-INSTALL = Path("/win/Program Files/SmoothCast")
+# A drive-less path is not absolute on a real Windows runner, so qualify it there.
+WIN = "C:/win" if os.name == "nt" else "/win"
+INSTALL = Path(f"{WIN}/Program Files/SmoothCast")
 
 
 @pytest.fixture
 def win(monkeypatch):
     monkeypatch.setattr(sys, "platform", "win32")
-    monkeypatch.setenv("APPDATA", "/win/Users/Zoë Müller/AppData/Roaming")
-    monkeypatch.setenv("LOCALAPPDATA", "/win/Users/Zoë Müller/AppData/Local")
+    monkeypatch.setenv("APPDATA", f"{WIN}/Users/Zoë Müller/AppData/Roaming")
+    monkeypatch.setenv("LOCALAPPDATA", f"{WIN}/Users/Zoë Müller/AppData/Local")
 
 
 @pytest.mark.parametrize("fn", [
