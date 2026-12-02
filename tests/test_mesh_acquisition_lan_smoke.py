@@ -89,9 +89,26 @@ def test_real_nodes_discover_each_other_and_complete_a_verified_remote_acquisiti
     assert bridge_mod.HINT in host.mesh_state.get(worker.node_id).capabilities
 
     stages, progress = [], []
+    # A 502 "could not be started" hides whether the offer raised or got an unexpected
+    # reply; record the host's sends so a hosted-runner failure names its cause (#2142).
+    sends, real_send = [], host_remote.host._send
+
+    def traced_send(node, message):
+        try:
+            reply = real_send(node, message)
+        except Exception as exc:  # noqa: BLE001 - recorded, then re-raised unchanged
+            sends.append(f"{message.get('t')}: raised {type(exc).__name__}: {exc}")
+            raise
+        sends.append(f"{message.get('t')}: reply {str(reply)[:200]}")
+        return reply
+
+    host_remote.host._send = traced_send
     started = time.monotonic()
-    path = host_remote.acquire(links.Source("youtube", VIDEO), tmp_path / "job" / "0123456789abcdef01234567",
-                               stages.append, lambda r, t: progress.append((r, t)), lambda: False)
+    try:
+        path = host_remote.acquire(links.Source("youtube", VIDEO), tmp_path / "job" / "0123456789abcdef01234567",
+                                   stages.append, lambda r, t: progress.append((r, t)), lambda: False)
+    except links.LinkError as exc:
+        raise AssertionError(f"acquire failed ({exc}); host sends: {sends}") from exc
     assert time.monotonic() - started < 30
     # exact bytes, via the real RPC + ticketed HTTP transfer
     assert path.read_bytes() == PAYLOAD
