@@ -1,7 +1,10 @@
 """Regression coverage for independent, qualified external search (#588)."""
 from __future__ import annotations
 
+import sys
 from pathlib import Path
+
+import pytest
 from types import SimpleNamespace
 
 import link_acquisition as links
@@ -26,6 +29,7 @@ def _good():
     return probe.Qualification(True, {name: "pass" for name in probe.CHECKS}, "")
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="link-tool isolation qualification is Linux-only")
 def test_search_independent_of_download_engine_and_probe(monkeypatch, tmp_path):
     provider, tools = _provider(monkeypatch, tmp_path)
     assert not provider.search_available() and not provider.magnet_search_available()
@@ -40,6 +44,7 @@ def test_search_independent_of_download_engine_and_probe(monkeypatch, tmp_path):
     assert not probe.is_verified(provider.launcher, {"unknown": tools["yt-dlp"]})
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="link-tool isolation qualification is Linux-only")
 def test_builtin_qualification_binds_only_successful_tools(monkeypatch, tmp_path):
     provider, tools = _provider(monkeypatch, tmp_path)
     monkeypatch.setattr(probe, "qualify", lambda *a, **k: _good())

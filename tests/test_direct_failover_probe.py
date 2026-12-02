@@ -361,7 +361,7 @@ def test_confirmed_cast_reuses_worker_subtitle_discovery(changed):
         with pytest.raises(StopAfterCache):
             done(result)
 
-    assert w._subs_cache == (("", None) if changed else ("/film.mp4", "/captions.srt"))
+    assert w._subs_cache == (("", None) if changed else (str(Path("/film.mp4")), str(Path("/captions.srt"))))
     w._resolve_subs.assert_called_once()
 
 
