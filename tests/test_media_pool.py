@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from http.client import HTTPConnection
 import json
+import os
 from pathlib import Path
 import sys
 import threading
@@ -30,7 +31,8 @@ def test_ledger_survives_restart_and_never_leaves_a_transfer_receiving(tmp_path)
     again = sl.ShareLedger(tmp_path)
     states = {e["upload_id"]: e["state"] for e in again.entries()}
     assert states == {"u1": "incomplete", "u2": "complete"}
-    assert (tmp_path / sl.FILE_NAME).stat().st_mode & 0o777 == 0o600
+    if os.name != "nt":  # POSIX permission bits do not exist on Windows
+        assert (tmp_path / sl.FILE_NAME).stat().st_mode & 0o777 == 0o600
     again.note_stopped("u2")                               # a finished file stays finished
     assert {e["upload_id"]: e["state"] for e in again.entries()}["u2"] == "complete"
 
