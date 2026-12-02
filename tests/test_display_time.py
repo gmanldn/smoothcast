@@ -49,7 +49,7 @@ def test_web_display_clock_matches_python_and_deduplicates_activity_clock():
                   "console.log(JSON.stringify(inputs.map(clock)));")
         result = subprocess.run(
             ["node", "-e", source], check=True, capture_output=True,
-            text=True, timeout=8,
+            text=True, timeout=60,  # node start-up alone exceeded 8 s on a loaded Windows runner (#2142)
         )
         assert json.loads(result.stdout) == [label for _, label in VECTORS]
 
