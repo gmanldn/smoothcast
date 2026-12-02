@@ -39,6 +39,7 @@ DEFAULTS: dict = {
     "acquisition_defaults_applied": True,
     "portal_link_youtube": True,
     "external_duration_lookup": False,  # explicit consent to public video metadata lookup
+    "external_title_duration_lookup": False,  # separate consent to send media titles
     "portal_link_magnet": True,
     "mesh_remote_acquisition": True,
     "mesh_accept_acquisition": True,

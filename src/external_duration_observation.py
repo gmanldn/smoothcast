@@ -7,7 +7,8 @@ identity. Provider I/O runs in the caller's existing bounded background worker.
 from __future__ import annotations
 
 from external_duration import DurationResolver
-from playback_state import ExternalDuration, external_display_duration, external_video_identity
+from playback_state import (ExternalDuration, external_display_duration, external_title_identity,
+                            external_title_query, external_video_identity)
 
 
 class Observation:
@@ -21,8 +22,22 @@ class Observation:
     def _lookup(self, identity, generation):
         if generation != self.generation:
             return None
-        seconds = self.provider.youtube_duration(identity, lambda: generation != self.generation)
-        if seconds is None:
+        key = self._key
+        if key is None:
+            return None
+        _receiver, _identity, _session, query, youtube_id = key
+        cancelled = lambda: generation != self.generation  # noqa: E731
+        seconds = None
+        if youtube_id and callable(getattr(self.provider, "youtube_duration", None)):
+            try:
+                seconds = self.provider.youtube_duration(youtube_id, cancelled)
+            except (OSError, ValueError, TimeoutError):
+                pass  # provider failure must not prevent the next qualified stage
+        if seconds is None and query and not cancelled():
+            lookup = getattr(self.provider, "title_duration", None)
+            if callable(lookup):
+                seconds = lookup(query, cancelled)
+        if seconds is None or cancelled():
             return None
         return ExternalDuration(identity, generation, seconds)
 
@@ -31,14 +46,16 @@ class Observation:
             self._key = None
             self.generation += 1
 
-    def observe(self, info, receiver, *, enabled, request=True):
-        identity = external_video_identity(info) if enabled else None
+    def observe(self, info, receiver, *, enabled, title_enabled=False, request=True):
+        youtube_id = external_video_identity(info) if enabled else None
+        query = external_title_query(info) if title_enabled else None
+        identity = youtube_id or (external_title_identity(info) if query else None)
         media_session = info.get("media_session_id") if isinstance(info, dict) else None
-        key = (receiver, identity, media_session) if identity else None
+        key = (receiver, identity, media_session, query, youtube_id) if identity else None
         if key != self._key:
             self._key = key
             self.generation += 1
-        if key is None or external_display_duration(info)[1] != "unknown":
+        if key is None or external_display_duration(info)[1] in {"live", "receiver"}:
             return None, self.generation
         if request:
             self._resolver.request(identity, self.generation)
@@ -46,6 +63,7 @@ class Observation:
 
 
 LOOKUP_KEY = "external_duration_lookup"
+TITLE_LOOKUP_KEY = "external_title_duration_lookup"
 
 
 def label(info, total, provenance):
@@ -56,7 +74,7 @@ def label(info, total, provenance):
     if total <= 0:
         return "Length unknown"
     text = external_length_label({"duration": total})
-    return f"{text} (estimated)" if provenance == "provider" else text
+    return f"{text} (estimated)" if provenance in {"provider", "estimate"} else text
 
 
 def reset_window(window):
@@ -68,11 +86,14 @@ def reset_window(window):
 
 def observe_window(window, info, *, submit):
     """Called on the control owner only; never contact a provider synchronously."""
-    enabled = getattr(window, "cfg", {}).get("external_duration_lookup") is True
+    cfg = getattr(window, "cfg", {})
+    enabled = cfg.get(LOOKUP_KEY) is True
+    title_enabled = cfg.get(TITLE_LOOKUP_KEY) is True
     current = getattr(window, "_portal", None)
     provider = getattr(getattr(current, "server", None), "link_readiness_provider", None)
     observer = getattr(window, "_external_duration_observation", None)
-    if not enabled or not callable(getattr(provider, "youtube_duration", None)):
+    if not ((enabled and callable(getattr(provider, "youtube_duration", None)))
+            or (title_enabled and callable(getattr(provider, "title_duration", None)))):
         reset_window(window)
         return None, None
     if observer is None or observer.provider is not provider:
@@ -80,7 +101,7 @@ def observe_window(window, info, *, submit):
             return submit(work, done=lambda _value: refresh_window(window),
                           domain="background")
         observer = window._external_duration_observation = Observation(provider, start)
-    return observer.observe(info, window._device(), enabled=True)
+    return observer.observe(info, window._device(), enabled=enabled, title_enabled=title_enabled)
 
 
 def refresh_window(window):
@@ -95,11 +116,12 @@ def refresh_window(window):
         return
     info = window.device_info
     enabled = window.cfg.get(LOOKUP_KEY) is True
-    metadata, generation = observer.observe(info, window._device(), enabled=enabled,
-                                             request=False)
+    metadata, generation = observer.observe(
+        info, window._device(), enabled=enabled,
+        title_enabled=window.cfg.get(TITLE_LOOKUP_KEY) is True, request=False)
     total, provenance = external_display_duration(info, metadata, generation=generation)
     position = clock.value()
-    if provenance == "provider" and position is not None and position > total:
+    if provenance in {"provider", "estimate"} and position is not None and position > total:
         return  # stale provider length cannot move the observed playhead backwards
     clock.duration = total
     window._external_duration_label = label(info, total, provenance)

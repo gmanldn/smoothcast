@@ -73,3 +73,76 @@ def test_completion_updates_only_duration_not_elapsed_or_ownership():
     refresh_window(window)
     assert clock.duration == 0.0 and clock.value() == 47.0
     assert window._external_duration_label == "Length unknown"
+
+
+def test_title_fallback_is_separately_opted_in_and_generation_fenced():
+    class TitleProvider(Provider):
+        def title_duration(self, query, cancelled):
+            assert not cancelled()
+            assert query == ("episode", "south park", 2, 16)
+            return 22 * 60.0
+
+    info = {"title": "South.Park.S02E16.1080p.mkv", "current_time": 20,
+            "media_session_id": 1, "content_type": "video/x-matroska"}
+    jobs = []
+    observation = Observation(TitleProvider(), jobs.append)
+    assert observation.observe(info, "TV", enabled=True)[0] is None
+    assert not jobs
+    assert observation.observe(info, "TV", enabled=True, title_enabled=True)[0] is None
+    jobs.pop()()
+    metadata, generation = observation.observe(info, "TV", enabled=True, title_enabled=True)
+    assert external_display_duration(info, metadata, generation=generation) == (1320.0, "provider")
+    assert external_display_duration({**info, "title": "Other.S02E16.mkv"},
+                                     metadata, generation=generation) == (0.0, "unknown")
+    assert external_display_duration({**info, "current_time": 1400},
+                                     metadata, generation=generation) == (0.0, "unknown")
+    assert external_display_duration({**info, "duration": 1250},
+                                     metadata, generation=generation) == (1250.0, "receiver")
+    assert external_display_duration({**info, "stream_type": "LIVE"},
+                                     metadata, generation=generation) == (0.0, "live")
+
+
+def test_youtube_precedes_title_and_local_hints():
+    from playback_state import external_title_query
+    class Both(Provider):
+        def title_duration(self, query, cancelled):
+            raise AssertionError("exact YouTube result must win")
+
+    info = {**INFO, "title": "South.Park.S02E16.1080p.mkv",
+            "size_bytes": 100000000, "bitrate_bps": 1000000}
+    jobs = []
+    observation = Observation(Both(), jobs.append)
+    observation.observe(info, "TV", enabled=True, title_enabled=True)
+    jobs.pop()()
+    metadata, generation = observation.observe(info, "TV", enabled=True, title_enabled=True)
+    assert external_display_duration(info, metadata, generation=generation) == (120.0, "provider")
+    assert external_display_duration(info) == (800.0, "estimate")
+    assert external_display_duration({**info, "display_name": "Chrome Mirroring"}) == (0.0, "unknown")
+    assert external_title_query({"title": "/private/Film.2020.mkv"}) is None
+    assert external_title_query({"title": "Film.2020.1080p.mkv"}) == ("film", "film", 2020, 0)
+    assert external_title_query({"title": "Show.S01E01E02.mkv"}) is None
+    assert external_display_duration({"title": "Example (runtime: 22 min)"}) == (1320.0, "estimate")
+
+
+def test_catalogue_runtime_matches_exact_identity_not_first_result():
+    from link_acquisition import _title_duration_result
+    calls = []
+    def fetch(url):
+        calls.append(url)
+        if "/search/shows?" in url:
+            return [{"show": {"id": 3, "name": "Other Show"}},
+                    {"show": {"id": 5, "name": "South Park"}}]
+        return {"season": 2, "number": 16, "runtime": 22}
+
+    assert _title_duration_result(("episode", "south park", 2, 16), fetch,
+                                  lambda: False) == 1320.0
+    assert "/shows/5/episodebynumber?" in calls[1]
+    assert _title_duration_result(("episode", "south park", 2, 16),
+                                  lambda _: [{"show": {"id": i, "name": "South Park"}}
+                                             for i in (1, 2)], lambda: False) is None
+    rows = {"results": [{"kind": "feature-movie", "trackName": "Example",
+                         "releaseDate": "2000-01-01", "trackTimeMillis": 6000000},
+                        {"kind": "feature-movie", "trackName": "Example",
+                         "releaseDate": "2020-01-01", "trackTimeMillis": 7200000}]}
+    assert _title_duration_result(("film", "example", 2020, 0), lambda _: rows,
+                                  lambda: False) == 7200.0
