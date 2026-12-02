@@ -107,11 +107,15 @@ def run(directory: Path, report: Path, *, commit: str) -> dict:
         created = True
         probe = work / "probe.txt"
         script = ("$w=[Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent();"
-                  "'admin=' + $w.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator);"
-                  "'local=' + $env:LOCALAPPDATA")
+                  "'admin=' + $w.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) + [Environment]::NewLine;"
+                  "'local=' + [Environment]::GetFolderPath('LocalApplicationData') + [Environment]::NewLine;"
+                  "'user=' + [Environment]::UserName")
         code = run_as_user(password, "pwsh", ["-NoProfile", "-Command", script], probe)
         facts = dict(line.split("=", 1) for line in text_of(probe).splitlines() if "=" in line)
-        if code or facts.get("admin") != "False" or USER not in facts.get("local", ""):
+        # Start-Process -Credential hands the child the parent's environment, so the
+        # folder comes from Windows (the user's token), as Windows Installer resolves it.
+        if code or facts.get("admin") != "False" or facts.get("user") != USER \
+                or USER not in facts.get("local", ""):
             raise StandardUserError(f"account is not a clean standard user: {code} {facts}")
         install = Path(facts["local"]) / "Programs" / "SmoothCast"
         finish("account_is_standard", "pass",
