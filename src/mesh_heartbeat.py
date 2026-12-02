@@ -85,7 +85,8 @@ class HeartbeatCoordinator:
         with self._lifecycle_lock:
             scope, thread = self._scope, self._thread
             if scope is not None:
-                scope.cancel()
+                with self._lock:
+                    scope.cancel()
             if thread is not None and thread is not threading.current_thread():
                 try:
                     thread.join(JOIN_TIMEOUT_S)
