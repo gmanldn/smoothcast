@@ -102,6 +102,55 @@ gets a fresh PATCH, even for the same issue. Never regenerate the tracked
 changelog in a ticket PR; generate the journal with
 `python3 scripts/ci/changelog.py --revision origin/develop`.
 
+### Single-writer integration lane (opt-in rollout, #2075)
+
+The long-term queue separates parallel source work from serial version
+allocation. The durable queue is open same-repository ticket PRs labelled
+`sc-integration-ready`, not a transient workflow event. A label is an explicit
+handoff of the ticket branch to the designated integration coordinator. The
+author must stop shipping that branch and disable any existing auto-merge
+request first. Never label somebody else's live work without their agreement.
+Owner-driven release PRs and fork PRs are excluded.
+
+Run from one trusted, dedicated, clean SmoothCast coordinator clone (Git 2.38+
+and authenticated GitHub CLI), using the current develop implementation:
+
+```sh
+gh label create sc-integration-ready --description "Explicit handoff to the serial integration worker" --color 1D76DB
+# Review the PR, confirm no active owner is writing it, then opt in:
+gh pr edit PR_NUMBER --add-label sc-integration-ready
+python3 scripts/ci/integration_queue.py
+python3 scripts/ci/integration_queue.py --apply --watch
+```
+
+The default is a dry run (creates only local, unreferenced Git objects). One
+designated process polls the queue every five seconds, processes bounded
+batches oldest first and locks the common Git directory so overlapping
+workers in the same clone cannot allocate concurrently. The OS releases the
+lock on exit. Do not run independent coordinators on different clones or
+hosts; global safety still depends on strict server-side freshness checks.
+The worker never checks out or executes candidate code. It merges source
+trees using Git objects, drops only an exactly verified generated allocation
+tail, preserves original source ancestry, generates the next PATCH from the
+current develop tip and validates it. Publication uses the exact old head
+as a force-with-lease fence, then normal PR merge rules. It waits at a
+prepared head while merge eligibility is pending and skips genuine conflicts.
+There is no direct develop push, admin merge or automatic main promotion.
+
+During migration the existing agent ship path remains supported; do not
+mix independent and queued shipping on the same ticket. Old local journals
+may reference the superseded allocation SHA; retain them and reconcile the
+original source ancestry and merged PR before any new work, never reset or
+blindly reallocate. Automatic source-only submission, journal reconciliation
+and coordinator service activation are follow-up work in #2075. The queue
+does not replace required GitHub branch rules.
+
+Research: [GitHub merge queues](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue),
+[Git explicit force-with-lease](https://git-scm.com/docs/git-push),
+[Actions concurrency](https://docs.github.com/en/actions/concepts/workflows-and-actions/concurrency).
+A native merge queue does not itself regenerate application version files;
+using a durable PR queue avoids losing work when transient pending runs coalesce.
+
 ### Required integration identity
 
 The PR identity check requires current develop ancestry, an exact source-bound

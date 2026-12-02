@@ -1253,6 +1253,7 @@ def test_setup_and_qualify_failed_probe_stays_off(monkeypatch, tmp_path):
     import link_sandbox_probe
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     monkeypatch.setattr(link_provision, "unsupported_reason", lambda: "")
+    monkeypatch.setattr(link_provision, "_wrapper_body", lambda: "#!/bin/sh\nexit 0\n")
     saved = []
     monkeypatch.setattr(link_sandbox_probe, "qualify",
                         lambda _l, **_kwargs: link_sandbox_probe.Qualification(False, {}, "lan reachable"))
