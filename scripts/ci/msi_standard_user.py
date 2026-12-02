@@ -93,17 +93,25 @@ def run_script_as_user(password: str, script: str, out: Path | None, *, profile:
     which would end PowerShell before ``Out-File`` flushes). ``profile`` pins the environment."""
     body = (profile_environment(profile) if profile else "") + script
     sink = f" | Out-File -LiteralPath {quote(str(out))} -Encoding utf8" if out else ""
-    wrapped = f"$ErrorActionPreference = 'Stop'; & {{ {body} }}{sink}; exit $LASTEXITCODE"
+    path = Path(PUBLIC) / f"std-{secrets.token_hex(8)}.ps1"
+    problem = path.with_suffix(".problem.txt")
+    wrapped = (f"$ErrorActionPreference = 'Stop'; try {{ & {{ {body} }}{sink} }} catch {{ "
+               f"($_ | Out-String) | Out-File -LiteralPath {quote(str(problem))} -Encoding utf8; "
+               "exit 99 }; exit $LASTEXITCODE")
     # A script file, not -Command/-EncodedCommand: CreateProcessWithLogonW rejects a command
     # line over 1,024 characters with "The parameter is incorrect" (native evidence).
-    path = Path(PUBLIC) / f"std-{secrets.token_hex(8)}.ps1"
     path.write_text(wrapped, encoding="utf-8-sig")
     try:
-        return run_as_user(password, PWSH, ["-NoLogo", "-NoProfile", "-NonInteractive",
+        code = run_as_user(password, PWSH, ["-NoLogo", "-NoProfile", "-NonInteractive",
                                             "-ExecutionPolicy", "Bypass", "-File", str(path)],
                            timeout=timeout)
+        if code and problem.exists():
+            raise StandardUserError(f"script failed as the standard user: "
+                                    f"{problem.read_text(encoding='utf-8-sig', errors='replace').strip()[:500]}")
+        return code
     finally:
         path.unlink(missing_ok=True)
+        problem.unlink(missing_ok=True)
 
 
 def profile_of_account() -> str:

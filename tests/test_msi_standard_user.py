@@ -46,6 +46,7 @@ def test_long_scripts_go_through_a_file_never_a_long_command_line(tmp_path, monk
     assert seen["args"][-2] == "-File" and len(" ".join(seen["args"])) < 400
     assert long_script in seen["text"] and "$env:LOCALAPPDATA" in seen["text"]
     assert "Out-File" in seen["text"] and seen["text"].rstrip().endswith("exit $LASTEXITCODE")
+    assert "catch" in seen["text"] and "exit 99" in seen["text"]
     assert not list(tmp_path.glob("std-*.ps1"))        # removed afterwards
 
 
