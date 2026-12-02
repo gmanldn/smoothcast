@@ -63,6 +63,20 @@ class _PortalRequestError(Exception):
         self.message = message
 
 
+@pytest.fixture(autouse=True)
+def _restore_portal_dispatch_globals():
+    """_build_window points portal_dispatch at fakes; never leak them into later tests."""
+    missing = object()
+    saved = {name: getattr(portal_dispatch, name, missing) for name in ("GLib", "PortalRequestError")}
+    yield
+    for name, value in saved.items():
+        if value is missing:
+            if hasattr(portal_dispatch, name):
+                delattr(portal_dispatch, name)
+        else:
+            setattr(portal_dispatch, name, value)
+
+
 def _build_window(tmp_path, *, idle_add=None):
     methods = main_window_methods()
     code = "\n".join(textwrap.indent(methods[name], "    ") for name in (
