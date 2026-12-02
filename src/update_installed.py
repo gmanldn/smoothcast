@@ -422,6 +422,15 @@ def _user_manager_group() -> str | None:
     return None
 
 
+def _is_linux() -> bool:
+    return sys.platform.startswith("linux")
+
+
+def _has_systemd_run() -> bool:
+    import shutil
+    return shutil.which("systemd-run") is not None
+
+
 def _scoped_command(unit: str, command: list[str], *, root: Path, env: dict) -> list[str] | None:
     """Run the helper in its own transient unit so the app's exit cannot kill it.
 
@@ -432,8 +441,7 @@ def _scoped_command(unit: str, command: list[str], *, root: Path, env: dict) -> 
     own ``--unit`` gives the helper a separate control group and the user
     manager's environment, exactly as the update timer relaunches the app.
     """
-    import shutil
-    if not sys.platform.startswith("linux") or shutil.which("systemd-run") is None:
+    if not _is_linux() or not _has_systemd_run():
         return None
     group = _user_manager_group()
     if group is None or not group.startswith("/user.slice/"):
@@ -534,7 +542,7 @@ def spawn_apply(root: Path, tip: str, pid: int, *,
     script = source / "setup" / "auto_update.py"
     if not script.is_file():
         return False
-    if not sys.platform.startswith("linux"):
+    if not _is_linux():
         return False  # installed updater CLI is Linux-only
     command = [sys.executable, str(script), "--installed", str(root), "--apply", tip,
                "--wait-pid", str(pid)]
