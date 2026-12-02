@@ -81,3 +81,17 @@ def test_stop_during_restart_requires_an_owned_session():
     assert action_state.can_stop("PLAYING", _session(), False, None, True, None, restart_pending=True)
     assert not action_state.can_stop("PLAYING", _session(), True, None, True, None, restart_pending=True)
     assert not action_state.can_stop("PLAYING", None, False, None, True, None, restart_pending=True)
+
+
+def test_can_adjust_audio_delay_needs_a_local_film_and_no_competing_command():
+    playing = _session(SimpleNamespace(file="/media/movie.mkv"))
+    selected = SimpleNamespace(path="/media/movie.mkv")
+    # A live local session owns the film; the selected media covers the not-yet-cast case.
+    assert action_state.can_adjust_audio_delay(playing, False, False, None)
+    assert action_state.can_adjust_audio_delay(None, False, False, selected)
+    # Busy or external playback must never be disturbed by a timing nudge.
+    assert not action_state.can_adjust_audio_delay(playing, False, True, None)
+    assert not action_state.can_adjust_audio_delay(playing, True, False, None)
+    # Nothing to time: no session file and no selected media.
+    assert not action_state.can_adjust_audio_delay(None, False, False, None)
+    assert not action_state.can_adjust_audio_delay(_session(None), False, False, object())

@@ -27,6 +27,7 @@ from typing import Callable
 
 import action_state
 import actions
+import audio_delay
 import portal_track_choices
 import command_trace
 import picture_adjustments
@@ -163,6 +164,11 @@ def _payload(action: str, value: object) -> dict:
         direction = value.get("value")
         if type(direction) is not int or direction not in (-1, 0, 1):
             raise CommandError(400, "Subtitle timing requires earlier, later or reset")
+        return {"value": direction}
+    if action == "audio_delay":
+        direction = value.get("value")
+        if type(direction) is not int or direction not in (-1, 0, 1):
+            raise CommandError(400, "Audio timing requires earlier, later or reset")
         return {"value": direction}
     if action == "music_autogain":
         if type(value.get("value")) is not bool:
@@ -508,6 +514,24 @@ def subtitle_capabilities(controller) -> tuple[bool, bool]:
     return can_delay, can_toggle
 
 
+def audio_delay_target(controller) -> str:
+    """The film a lip-sync nudge belongs to: the live session, else the selected media."""
+    state = getattr(getattr(controller, "session", None), "state", None)
+    candidates = (getattr(state, "file", ""),
+                  getattr(getattr(controller, "media", None), "path", ""),
+                  getattr(controller, "_preview_path", ""))
+    return next((str(item) for item in candidates if item), "")
+
+
+def audio_sync_capabilities(controller) -> tuple[bool, int]:
+    """(can nudge lip-sync now, per-film delay in ms for the film in hand)."""
+    path = audio_delay_target(controller)
+    can = action_state.can_adjust_audio_delay(
+        controller.session, controller.external, controller.busy,
+        getattr(controller, "media", None))
+    return bool(can and path), (audio_delay.get(controller.cfg, path) if path else 0)
+
+
 def run_mutation(controller: object, fence: CommandFence,
                  envelope: MutationEnvelope) -> CommandReceipt:
     """Check the fence and apply one action on the controller's own thread."""
@@ -618,6 +642,22 @@ def run_mutation(controller: object, fence: CommandFence,
             message = "Caption change requested."
         else:
             raise CommandError(409, "Subtitle control is unavailable for this stream", revision=revision)
+    elif action == "audio_delay":
+        if not action_state.can_adjust_audio_delay(
+                controller.session, controller.external, controller.busy,
+                getattr(controller, "media", None)):
+            raise CommandError(409, "Audio timing is unavailable for this playback",
+                               revision=revision)
+        path = audio_delay_target(controller)
+        controller._adjust_audio_delay(envelope.payload["value"])
+        saved = audio_delay.get(controller.cfg, path) if path else 0
+        # Direct play cannot be shifted, so the saved value waits for the next
+        # cast; a live transcode is already restarting at the current position.
+        if getattr(getattr(controller, "session", None), "mode", None) in (None, "direct"):
+            message = f"Audio timing {audio_delay.label(saved)}; it applies the next time you cast."
+        else:
+            message = (f"Audio timing {audio_delay.label(saved)} requested; the dashboard "
+                       "will refresh with receiver state.")
     elif action == "music_autogain":
         message = controller._portal_apply_music_autogain(envelope.payload["value"])
     else:

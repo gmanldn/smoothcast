@@ -76,3 +76,10 @@ def can_adjust_picture(session: object, external: bool, busy: bool, media: objec
     return bool(session is not None and state is not None and not external and not busy
                 and getattr(session, "mode", None) != "dlna" and media is not None
                 and str(getattr(media, "path", "")) == getattr(state, "file", None))
+
+
+def can_adjust_audio_delay(session: object, external: bool, busy: bool, media: object) -> bool:
+    """Lip-sync needs a local film in hand: the live session or the selected media."""
+    state = getattr(session, "state", None)
+    return bool(not busy and not external
+                and (getattr(state, "file", "") or getattr(media, "path", "")))
