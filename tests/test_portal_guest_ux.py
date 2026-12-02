@@ -1071,7 +1071,12 @@ def test_glance_queue_uses_authoritative_total_and_skips_unchanged_writes():
         pytest.skip("Node.js required for glance regression")
     script = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
     start = script.index("function renderGlanceQueue(")
-    end = script.index("let hostSettingsLoaded", start)
+    depth, end = 0, script.index("{", start)
+    for end in range(end, len(script)):  # slice exactly the function, whatever follows it
+        depth += (script[end] == "{") - (script[end] == "}")
+        if depth == 0:
+            end += 1
+            break
     harness = r"""
 const assert=require("node:assert/strict");
 let text="",label="",writes=0;
