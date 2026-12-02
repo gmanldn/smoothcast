@@ -32,7 +32,12 @@ owner-controlled.
    rebase source and allocate the next PATCH. A current PR waiting for checks
    retains its exact head. Genuine source conflicts or uncertain ancestry stop
    with the worktree preserved; rerun `ship` after resolving the blocker.
-4. Once the PR is merged, record the handover with `agent.py finish`. Close an
+4. On ticket pickup, a clean managed worktree with a pending delivery receipt
+   takes precedence over a new branch. `start` retains its receipt and uses
+   the current coordinator to resume delivery after winning the lease. `finish`
+   also refreshes a stale pending PATCH through `ship`. A blocked retry keeps
+   the original worktree and PR; never use `--fresh` to escape a version conflict.
+5. Once the PR is merged, record the handover with `agent.py finish`. Close an
    issue only with demonstrated acceptance evidence; a merged PR alone is not
    acceptance. Keep real-device checks in #208.
 
