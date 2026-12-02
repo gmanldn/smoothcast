@@ -70,7 +70,7 @@ class PendingSession:
         return self.state.mode
 
     def active(self):
-        return False  # encoder has exited
+        return self.mode == "direct"  # completed HLS encoder or active direct cast
 
     def recoverable_hls(self):
         return self.recoverable
@@ -345,3 +345,58 @@ def test_restart_uses_probed_duration_when_saved_runtime_missing():
                           probed_duration=240.0)
     w.tracker.start.assert_called_once_with(55.0, 240.0, True, rate=2.0)
     assert state.duration == 240.0
+
+
+DIRECT_ID = "http://192.168.1.10:9000/movie.mp4"
+DIRECT_STATUS = {"player_state": "PAUSED", "title": "Film",
+                 "content_id": DIRECT_ID, "current_time": 42.0}
+
+
+def saved_direct(identity=DIRECT_ID):
+    state = saved_state()
+    state.mode = "direct"
+    state.stream_url = ""
+    state.direct_content_id = identity
+    return state
+
+
+def test_direct_restart_requires_persisted_exact_identity():
+    for identity, info, expected in (
+        (DIRECT_ID, DIRECT_STATUS, True),
+        (DIRECT_ID, {**DIRECT_STATUS, "content_id": "http://other/movie.mp4"}, False),
+        (DIRECT_ID, {**DIRECT_STATUS, "content_id": None}, False),
+        ("", DIRECT_STATUS, False),
+    ):
+        w, jobs = window("_adopt_session")
+        state = saved_direct(identity)
+        media = SimpleNamespace(path=pathlib.Path(state.file), duration=200.0)
+        with mock.patch.object(streamer, "load_session", return_value=state), \
+             mock.patch.object(streamer, "Session", return_value=PendingSession()), \
+             mock.patch.object(streamer, "ffprobe", return_value=media) as probe, \
+             mock.patch.object(streamer, "clear_session"), \
+             mock.patch.object(castctl, "info", return_value=info):
+            w._adopt_session()
+            work, done, _ = jobs.pop()
+            done(work())
+        assert (w.session is not None) is expected
+        if expected:
+            assert w.session._smoothcast_direct_content_id == DIRECT_ID
+            w.tracker.start.assert_called_once_with(42.0, 200.0, False, rate=1.0)
+        else:
+            probe.assert_not_called()
+            w.tracker.start.assert_not_called()
+
+
+def test_direct_poll_never_claims_same_title_different_content():
+    w, _ = window("_detect_external")
+    w.session = PendingSession()
+    w.session.restore(saved_direct())
+    for info, external in (
+        (DIRECT_STATUS, False),
+        ({**DIRECT_STATUS, "content_id": "http://other/movie.mp4"}, True),
+        ({**DIRECT_STATUS, "content_id": ""}, True),
+    ):
+        w.device_info = info
+        w.device_state = "PAUSED"
+        w._detect_external()
+        assert w.external is external
