@@ -40,7 +40,15 @@ STEPS = (
     "default_repair_after_damage",   # msiexec /fomus heals app-owned subfolders
     "uninstall_with_leftovers",      # runtime-created files do not keep folders alive
     "all_users_install_refused",     # ALLUSERS=1 fails before changing anything
+    "uninstall_with_file_in_use",    # a running app holds a file: no corruption, honest code
+    "reinstall_after_in_use_removal",  # the next install still ends byte-exact
 )
+# Windows Installer may finish a removal that hit a locked file and ask for a
+# restart (3010). That is honest. Failure (1603), a hang or a half-registered
+# product is not. 1641 means it restarted the machine itself.
+IN_USE_ACCEPTED = (0, 3010)
+HOLDER = ("import sys,time\nf=open(sys.argv[1],'rb')\nprint('held',flush=True)\n"
+          "sys.stdin.read()\n")
 
 
 class AdverseError(InstallerError):
@@ -69,6 +77,29 @@ def run(argv: list[str], *, timeout: int = 300, runner=subprocess.run) -> int:
         raise AdverseError("MSI operation timed out; discard the target") from exc
     except OSError as exc:
         raise AdverseError("could not start Windows Installer") from exc
+
+
+def hold_open(path: Path):
+    """A child that keeps ``path`` open (no delete sharing) until its stdin closes.
+
+    Stands in for the running app: Windows Installer must then cope with a file
+    it cannot delete or replace. Returns the process; call ``release`` to end it.
+    """
+    child = subprocess.Popen([sys.executable, "-I", "-c", HOLDER, str(path)],
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    if (child.stdout.readline() if child.stdout else "").strip() != "held":
+        child.kill()
+        raise AdverseError("could not hold the file open for the in-use check")
+    return child
+
+
+def release(child) -> None:
+    try:
+        if child.stdin:
+            child.stdin.close()
+        child.wait(timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        child.kill()
 
 
 def log_text(log: Path) -> str:
@@ -240,6 +271,31 @@ def run_matrix(directory: Path, report: Path, *, commit: str) -> dict:
                     detail = (f"{len(left)} runtime-created files removed, no file left, registration "
                               f"gone; {len(tolerated)} empty folders that existed before the install "
                               "were kept, as Windows Installer does")
+                elif name == "uninstall_with_file_in_use":
+                    # Fresh exact install first, so the held file is a real payload file.
+                    code = msiexec("fresh_install_for_in_use", "/i")
+                    if code:
+                        raise AdverseError(f"install before the in-use check failed ({code})")
+                    healthy(work)
+                    held = _local(install, victims(manifest)["shallow"])
+                    child = hold_open(held)
+                    try:
+                        code = msiexec(name, "/x")
+                    finally:
+                        release(child)
+                    if code not in IN_USE_ACCEPTED:
+                        raise AdverseError(f"uninstall with {held.name} in use returned {code}; "
+                                           f"accepted {IN_USE_ACCEPTED}")
+                    if upgrade.registered_version():
+                        raise AdverseError("uninstall with a file in use left a registered product")
+                    detail = (f"uninstall with {held.name} held open returned {code} "
+                              f"({'finished' if code == 0 else 'asks for a restart'}); product unregistered")
+                elif name == "reinstall_after_in_use_removal":
+                    code = msiexec(name, "/i")
+                    if code:
+                        raise AdverseError(f"reinstall after an in-use removal failed ({code})")
+                    healthy(work)
+                    detail = "reinstall after an in-use removal succeeded; payload exact"
                 else:
                     before = snapshot(install)
                     code = msiexec(name, "/i", "ALLUSERS=1")
