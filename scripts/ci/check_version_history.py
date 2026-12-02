@@ -215,18 +215,24 @@ def check_range(before: str, after: str) -> int:
             checked += 1
             continue
         previous, current = version(parents[0]), version(commit)
-        if not valid_transition(previous, current):
-            raise VersionHistoryError(
-                f"{commit[:12]} changes {previous} -> {current}; "
-                "only unchanged, +1 PATCH, +1 MINOR (reset PATCH), "
-                "or +1 MAJOR (reset MINOR/PATCH) are permitted"
-            )
-        # A merge must not discard a version already present in a second parent.
-        for extra in parents[1:]:
-            incoming = version(extra)
-            if current < incoming:
+        if len(parents) == 1:
+            if not valid_transition(previous, current):
                 raise VersionHistoryError(
-                    f"{commit[:12]} merges version {incoming} but resolves to {current}"
+                    f"{commit[:12]} changes {previous} -> {current}; "
+                    "only unchanged, +1 PATCH, +1 MINOR (reset PATCH), "
+                    "or +1 MAJOR (reset MINOR/PATCH) are permitted"
+                )
+        else:
+            # A merge reconciles two lines, so it carries forward the highest
+            # version already present in any parent. The first-parent +1 rule
+            # does not apply, because a legitimate "merge develop" adopts
+            # develop's newer version; but a merge must still not invent a
+            # number or discard the newest one.
+            highest = max(version(parent) for parent in parents)
+            if current != highest:
+                raise VersionHistoryError(
+                    f"{commit[:12]} merge resolves to {current} but the highest "
+                    f"merged version is {highest}"
                 )
         checked += 1
     return checked

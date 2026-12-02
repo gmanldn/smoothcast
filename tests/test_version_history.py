@@ -213,6 +213,32 @@ class TicketPatchHistoryTests(unittest.TestCase):
         with self.assertRaisesRegex(guard.VersionHistoryError, "differs from the PR version"):
             guard.check_integrated_tip(self.git("rev-parse", "HEAD"))
 
+    def test_merge_range_carries_forward_the_highest_parent_version(self):
+        # A feature branch based on an older develop "merges develop up" and
+        # adopts develop's newer version: the first-parent +1 rule must not
+        # apply to the merge, or a legitimate merge would brick the range guard.
+        main = self.git("rev-parse", "--abbrev-ref", "HEAD")
+        self.commit(2, "develop advances")
+        self.git("checkout", "-qb", "feature")
+        (self.root / "feature.txt").write_text("work", encoding="utf-8")
+        self.git("add", "feature.txt")
+        self.git("commit", "-qm", "feature work")
+        self.git("checkout", "-q", main)
+        self.commit(3, "develop 3")
+        self.commit(4, "develop 4")
+        self.commit(5, "develop 5")
+        self.git("checkout", "-q", "feature")
+        self.git("merge", "--no-ff", "-q", "-m", "merge develop", main)
+        merge = self.git("rev-parse", "HEAD")
+        self.assertEqual(guard.check_range(self.base, merge), 6)
+
+        # A merge that invents a version absent from every parent still fails.
+        (self.root / "src/version.py").write_text(source(patch=9), encoding="utf-8")
+        self.git("add", "src/version.py")
+        self.git("commit", "--amend", "-q", "--no-edit")
+        with self.assertRaisesRegex(guard.VersionHistoryError, "highest merged version"):
+            guard.check_range(self.base, self.git("rev-parse", "HEAD"))
+
     def test_integrated_timestamp_cannot_regress(self):
         tip = self.commit(2, "fresh version")
         real_git = self.git
