@@ -70,6 +70,7 @@ control. The gap list is empty when the web UI can replace the native window.
   key is left uncovered.
 - Per-film soundtrack and embedded subtitle choices are the player's Soundtrack and Subtitles pickers (`#audioTrackJump`, `#subtitleTrackJump`).
 - Lip-sync: Audio earlier/later/reset buttons (`#audioDelayEarlier`, `#audioDelayLater`, `#audioDelayReset`) drive the fenced `audio_delay` command and appear when `can_adjust_audio_delay` is published (#2036).
+- Playback speed and the sleep timer are host-only controls in the Settings pane (`#hostSpeed`, `#hostSleep`, `portal_host_playback`).
 - Host file locations (library folders, buffering/upload storage, subtitle search,
   folders, and one external subtitle file) are editable by the host session in the web Folders section, through a
   server-side directory browser limited to the home folder and mount points
