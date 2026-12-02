@@ -28,7 +28,8 @@ def test_guest_is_denied_diagnostics(monkeypatch):
 
 
 def test_host_diagnostics_reports_file_name_never_a_path(monkeypatch, tmp_path):
-    import diagnose_bundle, paths
+    import diagnose_bundle
+    import paths
     saved = tmp_path / "smoothcast-diagnostics-1.json"
     monkeypatch.setattr(diagnose_bundle, "write_default", lambda root, dest: saved)
     monkeypatch.setattr(paths, "cache_dir", lambda: tmp_path)
@@ -41,7 +42,8 @@ def test_host_diagnostics_reports_file_name_never_a_path(monkeypatch, tmp_path):
 
 
 def test_diagnostics_write_failure_and_concurrency(monkeypatch, tmp_path):
-    import diagnose_bundle, paths
+    import diagnose_bundle
+    import paths
     monkeypatch.setattr(paths, "cache_dir", lambda: tmp_path)
     monkeypatch.setattr(paths, "home", lambda: tmp_path)
     def boom(root, dest): raise OSError(13, "denied", "/secret/path")
