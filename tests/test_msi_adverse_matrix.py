@@ -103,3 +103,14 @@ def test_log_text_reads_utf16_and_utf8(tmp_path):
 def test_refusal_text_matches_the_authored_launch_condition():
     product = Path(__file__).resolve().parents[1] / "packaging" / "windows" / "Product.wxs"
     assert adverse.ALL_USERS_MESSAGE in product.read_text(encoding="utf-8")
+
+
+def test_remaining_lists_what_is_left_and_caps_the_report(tmp_path):
+    (tmp_path / "a" / "b").mkdir(parents=True)
+    (tmp_path / "a" / "b" / "x.dll").write_bytes(b"x")
+    assert adverse.remaining(tmp_path) == ["a/", "a/b/", "a/b/x.dll"]
+    for index in range(30):
+        (tmp_path / f"f{index:02d}").write_bytes(b"x")
+    shown = adverse.remaining(tmp_path, limit=5)
+    assert len(shown) == 6 and shown[-1].startswith("... ") and shown[-1].endswith(" more")
+    assert adverse.remaining(tmp_path / "missing") == []
