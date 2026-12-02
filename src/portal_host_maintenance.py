@@ -205,6 +205,12 @@ _PANEL = r"""<section id="hostMaintenance" class="preference-map" hidden aria-la
 <span id="hostFavouriteList" class="field-hint"></span>
 <span><button id="hostFavouriteToggle" type="button" class="secondary">Pin or unpin current film</button>
 <button id="hostFavouriteClear" type="button" class="secondary">Clear favourites</button></span></div>
+<div class="host-setting"><strong>Open recent</strong>
+<ul id="hostRecentList" class="host-folder-list"></ul></div>
+<div class="host-setting"><strong>Report a problem</strong>
+<span class="field-hint">Opens a prefilled GitHub form. Nothing is sent from this computer; attach the diagnostics bundle yourself.</span>
+<a id="hostReportLink" href="#" target="_blank" rel="noopener noreferrer" hidden>Open the report form</a>
+<button id="hostReportPrepare" type="button" class="secondary">Prepare report link</button></div>
 <div class="host-setting"><strong>Queue and history</strong>
 <span id="hostHousekeepStatus" class="field-hint" role="status">Shuffling reorders the queue; clearing never deletes files.</span>
 <span><button id="hostReceiverPin" type="button" class="secondary">Pin or unpin receiver</button>
@@ -299,13 +305,28 @@ async function loadPlayback(){
       go.textContent=b.name+" — "+b.media+" ("+fmt(b.position)+")";go.addEventListener("click",()=>run({op:"bookmark_open",index:b.index},"Jumping to the bookmark…"));li.append(go);return li}));
     if(!d.bookmarks.length){const li=document.createElement("li");li.className="empty";li.textContent="No bookmarks yet.";marks.append(li)}
   };
-  const run=async(body,done)=>{mnote.textContent=done||"";try{const d=await post("/api/update",{action:"playback",...body});apply(d);drawMarks(d);drawFavs(d);note2(done)}catch(error){note.textContent=error.message||"Could not change that.";mnote.textContent=error.message||"Could not change that."}};
+  const run=async(body,done)=>{mnote.textContent=done||"";try{const d=await post("/api/update",{action:"playback",...body});apply(d);drawMarks(d);drawFavs(d);drawRecents(d);note2(done)}catch(error){note.textContent=error.message||"Could not change that.";mnote.textContent=error.message||"Could not change that."}};
   const note2=done=>{if(done)mnote.textContent=done.replace("…",".")};
   const favs=document.getElementById("hostFavouriteList"),hk=document.getElementById("hostHousekeepStatus");
+  const recents=document.getElementById("hostRecentList");
+  const drawRecents=d=>{
+    recents.replaceChildren(...d.recents.map((name,index)=>{const li=document.createElement("li");const b=document.createElement("button");b.type="button";b.className="secondary";
+      b.textContent=name;b.addEventListener("click",()=>housekeep2({op:"recent_open",index},"Casting "+name+"…"));li.append(b);return li}));
+    if(!d.recents.length){const li=document.createElement("li");li.className="empty";li.textContent="No recent files.";recents.append(li)}
+  };
+  const housekeep2=async(body,done)=>{
+    try{const d=await post("/api/update",{action:"playback",...body});apply(d);drawRecents(d);drawFavs(d);hk.textContent=done}
+    catch(error){hk.textContent=error.message||"Could not do that."}
+  };
+  document.getElementById("hostReportPrepare").addEventListener("click",async()=>{
+    try{const d=await post("/api/update",{action:"playback",op:"report_link"});const a=document.getElementById("hostReportLink");
+      if(/^https:\/\/github\.com\//.test(d.report_url)){a.href=d.report_url;a.hidden=false;hk.textContent="Report link ready."}}
+    catch(error){hk.textContent=error.message||"Could not prepare the report link."}
+  });
   const drawFavs=d=>{favs.textContent=d.favourites.length?d.favourites.join(", "):"No favourites pinned."};
   const housekeep=async(op,done,ask)=>{
     if(ask&&!confirm(ask))return;
-    try{const d=await post("/api/update",{action:"playback",op});apply(d);drawMarks(d);drawFavs(d);hk.textContent=done}
+    try{const d=await post("/api/update",{action:"playback",op});apply(d);drawMarks(d);drawFavs(d);drawRecents(d);hk.textContent=done}
     catch(error){hk.textContent=error.message||"Could not do that."}
   };
   document.getElementById("hostFavouriteToggle").addEventListener("click",()=>housekeep("favourite_toggle","Favourites updated."));

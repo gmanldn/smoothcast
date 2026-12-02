@@ -72,6 +72,7 @@ control. The gap list is empty when the web UI can replace the native window.
 - `tests/test_menu_item_inventory.py` ratchets the native app menu: every item maps to a web control, an exemption or a shrink-only known gap (#2094).
 - Favourites (pin/unpin, clear), queue shuffle, clear recents and clear watch history are host-only buttons in the Settings pane, calling the same window methods as the desktop menu.
 - Playlists (load an .m3u from the host browser, save the queue without overwriting) and receiver pinning are host-only controls in the Settings pane; loaded entries must lie inside the browsable roots.
+- Open recent (casts a recent file as the desktop menu does) and a prepared Report-a-problem link are host-only controls in the Settings pane.
 - Host file locations (library folders, buffering/upload storage, subtitle search,
   folders, and one external subtitle file) are editable by the host session in the web Folders section, through a
   server-side directory browser limited to the home folder and mount points
