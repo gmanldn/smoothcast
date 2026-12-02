@@ -6,6 +6,7 @@ identity and completed local HLS are confirmed. Stop must not hit other media.
 from __future__ import annotations
 
 import pathlib
+import secrets
 import textwrap
 import time
 from types import SimpleNamespace
@@ -19,7 +20,7 @@ import reliability_metrics
 import streamer
 
 URL = "http://192.168.1.10:8767/movie.m3u8"
-GOOD = {"player_state": "PLAYING", "content_id": URL, "title": "Film"}
+GOOD = {"player_state": "PLAYING", "content_id": URL, "title": "Film", "current_time": 0.0}
 OTHER = {"player_state": "PLAYING", "content_id":
          "http://192.168.1.10:8767/other.m3u8", "title": "Other"}
 
@@ -38,6 +39,7 @@ def extracted(*names, async_runs):
         "fmt_time": castctl.fmt_time,
         "pathlib": pathlib,
         "time": time,
+        "secrets": secrets,
         "Async": SimpleNamespace(run=lambda work, done=None, failed=None, **_kwargs:
                                  async_runs.append((work, done, failed))),
         "save_config": lambda _cfg: None,
@@ -93,6 +95,8 @@ def window(*names):
             self.device_info = None
             self.media = None
             self.queue = []
+            self._room_service = SimpleNamespace(
+                submit_queue=lambda _request, _action, paths: self.queue.extend(paths))
             self.tracker = mock.Mock()
             self.tracker.value.return_value = None
             for name in ("_refresh_controls", "_poll_device", "_rebuild_queue",
@@ -297,3 +301,47 @@ def test_stop_rechecks_receiver_identity_before_sending_remote_stop():
         w._console.assert_called()
         # session.stop handles own process cleanup; no direct fallback Stop.
         stop_other.assert_not_called()
+
+
+def recover_at(info, *, saved_duration=200.0, probed_duration=200.0):
+    w, jobs = window("_adopt_session")
+    state = saved_state()
+    state.duration = saved_duration
+    state.speed = 2.0
+    media = SimpleNamespace(path=pathlib.Path(state.file), duration=probed_duration)
+    with mock.patch.object(streamer, "load_session", return_value=state), \
+         mock.patch.object(streamer, "Session", return_value=PendingSession()), \
+         mock.patch.object(streamer, "ffprobe", return_value=media), \
+         mock.patch.object(castctl, "info", return_value=info):
+        w._adopt_session()
+        work, done, _ = jobs.pop()
+        done(work())
+    return w, state
+
+
+def test_restart_accepts_zero_receiver_time_and_saved_source_runtime():
+    w, state = recover_at({**GOOD, "stream_type": "LIVE", "duration": 0})
+    w.tracker.start.assert_called_once_with(35.0, 200.0, True, rate=2.0)
+    assert w.session.state is state and not w.external
+
+
+def test_restart_paused_or_buffering_uses_source_time_without_wall_time():
+    for status in ("PAUSED", "BUFFERING"):
+        w, _ = recover_at({**GOOD, "player_state": status, "current_time": 17.0})
+        w.tracker.start.assert_called_once_with(69.0, 200.0, False, rate=2.0)
+
+
+def test_restart_missing_or_invalid_position_never_guesses_playhead():
+    for current in (None, True, -1, float("nan"), float("inf"), "invalid"):
+        w, _ = recover_at({**GOOD, "current_time": current})
+        assert w.session is not None and not w.external
+        w.tracker.start.assert_not_called()
+        w.tracker.clear.assert_called_once()
+        assert w.tracker.duration == 200.0
+
+
+def test_restart_uses_probed_duration_when_saved_runtime_missing():
+    w, state = recover_at({**GOOD, "current_time": 10}, saved_duration=0.0,
+                          probed_duration=240.0)
+    w.tracker.start.assert_called_once_with(55.0, 240.0, True, rate=2.0)
+    assert state.duration == 240.0
