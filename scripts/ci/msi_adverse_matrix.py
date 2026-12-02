@@ -131,6 +131,16 @@ def leave_runtime_files(install: Path, manifest: dict) -> list[str]:
     return left
 
 
+def remaining(install: Path, limit: int = 25) -> list[str]:
+    """Paths still under ``install`` (files and folders), for failure evidence."""
+    try:
+        found = sorted(item.relative_to(install).as_posix() + ("/" if item.is_dir() else "")
+                       for item in install.rglob("*"))
+    except OSError as exc:
+        return [f"<unreadable: {exc.__class__.__name__}>"]
+    return found[:limit] + ([f"... {len(found) - limit} more"] if len(found) > limit else [])
+
+
 def record(*, commit: str, version: str | None, sha256: str | None, os_build: str,
            steps: dict[str, dict]) -> dict:
     return {"schema": SCHEMA, "commit": commit, "version": version, "sha256": sha256,
@@ -188,8 +198,11 @@ def run_matrix(directory: Path, report: Path, *, commit: str) -> dict:
                     code = msiexec(name, "/x")
                     if code:
                         raise AdverseError(f"uninstall failed ({code})")
-                    if install.exists() or upgrade.registered_version():
-                        raise AdverseError("uninstall left the install folder or registration")
+                    if install.exists():
+                        raise AdverseError("uninstall left the install folder; remaining: "
+                                           + ", ".join(remaining(install)))
+                    if upgrade.registered_version():
+                        raise AdverseError("uninstall left the product registration")
                     detail = f"{len(left)} runtime-created files did not keep the folder alive"
                 else:
                     code = msiexec(name, "/i", "ALLUSERS=1")
@@ -202,7 +215,7 @@ def run_matrix(directory: Path, report: Path, *, commit: str) -> dict:
                     detail = "refused with the authored message; nothing installed or registered"
                 steps[name] = {"status": "pass", "detail": detail}
             except (InstallerError, OSError, subprocess.SubprocessError) as exc:
-                steps[name] = {"status": "fail", "detail": str(exc)[:400]}
+                steps[name] = {"status": "fail", "detail": str(exc)[:1200]}
                 break
     return record(commit=commit, version=version, sha256=digest,
                   os_build=platform.version(), steps=steps)
