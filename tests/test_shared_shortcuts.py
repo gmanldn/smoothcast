@@ -2,6 +2,7 @@
 from pathlib import Path
 import json
 import shutil
+import os
 import subprocess
 
 import portal
@@ -83,8 +84,14 @@ def test_browser_js_has_no_syntax_errors_when_node_is_available():
         return
     html = portal._page().decode("utf-8")
     source = html.rsplit("<script>", 1)[1].split("</script>", 1)[0]
-    subprocess.run(["node", "--check"], input=source, capture_output=True,
-                   text=True, check=True, timeout=30)
+    import tempfile
+    with tempfile.TemporaryDirectory() as directory:
+        page = os.path.join(directory, "page.js")
+        with open(page, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(source)
+        # A file argument, not stdin: piping stdin to node hangs on Windows runners.
+        subprocess.run(["node", "--check", page], capture_output=True, text=True,
+                       check=True, timeout=30, stdin=subprocess.DEVNULL)
 
 
 def test_mute_is_authorized_and_rejected_when_receiver_offline():
