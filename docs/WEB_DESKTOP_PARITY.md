@@ -38,8 +38,11 @@ name the tracking issue. Browser controls are named by `#id` or by the
 - The browser can toggle captions, adjust subtitle timing, choose the soundtrack
   and pick a specific embedded subtitle track (`#subtitleTrackJump`), and it has
   a colour panel (`#pictureOpen`) for brightness, contrast, saturation and hue.
-  Video adjustments beyond colour (rotation, speed) and audio delay/sync stay
-  host-side until a fenced envelope exists for them (#635).
+  The desktop Preferences picture page (`src/preferences_picture_ui.py`) applies
+  a colour change through the same live command, so a running cast re-encodes at
+  its current position instead of waiting for the next cast. Video adjustments
+  beyond colour (rotation, speed) and audio delay/sync stay host-side until a
+  fenced envelope exists for them (#635).
 - Audio processing is a shared on/off preference (`#musicAutogain`) with no live
   meter or per-band control; the desktop meters stay host-side (#635).
 - Local preview stays desktop-only: the browser must not mirror the host screen.
