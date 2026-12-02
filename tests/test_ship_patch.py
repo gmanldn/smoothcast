@@ -11,6 +11,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/ci"))
 import ship_patch
+import integration_queue
 
 
 class PatchShipTests(unittest.TestCase):
@@ -213,6 +214,73 @@ class PatchShipTests(unittest.TestCase):
         with self.assertRaises(ship_patch.PatchAllocationError):
             ship_patch.patch_source("MAJOR = 1\nMINOR = 2\nPATCH = 2147483647\n")
 
+
+
+    def test_serial_queue_reallocates_stale_tail_without_rewriting_source(self):
+        self.pending_code(self.worker1, "first")
+        self.pending_code(self.worker2, "second")
+        base = self.fetch(self.worker1)
+        source = self.git(self.worker2, "rev-parse", "HEAD")
+        stale = ship_patch.assign_shipment_patch(self.worker2, base)
+        winner = ship_patch.assign_shipment_patch(self.worker1, base)
+        self.git(self.worker1, "push", "origin", "HEAD:develop")
+        self.assertEqual(self.fetch(self.worker2), winner)
+        previous_cwd = Path.cwd()
+        os.chdir(self.worker2)
+        self.addCleanup(os.chdir, previous_cwd)
+        branch = "sc/issue-584-queue"
+        candidate = integration_queue.prepare(winner, stale, branch)
+        self.assertNotEqual(candidate, stale)
+        self.assertTrue(integration_queue.ancestor(source, candidate))
+        self.assertTrue(integration_queue.ancestor(winner, candidate))
+        self.assertEqual(self.git(self.worker2, "rev-parse", "HEAD"), stale)
+        self.assertEqual(self.git(self.worker2, "status", "--porcelain"), "")
+        version = self.git(self.worker2, "show", f"{candidate}:src/version.py")
+        self.assertEqual(ship_patch.parsed(version), (1, 2, 53))
+        self.assertIn(f'BUILD_ALLOCATION = "{self.git(self.worker2, "rev-parse", candidate + "^")}"', version)
+        self.assertEqual(self.git(self.worker2, "show", f"{candidate}:first.txt"), "first")
+        self.assertEqual(self.git(self.worker2, "show", f"{candidate}:second.txt"), "second")
+        self.assertEqual(integration_queue.prepare(winner, candidate, branch), candidate)
+        self.assertEqual(integration_queue.prepare(winner, stale, branch), candidate)
+
+    def test_serial_queue_rejects_real_conflicts_and_manual_version_edits(self):
+        self.pending_code(self.worker1, "shared")
+        (self.worker2 / "shared.txt").write_text("different\n")
+        self.git(self.worker2, "add", "shared.txt")
+        self.git(self.worker2, "commit", "-m", "different source")
+        base = self.fetch(self.worker1)
+        winner = ship_patch.assign_shipment_patch(self.worker1, base)
+        self.git(self.worker1, "push", "origin", "HEAD:develop")
+        self.fetch(self.worker2)
+        head = self.git(self.worker2, "rev-parse", "HEAD")
+        previous_cwd = Path.cwd()
+        os.chdir(self.worker2)
+        self.addCleanup(os.chdir, previous_cwd)
+        with self.assertRaises(integration_queue.Refused):
+            integration_queue.prepare(winner, head, "sc/issue-584-queue")
+        self.assertEqual(self.git(self.worker2, "rev-parse", "HEAD"), head)
+        p = self.worker2 / "src/version.py"
+        p.write_text(ship_patch.patch_source(p.read_text()))
+        self.git(self.worker2, "add", "src/version.py")
+        self.git(self.worker2, "commit", "-m", "manual version change")
+        manual = self.git(self.worker2, "rev-parse", "HEAD")
+        with self.assertRaisesRegex(integration_queue.Refused, "metadata"):
+            integration_queue.prepare(winner, manual, "sc/issue-584-queue")
+
+    def test_serial_queue_prepares_source_only_once(self):
+        self.pending_code(self.worker2, "source")
+        base = self.fetch(self.worker2)
+        head = self.git(self.worker2, "rev-parse", "HEAD")
+        previous_cwd = Path.cwd()
+        os.chdir(self.worker2)
+        self.addCleanup(os.chdir, previous_cwd)
+        branch = "sc/issue-584-queue"
+        candidate = integration_queue.prepare(base, head, branch)
+        self.assertEqual(self.git(self.worker2, "rev-parse", candidate + "^"), head)
+        self.assertEqual(integration_queue.prepare(base, candidate, branch), candidate)
+        self.assertEqual(integration_queue.prepare(base, head, branch), candidate)
+        with self.assertRaisesRegex(integration_queue.Refused, "already integrated"):
+            integration_queue.prepare(candidate, head, branch)
 
 if __name__ == "__main__":
     unittest.main()
