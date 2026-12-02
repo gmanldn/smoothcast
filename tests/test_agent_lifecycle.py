@@ -1656,3 +1656,69 @@ def test_current_pending_pr_is_not_reallocated(monkeypatch, tmp_path):
     assert calls == [original, original]
     assert task["pending_pr"]["sha"] == original
     assert run(remote, "rev-parse", f"refs/heads/{task['branch']}") == original
+
+
+@pytest.mark.parametrize("key,integrated", [
+    ("pending_pr", False), ("pending_push", False), ("pending_handover", True),
+])
+def test_start_recovers_pending_receipt_on_original_branch(monkeypatch, tmp_path, key, integrated):
+    _, first, _ = seed_git(tmp_path)
+    monkeypatch.setattr(agent, "ROOT", first)
+    monkeypatch.setattr(agent, "cmd_claim", lambda args: 0)
+    monkeypatch.setattr(agent, "load_issue", lambda n: {
+        "title": "Resume delivery", "body": "Edit src/cli.py", "state": "open"})
+    monkeypatch.setattr(agent, "gh", lambda *args: [])
+    pool = tmp_path / "worktrees"
+    pool.mkdir()
+    existing = _ticket_worktree_with_unpushed_work(first, pool, "pending")
+    sha = agent.ship_patch.assign_shipment_patch(existing, run(first, "rev-parse", "origin/develop"))
+    branch = run(existing, "branch", "--show-current")
+    run(existing, "push", "-q", "origin", f"HEAD:{branch}")
+    if integrated:
+        run(existing, "push", "-q", "origin", "HEAD:develop")
+    admin = Path(run(existing, "rev-parse", "--absolute-git-dir"))
+    marker = admin / "sc-agent-task.json"
+    receipt = {"sha": sha, "files": ["carry.txt"], "verification": "not run (unverified)",
+               "next": "verify delivery"}
+    marker.write_text(json.dumps({"issue": 584, "branch": branch, "files": ["src/old.py"],
+                                  key: receipt}), encoding="utf-8")
+    _ticket_worktree_with_unpushed_work(first, pool, "newer")
+    recovered = []
+
+    def resume(target, identity, pending):
+        assert target == existing
+        assert pending == receipt
+        journal = json.loads(marker.read_text())
+        assert journal[key] == receipt and journal["branch"] == branch
+        assert set(journal["files"]) == {"src/cli.py", "src/old.py"}
+        assert (admin / "sc-agent-id").read_text().strip() == identity
+        recovered.append(target)
+        return 7
+
+    monkeypatch.setattr(agent, "resume_delivery", resume)
+    assert agent.cmd_start(agent.build_parser().parse_args(["start", "584"])) == 7
+    assert recovered == [existing]
+    assert len(list(pool.glob("smoothcast-issue-584-*"))) == 2
+    assert run(existing, "rev-parse", "HEAD") == sha
+
+
+def test_finish_retries_stale_pending_pr_without_releasing_on_conflict(monkeypatch):
+    task = {"issue": 584, "branch": "sc/issue-584-test",
+            "pending_pr": {"sha": "a" * 40, "next": "more work",
+                           "verification": "not run (unverified)"}}
+    monkeypatch.setattr(agent, "private_task", lambda: task)
+    monkeypatch.setattr(agent, "git", lambda *args, **kwargs:
+                        task["branch"] if args[0] == "branch" else "")
+    monkeypatch.setattr(agent, "pending_pr_freshness", lambda task: "stale")
+    monkeypatch.setattr(agent, "release", lambda *a: pytest.fail("must retain claim"))
+    calls = []
+
+    def retry(args):
+        calls.append(args)
+        return 4
+
+    monkeypatch.setattr(agent, "cmd_ship", retry)
+    args = agent.build_parser().parse_args(["finish", "--done", "work", "--next", "remaining"])
+    assert agent.cmd_finish(args) == 4
+    assert len(calls) == 1 and calls[0].skip_checks and calls[0].next == "more work"
+    assert "pending_pr" in task
