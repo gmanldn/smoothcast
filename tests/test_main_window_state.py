@@ -23,7 +23,7 @@ BUSINESS_STATE = frozenset({
     "local_playback", "media", "meter",
     "monitor", "preview", "session",
     "tracker", "update_notice",
-    "_operation_state", "_playback_status", "_device_catalog",
+    "_operation_state", "_playback_status", "_device_catalog", "_preview_state",
 })
 
 UI_AND_WIRING = frozenset({
@@ -38,15 +38,14 @@ UI_AND_WIRING = frozenset({
     "_finished_handled", "_flush_reflow", "_hidden_watchdog_tick", "_house_search",
     "_hover_time", "_join_slate", "_join_slate_clear_now", "_join_slate_observe",
     "_join_slate_showing", "_last_normal_size", "_last_state", "_layout_state", "_lifecycle",
-    "_local_start_pending", "_local_video_path", "_media_cache", "_mesh_heartbeat_tick",
+    "_media_cache", "_mesh_heartbeat_tick",
     "_mon_chain", "_mon_path", "_music_import", "_network_activity", "_offer_room_recovery",
     "_on_burn", "_on_mapping_change", "_play_icon_name", "_playlist_ctl", "_portal",
     "_portal_apply_command", "_portal_apply_music_autogain", "_portal_confirm_end_access",
     "_portal_ctl", "_portal_dispatch", "_portal_end_guest_access", "_portal_handle",
     "_portal_host", "_portal_ip", "_portal_queue", "_portal_revoke_selected", "_portal_room",
-    "_portal_timing", "_portal_upload_target", "_preflight_ok", "_preview_busy",
-    "_preview_generation", "_preview_path", "_preview_pending", "_preview_position",
-    "_preview_timer_id", "_publish_core_status", "_publish_portal_status", "_queue_ctl",
+    "_portal_timing", "_portal_upload_target", "_preflight_ok",
+    "_publish_core_status", "_publish_portal_status", "_queue_ctl",
     "_queue_prewarm", "_queue_reflow", "_queue_rows", "_reconcile_portal_casts",
     "_recover_room_checkpoint", "_reflow_source", "_refresh_network_activity",
     "_refresh_portal", "_refresh_portal_activity", "_refresh_portal_qr", "_rename_portal_room",
@@ -219,3 +218,87 @@ def test_stream_watchdog_property_forwards_to_playback_status():
     watchdog = SimpleNamespace()
     proxy._playback_status = SimpleNamespace(stream_watchdog=watchdog)
     assert proxy._stream_watchdog is watchdog
+
+
+def test_preview_descriptors_forward_to_gtk_free_state():
+    import preview_state
+    fields = {
+        "_preview_path": "path",
+        "_preview_position": "position",
+        "_preview_generation": "generation",
+        "_preview_pending": "pending",
+        "_preview_busy": "busy",
+        "_preview_timer_id": "timer_id",
+        "_preview_sparse": "sparse",
+        "_preview_fast": "fast",
+        "_preview_inflight_sparse": "inflight_sparse",
+        "_preview_head": "head",
+        "_preview_shown": "shown",
+        "_local_video_path": "local_video_path",
+        "_local_start_pending": "local_start_pending",
+    }
+    tree = ast.parse(SRC.read_text(encoding="utf-8"))
+    window = next(node for node in tree.body
+                  if isinstance(node, ast.ClassDef) and node.name == "MainWindow")
+    declared = {}
+    for node in window.body:
+        if (isinstance(node, ast.Assign) and isinstance(node.value, ast.Call)
+                and isinstance(node.value.func, ast.Name)
+                and node.value.func.id == "PreviewField"
+                and node.value.args and isinstance(node.value.args[0], ast.Constant)
+                and isinstance(node.targets[0], ast.Name)):
+            coerce = len(node.value.args) > 1 and getattr(node.value.args[1], "id", None) == "bool"
+            declared[node.targets[0].id] = (node.value.args[0].value, coerce)
+    assert {name: field for name, (field, _coerce) in declared.items()} == fields
+    assert {name for name, (_field, coerce) in declared.items() if coerce} == {
+        "_preview_busy", "_preview_sparse", "_preview_fast", "_preview_inflight_sparse"}
+
+    proxy = type("PreviewProxy", (), {
+        name: preview_state.PreviewField(field, bool if coerce else None)
+        for name, (field, coerce) in declared.items()
+    })()
+    proxy._preview_state = preview_state.PreviewState()
+
+    proxy._preview_path = "/film.mkv"
+    proxy._preview_position = 12.5
+    proxy._preview_generation = 3
+    proxy._preview_pending = ("/film.mkv", 20.0, 4)
+    proxy._preview_busy = 1
+    proxy._preview_timer_id = 7
+    proxy._preview_sparse = 1
+    proxy._preview_fast = 1
+    proxy._preview_inflight_sparse = 1
+    proxy._preview_head = 12.0
+    proxy._preview_shown = ("/film.mkv", 3, 12.0)
+    proxy._local_video_path = "/film.mkv"
+    proxy._local_start_pending = 5.0
+
+    assert proxy._preview_state.path == "/film.mkv"
+    assert proxy._preview_path == "/film.mkv"
+    assert proxy._preview_position == 12.5
+    assert proxy._preview_generation == 3
+    assert proxy._preview_pending == ("/film.mkv", 20.0, 4)
+    assert proxy._preview_busy is True
+    assert proxy._preview_timer_id == 7
+    assert proxy._preview_sparse is True
+    assert proxy._preview_fast is True
+    assert proxy._preview_inflight_sparse is True
+    assert proxy._preview_head == 12.0
+    assert proxy._preview_shown == ("/film.mkv", 3, 12.0)
+    assert proxy._local_video_path == "/film.mkv"
+    assert proxy._local_start_pending == 5.0
+
+
+def test_preview_state_is_gtk_free_with_safe_defaults():
+    import preview_state
+    state = preview_state.PreviewState()
+    assert state.path is None
+    assert state.pending is None
+    assert state.busy is False
+    assert state.timer_id == 0
+    assert state.sparse is False
+    assert state.shown is None
+    assert state.local_video_path is None
+    assert state.local_start_pending is None
+    module_path = pathlib.Path(preview_state.__file__)
+    assert "import gi" not in module_path.read_text(encoding="utf-8")

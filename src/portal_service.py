@@ -7,6 +7,8 @@ restarts it after its bounded retry backoff.
 """
 from __future__ import annotations
 
+import os
+import threading
 import time
 from typing import Callable
 
@@ -42,19 +44,85 @@ class RestartBackoff:
 
 
 class PortalService:
-    def __init__(self, factory: Callable[[], object]):
+    def __init__(self, factory: Callable[[], object], *, search_prepare=None,
+                 log=None):
         self._factory = factory
+        self._search_prepare = search_prepare
+        self._log = log or print
+        self._lock = threading.Lock()
         self.portal: object | None = None
 
     def start(self) -> None:
-        if self.portal is None:
-            self.portal = self._factory()
+        with self._lock:
+            if self.portal is not None:
+                return
+            current = self.portal = self._factory()
+        self._start_search(current)
+
+    def _start_search(self, current) -> None:
+        """Room-owned qualification; neither a GTK loop nor a window is required."""
+        prepare = self._search_prepare
+        if prepare is None and os.environ.get("SMOOTHCAST_TEST_CONTEXT") == "1":
+            return
+        server = getattr(current, "server", None)
+        provider = getattr(server, "link_readiness_provider", None)
+        if provider is None or not provider.kinds:
+            return
+        if prepare is None:
+            from link_setup import prepare_room
+            prepare = prepare_room
+
+        def work(scope):
+            try:
+                _ok, message = prepare(provider)
+                self._report("SmoothCast external search: " + message)
+                if not scope.cancelled:
+                    self._publish_search(current, provider, scope)
+            except Exception as exc:  # noqa: BLE001 - optional search must not stop room service
+                self._report("SmoothCast external search setup failed: " + type(exc).__name__)
+
+        current._runtime.spawn_daemon("room-search-qualification", current._server_scope, work)
+
+    def _report(self, message: str) -> None:
+        try:
+            self._log(message)
+        except BrokenPipeError:
+            pass
+
+    def _publish_search(self, current, provider, scope) -> None:
+        import link_acquisition
+
+        server = current.server
+        # Serialize publication with service retirement. Disk/journal work
+        # remains on the qualification worker, never the GUI thread.
+        with self._lock:
+            if (self.portal is not current or scope.cancelled or server.stopping.is_set()
+                    or server.link_jobs is not None):
+                return
+            if not (provider.search_available() or provider.magnet_search_available()
+                    or any(provider.capabilities().values())):
+                return
+
+            def deliver(owner, path):
+                server.dispatch("queue_add", {"path": str(path), "name": path.name,
+                                             "_portal_source": "link",
+                                             "_portal_auth_key": owner})
+
+            jobs = link_acquisition.LinkJobs(
+                server.uploads.root / "link-acquisitions", provider, deliver,
+                server.session_key_active)
+            if scope.cancelled or server.stopping.is_set():
+                jobs.close()
+                return
+            server.link_jobs = jobs
 
     def healthy(self) -> bool:
-        thread = getattr(self.portal, "thread", None)
-        return self.portal is not None and bool(thread is None or thread.is_alive())
+        current = self.portal
+        thread = getattr(current, "thread", None)
+        return current is not None and bool(thread is None or thread.is_alive())
 
     def stop(self) -> None:
-        portal, self.portal = self.portal, None
+        with self._lock:
+            portal, self.portal = self.portal, None
         if portal is not None:
             portal.stop()
