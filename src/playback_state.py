@@ -5,7 +5,6 @@ import math
 import random
 import re
 from dataclasses import dataclass
-from urllib.parse import urlsplit, parse_qs
 
 PLAYING_STATES = frozenset({"PLAYING", "BUFFERING", "PAUSED"})
 
@@ -212,6 +211,8 @@ def external_video_identity(info: dict | None) -> str | None:
         return None
     if _VIDEO_ID.fullmatch(value) and info.get("display_name") == "YouTube":
         return value
+    # Imported here so this core module stays free of network-package imports at load time.
+    from urllib.parse import parse_qs, urlsplit
     try:
         url = urlsplit(value)
         if url.scheme != "https" or url.username or url.password or url.port is not None:
