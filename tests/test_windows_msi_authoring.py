@@ -111,7 +111,9 @@ def test_product_installs_only_under_the_users_profile_with_one_shortcut():
     root = _product()
     standard = [d.get("Id") for d in root.iter(f"{{{wx.WIX_NS}}}StandardDirectory")]
     assert standard == ["LocalAppDataFolder", "ProgramMenuFolder"]
-    assert "ProgramFiles" not in text and "Root=\"HKLM\"" not in text and "ALLUSERS" not in text
+    assert "ProgramFiles" not in text and "Root=\"HKLM\"" not in text
+    # ALLUSERS may only be tested by a launch condition, never set.
+    assert not [p for p in root.iter(f"{{{wx.WIX_NS}}}Property") if p.get("Id") == "ALLUSERS"]
     assert [r.get("Root") for r in root.iter(f"{{{wx.WIX_NS}}}RegistryValue")] == ["HKCU"]
     shortcuts = list(root.iter(f"{{{wx.WIX_NS}}}Shortcut"))
     assert len(shortcuts) == 1 and shortcuts[0].get("Target") == "[INSTALLFOLDER]SmoothCast.exe"
@@ -130,3 +132,39 @@ def test_the_generated_fragment_supplies_what_product_references(tmp_path):
     refs = {r.get("Id") for r in _product().iter(f"{{{wx.WIX_NS}}}ComponentGroupRef")}
     assert refs <= groups
     assert {d.get("Id") for d in _product().iter(f"{{{wx.WIX_NS}}}Directory")} >= {"INSTALLFOLDER"}
+
+
+def test_wrong_context_installs_are_refused_but_removal_stays_possible():
+    conditions = {c.get("Condition"): c.get("Message")
+                  for c in _product().find("w:Package", NS).findall("w:Launch", NS)}
+    assert "Installed OR NOT ALLUSERS" in conditions
+    assert 'Installed OR NOT (LogonUser ~= "SYSTEM")' in conditions
+    # Every refusal that depends on who is installing must let an existing
+    # registration be repaired or removed, and must say what to do instead.
+    for condition, message in conditions.items():
+        if "ALLUSERS" in condition or "LogonUser" in condition:
+            assert condition.startswith("Installed OR ")
+            assert message.startswith("SmoothCast installs for the signed-in user only")
+
+
+def test_every_install_rewrites_all_files_so_a_damaged_copy_cannot_survive():
+    properties = {p.get("Id"): p.get("Value") for p in _product().iter(f"{{{wx.WIX_NS}}}Property")}
+    assert properties.get("REINSTALLMODE") == "amus"
+
+
+def test_each_app_owned_subfolder_is_swept_once_and_the_install_root_never():
+    paths = sorted([*BASE, "_internal/zeta.dll", "_internal/gi/Adw-1.typelib", "ffmpeg/ffmpeg.exe"])
+    root = ET.fromstring(wx.render(paths))
+    parents = {child: parent for parent in root.iter() for child in parent}
+    sweeps = list(root.iter(f"{{{wx.WIX_NS}}}RemoveFile"))
+    assert all(s.get("Name") == "*.*" and s.get("On") == "both" for s in sweeps)
+    swept = []
+    for sweep in sweeps:
+        directory = parents[parents[sweep]]          # RemoveFile -> Component -> Directory
+        assert directory.tag == f"{{{wx.WIX_NS}}}Directory"   # never the INSTALLFOLDER DirectoryRef
+        swept.append(directory.get("Name"))
+    assert sorted(swept) == ["_internal", "ffmpeg", "gi"]
+    assert len({s.get("Id") for s in sweeps}) == len(sweeps)
+    # Adding the sweep must not re-key any file component.
+    assert wx.component_guid("SmoothCast.exe") == "BC283F68-5DAD-5478-AB6C-365212DF19E8"
+    assert root.findall(f".//{{{wx.WIX_NS}}}File").__len__() == len(paths)
