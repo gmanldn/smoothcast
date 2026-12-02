@@ -480,7 +480,14 @@ def test_missing_receipt_does_not_change_normal_status(tmp_path):
     assert runner.check()["message"] == "SmoothCast is up to date."
 
 
-def test_scoped_command_gives_the_helper_its_own_unit(monkeypatch):
+@pytest.fixture
+def linux_host(monkeypatch):
+    """These tests cover the Linux systemd path whatever host runs them."""
+    monkeypatch.setattr(U, "_is_linux", lambda: True)
+    monkeypatch.setattr(U, "_has_systemd_run", lambda: True)
+
+
+def test_scoped_command_gives_the_helper_its_own_unit(monkeypatch, linux_host):
     """#1879: the app's systemd scope must not be able to kill the apply helper."""
     monkeypatch.setattr(U, "_user_manager_group", lambda: "/user.slice/user-1000.slice/session-1.scope")
     monkeypatch.setenv("PYTHONPATH", "/app/setup:/app/src")
@@ -504,7 +511,7 @@ def test_scoped_command_declines_outside_a_session_manager(monkeypatch):
     assert U._scoped_command("unit-1", ["true"], root=Path("/app"), env={}) is None
 
 
-def test_spawn_apply_prefers_a_helper_in_its_own_unit(tmp_path, monkeypatch):
+def test_spawn_apply_prefers_a_helper_in_its_own_unit(tmp_path, monkeypatch, linux_host):
     class FakeProcess:
         def poll(self):
             return None
@@ -592,7 +599,7 @@ def test_scoped_activation_is_not_ready_until_notified():
                           SimpleNamespace(returncode=0, stdout=b"active\n"))
 
 
-def test_scoped_start_failure_never_falls_back_to_direct_spawn(tmp_path, monkeypatch):
+def test_scoped_start_failure_never_falls_back_to_direct_spawn(tmp_path, monkeypatch, linux_host):
     class Refused:
         def poll(self):
             return 1
@@ -608,7 +615,7 @@ def test_scoped_start_failure_never_falls_back_to_direct_spawn(tmp_path, monkeyp
     assert len(calls) == 1
 
 
-def test_scoped_command_uses_loaded_generation_environment(monkeypatch):
+def test_scoped_command_uses_loaded_generation_environment(monkeypatch, linux_host):
     monkeypatch.setattr(U, "_user_manager_group", lambda: "/user.slice/test.scope")
     monkeypatch.setenv("PYTHONPATH", "/obsolete")
     command = U._scoped_command("unit", ["python"], root=Path("/install"),
