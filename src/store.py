@@ -120,8 +120,8 @@ class Store:
             if os.name == "nt":
                 msvcrt = __import__("msvcrt")
 
-                if os.fstat(fd).st_size == 0:
-                    os.write(fd, b"\0")
+                # msvcrt permits locking past EOF. Never initialise the sidecar
+                # before locking: another process may already hold byte zero.
                 while True:
                     os.lseek(fd, 0, os.SEEK_SET)
                     try:
