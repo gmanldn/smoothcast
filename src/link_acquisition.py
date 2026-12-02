@@ -467,12 +467,13 @@ def archive_candidates(raw: bytes, query: str) -> list[dict]:
             continue
         exact = int(bool(phrase) and title_phrase == phrase)
         title_overlap = len(terms & title_terms)
+        kind = {"movies": "film", "audio": "music"}.get(_archive_field(row.get("mediatype"), 16), "unknown")
         downloads = row.get("downloads")
         downloads = downloads if type(downloads) is int and 0 <= downloads <= 10**12 else 0
         seen.add(ident)
         found.append((exact, overlap, title_overlap, downloads, ident, {
             "archive_id": ident, "title": title, "license": license_url,
-            "downloads": downloads, "creator": creator,
+            "downloads": downloads, "creator": creator, "kind": kind,
         }))
     found.sort(key=lambda item: (-item[0], -item[1], -item[2], -item[3], item[4]))
     return [item[5] for item in found[:ARCHIVE_CANDIDATE_LIMIT]]
@@ -491,7 +492,8 @@ def archive_torrent_result(candidate: dict, data: bytes) -> dict:
     except (ValueError, TypeError, RecursionError, IndexError):
         raise LinkError(422, "Invalid Archive torrent metadata.") from None
     media = inspect_torrent(data, digest)
-    return {**candidate, "id": digest, "size": media.size, "source": "Internet Archive"}
+    return {**candidate, "id": digest, "size": media.size, "source": "Internet Archive",
+            "seeders": None, "seed_provenance": "unknown"}
 
 
 def _archive_fetch(launcher: str, curl: str, url: str, limit: int, cancelled,
@@ -574,7 +576,8 @@ def _webtorrent_results(launcher: str, curl: str, text: str, cancelled,
             continue
         results.append({"id": digest, "title": title, "size": media.size,
                         "license": "https://creativecommons.org/licenses/by/3.0/",
-                        "source": "WebTorrent · Blender Foundation"})
+                        "source": "WebTorrent · Blender Foundation", "kind": "film",
+                        "seeders": None, "seed_provenance": "unknown"})
     if not results and failure is not None:
         raise failure
     return results
@@ -591,7 +594,7 @@ def _archive_search_results(launcher: str, curl: str, text: str, cancelled,
     query = ('format:"Archive BitTorrent" AND mediatype:(movies OR audio) '
              'AND licenseurl:* AND ' + " AND ".join(clauses))
     params = [("q", query), ("rows", "30"), ("output", "json")]
-    params += [("fl[]", field) for field in ("identifier", "title", "licenseurl", "downloads",
+    params += [("fl[]", field) for field in ("identifier", "title", "licenseurl", "downloads", "mediatype",
                                              "creator", "subject", "description")]
     raw = _archive_fetch(launcher, curl, "https://archive.org/advancedsearch.php?" + urlencode(params),
                          SEARCH_OUTPUT_LIMIT, cancelled, deadline)
