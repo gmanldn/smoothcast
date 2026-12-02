@@ -46,6 +46,8 @@ PATHS: dict[str, dict] = {
     "/api/profile": {"post": _op("Rename yourself in the room", csrf=True, method_body="Profile")},
     "/api/room/rename": {"post": _op("Rename the shared room from its host computer",
                                       csrf=True, method_body="RoomName")},
+    "/api/room/access": {"post": _op("Remove one guest or sign everyone out, from the host computer",
+                                      csrf=True, method_body="RoomAccess")},
     "/api/settings": {
         "get": _op("Read the host's safe appearance settings", tag="settings"),
         "post": _op("Update one allowlisted host appearance setting", csrf=True,
@@ -211,6 +213,7 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str | None] = {
     # State-changing: cookie plus CSRF token.
     ("/api/profile", "post"): "room:write",
     ("/api/room/rename", "post"): "room:host",
+    ("/api/room/access", "post"): "room:host",
     ("/api/settings", "get"): "room:host",
     ("/api/settings", "post"): "room:host",
     ("/api/settings/magnets", "get"): "room:host",
@@ -260,6 +263,10 @@ SCHEMAS = {
                     "exact": {"type": "boolean"}}},
     "RoomName": {"type": "object", "required": ["name"], "properties": {
         "name": {"type": "string", "maxLength": 40}}},
+    "RoomAccess": {"type": "object", "required": ["op"], "properties": {
+        "op": {"type": "string", "enum": ["remove", "sign_out_all"]},
+        "participant_id": {"type": "string", "maxLength": 64},
+        "confirmed": {"type": "boolean"}}},
     "HostSetting": {"type": "object", "required": ["key", "value"], "properties": {
         "key": {"type": "string", "enum": sorted(settings_catalog.HOST_CONTROLS)},
         "value": {}}},
