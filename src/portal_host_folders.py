@@ -58,10 +58,28 @@ def resolve_allowed(requested: object) -> Path:
     return real
 
 
-def browse(requested: object = None) -> dict:
-    """List sub-folders of *requested* (the home folder by default); never files."""
+def resolve_subtitle_file(requested: object) -> Path:
+    """Resolve *requested* to an existing subtitle file under a browsable root, or refuse."""
+    import streamer
+    if not isinstance(requested, str) or not requested or len(requested) > MAX_PATH or "\0" in requested \
+            or not os.path.isabs(requested):
+        raise FolderError("Choose a subtitle file from the list.")
+    real = Path(os.path.realpath(requested))
+    if real.suffix.lower() not in streamer.SUBTITLE_EXTS or not real.is_file() \
+            or not any(_inside(real, root) for root in roots()):
+        raise FolderError("Choose an existing .srt, .vtt, .ttml, .ass or .ssa file.")
+    return real
+
+
+def browse(requested: object = None, files: bool = False) -> dict:
+    """List sub-folders of *requested* (the home folder by default).
+
+    With ``files`` true, subtitle files (by extension) are listed too, so the host can pick one.
+    """
+    import streamer
     base = resolve_allowed(requested) if requested else roots()[0]
     entries = []
+    subtitles = []
     try:
         names = sorted(os.listdir(base), key=str.casefold)
     except OSError as exc:
@@ -72,7 +90,13 @@ def browse(requested: object = None) -> dict:
         child = base / name
         try:
             real = Path(os.path.realpath(child))
-            if not child.is_dir() or not any(_inside(real, root) for root in roots()):
+            if not any(_inside(real, root) for root in roots()):
+                continue
+            if files and child.is_file() and real.suffix.lower() in streamer.SUBTITLE_EXTS:
+                if len(subtitles) < MAX_ENTRIES:
+                    subtitles.append({"name": name, "path": str(real)})
+                continue
+            if not child.is_dir():
                 continue
         except OSError:
             continue
@@ -84,7 +108,8 @@ def browse(requested: object = None) -> dict:
     return {"path": str(base), "name": base.name or str(base),
             "parent": str(parent) if can_up else None,
             "roots": [{"name": root.name or str(root), "path": str(root)} for root in roots()],
-            "folders": entries, "truncated": len(entries) >= MAX_ENTRIES}
+            "folders": entries, "files": subtitles,
+            "truncated": len(entries) >= MAX_ENTRIES or len(subtitles) >= MAX_ENTRIES}
 
 
 def _app_root() -> Path:
@@ -100,6 +125,7 @@ def state(cfg: dict) -> dict:
                     for f in library_folders.load(cfg)],
         "library_kinds": list(library_folders.KINDS),
         "subtitle": subtitle_search.clean_folders(cfg.get("subtitle_search_folders")),
+        "subtitle_file": (cfg.get("subs_path") or "") if cfg.get("subs") == "pick" else "",
         "storage": {"custom": configured is not None,
                     "path": str(configured if configured is not None else paths.cache_dir())},
     }
@@ -157,6 +183,14 @@ def apply(w, payload: dict) -> dict:
             w.cfg["subtitle_search_folders"] = [
                 f for f in subtitle_search.clean_folders(w.cfg.get("subtitle_search_folders"))
                 if f != target]
+            save_config(w.cfg)
+        elif op == "subtitle_file":
+            w.cfg["subs"] = "pick"
+            w.cfg["subs_path"] = str(resolve_subtitle_file(payload.get("path")))
+            save_config(w.cfg)
+        elif op == "subtitle_file_clear":
+            w.cfg["subs"] = "auto"
+            w.cfg.pop("subs_path", None)
             save_config(w.cfg)
         elif op == "storage_set":
             choice = storage_folder.choose(resolve_allowed(payload.get("path")), app_root=_app_root())

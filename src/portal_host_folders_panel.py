@@ -22,6 +22,11 @@ _PANEL = r"""<section id="hostFolders" class="preference-map" hidden aria-labell
 <p class="field-hint">When Auto finds no sidecar next to the film, look in these folders. Nothing is downloaded.</p>
 <ul id="hostSubtitleList" class="host-folder-list"></ul>
 <button id="hostSubtitleAdd" type="button" class="secondary">Add folder…</button></section>
+<section aria-label="External subtitle file settings"><h5>External subtitle file</h5>
+<p class="field-hint">Use one subtitle file (.srt, .vtt, .ttml, .ass or .ssa) from this computer for the next film.</p>
+<p id="hostSubtitleFileCurrent" class="field-hint"></p>
+<button id="hostSubtitleFileChoose" type="button" class="secondary">Choose file…</button>
+<button id="hostSubtitleFileClear" type="button" class="secondary">Back to Auto</button></section>
 <section aria-label="Storage folder settings"><h5>Buffering &amp; upload storage</h5>
 <p class="field-hint">Where the room keeps guest uploads and progressive-cast buffers.</p>
 <p id="hostStorageCurrent" class="field-hint"></p>
@@ -34,6 +39,7 @@ _PANEL = r"""<section id="hostFolders" class="preference-map" hidden aria-labell
 <div id="hostFolderRoots"></div>
 <button id="hostFolderUp" type="button" class="secondary">Up one level</button>
 <ul id="hostFolderEntries" class="host-folder-list"></ul>
+<ul id="hostFolderFiles" class="host-folder-list"></ul>
 <p id="hostFolderBrowserMsg" class="field-hint" role="status"></p>
 <div><button id="hostFolderUse" type="button">Use this folder</button>
 <button id="hostFolderCancel" type="button" class="secondary">Cancel</button></div>
@@ -44,7 +50,7 @@ const gate=document.getElementById("hostSettingsControls"),box=document.getEleme
 if(!gate||!box)return;
 const byId=id=>document.getElementById(id),status=byId("hostFoldersStatus"),dlg=byId("hostFolderBrowser");
 const KIND_LABELS={auto:"Auto",video:"Films & TV",music:"Music",photos:"Photos & home video"};
-let loaded=false,onPick=null,here=null,parent=null;
+let loaded=false,onPick=null,here=null,parent=null,fileMode=false;
 const call=body=>post("/api/update",body);
 function el(tag,text,cls){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n}
 function button(text,handler,cls){const b=el("button",text,cls||"secondary");b.type="button";b.addEventListener("click",handler);return b}
@@ -73,25 +79,31 @@ function render(d){
   const sub=byId("hostSubtitleList");sub.replaceChildren();
   if(!d.subtitle.length)sub.append(el("li","No extra folders. Auto only looks next to each film.","empty"));
   for(const path of d.subtitle){const li=el("li");li.append(el("span",path),button("Remove",()=>run({action:"folders",op:"subtitle_remove",path})));sub.append(li)}
+  byId("hostSubtitleFileCurrent").textContent=d.subtitle_file?"Current: "+d.subtitle_file:"No file chosen. Auto is used.";
+  byId("hostSubtitleFileClear").disabled=!d.subtitle_file;
   byId("hostStorageCurrent").textContent="Current: "+d.storage.path+(d.storage.custom?"":" (default)");
   byId("hostStorageReset").disabled=!d.storage.custom;
 }
 async function listFolder(path){
   const msg=byId("hostFolderBrowserMsg");msg.textContent="Loading…";
   try{
-    const d=await call({action:"browse",path});
+    const d=await call({action:"browse",path,files:fileMode});
     here=d.path;parent=d.parent;byId("hostFolderBrowserPath").textContent=d.path;byId("hostFolderUp").disabled=!d.parent;
     byId("hostFolderRoots").replaceChildren(...d.roots.map(r=>button(r.name,()=>listFolder(r.path))));
     byId("hostFolderEntries").replaceChildren(...d.folders.map(f=>{const li=el("li");li.append(button(f.name,()=>listFolder(f.path)));return li}));
-    msg.textContent=d.folders.length?(d.truncated?"Showing the first folders only.":""):"No sub-folders here.";
+    byId("hostFolderFiles").replaceChildren(...(d.files||[]).map(f=>{const li=el("li");li.append(button(f.name,()=>{const pick=onPick;dlg.close();if(pick)pick(f.path)}));return li}));
+    byId("hostFolderUse").hidden=fileMode;
+    msg.textContent=d.folders.length||(d.files||[]).length?(d.truncated?"Showing the first folders only.":""):"No sub-folders here.";
   }catch(error){msg.textContent=error.message||"Could not list that folder."}
 }
-function choose(title,handler){onPick=handler;byId("hostFolderBrowserTitle").textContent=title;dlg.showModal();void listFolder(here)}
+function choose(title,handler,files){onPick=handler;fileMode=!!files;byId("hostFolderBrowserTitle").textContent=title;dlg.showModal();void listFolder(here)}
 byId("hostFolderUp").addEventListener("click",()=>{if(parent)void listFolder(parent)});
 byId("hostFolderCancel").addEventListener("click",()=>dlg.close());
 byId("hostFolderUse").addEventListener("click",()=>{const pick=onPick,path=here;dlg.close();if(pick&&path)pick(path)});
 byId("hostLibraryAdd").addEventListener("click",()=>choose("Choose a library folder",path=>run({action:"folders",op:"library_add",path})));
 byId("hostSubtitleAdd").addEventListener("click",()=>choose("Choose a subtitle search folder",path=>run({action:"folders",op:"subtitle_add",path})));
+byId("hostSubtitleFileChoose").addEventListener("click",()=>choose("Choose a subtitle file",path=>run({action:"folders",op:"subtitle_file",path},"Subtitle file selected."),true));
+byId("hostSubtitleFileClear").addEventListener("click",()=>run({action:"folders",op:"subtitle_file_clear"},"Subtitles back to Auto."));
 byId("hostStorageChoose").addEventListener("click",()=>choose("Choose buffering & upload storage folder",path=>run({action:"folders",op:"storage_set",path},"Storage folder updated.")));
 byId("hostStorageReset").addEventListener("click",()=>run({action:"folders",op:"storage_reset"},"Storage folder reset to default."));
 async function sync(){

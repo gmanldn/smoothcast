@@ -126,3 +126,24 @@ def test_guest_and_unknown_operations_are_refused_without_mutation(home):
     anonymous = SimpleNamespace(cfg={}, _portal=None)
     with pytest.raises(PortalRequestError):
         hf.apply(anonymous, {"op": "state"})
+
+
+def test_subtitle_file_pick_is_confined_and_clearable(home, monkeypatch, tmp_path):
+    import cast_widgets
+    monkeypatch.setattr(cast_widgets, "save_config", lambda cfg: None)
+    good = home / "Films" / "movie.en.srt"
+    good.write_text("1")
+    (home / "Films" / "movie.mkv").write_text("x")
+    outside = tmp_path / "other.srt"
+    outside.write_text("1")
+    listing = hf.browse(str(home / "Films"), files=True)
+    assert [f["name"] for f in listing["files"]] == ["movie.en.srt"]
+    assert hf.browse(str(home / "Films"))["files"] == []
+    w, _, _ = _window(home)
+    state = _call(w, op="subtitle_file", path=str(good))
+    assert w.cfg["subs"] == "pick" and state["subtitle_file"] == str(good)
+    for bad in (str(outside), str(home / "Films" / "movie.mkv"), str(home / "missing.srt"), "rel.srt"):
+        with pytest.raises(PortalRequestError) as refused:
+            _call(w, op="subtitle_file", path=bad)
+        assert refused.value.status == 400
+    assert _call(w, op="subtitle_file_clear")["subtitle_file"] == "" and w.cfg["subs"] == "auto"

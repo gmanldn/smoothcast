@@ -98,7 +98,8 @@ def browse_response(handler) -> None:
         return
     import portal_host_folders
     try:
-        handler._send(200, {"ok": True, **portal_host_folders.browse(handler._body_cache.get("path"))})
+        handler._send(200, {"ok": True, **portal_host_folders.browse(
+            handler._body_cache.get("path"), files=handler._body_cache.get("files") is True)})
     except portal_host_folders.FolderError as exc:
         handler._error(400, str(exc))
 

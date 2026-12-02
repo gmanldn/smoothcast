@@ -40,6 +40,7 @@ WEB_ACTIONS = {
     "Contains": "hostLibraryList",
     "Stop indexing this folder": "hostLibraryList",
     "Search other folders": "hostSubtitleAdd",
+    "External subtitle file": "hostSubtitleFileChoose",
     "Buffering & upload storage": "hostStorageChoose",
     "Set up link isolation": "hostLinkSetup",
     "Restore original colours": "pictureReset",
@@ -50,7 +51,6 @@ WEB_ACTIONS = {
 KNOWN_GAPS = {
     "Look up external video duration": "read-only listing only (#2094)",
     "Film audio track": "per-film audio picker (#2094)",
-    "External subtitle file": "subtitle file choose (#2094)",
     "Embedded subtitle track": "per-film embedded subtitle picker (#2094)",
 }
 
