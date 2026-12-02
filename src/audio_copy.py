@@ -19,4 +19,6 @@ def audio_copy_safe(codec: object, profile: object = "") -> bool:
         return True
     if name != "aac":
         return False
-    return str(profile or "").strip().lower() in {"", "lc"}
+    if not isinstance(profile, str):
+        return True  # profile not reported by the probe
+    return profile.strip().lower() in {"", "lc"}
