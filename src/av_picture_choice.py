@@ -38,3 +38,28 @@ def apply_picture_choice(w, key: str, value) -> bool:
     w._restart_at(session, position)
     w.toast("Applying picture settings at current film position…")
     return True
+
+
+def reset_picture(w) -> bool:
+    """Restore original colours for the current film (desktop "Reset picture") and re-encode."""
+    if w._syncing or w.media is None or w.external or w.busy:
+        return False
+    session = w.session
+    state = getattr(session, "state", None)
+    path = str(w.media.path)
+    if (session is None or state is None or state.file != path
+            or session.mode == "dlna"):
+        return False
+    presets = w.cfg.get(picture_adjustments.CONFIG_KEY)
+    if not isinstance(presets, dict) or path not in presets:
+        return True  # already original
+    presets.pop(path)
+    w.cfg[picture_adjustments.CONFIG_KEY] = presets
+    save_config(w.cfg)
+    position = w.tracker.value() or 0.0
+    w.busy = True
+    w._refresh_controls()
+    w.tracker.device_update(position, w.media.duration)
+    w._restart_at(session, position)
+    w.toast("Restoring original colours at current film position…")
+    return True

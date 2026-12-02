@@ -117,6 +117,23 @@ upApply.addEventListener("click",async()=>{
   }catch(error){upStatus.textContent=error.message||"Could not update."}
   finally{upApply.disabled=false}
 });
+function addPictureReset(){
+  const dialog=document.getElementById("pictureDialog");
+  if(!dialog||document.getElementById("pictureReset"))return;
+  const reset=document.createElement("button");
+  reset.id="pictureReset";reset.type="button";reset.className="secondary";reset.disabled=true;
+  reset.textContent="Restore original colours";
+  dialog.insertBefore(reset,document.getElementById("pictureFeedback"));
+  const can=()=>Boolean(shortcutState&&shortcutState.can_adjust_picture);
+  document.getElementById("pictureOpen")?.addEventListener("click",()=>{reset.disabled=!can()});
+  reset.addEventListener("click",()=>{
+    const state=shortcutState;
+    if(busy||stalePage||!csrf||!can()||typeof state.session_id!=="string"||!Number.isSafeInteger(state.revision))return;
+    void act("picture",undefined,{client_id:extraTransportClient,command_id:"control-"+(++extraTransportSequence),
+      expected_session_id:state.session_id,expected_revision:state.revision,payload:{reset:true}});
+  });
+}
+if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",addPictureReset);else addPictureReset();
 const save=document.getElementById("hostDiagnosticsSave");
 save.addEventListener("click",async()=>{
   save.disabled=true;status.textContent="Saving diagnostics bundle…";

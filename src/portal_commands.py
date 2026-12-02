@@ -150,6 +150,8 @@ def _payload(action: str, value: object) -> dict:
             raise CommandError(400, "Subtitle track selection is invalid")
         return {"track_id": track_id}
     if action == "picture":
+        if value.get("reset") is True:
+            return {"reset": True}
         key = value.get("key")
         setting = value.get("value")
         if key not in picture_adjustments.DEFAULTS:
@@ -626,8 +628,13 @@ def run_mutation(controller: object, fence: CommandFence,
                 controller.session, controller.external, controller.busy, media):
             raise CommandError(409, "Picture adjustment is unavailable for this playback",
                                revision=revision)
-        if not controller._apply_picture_choice(
-                envelope.payload["key"], envelope.payload["value"]):
+        if envelope.payload.get("reset"):
+            import av_picture_choice
+            applied = av_picture_choice.reset_picture(controller)
+        else:
+            applied = controller._apply_picture_choice(
+                envelope.payload["key"], envelope.payload["value"])
+        if not applied:
             raise CommandError(409, "Picture adjustment is unavailable for this playback",
                                revision=revision)
         message = "Picture change requested; the dashboard will refresh with receiver state."
