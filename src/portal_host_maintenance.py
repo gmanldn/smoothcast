@@ -134,6 +134,27 @@ function addPictureReset(){
   });
 }
 if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",addPictureReset);else addPictureReset();
+function addSettingsSearch(){
+  const heading=document.getElementById("hostSettingsHeading");
+  if(!heading||document.getElementById("hostSettingsSearch"))return;
+  const label=document.createElement("label");label.htmlFor="hostSettingsSearch";label.textContent="Search settings";
+  const box=document.createElement("input");box.id="hostSettingsSearch";box.type="search";box.autocomplete="off";box.maxLength=80;
+  box.placeholder="Quality, subtitles, theme, update…";
+  const empty=document.createElement("p");empty.id="hostSettingsSearchEmpty";empty.className="field-hint";empty.hidden=true;empty.setAttribute("role","status");
+  empty.textContent="No settings match that search.";
+  heading.after(label,box,empty);
+  box.addEventListener("input",()=>{
+    const words=box.value.toLowerCase().split(/\s+/).filter(Boolean);
+    const rows=document.querySelectorAll("#hostSettingsControls .host-setting,#hostMaintenance .host-setting");
+    let shown=0;
+    rows.forEach(row=>{const text=row.textContent.toLowerCase();const hit=words.every(w=>text.includes(w));row.hidden=!hit;if(hit)shown++});
+    document.querySelectorAll("#hostSettingsControls section[aria-label]").forEach(section=>{
+      const any=section.querySelector(".host-setting:not([hidden])");section.hidden=words.length>0&&!any;
+    });
+    empty.hidden=!(words.length&&!shown);
+  });
+}
+addSettingsSearch();
 const save=document.getElementById("hostDiagnosticsSave");
 save.addEventListener("click",async()=>{
   save.disabled=true;status.textContent="Saving diagnostics bundle…";
