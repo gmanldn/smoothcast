@@ -209,3 +209,9 @@ def test_gui_wiring_ignores_a_status_reading_older_than_the_limit():
             stream_watchdog.recover_window(
                 w, progress_model.Progress(out_time=8 + tick, progress="continue"), 75)
     w._restart_at.assert_not_called()
+
+
+def test_restart_evidence_line_reports_numbers_and_tolerates_missing_values():
+    line = stream_watchdog._evidence("receiver_stalled", 120.0, None, float("nan"), 3.25, "PLAYING")
+    assert line == ("cause=receiver_stalled receiver_state=PLAYING encoder_out=120.0s "
+                    "receiver_pos=n/a buffer_ahead=n/a receiver_age=3.2s")
