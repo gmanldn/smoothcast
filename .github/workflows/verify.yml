@@ -103,7 +103,8 @@ jobs:
       - name: Verify bounded agent routing and instruction budgets
         run: |
           python -m unittest discover -s tests -p test_agent_context.py
-          python -m unittest discover -s tests -p test_agent_token_efficiency.py
+          # Use conftest's isolated HOME, src path and headless GTK policy.
+          python -m pytest -q -rs tests/test_agent_token_efficiency.py
       - name: Lint user-facing UX copy
         run: python scripts/ci/ux_copy_lint.py
       - name: Enforce safety invariant evidence links
