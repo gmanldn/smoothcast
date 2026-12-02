@@ -45,6 +45,12 @@ WEB = {
     "Keyboard shortcuts": ("id", "shortcutsHelp"),
     "Save diagnostics…": ("id", "hostDiagnosticsSave"),
     "About SmoothCast": ("id", "scVersion"),
+    "Favourites": ("id", "hostFavouriteList"),
+    "Shuffle queue": ("id", "hostQueueShuffle"),
+    "Clear watch history": ("id", "hostHistoryClear"),
+    "Pin or unpin current file": ("id", "hostFavouriteToggle"),
+    "Clear favourites": ("id", "hostFavouriteClear"),
+    "Clear recent files": ("id", "hostRecentsClear"),
 }
 
 # Not mirrored on purpose; each states why.
@@ -61,14 +67,8 @@ EXEMPT = {
 # Native menu items with no web control yet. Delete the entry in the PR that closes the
 # gap. Never add one: new desktop menu items must ship with a web control.
 KNOWN_GAPS = {
-    "Open recent": "recent-files list and clear (#2094)",
-    "Clear recent files": "recent-files list and clear (#2094)",
-    "Favourites": "pin/unpin and clear favourites (#2094)",
-    "Pin or unpin current file": "pin/unpin and clear favourites (#2094)",
-    "Clear favourites": "pin/unpin and clear favourites (#2094)",
+    "Open recent": "re-open a recent file from the browser (#2094)",
     "Pin or unpin receiver": "receiver pinning (#2094)",
-    "Clear watch history": "watch-history clear (#2094)",
-    "Shuffle queue": "queue shuffle (#2094)",
     "Save playlist": "playlist save/load (#2094)",
     "Load playlist": "playlist save/load (#2094)",
     "Screenshot": "host screenshot (#2094)",

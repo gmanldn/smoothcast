@@ -105,3 +105,21 @@ def test_bookmark_refusals_never_seek_or_save(monkeypatch):
     idle, _ = _bookmark_window(path=None, position=None)
     with pytest.raises(PortalRequestError):
         _call(idle, op="bookmark_target")
+
+
+def test_housekeeping_ops_call_the_same_methods_as_the_desktop_menu():
+    w, calls = _window()
+    for name in ("_clear_recents", "_clear_favourites", "_toggle_favourite",
+                 "_clear_watch_history", "_shuffle_queue"):
+        setattr(w, name, lambda n=name: calls.append(n))
+    for op in ("recents_clear", "favourites_clear", "favourite_toggle", "history_clear", "queue_shuffle"):
+        _call(w, op=op)
+    assert calls == ["_clear_recents", "_clear_favourites", "_toggle_favourite",
+                     "_clear_watch_history", "_shuffle_queue"]
+    w.cfg["favourites"] = ["/films/a.mkv"]
+    assert _call(w, op="state")["favourites"] == ["a.mkv"]
+    guest, gcalls = _window(host=False)
+    guest._shuffle_queue = lambda: gcalls.append("shuffle")
+    with pytest.raises(PortalRequestError):
+        _call(guest, op="queue_shuffle")
+    assert gcalls == []
