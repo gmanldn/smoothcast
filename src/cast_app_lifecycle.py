@@ -19,6 +19,18 @@ import error_log
 import paths
 import version
 
+
+def _sample_developer_commands() -> None:
+    """Per-drain command-trace sampler for the activity recorder (#2173).
+
+    Lives here, not in install_store, so install_store never imports the
+    diagnostics that read its metadata. Gated on enrolment inside persist().
+    """
+    import developer_command_telemetry
+    import install_store
+
+    developer_command_telemetry.persist(install_store.database_path())
+
 class _StaleRuntimeWindow(Protocol):
     """Window capabilities used by the stale-build notice, without importing the app."""
 
@@ -135,7 +147,7 @@ class AppLifecycleMixin:
         def work(_scope) -> None:
             try:
                 install_store.initialize()
-                install_store.start_activity_recorder()
+                install_store.start_activity_recorder(after_drain=_sample_developer_commands)
                 install_store.record_successful_activation(build_revision=commit)
             except Exception as exc:  # noqa: BLE001 - a failed store must not undo activation
                 print(f"Install state activation record unavailable: {exc}", file=sys.stderr)

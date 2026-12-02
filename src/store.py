@@ -68,7 +68,7 @@ def replace_bytes(path: Path | str, payload: bytes, *, durable: bool = True) -> 
         finally:
             os.close(fd)
         os.replace(name, target)
-    except BaseException:
+    except BaseException:  # noqa: BLE001 - remove the temp file, then re-raise unchanged
         try:
             os.unlink(name)
         except OSError:

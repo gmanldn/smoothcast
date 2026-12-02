@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+import pathlib
 import os
 import sqlite3
 import time
@@ -431,6 +432,24 @@ def test_start_activity_recorder_uses_the_runtime_daemon(monkeypatch):
     install_store.start_activity_recorder(runtime=FakeRuntime())
     assert calls["name"] == "activity-recorder"
     assert install_store._recorder is not None
+
+
+def test_install_store_does_not_import_the_diagnostics_that_read_it():
+    # The cycle install_store -> developer_command_telemetry -> install_store (#2173)
+    # stays cut: the sampler is injected by the caller, never imported here.
+    source = pathlib.Path(install_store.__file__).read_text(encoding="utf-8")
+    assert "import developer_command_telemetry" not in source
+
+
+def test_start_activity_recorder_hands_the_injected_sampler_to_the_recorder(monkeypatch):
+    import activity_recorder
+    monkeypatch.setattr(install_store, "_recorder", None)
+    seen = {}
+    monkeypatch.setattr(activity_recorder, "start",
+                        lambda sink, **kwargs: seen.update(kwargs) or object())
+    sampler = lambda: None  # noqa: E731 - identity is what matters
+    install_store.start_activity_recorder(after_drain=sampler)
+    assert seen["after_drain"] is sampler
 
 
 def test_activity_details_are_redacted_at_the_store(tmp_path):
