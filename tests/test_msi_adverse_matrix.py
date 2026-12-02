@@ -105,12 +105,23 @@ def test_refusal_text_matches_the_authored_launch_condition():
     assert adverse.ALL_USERS_MESSAGE in product.read_text(encoding="utf-8")
 
 
-def test_remaining_lists_what_is_left_and_caps_the_report(tmp_path):
+def test_only_pre_existing_empty_folders_may_survive_an_uninstall(tmp_path):
+    seeded = ["SmoothCastCLI.exe", "_internal/a/b/x.dll", "_internal/zz.dll"]
+    precreated = adverse.folders_above(seeded)
+    assert precreated == {"_internal/", "_internal/a/", "_internal/a/b/"}
+    assert adverse.leftovers_after_uninstall(tmp_path / "gone", precreated) == ([], [])
+    (tmp_path / "_internal" / "a" / "b").mkdir(parents=True)
+    bad, tolerated = adverse.leftovers_after_uninstall(tmp_path, precreated)
+    assert bad == [] and tolerated == ["_internal/", "_internal/a/", "_internal/a/b/"]
+    # A file left behind, or a folder the harness never created, is a defect.
+    (tmp_path / "_internal" / "a" / "b" / "stale.dll").write_bytes(b"x")
+    (tmp_path / "other").mkdir()
+    bad, tolerated = adverse.leftovers_after_uninstall(tmp_path, precreated)
+    assert bad == ["_internal/a/b/stale.dll", "other/"]
+    assert "_internal/a/b/" in tolerated
+
+
+def test_remaining_marks_folders_with_a_trailing_slash(tmp_path):
     (tmp_path / "a" / "b").mkdir(parents=True)
     (tmp_path / "a" / "b" / "x.dll").write_bytes(b"x")
     assert adverse.remaining(tmp_path) == ["a/", "a/b/", "a/b/x.dll"]
-    for index in range(30):
-        (tmp_path / f"f{index:02d}").write_bytes(b"x")
-    shown = adverse.remaining(tmp_path, limit=5)
-    assert len(shown) == 6 and shown[-1].startswith("... ") and shown[-1].endswith(" more")
-    assert adverse.remaining(tmp_path / "missing") == []

@@ -102,7 +102,10 @@ def _damage(path: Path) -> None:
 
 
 def seed_damaged_copy(install: Path, manifest: dict) -> list[str]:
-    """Lay down what a broken earlier copy leaves behind. Returns relative paths."""
+    """Lay down what a broken earlier copy leaves behind. Returns relative paths.
+
+    The install root and every folder above a seeded file exist before the
+    installer runs; ``folders_above`` names them."""
     chosen = victims(manifest)
     seeded = [smoke.windows_payload.CLI_EXE, chosen["shallow"], chosen["nested"],
               f"_internal/{STALE_NAME}",
@@ -131,14 +134,34 @@ def leave_runtime_files(install: Path, manifest: dict) -> list[str]:
     return left
 
 
-def remaining(install: Path, limit: int = 25) -> list[str]:
-    """Paths still under ``install`` (files and folders), for failure evidence."""
+def remaining(install: Path) -> list[str]:
+    """Every path still under ``install``; folders carry a trailing slash."""
+    return sorted(item.relative_to(install).as_posix() + ("/" if item.is_dir() else "")
+                  for item in install.rglob("*"))
+
+
+def folders_above(files: list[str]) -> set[str]:
+    """Every folder (trailing slash) that must exist for ``files`` to exist."""
+    return {"/".join(parts[:depth]) + "/" for relative in files
+            for parts in [PurePosixPath(relative).parts] for depth in range(1, len(parts))}
+
+
+def leftovers_after_uninstall(install: Path, precreated: set[str]) -> tuple[list[str], list[str]]:
+    """Split what an uninstall left into (files or unexpected folders, tolerated folders).
+
+    Windows Installer removes only folders it created. A folder that already
+    existed before the install (here: the damaged earlier copy) may stay, empty.
+    Anything that is a file, or a folder nobody pre-created, is a real defect.
+    """
+    if not install.exists():
+        return [], []
     try:
-        found = sorted(item.relative_to(install).as_posix() + ("/" if item.is_dir() else "")
-                       for item in install.rglob("*"))
+        found = remaining(install)
     except OSError as exc:
-        return [f"<unreadable: {exc.__class__.__name__}>"]
-    return found[:limit] + ([f"... {len(found) - limit} more"] if len(found) > limit else [])
+        return [f"<unreadable: {exc.__class__.__name__}>"], []
+    tolerated = [item for item in found if item.endswith("/") and item in precreated]
+    bad = [item for item in found if item not in tolerated]
+    return bad, tolerated
 
 
 def record(*, commit: str, version: str | None, sha256: str | None, os_build: str,
@@ -177,10 +200,12 @@ def run_matrix(directory: Path, report: Path, *, commit: str) -> dict:
 
     with tempfile.TemporaryDirectory(prefix="SmoothCast MSI adverse ") as temp:
         work = Path(temp)
+        precreated: set[str] = set()
         for name in STEPS:
             try:
                 if name == "install_over_damaged_copy":
                     seeded = seed_damaged_copy(install, manifest)
+                    precreated = folders_above(seeded)
                     code = msiexec(name, "/i")
                     if code:
                         raise AdverseError(f"install over a damaged copy failed ({code})")
@@ -198,12 +223,15 @@ def run_matrix(directory: Path, report: Path, *, commit: str) -> dict:
                     code = msiexec(name, "/x")
                     if code:
                         raise AdverseError(f"uninstall failed ({code})")
-                    if install.exists():
-                        raise AdverseError("uninstall left the install folder; remaining: "
-                                           + ", ".join(remaining(install)))
+                    bad, tolerated = leftovers_after_uninstall(install, precreated)
+                    if bad:
+                        raise AdverseError("uninstall left files or folders it created: "
+                                           + ", ".join(bad[:25]))
                     if upgrade.registered_version():
                         raise AdverseError("uninstall left the product registration")
-                    detail = f"{len(left)} runtime-created files did not keep the folder alive"
+                    detail = (f"{len(left)} runtime-created files removed, no file left, registration "
+                              f"gone; {len(tolerated)} empty folders that existed before the install "
+                              "were kept, as Windows Installer does")
                 else:
                     code = msiexec(name, "/i", "ALLUSERS=1")
                     if code != 1603:
