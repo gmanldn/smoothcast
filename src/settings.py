@@ -207,6 +207,7 @@ class TargetSettings:
     device: str = ""
     last_used: tuple[tuple[str, float], ...] = ()
     favourites: tuple[str, ...] = ()
+    cast_targets: tuple[str, ...] = ()
 
     @classmethod
     def from_config(cls, cfg: dict) -> "TargetSettings":
@@ -226,7 +227,8 @@ class TargetSettings:
                 valid_recent.append((name, timestamp))
         return cls(device=device if isinstance(device, str) else "",
                    last_used=tuple(sorted(valid_recent, key=lambda pair: pair[1], reverse=True)[:32]),
-                   favourites=_strings(cfg, "device_favourites", limit=16))
+                   favourites=_strings(cfg, "device_favourites", limit=16),
+                   cast_targets=_strings(cfg, "cast_targets", limit=32))
 
 
 def _dimension(cfg: dict, key: str, default: int) -> int:
