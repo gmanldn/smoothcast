@@ -278,6 +278,11 @@ jobs:
       - name: Install, repair and remove the exact MSI on a dirty target (headless)
         shell: pwsh
         run: py -3 scripts/ci/msi_adverse_matrix.py --candidate-dir candidate --report dist/windows-msi-adverse-results.json
+      # A real non-admin local account with a non-ASCII name and a fresh profile (#532).
+      - name: Install, run and remove the exact MSI as a standard user (headless)
+        if: always()
+        shell: pwsh
+        run: py -3 scripts/ci/msi_standard_user.py --candidate-dir candidate --report dist/windows-msi-standard-user-results.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -285,6 +290,8 @@ jobs:
           path: |
             dist/windows-msi-adverse-results.json
             dist/msi-adverse-logs/
+            dist/windows-msi-standard-user-results.json
+            dist/msi-standard-user-logs/
           if-no-files-found: warn
 
   windows-msi-upgrade:

@@ -1,0 +1,36 @@
+"""Portable checks for the standard-user MSI run (#532); never creates an account."""
+from __future__ import annotations
+
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
+import msi_standard_user as std  # noqa: E402
+
+
+def test_account_is_non_ascii_and_a_valid_local_name_length():
+    assert not USER_ASCII(std.USER) and len(std.USER) <= 20
+
+
+def USER_ASCII(text):
+    return text.isascii()
+
+
+def test_script_quotes_every_value_and_never_uses_a_shell_string():
+    script = std.as_user_script("p'w", "msiexec.exe", ["/i", "C:\\a b\\x.msi"], Path("C:/w/out.txt"))
+    assert "'p''w'" in script and "'C:\\a b\\x.msi'" in script and "-LoadUserProfile" in script
+    assert "-Wait -PassThru" in script and script.rstrip().endswith("$p.ExitCode")
+
+
+def test_record_is_green_only_with_every_step_in_order():
+    ok = {n: {"status": "pass", "detail": ""} for n in std.STEPS}
+    assert std.record(commit="c", version="1", sha256=None, os_build="b", steps=ok)["ok"]
+    assert not std.record(commit="c", version="1", sha256=None, os_build="b",
+                          steps=dict(list(ok.items())[:2]))["ok"]
+
+
+def test_refuses_a_machine_that_is_not_disposable_ci(tmp_path, monkeypatch):
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    report = tmp_path / "r" / "x.json"
+    assert std.main(["--candidate-dir", str(tmp_path), "--report", str(report)]) == 1
+    assert "disposable" in report.read_text(encoding="utf-8")
