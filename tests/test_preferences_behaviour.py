@@ -320,7 +320,7 @@ def test_picture_changes_are_saved_per_film_and_reset_clears_only_that_film():
         "picture_brightness", SimpleNamespace(get_value=lambda: 0.3))
     assert prefs.owner.cfg["picture_brightness"] == 0.0
     assert prefs.owner.cfg["picture_by_file"] == {
-        "/films/a.mkv": {**picture_adjustments.DEFAULTS, "picture_brightness": 0.3},
+        str(Path("/films/a.mkv")): {**picture_adjustments.DEFAULTS, "picture_brightness": 0.3},
     }
     save.assert_called_once_with(prefs.owner.cfg)
 
@@ -369,7 +369,7 @@ def test_picture_change_reconciles_with_the_live_room_command():
     prefs._picture_changed(
         "picture_brightness", SimpleNamespace(get_value=lambda: 0.45))
     assert prefs.owner.cfg["picture_by_file"] == {
-        "/films/a.mkv": {**picture_adjustments.DEFAULTS, "picture_brightness": 0.45},
+        str(Path("/films/a.mkv")): {**picture_adjustments.DEFAULTS, "picture_brightness": 0.45},
     }
     prefs._refresh_picture_preview.assert_called_once_with()
 
