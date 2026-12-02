@@ -7,6 +7,7 @@ import threading
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+import mesh_clients
 import mesh_heartbeat
 import mesh_model as mm
 import mesh_state
@@ -134,6 +135,11 @@ class _Feed:
     def __init__(self, view, primary):
         self._publisher = type("P", (), {"view": view})()
         self._primary = primary
+
+    def snapshot(self):
+        # Same contract as mesh_clients.MeshFeed.snapshot: guest view + cursor.
+        return (mesh_clients.guest_snapshot(self._publisher.view, self._primary()),
+                f"{self.generation}:{self.last_event}")
 
 
 class _Server:
