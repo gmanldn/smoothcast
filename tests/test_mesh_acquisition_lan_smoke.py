@@ -108,7 +108,12 @@ def test_real_nodes_discover_each_other_and_complete_a_verified_remote_acquisiti
         path = host_remote.acquire(links.Source("youtube", VIDEO), tmp_path / "job" / "0123456789abcdef01234567",
                                    stages.append, lambda r, t: progress.append((r, t)), lambda: False)
     except links.LinkError as exc:
-        raise AssertionError(f"acquire failed ({exc}); host sends: {sends}") from exc
+        routers = {name: {key: getattr(getattr(service, "rpc", None), key, None)
+                          for key in ("errors", "denied", "rate_limited")}
+                   for name, service in (("host", host), ("worker", worker))}
+        raise AssertionError(
+            f"acquire failed ({exc}); host sends: {sends}; rpc counters (a peer 'refused' is "
+            f"errors=handler raised, denied=authorisation, rate_limited): {routers}") from exc
     assert time.monotonic() - started < 30
     # exact bytes, via the real RPC + ticketed HTTP transfer
     assert path.read_bytes() == PAYLOAD
