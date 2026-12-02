@@ -28,7 +28,9 @@ def _bash_works() -> bool:
     if not exe:
         return False
     try:
-        return subprocess.run([exe, "-c", "exit 0"], capture_output=True, timeout=20).returncode == 0
+        done = subprocess.run([exe, "-c", "echo ok; git --version >/dev/null"], capture_output=True,
+                              timeout=20)
+        return done.returncode == 0 and done.stdout.strip() == b"ok"
     except (OSError, subprocess.SubprocessError):
         return False
 
@@ -224,6 +226,7 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("scripts/ci/guard_branch.py", config)
 
 
+@unittest.skipIf(NO_BASH, "requires a working Bash")
 class MainSyncRecoveryTests(unittest.TestCase):
     """Exercise the actual main-sync shell against disposable local Git repos.
 
