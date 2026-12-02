@@ -361,18 +361,25 @@ def youtube_results(raw: bytes) -> list[dict]:
     return results
 
 
-def _youtube_search_command(launcher: str, executable: str, text: str, cancelled) -> list[dict]:
+def _youtube_search_command(launcher: str, executable: str, text: str, cancelled, *,
+                            exact_video: bool = False) -> list[dict]:
     """Metadata only, bounded by a global slot, time and output budget."""
+    if exact_video and not VIDEO_ID.fullmatch(text):
+        return []
+    if exact_video and cancelled():
+        return []
     if not _SEARCH_SLOT.acquire(blocking=False):
         raise LinkError(429, "YouTube search is busy. Try again shortly.")
     try:
         with tempfile.TemporaryDirectory(prefix="smoothcast-search-") as directory:
             with tempfile.TemporaryFile(dir=directory) as output:
                 command = [launcher, executable, "--ignore-config", "--no-cache-dir",
-                           "--no-cookies", "--no-cookies-from-browser", "--flat-playlist",
+                           "--no-cookies", "--no-cookies-from-browser",
+                           "--no-playlist" if exact_video else "--flat-playlist",
                            "--skip-download", "--dump-json", "--no-warnings",
                            "--socket-timeout", "8", "--retries", "0", "--extractor-retries", "0",
-                           "--", f"ytsearch{SEARCH_LIMIT}:{text}"]
+                           "--", (f"https://www.youtube.com/watch?v={text}" if exact_video
+                                  else f"ytsearch{SEARCH_LIMIT}:{text}")]
                 kwargs = {"start_new_session": True} if os.name == "posix" else {}
                 process = subprocess.Popen(command, cwd=directory, stdin=subprocess.DEVNULL,
                                            stdout=output, stderr=subprocess.DEVNULL, **kwargs)
@@ -769,6 +776,18 @@ class CommandProvider:
         if not self.search_available():
             raise LinkError(503, guest_messages.YOUTUBE_OFF)
         return _youtube_search_command(self.launcher, str(self.tools["youtube"]), text, cancelled)
+
+    def youtube_duration(self, video_id: str, cancelled) -> float | None:
+        """Exact public video metadata only, with the existing qualified sandbox."""
+        if not isinstance(video_id, str) or not VIDEO_ID.fullmatch(video_id):
+            return None
+        if not self.search_available():
+            return None
+        rows = _youtube_search_command(self.launcher, str(self.tools["youtube"]),
+                                       video_id, cancelled, exact_video=True)
+        if len(rows) != 1 or rows[0]["id"] != video_id:
+            return None
+        return rows[0]["duration"]
 
     def magnet_search_available(self) -> bool:
         return self._search_verified("magnet", "curl", self.archive_curl)
