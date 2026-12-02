@@ -109,9 +109,8 @@ before matched verified-ticket metrics exist (AGENT-EFF-01).
 - **P2:** refinements and optional capabilities with lower immediate impact.
 - The migrated issues use `bug` for the 51–100 bug-audit group and
   `enhancement` for feature proposals and the recovered ideas.
-  **Priority is encoded in the issue title**, because priority labels are
-  not a prerequisite for the workflow. Do not infer priority from the
-  GitHub issue number or the order issues were created.
+  **Priority is encoded in the issue title**; labels are optional. Do not
+  infer priority from the issue number or creation order.
 - **Open** means software work or tests remain. **Closed (completed)**
   requires automated evidence that the stated criteria are satisfied;
   real-device checks are tracked in #208, not required to close.

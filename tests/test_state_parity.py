@@ -133,7 +133,10 @@ def test_table_matches_the_desktop_status_document():
 def test_web_change_detector_observes_only_declared_fields():
     observed = web_observed_keys()
     assert observed, "could not read the room change detector"
-    assert observed <= state_parity.keys(), sorted(observed - state_parity.keys())
+    # Derived by portal_preview for the web room only; the desktop status
+    # document never publishes them, so the parity table must not declare them.
+    web_only = {"preview_id", "can_preview"}
+    assert observed - web_only <= state_parity.keys(), sorted(observed - web_only - state_parity.keys())
 
 
 def test_every_field_names_a_source_units_clock_and_null_meaning():
