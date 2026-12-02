@@ -24,6 +24,7 @@ import link_acquisition as links  # noqa: E402
 import mesh_acquisition_app as app  # noqa: E402
 import mesh_acquisition_bridge as bridge_mod  # noqa: E402
 import mesh_service as svc  # noqa: E402
+import mesh_membership as membership  # noqa: E402
 from test_mesh_service import wait_for  # noqa: E402
 
 BIND = os.environ.get("SMOOTHCAST_LAN_SMOKE", "127.0.0.1")
@@ -85,6 +86,14 @@ def test_real_nodes_discover_each_other_and_complete_a_verified_remote_acquisiti
         return bool(offers) and offers[0].node_id == worker.node_id
 
     assert wait_for(ready, 15), "host never saw an opted-in worker advertising youtube"
+
+    def worker_sees_host():
+        # The worker answers an offer only from a peer it also holds as ALIVE at the sender's
+        # address, so discovery must be mutual; a loaded runner sees one side first.
+        return any(m.node_id == host.node_id and m.status == membership.ALIVE
+                   for m in worker.membership.members())
+
+    assert wait_for(worker_sees_host, 15), "worker never saw the host as alive"
     assert host_remote.capabilities()["youtube"] is True
     assert bridge_mod.HINT in host.mesh_state.get(worker.node_id).capabilities
 
