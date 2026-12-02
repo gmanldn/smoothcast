@@ -322,7 +322,9 @@ def test_restart_on_a_new_interface_address_keeps_the_identity(tmp_path):
     s = make(tmp_path, "mover")
     assert s.start()
     identity = s.node_id
-    assert s.restart(LOOP) and s.node_id == identity and s.status()["state"] == "running"
+    restarted = s.restart(LOOP)
+    assert restarted, f"restart failed: state={s.state!r} error={s.error!r}"
+    assert s.node_id == identity and s.status()["state"] == "running"
     s.stop()
     assert s.restart("8.8.8.8") is False and s.status()["state"] == "unavailable"
 
