@@ -139,7 +139,8 @@ def test_event_key_reports_action_and_queue_feedback_without_playhead_churn():
     room = SimpleNamespace(seq=1)
     handler = SimpleNamespace(server=SimpleNamespace(
         status_peek=snapshot.peek, uploads=None, room=room, link_jobs=None))
-    key = lambda: _Handler._event_key(handler)
+    def key():
+        return _Handler._event_key(handler)
     before = key()
     room.seq += 1
     assert key() != before  # presence even before desktop status is available

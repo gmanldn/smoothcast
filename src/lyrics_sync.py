@@ -71,9 +71,9 @@ def parse(text: str) -> dict:
         if len(lines) >= MAX_LINES:
             break
     if lines:
-        lines.sort(key=lambda l: l["t"])
+        lines.sort(key=lambda line: line["t"])
         return {"synced": True, "lines": lines[:MAX_LINES], "meta": meta}
-    return {"synced": False, "lines": [{"t": None, "text": l, "words": []} for l in plain[:MAX_LINES]], "meta": meta}
+    return {"synced": False, "lines": [{"t": None, "text": line, "words": []} for line in plain[:MAX_LINES]], "meta": meta}
 
 
 def current(parsed: dict, position: float, offset: float = 0.0) -> dict:
@@ -81,7 +81,7 @@ def current(parsed: dict, position: float, offset: float = 0.0) -> dict:
     if not parsed.get("synced"):
         return {"line": None, "word": None}
     pos = position + max(-OFFSET_MAX_S, min(OFFSET_MAX_S, offset))
-    times = [l["t"] for l in parsed["lines"]]
+    times = [line["t"] for line in parsed["lines"]]
     i = bisect.bisect_right(times, pos) - 1
     if i < 0:
         return {"line": None, "word": None}
@@ -106,7 +106,7 @@ def pick_sidecar(names: list[str], track_stem: str, lang: str = "en") -> str | N
 
 
 def to_payload(parsed: dict) -> dict:
-    return {"synced": parsed["synced"], "lines": [{"t": l["t"], "text": l["text"], "words": l["words"]} for l in parsed["lines"]]}
+    return {"synced": parsed["synced"], "lines": [{"t": line["t"], "text": line["text"], "words": line["words"]} for line in parsed["lines"]]}
 
 
 class Offsets:

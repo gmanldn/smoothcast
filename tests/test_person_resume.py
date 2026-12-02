@@ -14,19 +14,24 @@ def test_residents_are_independent_and_guests_never_write():
 
 def test_source_time_after_speed_change_and_prompt_text():
     assert pr.source_position(600, 1.5, 100) == 1000
-    s = pr.ResumeStore("A"); s.record("sam", "f", 4360, 9000, 1)
+    s = pr.ResumeStore("A")
+    s.record("sam", "f", 4360, 9000, 1)
     assert s.prompt("sam", "f") == "Resume from 1:12:40" and s.prompt("sam", "x") is None
 
 
 def test_finished_or_barely_started_clears_point():
-    s = pr.ResumeStore("A"); s.record("sam", "f", 600, 1000, 1)
-    s.record("sam", "f", 960, 1000, 2); assert s.get("sam", "f") is None
-    s.record("sam", "f", 5, 1000, 3); assert s.get("sam", "f") is None
+    s = pr.ResumeStore("A")
+    s.record("sam", "f", 600, 1000, 1)
+    s.record("sam", "f", 960, 1000, 2)
+    assert s.get("sam", "f") is None
+    s.record("sam", "f", 5, 1000, 3)
+    assert s.get("sam", "f") is None
 
 
 def test_merge_newest_wins_tiebreak_idempotent_and_no_regression():
     a, b = pr.ResumeStore("A"), pr.ResumeStore("B")
-    a.record("sam", "f", 100, 1000, 10); b.record("sam", "f", 500, 1000, 20)
+    a.record("sam", "f", 100, 1000, 10)
+    b.record("sam", "f", 500, 1000, 20)
     assert a.apply(b.delta()) == 1 and a.get("sam", "f")["pos"] == 500
     assert a.apply(b.delta()) == 0                                   # idempotent
     assert b.apply(a.delta()) == 0
@@ -35,7 +40,10 @@ def test_merge_newest_wins_tiebreak_idempotent_and_no_regression():
     t1 = [{"resident": "sam", "content_key": "g", "pos": 1, "dur": 100, "updated_at": 7, "node_id": "A"}]
     t2 = [{**t1[0], "pos": 2, "node_id": "B"}]
     x, y = pr.ResumeStore("X"), pr.ResumeStore("Y")
-    x.apply(t1); x.apply(t2); y.apply(t2); y.apply(t1)
+    x.apply(t1)
+    x.apply(t2)
+    y.apply(t2)
+    y.apply(t1)
     assert x.records == y.records                                     # order independent
 
 
@@ -46,4 +54,5 @@ def test_bad_records_dropped_eviction_and_continue_order():
         s.record("sam", f"k{i}", 100, 1000, i + 1)
     assert len(s.records["sam"]) == pr.MAX_PER_RESIDENT and s.get("sam", "k0") is None
     assert s.continue_row("sam", 1)[0]["content_key"] == f"k{pr.MAX_PER_RESIDENT + 4}"
-    s.forget_resident("sam"); assert s.continue_row("sam") == []
+    s.forget_resident("sam")
+    assert s.continue_row("sam") == []

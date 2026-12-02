@@ -9,7 +9,8 @@ def test_golden_filter_strings_per_level_and_layout():
     assert nm.night_filter("off") == "" and nm.night_filter("bogus") == "" and nm.night_filter(None) == ""
     assert nm.night_filter("light") == "acompressor=threshold=-26dB:ratio=2.5:attack=20:release=250:makeup=3,equalizer=f=3000:t=q:w=1.2:g=2"
     assert nm.night_filter("strong") == "acompressor=threshold=-32dB:ratio=5:attack=10:release=200:makeup=6,equalizer=f=3000:t=q:w=1.2:g=4"
-    sur = nm.night_filter("strong", 6); assert sur.startswith("pan=5.1|") and "FC=1.4*FC" in sur and "acompressor" in sur
+    sur = nm.night_filter("strong", 6)
+    assert sur.startswith("pan=5.1|") and "FC=1.4*FC" in sur and "acompressor" in sur
     assert nm.night_filter("light", 1) == nm.night_filter("light", 2)
 
 
@@ -44,14 +45,23 @@ def test_fake_streamer_restart_keeps_source_time():
             if plan["restart"]:
                 self.starts.append(plan["seek_to"])
             self.level = new
-    f = Fake(); f.pos = 600.25; f.apply("strong"); f.pos = 700; f.apply("off"); f.apply("off")
+    f = Fake()
+    f.pos = 600.25
+    f.apply("strong")
+    f.pos = 700
+    f.apply("off")
+    f.apply("off")
     assert f.starts == [600.25, 700.0]
 
 
 def test_room_levels_persist_and_auto_quiet_hours(tmp_path):
-    r = nm.Rooms(tmp_path / "n.json"); r.set("Lounge", "strong"); r.set("Bed", auto=(22 * 60, 7 * 60), auto_level="light")
+    r = nm.Rooms(tmp_path / "n.json")
+    r.set("Lounge", "strong")
+    r.set("Bed", auto=(22 * 60, 7 * 60), auto_level="light")
     r2 = nm.Rooms(tmp_path / "n.json")
     assert r2.level("Lounge", 12 * 60) == "strong" and r2.level("Bed", 23 * 60) == "light" and r2.level("Bed", 12 * 60) == "off" and r2.level("Nowhere", 0) == "off"
-    r2.set("Bed", "strong"); assert r2.level("Bed", 12 * 60) == "strong"          # manual level beats the schedule
-    (tmp_path / "bad.json").write_text("[1]"); assert nm.Rooms(tmp_path / "bad.json").level("x", 0) == "off"
+    r2.set("Bed", "strong")
+    assert r2.level("Bed", 12 * 60) == "strong"          # manual level beats the schedule
+    (tmp_path / "bad.json").write_text("[1]")
+    assert nm.Rooms(tmp_path / "bad.json").level("x", 0) == "off"
     assert nm.LABEL == "Night mode" and nm.SUBLABEL == "Softer bangs, clearer voices"

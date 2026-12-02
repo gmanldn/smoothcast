@@ -89,7 +89,8 @@ class RoomQueues:
         add = []
         for i in self.q.get(room_id, []):
             if i.get("content_key") not in have and len(self.q[HOUSE]) + len(add) < MAX_ITEMS:
-                have.add(i.get("content_key")); add.append(i)
+                have.add(i.get("content_key"))
+                add.append(i)
         self.q[HOUSE] += add
         if add:
             self.rev[HOUSE] += 1

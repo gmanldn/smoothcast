@@ -10,7 +10,10 @@ ITEMS = [{"rel": f"Abba/Arrival/{i:02d}.mp3", "title": f"Song {i}", "artist": "A
 
 
 def cat():
-    c = mc.Catalog(b"k"); c.share("/music"); c.load("/music", ITEMS); return c
+    c = mc.Catalog(b"k")
+    c.share("/music")
+    c.load("/music", ITEMS)
+    return c
 
 
 def test_hundred_songs_searchable_paths_hidden_and_traversal_skipped():
@@ -35,7 +38,8 @@ def test_add_album_ids_in_track_order_and_albums_listing():
 
 
 def test_revoke_hides_entries_and_invalidates_queue_refs_and_unshared_load_ignored():
-    c = cat(); mid = c.search("song 1")["items"][0]["id"]
+    c = cat()
+    mid = c.search("song 1")["items"][0]["id"]
     c.revoke("/music")
     assert c.search()["total"] == 0 and c.entry_for_queue(mid) is None and c.albums() == []
     assert c.load("/other", ITEMS) == 0

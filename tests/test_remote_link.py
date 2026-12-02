@@ -25,7 +25,8 @@ def test_offline_commands_are_discarded_not_replayed():
 
 
 def test_sleep_goes_stale_and_controls_wait_for_a_fresh_snapshot():
-    link = rl.Link(); link.snapshot_ok(1, 0)
+    link = rl.Link()
+    link.snapshot_ok(1, 0)
     link.tick(600)
     assert link.state == rl.STALE and not link.can_mutate()
     assert "last confirmed 600s ago" in link.label(600)
@@ -34,11 +35,13 @@ def test_sleep_goes_stale_and_controls_wait_for_a_fresh_snapshot():
 
 
 def test_expiry_needs_fresh_login_and_failures_give_up():
-    link = rl.Link(); link.snapshot_ok(1, 0)
+    link = rl.Link()
+    link.snapshot_ok(1, 0)
     link.failed(401)
     link.snapshot_ok(1, 1)                       # a stray snapshot must not restore permission
     assert link.state == rl.EXPIRED and not link.can_mutate()
-    link.signed_in_again(); link.snapshot_ok(2, 2)
+    link.signed_in_again()
+    link.snapshot_ok(2, 2)
     assert link.can_mutate()
     for _ in range(rl.GIVE_UP_AFTER):
         link.failed(503)

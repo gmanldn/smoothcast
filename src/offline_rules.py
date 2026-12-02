@@ -17,7 +17,8 @@ DAY = 86400.0
 
 
 def meter(used: int, free: int) -> str:
-    g = lambda b: f"{b / 1e9:.1f} GB"
+    def g(b):
+        return f"{b / 1e9:.1f} GB"
     return f"Using {g(used)} of {g(used + free)} free."
 
 
