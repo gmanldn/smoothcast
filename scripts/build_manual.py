@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import html
+import json
 from pathlib import Path
 import re
 import shutil
@@ -482,6 +483,22 @@ def chapter_pages(pdf: Path, manual: dict) -> dict[int, int]:
     return found
 
 
+STAMP = ROOT / "docs" / "manual" / "edition.json"
+
+
+def edition_of(version: str) -> str:
+    """``v2.5.56`` -> ``2.5``: only MAJOR.MINOR decides whether the PDF is stale."""
+    found = re.search(r"(\d+)\.(\d+)", version)
+    if not found:
+        raise ValueError(f"no MAJOR.MINOR in {version!r}")
+    return f"{found.group(1)}.{found.group(2)}"
+
+
+def write_edition_stamp(version: str) -> None:
+    """Record which MAJOR.MINOR edition the committed PDF was rendered for."""
+    STAMP.write_text(json.dumps({"edition": edition_of(version)}) + "\n", encoding="utf-8")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--source", type=Path, default=SOURCE)
@@ -497,6 +514,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.html:
         args.html.write_text(markup, encoding="utf-8")
     render(markup, args.output)
+    if args.output.resolve() == TARGET.resolve():
+        write_edition_stamp(manual["version"])
     chapters = sum(len(part["chapters"]) for part in manual["parts"])
     print(f"wrote {args.output} ({chapters} chapters, {len(pages)} contents page numbers)")
     return 0
