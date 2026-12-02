@@ -16,12 +16,17 @@ def USER_ASCII(text):
     return text.isascii()
 
 
-def test_task_script_uses_a_real_logon_session_and_quotes_every_value():
-    script = std.task_script("p'w", "msiexec.exe", '/i "C:\\a b\\x.msi"', 60)
-    assert "'p''w'" in script and "Register-ScheduledTask" in script and "-RunLevel Limited" in script
-    assert "Start-Process" not in script and "Unregister-ScheduledTask" in script
-    assert script.rstrip().endswith("-ErrorAction SilentlyContinue }")
-    assert "$env:COMPUTERNAME" in script and "Zoë Ünï" in script
+def test_launch_script_quotes_values_and_loads_the_profile():
+    script = std.launch_script("p'w", "msiexec.exe", ["/i", "C:\\a b\\x.msi"], 60)
+    assert "'p''w'" in script and "'C:\\a b\\x.msi'" in script and "-LoadUserProfile" in script
+    assert "$env:COMPUTERNAME" in script and "Zoë Ünï" in script and "WaitForExit(60000)" in script
+
+
+def test_child_environment_is_pinned_to_the_accounts_own_profile():
+    env = std.profile_environment("C:\\Users\\Zoë Ünï")
+    for name in ("USERPROFILE", "LOCALAPPDATA", "APPDATA", "TEMP"):
+        assert f"$env:{name} = " in env
+    assert "'C:\\Users\\Zoë Ünï\\AppData\\Local'" in env
 
 
 def test_encoded_command_round_trips_without_any_quoting_layer():

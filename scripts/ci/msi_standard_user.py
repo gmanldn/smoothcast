@@ -50,45 +50,64 @@ def encoded(script: str) -> str:
     return base64.b64encode(script.encode("utf-16-le")).decode("ascii")
 
 
-def task_script(password: str, exe: str, argument: str, timeout: int) -> str:
-    """PowerShell run by the admin worker: run ``exe argument`` as the account in a real
-    logon session (clean environment and profile), wait, print the process exit code.
-
-    ``Start-Process -Credential`` is not used: the child inherits the runner's
-    environment, so Windows resolves the account's folders to the runner's profile."""
+def launch_script(password: str, exe: str, args: list[str], timeout: int) -> str:
+    """PowerShell run by the admin worker: start ``exe args`` as the account with its
+    profile loaded, wait, and print the process exit code (-1 on timeout)."""
+    argument = ",".join(quote(a) for a in args)
     return (
-        "$ErrorActionPreference = 'Stop'; $n = 'SmoothCastStd' + [guid]::NewGuid().ToString('N'); "
-        f"$a = New-ScheduledTaskAction -Execute {quote(exe)} -Argument {quote(argument)}; "
-        f"$u = $env:COMPUTERNAME + '\\' + {quote(USER)}; "
-        f"Register-ScheduledTask -TaskName $n -Action $a -User $u -Password {quote(password)} "
-        "-RunLevel Limited -Force | Out-Null; "
-        "try { Start-ScheduledTask -TaskName $n; "
-        f"$end = (Get-Date).AddSeconds({timeout}); $seen = $false; "
-        "do { Start-Sleep -Milliseconds 400; $i = Get-ScheduledTaskInfo -TaskName $n; "
-        "$s = (Get-ScheduledTask -TaskName $n).State; if ($s -eq 'Running') { $seen = $true }; "
-        "$done = ($s -ne 'Running') -and ($seen -or $i.LastTaskResult -ne 267011) } "
-        "until ($done -or (Get-Date) -gt $end); "
-        "if (-not $done) { \"timeout state=$s lastresult=$($i.LastTaskResult)\"; exit 9 }; $i.LastTaskResult } "
-        "finally { Unregister-ScheduledTask -TaskName $n -Confirm:$false -ErrorAction SilentlyContinue }")
+        f"$pw = ConvertTo-SecureString {quote(password)} -AsPlainText -Force; "
+        "$cred = New-Object System.Management.Automation.PSCredential("
+        f"($env:COMPUTERNAME + '\\' + {quote(USER)}), $pw); "
+        f"$p = Start-Process -FilePath {quote(exe)} -ArgumentList @({argument}) -Credential $cred "
+        f"-LoadUserProfile -WorkingDirectory {quote(os.environ.get('PUBLIC', 'C:/Users/Public'))} "
+        f"-PassThru; if ($p.WaitForExit({timeout * 1000})) {{ $p.ExitCode }} "
+        "else { $p.Kill(); -1 }")
 
 
 def run_as_user(password: str, exe: str, args: list[str], *, timeout: int = 900) -> int:
-    done = powershell(task_script(password, exe, subprocess.list2cmdline(args), timeout),
-                      timeout=timeout + 120)
+    done = powershell(launch_script(password, exe, args, timeout), timeout=timeout + 120)
     last = (done.stdout.strip().splitlines() or [""])[-1]
-    if done.returncode or not last.lstrip("-").isdigit():
+    if done.returncode or not last.lstrip("-").isdigit() or last == "-1":
         raise StandardUserError(f"could not run {Path(exe).name} as the standard user "
-                                f"(pwsh exit {done.returncode}): "
+                                f"(pwsh exit {done.returncode}, result {last!r}): "
                                 f"{(done.stdout + ' ' + done.stderr).strip()[:400]}")
     return int(last)
 
 
-def run_script_as_user(password: str, script: str, out: Path, *, timeout: int = 90) -> int:
-    """Run PowerShell ``script`` as the account; its output is written to ``out`` as UTF-8."""
-    wrapped = (f"$ErrorActionPreference = 'Stop'; & {{ {script} }} | "
-               f"Out-File -LiteralPath {quote(str(out))} -Encoding utf8")
+def profile_environment(profile: str) -> str:
+    """PowerShell that points the per-user variables at the account's own profile.
+
+    ``Start-Process -Credential`` leaves the child with the runner's environment,
+    so without this Windows resolves the account's folders to the runner's profile."""
+    return ("$env:USERPROFILE = " + quote(profile) + "; "
+            "$env:LOCALAPPDATA = " + quote(profile + "\\AppData\\Local") + "; "
+            "$env:APPDATA = " + quote(profile + "\\AppData\\Roaming") + "; "
+            "$env:TEMP = " + quote(profile + "\\AppData\\Local\\Temp") + "; $env:TMP = $env:TEMP; ")
+
+
+def run_script_as_user(password: str, script: str, out: Path | None, *, profile: str = "",
+                       timeout: int = 90) -> int:
+    """Run PowerShell ``script`` as the account; its output goes to ``out`` as UTF-8.
+
+    The account's exit code is ``$LASTEXITCODE`` after ``script`` (no ``exit`` inside it,
+    which would end PowerShell before ``Out-File`` flushes). ``profile`` pins the environment."""
+    body = (profile_environment(profile) if profile else "") + script
+    sink = f" | Out-File -LiteralPath {quote(str(out))} -Encoding utf8" if out else ""
+    wrapped = f"$ErrorActionPreference = 'Stop'; & {{ {body} }}{sink}; exit $LASTEXITCODE"
     return run_as_user(password, PWSH, ["-NoLogo", "-NoProfile", "-NonInteractive",
                                         "-EncodedCommand", encoded(wrapped)], timeout=timeout)
+
+
+def profile_of_account() -> str:
+    """The account's profile folder as Windows records it (exists after a first launch)."""
+    script = ("$sid = (New-Object Security.Principal.NTAccount($env:COMPUTERNAME, "
+              f"{quote(USER)})).Translate([Security.Principal.SecurityIdentifier]).Value; "
+              "(Get-CimInstance Win32_UserProfile -Filter \"SID='$sid'\").LocalPath")
+    done = powershell(script, timeout=60)
+    path = (done.stdout.strip().splitlines() or [""])[-1]
+    if done.returncode or not path:
+        raise StandardUserError(f"no profile recorded for the standard user: {done.stderr.strip()[:200]}")
+    return path
 
 
 def text_of(path: Path) -> str:
@@ -130,25 +149,37 @@ def run(directory: Path, report: Path, *, commit: str) -> dict:
         if add.returncode:
             raise StandardUserError(f"could not create the test account: {add.stdout.strip()[:200]}")
         created = True
+        # First launch creates the profile; Windows then says where it put it.
+        if run_script_as_user(password, "$null", None, timeout=180):
+            raise StandardUserError("the new account could not start a process")
+        profile = profile_of_account()
         probe = work / "probe.txt"
         script = ("$w=[Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent();"
-                  "'admin=' + $w.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) + [Environment]::NewLine;"
-                  "'local=' + [Environment]::GetFolderPath('LocalApplicationData') + [Environment]::NewLine;"
-                  "'user=' + [Environment]::UserName + [Environment]::NewLine")
-        code = run_script_as_user(password, script, probe)
+                  "'admin=' + $w.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator);"
+                  "'user=' + [Environment]::UserName;"
+                  "'local=' + [Environment]::GetFolderPath('LocalApplicationData')")
+        code = run_script_as_user(password, script, probe, profile=profile)
         facts = dict(line.split("=", 1) for line in text_of(probe).lstrip("\ufeff").splitlines()
                      if "=" in line)
-        if code or facts.get("admin") != "False" or facts.get("user") != USER \
-                or USER not in facts.get("local", ""):
-            raise StandardUserError(f"account is not a clean standard user: {code} {facts}")
-        install = Path(facts["local"]) / "Programs" / "SmoothCast"
+        if (code or facts.get("admin") != "False" or facts.get("user") != USER
+                or not facts.get("local", "").startswith(profile) or USER not in profile):
+            raise StandardUserError(f"account is not a clean standard user: {code} {facts} {profile!r}")
+        install = Path(profile) / "AppData" / "Local" / "Programs" / "SmoothCast"
         finish("account_is_standard", "pass",
-               f"not an administrator; profile {facts['local']} holds the non-ASCII name")
+               f"not an administrator; profile {profile} carries the non-ASCII name")
+
+        def msiexec(switch: str, log: Path) -> int:
+            parts = ", ".join(quote(a) for a in (switch, str(work / msi.name), "/qn", "/norestart",
+                                                "/L*v", str(log)))
+            return run_script_as_user(
+                password, "$p = Start-Process -FilePath msiexec.exe -ArgumentList @(" + parts
+                + ") -Wait -PassThru; $global:LASTEXITCODE = $p.ExitCode", None, profile=profile,
+                timeout=900)
 
         log = work / "install.log"
-        code = run_as_user(password, "msiexec.exe",
-                           ["/i", str(work / msi.name), "/qn", "/norestart", "/L*v", str(log)])
-        shutil.copy2(log, log_dir / "install_as_standard_user.log") if log.exists() else None
+        code = msiexec("/i", log)
+        if log.exists():
+            shutil.copy2(log, log_dir / "install_as_standard_user.log")
         if code:
             raise StandardUserError(f"msiexec as the standard user returned {code}")
         smoke.check_installed_payload(install, manifest)
@@ -157,17 +188,17 @@ def run(directory: Path, report: Path, *, commit: str) -> dict:
 
         cli = install / "SmoothCastCLI.exe"
         version_out = work / "version.txt"
-        code = run_script_as_user(password, f"& {quote(str(cli))} --version; if ($LASTEXITCODE) "
-                                  "{ exit $LASTEXITCODE }", version_out, timeout=120)
+        code = run_script_as_user(password, f"& {quote(str(cli))} --version",
+                                  version_out, profile=profile, timeout=120)
         if code or version not in text_of(version_out):
             raise StandardUserError(f"installed CLI as the standard user: exit {code}, "
                                     f"output {text_of(version_out).strip()[:120]!r}")
         finish("installed_cli_runs_as_standard_user", "pass", f"--version reported {version}")
 
         ulog = work / "uninstall.log"
-        code = run_as_user(password, "msiexec.exe",
-                           ["/x", str(work / msi.name), "/qn", "/norestart", "/L*v", str(ulog)])
-        shutil.copy2(ulog, log_dir / "uninstall_as_standard_user.log") if ulog.exists() else None
+        code = msiexec("/x", ulog)
+        if ulog.exists():
+            shutil.copy2(ulog, log_dir / "uninstall_as_standard_user.log")
         files = [p for p in install.rglob("*") if p.is_file()] if install.exists() else []
         if code or files:
             raise StandardUserError(f"uninstall as the standard user: exit {code}, "
