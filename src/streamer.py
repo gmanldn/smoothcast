@@ -27,6 +27,7 @@ from dataclasses import asdict, dataclass, field
 
 from async_jobs import UserFacingError
 
+import audio_copy
 import audio_downmix
 import cache_policy
 import cache_privacy
@@ -539,6 +540,7 @@ class AudioTrack:
     title: str = ""
     layout: str = ""
     default: bool = False
+    profile: str = ""
 
     @property
     def label(self) -> str:
@@ -718,6 +720,7 @@ class MediaInfo:
     vprofile: str = ""
     pix_fmt: str = ""
     acodec: str = ""
+    acodec_profile: str = ""
     channels: int = 0
     audio_tracks: int = 0
     audio_streams: list[AudioTrack] = field(default_factory=list)
@@ -1321,10 +1324,12 @@ def _read_probe(media: MediaInfo, data: dict) -> None:
                 title=str(tags.get("title") or ""),
                 layout=str(stream.get("channel_layout") or ""),
                 default=bool(disposition.get("default")),
+                profile=str(stream.get("profile") or ""),
             ))
             media.audio_tracks += 1
             if not media.acodec:
                 media.acodec = str(stream.get("codec_name") or "")
+                media.acodec_profile = str(stream.get("profile") or "")
                 media.channels = int(stream.get("channels") or 0)
             if not media.duration:
                 media.duration = _stream_duration(stream)
@@ -1363,6 +1368,8 @@ def _direct_capable(media: MediaInfo) -> tuple[bool, str]:
         return False, f"{media.pix_fmt} colour needs transcoding"
     if media.acodec and media.acodec not in DIRECT_ACODECS:
         return False, f"{media.acodec or 'This'} audio needs transcoding"
+    if media.acodec and not audio_copy.audio_copy_safe(media.acodec, media.acodec_profile):
+        return False, f"{media.acodec_profile or media.acodec} audio needs transcoding to AAC-LC"
     return True, "H.264/AAC plays directly with instant seeking"
 
 

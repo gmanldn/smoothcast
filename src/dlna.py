@@ -34,6 +34,7 @@ from xml.sax.saxutils import escape
 
 import command_trace
 import errors
+import audio_copy
 import audio_delay
 import audio_downmix
 import cache_policy
@@ -1027,12 +1028,16 @@ def prepare_mp4(media, output: Path, *, subtitle_file: Path | None = None,
         (selected_audio.codec or "").lower() if selected_audio is not None
         else (media.acodec or "").lower()
     )
+    selected_profile = (
+        getattr(selected_audio, "profile", "") if selected_audio is not None
+        else getattr(media, "acodec_profile", "")
+    )
     has_audio = bool(media.audio_streams or media.acodec)
     audio_delay_ms = audio_delay.normalize(audio_delay_ms)
     # A copied stream cannot be shifted: a lip-sync delay needs a re-encode (#113).
     downmix = _downmix(selected_audio, audio_profile)
     copy_audio = (
-        (not has_audio or selected_codec in {"aac", "mp3"})
+        (not has_audio or audio_copy.audio_copy_safe(selected_codec, selected_profile))
         and audio_delay_ms == 0 and downmix is None
     )
     copy_video = (
@@ -1189,7 +1194,8 @@ class Session:
                 (path.suffix.lower() in {".mp4", ".m4v"} and media_type == MEDIA_TYPE
                  or path.suffix.lower() in {".ts", ".m2ts"} and media_type in MPEG_TS_TYPES)
                 and media.vcodec == "h264"
-                and media.acodec in {"", "aac", "mp3"}
+                and (not media.acodec
+                     or audio_copy.audio_copy_safe(media.acodec, getattr(media, "acodec_profile", "")))
                 and media.pix_fmt in {"", "yuv420p", "yuvj420p"}
                 and media.width <= 1920 and media.height <= 1080 and media.fps <= 30.01
                 and subtitle_file is None and embedded_subtitle_index is None
