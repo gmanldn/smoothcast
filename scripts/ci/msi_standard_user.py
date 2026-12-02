@@ -41,13 +41,16 @@ def quote(text: str) -> str:
     return "'" + text.replace("'", "''") + "'"
 
 
+ACCOUNT = quote(".\\" + USER)
+
+
 def as_user_script(password: str, exe: str, args: list[str], out: Path) -> str:
     """PowerShell that runs ``exe args`` as the account, waits, and prints its exit code."""
     argument = ",".join(quote(a) for a in args)
     return (
         f"$pw = ConvertTo-SecureString {quote(password)} -AsPlainText -Force; "
         "$cred = New-Object System.Management.Automation.PSCredential("
-        f"{quote('.\\' + USER)}, $pw); "
+        f"{ACCOUNT}, $pw); "
         f"$p = Start-Process -FilePath {quote(exe)} -ArgumentList @({argument}) -Credential $cred "
         f"-LoadUserProfile -WorkingDirectory {quote(str(out.parent))} "
         f"-RedirectStandardOutput {quote(str(out))} -RedirectStandardError {quote(str(out) + '.err')} "
