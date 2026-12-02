@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from unittest import mock
 
@@ -16,6 +17,18 @@ import config_control as cc
 import config_persistence
 
 DEFAULTS = {"schema_version": 1, "quality": "balanced", "audio_gain": 6.0}
+
+
+def _read_json_object(path: Path) -> dict:
+    """Read the config while writers replace it; Windows may briefly deny the open."""
+    deadline = time.monotonic() + 10
+    while True:
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except PermissionError:
+            if sys.platform != "win32" or time.monotonic() >= deadline:
+                raise
+            time.sleep(0.005)
 
 
 def _write_config_key(path: str, key: str, gate) -> None:
@@ -162,7 +175,8 @@ class ConfigSchemaTests(unittest.TestCase):
             worker.start()
         gate.wait(timeout=20)
         while any(worker.is_alive() for worker in workers):
-            self.assertIsInstance(json.loads(self.path.read_text(encoding="utf-8")), dict)
+            self.assertIsInstance(_read_json_object(self.path), dict)
+            time.sleep(0.001)
         for worker in workers:
             worker.join(timeout=5)
             self.assertEqual(worker.exitcode, 0)

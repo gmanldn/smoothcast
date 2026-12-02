@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import config_control
@@ -19,7 +20,16 @@ cfg = config_control.load_file(path, {})
 for i in range(200):
     cfg[name] = i
     assert config_control.save_file(path, cfg)
-    json.loads(path.read_text())  # always valid JSON
+    for _ in range(2000):  # always valid JSON; Windows may briefly deny an open mid-replace
+        try:
+            json.loads(path.read_text(encoding="utf-8"))
+            break
+        except PermissionError:
+            if sys.platform != "win32":
+                raise
+            time.sleep(0.005)
+    else:
+        raise AssertionError("config stayed unreadable")
 """
 
 
@@ -30,7 +40,7 @@ def test_two_processes_interleave_without_losing_keys(tmp_path):
     procs = [subprocess.Popen([sys.executable, "-c", WRITER, src, str(path), n])
              for n in ("alpha", "beta")]
     assert all(p.wait(60) == 0 for p in procs)
-    data = json.loads(path.read_text())
+    data = json.loads(path.read_text(encoding="utf-8"))
     assert data["alpha"] == 199 and data["beta"] == 199
 
 

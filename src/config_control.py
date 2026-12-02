@@ -300,15 +300,16 @@ def _replace_with_retry(src: Path, dst: Path) -> None:
     atomic swap succeed. POSIX never needs it, so it fails on the first try.
     """
     delay = 0.01
-    for attempt in range(12):
+    deadline = time.monotonic() + 10
+    while True:
         try:
             os.replace(src, dst)
             return
         except PermissionError:
-            if os.name != "nt" or attempt == 11:
+            if os.name != "nt" or time.monotonic() >= deadline:
                 raise
             time.sleep(delay)
-            delay = min(delay * 2, 0.25)
+            delay = min(delay * 2, 0.1)
 
 
 def _atomic_write(path: Path, cfg: dict) -> None:
