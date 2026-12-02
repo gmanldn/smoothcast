@@ -18,7 +18,7 @@ path, name = Path(sys.argv[2]), sys.argv[3]
 cfg = config_control.load_file(path, {})
 for i in range(200):
     cfg[name] = i
-    assert config_control.save_file(path, cfg)
+    assert config_control.save_file(path, cfg), config_control.last_save_error()
     # Always valid JSON. Windows may briefly refuse to open a file a peer is replacing
     # (PermissionError); that is not a partial read, so retry it, never invalid JSON.
     for attempt in range(200):

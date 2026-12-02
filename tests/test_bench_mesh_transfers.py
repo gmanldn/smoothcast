@@ -1,5 +1,6 @@
 """CLI smoke for the disk-backed production upload benchmark (#573)."""
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -31,7 +32,9 @@ def test_disk_backed_scenario_measures_flush_and_cleans_upload(tmp_path):
     run = report["runs"][0]
     assert run["scenario"] == "disk-backed-upload"
     assert run["summary"]["corrupt_bytes"] == 0
-    assert run["summary"]["fsyncs"] >= 14
+    # Windows cannot fsync a directory (portal_uploads skips it), so it does the five
+    # directory syncs POSIX does and nothing else differs: 9 there against 14 (#2142).
+    assert run["summary"]["fsyncs"] >= (9 if os.name == "nt" else 14)
     assert run["summary"]["leaked_fds"] == 0
     assert run["measurements"]["fsync_samples"] == run["summary"]["fsyncs"]
     assert run["measurements"]["durable_bytes"] == 64 * 1024**2
