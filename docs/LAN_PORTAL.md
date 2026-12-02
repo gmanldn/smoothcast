@@ -78,8 +78,9 @@ contains only the address, never a PIN. You can also use **Copy link**. Because
 the QR prefers the stable entry name, a code printed for the wall keeps working
 after the machine's address changes.
 
-The portal chooses a port by binding directly to an operating-system-assigned
-ephemeral port. It does not check a port and bind later. It uses Python's
+The portal binds directly to a saved preferred port in the 49152–65535 range,
+chosen at random on first use, and falls back to another port only on a real
+collision. It does not check a port and bind later. It uses Python's
 standard-library `http.server` module; no web framework, portal package or
 additional runtime dependency is installed. The page, styles and scripts are
 served locally with no external assets.
@@ -325,7 +326,8 @@ current room using its current access settings.
   only on a trusted LAN, keep the desktop screen and any House PIN private, and
   close SmoothCast to stop the listener. There is no separate cloud account or
   room server.
-- Uploads use sequential 2 MiB HTTP chunks with bounded 64 KiB server reads.
+- Uploads use sequential HTTP chunks of up to 8 MiB (the browser adapts between
+  256 KiB and that maximum) with bounded 64 KiB server reads.
   **Add to the shared queue** is selected by default for every authenticated
   participant. It disables early casting, so a partial video is never offered
   to the receiver; the completed file is queued instead. Audio is always
@@ -523,10 +525,11 @@ root containment and durable-write checks remain authoritative.
   `Content-Range` chunks. Existing 2 MiB clients remain supported.
 - The server reads and writes chunks through a **64 KiB buffer**; it does not
   retain an 8 MiB upload body in memory.
-- A successful PUT is acknowledged only after **`fsync`** has completed for
-  its chunk. Increasing chunk size reduces request and sync frequency for large
-  files but does **not** implement crash-persistent upload sessions, coalesced
-  durable checkpoints or guaranteed recovery after the host process restarts.
+- A successful PUT reports `received` (bytes written) and `committed` (bytes
+  made durable). A coalesced **`fsync`** checkpoint runs once 16 MiB are
+  unsynced or 5 seconds have passed, and finalisation syncs the remainder; see
+  [upload architecture](UPLOAD_ARCHITECTURE.md). This does **not** yet provide
+  guaranteed recovery after the host process restarts (#568).
 - Validated upload PUTs have a bounded **30-second socket read timeout** for
   slower Wi-Fi; ordinary room requests retain their shorter timeout. A failed
   or interrupted chunk is rolled back to its last acknowledged offset.

@@ -15,8 +15,9 @@ pinned server-side to the upload ID for early and final dispatch, including
 resumes. A changed target is refused rather than silently retargeting the
 guest's upload. Queue-only and audio uploads retain their existing behaviour.
 
-The existing 16 MiB progressive heuristic remains the initial buffering
-mechanism for suitable video containers. It is not a proven continuous
+The adaptive early-cast policy (`src/early_cast_policy.py`: never before
+4 MiB, no later than 64 MiB, with a 1.5× margin over the remaining transfer)
+remains the initial buffering mechanism for suitable video containers. It is not a proven continuous
 producer/consumer pipeline; full mesh routing, sustained-underflow recovery,
 and physical playback qualification remain #571/#572. The pnode here is the
 connected room authority, not an assertion that arbitrary peer ingress is
