@@ -2477,6 +2477,133 @@ body:has(#dashboard:not([hidden])[data-room-blade]:not([data-room-blade="homePan
 @media(min-width:820px){#homePanel .glance{grid-template-columns:repeat(4,minmax(0,1fr))}
 }
 @media(max-width:360px){#homePanel .home-actions{grid-template-columns:minmax(0,1fr)}}
+/* Ticket 2088 refresh: one visual system for every pane, carrying the splash
+   brand (deep navy, blue glow, gradient mark) into the room. This layer is last
+   on purpose: it settles the surface, radius, button and disclosure rules that
+   the earlier per-ticket layers each set differently. Colours are tokens only. */
+:root{--hair:1px solid var(--line);--tint:color-mix(in srgb,var(--text) 6%,transparent);--glow-a:34%;--glow-b:26%}
+@media(prefers-color-scheme:light){:root{--glow-a:10%;--glow-b:7%}}
+@media(prefers-contrast:more){:root{--glow-a:0%;--glow-b:0%}}
+body{background-image:radial-gradient(ellipse 75% 55% at 0% 0%,color-mix(in srgb,var(--boot-glow-from) var(--glow-a),transparent),transparent 70%),radial-gradient(ellipse 65% 50% at 100% 100%,color-mix(in srgb,var(--boot-glow-to) var(--glow-b),transparent),transparent 70%)}
+/* App bar: brand first, then where playback is, then Home. */
+header.app-bar{gap:10px;border-bottom:0;background:color-mix(in srgb,var(--bg) 76%,transparent)}
+header.app-bar::after{content:"";position:absolute;inset:auto 0 0;height:1px;background:linear-gradient(90deg,transparent,color-mix(in srgb,var(--accent) 60%,transparent),transparent)}
+.brand{order:1;gap:11px;flex:0 1 auto;min-width:0;margin-right:auto}
+.brand .site-mark{width:40px;height:40px;border-radius:12px;box-shadow:0 0 0 1px var(--line),0 6px 20px color-mix(in srgb,var(--boot-glow-to) 45%,transparent)}
+.brand .site-mark svg{width:26px;height:26px}
+.brand-text{display:grid;min-width:0;line-height:1.15}
+.brand h1{font-size:1.16rem;font-weight:800;letter-spacing:-.045em}
+.brand .sc-version{border:0;border-radius:0;padding:0;font-size:.66rem;font-weight:600;color:var(--dim);text-align:left}
+.bar-now{order:2;margin-left:0;min-height:40px;background:color-mix(in srgb,var(--card) 80%,transparent)}
+.home-btn{order:3;min-height:40px;padding:0 14px 0 11px;background:transparent;color:var(--text);border:var(--hair);box-shadow:none;font-size:.88rem;font-weight:650}
+.home-btn svg{width:18px;height:18px}
+.home-btn:hover{filter:none;border-color:var(--accent);background:var(--tint)}
+/* Now Playing is already on screen in the Live pane; the chip is the way back from the others. */
+body:has(#dashboard:not([data-room-blade])) #barNow,body:has(#dashboard[data-room-blade="homePanel"]) #barNow{display:none}
+body:has(#dashboard:not([hidden])) .site-intro{position:absolute;width:1px;height:1px;margin:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+@media(max-width:560px){.brand h1{display:block;font-size:1.02rem}.brand .sc-version{font-size:.58rem;overflow-wrap:normal}.home-btn{min-height:44px;width:44px;padding:0;justify-content:center}.home-btn span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}.bar-now{max-width:34vw;min-height:44px}}
+/* Section tabs: one segmented control. */
+#dashboard nav{justify-self:start;max-width:100%;margin:8px 0 2px;padding:5px;gap:2px;border:var(--hair);border-radius:999px;background:color-mix(in srgb,var(--card) 86%,transparent);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);scrollbar-width:none}
+#dashboard nav a{min-height:44px;padding:0 17px;border:0;border-radius:999px;font-size:.9rem;font-weight:620;color:var(--muted)}
+#dashboard nav a:hover{background:var(--tint);color:var(--text)}
+#dashboard nav a[aria-current="page"]{background:var(--accent);color:var(--on-accent);font-weight:720}
+@media(max-width:560px){#dashboard nav{margin-inline:0;border-radius:18px}#dashboard nav a{padding:0 13px}}
+@media(prefers-reduced-transparency:reduce){#dashboard nav,.bar-now{background:var(--card);backdrop-filter:none;-webkit-backdrop-filter:none}header.app-bar{background:var(--bg)}}
+/* Surfaces: a pane is a card; anything inside a pane is a flat inset. */
+#dashboard>section,#login,.invite{border:var(--hair);border-radius:var(--r-lg);background-color:var(--card);padding:clamp(16px,2.6vw,26px);box-shadow:0 1px 0 color-mix(in srgb,var(--text) 5%,transparent) inset,0 18px 40px var(--shadow)}
+#dashboard>#queuePanel{border-top:var(--hair)}
+#dashboard>#homePanel{display:grid;gap:14px;padding:0;border:0;background:transparent;box-shadow:none}
+#dashboard>section section,#dashboard>section section section,#queuePanel .contribute,#queuePanel #uploadCard,#queuePanel #linkAcquisition,#findPanel .find-source,#findPanel #findEmpty,.transfer-journey,.preference-map,#advancedPanel .settings-scope-list,#queuePanel .queue-transfer-summary{border:var(--hair);border-radius:var(--r-md);background:var(--input);box-shadow:none}
+#dashboard>section section{padding:14px 16px;margin:12px 0 0}
+#dashboard>section section section,#dashboard #meshPanel>section,#findPanel .find-search{border:0;border-radius:0;background:transparent;padding:0}
+#dashboard>section section section{border-top:var(--hair);margin-top:12px;padding-top:12px}
+#dashboard>section>h2,#dashboard .room-heading h2,#findPanel .find-intro h2{font-size:1.4rem;font-weight:780;letter-spacing:-.03em}
+#dashboard section h3{font-size:1rem;font-weight:720}
+.empty{border:1px dashed var(--border);border-radius:var(--r-md);padding:18px}
+/* Buttons: accent for the one primary action, tonal for the rest. */
+button{border-radius:12px;font-weight:680}
+button.secondary{background:var(--tint);color:var(--text);border:var(--hair)}
+.tiny{border-radius:10px}
+#findPanel #findChips button{border-radius:999px}
+.quick-links a{min-height:44px;border:var(--hair);border-radius:12px;background:var(--tint);font-size:.9rem}
+input[type="file"]{padding:6px}
+input[type="file"]::file-selector-button{font:inherit;font-weight:650;min-height:32px;margin-right:12px;padding:6px 14px;border:0;border-radius:9px;background:var(--secondary);color:var(--on-secondary);cursor:pointer}
+/* Disclosures: every "more" row looks and behaves the same. */
+#dashboard details>summary,#login details>summary{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:44px;list-style:none;cursor:pointer;font-size:.92rem;font-weight:650;color:var(--text)}
+#dashboard details>summary::-webkit-details-marker,#login details>summary::-webkit-details-marker{display:none}
+#dashboard details>summary::after,#login details>summary::after{content:"";flex:none;width:8px;height:8px;margin:0 6px 3px;border-right:2px solid var(--dim);border-bottom:2px solid var(--dim);transform:rotate(45deg);transition:transform .15s ease}
+#dashboard details[open]>summary::after,#login details[open]>summary::after{transform:rotate(-135deg);margin-bottom:-3px}
+.help{margin-top:14px;padding-top:4px;border-top:var(--hair)}
+/* Live pane. */
+#homePanel>*{margin:0}
+#homePanel>.room-heading{margin:10px 2px 0;align-items:baseline}
+#dashboard #homePanel #homeHeading{font-size:clamp(1.6rem,4vw,2.1rem);font-weight:800;letter-spacing:-.04em}
+#dashboard #homePanel #glance{grid-template-columns:repeat(2,minmax(0,1fr));gap:0;margin:0;overflow:hidden;border:var(--hair);border-radius:var(--r-md);background:var(--card)}
+#dashboard #homePanel #glance .glance-tile{margin:-1px 0 0 -1px;padding:12px 16px;border:0;border-top:var(--hair);border-left:var(--hair);border-radius:0;background:transparent}
+#homePanel .glance-label{font-size:.68rem;letter-spacing:.08em;color:var(--dim)}
+@media(min-width:820px){#dashboard #homePanel #glance{grid-template-columns:repeat(4,minmax(0,1fr))}}
+#homePanel .home-player-column{gap:14px}
+@media(min-width:900px){#homePanel .home-player-column{grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);grid-template-rows:auto 1fr;align-items:start}#homePanel #playback{grid-row:1/3}}
+#dashboard #homePanel #playback{padding:clamp(18px,3vw,30px);border:var(--hair);border-radius:var(--r-lg)}
+#playback .np-timeline{margin:18px 0 12px;padding:0;border:0}
+#dashboard #homePanel #playback .np-transport button{display:inline-flex;align-items:center;justify-content:center;gap:9px;min-height:52px;border-radius:14px;font-size:.9rem}
+#playback .np-transport button::before{content:"";flex:none;width:13px;height:13px;background:currentColor;clip-path:polygon(12% 4%,96% 50%,12% 96%)}
+#playback .np-transport button[data-action="play_pause"][title^="Pause"]::before{clip-path:polygon(8% 4%,38% 4%,38% 96%,8% 96%,8% 4%,62% 4%,92% 4%,92% 96%,62% 96%,62% 4%)}
+#playback .np-transport button[data-action="stop"]::before{clip-path:inset(10% round 2px)}
+#playback .np-transport button[data-action="next"]::before,#playback .np-transport button[data-action="previous"]::before{clip-path:polygon(4% 4%,66% 50%,4% 96%,4% 4%,76% 4%,96% 4%,96% 96%,76% 96%,76% 4%)}
+#playback .np-transport button[data-action="previous"]::before{transform:scaleX(-1)}
+#playback .np-secondary button{min-height:44px;background:transparent;font-size:.84rem}
+#playback .np-audio{border-top:var(--hair)}
+#dashboard #homePanel #quickCastCard{padding:16px 18px;border:var(--hair);border-radius:var(--r-md);background:var(--card)}
+#dashboard #homePanel #quickCastCard .actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+#dashboard #homePanel #quickCastCard .primary-action{grid-column:1/-1}
+#dashboard #homePanel #quickCastCard .actions a{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:6px 10px;border:var(--hair);border-radius:12px;background:var(--tint);color:var(--text);font-size:.86rem;font-weight:650;text-align:center;text-decoration:none}
+#dashboard #homePanel #quickCastCard .actions a:hover{border-color:var(--accent)}
+#dashboard #homePanel .home-actions .home-action{gap:10px;min-height:54px;padding:10px 12px;border:var(--hair);border-radius:var(--r-md);background:var(--card)}
+#dashboard #homePanel .home-actions .home-action:hover{border-color:var(--accent);background:var(--card)}
+#homePanel .home-icon{display:grid;place-items:center;flex:none;width:30px;height:30px;border-radius:9px;background:color-mix(in srgb,var(--accent) 16%,transparent);color:var(--accent)}
+#homePanel .home-icon svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+#homePanel .home-grid{margin:0}
+#dashboard #homePanel>details,#dashboard #homePanel .home-card{margin:0;padding:2px 16px;border:var(--hair);border-radius:var(--r-md);background:var(--card)}
+#dashboard #homePanel>details[open],#dashboard #homePanel .home-card[open]{padding-bottom:14px}
+#homeInviteSlot .invite{margin:0;padding:14px 16px;border:var(--hair);background:var(--card)}
+/* Queue pane. */
+#queuePanel .contribute{padding:14px 16px}
+#queuePanel .queue-add-links a{border:var(--hair);border-radius:12px}
+#queuePanel .queue-add-links a:first-child{border-color:var(--accent)}
+#queuePanel #queueFeedback{padding:0;background:transparent;font-size:.84rem}
+#queuePanel .queue-toolbar{padding:0;margin:12px 0;border:0;background:transparent}
+#queuePanel #queueSelectionCount{flex:1 1 auto}
+#queuePanel .queue-toolbar button:disabled:not(#selectVisibleQueue):not(#clearQueue){display:none}
+#queuePanel #clearQueue{margin:0}
+#queuePanel .queue-transfer-summary{padding:10px 16px}
+#queuePanel #queue>.queue-item{padding:14px 16px;border:var(--hair);border-radius:var(--r-md)}
+#queuePanel #queue>.queue-item:first-child{border-top:var(--hair)}
+#queuePanel #queue>.queue-item.now{border-left:3px solid var(--accent)}
+#queuePanel #queue>.queue-item:not(.pinned) .queue-actions{border-top:0;padding-top:2px}
+#queuePanel .queue-actions button{border-radius:10px}
+#queuePanel .queue-actions button[data-queue-action="remove"]{margin-left:auto;background:transparent;color:var(--danger)}
+#queuePanel #uploadCard,#queuePanel #linkAcquisition{padding:14px 16px}
+#queuePanel #linkAcquisition{padding-block:2px}
+#queuePanel #linkAcquisition[open]{padding-bottom:14px}
+/* Find, Mesh and Settings. */
+#findPanel .find-search{margin:14px 0 18px}
+#findPanel #findInput{background:var(--input)}
+#findPanel #findEmpty{border-style:solid}
+#dashboard #meshPanel>section{margin-top:16px;box-shadow:none}
+#dashboard #meshPanel>section>h2{font-size:1.1rem}
+#advancedPanel .advanced-grid{margin:14px 0}
+#advancedPanel .settings-scope-list{padding:12px 16px;list-style:none;font-size:.9rem}
+.preference-map{padding:14px 16px}
+/* The player below already shows the title; keep the strip to what it does not say. */
+#dashboard #homePanel #glance .glance-tile:has(#glanceTitle){display:none}
+@media(min-width:820px){#dashboard #homePanel #glance{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:480px){#dashboard #homePanel #glance .glance-tile:has(#glanceWhere){grid-column:1/-1}}
+#dashboard #homePanel .home-card summary{min-height:44px}
+.advanced-grid>section:last-child:nth-child(odd){grid-column:1/-1}
+.toggle #musicAutogain{width:20px;height:20px;min-height:20px;margin:1px 0 0}
+#dashboard #meshPanel .advanced-grid>section{margin:0;padding:14px 16px;border:var(--hair);border-radius:var(--r-md);background:var(--input)}
+#dashboard #meshPanel .advanced-grid h3{margin:0 0 8px!important}
 /* Refresh-only first paint; no external asset or animation. */
 #scBoot[hidden]{display:none}
 #scBoot{position:fixed;inset:0;z-index:2147483647;display:grid;place-content:center;text-align:center;color:var(--boot-title);background:radial-gradient(ellipse at top left,var(--boot-glow-from),transparent 45%),radial-gradient(ellipse at bottom right,var(--boot-glow-to),transparent 40%),var(--boot-bg);font-family:system-ui,sans-serif}
@@ -2511,7 +2638,7 @@ html.sc-boot #scBoot{visibility:visible}
     reveal();
   },8000);
 })();
-</script></head><body><div id="scBoot" hidden role="status" aria-label="Loading SmoothCast">__SC_BOOT_BRAND__<strong>SmoothCast</strong><span>Cast beautifully</span></div><script id="scBootPaint">if(window.scBootPending&&window.scBootPending())document.getElementById("scBoot").hidden=false;</script><noscript><p style="margin:0;padding:14px 16px;text-align:center;font:16px/1.4 system-ui,sans-serif">SmoothCast needs JavaScript to work. Turn it on in your browser settings, then reload this page.</p></noscript><header class="app-bar" id="appBar"><a class="home-btn" id="homeButton" href="#roomTop" title="Back to the top of the room"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M12 3.2 2.6 11a1 1 0 0 0 1.3 1.5l.8-.7V20a1 1 0 0 0 1 1h4.3v-5.5h4v5.5h4.3a1 1 0 0 0 1-1v-8.2l.8.7a1 1 0 1 0 1.3-1.5z"/></svg><span>Home</span></a><div class="brand"><a class="site-mark" id="homeLogo" href="#roomTop" aria-label="SmoothCast home" title="SmoothCast home">__SC_HEADER_BRAND__</a><h1>SmoothCast</h1><span class="sc-version" id="scVersion" aria-label="Host version __SC_VERSION__">__SC_VERSION__</span><!--SC_DEMO--></div><button type="button" class="update-btn" id="updateBtn" hidden></button><a class="bar-now" id="barNow" href="#playback" hidden><span class="bar-dot" aria-hidden="true"></span><span class="bar-now-text"><span class="bar-now-label">Now playing</span> <span id="barNowTitle"></span></span></a></header><main><p class="site-intro" id="roomTop" tabindex="-1">Watch, listen and build the queue together, on your own Wi-Fi.</p>
+</script></head><body><div id="scBoot" hidden role="status" aria-label="Loading SmoothCast">__SC_BOOT_BRAND__<strong>SmoothCast</strong><span>Cast beautifully</span></div><script id="scBootPaint">if(window.scBootPending&&window.scBootPending())document.getElementById("scBoot").hidden=false;</script><noscript><p style="margin:0;padding:14px 16px;text-align:center;font:16px/1.4 system-ui,sans-serif">SmoothCast needs JavaScript to work. Turn it on in your browser settings, then reload this page.</p></noscript><header class="app-bar" id="appBar"><a class="home-btn" id="homeButton" href="#roomTop" title="Back to the top of the room"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M12 3.2 2.6 11a1 1 0 0 0 1.3 1.5l.8-.7V20a1 1 0 0 0 1 1h4.3v-5.5h4v5.5h4.3a1 1 0 0 0 1-1v-8.2l.8.7a1 1 0 1 0 1.3-1.5z"/></svg><span>Home</span></a><div class="brand"><a class="site-mark" id="homeLogo" href="#roomTop" aria-label="SmoothCast home" title="SmoothCast home">__SC_HEADER_BRAND__</a><div class="brand-text"><h1>SmoothCast</h1><span class="sc-version" id="scVersion" aria-label="Host version __SC_VERSION__">__SC_VERSION__</span></div><!--SC_DEMO--></div><button type="button" class="update-btn" id="updateBtn" hidden></button><a class="bar-now" id="barNow" href="#playback" hidden><span class="bar-dot" aria-hidden="true"></span><span class="bar-now-text"><span class="bar-now-label">Now playing</span> <span id="barNowTitle"></span></span></a></header><main><p class="site-intro" id="roomTop" tabindex="-1">Watch, listen and build the queue together, on your own Wi-Fi.</p>
 <div id="updateNotice" role="alert" hidden><strong>SmoothCast was updated</strong><p>Reload to reconnect safely.</p><button id="reloadNow" type="button">Reload page</button></div>
 <section id="login" aria-labelledby="joinTitle"><p class="eyebrow">Welcome to the shared room</p><h2 id="joinTitle">Join the house</h2>
 <p>Use your phone or computer as a remote, add your own music or films, and help choose what's next. No app, account or cloud connection needed.</p>
@@ -2529,7 +2656,6 @@ html.sc-boot #scBoot{visibility:visible}
 __SC_ROOM_NAV__
 <section id="homePanel" aria-labelledby="homeHeading">
 <div class="room-heading"><div class="home-room-title"><h2 id="homeHeading" tabindex="-1">Your room</h2><a id="roomRenameLink" href="#roomNameForm" hidden>Rename</a></div><span class="home-lead"><span id="joinedAs" aria-live="polite"></span> · <a href="#nameForm">Change my display name</a></span></div>
-<div id="homeInviteSlot"></div>
 __SC_ROOM_GLANCE__
 <dialog id="subtitlesDialog" aria-labelledby="subtitlesHeading">
 <h2 id="subtitlesHeading">Subtitles</h2>
@@ -2550,11 +2676,6 @@ __SC_ROOM_GLANCE__
 <form method="dialog"><button type="submit" class="secondary">Done</button></form>
 </dialog>
 <div class="home-workspace"><div class="home-player-column">
-<section id="quickCastCard" aria-labelledby="quickCastHeading">
-<h2 id="quickCastHeading">Cast or add media</h2>
-<div class="actions"><button id="uploadCastNow" class="primary-action" type="button" aria-describedby="quickCastStatus">Choose a file to cast</button><a href="#screensPanel" id="homeChooseScreen">Choose a TV or speaker</a><a href="#uploadCard" id="quickQueueUpload">Add media to Up Next</a></div>
-<p id="quickCastStatus" class="field-hint" role="status" aria-live="polite">Choose a file first. SmoothCast asks you to confirm a screen before sending it.</p>
-</section>
 <section id="playback" aria-labelledby="playbackHeading">
 <div class="room-heading"><h2 id="playbackHeading" tabindex="-1">Now Playing</h2><span id="state" class="muted">—</span></div>
 <p id="recoveryBanner" role="status" aria-live="polite" hidden></p><p id="title" class="big">Nothing playing</p><p id="idleHint" class="field-hint">Nothing is playing yet. Choose something under Find something to play.</p><p id="nowDetails" class="muted" hidden></p><p id="receiver">Playing on: —</p>
@@ -2571,13 +2692,19 @@ __SC_ROOM_GLANCE__
 <details class="help np-diagnostics"><summary>Playback activity</summary><ol id="activityLog" aria-label="Activity" aria-live="off"></ol></details>
 <details class="help np-diagnostics"><summary>Explain playback controls</summary><div class="help-body"><p><strong>Play / pause</strong> resumes or pauses the TV or speaker. <strong>Stop</strong> ends its current playback. <strong>Previous</strong> and <strong>Next</strong> change what everybody hears or sees.</p><p><strong>Seek</strong> changes the current position without changing the shared queue. If a control is dimmed, the TV or speaker is not ready or cannot do that.</p></div></details>
 </section>
+<section id="quickCastCard" aria-labelledby="quickCastHeading">
+<h2 id="quickCastHeading">Cast or add media</h2>
+<div class="actions"><button id="uploadCastNow" class="primary-action" type="button" aria-describedby="quickCastStatus">Choose a file to cast</button><a href="#screensPanel" id="homeChooseScreen">Choose a TV or speaker</a><a href="#uploadCard" id="quickQueueUpload">Add media to Up Next</a></div>
+<p id="quickCastStatus" class="field-hint" role="status" aria-live="polite">Choose a file first. SmoothCast asks you to confirm a screen before sending it.</p>
+</section>
 <div class="home-actions" role="group" aria-label="Quick actions">
-<a class="home-action" id="homeUpload" href="#uploadCard" title="Send a file from this phone or computer to the room"><span class="home-icon" aria-hidden="true">⬆</span><strong>Upload or transfer</strong><span>Send a file from this device</span></a>
-<a class="home-action" id="homeYoutube" href="#queuePanel" data-home-link="youtube" title="Open the add-link box to paste a YouTube video URL"><span class="home-icon" aria-hidden="true">▶</span><strong>Cast a YouTube link</strong><span>Paste a YouTube video URL</span></a>
-<a class="home-action" id="homeMagnet" href="#queuePanel" data-home-link="magnet" title="Open the add-link box to paste a magnet link"><span class="home-icon" aria-hidden="true">🧲</span><strong>Cast a magnet link</strong><span>Paste a torrent magnet link</span></a>
-<a class="home-action" id="homeFind" href="#findPanel" title="Search the house libraries and YouTube"><span class="home-icon" aria-hidden="true">🔍</span><strong>Find something</strong><span>Search the house and YouTube</span></a>
+<a class="home-action" id="homeUpload" href="#uploadCard" title="Send a file from this phone or computer to the room"><span class="home-icon" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M4 20h16"/></svg></span><strong>Upload or transfer</strong><span>Send a file from this device</span></a>
+<a class="home-action" id="homeYoutube" href="#queuePanel" data-home-link="youtube" title="Open the add-link box to paste a YouTube video URL"><span class="home-icon" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><rect x="3" y="5" width="18" height="14" rx="4"/><path d="m10 9 5 3-5 3z"/></svg></span><strong>Cast a YouTube link</strong><span>Paste a YouTube video URL</span></a>
+<a class="home-action" id="homeMagnet" href="#queuePanel" data-home-link="magnet" title="Open the add-link box to paste a magnet link"><span class="home-icon" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><path d="M10 14a4 4 0 0 0 5.7 0l3-3A4 4 0 0 0 13 5.3l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3A4 4 0 0 0 11 18.7l1-1"/></svg></span><strong>Cast a magnet link</strong><span>Paste a torrent magnet link</span></a>
+<a class="home-action" id="homeFind" href="#findPanel" title="Search the house libraries and YouTube"><span class="home-icon" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg></span><strong>Find something</strong><span>Search the house and YouTube</span></a>
 </div></div>
 </div>
+<div id="homeInviteSlot"></div>
 <div class="home-grid">
 <details class="home-card"><summary>In the room</summary><div id="homePeople" class="participants"></div><div class="quick-links"><a href="#peoplePanel">See everyone</a></div></details>
 </div>
@@ -2588,7 +2715,6 @@ __SC_ROOM_GLANCE__
 <section id="queuePanel" aria-labelledby="queueHeading"><div class="room-heading"><h2 id="queueHeading" tabindex="-1">Shared Up Next</h2><span id="queueCount" class="muted"></span></div>
 <div class="quick-links"><a href="#meshPanel" id="queueMeshLink" hidden>Mesh targets</a></div>
 <div class="contribute" aria-labelledby="contributeHeading"><h3 id="contributeHeading">Add something to play</h3><p class="field-hint">Choose a file, paste a link or find media. Up Next keeps current playback uninterrupted.</p><div class="queue-add-links"><a href="#uploadCard" id="openUploadEntry"><strong>Choose files</strong><span>From your phone or computer</span></a><a href="#linkAcquisition" id="openLinkAcquisition"><strong>Paste a video link</strong><span>YouTube or magnet</span></a><a href="#findPanel" id="openFindEntry"><strong>Find media</strong><span>Shared libraries and YouTube</span></a></div></div>
-<p class="section-desc">Choose <strong>Play now</strong> to request immediate room playback, or <strong>Next</strong> to put an item first in line without stopping the current film. Everyone here can reorder or remove waiting items.</p>
 <p id="queueFeedback" class="field-hint" role="status" aria-live="polite">Queue changes appear here once the SmoothCast computer accepts them.</p>
 
 <div class="queue-toolbar" role="group" aria-label="Manage shared queue selection">
@@ -2602,7 +2728,6 @@ __SC_ROOM_GLANCE__
 </div>
 <div class="queue-transfer-summary" aria-label="Room file transfers">
 <div><strong>File transfers</strong><p id="queueTransferSummary" class="field-hint" role="status" aria-live="polite">No active uploads</p></div><a href="#uploadCard">Upload controls</a></div>
-<p class="field-hint">Drop media files into this pane to select them for upload. Drag a queued title to reorder it, or use the Earlier and Later buttons.</p>
 <ul id="queue" aria-label="Shared Up Next queue" tabindex="-1"><li class="empty">Up Next is empty. Find something to play and add it; everyone in the room will see it.</li></ul>
 <section id="queueIncomingPanel" aria-labelledby="queueIncomingHeading" hidden><h3 id="queueIncomingHeading">Incoming media</h3><ul id="queueIncomingRows" aria-label="Files arriving before queue acceptance"></ul><p class="field-hint">Files appear here immediately, then move into playback or Up Next when accepted.</p></section>
 <section id="libraryCopiesPanel" aria-labelledby="libraryCopiesHeading" hidden><h3 id="libraryCopiesHeading">Shared-library transfers</h3><ul id="libraryCopyRows" aria-label="Shared library transfer activity"></ul></section>
@@ -2654,7 +2779,7 @@ __SC_ROOM_GLANCE__
 <p id="linkFeedback" class="field-hint" role="status" aria-live="polite"></p>
 <section id="linkJobPanel" aria-labelledby="linkJobsHeading" hidden><h4 id="linkJobsHeading">Downloads</h4><ul id="linkJobs" aria-label="Room downloads"></ul></section>
 </details>
-<details class="help"><summary>What do the queue buttons mean?</summary><div class="help-body"><p><strong>Vote</strong> shows you want this item played; it does not automatically reorder the queue. <strong>Play now</strong> starts the item on the TV or speaker; <strong>Next</strong> moves it to be played after the current item.</p><p><strong>↑ / ↓</strong> move a waiting item earlier or later. <strong>×</strong> removes it from Up Next. <strong>Clear Up Next</strong> empties waiting items without stopping the currently playing item.</p><p>If someone else edits the queue at the same time, SmoothCast refreshes before letting you retry.</p></div></details>
+<details class="help"><summary>What do the queue buttons mean?</summary><div class="help-body"><p><strong>Vote</strong> shows you want this item played; it does not automatically reorder the queue. <strong>Play now</strong> starts the item on the TV or speaker; <strong>Next</strong> moves it to be played after the current item.</p><p><strong>↑ / ↓</strong> move a waiting item earlier or later. <strong>×</strong> removes it from Up Next. <strong>Clear Up Next</strong> empties waiting items without stopping the currently playing item.</p><p>Drag a queued title to reorder it, and drop media files anywhere in this pane to choose them for upload. Everyone here can reorder or remove waiting items.</p><p>If someone else edits the queue at the same time, SmoothCast refreshes before letting you retry.</p></div></details>
 </section>
 <p id="errorDash" role="status" aria-live="polite"></p>
 <section id="findPanel" aria-labelledby="findHeading"><div class="find-intro"><h2 id="findHeading" tabindex="-1">Find something to play</h2><a href="#queuePanel">View Up Next</a></div>
@@ -2680,8 +2805,7 @@ __SC_ROOM_GLANCE__
 <div id="people" class="participants"></div>
 <details class="help"><summary>Who can see my name and actions?</summary><div class="help-body"><p>Your display name and activity such as joining, voting and queue changes can be seen by people in this shared room. Only you can change your display name.</p></div></details>
 </section>
-<section id="advancedPanel" aria-labelledby="roomSettingsHeading"><h2 id="roomSettingsHeading" tabindex="-1">Settings</h2><p>Change your room name here. Lock-screen controls and keeping this display awake affect only this browser. The room host can also change every playback, sound, appearance and update preference below; guests see them read-only.</p><ul class="settings-scope-list" aria-label="Settings and where they apply"><li><strong>Your profile:</strong> your display name in this room.</li><li><strong>This browser:</strong> lock-screen controls and keeping this display awake.</li><li><strong>Everyone in this room:</strong> audio normalisation.</li><li><strong>Room host only:</strong> rename the room and change the playback, sound, appearance and update preferences below.</li></ul><section id="hostStorageReadout" aria-labelledby="hostStorageHeading" hidden><h3 id="hostStorageHeading">Upload storage on this computer</h3><p>New room uploads are saved in <code id="hostStoragePath"></code>.</p></section><p>Every desktop Preference is available to the room host; guests see this read-only map. Host file locations stay on the computer.</p><div class="preference-catalog">__SC_SETTINGS_CATALOG__</div>
-<div class="advanced-grid">
+<section id="advancedPanel" aria-labelledby="roomSettingsHeading"><h2 id="roomSettingsHeading" tabindex="-1">Settings</h2><ul class="settings-scope-list" aria-label="Settings and where they apply"><li><strong>Your profile:</strong> your display name in this room.</li><li><strong>This browser:</strong> lock-screen controls and keeping this display awake.</li><li><strong>Everyone in this room:</strong> audio normalisation.</li><li><strong>Room host only:</strong> rename the room and change the playback, sound, appearance and update preferences below.</li></ul><div class="advanced-grid">
 <section aria-labelledby="profileHeading"><h3 id="profileHeading">Your profile</h3><p class="field-hint">Your display name is shown to people in this room. Changing it does not change the room name.</p><form id="nameForm"><label for="displayName">Your display name</label><div class="actions"><input id="displayName" maxlength="40" autocomplete="nickname" aria-describedby="profileStatus" required><button id="saveDisplayName" class="secondary" type="submit">Update name</button></div><p id="profileStatus" class="field-hint" role="status" aria-live="polite"></p></form></section>
 <section aria-labelledby="phoneHeading"><h3 id="phoneHeading">This browser only</h3>
 <label class="toggle"><input id="lockControls" type="checkbox" checked><span><strong>Lock-screen controls</strong><span class="field-hint" style="display:block">Use play, pause and skip from your phone's lock screen or headphones while this page is open.</span></span></label>
@@ -2694,7 +2818,8 @@ __SC_ROOM_GLANCE__
 <label class="toggle"><input id="musicAutogain" type="checkbox"><span><strong>Normalise audio-only tracks</strong><span class="field-hint" style="display:block">Reduce big volume differences between tracks. Existing programme or album normalisation takes precedence.</span></span></label>
 <details class="help"><summary>Audio normalisation details</summary><div class="help-body"><p>Targets -16 LUFS with a -1.5 dBTP true-peak ceiling. This applies to music and other audio-only playback when the SmoothCast computer supports it.</p></div></details>
 </section>
-</div></section>
+</section></div>
+<section id="hostStorageReadout" aria-labelledby="hostStorageHeading" hidden><h3 id="hostStorageHeading">Upload storage on this computer</h3><p>New room uploads are saved in <code id="hostStoragePath"></code>.</p></section><p>Every desktop Preference is available to the room host; guests see this read-only map. Host file locations stay on the computer.</p><div class="preference-catalog">__SC_SETTINGS_CATALOG__</div></section>
 <section id="meshPanel" aria-labelledby="meshTitle"><h2 id="meshTitle" tabindex="-1">Mesh</h2><p class="section-desc">Live room and network activity, transfers, playback targets, connected computers and mesh health in one place.</p><p id="meshAvailability" class="field-hint" role="status">Checking mesh availability…</p><section id="localLivePanel" aria-labelledby="localLiveHeading"><h2 id="localLiveHeading" tabindex="-1">This room · live activity</h2><p class="section-desc">Local activity remains available even when the mesh service is offline.</p><div class="advanced-grid"><section aria-labelledby="livePlaybackHeading"><h3 id="livePlaybackHeading">Current playback</h3><p id="liveRoomTarget">TV or speaker status unavailable</p><p id="liveRoomPlayback">Playback state unavailable</p><div class="quick-links"><a href="#playback">Playback controls</a><a href="#queuePanel">Shared queue</a><a href="#uploadCard">Transfer monitor</a></div></section><section aria-label="Recent room activity"><h3 style="margin:18px 0 8px;font-size:1rem">Recent activity</h3><label for="activityFilter" class="muted">Show</label> <select id="activityFilter" aria-controls="activity"><option value="all">Everything</option><option value="playback">Playback</option><option value="queue">Up Next</option><option value="people">People</option><option value="problems">Problems</option></select><p id="activityEmpty" class="muted" hidden>Nothing here yet for this filter.</p><div id="activity" class="activity" role="log" aria-live="polite" aria-relevant="additions" aria-label="Room activity"></div></section><section aria-labelledby="peerHeading"><h3 id="peerHeading">Other SmoothCast computers</h3><p class="section-desc">Open another SmoothCast computer's room to switch to it. It has its own House PIN and settings; seeing it here does not give you access.</p><ul id="peers"><li class="empty">No other SmoothCast computers found</li></ul></section>
 <section id="networkActivity" aria-labelledby="networkHeading"><h3 id="networkHeading">On your network</h3><p class="section-desc">Shows what is playing on other TVs and speakers in your home, updated every 15 seconds. Nothing here controls them.</p><p id="networkActivitySummary" class="muted" role="status" aria-live="polite">Looking for other TVs and speakers…</p><ul id="networkActivityRows"><li>Nothing is playing on other TVs or speakers</li></ul></section>
 </div></section><!--SC_MESH_DETAILS--></section></div>
