@@ -751,14 +751,27 @@ class CommandProvider:
         return {kind: row["enabled_by_owner"] and not row["missing"]
                 for kind, row in self.readiness().items()}
 
+    def _search_verified(self, kind: str, name: str, executable: str | None) -> bool:
+        # Discovery is read-only HTTPS work; it need not have a torrent
+        # peer-capable engine or a media probe. Keep the owner and isolation
+        # gates independent from download capability.
+        if (kind not in self.kinds or not self._platform_supported()
+                or not self.launcher or not executable):
+            return False
+        import link_sandbox_probe
+        return link_sandbox_probe.is_verified(self.launcher, {name: executable})
+
+    def search_available(self) -> bool:
+        return self._search_verified("youtube", "yt-dlp", self.tools["youtube"])
+
     def search_youtube(self, value: object, cancelled) -> list[dict]:
         text = _search_text(value)
-        if not self.capabilities().get("youtube"):
+        if not self.search_available():
             raise LinkError(503, guest_messages.YOUTUBE_OFF)
         return _youtube_search_command(self.launcher, str(self.tools["youtube"]), text, cancelled)
 
     def magnet_search_available(self) -> bool:
-        return bool(self.archive_curl and self.capabilities().get("magnet"))
+        return self._search_verified("magnet", "curl", self.archive_curl)
 
     def search_magnets(self, value: object, cancelled) -> list[dict]:
         if not isinstance(value, str) or not 3 <= len(value.strip()) <= 200:
