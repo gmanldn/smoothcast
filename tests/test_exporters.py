@@ -80,13 +80,15 @@ def test_xspf_reader_refuses_entity_declarations(tmp_path):
 
 def test_cli_exports_from_the_user_config_without_gtk(tmp_path, monkeypatch, capsys):
     import room_checkpoint
-    config_dir = tmp_path / "xdg/cast-control"
+    import paths
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    monkeypatch.setenv("APPDATA", str(tmp_path / "xdg"))  # the Windows config root
+    config_dir = paths.config_dir()
     config_dir.mkdir(parents=True)
     (config_dir / "config.json").write_text(json.dumps(CONFIG), encoding="utf-8")
     item = tmp_path / "film.mkv"
     item.write_bytes(b"x")
     room_checkpoint.write_checkpoint(config_dir / "room-checkpoint.json", [str(item)])
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
     assert exporters.main(["--to", str(tmp_path / "out")]) == 0
     assert "Exported 1 queued item(s)" in capsys.readouterr().out
     assert exporters.read_m3u8(tmp_path / "out/queue.m3u8") == [str(item)]

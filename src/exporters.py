@@ -16,6 +16,7 @@ from pathlib import Path
 import re
 import sys
 from urllib.parse import quote, unquote, urlparse
+from urllib.request import url2pathname
 from xml.etree import ElementTree
 
 import cache_policy
@@ -90,7 +91,7 @@ def read_xspf(path: Path) -> list[str]:
     for node in root.iter(f"{{{XSPF_NS}}}location"):
         text = (node.text or "").strip()
         parsed = urlparse(text)
-        result.append(unquote(parsed.path) if parsed.scheme == "file" else unquote(text))
+        result.append(url2pathname(parsed.path) if parsed.scheme == "file" else unquote(text))
     return result
 
 
