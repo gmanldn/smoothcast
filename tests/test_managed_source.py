@@ -29,8 +29,8 @@ def origin(tmp_path):
     work.mkdir()
     run(work, "init", "-q", "-b", "develop")
     (work / "src").mkdir()
-    (work / "src" / "version.py").write_text("PATCH = 1\n", encoding="utf-8")
-    (work / "src" / "a.py").write_text("x = 1\n", encoding="utf-8")
+    (work / "src" / "version.py").write_bytes(b"PATCH = 1\n")  # LF on every OS
+    (work / "src" / "a.py").write_bytes(b"x = 1\n")
     run(work, "add", "-A")
     run(work, "commit", "-qm", "one")
     bare = tmp_path / "origin.git"
@@ -87,7 +87,8 @@ def test_malformed_commit_is_refused(checkout):
     assert managed_source.signed_provenance(checkout, "not-a-sha") is False
 
 
-@pytest.mark.skipif(shutil.which("gpg") is None, reason="gpg is not installed")
+@pytest.mark.skipif(shutil.which("gpg") is None or sys.platform == "win32",
+                    reason="needs a native POSIX gpg (Windows gpg is MSYS-pathed)")
 def test_signed_commit_passes_the_keyring_trust_policy(request, checkout, monkeypatch):
     # gpg-agent binds a Unix socket inside GNUPGHOME; macOS temp paths exceed the
     # ~104-byte socket path limit, so keep this home short.
