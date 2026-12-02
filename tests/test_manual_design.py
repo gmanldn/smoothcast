@@ -34,15 +34,20 @@ def test_manual_markers_are_editorial_and_guide_only():
     assert len(reference["chapters"]) >= 17
 
 
-def test_root_manual_link_targets_canonical_pdf():
-    alias = ROOT / "Manual.pdf"
-    canonical = ROOT / "docs" / "SmoothCast_Manual.pdf"
-    assert canonical.is_file()
-    # Windows checkouts with core.symlinks=false materialise a link as text.
-    if alias.is_symlink():
-        assert alias.resolve() == canonical.resolve()
-    else:
-        assert alias.read_text(encoding="utf-8") == "docs/SmoothCast_Manual.pdf"
+def test_manual_pdf_is_canonical_and_tree_has_no_links():
+    # The self-updater refuses archives containing links (setup/managed_archive.py),
+    # so a tracked symlink such as a root Manual.pdf alias blocks every update (#2295).
+    assert (ROOT / "docs" / "SmoothCast_Manual.pdf").is_file()
+    assert not (ROOT / "Manual.pdf").exists() and not (ROOT / "Manual.pdf").is_symlink()
+    import subprocess
+    try:
+        listing = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-s"],
+                                 capture_output=True, text=True, check=True, timeout=30).stdout
+    except (OSError, subprocess.SubprocessError):
+        return  # not a git checkout (e.g. an installed generation)
+    links = [line.split("\t", 1)[1] for line in listing.splitlines()
+             if line.startswith(("120000 ", "160000 "))]
+    assert not links, f"tracked links/gitlinks break self-update archives: {links}"
 
 
 def test_complete_manual_html_renders_without_pdf_dependencies():
