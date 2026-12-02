@@ -1722,3 +1722,83 @@ def test_finish_retries_stale_pending_pr_without_releasing_on_conflict(monkeypat
     assert agent.cmd_finish(args) == 4
     assert len(calls) == 1 and calls[0].skip_checks and calls[0].next == "more work"
     assert "pending_pr" in task
+
+
+def test_queued_ship_preserves_source_and_recovers_exact_merge(monkeypatch, tmp_path):
+    remote, coordinator, worker = seed_git(tmp_path)
+    monkeypatch.setattr(agent, "ROOT", worker)
+    task = ticket(worker)
+    branch = task["branch"]
+    monkeypatch.setattr(agent, "private_task", lambda: task)
+    monkeypatch.setattr(agent, "gh", lambda *args: {"state": "open"})
+    monkeypatch.setattr(agent, "ensure_live_task_claim", lambda task: True)
+    monkeypatch.setattr(agent, "persist_private_task", lambda task: True)
+    monkeypatch.setattr(agent, "complete_ticket_pr", lambda *args: pytest.fail("independent merge"))
+    commit(worker, "queued.txt", "source\n")
+    source = run(worker, "rev-parse", "HEAD")
+    state = {"number": 9, "headRefName": branch, "headRefOid": source,
+             "baseRefName": "develop", "isCrossRepository": False,
+             "isDraft": False, "state": "OPEN", "labels": [], "autoMergeRequest": None}
+    created = []
+    labels = []
+    handovers = []
+
+    def fake(*args):
+        cmd = args[:2]
+        if cmd == ("pr", "list"):
+            payload = [] if not created else [{"number": 9, "headRefOid": source}]
+        elif cmd == ("pr", "create"):
+            assert task["pending_pr"]["sha"] == source
+            assert run(remote, "rev-parse", f"refs/heads/{branch}") == source
+            created.append(9)
+            return subprocess.CompletedProcess(args, 0, "https://example.invalid/pull/9", "")
+        elif cmd == ("pr", "view"):
+            payload = state
+        elif cmd == ("pr", "edit"):
+            assert task["pending_pr"]["pr"] == 9
+            labels.append(9)
+            state["labels"] = [{"name": agent.QUEUE_LABEL}]
+            return subprocess.CompletedProcess(args, 0, "", "")
+        else:
+            pytest.fail(f"unexpected GH call: {args}")
+        return subprocess.CompletedProcess(args, 0, json.dumps(payload), "")
+
+    monkeypatch.setattr(agent, "gh_cli", fake)
+    monkeypatch.setattr(agent, "publish_ship_handover",
+                        lambda *args: handovers.append(args) or len(handovers) > 1)
+    args = agent.build_parser().parse_args(["ship", "--queue", "--skip-checks"])
+    assert agent.cmd_ship(args) == 7
+    assert run(worker, "rev-parse", "HEAD") == source
+    assert "PATCH = 51" in run(worker, "show", "HEAD:src/version.py")
+    assert agent.cmd_ship(agent.build_parser().parse_args(["ship"])) == 7
+    assert created == labels == [9]
+    # A distinct coordinator allocates the version and integrates the source.
+    base = run(coordinator, "rev-parse", "HEAD")
+    run(coordinator, "fetch", "-q", "origin", branch)
+    run(coordinator, "checkout", "-qb", "allocation", "FETCH_HEAD")
+    head = agent.ship_patch.assign_shipment_patch(coordinator, base)
+    run(coordinator, "push", "-q", "origin", f"HEAD:{branch}")
+    run(coordinator, "checkout", "-q", "develop")
+    run(coordinator, "merge", "--no-ff", "-qm", "Merge queued PR (Refs #584)", head)
+    merge = run(coordinator, "rev-parse", "HEAD")
+    run(coordinator, "push", "-q", "origin", "develop")
+    state.update(state="MERGED", headRefOid=head, mergeCommit={"oid": merge})
+    # A failed handover after local fast-forward must be retryable.
+    assert agent.cmd_ship(args) == 7
+    assert run(worker, "rev-parse", "HEAD") == merge
+    assert task["pending_pr"]["merge_sha"] == merge
+    assert agent.cmd_ship(args) == 0
+    assert "pending_pr" not in task
+    assert len(handovers) == 2 and all(row[1] == merge for row in handovers)
+    assert "integrated tree UNVERIFIED" in handovers[-1][3]
+    assert "PATCH = 52" in run(worker, "show", "HEAD:src/version.py")
+
+
+def test_queued_receipt_never_enters_legacy_reallocation(monkeypatch):
+    task = {"issue": 584, "branch": "sc/issue-584-queue",
+            "pending_pr": {"queued": True, "sha": "a" * 40, "pr": 9}}
+    monkeypatch.setattr(agent, "private_task", lambda: task)
+    monkeypatch.setattr(agent, "git", lambda *args, **kw: task["branch"])
+    monkeypatch.setattr(agent, "resume_queued_shipment", lambda t: 7)
+    monkeypatch.setattr(agent, "resume_pending_shipment", lambda t: pytest.fail("legacy reallocation"))
+    assert agent.cmd_ship(agent.build_parser().parse_args(["ship"])) == 7
