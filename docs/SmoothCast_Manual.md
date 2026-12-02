@@ -1,5 +1,7 @@
 # SmoothCast Manual
 
+**Media Engineered Beautifully - Automatically**
+
 **Product guide and technical reference | develop v2.3.11 | 27 November 2026**
 
 Source snapshot: [38270735f2092089f58a34e1100d45923ac07410](https://github.com/gmanldn/smoothcast/commit/38270735f2092089f58a34e1100d45923ac07410). PDF: [SmoothCast_Manual.pdf](SmoothCast_Manual.pdf). This manual replaces the supplied v2.0.8 brochure as an expanded guide. Implementation is not equivalent to native qualification.
@@ -8,7 +10,7 @@ Source snapshot: [38270735f2092089f58a34e1100d45923ac07410](https://github.com/g
 
 ### A better way to enjoy media
 
-*Play it. Improve it. Cast it. Let the whole room join in.*
+*Media Engineered Beautifully - Automatically*
 
 **The difference**
 
