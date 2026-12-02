@@ -21,6 +21,7 @@ ALLOWED = {
     "mesh_acquisition_transfer.py": 0,
     "mesh_http.py": 0,
     "portal.py": 0,
+    "portal_dispatch.py": 1,  # the single room-owner thread; deliberate, not a task pool
     "shutdown_plan.py": 0,
     "streamer.py": 0,
     "supervisor.py": 0,
