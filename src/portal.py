@@ -4078,7 +4078,7 @@ function renderMagnetSettings(data){
   $("magnetSettingWebtorrent").checked=policy.webtorrent;
   $("magnetSettingDht").checked=policy.dht;
   $("magnetSettingLimit").value=String(policy.result_limit);
-  $("magnetSettingTrackers").value=policy.trackers.join("\\n");
+  $("magnetSettingTrackers").value=policy.trackers.join("\n");
   for(const [key,id] of [["archive","magnetHealthArchive"],["webtorrent","magnetHealthWebtorrent"]]){
     const row=health[key];if(!row){$(id).textContent="";continue}
     const when=row.last_success?new Date(row.last_success*1000).toLocaleString():"Not yet verified";
@@ -4104,7 +4104,7 @@ $("magnetSettingsForm").addEventListener("submit",async event=>{
   save.disabled=true;status.textContent="Saving magnet settings…";
   const policy={archive:$("magnetSettingArchive").checked,webtorrent:$("magnetSettingWebtorrent").checked,
     dht:$("magnetSettingDht").checked,result_limit:Number($("magnetSettingLimit").value),
-    trackers:$("magnetSettingTrackers").value.split(/\\r?\\n/).map(s=>s.trim()).filter(Boolean)};
+    trackers:$("magnetSettingTrackers").value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean)};
   try{
     const data=await post("/api/settings/magnets",policy);
     if(session===csrf&&lastRoom?.can_rename===true){renderMagnetSettings(data);status.textContent="Saved. Applies to new searches and acquisitions on this computer."}

@@ -88,7 +88,7 @@ MAX_TRACKERS = 8
 MAX_RESULTS = 8
 DEFAULT_POLICY = {"archive": True, "webtorrent": True, "dht": True,
                   "result_limit": MAX_RESULTS, "trackers": []}
-_HOST = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}\\Z", re.ASCII)
+_HOST = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\Z", re.ASCII)
 
 
 def validate_policy(value: object) -> dict:
@@ -108,7 +108,7 @@ def validate_policy(value: object) -> dict:
     for item in raw:
         if (not isinstance(item, str) or not 1 <= len(item) <= 256
                 or any(ord(c) <= 32 or ord(c) >= 127 for c in item)
-                or any(c in item for c in (",", "\\\\", "%", "@", "?", "#"))):
+                or any(c in item for c in (",", "\\", "%", "@", "?", "#"))):
             raise ValueError("Use public HTTPS tracker announce URLs without credentials or parameters.")
         try:
             url = urlsplit(item)

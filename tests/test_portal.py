@@ -2379,3 +2379,33 @@ def test_request_reclaims_stale_uploads_for_a_long_running_host(tmp_path):
         assert not stale.exists()
     finally:
         rig.close()
+
+
+def test_magnet_settings_are_host_only_csrf_validated_and_persistent(rig, tmp_path, monkeypatch):
+    monkeypatch.setattr(portal.magnet_sources.paths, "state_dir", lambda: tmp_path)
+    host_token, host_csrf, _ = rig.server.login("127.0.0.1", PIN, "Host")
+    guest_token, guest_csrf, _ = rig.server.login("127.0.0.2", PIN, "Guest")
+    host_cookie = f"sc_portal_session={host_token}"
+    guest_cookie = f"sc_portal_session={guest_token}"
+    origin = f"http://{rig.host}"
+    path = "/api/settings/magnets"
+    policy = {**portal.magnet_sources.DEFAULT_POLICY, "result_limit": 3,
+              "trackers": ["https://tracker.example.org/announce"]}
+    status, _, _ = rig.request("GET", path, cookie=guest_cookie)
+    assert status == 403
+    status, _, _ = rig.request("POST", path, policy, cookie=guest_cookie,
+                               csrf=guest_csrf, origin=origin)
+    assert status == 403
+    status, _, _ = rig.request("POST", path, policy, cookie=host_cookie, origin=origin)
+    assert status == 403
+    status, body, _ = rig.request("GET", path, cookie=host_cookie)
+    assert status == 200 and decode(body)["policy"] == portal.magnet_sources.DEFAULT_POLICY
+    status, _, _ = rig.request("POST", path, {**policy, "trackers": ["https://127.0.0.1/announce"]},
+                               cookie=host_cookie, csrf=host_csrf, origin=origin)
+    assert status == 400
+    status, body, _ = rig.request("POST", path, policy, cookie=host_cookie,
+                                  csrf=host_csrf, origin=origin)
+    assert status == 200 and decode(body)["policy"] == policy
+    status, body, _ = rig.request("GET", path, cookie=host_cookie)
+    assert status == 200 and decode(body)["policy"] == policy
+    assert set(decode(body)["health"]) == {"archive", "webtorrent"}
