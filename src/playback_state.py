@@ -327,7 +327,7 @@ _FORMAT_NAMES = {
 }
 
 
-def external_details(info: dict | None) -> str:
+def external_details(info: dict | None, *, length_label: str | None = None) -> str:
     """One-line "what is this" for media we did not start: format, kind, length, source.
 
     Metadata only; the content URL is reduced to a public host name (never a
@@ -345,7 +345,7 @@ def external_details(info: dict | None) -> str:
     width, height = meta.get("width"), meta.get("height")
     if type(width) is int and type(height) is int and width > 0 and height > 0:
         parts.append(f"{width}×{height}")
-    parts.append(external_length_label(info))
+    parts.append(length_label or external_length_label(info))
     app = info.get("display_name")
     if isinstance(app, str) and app.strip():
         parts.append(app.strip()[:40])
