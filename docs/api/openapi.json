@@ -57,6 +57,7 @@
               "color_scheme",
               "density",
               "direct",
+              "external_duration_lookup",
               "house_pin_enabled",
               "idle_join_slate",
               "keep_streaming",
