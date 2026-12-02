@@ -1,5 +1,9 @@
 # What makes SmoothCast different
 
+**Media Engineered Beautifully - Automatically** — the canonical SmoothCast product tagline.
+
+Use this exact spelling, capitalisation and punctuation across the splash screen, WebGUI, manual and product documentation.
+
 SmoothCast aims to be the tool you reach for to **play media on every screen in
 the house and let everyone in the room take part**. This page states the
 promise, the guarantees behind it and the honest limits today.

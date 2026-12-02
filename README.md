@@ -1,5 +1,7 @@
 # SmoothCast
 
+**Media Engineered Beautifully - Automatically**
+
 A modern GTK4/libadwaita Chromecast companion with live compressor metering, dialogue auto-fix, and zero flicker.
 
 ## Why SmoothCast
