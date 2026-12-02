@@ -23,10 +23,40 @@ def wrapper_path() -> Path:
     return paths.config_dir() / "link-sandbox"
 
 
+def _wrapper_body() -> str:
+    """Bind the wrapper to the current policy, interpreter and sandbox binary."""
+    bwrap = shutil.which("bwrap")
+    if not bwrap:
+        raise FileNotFoundError("bubblewrap is missing")
+    binary = Path(bwrap).resolve(strict=True)
+    policy = hashlib.sha256()
+    for source in (_SCRIPT, _SCRIPT.parent.parent / "src" / "link_egress.py", binary):
+        policy.update(str(source).encode("utf-8"))
+        policy.update(b"\0")
+        policy.update(hashlib.sha256(source.read_bytes()).digest())
+    return (f"#!/bin/sh\n# SmoothCast policy {policy.hexdigest()}\n"
+            f"exec {shlex.quote(sys.executable)} {shlex.quote(str(_SCRIPT))} \"$@\"\n")
+
+
+def _matches(path: Path, body: str) -> bool:
+    try:
+        return (path.is_absolute() and not path.is_symlink() and path.is_file()
+                and os.access(path, os.X_OK)
+                and path.stat().st_size == len(body.encode("utf-8"))
+                and path.read_text(encoding="utf-8") == body)
+    except (OSError, UnicodeError):
+        return False
+
+
 def default_launcher() -> str:
-    """The provisioned wrapper if present, executable and absolute, else ''."""
+    """Return only a current bundled launcher, never a stale generation."""
+    if unsupported_reason():
+        return ""
     path = wrapper_path()
-    return str(path) if path.is_absolute() and path.is_file() and os.access(path, os.X_OK) else ""
+    try:
+        return str(path) if _matches(path, _wrapper_body()) else ""
+    except (OSError, UnicodeError):
+        return ""
 
 
 def unsupported_reason() -> str:
@@ -48,16 +78,11 @@ def install() -> tuple[bool, str]:
     path = wrapper_path()
     tmp = None
     try:
-        # Bind cached qualification to the actual bundled policy, not just the
-        # wrapper text. Preserve an unchanged wrapper across room restarts.
-        policy = hashlib.sha256(_SCRIPT.read_bytes() +
-                                (_SCRIPT.parent.parent / "src" / "link_egress.py").read_bytes()).hexdigest()
-        body = (f"#!/bin/sh\n# SmoothCast policy {policy}\n"
-                f"exec {shlex.quote(sys.executable)} {shlex.quote(str(_SCRIPT))} \"$@\"\n")
+        # Preserve the qualification receipt across unchanged room restarts.
+        body = _wrapper_body()
         path.parent.mkdir(parents=True, exist_ok=True)
-        if path.is_file() and not path.is_symlink() and os.access(path, os.X_OK):
-            if path.read_text(encoding="utf-8") == body:
-                return True, str(path)
+        if _matches(path, body):
+            return True, str(path)
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
                                          prefix=".link-sandbox-", delete=False) as handle:
             tmp = Path(handle.name)

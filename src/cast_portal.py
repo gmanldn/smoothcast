@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import guest_messages
-import os
 import pathlib
 import time
 from typing import Any
@@ -39,45 +38,6 @@ def _status_log(message: str) -> None:
         # A GUI can outlive the terminal that launched it. Console output must
         # never abort portal startup, recovery, or shutdown in that case.
         pass
-
-
-def _prepare_room_search(window, current) -> None:
-    """Qualify bundled tools asynchronously and publish into this room only."""
-    if os.environ.get("SMOOTHCAST_TEST_CONTEXT") == "1":
-        return
-    server = current.server
-    provider = getattr(server, "link_readiness_provider", None)
-    if provider is None or not provider.kinds:
-        return
-    import link_acquisition
-    import link_setup
-
-    def publish() -> bool:
-        if (window._closing or window._portal is not current
-                or server.stopping.is_set()):
-            return False
-        if server.link_jobs is None and (provider.search_available()
-                                        or provider.magnet_search_available()
-                                        or any(provider.capabilities().values())):
-            def deliver(owner, path):
-                server.dispatch("queue_add", {"path": str(path), "name": path.name,
-                                             "_portal_source": "link",
-                                             "_portal_auth_key": owner})
-            server.link_jobs = link_acquisition.LinkJobs(
-                server.uploads.root / "link-acquisitions", provider, deliver,
-                server.session_key_active)
-        return False
-
-    def prepare(scope):
-        try:
-            _ok, message = link_setup.prepare_room(provider)
-            _status_log("SmoothCast external search: " + message)
-        except Exception as exc:  # noqa: BLE001 - search cannot block the room
-            _status_log("SmoothCast external search setup failed: " + type(exc).__name__)
-        if not scope.cancelled:
-            GLib.idle_add(publish)
-
-    current._runtime.spawn_daemon("room-search-qualification", current._server_scope, prepare)
 
 
 class PortalController:
@@ -147,10 +107,9 @@ class PortalController:
             )
             w._set_room_join_link(None, "Room unavailable — check network settings")
             return True
-        service = portal_service.PortalService(lambda: w._portal)
+        service = portal_service.PortalService(lambda: w._portal, log=_status_log)
         service.start()
         w._portal_service = service
-        _prepare_room_search(w, w._portal)
         retry.recovered()
         _status_log(f"SmoothCast web GUI: {w._portal.url}")
         entry = entry_name.EntryName(address, w._portal.port)
