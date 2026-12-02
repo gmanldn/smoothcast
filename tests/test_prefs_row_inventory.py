@@ -46,12 +46,16 @@ WEB_ACTIONS = {
     "Restore original colours": "pictureReset",
 }
 
+# Per-film rows served by the web player (needs a playing film): native title -> element id in the page.
+PLAYER_ACTIONS = {
+    "Film audio track": "audioTrackJump",
+    "Embedded subtitle track": "subtitleTrackJump",
+}
+
 # Native rows with no writable web control yet. Delete the entry in the PR that
 # closes the gap. Never add one: new desktop rows must ship with a web control.
 KNOWN_GAPS = {
     "Look up external video duration": "read-only listing only (#2094)",
-    "Film audio track": "per-film audio picker (#2094)",
-    "Embedded subtitle track": "per-film embedded subtitle picker (#2094)",
 }
 
 
@@ -78,7 +82,10 @@ def native_rows() -> set[str]:
 
 def writable_web_titles() -> set[str]:
     html = settings_catalog.web_overview_html()
+    import portal
+    page = portal._HTML
     actions = {title for title, ident in WEB_ACTIONS.items() if ident in html}
+    actions |= {title for title, ident in PLAYER_ACTIONS.items() if f'id="{ident}"' in page}
     return actions | {control["title"] for control in settings_catalog.HOST_CONTROLS.values()}
 
 
