@@ -1,5 +1,4 @@
 """Headless regressions for damaged and oversized room checkpoints."""
-import json
 import sys
 
 import pytest
@@ -29,8 +28,10 @@ def test_escaped_unicode_size_limit_preserves_previous_checkpoint(tmp_path, monk
     old = path.read_bytes()
     item = str(tmp_path / ("\U0001f600" * 40 + ".mkv"))
     (tmp_path / ("\U0001f600" * 40 + ".mkv")).write_bytes(b"media")
-    payload = {"schema_version": rc.SCHEMA_VERSION, "items": [item]}
-    encoded_size = len(json.dumps(payload).encode("utf-8"))
+    # Measure what the writer really emits (it pretty-prints), not a compact re-encoding.
+    scratch = tmp_path / "measure.json"
+    rc.write_checkpoint(scratch, [item])
+    encoded_size = len(scratch.read_bytes())
     monkeypatch.setattr(rc, "MAX_CHECKPOINT_BYTES", encoded_size - 1)
     with pytest.raises(ValueError, match="supported limit"):
         rc.write_checkpoint(path, [item])
