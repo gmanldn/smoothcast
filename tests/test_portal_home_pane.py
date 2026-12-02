@@ -98,7 +98,9 @@ def test_home_glance_names_the_next_queue_item_and_waiting_count():
         pytest.skip("Node.js needed for live Home queue summary check")
     html = portal._HTML
     start = html.index("function renderGlanceQueue(items,total){")
-    end = html.index("\nlet hostSettingsLoaded", start)
+    # The function body closes at the first top-level brace; slicing to a later
+    # marker pulled unrelated page wiring (event listeners) into the harness.
+    end = html.index("\n}\n", start) + 2
     function = html[start:end]
     harness = r"""
 const link={textContent:"",attrs:{},setAttribute(k,v){this.attrs[k]=v},getAttribute(k){return this.attrs[k]??null}};
@@ -138,6 +140,7 @@ def test_home_glance_names_online_people_and_omits_offline_guests():
 const elements={glanceTitle:{textContent:""},glanceWhere:{textContent:""},glanceWho:{textContent:""},title:{textContent:"Movie"},receiver:{textContent:"Playing on: Lounge TV"}};
 const $=id=>elements[id]||null;
 const mediaKindLabel=()=>"";
+const nowPlayingTitle=String;
 const check=(ok,message)=>{if(!ok)throw Error(message)};
 """
     checks = r"""
