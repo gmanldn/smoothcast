@@ -1496,6 +1496,7 @@ class SessionState:
     server_created_at: float = 0.0
     caster_created_at: float = 0.0
     stream_url: str = ""
+    direct_content_id: str = ""  # receiver identity observed at direct LOAD confirmation
     subtitle_delay_ms: int = 0
     audio_delay_ms: int = 0
     aspect_mode: str = "original"
@@ -1623,6 +1624,7 @@ class Session:
 
     def restore(self, state: SessionState) -> None:
         self.state = state
+        self._smoothcast_direct_content_id = state.direct_content_id if state.mode == "direct" else ""
         hls_url = state.stream_url if state.mode == "transcode" else ""
         self._playlist_name, self._segment_pattern = _hls_names_from_url(hls_url)
         self._init_name = _hls_init_from_url(hls_url)
@@ -2803,11 +2805,17 @@ class Session:
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             start_new_session=True, text=True,
         )
+        content_id = ""
+
+        def confirmed(info):
+            nonlocal content_id
+            if not playback_state.direct_session_matches(info, title):
+                return False
+            content_id = playback_state.direct_content_identity(info)
+            return True
+
         self._await_receiver(
-            device,
-            lambda info: playback_state.direct_session_matches(info, title),
-            reject_repeated_idle=True,
-            cancel=cancel,
+            device, confirmed, reject_repeated_idle=True, cancel=cancel,
         )
         if cancel is not None and cancel.is_set():
             raise StreamError("Cast cancelled while waiting for receiver readiness")
@@ -2821,6 +2829,7 @@ class Session:
                 raise StreamError(f"Direct resume seek failed: {message or 'receiver did not seek'}")
         self.state = SessionState(
             file=str(media.path), mode="direct", offset=offset,
+            direct_content_id=content_id,
             duration=media.duration, device=device, title=title,
             audio="original",
             subs=str(subs_file or ""), burn_subs=False,
@@ -2828,4 +2837,5 @@ class Session:
             caster_pid=getattr(self.caster, "pid", 0),
             caster_created_at=process_identity.start_time(getattr(self.caster, "pid", 0)),
         )
+        self._smoothcast_direct_content_id = content_id
         _save_session(self.state)
