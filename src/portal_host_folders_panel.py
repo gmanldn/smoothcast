@@ -27,6 +27,12 @@ _PANEL = r"""<section id="hostFolders" class="preference-map" hidden aria-labell
 <p id="hostSubtitleFileCurrent" class="field-hint"></p>
 <button id="hostSubtitleFileChoose" type="button" class="secondary">Choose file…</button>
 <button id="hostSubtitleFileClear" type="button" class="secondary">Back to Auto</button></section>
+<section aria-label="Playlist settings"><h5>Playlists</h5>
+<p class="field-hint">Load an .m3u playlist into the queue, or save the queue as one. Saving never replaces an existing file.</p>
+<label for="hostPlaylistName">Playlist file name</label>
+<input id="hostPlaylistName" type="text" maxlength="120" value="smoothcast_playlist.m3u">
+<button id="hostPlaylistLoad" type="button" class="secondary">Load playlist…</button>
+<button id="hostPlaylistSave" type="button" class="secondary">Save queue in a folder…</button></section>
 <section aria-label="Storage folder settings"><h5>Buffering &amp; upload storage</h5>
 <p class="field-hint">Where the room keeps guest uploads and progressive-cast buffers.</p>
 <p id="hostStorageCurrent" class="field-hint"></p>
@@ -92,11 +98,11 @@ async function listFolder(path){
     byId("hostFolderRoots").replaceChildren(...d.roots.map(r=>button(r.name,()=>listFolder(r.path))));
     byId("hostFolderEntries").replaceChildren(...d.folders.map(f=>{const li=el("li");li.append(button(f.name,()=>listFolder(f.path)));return li}));
     byId("hostFolderFiles").replaceChildren(...(d.files||[]).map(f=>{const li=el("li");li.append(button(f.name,()=>{const pick=onPick;dlg.close();if(pick)pick(f.path)}));return li}));
-    byId("hostFolderUse").hidden=fileMode;
+    byId("hostFolderUse").hidden=!!fileMode;
     msg.textContent=d.folders.length||(d.files||[]).length?(d.truncated?"Showing the first folders only.":""):"No sub-folders here.";
   }catch(error){msg.textContent=error.message||"Could not list that folder."}
 }
-function choose(title,handler,files){onPick=handler;fileMode=!!files;byId("hostFolderBrowserTitle").textContent=title;dlg.showModal();void listFolder(here)}
+function choose(title,handler,files){onPick=handler;fileMode=files||false;byId("hostFolderBrowserTitle").textContent=title;dlg.showModal();void listFolder(here)}
 byId("hostFolderUp").addEventListener("click",()=>{if(parent)void listFolder(parent)});
 byId("hostFolderCancel").addEventListener("click",()=>dlg.close());
 byId("hostFolderUse").addEventListener("click",()=>{const pick=onPick,path=here;dlg.close();if(pick&&path)pick(path)});
@@ -104,6 +110,14 @@ byId("hostLibraryAdd").addEventListener("click",()=>choose("Choose a library fol
 byId("hostSubtitleAdd").addEventListener("click",()=>choose("Choose a subtitle search folder",path=>run({action:"folders",op:"subtitle_add",path})));
 byId("hostSubtitleFileChoose").addEventListener("click",()=>choose("Choose a subtitle file",path=>run({action:"folders",op:"subtitle_file",path},"Subtitle file selected."),true));
 byId("hostSubtitleFileClear").addEventListener("click",()=>run({action:"folders",op:"subtitle_file_clear"},"Subtitles back to Auto."));
+async function playlist(body,done){
+  status.textContent="Working…";
+  try{const d=await post("/api/update",{action:"playback",...body});const p=d.playlist||{};
+    status.textContent=p.saved?"Saved "+p.saved+".":(done+" "+(p.added||0)+" added"+(p.skipped?", "+p.skipped+" skipped":"")+".")}
+  catch(error){status.textContent=error.message||"Could not do that."}
+}
+byId("hostPlaylistLoad").addEventListener("click",()=>choose("Choose a playlist",path=>playlist({op:"playlist_load",path},"Playlist loaded:"),"playlist"));
+byId("hostPlaylistSave").addEventListener("click",()=>choose("Choose a folder for the playlist",folder=>playlist({op:"playlist_save",folder,name:byId("hostPlaylistName").value})));
 byId("hostStorageChoose").addEventListener("click",()=>choose("Choose buffering & upload storage folder",path=>run({action:"folders",op:"storage_set",path},"Storage folder updated.")));
 byId("hostStorageReset").addEventListener("click",()=>run({action:"folders",op:"storage_reset"},"Storage folder reset to default."));
 async function sync(){

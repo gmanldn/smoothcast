@@ -123,3 +123,42 @@ def test_housekeeping_ops_call_the_same_methods_as_the_desktop_menu():
     with pytest.raises(PortalRequestError):
         _call(guest, op="queue_shuffle")
     assert gcalls == []
+
+
+def test_playlist_load_adds_only_new_entries_and_save_never_overwrites(tmp_path, monkeypatch):
+    import portal_host_folders as hf
+    monkeypatch.setattr(hf.paths, "home", lambda: tmp_path)
+    monkeypatch.setattr(hf, "_MOUNT_ROOTS", ())
+    w, _ = _window()
+    added = []
+    w.queue = ["/films/a.mkv"]
+    w._enqueue = added.extend
+    out = _call(w, op="playlist_load", items=["/films/a.mkv", "/films/b.mkv"], skipped=2)
+    assert added == ["/films/b.mkv"] and out["playlist"] == {"added": 1, "skipped": 2}
+    with pytest.raises(PortalRequestError):
+        _call(w, op="playlist_load", items="nope")
+    saved = _call(w, op="playlist_save", folder=str(tmp_path), name="mine")["playlist"]["saved"]
+    assert saved == "mine.m3u" and (tmp_path / "mine.m3u").is_file()
+    for bad in ({"folder": str(tmp_path), "name": "mine.m3u"},          # exists
+                {"folder": str(tmp_path), "name": "../escape.m3u"},
+                {"folder": str(tmp_path), "name": ".hidden"},
+                {"folder": "/etc", "name": "x.m3u"}):
+        with pytest.raises(PortalRequestError) as refused:
+            _call(w, op="playlist_save", **bad)
+        assert refused.value.status == 400
+    assert not (tmp_path.parent / "escape.m3u").exists()
+    w.queue = []
+    with pytest.raises(PortalRequestError):
+        _call(w, op="playlist_save", folder=str(tmp_path), name="empty")
+
+
+def test_playlist_browse_lists_only_playlists(tmp_path, monkeypatch):
+    import portal_host_folders as hf
+    monkeypatch.setattr(hf.paths, "home", lambda: tmp_path)
+    monkeypatch.setattr(hf, "_MOUNT_ROOTS", ())
+    (tmp_path / "a.m3u").write_text("x")
+    (tmp_path / "b.srt").write_text("x")
+    names = [f["name"] for f in hf.browse(str(tmp_path), files="playlist")["files"]]
+    assert names == ["a.m3u"]
+    with pytest.raises(hf.FolderError):
+        hf.resolve_playlist_file(str(tmp_path / "b.srt"))
