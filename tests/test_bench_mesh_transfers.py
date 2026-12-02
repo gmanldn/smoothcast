@@ -18,7 +18,14 @@ def test_disk_backed_scenario_measures_flush_and_cleans_upload(tmp_path):
     ], cwd=ROOT, timeout=60, capture_output=True, text=True, encoding="utf-8",
         errors="replace")
     # Surface the script's own output: a bare CalledProcessError hides the cause.
-    assert done.returncode == 0, f"bench exited {done.returncode}\n{done.stdout[-1500:]}\n{done.stderr[-3000:]}"
+    # Exit 1 means a measured invariant failed; the details live only in the report file.
+    detail = ""
+    if report_path.exists():
+        runs = json.loads(report_path.read_text(encoding="utf-8")).get("runs", [])
+        detail = json.dumps([{"invariants": r.get("invariants"), "summary": r.get("summary")}
+                             for r in runs], indent=1, default=str)[:3000]
+    assert done.returncode == 0, (
+        f"bench exited {done.returncode}\n{done.stdout[-1500:]}\n{done.stderr[-3000:]}\n{detail}")
 
     report = json.loads(report_path.read_text(encoding="utf-8"))
     run = report["runs"][0]
