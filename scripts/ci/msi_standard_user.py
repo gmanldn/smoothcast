@@ -164,6 +164,13 @@ def run(directory: Path, report: Path, *, commit: str) -> dict:
         if add.returncode:
             raise StandardUserError(f"could not create the test account: {add.stdout.strip()[:200]}")
         created = True
+        # The work folder was made by the runner administrator; the standard user needs
+        # to read the MSI and write its logs and probe output there (native evidence:
+        # "Access to the path ... probe.txt is denied").
+        grant = subprocess.run(["icacls", str(work), "/grant", f"{USER}:(OI)(CI)M", "/T", "/Q"],
+                               capture_output=True, text=True, timeout=60, check=False)
+        if grant.returncode:
+            raise StandardUserError(f"could not grant the work folder: {grant.stdout.strip()[:200]}")
         # First launch creates the profile; Windows then says where it put it.
         if run_script_as_user(password, "$null", None, timeout=180):
             raise StandardUserError("the new account could not start a process")
