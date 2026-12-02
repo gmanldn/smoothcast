@@ -1647,7 +1647,8 @@ class _Handler(BaseHTTPRequestHandler):
                         return self._send(202, {"ok": True, "message": "Vote saved",
                                                 "vote": result})
                     queue_reply = None
-                    if action in {"queue_remove", "queue_move", "queue_next", "queue_clear"}:
+                    if action in {"queue_remove", "queue_move", "queue_next", "queue_clear",
+                                  "queue_add_key"}:
                         queue_reply = portal_queue_http.dispatch_queue_edit(
                             self.server, participant_id, action, body,
                             session_key=self.server._session_key(self._cookie_token() or ""),
@@ -1664,7 +1665,7 @@ class _Handler(BaseHTTPRequestHandler):
                             "ok": True, "message": queue_reply.message,
                             "queue_command_id": queue_reply.queue_command_id,
                         })
-                    if action in {"next", "previous", "queue_play", "queue_add_key"}:
+                    if action in {"next", "previous", "queue_play"}:
                         try:
                             with command_trace.scope("portal", action):
                                 command_trace.stage("dispatched")
@@ -5280,13 +5281,14 @@ function syncMediaSession(s){
       add.disabled=true;feedback.textContent="Submitting request…";
       const session=csrf;
       try{
-        const d=await post("/api/action",{action:"queue_add_key",key:it.id});
+        const d=await post("/api/action",{action:"queue_add_key",key:it.id,queue_revision:queueRevision,
+          queue_command_id:"qa"+Date.now().toString(36)+"-"+(++queueCommandSeq).toString(36)});
         if(csrf!==session)return;
         // A remote copy may still be transferring. Acknowledgement is not queue confirmation.
         feedback.textContent=d.message||"Request accepted; check Up Next for confirmation.";
         add.textContent=d.message==="Added to the queue."?"Added":"Requested";
         void refresh();
-      }catch(err){if(csrf===session){feedback.textContent=err.message||"Could not add media. Retry.";add.disabled=false}}
+      }catch(err){if(csrf===session){feedback.textContent=err.message||"Could not add media. Retry.";add.disabled=false;void refresh()}}
     });
     const a=document.createElement("div");a.className="queue-actions";a.append(add);li.append(a);return li;
   }

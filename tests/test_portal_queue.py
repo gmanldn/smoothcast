@@ -318,6 +318,34 @@ def test_local_library_queue_add_preserves_receiver_and_reports_real_acceptance(
         }
 
 
+def test_queue_add_key_is_revision_fenced_for_http_clients():
+    host = QueueHost()
+    host._portal_queue_status()          # publish the authoritative revision
+    revision = host._portal_queue_revision
+    path = "/shared/film.mp4"
+    host._portal_library_path = lambda key: Path(path)
+    host._portal_contributor = lambda payload: "Guest"
+    host._enqueue = lambda paths: host.queue.extend(paths)
+    before = list(host.queue)
+
+    # A stale revision is refused before the add, like every other queue edit.
+    with pytest.raises(portal.PortalRequestError) as error:
+        host._portal_queue_action("queue_add_key",
+                                  {"key": "opaque", "queue_revision": revision - 1})
+    assert error.value.status == 409
+    assert host.queue == before
+
+    # The revision the client was shown is accepted.
+    assert host._portal_queue_action(
+        "queue_add_key", {"key": "opaque", "queue_revision": revision},
+    ) == "Added to the queue."
+    assert host.queue == before + [path]
+
+    # In-process callers (GTK Find, CLI helpers) send no revision and own the
+    # live queue they already hold, so their behaviour is unchanged.
+    assert host._portal_queue_action("queue_add_key", {"key": "opaque"}) == "Added to the queue."
+
+
 def test_queue_only_contribution_preserves_active_source_time_and_track_choices(tmp_path):
     """An Up Next edit must leave receiver ownership and session media state intact."""
     from types import SimpleNamespace
