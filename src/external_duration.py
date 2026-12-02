@@ -103,7 +103,7 @@ class DurationResolver:
             admitted = self._start(lambda: self._finish(identity, generation))
             if admitted is False:
                 raise RuntimeError("duration worker unavailable")
-        except Exception:
+        except Exception:  # noqa: BLE001 - worker admission failure must only back off, never raise to the caller
             with self._lock:
                 self._running.discard((identity, generation))
                 current = self._entries.get(identity)
@@ -117,7 +117,7 @@ class DurationResolver:
         try:
             result = (self._lookup(identity, generation) if self._generation_aware
                       else self._lookup(identity))
-        except Exception:
+        except Exception:  # noqa: BLE001 - a provider failure is a negative result, never a crashed worker
             result = None
         if result is not None and (getattr(result, "video_id", None) != identity
                                    or getattr(result, "generation", None) != generation):
