@@ -1280,7 +1280,9 @@ class _Handler(BaseHTTPRequestHandler):
     def _get_session(self) -> None:
         resumed = self.server.resume_session(self._cookie_token())
         if resumed is None:
-            return self._error(401, "Session expired", build=page_build(), client_schema=CLIENT_SCHEMA)
+            # The stream epoch is new per server run, so a tab can tell a restart from an expiry (#2279).
+            return self._error(401, "Session expired", build=page_build(), client_schema=CLIENT_SCHEMA,
+                               stream_epoch=self.server.room_events.epoch)
         if self._throttle("read"):
             return
         csrf, participant = resumed
@@ -2976,7 +2978,7 @@ __SC_ROOM_GLANCE__
 <script>
 const PAGE_BUILD="__SC_BUILD__",CLIENT_SCHEMA=Number("__SC_SCHEMA__");
 const SHORTCUTS=typeof __SC_SHORTCUTS__==="undefined"?[]:__SC_SHORTCUTS__,shortcutMap=new Map(SHORTCUTS.map(entry=>[entry.key,entry]));
-let stalePage=false,shortcutState=null;
+let stalePage=false,shortcutState=null,rejoining=false;
 function showUpdateNotice(){
   if(stalePage)return;
   stalePage=true;
@@ -3095,6 +3097,16 @@ function configureOpenJoin(){
   loginButton.textContent="Join";
 }
 if(!PIN_REQUIRED)configureOpenJoin();
+function enterRoom(d){
+  csrf=d.csrf;
+  try{localStorage.setItem("sc_name",d.participant.name)}catch(_){}
+  $("displayName").value=d.participant.name;
+  showJoinedName(d.participant.name);
+  $("login").hidden=true;
+  void syncRemoteWakeLock();
+  void restoreUpload();
+  refresh();
+}
 $("loginForm").addEventListener("submit",async e=>{
   e.preventDefault();
   if(loginButton.disabled)return;
@@ -3103,15 +3115,8 @@ $("loginForm").addEventListener("submit",async e=>{
   try{
     const d=await post("/api/login",{pin:$("pin").value.trim(),name:$("name").value.trim()});
     if(!matchingBuild(d))return;
-    csrf=d.csrf;
     $("pin").value="";
-    try{localStorage.setItem("sc_name",d.participant.name)}catch(_){}
-    $("displayName").value=d.participant.name;
-    showJoinedName(d.participant.name);
-    $("login").hidden=true;
-    void syncRemoteWakeLock();
-    void restoreUpload();
-    refresh();
+    enterRoom(d);
   }catch(err){showError("error",err.message);if(window.scBootReady)window.scBootReady()}
   finally{loginButton.disabled=false}
 });
@@ -3124,14 +3129,7 @@ $("loginForm").addEventListener("submit",async e=>{
       if(!response.ok)return false;
       if(!data.ok||!data.csrf||!data.participant)return false;
       if(!matchingBuild(data))return true;
-      csrf=data.csrf;
-      try{localStorage.setItem("sc_name",data.participant.name)}catch(_){}
-      $("displayName").value=data.participant.name;
-      showJoinedName(data.participant.name);
-      $("login").hidden=true;
-      void syncRemoteWakeLock();
-      void restoreUpload();
-      refresh();
+      enterRoom(data);
       return true;
     }catch(_){return false}
   }
@@ -3142,6 +3140,25 @@ $("loginForm").addEventListener("submit",async e=>{
     else if(window.scBootReady)window.scBootReady();
   });
 })();
+// An update restarts the portal and drops every session. A tab that was already joined to an
+// open room rejoins with its saved name instead of asking again; an expiry or host revoke
+// (same server run) still needs a fresh login (#2279, #317).
+async function rejoinAfterRestart(){
+  let saved="";try{saved=localStorage.getItem("sc_name")||""}catch(_){}
+  if(PIN_REQUIRED||!saved||!roomSnapshotEpoch||rejoining)return false;
+  rejoining=true;
+  const held=csrf;csrf="";
+  try{
+    const probe=await fetch("/api/session",{credentials:"same-origin",cache:"no-store"});
+    const info=await probe.json();
+    if(probe.ok||typeof info.stream_epoch!=="string"||info.stream_epoch===roomSnapshotEpoch){csrf=held;return false}
+    const d=await post("/api/login",{pin:"",name:saved});
+    if(!matchingBuild(d))return true;
+    enterRoom(d);
+    return true;
+  }catch(_){csrf=held;return false}
+  finally{rejoining=false}
+}
 function expireSession(){
   stopPlayhead();playhead=null;
   csrf="";
@@ -4055,7 +4072,7 @@ async function refresh(){
     const r=await fetch("/api/status",{credentials:"same-origin",cache:"no-store",signal:controller.signal});
     const d=await r.json();
     if(controller.signal.aborted)return;
-    if(r.status===401){if(!reloadForChangedBuild(d))expireSession();return}
+    if(r.status===401){if(!reloadForChangedBuild(d))rejoinAfterRestart().then(ok=>{if(!ok)expireSession()});return}
     if(r.status===429){const seconds=Math.max(1,Number(r.headers.get("Retry-After"))||1);rateDelayUntil=Date.now()+seconds*1000;throw Error("Room updates are busy. Retrying shortly…")}
     if(!r.ok)throw Error(d.error||"Connection lost");
     if(applyStatus(d)===false)return;
