@@ -125,3 +125,13 @@ def test_remaining_marks_folders_with_a_trailing_slash(tmp_path):
     (tmp_path / "a" / "b").mkdir(parents=True)
     (tmp_path / "a" / "b" / "x.dll").write_bytes(b"x")
     assert adverse.remaining(tmp_path) == ["a/", "a/b/", "a/b/x.dll"]
+
+
+def test_snapshot_detects_any_change_to_the_install_folder(tmp_path):
+    assert adverse.snapshot(tmp_path / "absent") == []
+    (tmp_path / "d").mkdir()
+    before = adverse.snapshot(tmp_path)
+    assert before == [("d/", 0)]
+    (tmp_path / "d" / "f.dll").write_bytes(b"xx")
+    assert adverse.snapshot(tmp_path) != before
+    assert adverse.snapshot(tmp_path) == [("d/", 0), ("d/f.dll", 2)]

@@ -140,6 +140,14 @@ def remaining(install: Path) -> list[str]:
                   for item in install.rglob("*"))
 
 
+def snapshot(install: Path) -> list[tuple[str, int]]:
+    """(path, size) of everything under ``install``; empty when it does not exist."""
+    if not install.exists():
+        return []
+    return [(item, (install / item.rstrip("/")).stat().st_size if not item.endswith("/") else 0)
+            for item in remaining(install)]
+
+
 def folders_above(files: list[str]) -> set[str]:
     """Every folder (trailing slash) that must exist for ``files`` to exist."""
     return {"/".join(parts[:depth]) + "/" for relative in files
@@ -233,14 +241,17 @@ def run_matrix(directory: Path, report: Path, *, commit: str) -> dict:
                               f"gone; {len(tolerated)} empty folders that existed before the install "
                               "were kept, as Windows Installer does")
                 else:
+                    before = snapshot(install)
                     code = msiexec(name, "/i", "ALLUSERS=1")
                     if code != 1603:
                         raise AdverseError(f"all-users install returned {code}, expected refusal 1603")
                     if ALL_USERS_MESSAGE not in log_text(logs / f"{name}.log"):
                         raise AdverseError("all-users install failed without the authored refusal")
-                    if install.exists() or upgrade.registered_version():
-                        raise AdverseError("refused all-users install changed the machine")
-                    detail = "refused with the authored message; nothing installed or registered"
+                    if snapshot(install) != before:
+                        raise AdverseError("refused all-users install changed the install folder")
+                    if upgrade.registered_version():
+                        raise AdverseError("refused all-users install registered a product")
+                    detail = "refused with the authored message; install folder unchanged, nothing registered"
                 steps[name] = {"status": "pass", "detail": detail}
             except (InstallerError, OSError, subprocess.SubprocessError) as exc:
                 steps[name] = {"status": "fail", "detail": str(exc)[:1200]}
