@@ -111,7 +111,7 @@ def test_preview_route_requires_authorisation_and_rejects_client_paths():
     body = {"preview_id": token, "position": 12.0}
     blocked = Handler(bridge, body, authorized=False)
     assert route(blocked, "POST", "/api/preview")
-    assert blocked.auth == [("/api/status", "GET", True)] and blocked.reads == 0
+    assert blocked.auth == [("/api/preview", "POST", True)] and blocked.reads == 0
     invalid = Handler(bridge, {**body, "path": "/secret"})
     route(invalid, "POST", "/api/preview")
     assert invalid.responses[0][0] == 400 and not jobs
