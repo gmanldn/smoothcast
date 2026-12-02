@@ -1256,3 +1256,89 @@ def test_setup_and_qualify_failed_probe_stays_off(monkeypatch, tmp_path):
     monkeypatch.setattr(link_sandbox_probe, "save", lambda _l, r: saved.append(r.verified))
     ok, text = link_setup.setup_and_qualify()
     assert not ok and "lan reachable" in text and saved == [False]
+
+
+def test_webtorrent_pins_infohash_and_federates_without_duplicates(monkeypatch):
+    raw, digest, _ = _torrent(_info())
+    monkeypatch.setattr(acquisition, "_WEBTORRENT_FILMS",
+                        (("Open film", "open-film", digest),))
+    urls = []
+
+    def fetch(_launcher, _curl, url, _limit, _cancelled, _deadline):
+        urls.append(url)
+        return _archive_search_rows(1) if "advancedsearch" in url else raw
+
+    monkeypatch.setattr(acquisition, "_archive_fetch", fetch)
+    results = acquisition._archive_search_command("launcher", "curl", "Open film", lambda: False)
+    assert [row["id"] for row in results] == [digest]
+    assert results[0]["source"] == "WebTorrent · Blender Foundation"
+    assert urls[0] == "https://webtorrent.io/torrents/open-film.torrent"
+    assert any("advancedsearch" in url for url in urls)
+    assert "127.0.0.1" not in str(results)
+
+
+def test_webtorrent_hash_mismatch_does_not_hide_archive_result(monkeypatch):
+    raw, digest, _ = _torrent(_info())
+    monkeypatch.setattr(acquisition, "_WEBTORRENT_FILMS",
+                        (("Open film", "open-film", "0" * 40),))
+
+    def fetch(_launcher, _curl, url, _limit, _cancelled, _deadline):
+        return _archive_search_rows(1) if "advancedsearch" in url else raw
+
+    monkeypatch.setattr(acquisition, "_archive_fetch", fetch)
+    results = acquisition._archive_search_command("launcher", "curl", "Open film", lambda: False)
+    assert [row["id"] for row in results] == [digest]
+    assert results[0]["source"] == "Internet Archive"
+
+
+def test_archive_failure_preserves_verified_webtorrent_result(monkeypatch):
+    raw, digest, _ = _torrent(_info())
+    monkeypatch.setattr(acquisition, "_WEBTORRENT_FILMS",
+                        (("Open film", "open-film", digest),))
+
+    def fetch(_launcher, _curl, url, _limit, _cancelled, _deadline):
+        if "archive.org" in url:
+            raise acquisition.LinkError(502, "Source unavailable.")
+        return raw
+
+    monkeypatch.setattr(acquisition, "_archive_fetch", fetch)
+    results = acquisition._archive_search_command("launcher", "curl", "Open film", lambda: False)
+    assert [row["id"] for row in results] == [digest]
+    assert results[0]["source"] == "WebTorrent · Blender Foundation"
+
+
+def test_archive_search_covers_creators_subjects_and_exact_titles():
+    licence = "https://creativecommons.org/licenses/by/4.0/"
+    rows = [
+        {"identifier": "artist", "title": "Concert recording",
+         "creator": ["Open Orchestra"], "licenseurl": licence, "downloads": 100},
+        {"identifier": "subject", "title": "A documentary",
+         "subject": ["Open Orchestra"], "licenseurl": licence, "downloads": 500},
+        {"identifier": "exact", "title": "Open Orchestra",
+         "licenseurl": licence, "downloads": 1},
+        {"identifier": "unlicensed", "title": "Open Orchestra", "downloads": 10000},
+    ]
+    results = acquisition.archive_candidates(
+        json.dumps({"response": {"docs": rows}}).encode(), "Open Orchestra")
+    assert results[0]["archive_id"] == "exact"
+    assert {row["archive_id"] for row in results} == {"artist", "subject", "exact"}
+    assert next(row for row in results if row["archive_id"] == "artist")["creator"] == "Open Orchestra"
+
+
+def test_archive_request_searches_metadata_and_keeps_licence_filter(monkeypatch):
+    from urllib.parse import parse_qs, urlsplit
+    calls = []
+
+    def fetch(_launcher, _curl, url, _limit, _cancelled, _deadline):
+        calls.append(url)
+        return _archive_search_rows(0)
+
+    monkeypatch.setattr(acquisition, "_archive_fetch", fetch)
+    assert acquisition._archive_search_command(
+        "launcher", "curl", "Open Orchestra", lambda: False) == []
+    query = parse_qs(urlsplit(calls[0]).query)["q"][0]
+    assert 'creator:"Orchestra"' in query
+    assert 'subject:"Orchestra"' in query
+    assert 'description:"Orchestra"' in query
+    assert "licenseurl:*" in query
+    assert acquisition.ARCHIVE_RESULT_LIMIT == 8

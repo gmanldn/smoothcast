@@ -29,7 +29,7 @@ def tabs() -> tuple[tuple[str, str, str], ...]:
 
 def test_tabs_are_unique_labelled_and_icon_backed():
     keys = [key for key, _title, _icon in tabs()]
-    assert keys == ["queue", "devices", "room", "settings", "info"]
+    assert keys == ["queue", "room", "devices", "settings", "info"]
     assert len({title for _key, title, _icon in tabs()}) == len(keys)
     assert all(icon.endswith("-symbolic") for _key, _title, icon in tabs())
 

@@ -36,10 +36,14 @@ def ok(result, request_id=None) -> dict:
 
 def _coerce(value, kind):
     if kind is float:
-        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
             return None
-        return float(value)
-    return value if isinstance(value, kind) and value and len(value) <= 4096 else None
+        try:
+            number = float(value)
+        except OverflowError:
+            return None
+        return number if math.isfinite(number) else None
+    return value if isinstance(value, kind) and value and len(value) <= 4096 and "\x00" not in value else None
 
 
 def parse_request(msg) -> tuple[str, dict, object] | dict:
@@ -51,11 +55,12 @@ def parse_request(msg) -> tuple[str, dict, object] | dict:
     if isinstance(version, bool) or not isinstance(version, int) or not MIN_SUPPORTED <= version <= API_VERSION:
         return error("unsupported_version",
                      f"Supported API versions: {MIN_SUPPORTED}-{API_VERSION}.", rid)
-    spec = COMMANDS.get(msg.get("cmd"))
+    command = msg.get("cmd")
+    spec = COMMANDS.get(command) if isinstance(command, str) else None
     if spec is None:
         return error("unknown_command", "Unknown command.", rid)
-    raw = msg.get("args") if isinstance(msg.get("args"), dict) else {}
-    if set(raw) != set(spec):
+    raw = msg.get("args", {})
+    if not isinstance(raw, dict) or set(raw) != set(spec):
         return error("bad_arguments", f"Expected arguments: {sorted(spec)}.", rid)
     args = {}
     for name, kind in spec.items():
@@ -63,4 +68,4 @@ def parse_request(msg) -> tuple[str, dict, object] | dict:
         if value is None:
             return error("bad_arguments", f"Invalid value for '{name}'.", rid)
         args[name] = value
-    return msg["cmd"], args, rid
+    return command, args, rid

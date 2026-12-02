@@ -229,6 +229,47 @@ def aggregate(records: list[dict], cohort: str) -> dict:
     return {"cohort": cohort, **summary, "by_issue": by_issue, "by_model": by_model}
 
 
+def _cohort_brief(report: dict) -> dict:
+    """Bounded per-cohort header so a delta is never read without its sample size."""
+    ratio = report["tokens_per_completed_ticket"]
+    return {
+        "cohort": report["cohort"],
+        "attempts": report["attempts"],
+        "issues": report["issues"],
+        "completed_tickets": report["completed_tickets"],
+        "billed_tokens": report["billed_tokens"],
+        "tokens_per_completed_ticket": ratio["value"],
+        "completed_tickets_per_million_tokens":
+            report["outcomes"]["completed_tickets_per_million_tokens"],
+        "unavailable": report["unavailable"],
+    }
+
+
+def compare(baseline: dict, candidate: dict) -> dict:
+    """Deterministic before/after deltas for two aggregate reports (#1818).
+
+    ``candidate`` is the later window. Each side keeps its own sample size and
+    missing-provider counts, and any unavailable ratio stays ``null``, so a
+    difference is never mistaken for a measured change. Reports supplied
+    records only; it infers no closure or duplicate-work verdict.
+    """
+    base_ratio = baseline["tokens_per_completed_ticket"]["value"]
+    cand_ratio = candidate["tokens_per_completed_ticket"]["value"]
+    ratio_delta = None if base_ratio is None or cand_ratio is None else cand_ratio - base_ratio
+    return {
+        "baseline": _cohort_brief(baseline),
+        "candidate": _cohort_brief(candidate),
+        "delta": {
+            "attempts": candidate["attempts"] - baseline["attempts"],
+            "issues": candidate["issues"] - baseline["issues"],
+            "completed_tickets": candidate["completed_tickets"] - baseline["completed_tickets"],
+            "billed_tokens": candidate["billed_tokens"] - baseline["billed_tokens"],
+            "tokens_per_completed_ticket": ratio_delta,
+            "tokens_per_completed_ticket_ratio": (cand_ratio / base_ratio) if base_ratio else None,
+        },
+    }
+
+
 def _human(report: dict) -> str:
     ratio = report["tokens_per_completed_ticket"]
     per_ticket = "unavailable (0 completed tickets)" if ratio["value"] is None else f"{ratio['value']}"
@@ -241,7 +282,7 @@ def _human(report: dict) -> str:
     share = outcomes["failed_abandoned_token_share"]
     throughput = "unavailable" if rate is None else f"{rate:.2f}"
     unsuccessful = "unavailable" if share is None else f"{share:.1%}"
-    return "\n".join([
+    lines = [
         f"cohort {report['cohort']}: {report['attempts']} attempts, {report['issues']} issues, "
         f"{report['completed_tickets']} completed tickets (failed/abandoned attempts included)",
         f"billed tokens {report['billed_tokens']} "
@@ -250,7 +291,22 @@ def _human(report: dict) -> str:
         f"failed/abandoned token share {unsuccessful}; multi-attempt issues "
         f"{outcomes['multi_attempt_issues']}",
         f"cost {costs}; unavailable {missing}",
-    ])
+    ]
+    comparison = report.get("comparison")
+    if comparison is not None:
+        delta = comparison["delta"]
+        per_ticket_delta = ("unavailable" if delta["tokens_per_completed_ticket"] is None
+                            else f"{delta['tokens_per_completed_ticket']:+.1f}")
+        ratio = delta["tokens_per_completed_ticket_ratio"]
+        ratio_text = "unavailable" if ratio is None else f"{ratio:.2f}x"
+        lines.append(
+            f"comparison {comparison['baseline']['cohort']} -> "
+            f"{comparison['candidate']['cohort']}: billed tokens {delta['billed_tokens']:+d}, "
+            f"completed {delta['completed_tickets']:+d}, per-completed-ticket delta "
+            f"{per_ticket_delta} ({ratio_text}); sample "
+            f"{comparison['baseline']['attempts']} vs "
+            f"{comparison['candidate']['attempts']} attempts")
+    return "\n".join(lines)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -259,10 +315,17 @@ def main(argv: list[str] | None = None) -> int:
                         help="redacted JSONL usage records (one attempt per line)")
     parser.add_argument("--cohort", default="default",
                         help="workflow cohort label for A/B comparison")
+    parser.add_argument("--baseline", type=Path, default=None,
+                        help="second redacted JSONL usage file to compare --input against")
+    parser.add_argument("--baseline-cohort", default="baseline",
+                        help="cohort label for the --baseline file (before window)")
     parser.add_argument("--json", action="store_true", help="deterministic JSON output")
     args = parser.parse_args(argv)
     try:
         report = aggregate(load_records(args.input), args.cohort)
+        if args.baseline is not None:
+            report["comparison"] = compare(
+                aggregate(load_records(args.baseline), args.baseline_cohort), report)
     except UsageError as exc:
         print(f"usage-report: {exc}", file=sys.stderr)
         return 2

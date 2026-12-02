@@ -1,6 +1,8 @@
 """Portal dispatch with cached reads and a replaceable serialized owner scheduler."""
 from __future__ import annotations
 
+from collections import deque
+from concurrent.futures import Future
 import threading
 from typing import Callable, Protocol
 
@@ -25,6 +27,82 @@ class OwnerScheduler(Protocol):
 
     def idle_add(self, callback: Callable[[], bool]) -> object: ...
     def source_remove(self, token: object) -> object: ...
+
+
+
+class BoundedOwnerScheduler:
+    """One dedicated daemon state owner, with bounded FIFO admission.
+
+    Only short state transitions belong here: media, disk and network work
+    must be submitted to their own workers. A timed-out running callback
+    cannot be revoked; callers must use the existing mutation receipts.
+    """
+
+    def __init__(self, capacity: int = 32) -> None:
+        if type(capacity) is not int or not 1 <= capacity <= 256:
+            raise ValueError("owner capacity must be between 1 and 256")
+        self._capacity = capacity
+        self._condition = threading.Condition()
+        self._pending: deque[tuple[Future, Callable[[], bool]]] = deque()
+        self._closed = False
+        self._thread = threading.Thread(target=self._loop, daemon=True,
+                                        name="smoothcast-control-owner")
+        self._thread.start()
+
+    def idle_add(self, callback: Callable[[], bool]) -> Future:
+        with self._condition:
+            if self._closed:
+                raise PortalRequestError(503, "SmoothCast is shutting down")
+            if threading.current_thread() is self._thread:
+                raise PortalRequestError(503, "Nested control dispatch is not supported")
+            if len(self._pending) >= self._capacity:
+                raise PortalRequestError(503, "Control queue is busy; retry shortly")
+            token: Future = Future()
+            self._pending.append((token, callback))
+            self._condition.notify()
+            return token
+
+    def source_remove(self, token: object) -> bool:
+        # Remove cancelled entries immediately rather than retaining closures
+        # until the blocked owner eventually becomes available.
+        with self._condition:
+            for entry in self._pending:
+                if entry[0] is token:
+                    self._pending.remove(entry)
+                    break
+            else:
+                return False
+        return entry[0].cancel()
+
+    def _loop(self) -> None:
+        while True:
+            with self._condition:
+                self._condition.wait_for(lambda: self._closed or bool(self._pending))
+                if self._closed:
+                    return
+                token, callback = self._pending.popleft()
+                if not token.set_running_or_notify_cancel():
+                    continue
+            try:
+                result = callback()
+            except BaseException as exc:  # noqa: BLE001 - report failed callback and keep owner alive
+                token.set_exception(exc)
+            else:
+                token.set_result(result)
+
+    def shutdown(self, budget: float = 0.25) -> bool:
+        """Reject new work, cancel pending callbacks and report a blocked owner."""
+        with self._condition:
+            self._closed = True
+            pending = list(self._pending)
+            self._pending.clear()
+            self._condition.notify_all()
+        for token, _callback in pending:
+            token.cancel()
+        if threading.current_thread() is self._thread:
+            return False
+        self._thread.join(max(0.0, budget))
+        return not self._thread.is_alive()
 
 
 def dispatch(w, operation: str, payload: dict, *,

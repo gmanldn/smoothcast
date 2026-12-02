@@ -93,6 +93,7 @@ DESKTOP_STATE = {
     "picture_bounds": {"picture_brightness": [-0.5, 0.5], "picture_contrast": [0.5, 1.5],
                        "picture_saturation": [0.0, 2.0], "picture_hue": [-180.0, 180.0]},
     "can_adjust_picture": True,
+    "can_adjust_audio_delay": True,
     "rate": 1.0,
     "volume": 42,
     "queue": [{"id": "abc123", "title": "Next.mp3", "duration": 30.0}],

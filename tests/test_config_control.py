@@ -1,13 +1,15 @@
 """Validate real configuration loading without importing or starting GTK."""
 from __future__ import annotations
 
-import ast
+from copy import deepcopy
 import json
 from pathlib import Path
 import tempfile
 import unittest
 
 import config_control
+import config_defaults
+import config_persistence
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -15,25 +17,8 @@ GUI_SOURCE = (ROOT / "src" / "cast_widgets.py").read_text(encoding="utf-8")
 
 
 def real_defaults():
-    tree = ast.parse(GUI_SOURCE)
-    declaration = next(node for node in tree.body if
-                       isinstance(node, ast.AnnAssign)
-                       and isinstance(node.target, ast.Name)
-                       and node.target.id == "DEFAULTS")
-    value = ast.get_source_segment(GUI_SOURCE, declaration.value)
-    return ast.literal_eval(value.replace("castctl.DEFAULT_DEVICE", "'TV'"))
+    return deepcopy(config_defaults.DEFAULTS)
 
-
-def load_from_source(path, defaults):
-    """Execute the actual load_config function, without any gi imports."""
-    tree = ast.parse(GUI_SOURCE)
-    method = next(node for node in tree.body if isinstance(node, ast.FunctionDef)
-                  and node.name == "load_config")
-    source = ast.get_source_segment(GUI_SOURCE, method)
-    namespace = {"json": json, "config_control": config_control,
-                 "CONFIG_FILE": path, "DEFAULTS": defaults}
-    exec(compile(source, "<actual-config-loader>", "exec"), namespace)
-    return namespace["load_config"]()
 
 
 class ConfigRecoveryTests(unittest.TestCase):
@@ -66,7 +51,7 @@ class ConfigRecoveryTests(unittest.TestCase):
                 "unexpected": "not persisted",
             }), encoding="utf-8")
             defaults = real_defaults()
-            config = load_from_source(path, defaults)
+            config = config_persistence.load_config(path, defaults)
             self.assertEqual(config["recents"], [])
             self.assertEqual(config["audio_gain"], defaults["audio_gain"])
             self.assertEqual(config["audio"], defaults["audio"])
@@ -83,11 +68,11 @@ class ConfigRecoveryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "missing.json"
             defaults = real_defaults()
-            first = load_from_source(path, defaults)
+            first = config_persistence.load_config(path, defaults)
             first["recents"].append("film.mkv")
             first["positions"]["film.mkv"] = 44.5
             first["subtitle_track_by_file"]["film.mkv"] = 1
-            second = load_from_source(path, defaults)
+            second = config_persistence.load_config(path, defaults)
             self.assertEqual(second["recents"], [])
             self.assertEqual(second["positions"], {})
             self.assertEqual(second["subtitle_track_by_file"], {})
@@ -98,7 +83,7 @@ class ConfigRecoveryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "broken.json"
             path.write_text('{"audio":null,"recents":', encoding="utf-8")
-            self.assertEqual(load_from_source(path, real_defaults()),
+            self.assertEqual(config_persistence.load_config(path, real_defaults()),
                              real_defaults())
 
     def test_invalid_track_selections_and_boolean_numbers_rejected(self):
@@ -123,9 +108,10 @@ class ConfigRecoveryTests(unittest.TestCase):
     def test_new_config_validator_is_installed_as_a_python_module(self):
         package = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
         self.assertIn('"config_control"', package)
+        self.assertIn('"config_defaults"', package)
         self.assertIn('"config_persistence"', package)
-        self.assertIn("import config_control", GUI_SOURCE)
-        self.assertIn("config_control.load_file(CONFIG_FILE, DEFAULTS)", GUI_SOURCE)
+        self.assertIn("import config_persistence", GUI_SOURCE)
+        self.assertIn("config_persistence.load_config(CONFIG_FILE, DEFAULTS)", GUI_SOURCE)
 
     def test_gui_config_writes_are_debounced_and_focus_refresh_is_wired(self):
         control = (ROOT / "src" / "cast_control.py").read_text(encoding="utf-8")

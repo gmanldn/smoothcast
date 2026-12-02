@@ -6,20 +6,30 @@ desktop, subject to host-local security boundaries. This table is the ratchet â€
 control disappears, so parity claims cannot silently drift. Update the row in the
 same commit that changes a surface.
 
+This is the **only** parity document: a second matrix (the retired
+`docs/web-desktop-parity.md`) drifted into claiming the browser exposed no
+soundtrack or picture control, and on a case-insensitive filesystem its name
+collided with this file, so a macOS or Windows checkout could overwrite the
+ratchet. Keep one document, and keep it here.
+
 State values: `present` (browser control exists), `partial` (some of the desktop
 behaviour is exposed), `gap` (not exposed yet). Every `gap` or `partial` row must
-name the tracking issue.
+name the tracking issue. Browser controls are named by `#id` or by the
+`data-action="â€¦"` identifier the shared action registry gives them.
 
 | Area | Desktop source | Browser surface | State |
 | --- | --- | --- | --- |
+| Transport controls | `src/cast_ui.py::self.transport_controls` | `data-action="play_pause"` `data-action="stop"` `data-action="next"` `data-action="previous"` | present |
 | Tracks and subtitles | `src/cast_subtitles.py` | `#subtitlesOpen` `#subtitleTrackJump` | partial (#635) |
 | Timing and seek | `src/cast_ui.py::SeekBar(` | `#seek` `#progress` `#elapsed` | present |
 | Picture and video adjustments | `src/preferences_picture_ui.py` | `#pictureOpen` | partial (#635) |
-| Audio tracks, delay and volume | `src/cast_control.py::_adjust_audio_delay` | `#volume` `#audioTrackJump` | partial (#635) |
+| Audio tracks, delay and volume | `src/cast_control.py::_adjust_audio_delay` | `#volume` `#toggleMute` `#audioTrackJump` | partial (#635) |
+| Audio processing and autogain | `src/cast_settings.py::music_autogain.add_settings_switch` | `#musicAutogain` | partial (#635) |
 | Chapters | `src/cast_ui.py::_build_chapters_menu` | `#chapterJump` | present |
 | Queue / Up Next | `src/cast_ui.py::queue_list` | `#queuePanel` `#queue` | present |
+| Target selection | `src/cast_ui.py::_build_device_card` | `#homeChooseScreen` `#localLivePanel` | present |
 | Local preview | `src/cast_ui.py::PreviewScreen()` | none | gap (#635) |
-| Host settings and display name | `src/preferences_ui.py` | `#advancedPanel` | partial (#635) |
+| Host settings and display name | `src/preferences_ui.py` | `#advancedPanel` `#displayName` | present |
 | Find and link acquisition | `src/link_acquisition.py` | `#findPanel` | present |
 | Room activity and mesh health | `src/cast_control.py::_reload_services` | `#meshPanel` `#localLivePanel` | present |
 
@@ -28,9 +38,39 @@ name the tracking issue.
 - The browser can toggle captions, adjust subtitle timing, choose the soundtrack
   and pick a specific embedded subtitle track (`#subtitleTrackJump`), and it has
   a colour panel (`#pictureOpen`) for brightness, contrast, saturation and hue.
-  Video adjustments beyond colour (rotation, speed) and audio delay/sync stay
-  host-side until a fenced envelope exists for them (#635).
+  Lip-sync now has a fenced envelope as well: `audio_delay` (`src/actions.py`,
+  validated and dispatched by `src/portal_commands.py`) steps the per-film audio
+  timing 50 ms earlier or later (or resets it), and the room status document
+  publishes `can_adjust_audio_delay`, so a browser client can fix drift without
+  the desktop (#2036). The room-page buttons are the remaining slice; until they
+  land, the desktop's Audio delay menu items and Shift+G/Shift+H stay the only
+  in-UI control.
+- Video adjustments beyond colour (rotation, speed) still stay host-side until a
+  The desktop Preferences picture page (`src/preferences_picture_ui.py`) applies
+  a colour change through the same live command, so a running cast re-encodes at
+  its current position instead of waiting for the next cast. Video adjustments
+  beyond colour (rotation, speed) and audio delay/sync stay host-side until a
+  fenced envelope exists for them (#635).
+- Audio processing is a shared on/off preference (`#musicAutogain`) with no live
+  meter or per-band control; the desktop meters stay host-side (#635).
 - Local preview stays desktop-only: the browser must not mirror the host screen.
-- Host-only surfaces (House PIN, library folders, mesh credentials, update
-  channel) must never be exposed to the browser; the browser keeps its
-  host-local security boundary.
+- Every desktop Preferences row is reachable from the browser room: the host
+  session changes playback, picture, queue, room, artwork, alert, caption,
+  appearance and update settings through the fenced `/api/settings` route
+  (`settings_catalog.HOST_CONTROLS`), and guests see a read-only map. The
+  ratchet test asserts no desktop preference key is left uncovered.
+- Host file locations (library folders, upload storage and subtitle search
+  folders) stay on the computer and are listed in
+  `settings_catalog.HOST_LOCAL_ONLY`; they are never sent to the browser.
+
+## Qualification notes
+
+- Source-level parity checks cover declared playback state fields, the shared
+  action registry and this table. They do not prove that a physical receiver
+  supports a control; a listed control can still be disabled by capability.
+- Browser guest and host permissions differ. Any new browser control must keep
+  host authorization, session/revision fencing and a disabled state when the
+  receiver cannot perform the action.
+- Keep this table synchronised with `src/state_parity.py`, `src/actions.py`,
+  `src/ui_tokens.py` and the portal and GTK control surfaces in the same commit
+  that changes a surface.

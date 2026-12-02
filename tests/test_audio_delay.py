@@ -334,7 +334,7 @@ def test_menu_actions_and_shortcuts_exist():
     toml = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     for name in ('"audio_delay"', '"cast_audio_sync"', "src/audio_delay.py"):
         assert name in toml
-    assert '"audio_delay_by_file": {}' in (ROOT / "src" / "cast_widgets.py").read_text(encoding="utf-8")
+    assert '"audio_delay_by_file": {}' in (ROOT / "src" / "config_defaults.py").read_text(encoding="utf-8")
 
 
 def test_the_extracted_helper_namespace_covers_the_new_module():

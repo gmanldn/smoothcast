@@ -11,6 +11,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import portal_commands as commands
+import audio_delay
 import track_choices
 
 
@@ -793,3 +794,188 @@ def test_authenticated_and_unscoped_receipts_do_not_collide():
         assert len(calls) == 2
     finally:
         dispatcher.close()
+
+
+# --- Room lip-sync (audio delay) envelope, #2036 -----------------------------
+
+
+def _audio_window(*, mode="transcode", path="/media/movie.mkv", busy=False,
+                  external=False, session_path=None):
+    """A window whose audio nudge stores the value exactly as the desktop does."""
+    fence = commands.CommandFence()
+    window = FakeWindow(fence)
+    window.session = SimpleNamespace(
+        state=SimpleNamespace(file=session_path if session_path is not None else path),
+        mode=mode)
+    window.media = SimpleNamespace(path=path)
+    window.cfg = {}
+    window.external = external
+    window.busy = busy
+
+    def adjust(direction):
+        window.calls.append(("audio_delay", direction))
+        stored = 0 if direction == 0 else audio_delay.step(
+            audio_delay.get(window.cfg, path), direction)
+        audio_delay.put(window.cfg, path, stored)
+
+    window._adjust_audio_delay = adjust
+    return window, fence
+
+
+@pytest.mark.parametrize("direction", [-1, 0, 1])
+def test_parse_envelope_accepts_bounded_audio_delay(direction):
+    body = {"client_id": "phone", "command_id": "cmd",
+            "expected_session_id": SESSION, "expected_revision": 2,
+            "action": "audio_delay", "payload": {"value": direction}}
+    parsed = commands.parse_envelope(body)
+    assert parsed is not None
+    assert parsed.action == "audio_delay"
+    assert parsed.payload == {"value": direction}
+
+
+@pytest.mark.parametrize("payload", [
+    {},
+    {"value": 2},
+    {"value": -2},
+    {"value": True},
+    {"value": 1.0},
+    {"value": "1"},
+])
+def test_parse_envelope_rejects_invalid_audio_delay(payload):
+    body = {"client_id": "phone", "command_id": "cmd",
+            "expected_session_id": SESSION, "expected_revision": 0,
+            "action": "audio_delay", "payload": payload}
+    with pytest.raises(commands.CommandError) as error:
+        commands.parse_envelope(body)
+    assert error.value.status == 400
+
+
+def test_audio_delay_ignores_unrelated_payload_values():
+    """The legacy solo shape forwards unrelated body keys, so extra values stay inert."""
+    body = {"client_id": "phone", "command_id": "cmd",
+            "expected_session_id": SESSION, "expected_revision": 0,
+            "action": "audio_delay", "payload": {"value": 1, "queue_command_id": "q1"}}
+    parsed = commands.parse_envelope(body)
+    assert parsed is not None
+    assert parsed.payload == {"value": 1}
+
+
+def test_audio_delay_steps_the_per_film_value_earlier_and_later():
+    window, fence = _audio_window()
+    session_id, revision, _ = fence.snapshot()
+
+    receipt = commands.run_mutation(
+        window, fence, envelope(action="audio_delay", payload={"value": 1},
+                                session_id=session_id, revision=revision))
+    assert window.calls == [("audio_delay", 1)]
+    assert audio_delay.get(window.cfg, "/media/movie.mkv") == 50
+    assert audio_delay.label(50) in receipt.message
+    assert receipt.command_id == "cmd"
+
+    session_id, revision, _ = fence.snapshot()
+    commands.run_mutation(
+        window, fence, envelope(command_id="cmd-2", action="audio_delay",
+                                payload={"value": -1},
+                                session_id=session_id, revision=revision))
+    assert audio_delay.get(window.cfg, "/media/movie.mkv") == 0
+
+
+def test_audio_delay_reset_reports_the_saved_value():
+    window, fence = _audio_window()
+    audio_delay.put(window.cfg, "/media/movie.mkv", 150)
+    session_id, revision, _ = fence.snapshot()
+
+    receipt = commands.run_mutation(
+        window, fence, envelope(action="audio_delay", payload={"value": 0},
+                                session_id=session_id, revision=revision))
+
+    assert window.calls == [("audio_delay", 0)]
+    assert audio_delay.get(window.cfg, "/media/movie.mkv") == 0
+    assert "Off" in receipt.message
+
+
+def test_audio_delay_message_matches_where_the_timing_applies():
+    direct, fence = _audio_window(mode="direct")
+    session_id, revision, _ = fence.snapshot()
+    receipt = commands.run_mutation(
+        direct, fence, envelope(action="audio_delay", payload={"value": 1},
+                                session_id=session_id, revision=revision))
+    assert "applies the next time you cast" in receipt.message
+
+    idle, idle_fence = _audio_window()
+    idle.session = None
+    session_id, revision, _ = idle_fence.snapshot()
+    receipt = commands.run_mutation(
+        idle, idle_fence, envelope(action="audio_delay", payload={"value": 1},
+                                   session_id=session_id, revision=revision))
+    # The film comes from the selected media when nothing owns the receiver.
+    assert audio_delay.get(idle.cfg, "/media/movie.mkv") == 50
+    assert "applies the next time you cast" in receipt.message
+
+    live, live_fence = _audio_window()
+    session_id, revision, _ = live_fence.snapshot()
+    receipt = commands.run_mutation(
+        live, live_fence, envelope(action="audio_delay", payload={"value": 1},
+                                   session_id=session_id, revision=revision))
+    assert "requested; the dashboard will refresh" in receipt.message
+
+
+@pytest.mark.parametrize("change", ["external", "busy", "no_film"])
+def test_run_mutation_rejects_audio_delay_when_unavailable(change):
+    window, fence = _audio_window()
+    if change == "no_film":
+        window.session = None
+        window.media = None
+    else:
+        setattr(window, change, True)
+    applied = []
+    window._adjust_audio_delay = applied.append
+    session_id, revision, _ = fence.snapshot()
+
+    with pytest.raises(commands.CommandError) as error:
+        commands.run_mutation(
+            window, fence, envelope(action="audio_delay", payload={"value": 1},
+                                    session_id=session_id, revision=revision))
+
+    assert error.value.status == 409
+    assert applied == []
+    assert window.cfg == {}
+
+
+def test_run_mutation_rejects_a_stale_audio_delay_command():
+    window, fence = _audio_window()
+    applied = []
+    window._adjust_audio_delay = applied.append
+
+    with pytest.raises(commands.CommandError) as error:
+        commands.run_mutation(
+            window, fence, envelope(action="audio_delay", payload={"value": 1},
+                                    session_id=SESSION,
+                                    revision=fence.snapshot()[1] + 1))
+
+    assert error.value.status == 409
+    assert applied == []
+
+
+def test_audio_sync_capabilities_publish_the_capability_and_the_saved_value():
+    window, _fence = _audio_window()
+    assert commands.audio_sync_capabilities(window) == (True, 0)
+    audio_delay.put(window.cfg, "/media/movie.mkv", -250)
+    assert commands.audio_sync_capabilities(window) == (True, -250)
+
+    window.busy = True
+    assert commands.audio_sync_capabilities(window) == (False, -250)
+    window.busy = False
+    window.external = True
+    assert commands.audio_sync_capabilities(window) == (False, -250)
+
+
+def test_audio_delay_target_prefers_the_playing_film_over_the_selection():
+    window, _fence = _audio_window(session_path="/media/playing.mkv",
+                                   path="/media/selected.mkv")
+    assert commands.audio_delay_target(window) == "/media/playing.mkv"
+    window.session = None
+    assert commands.audio_delay_target(window) == "/media/selected.mkv"
+    window.media = None
+    window._preview_path = "/media/preview.mkv"
+    assert commands.audio_delay_target(window) == "/media/preview.mkv"

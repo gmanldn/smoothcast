@@ -805,6 +805,12 @@ def host_ip(device_host: str | None = None) -> str:
     route is unavailable (e.g. isolated LAN), enumerate private IPv4 interface
     addresses on Linux/macOS/Windows. No Linux-only hostname command.
     """
+    import demo_mode
+    if demo_mode.active():
+        # The demo receiver is loopback-only and refuses non-loopback media
+        # URLs (#1987). A device-less prewarm must still advertise 127.0.0.1,
+        # never this host's LAN address.
+        return "127.0.0.1"
     if device_host and _usable_ipv4(device_host):
         try:
             with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:

@@ -1014,7 +1014,7 @@ class _Handler(BaseHTTPRequestHandler):
         session_token = self._cookie_token()
         participant_id = self.server.session_participant(session_token)
         if participant_id is None:
-            return self._error(401, "Session expired")
+            return self._error(401, "Session expired", build=page_build(), client_schema=CLIENT_SCHEMA)
         if not self.server.acquire_event_stream(participant_id):
             return self._send(429, {"ok": False, "error": "Too many room streams are open. Close one and retry.",
                                     "code": "room.rate_limited"}, extra_headers={"Retry-After": "5"})
@@ -1202,13 +1202,13 @@ class _Handler(BaseHTTPRequestHandler):
         if csrf:
             self._error(403, guest_messages.SESSION_ENDED)
         else:
-            self._error(401, "Session expired")
+            self._error(401, "Session expired", build=page_build(), client_schema=CLIENT_SCHEMA)
 
     def _throttle(self, route_class: str) -> bool:
         """Bound authenticated traffic; internal desktop callbacks bypass HTTP."""
         participant = self.server.session_participant(self._cookie_token())
         if participant is None:
-            self._error(401, "Session expired")
+            self._error(401, "Session expired", build=page_build(), client_schema=CLIENT_SCHEMA)
             return True
         delay = self.server.request_limiter.retry_after(participant, route_class)
         if delay <= 0:
@@ -1244,7 +1244,8 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _public_config(self) -> None:
         return self._send(200, {"pin_required": self.server.pin_required,
-                                "name": self.server.hostname_label})
+                                "name": self.server.hostname_label,
+                                "build": page_build(), "client_schema": CLIENT_SCHEMA})
 
     _PUBLIC_GET = {
         "page": _public_page,
@@ -1257,7 +1258,7 @@ class _Handler(BaseHTTPRequestHandler):
     def _get_session(self) -> None:
         resumed = self.server.resume_session(self._cookie_token())
         if resumed is None:
-            return self._error(401, "Session expired")
+            return self._error(401, "Session expired", build=page_build(), client_schema=CLIENT_SCHEMA)
         if self._throttle("read"):
             return
         csrf, participant = resumed
@@ -1277,7 +1278,7 @@ class _Handler(BaseHTTPRequestHandler):
         session_token = self._cookie_token()
         participant_id = self.server.session_participant(session_token)
         if participant_id is None:
-            return self._error(401, "Session expired")
+            return self._error(401, "Session expired", build=page_build(), client_schema=CLIENT_SCHEMA)
         try:
             payload = self._room_payload(
                 participant_id, host=self.server.session_is_host(session_token))
@@ -1529,7 +1530,7 @@ class _Handler(BaseHTTPRequestHandler):
             token = self._cookie_token()
             participant_id = self.server.session_participant(token)
             if participant_id is None:
-                return self._error(401, "Session expired")
+                return self._error(401, "Session expired", build=page_build(), client_schema=CLIENT_SCHEMA)
             try:
                 self.server.dispatch("room_rename", {
                     "name": name, "_portal_auth_key": self.server._session_key(token or ""),
@@ -1602,7 +1603,7 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._error(400, "Your name must be text")
             participant_id = self.server.session_participant(self._cookie_token())
             if participant_id is None:
-                return self._error(401, "Session expired")
+                return self._error(401, "Session expired", build=page_build(), client_schema=CLIENT_SCHEMA)
             try:
                 participant = self.server.room.rename(participant_id, name)
             except portal_room.RoomError as exc:
@@ -1617,7 +1618,7 @@ class _Handler(BaseHTTPRequestHandler):
                 envelope = portal_commands.parse_envelope(body)
                 participant_id = self.server.session_participant(self._cookie_token())
                 if participant_id is None:
-                    return self._error(401, "Session expired")
+                    return self._error(401, "Session expired", build=page_build(), client_schema=CLIENT_SCHEMA)
                 if envelope is None:
                     if not isinstance(action, str) or action not in actions.WEB_ACTIONS:
                         return self._error(400, "Unsupported action")
@@ -1627,7 +1628,7 @@ class _Handler(BaseHTTPRequestHandler):
                         return self._error(400, "That search result is not valid")
                     participant_id = self.server.session_participant(self._cookie_token())
                     if participant_id is None:
-                        return self._error(401, "Session expired")
+                        return self._error(401, "Session expired", build=page_build(), client_schema=CLIENT_SCHEMA)
                     if action in {"queue_play", "queue_vote"}:
                         item_id = body.get("id")
                         if not isinstance(item_id, str) or item_id not in self.server.queue_ids:
@@ -2256,7 +2257,7 @@ header.app-bar{position:sticky;top:0;z-index:30;display:flex;align-items:center;
 .brand h1{margin:0;font-size:1.12rem;letter-spacing:-.02em;white-space:nowrap}
 .sc-version{flex:none;font-size:.74rem;font-weight:650;font-variant-numeric:tabular-nums;color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:2px 8px;white-space:normal;line-height:1.2;text-align:center}
 .brand .site-mark{width:44px;height:44px;border-radius:13px;font-size:1.2rem;text-decoration:none;background:linear-gradient(135deg,var(--accent),var(--vote-on));transition:transform .12s ease,box-shadow .12s ease}
-.brand .site-mark{background:#050d2b}.brand .site-mark svg{width:30px;height:30px;display:block}
+.brand .site-mark{background:var(--boot-bg)}.brand .site-mark svg{width:30px;height:30px;display:block}
 @media(forced-colors:active){.brand .site-mark{border:1px solid ButtonText;background:Canvas}.brand .site-mark svg g{stroke:ButtonText}}
 .brand .site-mark:hover{transform:translateY(-1px);box-shadow:0 6px 16px var(--shadow)}
 .bar-now{margin-left:auto;flex:0 1 auto;display:flex;align-items:center;gap:9px;min-width:0;max-width:min(44vw,360px);min-height:44px;padding:0 15px;
@@ -2434,10 +2435,18 @@ body:has(#dashboard:not([hidden])[data-room-blade]:not([data-room-blade="homePan
 #queuePanel .queue-add-links a{padding:8px;min-height:44px}
 #queuePanel .queue-add-links span{font-size:.75rem}
 #queuePanel .section-desc{margin-bottom:6px}
-body:has(#dashboard:not([hidden])) #roomInvite{padding:10px 14px;margin-bottom:6px;gap:12px;box-shadow:none}
-body:has(#dashboard:not([hidden])) #roomInvite .invite-qr img{width:96px;height:96px;padding:6px}
-body:has(#dashboard:not([hidden])) #roomInvite .room-link{margin-top:6px}
-body:has(#dashboard:not([hidden])) #roomInvite .invite-how{font-size:.85rem}
+/* Joined room: one compact, scan-safe invitation strip beneath its name. */
+#homeInviteSlot:empty{display:none}
+#homeInviteSlot .invite{max-width:none;margin:0 0 10px;padding:8px 12px;gap:12px;box-shadow:none;background:var(--input);border-radius:var(--r-md)}
+#homeInviteSlot .invite h2{font-size:.9rem;margin:0 0 3px}
+#homeInviteSlot .invite-how{font-size:.8rem;color:var(--muted);margin:0}
+#homeInviteSlot .room-link{grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:6px;margin:4px 0 0}
+#homeInviteSlot .room-link label,#homeInviteSlot #roomLinkHint{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+#homeInviteSlot .room-link input{min-height:44px;font-size:.85rem}
+#homeInviteSlot .room-link button{width:auto;padding-inline:12px;font-size:.85rem}
+#homeInviteSlot .invite-qr img{width:88px;height:88px;padding:6px;border-radius:10px}
+#homeInviteSlot .invite-qr figcaption{max-width:6rem;font-size:.75rem}
+@media(max-width:360px){#homeInviteSlot .invite{grid-template-columns:minmax(0,1fr) auto;gap:8px;padding:8px}#homeInviteSlot .room-link{grid-template-columns:minmax(0,1fr)}#homeInviteSlot .room-link button{width:100%}#homeInviteSlot .invite-qr img{width:80px;height:80px}}
 @media(min-width:820px){#homePanel .glance{grid-template-columns:repeat(4,minmax(0,1fr))}
 }
 @media(max-width:360px){#homePanel .home-actions{grid-template-columns:minmax(0,1fr)}}
@@ -2488,11 +2497,12 @@ html.sc-boot #scBoot{visibility:visible}
 <p id="error" role="alert" aria-live="polite"></p><button type="submit">Join</button></form>
 <details class="help"><summary>Room privacy and what guests can do</summary><div class="help-body"><p>Everyone who joins can control playback and contribute to the same Up Next queue. Playback actions affect the selected TV or speaker, not just your phone.</p><p>The room runs on a computer in this home, not in the cloud. Only join rooms you trust, and ask the person who runs SmoothCast if you are unsure.</p></div></details>
 </section>
-<section id="roomInvite" class="invite" aria-labelledby="inviteHeading"><div class="invite-text"><h2 id="inviteHeading">Invite someone</h2><p class="invite-how" id="inviteHow">Point a phone camera at the code to join this room. The phone must be on the same Wi-Fi.</p><div class="room-link"><label for="roomLinkText">Or send this link</label><input id="roomLinkText" type="text" readonly aria-describedby="roomLinkHint" title="Local address guests can open in their browser"><button id="roomLinkCopy" type="button">Copy link</button><p id="roomLinkHint" class="field-hint">Send this address to someone on the same Wi-Fi. The link contains no PIN or account information.</p><p id="roomLinkStatus" role="status" aria-live="polite"></p></div></div><figure class="invite-qr"><img id="inviteQr" width="144" height="144" alt="QR code that opens this SmoothCast room" hidden><figcaption id="inviteQrFallback" hidden>The code isn't available right now. Send the link instead.</figcaption></figure></section>
+<section id="roomInvite" class="invite" aria-labelledby="inviteHeading"><div class="invite-text"><h2 id="inviteHeading">Invite someone</h2><p class="invite-how" id="inviteHow">Scan to join · same Wi-Fi only.</p><div class="room-link"><label for="roomLinkText">Room link</label><input id="roomLinkText" type="text" readonly aria-describedby="roomLinkHint" title="Local address guests can open in their browser"><button id="roomLinkCopy" type="button">Copy link</button><p id="roomLinkHint" class="field-hint">The link contains no PIN or account information.</p><p id="roomLinkStatus" role="status" aria-live="polite"></p></div></div><figure class="invite-qr"><img id="inviteQr" width="144" height="144" alt="QR code that opens this SmoothCast room" hidden><figcaption id="inviteQrFallback" hidden>The code isn't available right now. Send the link instead.</figcaption></figure></section>
 <div id="dashboard" hidden>
 __SC_ROOM_NAV__
 <section id="homePanel" aria-labelledby="homeHeading">
 <div class="room-heading"><div class="home-room-title"><h2 id="homeHeading" tabindex="-1">Your room</h2><a id="roomRenameLink" href="#roomNameForm" hidden>Rename</a></div><span class="home-lead"><span id="joinedAs" aria-live="polite"></span> · <a href="#nameForm">Change my display name</a></span></div>
+<div id="homeInviteSlot"></div>
 __SC_ROOM_GLANCE__
 <dialog id="subtitlesDialog" aria-labelledby="subtitlesHeading">
 <h2 id="subtitlesHeading">Subtitles</h2>
@@ -2622,7 +2632,7 @@ __SC_ROOM_GLANCE__
 <div class="find-search">
 <form id="findForm" role="search" aria-label="Search shared libraries">
 <label for="findInput">Search films, shows, music and online sources</label><div class="find-field"><input id="findInput" type="search" placeholder="Title, artist, album or keyword" autocomplete="off" maxlength="200" enterkeyhint="search"><button id="findClear" type="button" class="secondary">Clear</button></div>
-<div class="find-sources"><div class="find-source"><button type="submit" id="findSubmit">Search shared libraries</button><p class="field-hint">Searches your house as you type. Stays on your local network.</p></div><div class="find-source"><button id="youtubeSearch" type="button" class="secondary" aria-describedby="youtubeAvailability" disabled>Search YouTube</button><p id="youtubeAvailability" class="field-hint">Checking YouTube search availability…</p></div><div class="find-source"><button id="magnetSearch" type="button" class="secondary" disabled>Find open torrents</button><p id="magnetAvailability" class="field-hint">Checking Archive search availability…</p><label class="toggle"><input id="magnetAuto" type="checkbox"><span>Search open torrents as I type (sends terms to Internet Archive)</span></label></div></div>
+<div class="find-sources"><div class="find-source"><button type="submit" id="findSubmit">Search shared libraries</button><p class="field-hint">Searches your house first. External fallback is optional.</p></div><div class="find-source"><button id="youtubeSearch" type="button" class="secondary" aria-describedby="youtubeAvailability" disabled>Search YouTube</button><p id="youtubeAvailability" class="field-hint">Checking YouTube search availability…</p></div><div class="find-source"><button id="magnetSearch" type="button" class="secondary" disabled>Magnet search</button><p id="magnetAvailability" class="field-hint">Checking magnet search availability…</p><label class="toggle"><input id="magnetAuto" type="checkbox"><span>Automatically search magnets if the mesh has no available match (sends search terms to external providers)</span></label></div></div>
 </form>
 <div id="findChips" role="group" aria-label="Filter search results"><button type="button" class="tiny secondary" data-kind="film" aria-pressed="false">Films</button><button type="button" class="tiny secondary" data-kind="show" aria-pressed="false">Shows</button><button type="button" class="tiny secondary" data-kind="music" aria-pressed="false">Music</button><button type="button" class="tiny secondary" data-kind="video" aria-pressed="false">Videos</button><button type="button" class="tiny secondary" data-available="1" aria-pressed="false">Available now</button></div>
 </div>
@@ -2631,7 +2641,7 @@ __SC_ROOM_GLANCE__
 <section id="youtubeResultsPanel" aria-labelledby="youtubeResultsHeading" hidden><h3 id="youtubeResultsHeading">YouTube results</h3>
 <p id="youtubeSearchStatus" role="status" aria-live="polite"></p><label class="toggle" for="youtubeAuthorised"><input id="youtubeAuthorised" type="checkbox"><span>I am authorised to download the selected media.</span></label>
 <ul id="youtubeResults" class="find-list" aria-label="YouTube videos"></ul></section>
-<section id="magnetResultsPanel" aria-labelledby="magnetResultsHeading" hidden><h3 id="magnetResultsHeading">Open torrents · Internet Archive</h3><p id="magnetSearchStatus" role="status" aria-live="polite"></p><label class="toggle"><input id="magnetAuthorised" type="checkbox"><span>I am authorised to download the selected media.</span></label><ul id="magnetResults" class="find-list" aria-label="Open torrent results"></ul></section>
+<section id="magnetResultsPanel" aria-labelledby="magnetResultsHeading" hidden><h3 id="magnetResultsHeading">Magnet search results</h3><p id="magnetSearchStatus" role="status" aria-live="polite"></p><label class="toggle"><input id="magnetAuthorised" type="checkbox"><span>I am authorised to download the selected media.</span></label><ul id="magnetResults" class="find-list" aria-label="Open torrent results"></ul></section>
 <details id="libraries" class="help"><summary>Browse libraries on the network</summary><button id="libRefresh" type="button" class="tiny secondary">Refresh shared libraries</button><p id="libStatus" class="field-hint" role="status" aria-live="polite"></p><div id="libBody" class="muted">Loading libraries...</div></details>
 <details class="help"><summary>How search and availability work</summary><div class="help-body"><p>Search finds films and music on the SmoothCast computers in your home. <strong>Available now</strong> limits results to items that can currently be reached; a computer that is switched off may come back later.</p><p>Use a house result to add it to Up Next, or select <strong>Search YouTube</strong> to send your query to YouTube. YouTube results are downloaded and checked before they enter Up Next. If you have a file on your own device, use <a href="#uploadCard">Add files in Queue</a> instead.</p></div></details>
 </section>
@@ -2640,7 +2650,7 @@ __SC_ROOM_GLANCE__
 <div id="people" class="participants"></div>
 <details class="help"><summary>Who can see my name and actions?</summary><div class="help-body"><p>Your display name and activity such as joining, voting and queue changes can be seen by people in this shared room. Only you can change your display name.</p></div></details>
 </section>
-<section id="advancedPanel" aria-labelledby="roomSettingsHeading"><h2 id="roomSettingsHeading" tabindex="-1">Settings</h2><p>Change your room name and audio normalisation here. Lock-screen controls and keeping this display awake affect only this browser. Playback, sound, appearance, updates and library preferences are managed on the computer running SmoothCast.</p><ul class="settings-scope-list" aria-label="Settings and where they apply"><li><strong>Your profile:</strong> your display name in this room.</li><li><strong>This browser:</strong> lock-screen controls and keeping this display awake.</li><li><strong>Everyone in this room:</strong> audio normalisation.</li><li><strong>Room host only:</strong> rename the shared room from the host computer.</li></ul><section id="hostStorageReadout" aria-labelledby="hostStorageHeading" hidden><h3 id="hostStorageHeading">Upload storage on this computer</h3><p>New room uploads are saved in <code id="hostStoragePath"></code>.</p></section><p>Desktop Preferences covers:</p><div class="preference-catalog">__SC_SETTINGS_CATALOG__</div>
+<section id="advancedPanel" aria-labelledby="roomSettingsHeading"><h2 id="roomSettingsHeading" tabindex="-1">Settings</h2><p>Change your room name here. Lock-screen controls and keeping this display awake affect only this browser. The room host can also change every playback, sound, appearance and update preference below; guests see them read-only.</p><ul class="settings-scope-list" aria-label="Settings and where they apply"><li><strong>Your profile:</strong> your display name in this room.</li><li><strong>This browser:</strong> lock-screen controls and keeping this display awake.</li><li><strong>Everyone in this room:</strong> audio normalisation.</li><li><strong>Room host only:</strong> rename the room and change the playback, sound, appearance and update preferences below.</li></ul><section id="hostStorageReadout" aria-labelledby="hostStorageHeading" hidden><h3 id="hostStorageHeading">Upload storage on this computer</h3><p>New room uploads are saved in <code id="hostStoragePath"></code>.</p></section><p>Every desktop Preference is available to the room host; guests see this read-only map. Host file locations stay on the computer.</p><div class="preference-catalog">__SC_SETTINGS_CATALOG__</div>
 <div class="advanced-grid">
 <section aria-labelledby="profileHeading"><h3 id="profileHeading">Your profile</h3><p class="field-hint">Your display name is shown to people in this room. Changing it does not change the room name.</p><form id="nameForm"><label for="displayName">Your display name</label><div class="actions"><input id="displayName" maxlength="40" autocomplete="nickname" aria-describedby="profileStatus" required><button id="saveDisplayName" class="secondary" type="submit">Update name</button></div><p id="profileStatus" class="field-hint" role="status" aria-live="polite"></p></form></section>
 <section aria-labelledby="phoneHeading"><h3 id="phoneHeading">This browser only</h3>
@@ -2664,6 +2674,7 @@ const PAGE_BUILD="__SC_BUILD__",CLIENT_SCHEMA=Number("__SC_SCHEMA__");
 const SHORTCUTS=typeof __SC_SHORTCUTS__==="undefined"?[]:__SC_SHORTCUTS__,shortcutMap=new Map(SHORTCUTS.map(entry=>[entry.key,entry]));
 let stalePage=false,shortcutState=null;
 function showUpdateNotice(){
+  if(stalePage)return;
   stalePage=true;
   stopPlayhead();
   roomEvents.stop();
@@ -2671,10 +2682,22 @@ function showUpdateNotice(){
   document.getElementById("updateNotice").hidden=false;
   document.getElementById("dashboard").hidden=true;
   document.getElementById("uploadCard").hidden=true;
+  document.getElementById("login").hidden=true;
   document.getElementById("reloadNow").focus?.({preventScroll:true});
+  // Never destroy an active upload or a local file selection on automatic reload.
+  if(!uploading&&!casting&&!document.getElementById("videoFile")?.files?.length){
+    location.reload();return;
+  }
   if(window.scBootReady)window.scBootReady();
 }
 document.getElementById("reloadNow").addEventListener("click",()=>location.reload());
+function reloadForChangedBuild(data){
+  // Error responses without build metadata (including older hosts) are not
+  // proof of a version change. A same-build expiry must still require login.
+  if(typeof data?.build!=="string"||!data.build||!Number.isInteger(data.client_schema))return false;
+  if(data.build===PAGE_BUILD&&data.client_schema===CLIENT_SCHEMA)return false;
+  showUpdateNotice();return true;
+}
 function matchingBuild(data){
   if(data?.build===PAGE_BUILD&&data.client_schema===CLIENT_SCHEMA)return true;
   showUpdateNotice();return false;
@@ -2792,8 +2815,9 @@ $("loginForm").addEventListener("submit",async e=>{
   async function restoreSession(){
     try{
       const response=await fetch("/api/session",{credentials:"same-origin",cache:"no-store"});
-      if(!response.ok)return false;
       const data=await response.json();
+      if(reloadForChangedBuild(data))return true;
+      if(!response.ok)return false;
       if(!data.ok||!data.csrf||!data.participant)return false;
       if(!matchingBuild(data))return true;
       csrf=data.csrf;
@@ -3296,7 +3320,7 @@ function updateLinkControls(){
   const magnetSearch=$("magnetSearch"),magnetAvailability=$("magnetAvailability");
   if(magnetSearch&&magnetAvailability){
     magnetSearch.disabled=!linkCapabilities.magnet_search;
-    magnetAvailability.textContent=linkCapabilities.magnet_search?"Openly licensed Archive media; ranked by title and downloads.":"Archive search needs a qualified local torrent worker and curl.";
+    magnetAvailability.textContent=linkCapabilities.magnet_search?"Search titles, artists and subjects across open films and audio.":"Magnet search needs a qualified local torrent worker and curl.";
   }
   const input=$("linkInput"),consent=$("linkAuthorised"),button=$("linkSubmit"),label=$("linkAvailability");
   if(!input||!consent||!button||!label)return false;
@@ -3719,7 +3743,7 @@ async function refresh(){
     const r=await fetch("/api/status",{credentials:"same-origin",cache:"no-store",signal:controller.signal});
     const d=await r.json();
     if(controller.signal.aborted)return;
-    if(r.status===401){expireSession();return}
+    if(r.status===401){if(!reloadForChangedBuild(d))expireSession();return}
     if(r.status===429){const seconds=Math.max(1,Number(r.headers.get("Retry-After"))||1);rateDelayUntil=Date.now()+seconds*1000;throw Error("Room updates are busy. Retrying shortly…")}
     if(!r.ok)throw Error(d.error||"Connection lost");
     if(applyStatus(d)===false)return;
@@ -5118,11 +5142,20 @@ $("cancelUpload").addEventListener("click",async()=>{
   uploading=true;updateUploadControls();try{await discardUpload()}catch(error){showError("uploadStatus",error.message)}
   finally{finishUpload()}
 });
+async function checkUnjoinedBuild(){
+  // A tab may already have lost its session before the update completed.
+  if(csrf||stalePage||document.hidden)return;
+  try{
+    const r=await fetch("/api/config",{credentials:"same-origin",cache:"no-store"});
+    if(r.ok&&!document.hidden)reloadForChangedBuild(await r.json());
+  }catch(_){} // Offline is not evidence of a new build.
+}
 document.addEventListener("visibilitychange",()=>{
   void syncRemoteWakeLock();
   if(document.hidden){stopPlayhead();clearTimeout(statusTimer);statusRequest?.abort("superseded");roomEvents.stop();return}
   statusFailures=0;
   if(csrf&&!stalePage){paintPlayhead();schedulePlayhead()}
+  if(!csrf)void checkUnjoinedBuild();
   refresh();
 });
 window.addEventListener("online",()=>{statusFailures=0;refresh()});
@@ -5177,6 +5210,7 @@ function syncMediaSession(s){
   const empty=$("findEmpty"),reset=$("findReset");
   if(!input||!out||!status)return;
   let timer=null,source=null,controller=null,searchGeneration=0;
+  let localHit=false,localReceived=false;
   const clock=s=>{s=Math.round(Number(s)||0);const h=Math.floor(s/3600),m=Math.floor(s%3600/60);return(h?h+":"+String(m).padStart(2,"0"):m)+":"+String(s%60).padStart(2,"0")};
   const LABELS={films:"Films",shows:"Shows",artists:"Artists",albums:"Albums",songs:"Songs",other:"Other"};
   function where(copies){
@@ -5223,12 +5257,14 @@ function syncMediaSession(s){
   }
   function render(d){
     out.replaceChildren();let n=0;
+    localReceived=true;localHit=false;
     for(const g of d.groups||[]){
       const h=document.createElement("h3");h.textContent=LABELS[g.type]||g.type;
       const ul=document.createElement("ul");ul.setAttribute("aria-label",h.textContent);ul.className="find-list";
       for(const it of g.items||[]){
         if(availableOnly&&g.type!=="artists"&&g.type!=="albums"&&g.type!=="shows"&&!(it.copies||[]).some(c=>c.online))continue;
-        ul.append(item(it,g.type));n++}
+        ul.append(item(it,g.type));n++;
+        if(["artists","albums","shows"].includes(g.type)||(it.copies||[]).some(c=>c.online))localHit=true}
       if(ul.children.length)out.append(h,ul);
     }
     const pending=(d.pending_origins||[]).length;
@@ -5239,7 +5275,13 @@ function syncMediaSession(s){
   async function run(){
     clearTimeout(timer);stop();const typed=input.value.trim();
     const generation=searchGeneration,session=csrf;
+    localHit=false;localReceived=false;
     const current=()=>generation===searchGeneration&&csrf===session;
+    const complete=()=>{
+      if(current()&&localReceived&&!localHit&&!kind&&!availableOnly&&typed.length>=3&&
+         !/[\w-]+:/.test(typed)&&input.value.trim()===typed)
+        input.dispatchEvent(new Event("sc-local-miss"));
+    };
     if(!session)return;
     if(reset)reset.hidden=!kind&&!availableOnly;
     if(empty)empty.hidden=Boolean(typed||kind);
@@ -5252,12 +5294,12 @@ function syncMediaSession(s){
       const accept=e=>{if(!current()||source!==stream)return;try{render(JSON.parse(e.data))}catch(_){status.textContent="Search update could not be read.";stop()}};
       stream.addEventListener("results",accept);
       stream.addEventListener("more",accept);
-      stream.addEventListener("done",()=>{if(current()&&source===stream)stop()});
+      stream.addEventListener("done",()=>{if(current()&&source===stream){complete();stop()}});
       stream.onerror=()=>{if(current()&&source===stream){status.textContent="Search connection interrupted. Change the query or filter to retry.";stop()}};
       return;
     }
     const request=new AbortController();controller=request;
-    try{const r=await fetch(url,{credentials:"same-origin",signal:request.signal});const d=await r.json();if(!current()||request.signal.aborted)return;if(!r.ok)throw Error(d.error||"Search failed");render(d)}
+    try{const r=await fetch(url,{credentials:"same-origin",signal:request.signal});const d=await r.json();if(!current()||request.signal.aborted)return;if(!r.ok)throw Error(d.error||"Search failed");render(d);complete()}
     catch(err){if(current()&&err.name!=="AbortError")status.textContent=err.message}
     finally{if(controller===request)controller=null}
   }
@@ -5406,20 +5448,22 @@ function syncMediaSession(s){
   const input=$("findInput"),button=$("magnetSearch"),auto=$("magnetAuto"),panel=$("magnetResultsPanel"),
     status=$("magnetSearchStatus"),out=$("magnetResults"),consent=$("magnetAuthorised");
   if(!input||!button||!auto||!panel||!status||!out||!consent)return;
-  let generation=0,timer=null,busy=false,pending=null;
+  let generation=0,busy=false,pending=null,lastAutomatic=null,lastRequested=null;
   function invalidate(){
-    generation++;clearTimeout(timer);pending=null;panel.hidden=true;out.replaceChildren();consent.checked=false;
+    generation++;pending=null;lastAutomatic=null;lastRequested=null;panel.hidden=true;out.replaceChildren();consent.checked=false;
   }
-  function schedule(){
-    invalidate();
-    if(auto.checked&&input.value.trim().length>=3)timer=setTimeout(()=>request(),850);
+  try{auto.checked=localStorage.getItem("sc_magnet_fallback")==="1"}catch(_){}
+  function fallback(){
+    if(!auto.checked||!csrf||!linkCapabilities.magnet_search)return;
+    const q=input.value.trim();
+    if(q.length<3||lastRequested===q||lastAutomatic===q)return;
+    lastAutomatic=q;request();
   }
   function request(){
-    clearTimeout(timer);
     const q=input.value.trim(),session=csrf;
     if(!session||!linkCapabilities.magnet_search)return;
     if(q.length<3){panel.hidden=false;status.textContent="Enter at least three characters.";input.focus();return}
-    pending={q,session,generation:++generation};
+    lastRequested=q;pending={q,session,generation:++generation};
     out.replaceChildren();consent.checked=false;panel.hidden=false;
     status.textContent=busy?"Waiting for the previous search…":"Searching open torrents…";
     void drain();
@@ -5430,25 +5474,27 @@ function syncMediaSession(s){
     const current=()=>job.generation===generation&&csrf===job.session;
     try{
       if(!current())return;
-      status.textContent="Searching Internet Archive…";
+      status.textContent="Searching trusted open-media sources…";
       const response=await post("/api/search/magnets",{q:job.q});
       if(!current())return;
-      const results=Array.isArray(response.results)?response.results.slice(0,4):[];
+      const results=Array.isArray(response.results)?response.results.slice(0,8):[];
       for(const result of results){
         if(!result||typeof result.id!=="string"||!/^[a-f0-9]{40}$/.test(result.id))continue;
         const row=document.createElement("li");row.className="queue-item";
         const info=document.createElement("div"),title=document.createElement("strong"),meta=document.createElement("div");
-        title.textContent=result.title||"Archive media";meta.className="muted";
+        title.textContent=result.title||"Open media";meta.className="muted";
         const downloads=Number.isSafeInteger(result.downloads)?result.downloads.toLocaleString()+" Archive downloads":"";
-        meta.textContent=[result.source||"Internet Archive",downloads,Number.isFinite(result.size)?(result.size/1048576).toFixed(0)+" MiB":""].filter(Boolean).join(" · ");
+        meta.textContent=[result.source||"Internet Archive",result.creator||"",downloads,Number.isFinite(result.size)?(result.size/1048576).toFixed(0)+" MiB":""].filter(Boolean).join(" · ");
         info.append(title,meta);
         const source=document.createElement("a");
         if(typeof result.archive_id==="string"&&/^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$/.test(result.archive_id)){
           source.href="https://archive.org/details/"+encodeURIComponent(result.archive_id);source.target="_blank";source.rel="noopener noreferrer";source.textContent="Check source and licence";info.append(source);
+        }else if(result.source==="WebTorrent · Blender Foundation"){
+          source.href="https://webtorrent.io/free-torrents";source.target="_blank";source.rel="noopener noreferrer";source.textContent="Check source and licence";info.append(source);
         }
         const add=document.createElement("button");add.type="button";add.className="tiny";add.textContent="Download & add";
         const actions=document.createElement("div");actions.className="queue-actions";actions.append(add);
-        const request_id="archive-"+Date.now()+"-"+Math.random().toString(36).slice(2);
+        const request_id="magnet-"+Date.now()+"-"+Math.random().toString(36).slice(2);
         add.addEventListener("click",async()=>{
           if(add.disabled||!current())return;
           if(!linkCapabilities.magnet||linkStorageAvailable===false){status.textContent="No eligible download worker or storage.";return}
@@ -5463,11 +5509,16 @@ function syncMediaSession(s){
         row.append(info,actions);out.append(row);
       }
       status.textContent=out.children.length?out.children.length+" compatible open torrents. Check the licence and choose a download.":"No compatible openly licensed torrents found.";
-    }catch(err){if(current())status.textContent=err.message||"Archive search unavailable."}
+    }catch(err){if(current())status.textContent=err.message||"Magnet search unavailable."}
     finally{busy=false;if(pending)void drain()}
   }
-  input.addEventListener("input",schedule);
-  auto.addEventListener("change",schedule);
+  input.addEventListener("input",invalidate);
+  input.addEventListener("sc-local-miss",fallback);
+  auto.addEventListener("change",()=>{
+    try{localStorage.setItem("sc_magnet_fallback",auto.checked?"1":"0")}catch(_){}
+    if(!auto.checked){invalidate();return}
+    const form=$("findForm");if(form&&typeof form.requestSubmit==="function")form.requestSubmit();
+  });
   button.addEventListener("click",request);
 })();
 // #591: the Home control is always in the sticky app bar. It returns to the top
@@ -5537,6 +5588,19 @@ function syncMediaSession(s){
   img.addEventListener("load",()=>{img.hidden=false;fallback.hidden=true});
   img.addEventListener("error",()=>{img.hidden=true;img.removeAttribute("src");fallback.hidden=false});
   img.src="/join-qr.png";
+})();
+// Move, never clone, the invite so the same QR, link and listeners serve both states.
+(function(){
+  const dash=$("dashboard"),invite=$("roomInvite"),slot=$("homeInviteSlot");
+  if(!dash||!invite||!slot||!dash.before||!slot.appendChild)return;
+  function syncInvitePlacement(){
+    if(dash.hidden){if(invite.nextElementSibling!==dash)dash.before(invite)}
+    else if(invite.parentNode!==slot)slot.appendChild(invite);
+  }
+  syncInvitePlacement();
+  if(typeof MutationObserver==="function"){
+    new MutationObserver(syncInvitePlacement).observe(dash,{attributes:true,attributeFilter:["hidden"]});
+  }
 })();
 
 (function(){

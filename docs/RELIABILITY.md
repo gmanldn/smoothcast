@@ -225,3 +225,41 @@ python3 scripts/soak.py --cycles 2000 --report soak-report.json   # nightly size
 
 The *Soak nightly* workflow runs the long version daily and uploads
 `soak-report.json` (the full time series and summary) as an artifact.
+
+## Core liveness (#1993)
+
+The window manager decides "not responding" from the GUI event loop, so a
+stalled GTK main-loop step makes a healthy process look crashed. `src/core_liveness.py`
+(GTK-free, one daemon thread) therefore advances its own monotonic beat from its
+own clock: no GUI, mesh, portal or receiver call sits between beats, and a
+wedged loop cannot age the core beat.
+
+The detached snapshot reports `alive`, `seq`, `uptime_s`, `beat_age_ms`,
+`interval_s` and the optional `gui_age_ms` posted from the GTK loop (the 2 s
+`_publish_core_status` timer), so a supervisor can classify a stall as "core
+alive, GUI busy" instead of forcing a restart. `sc-core` starts and retires the
+beat with the coordinator: a retained generation after a timed-out stop stays
+alive, and only a really retired core reads as not-alive.
+
+For an out-of-process supervisor (#1232/#692) the current beat is mirrored to
+`core-liveness.json` in the per-user state dir: bounded (512 bytes), atomic
+(rename), owner-only (0600) and never fsynced, because a lost or torn mirror
+must read as not-alive rather than delay the beat. `core_liveness.read_beat()`
+returns `alive=False` for a missing, corrupt, oversized, foreign or stale
+record (older than three intervals).
+
+`tests/test_core_liveness.py` covers a deliberately blocked main loop, a GUI that
+never posts, a failing mirror write, a bad clock tick, the file bounds and
+permissions, and the sc-core lifecycle. The real task-manager/WM verdict is
+**UNVERIFIED** here: it needs native hardware, not a headless test.
+
+## Client coherence (#630)
+
+`docs/CLIENT_COHERENCE.md` is the index of the gates that prove the desktop GUI
+and the web room remote stay in sync and snappy. Each row names a property, the
+surfaces it spans, its bound, the guarding test or job, and its current status.
+`tests/test_client_coherence.py` fails when a cited gate or node disappears, when
+a `partial`/`gap`/`manual` row drops its ticket, when a status leaves the
+documented vocabulary, or when a cited automated gate is not run by any
+workflow. Rows with no gate are the remaining work of #630, so the epic closes
+only when every row is `present` or `manual` with recorded evidence.

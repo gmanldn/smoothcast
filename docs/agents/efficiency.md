@@ -88,7 +88,8 @@ reconciliation or explicit selection.
 
 ## Measurement, not estimated promises
 
-`python3 scripts/ci/usage_report.py --input usage.jsonl [--cohort A] [--json]`
+`python3 scripts/ci/usage_report.py --input usage.jsonl [--cohort A]
+[--baseline B] [--json]`
 aggregates explicitly supplied redacted JSONL usage records offline (full
 schema in the script docstring). `input_tokens` is the provider-billed input
 total including any cache categories; cache and reasoning fields are

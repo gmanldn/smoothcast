@@ -88,6 +88,7 @@ def test_revision_fence_rejects_stale_edit(port):
 
 def test_host_selection_adds_through_queue_port():
     from cast_queue import QueueController
+    from queue_selection import QueueSelectionController
 
     window = SimpleNamespace(
         queue=[], selected_index=None,
@@ -95,7 +96,11 @@ def test_host_selection_adds_through_queue_port():
         now_playing=None, busy=True, external=False, session=None,
         _rebuild_queue=Mock(), _refresh_controls=Mock(), _select_queue_path=Mock(),
     )
-    QueueController(window).set_selection("/media/film.mkv")
+    controller = QueueController(window)
+    window._submit_queue = controller._submit_queue
+    window._pin_upload_paths = controller._pin_upload_paths
+    window._release_upload_pins = controller._release_upload_pins
+    QueueSelectionController(window).set_selection("/media/film.mkv")
 
     assert window.queue == ["/media/film.mkv"]
     assert isinstance(window._queue_store, QueueStore)
@@ -106,6 +111,7 @@ def test_host_selection_adds_through_queue_port():
 
 def test_host_selection_uses_the_room_service_queue_facade():
     from cast_queue import QueueController
+    from queue_selection import QueueSelectionController
     from room_service import RoomService
 
     paths = []
@@ -118,7 +124,11 @@ def test_host_selection_uses_the_room_service_queue_facade():
         _rebuild_queue=Mock(), _refresh_controls=Mock(), _select_queue_path=Mock(),
     )
 
-    QueueController(window).set_selection("/private/film.mkv")
+    controller = QueueController(window)
+    window._submit_queue = controller._submit_queue
+    window._pin_upload_paths = controller._pin_upload_paths
+    window._release_upload_pins = controller._release_upload_pins
+    QueueSelectionController(window).set_selection("/private/film.mkv")
 
     assert paths == ["/private/film.mkv"]
     assert room_events.replay(store.log).items == paths

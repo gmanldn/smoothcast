@@ -29,3 +29,28 @@ def test_non_object_and_envelopes():
     assert api.parse_request("hi")["error"]["code"] == "bad_request"
     assert api.ok({"state": "idle"}, 3) == {"v": 1, "id": 3, "ok": True, "result": {"state": "idle"}}
     assert api.error("bad_request", "x")["error"]["status"] == 400
+
+
+def test_malformed_command_values_return_structured_errors():
+    for command in ([], {}, None, True, 1, ["status"], {"cmd": "status"}):
+        result = api.parse_request(req(cmd=command))
+        assert result["ok"] is False
+        assert result["id"] == 7
+        assert result["error"]["code"] == "unknown_command"
+
+
+def test_no_argument_commands_reject_explicit_non_object_args():
+    for command in ("status", "pause", "resume", "stop"):
+        for args in (None, [], "", 0, True):
+            assert api.parse_request(req(cmd=command, args=args))["error"]["code"] == "bad_arguments"
+    assert api.parse_request({"v": 1, "cmd": "status"}) == ("status", {}, None)
+
+
+def test_unrepresentable_numbers_and_nul_media_are_rejected():
+    for value in (10**400, -(10**400), float("inf"), float("-inf"), True):
+        for command, field in (("seek", "position"), ("volume", "level")):
+            result = api.parse_request(req(cmd=command, args={field: value}))
+            assert result["error"]["code"] == "bad_arguments"
+    for command in ("play", "queue.add"):
+        result = api.parse_request(req(cmd=command, args={"media": "film\x00.mp4"}))
+        assert result["error"]["code"] == "bad_arguments"
