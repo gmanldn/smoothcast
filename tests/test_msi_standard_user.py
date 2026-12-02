@@ -16,10 +16,18 @@ def USER_ASCII(text):
     return text.isascii()
 
 
-def test_script_quotes_every_value_and_never_uses_a_shell_string():
-    script = std.as_user_script("p'w", "msiexec.exe", ["/i", "C:\\a b\\x.msi"], Path("C:/w/out.txt"))
-    assert "'p''w'" in script and "'C:\\a b\\x.msi'" in script and "-LoadUserProfile" in script
-    assert "-Wait -PassThru" in script and script.rstrip().endswith("$p.ExitCode")
+def test_task_script_uses_a_real_logon_session_and_quotes_every_value():
+    script = std.task_script("p'w", "msiexec.exe", '/i "C:\\a b\\x.msi"', 60)
+    assert "'p''w'" in script and "Register-ScheduledTask" in script and "-RunLevel Limited" in script
+    assert "Start-Process" not in script and "Unregister-ScheduledTask" in script
+    assert script.rstrip().endswith("-ErrorAction SilentlyContinue }")
+    assert "\\Zoë Ünï" in script
+
+
+def test_encoded_command_round_trips_without_any_quoting_layer():
+    import base64
+    text = "'a' + \"b\" ; $x"
+    assert base64.b64decode(std.encoded(text)).decode("utf-16-le") == text
 
 
 def test_record_is_green_only_with_every_step_in_order():
