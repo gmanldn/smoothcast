@@ -1,0 +1,48 @@
+"""Plain-words update status for the web home screen (#2285). GTK-free, no I/O.
+
+One pure function maps what an update runner reports (``snapshot()``) to a headline,
+detail, tone and at most one safe action. Downloading or staging is never described as
+an update running, and a restart is only mentioned when the runner says one is needed.
+"""
+from __future__ import annotations
+
+# state -> (headline, tone, action). Detail comes from the runner's own message.
+_STATES = {
+    "idle": ("Updates not checked yet", "info", "check"),
+    "checking": ("Checking for updates…", "busy", None),
+    "current": ("SmoothCast is up to date", "ok", "check"),
+    "available": ("An update is ready", "info", "update"),
+    "waiting": ("Update downloaded, checking it is safe", "busy", None),
+    "updating": ("Installing the update…", "busy", None),
+    "restarting": ("Restarting. This page reconnects by itself.", "busy", None),
+    "failed": ("Update did not finish", "warn", "check"),
+    "blocked": ("Updates are unavailable here", "warn", None),
+}
+_ACTION_LABELS = {"check": "Check for updates"}
+
+
+def _clean(value: object, limit: int = 240) -> str:
+    return " ".join(value.split())[:limit] if isinstance(value, str) else ""
+
+
+def home_status(snapshot: object, *, can_start: bool) -> dict:
+    """Status block for ``snapshot``; ``can_start`` is whether this viewer may act."""
+    snap = snapshot if isinstance(snapshot, dict) else {}
+    raw = snap.get("state")
+    state = raw if isinstance(raw, str) and raw in _STATES else "idle"
+    headline, tone, action = _STATES[state]
+    # ``restart_scope`` is advisory: only an explicit "none" promises no restart.
+    restarts = snap.get("restart_scope") != "none"
+    label = _clean(snap.get("candidate_label")) or _clean(snap.get("target_version"))
+    if state == "available" and label:
+        headline = f"Update {label} is ready"
+    if action == "update":
+        action_label = "Install update and restart controls" if restarts else "Install update"
+    else:
+        action_label = _ACTION_LABELS.get(action or "", "")
+    if not can_start:
+        action, action_label = None, ""
+    return {"state": state, "headline": headline, "detail": _clean(snap.get("message")),
+            "tone": tone, "action": action, "action_label": action_label,
+            "restarts": bool(restarts and state in ("available", "updating", "restarting")),
+            "busy": tone == "busy"}

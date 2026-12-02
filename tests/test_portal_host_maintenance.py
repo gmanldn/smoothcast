@@ -73,6 +73,9 @@ def test_update_route_serves_notes_and_routes_diagnostics(monkeypatch):
     get = H({})
     assert http.route(get, "GET", "/api/update")
     assert get.sent[0][1]["notes"] == ["Faster seeks"]
+    # A paired guest sees the status in plain words but is never offered an action (#2285).
+    home = get.sent[0][1]["home"]
+    assert home["state"] == "idle" and home["headline"] and home["action"] is None
     ok = H({"action": "diagnostics"})
     assert http.route(ok, "POST", "/api/update") and ok.sent == [(200, {"ok": True, "file": "f.json"})]
     denied = H({"action": "diagnostics"}, host=False)
