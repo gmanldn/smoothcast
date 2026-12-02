@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 import math
 import re
 from typing import Iterable
+from urllib.parse import parse_qs, urlsplit
 
 MEDIA_KINDS = ("book", "film", "music", "show")
 UNKNOWN_KIND = "unknown"
@@ -29,7 +30,7 @@ AVAILABILITY = ("available", "unavailable", "stale", "unknown", "discovery-only"
 
 _HEX40 = re.compile(r"[0-9a-fA-F]{40}\Z")
 _BASE32 = re.compile(r"[A-Za-z2-7]{32}\Z")
-_MAGNET_HASH = re.compile(r"xt=urn:btih:([0-9a-fA-F]{40}|[A-Za-z2-7]{32})", re.I)
+
 _KIND_ALIASES = {
     "book": "book", "books": "book", "text": "book", "texts": "book",
     "ebook": "book", "ebooks": "book", "audiobook": "book", "audiobooks": "book",
@@ -77,10 +78,19 @@ def canonical_infohash(raw: object) -> str | None:
     if not isinstance(raw, str):
         return None
     text = raw.strip()
-    if "btih:" in text.casefold():
-        match = _MAGNET_HASH.search(text)
-        if match:
-            text = match.group(1)
+    if text.casefold().startswith("magnet:"):
+        if len(text) > 1500 or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in text):
+            return None
+        try:
+            uri = urlsplit(text)
+            if uri.netloc or uri.path or uri.fragment:
+                return None
+            exact = parse_qs(uri.query, keep_blank_values=True, max_num_fields=80).get("xt", [])
+        except ValueError:
+            return None
+        if len(exact) != 1 or not exact[0].casefold().startswith("urn:btih:"):
+            return None
+        text = exact[0]
     for prefix in ("urn:btih:", "btih:"):
         if text.casefold().startswith(prefix):
             text = text[len(prefix):]
@@ -99,16 +109,20 @@ def canonical_infohash(raw: object) -> str | None:
 def _instant(value: object) -> float | None:
     """Epoch seconds from a positive finite number or an ISO-8601 string."""
     if type(value) in (int, float):
-        number = float(value)
+        try:
+            number = float(value)
+        except OverflowError:
+            return None
         return number if number > 0 and math.isfinite(number) else None
     if isinstance(value, str) and value.strip():
         try:
             parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
-        except ValueError:
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=timezone.utc)
+            stamp = parsed.timestamp()
+        except (ValueError, OverflowError, OSError):
             return None
-        if parsed.tzinfo is None:
-            parsed = parsed.replace(tzinfo=timezone.utc)
-        return parsed.timestamp()
+        return stamp if stamp > 0 and math.isfinite(stamp) else None
     return None
 
 
@@ -137,7 +151,7 @@ def availability_status(seeders: int | None, observed_at: float | None, *,
     """Honest availability: discovery-only, stale, unknown, available or zero."""
     if discovery_only:
         return "discovery-only"
-    if seeders is None or observed_at is None:
+    if seeders is None or observed_at is None or observed_at > now:
         return "unknown"
     if now - observed_at > FRESH_SECONDS:
         return "stale"
@@ -173,12 +187,16 @@ def normalise_result(raw: object, *, now: float,
         data.get("seeders", data.get("seeds")),
         data.get("seeders_observed_at") or data.get("observed_at"),
         data.get("seed_provenance") or "unknown")
+    if observed_at is not None and observed_at > now:
+        seeders, observed_at, provenance = None, None, "unknown"
+    size = next((n for field in ("size", "length", "selected_size")
+                 if (n := _size(data.get(field))) is not None), None)
     return FindResult(
         key=_text(data.get("key"), 200) or (f"bt:{infohash}" if infohash else ""),
         title=title, kind=kind, source=source,
         work=_text(data.get("work"), 300) or canonical_work(title),
         infohash=infohash,
-        size=_size(data.get("size") or data.get("length") or data.get("selected_size")),
+        size=size,
         format=_text(data.get("format"), 40),
         licence=_text(data.get("licence") or data.get("license"), 300),
         seeders=seeders, seeders_observed_at=observed_at, seed_provenance=provenance,
@@ -186,10 +204,12 @@ def normalise_result(raw: object, *, now: float,
                                          discovery_only=discovery_only))
 
 
-def _seed_rank(result: FindResult) -> tuple[int, int]:
-    if result.seed_provenance == OBSERVED and result.seeders is not None:
-        return (2, result.seeders)
-    return (0, 0) if result.seeders is None else (1, result.seeders)
+def _seed_rank(result: FindResult) -> tuple[int, float, int]:
+    # Prefer the newest measurement, not the largest historical count.
+    if (result.seed_provenance == OBSERVED and result.seeders is not None
+            and result.seeders_observed_at is not None):
+        return (2, result.seeders_observed_at, result.seeders)
+    return (0, 0.0, 0)
 
 
 def _stronger(candidate: FindResult, current: FindResult) -> bool:
@@ -221,7 +241,7 @@ def dedupe(results: Iterable[FindResult]) -> list[FindResult]:
 def _fresh(result: FindResult, now: float) -> bool:
     return (result.seed_provenance == OBSERVED and result.seeders is not None
             and result.seeders_observed_at is not None
-            and now - result.seeders_observed_at <= FRESH_SECONDS)
+            and 0 <= now - result.seeders_observed_at <= FRESH_SECONDS)
 
 
 def order_results(results: Iterable[FindResult], *, now: float) -> list[FindResult]:
@@ -229,7 +249,8 @@ def order_results(results: Iterable[FindResult], *, now: float) -> list[FindResu
     def rank(result: FindResult) -> tuple[int, int]:
         if _fresh(result, now):
             return (0, -result.seeders)
-        if result.seed_provenance == OBSERVED and result.seeders is not None:
+        if (result.seed_provenance == OBSERVED and result.seeders is not None
+                and result.seeders_observed_at is not None and result.seeders_observed_at <= now):
             return (1, -result.seeders)
         return (2, 0)
     return sorted(results, key=lambda r: (*rank(r), r.key or r.title.casefold()))
