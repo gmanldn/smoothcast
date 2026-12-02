@@ -48,6 +48,49 @@ def release_notes() -> list[str]:
     return update_release_notes.load(_ROOT)
 
 
+_link_lock = threading.Lock()
+_link = {"state": "idle", "message": ""}
+
+
+def link_setup_status() -> dict:
+    """Progress of the isolation setup for the Settings pane; never includes host paths."""
+    import link_provision
+    reason = link_provision.unsupported_reason()
+    with _link_lock:
+        return {**_link, "supported": not reason,
+                "message": _link["message"] or ("Not available here: " + reason + "." if reason else "")}
+
+
+def start_link_setup() -> dict:
+    """Install and attack-test the link-isolation launcher off the request thread."""
+    import link_setup
+    if link_setup.link_provision.unsupported_reason():
+        return {"ok": False, "status": 409, "error": link_setup_status()["message"]}
+    with _link_lock:
+        if _link["state"] == "running":
+            return {"ok": False, "status": 409, "error": "Link isolation setup is already running"}
+        _link.update(state="running", message="Testing isolation… this takes a few seconds.")
+
+    def done(ok: bool, text: str) -> None:
+        with _link_lock:
+            _link.update(state="ok" if ok else "failed", message=text)
+
+    link_setup.start_setup(done)
+    return {"ok": True, "status": 202, "state": "running"}
+
+
+def link_setup_response(handler) -> None:
+    """Answer ``POST /api/update {action: link_setup}`` for the host session only."""
+    if not _is_host(handler):
+        handler._error(403, "Only the host computer can use this")
+        return
+    result = start_link_setup()
+    if result.pop("ok"):
+        handler._send(result.pop("status"), {"ok": True, **result})
+    else:
+        handler._error(result["status"], result["error"])
+
+
 def diagnostics_response(handler) -> None:
     """Answer ``POST /api/update {action: diagnostics}`` for the host session only."""
     if not _is_host(handler):
@@ -71,6 +114,9 @@ _PANEL = r"""<section id="hostMaintenance" class="preference-map" hidden aria-la
 <span id="hostUpdateStatus" class="field-hint" role="status">Not checked yet.</span>
 <span><button id="hostUpdateCheck" type="button" class="secondary">Check now</button>
 <button id="hostUpdateApply" type="button" hidden>Update and restart</button></span></div>
+<div class="host-setting"><strong>Set up link isolation</strong>
+<span id="hostLinkSetupStatus" class="field-hint" role="status">Installs the bundled launcher and attack-tests it. Nothing is enabled for guests.</span>
+<button id="hostLinkSetup" type="button" class="secondary">Set up</button></div>
 <div class="host-setting"><strong>Save diagnostics bundle</strong>
 <button id="hostDiagnosticsSave" type="button" class="secondary">Save</button>
 <span class="field-hint">Writes recent cast attempts and timings to the home folder on the SmoothCast computer with media paths and tokens removed. Nothing is sent anywhere.</span></div>
@@ -83,7 +129,8 @@ const box=document.getElementById("hostMaintenance"),gate=document.getElementByI
 if(!box||!gate)return;
 const status=document.getElementById("hostMaintenanceStatus"),list=document.getElementById("hostReleaseNotesList");
 const upStatus=document.getElementById("hostUpdateStatus"),upCheck=document.getElementById("hostUpdateCheck"),upApply=document.getElementById("hostUpdateApply");
-let loaded=false,poll=0;
+const linkStatus=document.getElementById("hostLinkSetupStatus"),linkButton=document.getElementById("hostLinkSetup");
+let loaded=false;
 function showUpdate(d){
   upStatus.textContent=(d.message||"Not checked yet.")+(d.channel?" Channel: "+d.channel+".":"");
   upApply.hidden=!(d.state==="available"&&d.can_start);
@@ -94,6 +141,7 @@ async function loadUpdate(){
     const r=await fetch("/api/update",{credentials:"same-origin",cache:"no-store",headers:clientHeaders});
     const d=await r.json();if(!r.ok)throw Error(d.error||"Update status is unavailable");
     showUpdate(d);
+    if(d.link_setup){linkStatus.textContent=d.link_setup.message||linkStatus.textContent;linkButton.disabled=!d.link_setup.supported||d.link_setup.state==="running"}
     if(!loaded){loaded=true;list.replaceChildren(...(d.notes&&d.notes.length?d.notes:["No release notes in this build."]).map(text=>{const li=document.createElement("li");li.textContent=text;return li}))}
     return d;
   }catch(error){upStatus.textContent=error.message||"Update status is unavailable"}
@@ -155,6 +203,14 @@ function addSettingsSearch(){
   });
 }
 addSettingsSearch();
+linkButton.addEventListener("click",async()=>{
+  linkButton.disabled=true;linkStatus.textContent="Testing isolation… this takes a few seconds.";
+  try{
+    await post("/api/update",{action:"link_setup"});
+    for(let n=0;n<40;n++){await new Promise(done=>setTimeout(done,2000));const d=await loadUpdate();if(d&&d.link_setup&&d.link_setup.state!=="running")break}
+  }catch(error){linkStatus.textContent=error.message||"Could not start link isolation setup."}
+  finally{loadUpdate()}
+});
 const save=document.getElementById("hostDiagnosticsSave");
 save.addEventListener("click",async()=>{
   save.disabled=true;status.textContent="Saving diagnostics bundle…";
