@@ -19,6 +19,15 @@ _RANGE = re.compile(r"bytes=(\d{1,15})-(\d{0,15})\Z")
 CHUNK = 1024 * 1024
 READ_WAIT_SECONDS = 20.0
 MAX_READERS = 8
+# A sequential upload cannot deliver bytes this far past its frontier within
+# one read wait. Container probes (Matroska Tags/Cues near EOF) land here: fail
+# them at once so the demuxer continues without the tail index instead of
+# stalling startup past the no-segments watchdog (#2303).
+FAR_AHEAD_BYTES = 64 * 1024 * 1024
+
+
+class NotYetArrived(Stalled):
+    """The requested offset is far beyond the sequential upload frontier."""
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -189,6 +198,8 @@ class PartialFile:
                 if pos < received:
                     n = min(n, received - pos)
                     break
+                if pos - received > FAR_AHEAD_BYTES:
+                    raise NotYetArrived()
                 remaining = min(deadline - time.monotonic(), stall - (self._clock() - last))
                 if remaining <= 0:
                     raise Stalled()
@@ -206,6 +217,8 @@ class PartialFile:
                 if pos < received:
                     n = min(n, received - pos)
                     break
+                if pos - received > FAR_AHEAD_BYTES:
+                    raise NotYetArrived()
                 remaining = min(deadline - time.monotonic(), stall - (self._clock() - last))
                 if remaining <= 0:
                     raise Stalled()

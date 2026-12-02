@@ -160,3 +160,36 @@ def test_default_reader_survives_eleven_second_upload_pause(tmp_path):
             assert response.read() == DATA[1000:]
     finally:
         srv.close()
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_partial_file_fails_far_ahead_probe_at_once_but_waits_near_frontier(tmp_path, changed):
+    # #2303: a Matroska tail probe on an arriving upload must not hold FFmpeg
+    # for the whole read wait (it outlasted the 15 s no-segments watchdog).
+    import growing_http
+
+    total = growing_http.FAR_AHEAD_BYTES * 2
+    path = tmp_path / "arriving.partial"
+    path.write_bytes(b"x" * 1000)
+    cond = threading.Condition() if changed else None
+    state = {"received": 1000}
+    src = growing_http.PartialFile(path, total, lambda: (state["received"], time.time()),
+                                   changed=cond)
+    started = time.monotonic()
+    with pytest.raises(growing_http.NotYetArrived):
+        src.read(total - 888, 888, wait=5.0, stall=30.0)
+    assert time.monotonic() - started < 0.5
+
+    def arrive():
+        time.sleep(0.3)
+        with path.open("ab") as f:
+            f.write(b"y" * 1000)
+        if cond is None:
+            state["received"] = 2000
+            return
+        with cond:
+            state["received"] = 2000
+            cond.notify_all()
+
+    threading.Thread(target=arrive, daemon=True).start()
+    assert src.read(1500, 100, wait=5.0, stall=30.0) == b"y" * 100

@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 MIB = 1024 * 1024
-FLOOR_BYTES = 4 * MIB      # never start before a usable head is on disk
+FLOOR_BYTES = 16 * MIB     # start only with a real head buffered (~16 s at 8 Mbit/s)
 CAP_BYTES = 64 * MIB       # never wait longer than this for a slow link
 SAFETY = 1.5               # transfer must finish 1.5x faster than playback needs
 UNKNOWN_BITRATE_BPS = 8_000_000  # assume ~8 Mbit/s when duration is unknown
