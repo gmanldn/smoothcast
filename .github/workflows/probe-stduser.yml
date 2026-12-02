@@ -1,0 +1,29 @@
+name: probe standard-user launch (throwaway, never merge)
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - shell: pwsh
+        run: |
+          $name = 'Zoë Ünï'; $pw = 'Sc!' + (-join ((48..57)+(97..102) | Get-Random -Count 10 | % {[char]$_})) + 'Z'
+          net user $name $pw /add /expires:never | Out-Null
+          $cred = New-Object System.Management.Automation.PSCredential(('.\' + $name), (ConvertTo-SecureString $pw -AsPlainText -Force))
+          $pub = 'C:\Users\Public'; $sub = Join-Path $pub 'probe-sub'; New-Item -ItemType Directory $sub -Force | Out-Null
+          $enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes('$null'))
+          $variants = [ordered]@{
+            'A bare-pwsh -Command, subdir wd, -Wait'  = { Start-Process -FilePath 'pwsh' -ArgumentList @('-NoProfile','-Command','$null') -Credential $cred -LoadUserProfile -WorkingDirectory $sub -RedirectStandardOutput "$sub\a.out" -RedirectStandardError "$sub\a.err" -Wait -PassThru }
+            'B EncodedCommand, subdir wd, -Wait'      = { Start-Process -FilePath 'pwsh' -ArgumentList @('-NoProfile','-EncodedCommand',$enc) -Credential $cred -LoadUserProfile -WorkingDirectory $sub -RedirectStandardOutput "$sub\b.out" -RedirectStandardError "$sub\b.err" -Wait -PassThru }
+            'C -Command, Public root wd, -Wait'       = { Start-Process -FilePath 'pwsh' -ArgumentList @('-NoProfile','-Command','$null') -Credential $cred -LoadUserProfile -WorkingDirectory $pub -RedirectStandardOutput "$sub\c.out" -RedirectStandardError "$sub\c.err" -Wait -PassThru }
+            'D -Command, subdir wd, no -Wait'         = { Start-Process -FilePath 'pwsh' -ArgumentList @('-NoProfile','-Command','$null') -Credential $cred -LoadUserProfile -WorkingDirectory $sub -RedirectStandardOutput "$sub\d.out" -RedirectStandardError "$sub\d.err" -PassThru }
+            'E no wd, -Wait'                          = { Start-Process -FilePath 'pwsh' -ArgumentList @('-NoProfile','-Command','$null') -Credential $cred -LoadUserProfile -RedirectStandardOutput "$sub\e.out" -RedirectStandardError "$sub\e.err" -Wait -PassThru }
+            'F redirect paths as parenthesised expr'  = { $o = Join-Path $sub 'f'; Start-Process -FilePath 'pwsh' -ArgumentList @('-NoProfile','-Command','$null') -Credential $cred -LoadUserProfile -WorkingDirectory $sub -RedirectStandardOutput ($o + '.out') -RedirectStandardError ($o + '.err') -Wait -PassThru }
+          }
+          foreach ($k in $variants.Keys) {
+            try { $p = & $variants[$k]; if (-not $p.HasExited) { $p.WaitForExit(30000) | Out-Null }; "$k => OK exit=$($p.ExitCode)" }
+            catch { "$k => FAIL $($_.Exception.Message)" }
+          }
+          net user $name /delete | Out-Null
