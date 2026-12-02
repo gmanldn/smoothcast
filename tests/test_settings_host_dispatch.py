@@ -149,27 +149,93 @@ def test_host_control_choices_and_defaults_match_desktop_preferences():
     assert "Applies when the current item finishes." in html
 
 
-def test_every_desktop_preference_is_covered_by_the_web_catalogue():
-    """Parity ratchet (#635): no desktop Preferences key may silently vanish."""
+# Per-file/per-film storage keys written alongside a Preference whose own key is
+# already covered; they are not separate desktop Preferences rows.
+STORAGE_ONLY = {
+    "picture_by_file": "per-film colour presets for the picture_* controls",
+}
+
+
+def _desktop_preference_keys() -> set[str]:
+    """Config keys the GTK Preferences window binds, literal and indirect.
+
+    Rows bound through a sibling module's ``CONFIG_KEY`` constant (the buffering
+    and upload storage folder is one) must not slip past a literal-only scan.
+    """
+    import importlib
+
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1]
     gtk_paths = (list((root / "src").glob("*preferences*ui.py"))
                  + [root / "src/cast_settings.py", root / "src/join_slate_ui.py",
                     root / "src/library_folders_ui.py"])
-    literals = {
-        node.value
-        for path in gtk_paths
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
-        if isinstance(node, ast.Constant) and isinstance(node.value, str)
-    }
-    desktop_keys = literals & set(cast_widgets.DEFAULTS)
+    literals: set[str] = set()
+    indirect_modules: set[str] = set()
+    for path in gtk_paths:
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                literals.add(node.value)
+            elif (isinstance(node, ast.Attribute) and node.attr == "CONFIG_KEY"
+                  and isinstance(node.value, ast.Name)):
+                indirect_modules.add(node.value.id)
+    keys = literals & set(cast_widgets.DEFAULTS)
+    keys -= set(STORAGE_ONLY)
+    for name in sorted(indirect_modules):
+        # A ``CONFIG_KEY`` is a config key by construction, whether or not it has a
+        # ``cast_widgets.DEFAULTS`` entry (upload storage does not).
+        key = getattr(importlib.import_module(name), "CONFIG_KEY", None)
+        if isinstance(key, str) and key not in STORAGE_ONLY:
+            keys.add(key)
+    return keys
+
+
+def test_every_desktop_preference_is_covered_by_the_web_catalogue():
+    """Parity ratchet (#635): no desktop Preferences key may silently vanish."""
+    desktop_keys = _desktop_preference_keys()
     covered = set(settings_catalog.HOST_CONTROLS) | set(settings_catalog.HOST_LOCAL_ONLY)
     missing = desktop_keys - covered
     assert not missing, (
         "desktop Preferences not exposed or reasoned in the web catalogue: "
         + ", ".join(sorted(missing))
     )
+    # Every exemption must name a real config key, never an invention: a declared
+    # default, or a key a dedicated module owns (upload storage is not a default).
+    import storage_folder
+
+    declared = set(cast_widgets.DEFAULTS) | {storage_folder.CONFIG_KEY}
+    assert set(settings_catalog.HOST_LOCAL_ONLY) <= declared
+
+
+def test_computer_only_settings_are_listed_read_only_for_the_browser():
+    from html import escape
+
+    html = settings_catalog.host_local_html()
+    assert 'id="hostLocalSettings"' in html
+    for entry in settings_catalog.HOST_LOCAL_ONLY.values():
+        assert entry["title"] and entry["reason"]
+        assert escape(entry["title"]) in html and escape(entry["reason"]) in html
+    assert settings_catalog.host_local_html() in settings_catalog.web_overview_html()
+
+
+def test_host_file_locations_stay_computer_only():
+    # Indirectly referenced host paths must be reasoned, not silently missing.
+    assert set(settings_catalog.HOST_LOCAL_ONLY) >= {
+        "library_folders", "storage_folder", "subtitle_search_folders", "room_name"}
+
+
+def test_host_controls_follow_the_desktop_page_and_group_order():
+    from html import escape
+
+    html = settings_catalog.host_controls_html()
+    pages = [page for page, _groups in settings_catalog.PREFERENCES
+             if any(settings_catalog.page_for_group(control["group"]) == page
+                    for control in settings_catalog.HOST_CONTROLS.values())]
+    assert pages, "no host controls"
+    offsets = [html.index(f"<h4>{escape(page)}</h4>") for page in pages]
+    assert offsets == sorted(offsets), "browser pages are out of desktop order"
+    for key in settings_catalog.HOST_CONTROLS:
+        assert f'aria-describedby="hostSetting-{key}-help"' in html
 
 
 def test_host_playback_and_caption_preferences_sync_with_desktop_controls(monkeypatch):
