@@ -40,6 +40,10 @@ class RoomPreferencesMixin:
         self._switch(room, "external_duration_lookup", "Look up external video duration",
                      "Sends the exact public YouTube video ID to the isolated metadata worker. "
                      "Off by default; never sends local filenames or private URLs.")
+        self._switch(room, "external_title_duration_lookup", "Estimate external film and episode duration",
+                     "When duration is missing, sends the receiver's recognised title and year "
+                     "or season/episode to Apple iTunes or TVmaze (tvmaze.com/api). "
+                     "Off by default; no private URLs or paths. Results are estimates.")
         self._build_link_setup_row(room)
         room_port_row = Adw.ActionRow(
             title="Room remote port",

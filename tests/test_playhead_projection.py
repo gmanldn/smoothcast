@@ -397,6 +397,7 @@ def test_now_playing_uses_one_timeline_and_keeps_diagnostics_available():
     html = portal._HTML
     assert 'step="any"' in html
     assert 'seek.hidden=!seekable;pr.hidden=seekable;' in html
-    assert 'duration>0?clock(duration)' in html
+    # #2071: an estimated runtime shows its provenance label instead of a bare clock.
+    assert 'duration>0?(estimated?s.length_label:clock(duration))' in html
     assert '<summary>Playback activity</summary><ol id="activityLog"' in html
     assert 'titleNode.title=titleCopy' in html
