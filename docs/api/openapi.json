@@ -160,6 +160,29 @@
         ],
         "type": "object"
       },
+      "Preview": {
+        "additionalProperties": false,
+        "properties": {
+          "exact": {
+            "type": "boolean"
+          },
+          "position": {
+            "maximum": 86400,
+            "minimum": 0,
+            "type": "number"
+          },
+          "preview_id": {
+            "maxLength": 32,
+            "minLength": 32,
+            "type": "string"
+          }
+        },
+        "required": [
+          "preview_id",
+          "position"
+        ],
+        "type": "object"
+      },
       "Profile": {
         "properties": {
           "name": {
@@ -231,7 +254,7 @@
   "info": {
     "description": "HTTP/SSE API of a SmoothCast node on the trusted home LAN. Sessions are cookie-based; mutations also need the CSRF token returned by /api/login in X-CSRF-Token.",
     "title": "SmoothCast room API",
-    "version": "1.7"
+    "version": "1.8"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -956,6 +979,61 @@
           {}
         ],
         "summary": "This document",
+        "tags": [
+          "room"
+        ]
+      }
+    },
+    "/api/preview": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Preview"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "image/jpeg": {}
+            },
+            "description": "Cached JPEG frame",
+            "headers": {
+              "X-Preview-Position": {
+                "schema": {
+                  "type": "number"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Frame pending"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "csrf": [],
+            "session": []
+          }
+        ],
+        "summary": "Request a lazy source-video still by opaque preview identifier",
         "tags": [
           "room"
         ]
