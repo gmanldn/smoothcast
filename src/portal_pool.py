@@ -1,0 +1,266 @@
+"""Media pool and network facts for the browser room (#2093). GTK-free.
+
+``/api/pool`` is one read-only document over everything the room knows about:
+files in shared libraries on this computer and on peers (online or not), media
+people uploaded to this computer before, and uploads that never finished. Rows
+that cannot be played right now say why and who they came from, so the room can
+ask for them again. ``/api/network`` reports this computer's measured link and
+which discovered SmoothCast computers have joined the mesh.
+
+Nothing here leaves the host that a room member could not already see: titles,
+sizes and display names only. No path, upload handle, session token or address
+of another person's device is ever returned.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+import network_conditions
+import portal_uploads
+import share_ledger
+from portal_errors import PortalRequestError
+
+KINDS = ("video", "music", "pictures", "other")
+GET_PATHS = {"/api/pool", "/api/network"}
+ACTIONS = ("ask", "dismiss", "play", "want", "unwant")
+
+
+def ledger_for(server) -> share_ledger.ShareLedger | None:
+    """The room's share history, created with the upload store it describes."""
+    ledger = getattr(server, "share_ledger", None)
+    uploads = getattr(server, "uploads", None)
+    if ledger is None and uploads is not None and getattr(uploads, "root", None) is not None:
+        try:
+            ledger = server.share_ledger = share_ledger.ShareLedger(Path(uploads.root))
+        except OSError:
+            return None
+    return ledger
+
+
+def note_started(server, upload_id: object, token: str) -> None:
+    """Remember who began sharing a file. Never raises into the upload path."""
+    ledger = ledger_for(server)
+    if ledger is None or not isinstance(upload_id, str):
+        return
+    try:
+        summary = server.uploads.by_id(upload_id) or {}
+        key = server._session_key(token)
+        ledger.note_started(upload_id, summary.get("name"), summary.get("size"),
+                            server.session_display_name(key) or "",
+                            server.session_participant(token) or "")
+    except Exception:  # noqa: BLE001 - history is a convenience beside the transfer
+        pass
+
+
+def note_finished(server, upload_id: object, *, complete: bool) -> None:
+    ledger = getattr(server, "share_ledger", None)
+    if ledger is None or not isinstance(upload_id, str):
+        return
+    try:
+        (ledger.note_complete if complete else ledger.note_stopped)(upload_id)
+    except Exception:  # noqa: BLE001 - history is a convenience beside the transfer
+        pass
+
+
+def _shared_rows(server, me: str) -> tuple[list[dict], list[dict]]:
+    """(pool rows for shared history, asks addressed to this participant)."""
+    ledger = ledger_for(server)
+    if ledger is None:
+        return [], []
+    root = Path(server.uploads.root)
+    try:
+        people = {p["id"]: p for p in server.room.snapshot().get("participants", [])}
+    except (AttributeError, OSError, RuntimeError):
+        people = {}
+    rows, asks = [], []
+    for entry in ledger.entries():
+        try:
+            _name, suffix, audio = portal_uploads._safe_name(entry["name"])
+        except portal_uploads.UploadError:
+            continue
+        public_id = share_ledger.entry_id(entry["upload_id"])
+        if entry["state"] == "receiving" and server.uploads.by_id(entry["upload_id"]) is None:
+            # Expired or swept without a cancel: it never finished.
+            ledger.note_stopped(entry["upload_id"])
+            entry["state"] = "incomplete"
+        if entry["state"] == "receiving":
+            state, note = "receiving", "Arriving now"
+        elif entry["state"] == "incomplete":
+            state, note = "incomplete", "Never finished arriving"
+        elif (root / f"{entry['upload_id']}{suffix}").is_file():
+            state, note = "ready", "Uploaded to this computer"
+        else:
+            state, note = "gone", "No longer stored on this computer"
+        person = people.get(entry["participant"])
+        rows.append({
+            "id": public_id, "source": "shared", "kind": "music" if audio else "video",
+            "title": entry["name"], "size": entry["size"], "state": state, "note": note,
+            "from": entry["contributor"] or "Someone",
+            "from_here": bool(person and person.get("online")),
+            "mine": bool(me) and entry["participant"] == me,
+            "asked_by": entry["asked_by"] if state in ("incomplete", "gone") else "",
+            "at": entry["updated_at"],
+        })
+        if (entry["asked_by"] and state in ("incomplete", "gone")
+                and me and entry["participant"] == me):
+            asks.append({"id": public_id, "title": entry["name"], "size": entry["size"],
+                         "by": entry["asked_by"]})
+    return rows, asks
+
+
+def _library_row(item: dict, wants: dict[str, dict]) -> dict:
+    copies = item.get("copies") or []
+    online = [c for c in copies if c.get("online")]
+    names = [c.get("origin_name") or "Another computer" for c in (online or copies)]
+    credit = " · ".join(str(part) for part in (item.get("artist"), item.get("album") or item.get("show"))
+                        if part)
+    want = wants.get(item["id"])
+    return {
+        "id": item["id"], "source": "library", "kind": item.get("kind") or "other",
+        "title": item.get("title") or "Untitled", "size": item.get("size"),
+        "duration": item.get("duration"), "credit": credit,
+        "state": "ready" if online else "away",
+        "note": ("In a shared library" if online else "Its computer is away"),
+        "from": ", ".join(dict.fromkeys(names))[:120], "copies": len(copies),
+        "local": any(c.get("origin") == "local" for c in copies),
+        "wanted_by": want["by"] if want else "",
+    }
+
+
+def document(server, me: str, kind: str, text: str, cursor: int) -> dict:
+    """One page of the pool for one category, plus totals and known computers."""
+    if kind not in KINDS:
+        kind = "video"
+    shared, asks = _shared_rows(server, me)
+    needle = " ".join(text.split())[:80].casefold()
+    counts = dict.fromkeys(KINDS, 0)
+    for row in shared:
+        counts[row["kind"]] += 1
+    browser = getattr(server, "library_browser", None)
+    ledger = ledger_for(server)
+    wants = ledger.wants() if ledger is not None else {}
+    nodes, library, following = [], [], None
+    if browser is not None:
+        try:
+            for origin in browser.libraries().get("origins", []):
+                folders = origin.get("folders") or []
+                nodes.append({"id": origin.get("id"), "name": origin.get("name") or "Another computer",
+                              "online": bool(origin.get("online")),
+                              "files": sum(int(f.get("count") or 0) for f in folders),
+                              "folders": [str(f.get("label")) for f in folders][:12]})
+            if callable(getattr(browser, "pool", None)):
+                in_library = kind in ("video", "music")
+                page = (browser.pool(kind, cursor, text=text) if in_library
+                        else browser.pool(None, 0, 1))
+                for found, count in page["counts"].items():
+                    counts[found if found in ("video", "music") else "other"] += count
+                if in_library:
+                    library = [_library_row(item, wants) for item in page["items"]]
+                    following = page["next"]
+        except Exception:  # noqa: BLE001 - a library fault must not hide upload history
+            library, following = [], None
+    items = []
+    if cursor == 0:
+        items = [row for row in shared if row["kind"] == kind
+                 and (not needle or needle in row["title"].casefold())]
+    return {"ok": True, "kind": kind, "counts": counts, "nodes": nodes,
+            "items": items + library, "next": following, "asks": asks,
+            "libraries": browser is not None}
+
+
+def network_document(server) -> dict:
+    sampler = getattr(server, "network_sampler", None)
+    if sampler is None:
+        sampler = server.network_sampler = network_conditions.Sampler()
+    link = sampler.sample(str(server.server_address[0]))
+    feed = getattr(server, "mesh_feed", None)
+    joined_names: set[str] = set()
+    joined_ids: set[str] = set()
+    if feed is not None:
+        try:
+            for record in feed._publisher.view.nodes:
+                joined_ids.add(str(record.node_id))
+                joined_names.add(str(record.name).casefold())
+        except AttributeError:
+            pass
+    directory = getattr(server, "peer_directory", None)
+    peers = []
+    for peer in (directory.snapshot() if directory is not None else []):
+        joined = peer.get("id") in joined_ids or str(peer.get("name", "")).casefold() in joined_names
+        peers.append({**peer, "joined": joined if feed is not None else None})
+    return {"ok": True, "link": link, "mesh_running": feed is not None,
+            "discovery": directory is not None, "peers": peers}
+
+
+def get(handler, path: str) -> bool:
+    """Serve an authenticated read. Returns False when the path is not ours."""
+    if path not in GET_PATHS:
+        return False
+    server = handler.server
+    if path == "/api/network":
+        handler._send(200, network_document(server))
+        return True
+    query = parse_qs(urlsplit(handler.path).query)
+    try:
+        cursor = max(0, int((query.get("cursor") or ["0"])[0]))
+    except ValueError:
+        cursor = 0
+    me = server.session_participant(handler._cookie_token()) or ""
+    handler._send(200, document(server, me, (query.get("kind") or ["video"])[0],
+                                (query.get("q") or [""])[0], cursor))
+    return True
+
+
+def post(handler, body: dict) -> None:
+    """Apply one authenticated, CSRF-checked pool action."""
+    server = handler.server
+    token = handler._cookie_token() or ""
+    key = server._session_key(token)
+    name = server.session_display_name(key) or "Someone"
+    ledger = ledger_for(server)
+    action, item_id = body.get("action"), body.get("id")
+    if action not in ACTIONS:
+        return handler._error(400, "Unknown media pool action.")
+    if ledger is None or not isinstance(item_id, str) or not 0 < len(item_id) <= 128:
+        return handler._error(404, "That file is not in the room's history.")
+    if action in ("want", "unwant"):
+        return _want(handler, server, ledger, item_id, name, clear=action == "unwant")
+    if action == "ask":
+        entry = ledger.ask(item_id, name)
+        if entry is None:
+            return handler._error(404, "That file is not in the room's history.")
+        who = entry["contributor"] or "the person who shared it"
+        return handler._send(200, {"ok": True, "message":
+                                   f"Asked {who} to send it again. They will see the request in their browser."})
+    if action == "dismiss":
+        done = ledger.dismiss(item_id, server.session_participant(token) or "")
+        return handler._send(200 if done else 404, {"ok": done})
+    entry = next((e for e in ledger.entries()
+                  if share_ledger.entry_id(e["upload_id"]) == item_id), None)
+    if entry is None or entry["state"] != "complete":
+        return handler._error(404, "That file is not available to play.")
+    try:
+        _name, suffix, _audio = portal_uploads._safe_name(entry["name"])
+        message = server.dispatch("queue_add", {
+            "path": f"{entry['upload_id']}{suffix}", "name": entry["name"],
+            "_portal_auth_key": key})
+    except (PortalRequestError, portal_uploads.UploadError) as exc:
+        return handler._exception_error(exc)
+    return handler._send(200, {"ok": True, "message": message if isinstance(message, str)
+                               else "Added to the queue."})
+
+
+def _want(handler, server, ledger, key: str, name: str, *, clear: bool) -> None:
+    if clear:
+        ledger.unwant(key)
+        return handler._send(200, {"ok": True})
+    browser = getattr(server, "library_browser", None)
+    found = None
+    if browser is not None and callable(getattr(browser, "known_copy", None)):
+        found = browser.known_copy(key)
+    if found is None:
+        return handler._error(404, "That item is not in a shared library this room knows.")
+    ledger.want(key, found["title"], found["origin"], found["origin_name"], name)
+    return handler._send(200, {"ok": True, "message":
+                               f"Noted. It can be pulled as soon as {found['origin_name'] or 'its computer'} is back."})

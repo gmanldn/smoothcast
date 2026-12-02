@@ -1,0 +1,251 @@
+"""Live network map, machine list and link conditions for the Mesh pane (#2093).
+
+Self-hosted markup and script, no external assets, text via ``textContent``.
+The map is drawn in the page (so it follows the room theme) from facts the room
+already has: mesh node profiles when the mesh runs, SmoothCast computers found
+by discovery whether or not they joined, the selected receiver, receivers seen
+playing, browser screens and the people in this room. ``/api/network`` adds this
+computer's measured link. Everything on the map also appears as text in the
+machine list, and state is never carried by colour alone.
+"""
+from __future__ import annotations
+
+
+def panel_html() -> str:
+    return _PANEL
+
+
+_PANEL = r"""
+<style>
+#netPanel{display:grid;gap:12px;margin:14px 0 0}
+#netPanel .net-card{padding:14px 16px;border:var(--hair);border-radius:var(--r-md);background:var(--input);min-width:0}
+#netPanel h3{margin:0 0 4px;font-size:1rem;font-weight:720;color:var(--text)}
+#netPanel .net-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap}
+#netPanel .net-live{display:inline-flex;align-items:center;gap:7px;font-size:.76rem;font-weight:650;color:var(--muted)}
+#netPanel .net-live i{width:8px;height:8px;border-radius:50%;background:var(--ok)}
+#netMap{display:block;width:100%;height:auto;max-height:440px;margin-top:8px;border-radius:var(--r-md);background:radial-gradient(ellipse at 50% 45%,color-mix(in srgb,var(--boot-glow-from) 30%,transparent),transparent 70%),var(--bg)}
+#netMapScroll{overflow-x:auto}
+@media(max-width:640px){#netMap{min-width:620px}#netMap text{font-size:14px}#netMap .sub{font-size:12px}}
+#netMap text{font-family:var(--font);fill:var(--text);font-size:12px}
+#netMap .sub{fill:var(--muted);font-size:10.5px}
+#netMap .link{stroke:var(--accent);stroke-width:1.6;opacity:.75;fill:none}
+#netMap .link.cast{stroke-width:2.4;opacity:1;stroke-dasharray:7 7}
+#netMap .link.quiet{stroke:var(--dim);stroke-dasharray:3 6;opacity:.6}
+#netMap .orbit{stroke:var(--line);stroke-width:1;fill:none}
+#netMap .node{fill:var(--card);stroke:var(--accent);stroke-width:2}
+#netMap .node.self{fill:var(--accent)}
+#netMap .node.outside{stroke:var(--dim);stroke-dasharray:4 4}
+#netMap .halo{fill:var(--accent);opacity:.14}
+#netMap .recv{fill:var(--card);stroke:var(--ok);stroke-width:1.8}
+#netMap .recv.idle{stroke:var(--dim)}
+#netMap .people{fill:var(--vote-on);stroke:var(--card);stroke-width:1.5}
+#netMap .on-node{fill:var(--on-accent);font-weight:800;font-size:11px}
+@media(prefers-reduced-motion:no-preference){
+  #netMap .link.cast{animation:netflow 1.1s linear infinite}
+  #netMap .halo{animation:netpulse 2.6s ease-in-out infinite;transform-box:fill-box;transform-origin:center}
+}
+@keyframes netflow{to{stroke-dashoffset:-14}}
+@keyframes netpulse{50%{transform:scale(1.18);opacity:.05}}
+#netLegend{display:flex;flex-wrap:wrap;gap:6px 16px;margin:8px 0 0;font-size:.76rem;color:var(--muted)}
+#netLegend span{display:inline-flex;align-items:center;gap:6px}
+#netLegend i{width:12px;height:12px;border-radius:50%;border:2px solid var(--accent)}
+#netLegend .k-self{background:var(--accent)}#netLegend .k-out{border-style:dashed;border-color:var(--dim)}
+#netLegend .k-recv{border-color:var(--ok);border-radius:4px}#netLegend .k-people{background:var(--vote-on);border-color:var(--vote-on)}
+#netPanel .net-two{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
+@media(min-width:900px){#netPanel .net-two{grid-template-columns:minmax(0,1.25fr) minmax(0,1fr)}}
+#netMachines{display:grid;gap:0;margin:6px 0 0;padding:0;list-style:none}
+#netMachines li{display:grid;grid-template-columns:12px minmax(0,1fr) auto;gap:2px 10px;align-items:center;padding:10px 0;border-top:var(--hair);min-height:44px}
+#netMachines li:first-child{border-top:0}
+#netMachines .nm-d{width:10px;height:10px;border-radius:50%;background:var(--ok)}
+#netMachines .nm-d.out{background:transparent;border:2px dashed var(--dim)}#netMachines .nm-d.idle{background:var(--dim)}
+#netMachines .nm-n{font-weight:650;overflow-wrap:anywhere}
+#netMachines .nm-b{font-size:.68rem;font-weight:650;border:var(--hair);border-radius:999px;padding:1px 8px;margin-left:6px;color:var(--muted);white-space:nowrap}
+#netMachines .nm-s{grid-column:3;grid-row:1;font-size:.78rem;color:var(--muted);text-align:right}
+#netMachines .nm-x{grid-column:2/4;font-size:.8rem;color:var(--muted);overflow-wrap:anywhere}
+#netMachines a{color:var(--accent);font-weight:650}
+#netFacts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:8px 0 0}
+#netFacts div{padding:10px 12px;border:var(--hair);border-radius:12px;background:var(--card);min-width:0}
+#netFacts dt{font-size:.68rem;font-weight:750;letter-spacing:.07em;text-transform:uppercase;color:var(--dim)}
+#netFacts dd{margin:3px 0 0;font-size:1.02rem;font-weight:700;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+#netFacts dd small{display:block;font-size:.74rem;font-weight:500;color:var(--muted)}
+#netVerdict{margin:10px 0 0;color:var(--text);font-weight:600}
+#netSignalBar{height:6px;margin-top:6px;border-radius:999px;background:var(--line);overflow:hidden}
+#netSignalBar i{display:block;height:100%;width:0;border-radius:999px;background:var(--accent)}
+#meshPanel #meshDiagram{display:none}
+/* The machine list above carries every discovered computer and its room link. */
+#meshPanel section[aria-labelledby="peerHeading"]{display:none}
+</style>
+<div id="netPanel">
+<section class="net-card" aria-labelledby="netMapHeading"><div class="net-head"><h3 id="netMapHeading">Live map</h3><span class="net-live" id="netLive" role="status"><i aria-hidden="true"></i><span id="netLiveText">Waiting for the room…</span></span></div>
+<div id="netMapScroll"><svg id="netMap" viewBox="0 0 720 400" role="img" aria-labelledby="netMapSummary"><title id="netMapSummary">Map of this room's network</title></svg></div>
+<div id="netLegend" aria-hidden="true"><span><i class="k-self"></i>This computer</span><span><i></i>In the mesh</span><span><i class="k-out"></i>Found, not joined</span><span><i class="k-recv"></i>TV, speaker or screen</span><span><i class="k-people"></i>People here</span></div></section>
+<div class="net-two">
+<section class="net-card" aria-labelledby="netMachinesHeading"><div class="net-head"><h3 id="netMachinesHeading">Machines on your network</h3><span id="netMachineCount" class="net-live"></span></div>
+<p class="field-hint">SmoothCast computers found on this Wi-Fi appear here even before they join the mesh, with the TVs, speakers and screens this room can see.</p>
+<ul id="netMachines" aria-label="Machines on your network"><li><span class="nm-d idle" aria-hidden="true"></span><span class="nm-n">Looking…</span></li></ul></section>
+<section class="net-card" aria-labelledby="netLinkHeading"><div class="net-head"><h3 id="netLinkHeading">Network right now</h3><span id="netLinkAge" class="net-live"></span></div>
+<dl id="netFacts">
+<div><dt>Connection</dt><dd id="netKind">—</dd></div>
+<div><dt>Address</dt><dd id="netAddress">—</dd></div>
+<div><dt>Receiving</dt><dd id="netDown">—</dd></div>
+<div><dt>Sending</dt><dd id="netUp">—</dd></div>
+<div><dt>Wi-Fi signal</dt><dd id="netSignal">—</dd><div id="netSignalBar" hidden><i></i></div></div>
+<div><dt>Devices heard lately</dt><dd id="netNeighbours">—</dd></div>
+</dl>
+<p id="netVerdict" role="status" aria-live="polite">Measuring this computer's link…</p>
+<p class="field-hint">Read from this computer's own counters every few seconds while this pane is open. Nothing is pinged or scanned, and a dash means the system did not report that reading.</p></section>
+</div></div>
+<script>
+(function(){
+  const map=document.getElementById("netMap"),dash=document.getElementById("dashboard");
+  if(!map||!dash||!map.namespaceURI)return;
+  const NS=map.namespaceURI,$=id=>document.getElementById(id);
+  const put=(id,text)=>{const n=$(id);if(n&&n.textContent!==String(text))n.textContent=String(text)};
+  let room=null,profiles=null,net=null,timer=null,request=null,drawn="";
+  const visible=()=>!dash.hidden&&dash.getAttribute("data-room-blade")==="meshPanel";
+  const svg=(tag,attrs,text)=>{const n=document.createElementNS(NS,tag);for(const k in attrs)n.setAttribute(k,attrs[k]);if(text!==undefined)n.textContent=text;return n};
+  const el=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n};
+  const short=(text,max)=>{text=String(text||"");return text.length>max?text.slice(0,max-1)+"…":text};
+  const rate=bps=>!Number.isFinite(bps)?"—":bps>=1e9?(bps/1e9).toFixed(2)+" Gb/s":bps>=1e6?(bps/1e6).toFixed(1)+" Mb/s":bps>=1e3?Math.round(bps/1e3)+" kb/s":Math.round(bps)+" b/s";
+  const plural=(n,word)=>n+" "+word+(n===1?"":"s");
+  // "Lounge TV (cast, ready)" -> name, kind, state. Profiles give receivers as one phrase.
+  function target(text){const m=/^(.*) \(([^,()]*), ([^()]*)\)$/.exec(String(text));return m?{name:m[1],kind:m[2],state:m[3]}:{name:String(text),kind:"",state:""}}
+  function model(){
+    const state=room||{},nodes=Array.isArray(profiles)?profiles:[];
+    const mine=nodes.find(n=>n.role==="This device")||null;
+    const roomName=state.room&&typeof state.room.name==="string"&&state.room.name.trim()?state.room.name:"This computer";
+    const people=state.room&&Array.isArray(state.room.participants)?state.room.participants.filter(p=>p.online).length:0;
+    const receivers=new Map();
+    const note=(name,fields)=>{if(!name)return;receivers.set(name,{name,kind:"",state:"",playing:"",selected:false,...(receivers.get(name)||{}),...fields})};
+    for(const t of (mine?mine.targets:[])||[]){const r=target(t);note(r.name,{kind:r.kind,state:r.state})}
+    for(const a of Array.isArray(state.network_activity)?state.network_activity:[])note(a.receiver,{kind:a.protocol||"",playing:a.title||"Playing",state:a.state||"playing"});
+    for(const s of Array.isArray(state.screens)?state.screens:[])note(s.name||"Browser screen",{kind:"browser screen",state:s.state||"connected"});
+    if(state.receiver)note(state.receiver,{selected:true,playing:state.active?(state.title||"Playing"):(receivers.get(state.receiver)||{}).playing||""});
+    const others=nodes.filter(n=>n!==mine).map(n=>({id:n.node_id,name:n.name||"SmoothCast computer",joined:true,role:n.role,headline:n.headline||"",platform:n.platform||"",
+      capabilities:n.capabilities||[],targets:(n.targets||[]).map(target),clients:(n.clients||[]).length,link:(mine&&mine.links||[]).find(l=>l.peer===n.node_id||l.peer===n.name)||null}));
+    const seen=new Set(others.map(n=>n.name.toLowerCase()));
+    const found=net&&Array.isArray(net.peers)?net.peers:Array.isArray(state.peers)?state.peers:[];
+    for(const peer of found){
+      if(peer.joined===true||seen.has(String(peer.name||"").toLowerCase()))continue;
+      others.push({id:peer.id,name:peer.name||"SmoothCast computer",joined:false,version:peer.version||"",compatible:peer.compatible!==false,
+        capabilities:peer.capabilities||[],url:peer.url||"",targets:[],clients:0,link:null});
+    }
+    return {roomName,mine,people,receivers:[...receivers.values()],others,casting:!!state.active,meshRunning:!!(net&&net.mesh_running)||nodes.length>0};
+  }
+  function drawMap(m){
+    const cx=360,cy=200,parts=[];
+    const label=(x,y,text,cls,anchor)=>svg("text",{x,y,"text-anchor":anchor||"middle",...(cls?{class:cls}:{})},text);
+    const around=(count,index,radius,ox,oy,from,sweep)=>{const a=from+(count===1?sweep/2:sweep*index/(count-1));return [ox+radius*Math.cos(a),oy+radius*Math.sin(a)]};
+    const nodes=m.others.slice(0,8),recv=m.receivers.slice(0,6);
+    if(nodes.length)parts.push(svg("ellipse",{cx,cy,rx:250,ry:150,class:"orbit"}));
+    // Receivers fan out below this computer; other computers sit on the outer ring above and beside it.
+    recv.forEach((r,i)=>{
+      const [x,y]=around(recv.length,i,118,cx,cy,Math.PI*.18,Math.PI*.64);
+      const live=!!r.playing;
+      parts.push(svg("line",{x1:cx,y1:cy,x2:x,y2:y,class:"link"+(r.selected&&m.casting?" cast":live||r.selected?"":" quiet")}));
+      const box=svg("rect",{x:x-15,y:y-11,width:30,height:22,rx:5,class:"recv"+(live||r.selected?"":" idle")});
+      box.append(svg("title",{},r.name+(r.playing?" — "+r.playing:r.state?" — "+r.state:"")));
+      parts.push(box,label(x,y+27,short(r.name,20)),label(x,y+40,short(r.playing?"Playing":r.selected?"Selected":r.state||r.kind||"Seen",22),"sub"));
+    });
+    nodes.forEach((n,i)=>{
+      const a=Math.PI+(nodes.length===1?Math.PI/2:Math.PI*i/(nodes.length-1)),x=cx+250*Math.cos(a),y=cy+150*Math.sin(a);
+      parts.push(svg("line",{x1:cx,y1:cy,x2:x,y2:y,class:"link"+(n.joined?"":" quiet")}));
+      if(n.link&&n.link.text)parts.push(label((cx+x)/2,(cy+y)/2-6,short(n.link.text,18),"sub"));
+      const dot=svg("circle",{cx:x,cy:y,r:17,class:"node"+(n.joined?"":" outside")});
+      dot.append(svg("title",{},n.name+(n.joined?" — in the mesh":" — found, not joined")));
+      parts.push(dot);
+      const side=x<cx-40?"end":x>cx+40?"start":"middle",lx=side==="end"?x-24:side==="start"?x+24:x,ly=side==="middle"?y-26:y-2;
+      parts.push(label(lx,ly,short(n.name,22),"",side),label(lx,ly+13,n.joined?short(plural(n.targets.length,"target")+" · "+plural(n.clients,"client"),26):"Not joined","sub",side));
+      n.targets.slice(0,4).forEach((t,j)=>{
+        const ta=a+(j-1.5)*.42,tx=x+38*Math.cos(ta),ty=y+38*Math.sin(ta);
+        const small=svg("rect",{x:tx-6,y:ty-5,width:12,height:10,rx:2,class:"recv"+(t.state==="ready"||t.state==="busy"?"":" idle")});
+        small.append(svg("title",{},t.name+" — "+(t.state||"seen")));parts.push(small);
+      });
+    });
+    parts.push(svg("circle",{cx,cy,r:44,class:"halo"}),svg("circle",{cx,cy,r:27,class:"node self"}));
+    parts[parts.length-1].append(svg("title",{},m.roomName+" — this computer"));
+    parts.push(label(cx,cy+4,"YOU","on-node"),label(cx,cy-40,short(m.roomName,26)));
+    if(m.people){
+      parts.push(svg("circle",{cx:cx+30,cy:cy-22,r:11,class:"people"}),label(cx+30,cy-18,String(m.people),"on-node"));
+      parts[parts.length-2].append(svg("title",{},plural(m.people,"person")+" in this room"));
+    }
+    const title=svg("title",{id:"netMapSummary"},"Map: "+m.roomName+" with "+plural(m.others.filter(n=>n.joined).length,"mesh computer")+", "+
+      plural(m.others.filter(n=>!n.joined).length,"computer")+" found but not joined, "+plural(m.receivers.length,"receiver")+" and "+plural(m.people,"person")+" here.");
+    map.replaceChildren(title,...parts);
+    // On a phone the map is wider than the card: start centred on this computer.
+    const scroller=$("netMapScroll");if(scroller&&!scroller.dataset.centred&&scroller.scrollWidth>scroller.clientWidth){scroller.dataset.centred="1";scroller.scrollLeft=(scroller.scrollWidth-scroller.clientWidth)/2}
+  }
+  function machineRow(dotClass,name,badge,stateText,detail,link){
+    const row=el("li"),dot=el("span","nm-d"+(dotClass?" "+dotClass:""));dot.setAttribute("aria-hidden","true");
+    const title=el("span","nm-n",name);if(badge)title.append(el("span","nm-b",badge));
+    stateText=String(stateText||"");
+    row.append(dot,title,el("span","nm-s",stateText.charAt(0).toUpperCase()+stateText.slice(1)));
+    if(detail||link){
+      const extra=el("span","nm-x",detail||"");
+      if(link){const a=el("a","",link.text);a.href=link.href;a.rel="noreferrer";if(detail)extra.append(" · ");extra.append(a)}
+      row.append(extra);
+    }
+    return row;
+  }
+  function drawMachines(m){
+    const rows=[],link=net&&net.link;
+    rows.push(machineRow("",m.roomName,"This computer",m.casting?"Casting":"Online",
+      [m.mine&&m.mine.headline,link&&link.interface?(link.kind==="wifi"?"Wi-Fi":link.kind==="wired"?"Wired":"Network")+" "+link.interface:"",link&&link.address].filter(Boolean).join(" · ")));
+    for(const n of m.others){
+      if(n.joined)rows.push(machineRow("",n.name,n.role==="Primary"?"Mesh · coordinating":"In the mesh",n.link&&n.link.text?n.link.text:"Online",
+        [n.headline,n.platform,(n.capabilities||[]).slice(0,4).join(", ")].filter(Boolean).join(" · ")));
+      else rows.push(machineRow("out",n.name,"Found · not joined",n.compatible?"Can join":"Needs an update",
+        [n.version?"v"+n.version:"",n.compatible?"Compatible with this room":"Its version cannot join this mesh yet",(n.capabilities||[]).slice(0,4).join(", ")].filter(Boolean).join(" · "),
+        /^http:\/\/[0-9.]+:\d+\/$/.test(n.url||"")?{text:"Open its room",href:n.url}:null));
+      for(const t of n.targets||[])rows.push(machineRow(t.state==="ready"||t.state==="busy"?"":"idle",t.name,t.kind||"Receiver",t.state||"Seen","Reached through "+n.name));
+    }
+    for(const r of m.receivers)rows.push(machineRow(r.playing||r.selected?"":"idle",r.name,r.kind||"Receiver",r.playing?"Playing":r.selected?"Selected":r.state||"Seen",
+      r.playing?short(r.playing,80):r.selected?"This room's selected TV or speaker":""));
+    $("netMachines").replaceChildren(...rows);
+    const away=m.others.filter(n=>!n.joined).length;
+    put("netMachineCount",plural(rows.length,"machine")+(away?" · "+away+" not joined":""));
+  }
+  function drawLink(){
+    const link=net&&net.link;
+    if(!link){put("netVerdict","Measuring this computer's link…");return}
+    put("netKind",!link.available?"—":(link.kind==="wifi"?"Wi-Fi":link.kind==="wired"?"Wired":"Network")+(link.speed_mbps?" · "+(link.speed_mbps>=1000?(link.speed_mbps/1000)+" Gb/s":link.speed_mbps+" Mb/s"):""));
+    put("netAddress",link.address+(link.network?"\n"+link.network:""));$("netAddress").style.whiteSpace="pre-line";
+    put("netDown",rate(link.rx_bps));put("netUp",rate(link.tx_bps));
+    const wifi=link.wifi,bar=$("netSignalBar");
+    put("netSignal",wifi&&wifi.quality_percent!==null&&wifi.quality_percent!==undefined?wifi.quality_percent+"%"+(wifi.level_dbm?" · "+wifi.level_dbm+" dBm":""):link.kind==="wired"?"Not Wi-Fi":"—");
+    bar.hidden=!(wifi&&Number.isFinite(wifi.quality_percent));
+    if(!bar.hidden)bar.firstElementChild.style.width=wifi.quality_percent+"%";
+    put("netNeighbours",Number.isFinite(link.neighbours)?String(link.neighbours):"—");
+    put("netVerdict",link.summary||"");
+    put("netLinkAge","Updated "+new Date().toLocaleTimeString());
+  }
+  function draw(){
+    if(!visible())return;
+    const m=model(),signature=JSON.stringify([m.roomName,m.people,m.receivers,m.others,m.casting,m.mine&&m.mine.headline,net&&net.link&&[net.link.interface,net.link.address,net.link.kind]]);
+    if(signature!==drawn){drawn=signature;drawMap(m);drawMachines(m)}
+    put("netLiveText",m.meshRunning?"Live · mesh running":"Live · mesh service off, showing this room and discovery");
+    drawLink();
+  }
+  async function poll(){
+    if(request||!visible()||typeof csrf==="undefined"||!csrf)return;
+    const controller=request=new AbortController(),session=csrf;
+    try{
+      const r=await fetch("/api/network",{credentials:"same-origin",cache:"no-store",signal:controller.signal});
+      if(!r.ok||csrf!==session)return;
+      net=await r.json();draw();
+    }catch(_error){/* The next tick retries; the map keeps its last facts. */}
+    finally{if(request===controller)request=null}
+  }
+  window.scRenderNetwork=function(state){if(state&&typeof state==="object"){room=state;draw()}};
+  window.scRenderMeshProfiles=function(nodes){profiles=Array.isArray(nodes)?nodes:null;draw()};
+  function sync(){
+    clearInterval(timer);timer=null;
+    if(!visible()){if(request)request.abort();return}
+    draw();poll();
+    timer=setInterval(()=>{if(!document.hidden)poll()},5000);
+  }
+  new MutationObserver(sync).observe(dash,{attributes:true,attributeFilter:["data-room-blade","hidden"]});
+  sync();
+})();
+</script>
+"""

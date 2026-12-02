@@ -41,6 +41,7 @@ ROOM_SECTIONS = (
     {"key": "home", "label": "Live", "icon": "go-home-symbolic", "web": "homePanel", "gtk": None, "gap": "GTK opens on the queue tab, no separate live panel"},
     {"key": "queue", "label": "Queue", "icon": "view-list-symbolic", "web": "queuePanel", "gtk": "queue"},
     {"key": "find", "label": "Find", "icon": "system-search-symbolic", "web": "findPanel", "gtk": None, "gap": "GTK searches from the queue toolbar, no Find tab"},
+    {"key": "media", "label": "Media", "icon": "folder-videos-symbolic", "web": "mediaPanel", "gtk": None, "gap": "GTK has no pooled media view; it plays from the queue and Find"},
     {"key": "mesh", "label": "Mesh", "icon": "network-server-symbolic", "web": "meshPanel", "gtk": "room"},
     {"key": "devices", "label": "Devices", "web_label": "Screens", "icon": "video-display-symbolic", "web": "screensPanel", "gtk": "devices"},
     {"key": "people", "label": "Room", "web_label": "People", "icon": "network-workgroup-symbolic", "web": "peoplePanel", "gtk": "room"},

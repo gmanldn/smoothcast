@@ -435,6 +435,7 @@ _PANEL = r"""
       if(!r.ok||!current())return;
       const d=await r.json();
       if(!current())return;
+      globalThis.scRenderMeshProfiles&&globalThis.scRenderMeshProfiles(d.nodes||[]);
       const keep=new Set();
       for(const n of d.nodes||[]){
         keep.add(n.node_id);
