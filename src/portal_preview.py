@@ -1,8 +1,7 @@
 """Detached room scrub preview bridge (#2071), with no GTK or client paths.
 
 The control owner publishes a verified local source; HTTP workers only see
-the opaque preview token. The caller must wire route() into the POST router
-and document its API before exposing it to browsers.
+the opaque preview token. The POST router enforces the documented room capability.
 """
 from __future__ import annotations
 
@@ -102,8 +101,7 @@ def route(handler, method, path):
         return True
     if not handler._client_compatible():
         return True
-    # Reuse the existing read capability until the route is registered in API spec.
-    if not handler._authorized("/api/status", "GET", csrf=True) or handler._throttle("read"):
+    if not handler._authorized(path, method, csrf=True) or handler._throttle("read"):
         return True
     try:
         body = handler._body()
