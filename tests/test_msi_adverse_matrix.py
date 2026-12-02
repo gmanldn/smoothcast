@@ -135,3 +135,18 @@ def test_snapshot_detects_any_change_to_the_install_folder(tmp_path):
     (tmp_path / "d" / "f.dll").write_bytes(b"xx")
     assert adverse.snapshot(tmp_path) != before
     assert adverse.snapshot(tmp_path) == [("d/", 0), ("d/f.dll", 2)]
+
+
+def test_holder_keeps_a_file_open_until_released_and_steps_are_registered(tmp_path):
+    target = tmp_path / "held.dll"
+    target.write_bytes(b"x")
+    child = adverse.hold_open(target)
+    try:
+        assert child.poll() is None          # still holding the file
+    finally:
+        adverse.release(child)
+    assert child.poll() == 0
+    assert adverse.STEPS[-2:] == ("uninstall_with_file_in_use", "reinstall_after_in_use_removal")
+    assert adverse.IN_USE_ACCEPTED == (0, 3010)
+    with pytest.raises(adverse.AdverseError):
+        adverse.hold_open(tmp_path / "missing.dll")
