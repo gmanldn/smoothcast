@@ -126,7 +126,10 @@ def test_backend_reconnects_and_refreshes_status_after_receiver_reboot():
                 ),
                 timeout=15,
             ), "receiver status was not refreshed after the socket reconnected"
-            assert (backend.info("Loopback Receiver") or {}).get("player_state") == "UNKNOWN"
+            # The cleared UNKNOWN refresh was observed in the updates above; by now a later
+            # genuine idle status may have replaced the stored player state.
+            info = backend.info("Loopback Receiver") or {}
+            assert info.get("player_state") in {"UNKNOWN", "IDLE"}, info
             assert any(namespace == NS_RECEIVER and data.get("type") == "GET_STATUS"
                        for namespace, data in receiver.calls)
 
