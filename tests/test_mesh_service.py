@@ -148,6 +148,14 @@ def test_diagnostics_are_redacted_and_report_health(pair):
     a, b, _ = pair
     assert wait_for(lambda: len(a.view.nodes) == 2)
     assert a.healthy() and b.healthy()
+
+    def counted():
+        snapshot = a.diagnostics()
+        return (snapshot["bytes"]["sent"] > 0 and snapshot["bytes"]["received"] > 0
+                and snapshot["beacon"]["received"] > 0 and snapshot["replication"]["syncs"] >= 1)
+
+    # Transfer counters trail discovery on a slower host (hosted Windows); wait, then snapshot.
+    assert wait_for(counted, 10.0), a.diagnostics()
     diag = a.diagnostics()
     text = json.dumps(diag)
     assert a.node_id not in text and b.node_id not in text and "alpha" not in text
