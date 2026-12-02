@@ -238,7 +238,10 @@ def test_start_keeps_worktrees_in_the_pool_not_beside_the_repo(monkeypatch, tmp_
 def _ticket_worktree_with_unpushed_work(first: Path, pool: Path, name: str) -> Path:
     target = pool / f"smoothcast-issue-584-{name}"
     run(first, "worktree", "add", "-b", f"sc/issue-584-{name}", str(target), "origin/develop")
-    (target / "carry.txt").write_text("unpushed\n", encoding="utf-8")
+    # Unique content per worktree: an earlier step may already have pushed the
+    # same carry.txt to develop, which would leave this worktree with nothing to
+    # commit and make the helper fail.
+    (target / "carry.txt").write_text(f"unpushed {name}\n", encoding="utf-8")
     run(target, "add", "carry.txt")
     run(target, "commit", "-qm", "test: carry (Refs #584)")
     return target
