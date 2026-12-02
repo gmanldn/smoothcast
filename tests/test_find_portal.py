@@ -117,7 +117,7 @@ def test_find_has_explicit_sources_and_recovery_controls():
         assert html.count(f'id="{ident}"') == 1
     assert 'role="search" aria-label="Search shared libraries"' in html
     assert 'id="youtubeSearch" type="button"' in html
-    assert 'Searches your house as you type' in html
+    assert 'Searches your house first' in html
     assert 'input.dispatchEvent(new Event("input"));run()' in html
     assert 'if(ul.children.length)out.append(h,ul)' in html
     assert 'if(current!==generation||csrf!==session)return;' in html
@@ -129,8 +129,44 @@ def test_find_open_torrents_are_explicit_and_use_existing_acquisition():
     html = page()
     for ident in ("magnetSearch", "magnetAuto", "magnetResultsPanel", "magnetAuthorised"):
         assert html.count(f'id="{ident}"') == 1
-    assert 'type="checkbox"><span>Search open torrents as I type' in html
-    assert 'setTimeout(()=>request(),850)' in html
+    assert 'type="checkbox"><span>Automatically search magnets if the mesh has no available match' in html
+    assert 'input.addEventListener("sc-local-miss",fallback)' in html
+    assert 'sc_magnet_fallback' in html
     assert 'post("/api/search/magnets",{q:job.q})' in html
     assert 'url:"magnet:?xt=urn:btih:"+result.id' in html
     assert 'job.generation===generation&&csrf===job.session' in html
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node.js required")
+def test_magnet_fallback_requires_completed_current_local_miss_and_opt_in():
+    html = page()
+    start = html.index("const complete=()=>{")
+    complete = html[start:html.index("    if(!session)return;", start)]
+    start = html.index("  function fallback(){", html.index('const input=$("findInput"),button=$("magnetSearch")'))
+    fallback = html[start:html.index("  function request(){", start)]
+    harness = r"""
+const assert=require("node:assert/strict");
+let events=0, requests=0;
+let csrf="paired",session=csrf,typed="Open film",localReceived=false,localHit=false;
+let kind="",availableOnly=false,live=true;
+let lastRequested=null,lastAutomatic=null;
+const auto={checked:false},linkCapabilities={magnet_search:true};
+const current=()=>live&&csrf===session;
+const input={value:typed,dispatchEvent(e){assert.equal(e.type,"sc-local-miss");events++;fallback()}};
+function request(){requests++;lastRequested=input.value.trim()}
+"""
+    checks = r"""
+complete();assert.equal(events,0);
+localReceived=true;complete();assert.equal(events,1);assert.equal(requests,0);
+auto.checked=true;localHit=true;complete();assert.equal(requests,0);
+localHit=false;complete();complete();assert.equal(requests,1);
+lastRequested=null;lastAutomatic=null;typed="artist:local";input.value=typed;
+complete();assert.equal(requests,1);
+typed="Another film";input.value=typed;kind="film";complete();assert.equal(requests,1);
+kind="";availableOnly=true;complete();assert.equal(requests,1);
+availableOnly=false;live=false;complete();assert.equal(requests,1);
+live=true;input.value="Changed query";complete();assert.equal(requests,1);
+input.value=typed;complete();assert.equal(requests,2);
+"""
+    subprocess.run(["node", "-"], input=harness + complete + fallback + checks,
+                   text=True, check=True, timeout=10)
