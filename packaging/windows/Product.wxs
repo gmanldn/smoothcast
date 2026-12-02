@@ -30,6 +30,20 @@
     </Upgrade>
     <Launch Condition="Installed OR NOT SMOOTHCAST_SAME_VERSION"
             Message="A different SmoothCast package with this version is already installed. Use the installed package to repair it, or install a newer version." />
+    <!-- Wrong-context installs are refused up front instead of half-working (#532).
+         This is a per-user package: an all-users install would put the files in one
+         person's profile and register them for everybody, and the SYSTEM account
+         (some deployment tools) has no profile a person can use. Removal and repair
+         of an existing registration stay allowed. -->
+    <Launch Condition="Installed OR NOT ALLUSERS"
+            Message="SmoothCast installs for the signed-in user only. Run the installer normally, without the ALLUSERS option." />
+    <Launch Condition="Installed OR NOT (LogonUser ~= &quot;SYSTEM&quot;)"
+            Message="SmoothCast installs for the signed-in user only and cannot be installed by the SYSTEM account. Run the installer as the person who will use it." />
+    <!-- Always rewrite every file. The default rules keep an existing file that
+         looks user-modified or has an equal version, so a damaged or half-removed
+         earlier copy in the install folder would survive a "successful" install.
+         The folder is private to SmoothCast; nothing in it is shared. -->
+    <Property Id="REINSTALLMODE" Value="amus" />
     <MediaTemplate EmbedCab="yes" />
     <Launch Condition="VersionNT64" Message="SmoothCast needs a 64-bit version of Windows." />
     <!-- Windows Installer reports Windows 10/11 as VersionNT 603 (and WindowsBuild 9600)
