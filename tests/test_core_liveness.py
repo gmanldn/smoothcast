@@ -19,6 +19,8 @@ from test_core_purity import CORE
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 WAIT_S = 0.25          # a deliberately wedged main loop
+# 0.05 s beats (stale after 3 intervals = 150 ms) tolerate a loaded hosted runner;
+# 10 ms beats starved on macOS.
 AGE_LIMIT_MS = 200     # a current beat is far fresher than WAIT_S
 
 
@@ -44,7 +46,7 @@ def test_heartbeat_stays_current_while_the_gui_loop_is_blocked():
 
 
 def test_snapshot_stays_current_when_the_gui_never_posts_a_beat():
-    beat = core_liveness.CoreLiveness(interval_s=0.01, path=None).start()
+    beat = core_liveness.CoreLiveness(interval_s=0.05, path=None).start()
     try:
         for _ in range(3):
             time.sleep(0.05)
@@ -57,7 +59,7 @@ def test_snapshot_stays_current_when_the_gui_never_posts_a_beat():
 
 
 def test_a_stalled_gui_is_visible_while_the_core_stays_current():
-    beat = core_liveness.CoreLiveness(interval_s=0.01, path=None).start()
+    beat = core_liveness.CoreLiveness(interval_s=0.05, path=None).start()
     try:
         beat.post_gui_beat()
         time.sleep(WAIT_S)                       # the GTK loop stops posting
