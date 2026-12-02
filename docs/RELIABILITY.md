@@ -252,3 +252,14 @@ record (older than three intervals).
 never posts, a failing mirror write, a bad clock tick, the file bounds and
 permissions, and the sc-core lifecycle. The real task-manager/WM verdict is
 **UNVERIFIED** here: it needs native hardware, not a headless test.
+
+## Client coherence (#630)
+
+`docs/CLIENT_COHERENCE.md` is the index of the gates that prove the desktop GUI
+and the web room remote stay in sync and snappy. Each row names a property, the
+surfaces it spans, its bound, the guarding test or job, and its current status.
+`tests/test_client_coherence.py` fails when a cited gate or node disappears, when
+a `partial`/`gap`/`manual` row drops its ticket, when a status leaves the
+documented vocabulary, or when a cited automated gate is not run by any
+workflow. Rows with no gate are the remaining work of #630, so the epic closes
+only when every row is `present` or `manual` with recorded evidence.
