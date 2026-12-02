@@ -161,3 +161,22 @@ def test_corrupt_stored_row_is_rejected_on_read(tmp_path):
                    "'receiving', 'loc:1')")
     with pytest.raises(ValueError, match="invalid media digest"):
         catalogue.get("media:1")
+
+
+def test_concurrent_writers_wait_for_a_slow_commit_instead_of_failing(tmp_path):
+    """Three uploads completing together must not see 'database is locked' (#2142)."""
+    import threading
+
+    catalogue = MediaCatalogue(tmp_path / "catalogue.sqlite3")
+    catalogue.create()
+    holder = sqlite3.connect(catalogue.path, isolation_level=None, check_same_thread=False)
+    holder.execute("BEGIN IMMEDIATE")  # a writer mid-commit
+
+    def release():
+        holder.execute("COMMIT")
+        holder.close()
+
+    threading.Timer(0.6, release).start()
+    row = record()
+    catalogue.put(row)  # waited out the 0.6 s hold; the old 0.25 s timeout raised
+    assert catalogue.get(row.media_id) == row
