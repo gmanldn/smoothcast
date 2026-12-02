@@ -70,6 +70,7 @@ from room_service import RoomService
 from operation_state import OperationState
 from playback_status_state import PlaybackStatusState
 from device_catalog_state import DeviceCatalogState
+from preview_state import PreviewField, PreviewState
 import room_events
 
 
@@ -81,6 +82,7 @@ class MainWindow(UiMixin, SessionMixin, Adw.ApplicationWindow):
         self._operation_state = OperationState()
         self._playback_status = PlaybackStatusState()
         self._device_catalog = DeviceCatalogState()
+        self._preview_state = PreviewState()
         self._retry = RetryController(self)
         self._portal_queue = PortalQueueController.install(self)
         self._lifecycle = LifecycleController.install(self)
@@ -212,16 +214,6 @@ class MainWindow(UiMixin, SessionMixin, Adw.ApplicationWindow):
         self.console_lines: list[str] = []
         self.update_notice: str | None = None
         self.local_playback = local_playback.LocalPlayback()
-        # Pre-cast previews are independent of the Chromecast playback clock.
-        self._preview_path: str | None = None
-        self._preview_position = 0.0
-        self._preview_generation = 0
-        self._preview_pending: tuple[str, float, int] | None = None
-
-        self._preview_busy = False
-        self._preview_timer_id = 0
-        self._local_video_path: str | None = None
-        self._local_start_pending: float | None = None
         self._media_cache: dict[str, tuple[tuple[int, int], streamer.MediaInfo]] = {}
         self._preflight_ok: set[tuple] = set()  # successful source/caption fingerprints
 
@@ -391,6 +383,22 @@ class MainWindow(UiMixin, SessionMixin, Adw.ApplicationWindow):
     @_dlna_by_key.setter
     def _dlna_by_key(self, value: dict) -> None:
         self._device_catalog.dlna_by_key = value
+
+    # Pre-cast preview state lives in the GTK-free PreviewState; these
+    # descriptors keep the legacy attribute names the controllers already use.
+    _preview_path = PreviewField("path")
+    _preview_position = PreviewField("position")
+    _preview_generation = PreviewField("generation")
+    _preview_pending = PreviewField("pending")
+    _preview_busy = PreviewField("busy", bool)
+    _preview_timer_id = PreviewField("timer_id")
+    _preview_sparse = PreviewField("sparse", bool)
+    _preview_fast = PreviewField("fast", bool)
+    _preview_inflight_sparse = PreviewField("inflight_sparse", bool)
+    _preview_head = PreviewField("head")
+    _preview_shown = PreviewField("shown")
+    _local_video_path = PreviewField("local_video_path")
+    _local_start_pending = PreviewField("local_start_pending")
 
 
 class CastControlApp(AppLifecycleMixin, jank_ui.JankMonitorMixin,
