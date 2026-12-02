@@ -287,7 +287,9 @@ def _identity(launcher: str) -> dict | None:
     # A same-size edit with a preserved mtime must invalidate qualification.
     # Bound the read; a launcher should never require hashing a huge file.
     try:
-        flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)
+        # O_BINARY: on Windows a CRT text-mode open translates CRLF, so the bytes read would
+        # differ in length from st_size and a launcher with CRLF line endings never verified.
+        flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
         with os.fdopen(os.open(launcher, flags), "rb") as handle:
             before = os.fstat(handle.fileno())
             if not stat.S_ISREG(before.st_mode) or before.st_size > 16 << 20:
