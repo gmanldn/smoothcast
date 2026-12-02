@@ -83,7 +83,7 @@ def install() -> tuple[bool, str]:
         path.parent.mkdir(parents=True, exist_ok=True)
         if _matches(path, body):
             return True, str(path)
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", newline="\n", dir=path.parent,
                                          prefix=".link-sandbox-", delete=False) as handle:
             tmp = Path(handle.name)
             handle.write(body)

@@ -33,6 +33,7 @@ IDET_LOG = ("[Parsed_idet_0 @ 0x55] Multi frame detection: TFF:     0 BFF:     0
 def fresh_cache(monkeypatch, tmp_path):
     vp._CACHE.clear()
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
+    monkeypatch.setenv("APPDATA", str(tmp_path / "cfg"))  # the Windows config root
     yield
     vp._CACHE.clear()
 
@@ -148,7 +149,9 @@ def test_unknown_duration_still_probes_once_from_the_start():
 # --- configuration and caching ---------------------------------------------------------------
 
 def write_config(tmp_path, data):
-    folder = tmp_path / "cfg" / "cast-control"
+    import paths
+
+    folder = paths.config_dir(tmp_path)  # honours XDG_CONFIG_HOME / APPDATA from the fixture
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "config.json").write_text(data if isinstance(data, str) else json.dumps(data))
 
