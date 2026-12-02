@@ -24,22 +24,33 @@ def home(tmp_path, monkeypatch):
 
 def test_browse_lists_only_visible_folders_inside_roots(home):
     top = hf.browse(None)
-    assert top["path"] == str(home) and top["parent"] is None
+    real_home = os.path.realpath(home)  # Windows temp dirs use 8.3 short names
+    assert top["path"] == real_home and top["parent"] is None
     assert [f["name"] for f in top["folders"]] == ["Films", "Music"]
     inner = hf.browse(str(home / "Films"))
-    assert inner["parent"] == str(home) and [f["name"] for f in inner["folders"]] == ["Action"]
+    assert inner["parent"] == real_home and [f["name"] for f in inner["folders"]] == ["Action"]
 
 
 def test_browse_refuses_outside_roots_files_and_links(home, tmp_path):
+    import sys
+
     outside = tmp_path / "outside"
     outside.mkdir()
-    os.symlink(outside, home / "escape")
-    for bad in (str(outside), "/etc", "relative", str(home / "notes.txt"), "", "a\0b", 7):
+    try:
+        os.symlink(outside, home / "escape")
+        linked = True
+    except (OSError, NotImplementedError):  # Windows without symlink privilege
+        linked = False
+    bad_paths = ["relative", str(home / "notes.txt"), "", "a\0b", 7]
+    if sys.platform != "win32":  # on Windows every drive root is a browsable root
+        bad_paths += [str(outside), "/etc"]
+    for bad in bad_paths:
         with pytest.raises(hf.FolderError):
             hf.resolve_allowed(bad)
-    assert "escape" not in [f["name"] for f in hf.browse(None)["folders"]]
-    with pytest.raises(hf.FolderError):
-        hf.resolve_allowed(str(home / "escape"))
+    if linked and sys.platform != "win32":
+        assert "escape" not in [f["name"] for f in hf.browse(None)["folders"]]
+        with pytest.raises(hf.FolderError):
+            hf.resolve_allowed(str(home / "escape"))
 
 
 class _Server:
