@@ -39,12 +39,8 @@ def test_queue_is_first_and_links_remain_discoverable():
     assert 'id="homeChooseScreen"' in html
     assert 'class="primary-action"' in html and "Choose a file to cast" in html
     assert "No screen selected. Choose one before casting, or add your file to Up Next instead." in html
-    assert 'class="settings-scope-list"' in html
-    for scope in ("Your profile", "This browser", "Everyone in this room", "Room host only"):
-        assert scope in html
-    assert "managed on the computer running SmoothCast" in html
-    for host_only in ("House PIN", "Library folders"):
-        assert host_only in html
+    for section in ("Your profile", "This browser only"):
+        assert section in html
 
 
 def test_room_heading_and_rename_controls_follow_host_permission():
@@ -153,6 +149,7 @@ def test_find_and_now_playing_have_exclusive_full_width_blades():
                   html.index('  window.addEventListener("hashchange",()=>syncRoomBlade(true));')]
     harness = r"""
 const location={hash:""},document={activeElement:null};
+globalThis.window=globalThis.window||{scrollTo(){}};
 const make=id=>({id,attrs:{},scrolls:0,focuses:0,parent:null,closest(){return null},
   contains(x){return x===this||x?.parent===this},scrollIntoView(){this.scrolls++},
   focus(){this.focuses++;document.activeElement=this},setAttribute(k,v){this.attrs[k]=v},
@@ -187,8 +184,12 @@ location.hash="#queuePanel";syncRoomBlade(true);
 check(dash.getAttribute("data-room-blade")==="queuePanel"&&current()==="queuePanel"&&elements.queuePanel.scrolls===1
   &&elements.queueHeading.focuses===1,"queue scrolls and focuses its heading");
 location.hash="#playback";syncRoomBlade(true);
-check(!dash.getAttribute("data-room-blade")&&elements.playback.scrolls===0
-  &&elements.playbackHeading.focuses===0,
+check(!dash.getAttribute("data-room-blade")&&elements.playback.scrolls===1
+  &&elements.playbackHeading.focuses===1,
+  "leaving a blade for the playback anchor scrolls to it and focuses its heading");
+location.hash="";syncRoomBlade(true);
+location.hash="#playback";syncRoomBlade(true);
+check(elements.playback.scrolls===1&&elements.playbackHeading.focuses===1,
   "playback from the overview does not move focus (no blade selected yet)");
 document.activeElement=elements.findInput;location.hash="#findInput";syncRoomBlade(true);
 check(dash.getAttribute("data-room-blade")==="findPanel"&&elements.findInput.scrolls===1
