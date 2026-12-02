@@ -121,3 +121,26 @@ def test_menu_gaps_are_real_and_shrink_only():
     assert not set(KNOWN_GAPS) - items, "KNOWN_GAPS lists items that no longer exist"
     assert not set(KNOWN_GAPS) & set(WEB), "delete closed gaps from KNOWN_GAPS"
     assert not (set(WEB) | set(EXEMPT)) - items, "WEB/EXEMPT list items that no longer exist"
+
+
+# Desktop keys that are not in the shared map: the web twin lives in the Settings-pane script.
+EXTRA_KEYS = {
+    "k": 'key==="k"', "j": 'key==="j"', "l": 'key==="l"', "comma": 'key===","', "period": 'key==="."',
+    "Home": 'key==="Home"', "g": 'key==="g"', "h": 'key==="h"', "s": 'key==="s"',
+    "<Shift>Left": 'shift&&key==="ArrowLeft"', "<Shift>Right": 'shift&&key==="ArrowRight"',
+    "<Shift>g": 'shift&&key==="g"', "<Shift>h": 'shift&&key==="h"',
+}
+EXEMPT_KEYS = {"<Control>f": "queue search; the web page offers '/' to focus house search instead"}
+
+
+def test_every_desktop_player_key_has_a_web_twin_or_exemption():
+    import shortcut_map
+    text = (SRC / "cast_ui.py").read_text(encoding="utf-8")
+    keys = {node.args[0].value for node in ast.walk(ast.parse(text))
+            if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "add"
+            and node.args and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str)}
+    shared = {item.desktop for item in shortcut_map.SHARED}
+    html = settings_catalog.web_overview_html()
+    missing = sorted(k for k in keys - shared - set(EXEMPT_KEYS)
+                     if k not in EXTRA_KEYS or EXTRA_KEYS[k] not in html)
+    assert not missing, "desktop keys with no web shortcut: " + ", ".join(missing)

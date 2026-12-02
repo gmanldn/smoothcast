@@ -382,6 +382,44 @@ async function loadPlayback(){
   sleep.addEventListener("change",()=>{if(sleep.value!=="")run({op:"sleep_set",minutes:Number(sleep.value)})});
   await run({op:"state"});
 }
+function addDesktopShortcuts(){
+  if(window.__scDesktopKeys)return;window.__scDesktopKeys=true;
+  const click=sel=>{const b=document.querySelector(sel);if(b&&!b.disabled)b.click()};
+  const seekBy=(delta,absolute)=>{
+    const state=shortcutState;
+    if(busy||stalePage||!csrf||!state||!state.active||!state.can_seek||!Number.isFinite(state.duration)||state.duration<=0||
+      typeof state.session_id!=="string"||!Number.isSafeInteger(state.revision))return;
+    const at=Math.max(0,Math.min(state.duration,absolute===undefined?Number(document.getElementById("seek").value)+delta:absolute));
+    if(!Number.isFinite(at))return;
+    void act("seek",undefined,{client_id:extraTransportClient,command_id:"control-"+(++extraTransportSequence),
+      expected_session_id:state.session_id,expected_revision:state.revision,payload:{value:at}});
+  };
+  window.addEventListener("keydown",event=>{
+    if(event.defaultPrevented||event.repeat||event.isComposing||event.ctrlKey||event.metaKey||event.altKey)return;
+    if(event.target instanceof Element&&event.target.closest("input,textarea,select,button,[contenteditable],[role=textbox],[role=slider]"))return;
+    if(document.querySelector("dialog[open]"))return;
+    const key=event.key.length===1?event.key.toLowerCase():event.key,shift=event.shiftKey;
+    let handled=true;
+    if(shift&&key==="ArrowLeft")seekBy(-30);
+    else if(shift&&key==="ArrowRight")seekBy(30);
+    else if(shift&&key==="g")click("#audioDelayEarlier");
+    else if(shift&&key==="h")click("#audioDelayLater");
+    else if(shift)handled=false;
+    else if(key==="k")click('[data-action="play_pause"]');
+    else if(key==="s")click('[data-action="stop"]');
+    else if(key==="j")click("#seekBackTen");
+    else if(key==="l")click("#seekForwardTen");
+    else if(key===",")seekBy(-1);
+    else if(key===".")seekBy(1);
+    else if(key==="Home")seekBy(0,0);
+    else if(key==="g")click('[data-subtitle-delay="-1"]');
+    else if(key==="h")click('[data-subtitle-delay="1"]');
+    else if(key==="/"){const box=document.getElementById("findInput");if(box&&!box.closest("[hidden]"))box.focus();else handled=false}
+    else handled=false;
+    if(handled){event.preventDefault();event.stopImmediatePropagation()}
+  },true);
+}
+addDesktopShortcuts();
 function addAudioSync(){
   const row=document.getElementById("audioTrackRow");
   if(!row||document.getElementById("audioDelayRow"))return;
