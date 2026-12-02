@@ -15,6 +15,7 @@ ending the thread. GTK-free and clock-injectable.
 from __future__ import annotations
 
 from collections.abc import Callable
+from copy import deepcopy
 import secrets
 import threading
 import time
@@ -51,6 +52,7 @@ class HeartbeatCoordinator:
         self._wall = wall
         self._on_error = on_error
         self._lock = threading.Lock()
+        self._lifecycle_lock = threading.Lock()
         self._scope: task_runtime.Scope | None = None
         self._thread: threading.Thread | None = None
         self.epoch = secrets.token_hex(4)
@@ -64,29 +66,35 @@ class HeartbeatCoordinator:
 
     # -- lifecycle ------------------------------------------------------------
     def start(self) -> None:
-        if self._thread is not None and self._thread.is_alive():
-            return
-        self._started_mono = self._clock()
-        self._primary_id = None
-        self._primary_since = self._started_mono
-        try:
-            self.beat()                   # first heartbeat is available immediately
-        except Exception as exc:          # a bad first sample must not stop startup  # noqa: BLE001 - a bad first sample must not stop startup
-            self._record_error(exc)
-        runtime = task_runtime.shared()
-        self._scope = runtime.scope()
-        self._thread = runtime.spawn_daemon("mesh-heartbeat", self._scope, self._loop,
-                                            thread_name="smoothcast-mesh-heartbeat")
+        with self._lifecycle_lock:
+            if self.running:
+                return  # also fences a retiring generation
+            self._started_mono = self._clock()
+            self._primary_id = None
+            self._primary_since = self._started_mono
+            runtime = task_runtime.shared()
+            self._scope = runtime.scope()
+            # Sampling may stall: never do it on the urgent mesh loop.
+            self._thread = runtime.spawn_daemon("mesh-heartbeat", self._scope, self._loop,
+                                                thread_name="smoothcast-mesh-heartbeat")
+            if self._thread is None:
+                self._scope.cancel()
 
-    def stop(self) -> None:
-        if self._scope is not None:
-            self._scope.cancel()
-        thread, self._thread = self._thread, None
-        if thread is not None and thread is not threading.current_thread():
-            try:
-                thread.join(JOIN_TIMEOUT_S)
-            except (RuntimeError, ValueError):
-                pass
+    def stop(self) -> bool:
+        """Cancel and briefly join; retain a live retiring thread until it exits."""
+        with self._lifecycle_lock:
+            scope, thread = self._scope, self._thread
+            if scope is not None:
+                scope.cancel()
+            if thread is not None and thread is not threading.current_thread():
+                try:
+                    thread.join(JOIN_TIMEOUT_S)
+                except (RuntimeError, ValueError):
+                    pass
+            if thread is not None and thread.is_alive():
+                return False
+            self._thread = None
+            return True
 
     @property
     def running(self) -> bool:
@@ -97,17 +105,19 @@ class HeartbeatCoordinator:
     def snapshot(self) -> dict[str, Any]:
         """Detached heartbeat with a monotonic age since the last beat."""
         with self._lock:
-            beat = dict(self._snapshot)
+            beat = deepcopy(self._snapshot)
         at = beat.pop("_at", None)
         beat["age_ms"] = (max(0, int((self._clock() - at) * 1000))
                           if isinstance(at, (int, float)) else 0)
         return beat
 
     # -- internals ------------------------------------------------------------
-    def beat(self) -> None:
+    def beat(self, scope: task_runtime.Scope | None = None) -> None:
         """Sample the mesh once and publish a new heartbeat. Never raises into callers."""
         now = self._clock()
         raw = self._sample()
+        if scope is not None and scope.cancelled:
+            return  # a delayed sample must not publish after retirement
         raw = raw if isinstance(raw, dict) else {}
         primary_id = raw.get("primary_id") or None
         if primary_id != self._primary_id:
@@ -143,16 +153,17 @@ class HeartbeatCoordinator:
             "activities": _activities(raw.get("activities")),
         }
         with self._lock:
-            self._snapshot = beat
+            if scope is None or not scope.cancelled:
+                self._snapshot = beat
 
     def _loop(self, scope: task_runtime.Scope) -> None:
         while not scope.cancelled:
-            if scope.wait(self._interval):
-                return
             try:
-                self.beat()
+                self.beat(scope)
             except Exception as exc:          # a bad sample must never end the thread  # noqa: BLE001 - a bad sample must never end the thread
                 self._record_error(exc)
+            if scope.wait(self._interval):
+                return
 
     def _record_error(self, exc: BaseException) -> None:
         self.errors += 1
