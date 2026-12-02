@@ -21,7 +21,7 @@ def test_task_script_uses_a_real_logon_session_and_quotes_every_value():
     assert "'p''w'" in script and "Register-ScheduledTask" in script and "-RunLevel Limited" in script
     assert "Start-Process" not in script and "Unregister-ScheduledTask" in script
     assert script.rstrip().endswith("-ErrorAction SilentlyContinue }")
-    assert "\\Zoë Ünï" in script
+    assert "$env:COMPUTERNAME" in script and "Zoë Ünï" in script
 
 
 def test_encoded_command_round_trips_without_any_quoting_layer():

@@ -42,7 +42,6 @@ def quote(text: str) -> str:
     return "'" + text.replace("'", "''") + "'"
 
 
-ACCOUNT = quote(".\\" + USER)
 PWSH = shutil.which("pwsh") or r"C:\Program Files\PowerShell\7\pwsh.exe"
 
 
@@ -60,7 +59,8 @@ def task_script(password: str, exe: str, argument: str, timeout: int) -> str:
     return (
         "$ErrorActionPreference = 'Stop'; $n = 'SmoothCastStd' + [guid]::NewGuid().ToString('N'); "
         f"$a = New-ScheduledTaskAction -Execute {quote(exe)} -Argument {quote(argument)}; "
-        f"Register-ScheduledTask -TaskName $n -Action $a -User {ACCOUNT} -Password {quote(password)} "
+        f"$u = $env:COMPUTERNAME + '\\' + {quote(USER)}; "
+        f"Register-ScheduledTask -TaskName $n -Action $a -User $u -Password {quote(password)} "
         "-RunLevel Limited -Force | Out-Null; "
         "try { Start-ScheduledTask -TaskName $n; "
         f"$end = (Get-Date).AddSeconds({timeout}); $seen = $false; "
