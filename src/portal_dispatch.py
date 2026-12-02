@@ -46,7 +46,7 @@ class BoundedOwnerScheduler:
         self._pending: deque[tuple[Future, Callable[[], bool]]] = deque()
         self._closed = False
         self._thread = threading.Thread(target=self._loop, daemon=True,
-                                        name="smoothcast-control-owner")
+                                        name="sc-room-owner")
         self._thread.start()
 
     def idle_add(self, callback: Callable[[], bool]) -> Future:
