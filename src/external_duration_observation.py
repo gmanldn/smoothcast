@@ -45,6 +45,9 @@ class Observation:
         return self._resolver.get(identity, self.generation), self.generation
 
 
+LOOKUP_KEY = "external_duration_lookup"
+
+
 def label(info, total, provenance):
     from playback_state import external_length_label
 
@@ -91,7 +94,7 @@ def refresh_window(window):
     if observer is None or clock is None or observer.provider is not provider:
         return
     info = window.device_info
-    enabled = window.cfg.get("external_duration_lookup") is True
+    enabled = window.cfg.get(LOOKUP_KEY) is True
     metadata, generation = observer.observe(info, window._device(), enabled=enabled,
                                              request=False)
     total, provenance = external_display_duration(info, metadata, generation=generation)
