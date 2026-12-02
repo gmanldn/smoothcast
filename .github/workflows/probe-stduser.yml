@@ -1,5 +1,8 @@
 name: probe standard-user launch (throwaway, never merge)
-on: workflow_dispatch
+on:
+  push:
+    branches: [sc/issue-532-stduser-probe]
+    paths: [.github/workflows/probe-stduser.yml]
 permissions:
   contents: read
 jobs:
