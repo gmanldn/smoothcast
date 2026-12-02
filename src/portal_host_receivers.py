@@ -8,6 +8,10 @@ receiver is never switched while SmoothCast owns a cast.
 """
 from __future__ import annotations
 
+import threading
+
+from portal_errors import PortalRequestError
+
 MAX_TARGETS = 32
 MAX_ADDRESS = 64
 _INVALID_ADDRESS = "Enter a valid private IPv4 address for a Google Cast receiver."
@@ -42,7 +46,6 @@ def _owns_playback(w) -> bool:
 
 def apply(w, payload: dict) -> dict:
     """Run one receiver operation on the app owner."""
-    from portal_errors import PortalRequestError
     current = getattr(w, "_portal", None)
     key = payload.get("_portal_auth_key")
     if current is None or key is None or not current.server.session_key_is_host(key):
@@ -51,6 +54,22 @@ def apply(w, payload: dict) -> dict:
     if op == "scan":
         w.scan_devices()
         return {"scanning": True}
+    if op == "clear_activity":
+        feed = getattr(current.server, "activity_feed", None)
+        if feed is not None:
+            feed.clear()
+        clear = getattr(w, "_clear_console", None)
+        if callable(clear):
+            clear()
+        return {"cleared": True}
+    if op == "check":
+        device = w._device()
+        if w._dlna_renderer(device) is not None:
+            raise PortalRequestError(400, "Connection check supports Google Cast receivers, not DLNA.")
+        host = w._device_host(device)
+        if not host:
+            raise PortalRequestError(400, "Select a discovered or manual Cast receiver first.")
+        return {"check_host": host}
     if op == "add":
         if _owns_playback(w):
             raise PortalRequestError(409, "Stop this cast before switching receivers.")
@@ -79,6 +98,21 @@ class _Owner:
         return apply(self._w, payload)
 
 
+_CHECK = threading.Lock()
+
+
+def check_route(host: str) -> str:
+    """Run the opt-in local route diagnostic off the owner thread; one at a time."""
+    import network_route_ui
+    import network_routes
+    if not _CHECK.acquire(blocking=False):
+        raise PortalRequestError(429, "A connection check is already running.")
+    try:
+        return network_route_ui.summary(network_routes.report(host))
+    finally:
+        _CHECK.release()
+
+
 def dispatch(w, payload: dict) -> object:
     """Serialise onto the app owner through the one portal dispatcher."""
     import portal_dispatch
@@ -87,7 +121,6 @@ def dispatch(w, payload: dict) -> object:
 
 def respond(handler, body: dict) -> None:
     """Answer ``POST /api/receivers`` for the host session; guests get 403."""
-    from portal_errors import PortalRequestError
     server = handler.server
     token = handler._cookie_token()
     if server.session_participant(token) is None:
@@ -106,7 +139,18 @@ def respond(handler, body: dict) -> None:
     except OSError:
         handler._error(500, "Could not save the receiver.")
         return
-    handler._send(200, {"ok": True, **(result if isinstance(result, dict) else {})})
+    result = result if isinstance(result, dict) else {}
+    host = result.pop("check_host", None)
+    if host:
+        try:
+            result["detail"] = check_route(host)
+        except PortalRequestError as exc:
+            handler._error(exc.status, str(exc))
+            return
+        except OSError:
+            handler._error(502, "The connection check could not run.")
+            return
+    handler._send(200, {"ok": True, **result})
 
 
 def panel_html() -> str:
@@ -120,14 +164,18 @@ _PANEL = r"""
 <form id="hostReceiverForm" class="queue-actions">
 <input id="hostReceiverAddress" type="text" inputmode="decimal" maxlength="15" autocomplete="off" aria-label="Google Cast receiver IPv4 address" placeholder="192.168.1.40" required>
 <button type="submit" id="hostReceiverAdd">Add receiver</button>
-<button type="button" class="secondary" id="hostReceiverScan">Scan again</button></form>
+<button type="button" class="secondary" id="hostReceiverScan">Scan again</button>
+<button type="button" class="secondary" id="hostReceiverCheck">Check connection</button>
+<button type="button" class="secondary" id="hostActivityClear">Clear activity</button></form>
 <p id="hostReceiverStatus" role="status" aria-live="polite"></p>
+<pre id="hostReceiverDetail" class="field-hint" hidden></pre>
 <script type="text/javascript">
 (()=>{
 const box=document.getElementById("hostReceiversPanel"),form=document.getElementById("hostReceiverForm");
 const input=document.getElementById("hostReceiverAddress"),add=document.getElementById("hostReceiverAdd");
 const scan=document.getElementById("hostReceiverScan"),status=document.getElementById("hostReceiverStatus");
-if(!box||!form||!input||!scan)return;
+const check=document.getElementById("hostReceiverCheck"),clear=document.getElementById("hostActivityClear"),detail=document.getElementById("hostReceiverDetail");
+if(!box||!form||!input||!scan||!check||!clear||!detail)return;
 function gate(){const room=typeof lastRoom==="undefined"?null:lastRoom;box.hidden=!(room&&room.can_rename===true)}
 form.addEventListener("submit",async event=>{
   event.preventDefault();add.disabled=true;
@@ -142,6 +190,18 @@ scan.addEventListener("click",async()=>{
   try{await post("/api/receivers",{op:"scan"});status.textContent="Scanning for receivers…"}
   catch(error){status.textContent=error.message||"Could not start a scan."}
   finally{setTimeout(()=>{scan.disabled=false},3000)}
+});
+check.addEventListener("click",async()=>{
+  check.disabled=true;detail.hidden=true;status.textContent="Checking the route to the selected receiver…";
+  try{const d=await post("/api/receivers",{op:"check"});detail.textContent=d.detail||"";detail.hidden=!d.detail;status.textContent="Connection check finished."}
+  catch(error){status.textContent=error.message||"Could not check the connection."}
+  finally{check.disabled=false}
+});
+clear.addEventListener("click",async()=>{
+  clear.disabled=true;
+  try{await post("/api/receivers",{op:"clear_activity"});status.textContent="Activity cleared."}
+  catch(error){status.textContent=error.message||"Could not clear activity."}
+  finally{clear.disabled=false}
 });
 setInterval(gate,2000);gate();
 })();

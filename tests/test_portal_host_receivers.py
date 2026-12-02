@@ -144,3 +144,39 @@ def test_route_is_host_only_csrf_protected_and_forwards_a_narrow_payload(rig):
     status, body = post({"op": "add", "address": "8.8.8.8"}, host_token, host_csrf)
     assert status == 400 and "private IPv4" in json.dumps(body)
     assert 'id="hostReceiversPanel"' in portal._HTML
+
+
+def test_clear_activity_empties_the_shared_feed_and_native_console():
+    import activity_feed
+    feed = activity_feed.ActivityFeed()
+    feed.note("one")
+    w = _window(_clear_console=lambda: w.calls.append("console"))
+    w._portal.server.activity_feed = feed
+    assert receivers.apply(w, {"op": "clear_activity", "_portal_auth_key": KEY}) == {"cleared": True}
+    assert feed.snapshot() == [] and w.calls == ["console"]
+
+
+def test_check_resolves_a_cast_host_and_refuses_dlna_or_no_selection():
+    w = _window(_device=lambda: "TV", _dlna_renderer=lambda d: None, _device_host=lambda d: "192.168.1.9")
+    assert receivers.apply(w, {"op": "check", "_portal_auth_key": KEY}) == {"check_host": "192.168.1.9"}
+    for over in ({"_dlna_renderer": lambda d: object()}, {"_device_host": lambda d: None}):
+        with pytest.raises(PortalRequestError) as caught:
+            receivers.apply(_window(_device=lambda: "TV", **{"_dlna_renderer": lambda d: None,
+                                                              "_device_host": lambda d: "x", **over}),
+                            {"op": "check", "_portal_auth_key": KEY})
+        assert caught.value.status == 400
+
+
+def test_check_route_runs_one_probe_at_a_time(monkeypatch):
+    import network_route_ui
+    import network_routes
+    monkeypatch.setattr(network_routes, "report", lambda host: {"h": host})
+    monkeypatch.setattr(network_route_ui, "summary", lambda r: "route " + r["h"])
+    assert receivers.check_route("192.168.1.9") == "route 192.168.1.9"
+    assert receivers._CHECK.acquire(blocking=False)
+    try:
+        with pytest.raises(PortalRequestError) as caught:
+            receivers.check_route("192.168.1.9")
+        assert caught.value.status == 429
+    finally:
+        receivers._CHECK.release()
