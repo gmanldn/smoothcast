@@ -59,7 +59,8 @@ def test_snapshot_addresses_cast_by_host_deduplicates_and_skips_bad_receivers():
 
     entries = network_activity.snapshot(devices, [], cast_status=status)
 
-    assert queried == ["192.168.1.8", "192.168.1.9"]
+    # Receivers are polled by up to four concurrent jobs, so their completion order is not defined.
+    assert sorted(queried) == ["192.168.1.8", "192.168.1.9"]
     assert len(entries) == 1
     assert entries[0]["title"] == "A title"
 
