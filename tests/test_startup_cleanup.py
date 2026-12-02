@@ -215,6 +215,7 @@ class StartupCleanupTests(unittest.TestCase):
                  mock.patch.object(cleanup, "_same_process", return_value=True), \
                  mock.patch.object(cleanup.platform, "system", return_value="Linux"), \
                  mock.patch.object(cleanup.os, "kill"), \
+                 mock.patch.object(cleanup.signal, "SIGKILL", 9, create=True), \
                  mock.patch.object(streamer, "load_session", return_value=None), \
                  mock.patch.object(streamer, "ROOT", root), \
                  mock.patch.object(streamer, "SESSION_FILE", root / "session.json"), \
