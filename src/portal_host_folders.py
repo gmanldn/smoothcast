@@ -24,6 +24,10 @@ _MOUNT_ROOTS = ("/media", "/mnt", "/run/media", "/Volumes", "/srv")
 class FolderError(ValueError):
     """A refused folder request; the message is authored copy safe to show the host."""
 
+    @property
+    def message(self) -> str:
+        return self.args[0] if self.args else ""
+
 
 def roots() -> list[Path]:
     """Browsable roots: the home folder, mounted media and (on Windows) existing drives."""
@@ -230,5 +234,5 @@ def apply(w, payload: dict) -> dict:
             raise FolderError("Unknown folder action.")
     except FolderError as exc:
         from portal_errors import PortalRequestError
-        raise PortalRequestError(400, str(exc)) from exc
+        raise PortalRequestError(400, exc.message) from exc
     return state(w.cfg)

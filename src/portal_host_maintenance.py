@@ -236,7 +236,7 @@ _PANEL = r"""<section id="hostMaintenance" class="preference-map" hidden aria-la
 <ul id="hostRecentList" class="host-folder-list"></ul></div>
 <div class="host-setting"><strong>Report a problem</strong>
 <span class="field-hint">Opens a prefilled GitHub form. Nothing is sent from this computer; attach the diagnostics bundle yourself.</span>
-<a id="hostReportLink" href="#" target="_blank" rel="noopener noreferrer" hidden>Open the report form</a>
+<a id="hostReportLink" target="_blank" rel="noopener noreferrer" hidden>Open the report form</a>
 <button id="hostReportPrepare" type="button" class="secondary">Prepare report link</button></div>
 <div class="host-setting"><strong>Playback-quality benchmark</strong>
 <span id="hostBenchmarkResult" class="field-hint" role="status">Measures this computer's 1080p encode speed and recommends a quality tier. Takes a few seconds.</span>

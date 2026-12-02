@@ -29,6 +29,10 @@ def _value(cfg: dict, key: str):
 class PlaybackChoiceError(ValueError):
     """A refused request; the message is authored copy safe to show the host."""
 
+    @property
+    def message(self) -> str:
+        return self.args[0] if self.args else ""
+
 
 def state(cfg: dict) -> dict:
     import time
@@ -112,7 +116,7 @@ def apply(w, payload: dict) -> dict:
         else:
             raise PlaybackChoiceError("Unknown playback action.")
     except PlaybackChoiceError as exc:
-        raise PortalRequestError(400, str(exc)) from exc
+        raise PortalRequestError(400, exc.message) from exc
     return state(w.cfg)
 
 
