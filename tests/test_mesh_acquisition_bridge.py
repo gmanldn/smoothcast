@@ -109,6 +109,15 @@ def test_lost_reply_is_ambiguous_never_reassigned():
     assert outcome == "ambiguous" and p.ledger.jobs[job].ambiguous
 
 
+def test_unverified_reply_names_the_rpc_error_code_not_just_its_type():
+    """A hosted-runner failure must say why the reply was refused (#2142)."""
+    p = pair()
+    p.net.drop = True
+    with pytest.raises(ConnectionError) as caught:
+        p.hb.send(WORK, wire.build("cancel", job=JOB, gen=1))
+    assert "rpc error timeout" in str(caught.value) and "reply is not an object" in str(caught.value)
+
+
 @pytest.mark.parametrize("tamper", ["node", "boot", "target", "target_boot", "source"])
 def test_identity_and_source_must_all_match(tamper):
     p = pair()
