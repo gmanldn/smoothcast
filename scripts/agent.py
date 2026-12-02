@@ -779,16 +779,16 @@ def resumable_worktree(number: int, remote: str) -> tuple[Path, str] | None:
     Lets ``start`` genuinely resume a ticket whose lease expired or whose agent
     restarted, instead of minting yet another ``sc/issue-<n>-*`` branch and
     checkout (the cause of tens of duplicate branches per ticket). Only
-    agent.py's own pool worktrees with a clean tree, an unmerged HEAD and no
-    pending delivery receipt qualify; dirty, merged, receipt-pending and
-    Kilo/Claude/manual worktrees are left for an explicit ``--fresh`` start.
+    agent.py's own pool worktrees with a clean tree, an unmerged HEAD or an
+    unresolved delivery receipt qualify. Pending deliveries take precedence;
+    dirty, merged-without-receipt and Kilo/Claude/manual trees are preserved.
     """
     pool = worktree_pool()
     try:
         pool_resolved = pool.resolve()
     except OSError:
         return None
-    best: tuple[float, Path, str] | None = None
+    best: tuple[bool, float, Path, str] | None = None
     for block in git("worktree", "list", "--porcelain").split("\n\n"):
         line = next((entry for entry in block.splitlines() if entry.startswith("worktree ")), "")
         if not line:
@@ -802,11 +802,15 @@ def resumable_worktree(number: int, remote: str) -> tuple[Path, str] | None:
             continue
         head = subprocess.run(["git", "-C", str(path), "rev-parse", "HEAD"],
                               capture_output=True, text=True).stdout.strip()
-        if not head or subprocess.run(["git", "merge-base", "--is-ancestor", head, remote],
-                                      cwd=ROOT, capture_output=True).returncode == 0:
-            continue  # merged or unreadable: nothing pending to resume
-        if subprocess.run(["git", "-C", str(path), "status", "--porcelain"],
-                          capture_output=True, text=True).stdout.strip():
+        if not head:
+            continue
+        ancestry = subprocess.run(["git", "merge-base", "--is-ancestor", head, remote],
+                                  cwd=ROOT, capture_output=True).returncode
+        if ancestry not in (0, 1):
+            continue
+        status = subprocess.run(["git", "-C", str(path), "status", "--porcelain"],
+                                capture_output=True, text=True)
+        if status.returncode or status.stdout.strip():
             continue  # uncommitted work must never be silently adopted
         branch = subprocess.run(["git", "-C", str(path), "branch", "--show-current"],
                                 capture_output=True, text=True).stdout.strip()
@@ -815,6 +819,7 @@ def resumable_worktree(number: int, remote: str) -> tuple[Path, str] | None:
         admin = subprocess.run(["git", "-C", str(path), "rev-parse", "--absolute-git-dir"],
                                capture_output=True, text=True).stdout.strip()
         marker = Path(admin) / "sc-agent-task.json" if admin else None
+        pending = False
         if marker is not None and marker.exists():
             try:
                 prior = json.loads(marker.read_text(encoding="utf-8"))
@@ -822,8 +827,15 @@ def resumable_worktree(number: int, remote: str) -> tuple[Path, str] | None:
                 continue  # unreadable journal: never adopt it
             if not isinstance(prior, dict) or prior.get("issue") != number:
                 continue
-            if any(key in prior for key in ("pending_push", "pending_pr", "pending_handover")):
-                continue  # a prior delivery is unresolved; start afresh instead
+            receipts = [prior[key] for key in ("pending_push", "pending_pr", "pending_handover")
+                        if key in prior]
+            if receipts:
+                if (prior.get("branch") != branch or len(receipts) != 1
+                        or not isinstance(receipts[0], dict) or receipts[0].get("sha") != head):
+                    raise td.DigestError("pending delivery journal needs manual review; no new branch created")
+                pending = True
+        if ancestry == 0 and not pending:
+            continue
         if not path.exists():
             continue
         stamp = subprocess.run(["git", "-C", str(path), "log", "-1", "--format=%ct"],
@@ -832,9 +844,10 @@ def resumable_worktree(number: int, remote: str) -> tuple[Path, str] | None:
             when = float(stamp)
         except ValueError:
             when = 0.0
-        if best is None or when > best[0]:
-            best = (when, path, branch)
-    return (best[1], best[2]) if best else None
+        candidate = (pending, when, path, branch)
+        if best is None or candidate[:2] > best[:2]:
+            best = candidate
+    return (best[2], best[3]) if best else None
 
 
 def worker_order(candidates: list, slot: int) -> list:
@@ -892,6 +905,21 @@ def cmd_start(a: argparse.Namespace) -> int:
     return _start_ticket(a, a.number)
 
 
+def resume_delivery(target: Path, identity: str, receipt: dict) -> int:
+    """Use the current coordinator in the claimed worktree, not an older script."""
+    launcher = ("import sys; from pathlib import Path; "
+                "sys.path.insert(0, sys.argv[1]); import agent; "
+                "agent.ROOT = Path.cwd(); raise SystemExit(agent.main(sys.argv[2:]))")
+    env = dict(os.environ, SC_AGENT=identity)
+    command = [sys.executable, "-c", launcher, str(ROOT / "scripts"), "ship",
+               "--next", receipt.get("next") or ""]
+    # Re-run checks by default after a stale allocation; do not promote previously
+    # unverified work to verified. Explicitly skipped shipments remain unverified.
+    if str(receipt.get("verification", "")).startswith("not run"):
+        command.append("--skip-checks")
+    return subprocess.run(command, cwd=target, env=env).returncode
+
+
 def _start_ticket(a: argparse.Namespace, number: int) -> int:
     issue = load_issue(number)
     if issue.get("state") == "closed":
@@ -937,14 +965,23 @@ def _start_ticket(a: argparse.Namespace, number: int) -> int:
         admin = subprocess.run(["git", "-C", str(target), "rev-parse", "--absolute-git-dir"],
                                capture_output=True, text=True, check=True).stdout.strip()
         folder = Path(admin)
-        folder.joinpath("sc-agent-id").write_text(identity + "\n", encoding="utf-8")
         head = git("rev-parse", "origin/develop").strip()
-        metadata = {"issue": number, "title": issue.get("title") or "",
-                    "files": sorted(p for p in chosen_files.split(",") if p),
+        marker = folder / "sc-agent-task.json"
+        prior = json.loads(marker.read_text(encoding="utf-8")) if resume and marker.exists() else {}
+        if not isinstance(prior, dict) or (prior and prior.get("issue") != number):
+            raise td.DigestError("cannot establish resumed task identity")
+        metadata = {**prior, "issue": number, "title": issue.get("title") or "",
+                    "files": sorted(set(prior.get("files") or []) |
+                                    {p for p in chosen_files.split(",") if p}),
                     "source_head": head, "branch": branch, "started_at": utcnow().isoformat(),
                     "lease_ttl": safe_claim_ttl(a.ttl)}
-        folder.joinpath("sc-agent-task.json").write_text(
-            json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
+        temporary = folder / f"sc-agent-task-{uuid.uuid4().hex}.tmp"
+        try:
+            temporary.write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
+            temporary.replace(marker)
+        finally:
+            temporary.unlink(missing_ok=True)
+        folder.joinpath("sc-agent-id").write_text(identity + "\n", encoding="utf-8")
         comments = getattr(claim_args, "confirmed_comments", None)
         if comments is None:
             comments = issue_comments(number)
@@ -968,12 +1005,17 @@ def _start_ticket(a: argparse.Namespace, number: int) -> int:
     print(f"READY issue #{number}: {issue.get('title', '')}")
     print(f"  {lane_line(issue, lane_files)}")
     if resume is not None:
-        print("  resumed an existing unmerged private worktree (use --fresh to fork a new one)")
+        print("  resumed existing private worktree (use --fresh only for deliberate recovery)")
     print(f"  worktree: {target}")
     print(f"  context: {brief} (read the issue and latest handover)")
     print(f"  cd {__import__('shlex').quote(str(target))}")
     print("  python3 scripts/agent.py ship --message 'fix: concrete outcome'")
     print("  ship opens and merges a PR into develop; agents never push develop directly")
+    receipt = next((metadata[key] for key in ("pending_push", "pending_pr", "pending_handover")
+                    if key in metadata), None)
+    if receipt is not None:
+        print("  recovering pending delivery before new work", flush=True)
+        return resume_delivery(target, identity, receipt)
     return 0
 
 
@@ -2398,9 +2440,22 @@ def cmd_finish(a: argparse.Namespace) -> int:
     if not recover_uncertain_push(task):
         print("finish blocked by uncertain push; rerun 'agent.py ship'")
         return 5
-    if task.get("pending_pr") and not recover_pending_pr(task):
-        print("finish blocked by pending PR; rerun 'agent.py ship' after PR integration")
-        return 7
+    if task.get("pending_pr"):
+        receipt = task["pending_pr"]
+        if pending_pr_freshness(task) == "stale":
+            print("pending PR allocation is stale; refreshing before finish")
+            retry = build_parser().parse_args(["ship", "--next", receipt.get("next") or ""])
+            if str(receipt.get("verification", "")).startswith("not run"):
+                retry.skip_checks = True
+            result = cmd_ship(retry)
+            if result:
+                return result
+            task = private_task()
+            if task is None:
+                return 7
+        elif not recover_pending_pr(task):
+            print("finish blocked by pending PR; rerun 'agent.py ship' after PR integration")
+            return 7
     # A prior push may have landed before GitHub accepted its delivery
     # evidence. Never release the claim or close the ticket while the
     # durable local receipt is still pending.
