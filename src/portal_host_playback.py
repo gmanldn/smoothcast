@@ -18,6 +18,7 @@ OWNER_CALLS = {
     "history_clear": "_clear_watch_history",
     "queue_shuffle": "_shuffle_queue",
     "receiver_pin_toggle": "_toggle_device_favourite",
+    "screenshot": "_screenshot",
 }
 
 
@@ -87,6 +88,12 @@ def apply(w, payload: dict) -> dict:
             if type(index) is not int or not 0 <= index < len(recents):
                 raise PlaybackChoiceError("That recent file is no longer in the list.")
             w.open_recent(index)
+        elif op == "benchmark_input":
+            media = getattr(w, "media", None)
+            fps = getattr(media, "fps", 0) if media is not None else 0
+            result = state(w.cfg)
+            result["fps"] = float(fps) if type(fps) in (int, float) and 0 < fps <= 240 else 30.0
+            return result
         elif op == "report_link":
             import issue_report
             import version
