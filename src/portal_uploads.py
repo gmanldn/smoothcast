@@ -29,6 +29,10 @@ import room_checkpoint
 # Larger HTTP chunks amortise request and sync costs while 64 KiB reads keep RAM bounded.
 # Coalesced durable checkpoint: fsync every N bytes or T seconds instead of per chunk.
 # Bytes between committed and received are volatile until the next checkpoint.
+# Windows opens os.open() descriptors in text mode, which rewrites every 0x0A byte
+# to 0x0D 0x0A and corrupts raw uploads; POSIX has no such flag (#2142).
+_O_BINARY = getattr(os, "O_BINARY", 0)
+
 CHUNK_SIZE = 8 * 1024 * 1024
 READ_SIZE = 64 * 1024
 CHECKPOINT_BYTES = 16 * 1024 * 1024
@@ -533,7 +537,7 @@ class UploadManager:
         raw = json.dumps(metadata, separators=(",", ":"), ensure_ascii=True).encode("ascii")
         temp = self.root / f".{upload.upload_id}.upload.tmp"
         target = self._metadata_path(upload.upload_id)
-        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0) | _O_BINARY
         fd = os.open(temp, flags, 0o600)
         try:
             if hasattr(os, "fchmod"):
@@ -597,7 +601,7 @@ class UploadManager:
                 if info.st_size < committed or info.st_size > size:
                     raise ValueError("partial does not contain its committed prefix")
                 if info.st_size != committed:
-                    fd = os.open(partial, os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0))
+                    fd = os.open(partial, os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0) | _O_BINARY)
                     try:
                         os.ftruncate(fd, committed)
                         os.fsync(fd)
@@ -753,7 +757,7 @@ class UploadManager:
                 partial = self.root / f"{upload_id}.partial"
                 try:
                     fd = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_EXCL
-                                 | getattr(os, "O_NOFOLLOW", 0), 0o600)
+                                 | getattr(os, "O_NOFOLLOW", 0) | _O_BINARY, 0o600)
                 except FileExistsError:
                     continue
                 os.close(fd)
@@ -1076,7 +1080,7 @@ class UploadManager:
                 raise UploadError(409, "This upload is already complete")
             if start != upload.received:
                 raise UploadError(409, f"Upload expects byte offset {upload.received}")
-            flags = os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+            flags = os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | _O_BINARY
             fd = os.open(upload.partial_path, flags)
             written = 0
             chunk_started = self._clock()
@@ -1226,7 +1230,7 @@ class UploadManager:
                 # Ensure all received bytes are durable before completion.
                 if upload.received > upload.committed:
                     fd = os.open(upload.partial_path,
-                                 os.O_RDWR | getattr(os, "O_NOFOLLOW", 0))
+                                 os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | _O_BINARY)
                     try:
                         os.fsync(fd)
                         upload.committed = upload.received
@@ -1234,7 +1238,7 @@ class UploadManager:
                         self._write_metadata(upload)
                     finally:
                         os.close(fd)
-                flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+                flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | _O_BINARY
                 fd = os.open(upload.partial_path, flags)
                 try:
                     info = os.fstat(fd)
