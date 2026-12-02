@@ -192,6 +192,24 @@ off-thread check result: the installed runner computes the validated label
 during its background check (no staged-state read on the GTK main loop) and
 `src/update_facts.py` exposes it offline to Preferences and the room.
 
+## What the web page shows during an update (#2285, #2279)
+
+- **Status on the home screen.** `GET /api/update` carries a `home` block built by
+  `portal_update_status.home_status`: a headline, one line of detail, a tone, and at most one
+  action (check or update, host only). The page renders it as a line at the top of the room and
+  polls every three seconds while `busy`. The first read after start triggers a check when the
+  runner is still idle, so the line is never blank.
+- **Honest button.** It says "Update and restart page" only when `restart_scope` is not `none`.
+- **A bounce is not a guess.** After the host confirms, the page waits for the portal to stop
+  answering and answer again, then reloads behind the existing splash. If the portal never went
+  down (nothing needed a restart) it just refreshes the status.
+- **Stale tabs rejoin.** A restart drops every in-memory session. The 401 body now carries
+  `stream_epoch`, which is new per server run. A tab that was joined to an open room and sees a
+  different epoch logs in again with its saved name; the same epoch (an expiry or a host revoke)
+  and every PIN room still ask for a fresh authorised login (#317).
+- **Not yet done.** The mesh and heartbeat services still stop together with the portal in
+  `reload_house_services`, so a portal bounce is not yet invisible to the rest of the mesh.
+
 ## Current S0 implementation (already on develop)
 
 - `src/update_control.py:check_release`: opt-in, bounded read-only remote Git release check after the first UI frame. Dirty/non-release/diverged checkouts and frozen distributions are skipped. A candidate's immutable ref, version and signature are checked; **no working-tree files change**. `refresh_checkout(enabled=True)` remains a legacy **explicit** maintenance API, disabled by default and never called from the GUI.
