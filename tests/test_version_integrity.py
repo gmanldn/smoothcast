@@ -50,8 +50,9 @@ class CanonicalVersionTests(unittest.TestCase):
         # Setuptools' isolated metadata process cannot assume src is on sys.path.
         result = subprocess.run(
             [sys.executable, "-I", str(ROOT / "setup.py"), "--version"],
-            cwd=ROOT, text=True, capture_output=True, timeout=30, check=True,
+            cwd=ROOT, text=True, capture_output=True, timeout=30,
         )
+        self.assertEqual(result.returncode, 0, result.stderr[-2000:])
         self.assertEqual(result.stdout.strip(), version.__version__)
         self.assertNotRegex(metadata, r'(?m)^version\s*=\s*"\d+\.\d+\.\d+"')
         self.assertIn('smoothcast = "cli:main"', metadata)
