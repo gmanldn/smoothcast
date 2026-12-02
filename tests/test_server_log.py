@@ -13,6 +13,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import diagnostics
 import error_log
+import paths
 import server
 
 
@@ -221,7 +222,7 @@ class DiagnosticsIntegrationTests(unittest.TestCase):
             payload = diagnostics.collect(server_log=Path("/nonexistent/server.log"))
         self.assertEqual(payload["server_log"], [])
         self.assertEqual(diagnostics.default_server_log_path(),
-                         Path.home() / ".cache" / "cast-control" / "server.log")
+                         paths.cache_dir() / "server.log")
 
     def test_export_writes_the_server_log_section(self):
         with tempfile.TemporaryDirectory() as work:

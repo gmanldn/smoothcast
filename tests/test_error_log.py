@@ -77,7 +77,9 @@ def test_log_module_level(tmp_path):
 
 def test_default_path_is_config_dir():
     el = error_log.ErrorLog()
-    assert el._path == Path.home() / ".config" / "cast-control" / "errors.log"
+    import paths
+
+    assert el._path == paths.config_dir() / "errors.log"
 
 def test_explicit_exception_tuple_outside_except_records_real_traceback(tmp_path):
     el = error_log.ErrorLog(tmp_path / "errors.log")
