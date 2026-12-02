@@ -20,15 +20,27 @@ _HOME = tempfile.mkdtemp(prefix="smoothcast-test-home-")
 # Opt-in browser smoke tests need the developer's installed Playwright browsers,
 # which live under the real HOME; point at them (read-only) before HOME is swapped.
 if "PLAYWRIGHT_BROWSERS_PATH" not in os.environ:
-    _real_pw = os.path.join(
-        os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache"),
-        "ms-playwright")
+    if os.name == "nt":
+        _browser_cache = os.environ.get("LOCALAPPDATA") or os.path.join(
+            os.path.expanduser("~"), "AppData", "Local")
+    else:
+        _browser_cache = os.environ.get("XDG_CACHE_HOME") or os.path.join(
+            os.path.expanduser("~"), ".cache")
+    _real_pw = os.path.join(_browser_cache, "ms-playwright")
     if os.path.isdir(_real_pw):
         os.environ["PLAYWRIGHT_BROWSERS_PATH"] = _real_pw
 os.environ["HOME"] = _HOME
+# Windows Path.home() and paths.py do not use HOME.
+if os.name == "nt":
+    os.environ["USERPROFILE"] = _HOME
+    os.environ["APPDATA"] = os.path.join(_HOME, "AppData", "Roaming")
+    os.environ["LOCALAPPDATA"] = os.path.join(_HOME, "AppData", "Local")
 os.environ["XDG_CONFIG_HOME"] = os.path.join(_HOME, ".config")
 os.environ["XDG_CACHE_HOME"] = os.path.join(_HOME, ".cache")
 os.environ["XDG_DATA_HOME"] = os.path.join(_HOME, ".local", "share")
+os.environ["XDG_STATE_HOME"] = os.path.join(_HOME, ".local", "state")
+# Use the private cache fallback rather than the user's live runtime directory.
+os.environ.pop("XDG_RUNTIME_DIR", None)
 os.environ["GDK_BACKEND"] = "x11"  # No X11 server without DISPLAY.
 for name in (
     "DISPLAY",
