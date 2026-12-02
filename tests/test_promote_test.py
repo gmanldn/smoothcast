@@ -141,7 +141,7 @@ def test_every_lane_is_forced_to_run_and_skipped_or_cancelled_never_promotes():
     assert 'if [ "$FORCE_LANE" = full ]; then' in verify
     # A manual Verify run has no inputs (null): the native suite must still run.
     assert "needs.scope.outputs.lane == 'full' && !inputs.skip_native_suite" in verify
-    assert "!= false" not in verify
+    assert "inputs.native_suite" not in verify
     assert "      skip_native_suite: true" in text
 
 
