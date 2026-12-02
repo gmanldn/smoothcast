@@ -23,7 +23,9 @@ def test_pass_through_launcher_is_rejected_with_the_failing_checks_named(tmp_pat
     assert result.verified is False and result.checks["probe_ran"] == "pass"
     assert result.checks["loopback_denied"] == "FAIL"
     assert result.checks["home_denied"] == "FAIL"
-    assert result.checks["process_tree_terminated"] == "FAIL"
+    # Without a /proc process inventory the probe cannot prove termination either way.
+    assert result.checks["process_tree_terminated"] == (
+        "FAIL" if Path("/proc").is_dir() else "skipped")
     assert result.detail.startswith("NOT isolated:")
 
 
@@ -44,6 +46,7 @@ def test_canary_is_removed_even_when_the_probe_leaks_it(tmp_path):
     assert not list(Path.home().glob(".smoothcast-qualify-*"))
 
 
+@pytest.mark.skipif(not Path("/proc").is_dir(), reason="needs a /proc process inventory")
 def test_leaked_child_process_is_cleaned_up_after_detection(tmp_path):
     result = probe.qualify(script(tmp_path, 'exec "$@"'))
     assert result.checks["process_tree_terminated"] == "FAIL"
