@@ -181,6 +181,14 @@ class PortalRoomController:
                     state["length_label"] = "Live"
                 else:
                     state["length_label"] = "Length unknown"
+            server = getattr(current, "server", None)
+            if server is not None:
+                import growing_http
+                import portal_preview
+
+                portal_preview.publish_room_source(
+                    server, w, state, submit=Async.run,
+                    is_arriving=growing_http.is_arriving)
             snapshot.publish(state)
     def _portal_upload_target(self) -> dict:
         """Read GTK-owned selection/status only; never perform network I/O here."""
