@@ -71,8 +71,10 @@ def test_port_config_is_bounded_and_desktop_persists_selected_port():
 
 
 def test_windows_access_denied_on_a_busy_port_falls_back_like_address_in_use(monkeypatch):
-    """Windows reports a taken port as WSAEACCES; that must fall back, anything else must raise."""
+    """Windows reports a taken port as WinError 10013 (errno EACCES); that must fall back."""
     import errno
+
+    import pytest
 
     real = portal._PortalHTTPServer
     calls = []
@@ -80,21 +82,20 @@ def test_windows_access_denied_on_a_busy_port_falls_back_like_address_in_use(mon
     def flaky(address, *args, **kwargs):
         calls.append(address)
         if len(calls) == 1:
-            raise PermissionError(errno.EACCES, "access denied")
+            exc = PermissionError(errno.EACCES, "access denied")
+            exc.winerror = 10013  # what Python sets for WSAEACCES on Windows
+            raise exc
         return real(address, *args, **kwargs)
 
     monkeypatch.setattr(portal, "_PortalHTTPServer", flaky)
-    monkeypatch.setattr(portal, "_PORT_COLLISION_ERRNOS",
-                        frozenset({errno.EADDRINUSE, errno.EACCES}))
     server, fallback = _server(("127.0.0.1", 50000))
     try:
         assert fallback is True and calls[1] == ("127.0.0.1", 0)
     finally:
         server.server_close()
-    # Where EACCES is not a collision (POSIX), it still propagates.
+    # A plain permission error (no Windows port-taken code) still propagates.
     calls.clear()
-    monkeypatch.setattr(portal, "_PORT_COLLISION_ERRNOS", frozenset({errno.EADDRINUSE}))
-    import pytest
-
+    monkeypatch.setattr(portal, "_PortalHTTPServer",
+                        lambda *a, **k: (_ for _ in ()).throw(PermissionError(errno.EACCES, "no")))
     with pytest.raises(PermissionError):
         _server(("127.0.0.1", 50000))

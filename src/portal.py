@@ -106,9 +106,13 @@ def preferred_room_port(value: int, *, pick=secrets.randbelow) -> int:
 
 
 # Windows reports a port held by another listener as WSAEACCES (10013) as well as
-# WSAEADDRINUSE, so both mean "taken" there; elsewhere only EADDRINUSE does.
-_PORT_COLLISION_ERRNOS = frozenset({errno.EADDRINUSE} | (
-    {errno.WSAEACCES} if hasattr(errno, "WSAEACCES") else set()))
+# WSAEADDRINUSE (10048). Python gives those OSErrors errno EACCES / EADDRINUSE and keeps
+# the Windows code in ``winerror``, so check that field; elsewhere only EADDRINUSE counts.
+_WINDOWS_PORT_TAKEN = frozenset({10013, 10048})
+
+
+def _port_is_taken(exc: OSError) -> bool:
+    return exc.errno == errno.EADDRINUSE or getattr(exc, "winerror", None) in _WINDOWS_PORT_TAKEN
 
 
 def bind_room_server(address, pin, dispatch, **kwargs):
@@ -116,7 +120,7 @@ def bind_room_server(address, pin, dispatch, **kwargs):
     try:
         return _PortalHTTPServer(address, pin, dispatch, **kwargs), False
     except OSError as exc:
-        if exc.errno not in _PORT_COLLISION_ERRNOS:
+        if not _port_is_taken(exc):
             raise
         return _PortalHTTPServer((address[0], 0), pin, dispatch, **kwargs), True
 
