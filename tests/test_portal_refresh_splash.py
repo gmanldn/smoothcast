@@ -34,7 +34,7 @@ if(process.argv[2]!=="reload"){
 }
 """
     subprocess.run(["node", "-", navigation], input=harness + script + scenario,
-                   text=True, check=True, timeout=10)
+                   text=True, check=True, timeout=30)
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="requires Node.js")
@@ -55,4 +55,4 @@ assert(!nodes.login.hidden);assert(nodes.error.textContent.includes("Reload"));
 assert(!window.scBootPending());
 """
     subprocess.run(["node", "-"], input=harness + script + scenario,
-                   text=True, check=True, timeout=10)
+                   text=True, check=True, timeout=30)

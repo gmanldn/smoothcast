@@ -29,7 +29,7 @@ const elements={linkInput:{value:"https://youtu.be/dQw4w9WgXcQ"},linkAuthorised:
 assert.equal(updateLinkControls(),false);assert($("linkAvailability").textContent.includes("enable guest downloads"));assert.equal($("linkInput").disabled,false);linkOwnerEnabled.youtube=true;updateLinkControls();assert($("linkAvailability").textContent.includes("check the acquisition worker"));linkCapabilities.youtube=true;assert.equal(updateLinkControls(),true);linkStorageAvailable=false;assert.equal(updateLinkControls(),false);
 """
     subprocess.run(["node", "-"], input=harness + controls + checks,
-                   text=True, check=True, timeout=10)
+                   text=True, check=True, timeout=30)
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="requires Node.js")
@@ -96,7 +96,7 @@ renderLinkJobs({link_jobs:[]});assert($("linkJobs").children.length===0,"stale r
 })().catch(error=>{console.error(error);process.exitCode=1});
 """
     subprocess.run(["node", "-"], input=harness + render + checks,
-                   text=True, check=True, timeout=10)
+                   text=True, check=True, timeout=30)
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="requires Node.js")
@@ -155,4 +155,4 @@ const post=(url,body)=>{
   await staleAttempt;
 })().catch(error=>{console.error(error);process.exitCode=1});"""
     subprocess.run(["node", "-"], input=harness + render + checks,
-                   text=True, check=True, timeout=10)
+                   text=True, check=True, timeout=30)

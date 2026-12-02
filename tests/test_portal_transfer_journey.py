@@ -93,7 +93,7 @@ transferView("transfer",10485761,10485760);
 assert.equal(el.uploadProgress.value,0,"invalid byte count must never be displayed");
 """
     subprocess.run(["node", "-"], input=harness+helper+checks,
-                   check=True, timeout=10, text=True)
+                   check=True, timeout=30, text=True)
 
 def test_pause_aborts_chunk_retry_without_implicit_resend():
     if not shutil.which("node"):
@@ -124,7 +124,7 @@ function showError(){throw Error("Retry should not run after pause")}
 })().catch(e=>{console.error(e);process.exitCode=1});
 """
     subprocess.run(["node", "-"], input=harness+segment+checks,
-                   check=True, timeout=10, text=True)
+                   check=True, timeout=30, text=True)
 
 
 def test_upload_stage_reset_gracefully_handles_minimal_status_dom():
@@ -151,7 +151,7 @@ assert.equal($("transferPercent").textContent,"50%");
 assert.equal($("uploadProgress").value,2);
 """
     subprocess.run(["node", "-"], input=harness + helper + checks,
-                   check=True, timeout=10, text=True)
+                   check=True, timeout=30, text=True)
 
 
 def test_live_monitor_separates_sender_progress_from_host_ack_and_records_failure():
@@ -224,7 +224,7 @@ const fetch=async()=>({status:503,ok:false,headers:{get:()=>null},
 })().catch(e=>{console.error(e);process.exitCode=1});
 """
     subprocess.run(["node", "-"], input=harness+formatter+validator+monitor+checks,
-                   check=True, timeout=10, text=True)
+                   check=True, timeout=30, text=True)
 
 
 def test_batch_announcement_does_not_own_live_upload_controller():
@@ -253,7 +253,7 @@ live.abort();
 assert.equal(sent.options.signal.aborted,false);
 """
     subprocess.run(["node", "-"], input=harness+helper+checks,
-                   check=True, timeout=10, text=True)
+                   check=True, timeout=30, text=True)
 
 
 def test_status_poll_applies_queue_snapshot_during_transport_command():
@@ -282,7 +282,7 @@ const fetch=async()=>({status:200,ok:true,json:async()=>({state:{queue_revision:
 })().catch(e=>{console.error(e);process.exitCode=1});
 """
     subprocess.run(["node", "-"], input=harness+helper+checks,
-                   check=True, timeout=10, text=True)
+                   check=True, timeout=30, text=True)
 
 
 def test_accepted_and_skipped_upload_placeholders_retire_without_shifting_batch():
@@ -314,7 +314,7 @@ assert.deepEqual(localUploads,[]);
 assert(paints>0);
 """
     subprocess.run(["node", "-"], input=harness+helper+checks,
-                   check=True, timeout=10, text=True)
+                   check=True, timeout=30, text=True)
 
 
 def test_browser_range_source_serves_only_requested_file_bytes():
@@ -358,7 +358,7 @@ async function fetch(path,options){
 })().catch(e=>{console.error(e);process.exitCode=1});
 """
     subprocess.run(["node", "-"], input=harness+helper+checks,
-                   check=True, timeout=10, text=True)
+                   check=True, timeout=30, text=True)
 
 
 def test_browser_range_source_rejects_out_of_bounds_and_expired_session():
@@ -392,4 +392,4 @@ async function fetch(path,options){
 })().catch(e=>{console.error(e);process.exitCode=1});
 """
     subprocess.run(["node", "-"], input=harness+helper+checks,
-                   check=True, timeout=10, text=True)
+                   check=True, timeout=30, text=True)

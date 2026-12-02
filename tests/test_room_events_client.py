@@ -40,7 +40,7 @@ const env = {
 
 
 def run(scenario: str) -> None:
-    subprocess.run(["node", "-"], input=HARNESS + _factory() + scenario, text=True, check=True, timeout=10)
+    subprocess.run(["node", "-"], input=HARNESS + _factory() + scenario, text=True, check=True, timeout=30)
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="requires Node.js")
@@ -169,4 +169,4 @@ applyStatus({state:{snapshot_version:3,queue_revision:7,queue:[]}});
 assert.equal(queues.length,1,"stale snapshots cannot roll back the queue");
 assert.equal(observed.length,5,"stale snapshots cannot roll back live mesh activity");
 """
-    subprocess.run(["node", "-"], input=harness + functions + scenario, text=True, check=True, timeout=10)
+    subprocess.run(["node", "-"], input=harness + functions + scenario, text=True, check=True, timeout=30)

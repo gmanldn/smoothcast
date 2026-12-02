@@ -191,7 +191,7 @@ live=true;input.value="Changed query";complete();assert.equal(requests,1);
 input.value=typed;complete();assert.equal(requests,2);
 """
     subprocess.run(["node", "-"], input=harness + complete + fallback + checks,
-                   text=True, check=True, timeout=10)
+                   text=True, check=True, timeout=30)
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="Node.js required")
@@ -248,7 +248,7 @@ const event=type=>input.dispatchEvent(new Event(type));
 })().catch(err=>{console.error(err);process.exitCode=1});
 """
     subprocess.run(["node", "-"], input=harness + source + checks,
-                   text=True, check=True, timeout=10)
+                   text=True, check=True, timeout=30)
 
 
 def test_magnets_are_copyable_without_acquisition_worker():

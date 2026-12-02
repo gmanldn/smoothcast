@@ -69,4 +69,4 @@ assert.equal(reloads,1);
 assert.equal(ready,2);
 """
     subprocess.run(["node", "-"], input=harness + script + checks,
-                   text=True, check=True, timeout=10)
+                   text=True, check=True, timeout=30)

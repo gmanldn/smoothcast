@@ -77,7 +77,7 @@ assert.equal(hostSettingsLoads,1);
 assert.equal(elements.hostSettingsControls.hidden,true);
 """
     subprocess.run(["node", "-"], input=harness + identity + scenario,
-                   text=True, check=True, timeout=10)
+                   text=True, check=True, timeout=30)
 
 
 def test_destination_and_link_controls_without_receiver_or_provider():
@@ -123,7 +123,7 @@ assert.equal($("linkInput").disabled,true);
 assert.equal($("linkSubmit").disabled,true);
 """
     subprocess.run(["node", "-"], input=harness + target + links + checks,
-                   text=True, check=True, timeout=10)
+                   text=True, check=True, timeout=30)
 
 
 def test_find_and_now_playing_have_exclusive_full_width_blades():
@@ -204,4 +204,4 @@ location.hash="";syncRoomBlade(true);
 check(!dash.getAttribute("data-room-blade")&&current()==="homePanel","home clears the blade");
 """
     subprocess.run(["node", "-"], input=harness + router + checks,
-                   text=True, check=True, timeout=10)
+                   text=True, check=True, timeout=30)

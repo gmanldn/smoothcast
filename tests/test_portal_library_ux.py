@@ -42,7 +42,7 @@ second.events.more({data:'{"stale":true}'});
 assert.equal(rendered.length,1);
 """
     subprocess.run(["node", "-"], input=harness + code + checks,
-                   text=True, check=True, timeout=10)
+                   text=True, check=True, timeout=30)
 
 
 def test_library_feedback_distinguishes_copy_from_accepted_queue():

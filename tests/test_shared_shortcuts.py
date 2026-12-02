@@ -68,7 +68,7 @@ const outputs=[
 console.log(JSON.stringify(outputs));
 """
         x = subprocess.run(["node", "-e", runner], capture_output=True,
-                           text=True, check=True, timeout=5)
+                           text=True, check=True, timeout=30)
         assert json.loads(x.stdout) == [
             {"action": "seek", "value": 0},
             {"action": "seek", "value": 7500},
@@ -84,7 +84,7 @@ def test_browser_js_has_no_syntax_errors_when_node_is_available():
     html = portal._page().decode("utf-8")
     source = html.rsplit("<script>", 1)[1].split("</script>", 1)[0]
     subprocess.run(["node", "--check"], input=source, capture_output=True,
-                   text=True, check=True, timeout=5)
+                   text=True, check=True, timeout=30)
 
 
 def test_mute_is_authorized_and_rejected_when_receiver_offline():

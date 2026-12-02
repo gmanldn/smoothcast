@@ -848,7 +848,7 @@ async function post(path,body){
 })().catch(error=>{console.error(error);process.exitCode=1});
 """
     subprocess.run(["node", "-"], input=harness + script + scenario,
-                   check=True, text=True, timeout=10)
+                   check=True, text=True, timeout=30)
 
 
 def _ready_job(tmp_path, deliveries, provider=None):

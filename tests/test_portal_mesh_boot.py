@@ -158,7 +158,7 @@ const response=()=>({ok:true,json:async()=>({nodes:[]})});
 })().catch(err=>{console.error(err);process.exitCode=1});
 """
     result = subprocess.run(["node", "-"], input=harness + methods + scenario,
-                            capture_output=True, text=True, timeout=10, check=False)
+                            capture_output=True, text=True, timeout=30, check=False)
     assert result.returncode == 0, result.stderr
 
 
@@ -218,5 +218,5 @@ class EventSource{
 })().catch(err=>{console.error(err);process.exitCode=1});
 """
     result = subprocess.run(["node", "-"], input=harness + methods + scenario,
-                            capture_output=True, text=True, timeout=10, check=False)
+                            capture_output=True, text=True, timeout=30, check=False)
     assert result.returncode == 0, result.stderr

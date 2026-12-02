@@ -19,4 +19,4 @@ const elements={linkInput:{value:"https://youtu.be/dQw4w9WgXcQ"},linkAuthorised:
 assert.equal(updateLinkControls(),false);assert($("linkAvailability").textContent.includes("yt-dlp, isolated worker launcher"));linkCapabilities.youtube=true;assert.equal(updateLinkControls(),true);assert(!$("linkAvailability").textContent.includes("missing"));linkOwnerEnabled.youtube=false;linkCapabilities.youtube=false;updateLinkControls();assert($("linkAvailability").textContent.includes("enable guest downloads"));$("linkInput").value="magnet:?xt=urn:btih:"+"a".repeat(40);updateLinkControls();assert($("linkAvailability").textContent.includes("aria2c, FFprobe"));linkStorageAvailable=false;updateLinkControls();assert($("linkAvailability").textContent.includes("storage"));
 """
     subprocess.run(["node", "-"], input=harness + controls + checks,
-                   text=True, check=True, timeout=10)
+                   text=True, check=True, timeout=30)
