@@ -766,7 +766,8 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
                 if self.elapsed_label.get_text() != elapsed:
                     self.elapsed_label.set_text(elapsed)
                 if self.external:
-                    remaining = playback_state.external_length_label(self.device_info)
+                    remaining = (getattr(self, "_external_duration_label", None)
+                                 or playback_state.external_length_label(self.device_info))
                 elif duration:
                     remaining = f"-{fmt_time(duration - position)}"
                 else:
@@ -775,7 +776,8 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
                     self.remaining_label.set_text(remaining)
             else:
                 elapsed = "--:--"
-                remaining = (playback_state.external_length_label(self.device_info)
+                remaining = ((getattr(self, "_external_duration_label", None)
+                              or playback_state.external_length_label(self.device_info))
                              if self.external else "--:--")
                 if self.elapsed_label.get_text() != elapsed:
                     self.elapsed_label.set_text(elapsed)

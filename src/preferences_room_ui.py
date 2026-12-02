@@ -37,6 +37,9 @@ class RoomPreferencesMixin:
         self._switch(room, "portal_link_magnet", "Let guests acquire BitTorrent magnets",
                      "Authorised public torrents only. Requires aria2c, FFprobe and an isolated "
                      "host worker with restricted network access. Takes effect after a room restart.")
+        self._switch(room, "external_duration_lookup", "Look up external video duration",
+                     "Sends the exact public YouTube video ID to the isolated metadata worker. "
+                     "Off by default; never sends local filenames or private URLs.")
         self._build_link_setup_row(room)
         room_port_row = Adw.ActionRow(
             title="Room remote port",

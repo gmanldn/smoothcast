@@ -1,0 +1,109 @@
+"""Read-only external duration lookup; exact public IDs and explicit owner opt-in.
+
+The observation epoch is independent of the receiver control/ownership fence.
+A late provider completion can only supply a duration for the current observed
+identity. Provider I/O runs in the caller's existing bounded background worker.
+"""
+from __future__ import annotations
+
+from external_duration import DurationResolver
+from playback_state import ExternalDuration, external_display_duration, external_video_identity
+
+
+class Observation:
+    def __init__(self, provider, start):
+        self.provider = provider
+        self._key = None
+        self.generation = 0
+        self._resolver = DurationResolver(self._lookup, start, generation_aware=True,
+                                          max_inflight=1)
+
+    def _lookup(self, identity, generation):
+        if generation != self.generation:
+            return None
+        seconds = self.provider.youtube_duration(identity, lambda: generation != self.generation)
+        if seconds is None:
+            return None
+        return ExternalDuration(identity, generation, seconds)
+
+    def reset(self):
+        if self._key is not None:
+            self._key = None
+            self.generation += 1
+
+    def observe(self, info, receiver, *, enabled, request=True):
+        identity = external_video_identity(info) if enabled else None
+        media_session = info.get("media_session_id") if isinstance(info, dict) else None
+        key = (receiver, identity, media_session) if identity else None
+        if key != self._key:
+            self._key = key
+            self.generation += 1
+        if key is None or external_display_duration(info)[1] != "unknown":
+            return None, self.generation
+        if request:
+            self._resolver.request(identity, self.generation)
+        return self._resolver.get(identity, self.generation), self.generation
+
+
+def label(info, total, provenance):
+    from playback_state import external_length_label
+
+    if provenance == "live":
+        return "Live"
+    if total <= 0:
+        return "Length unknown"
+    text = external_length_label({"duration": total})
+    return f"{text} (estimated)" if provenance == "provider" else text
+
+
+def reset_window(window):
+    observer = getattr(window, "_external_duration_observation", None)
+    if observer is not None:
+        observer.reset()
+    window._external_duration_label = None
+
+
+def observe_window(window, info, *, submit):
+    """Called on the control owner only; never contact a provider synchronously."""
+    enabled = getattr(window, "cfg", {}).get("external_duration_lookup") is True
+    current = getattr(window, "_portal", None)
+    provider = getattr(getattr(current, "server", None), "link_readiness_provider", None)
+    observer = getattr(window, "_external_duration_observation", None)
+    if not enabled or not callable(getattr(provider, "youtube_duration", None)):
+        reset_window(window)
+        return None, None
+    if observer is None or observer.provider is not provider:
+        def start(work):
+            return submit(work, done=lambda _value: refresh_window(window),
+                          domain="background")
+        observer = window._external_duration_observation = Observation(provider, start)
+    return observer.observe(info, window._device(), enabled=True)
+
+
+def refresh_window(window):
+    """Apply a completed result without resetting the elapsed-time anchor."""
+    if getattr(window, "_closing", False) or not getattr(window, "external", False):
+        return
+    observer = getattr(window, "_external_duration_observation", None)
+    clock = getattr(window, "_external_display_clock", None)
+    current = getattr(window, "_portal", None)
+    provider = getattr(getattr(current, "server", None), "link_readiness_provider", None)
+    if observer is None or clock is None or observer.provider is not provider:
+        return
+    info = window.device_info
+    enabled = window.cfg.get("external_duration_lookup") is True
+    metadata, generation = observer.observe(info, window._device(), enabled=enabled,
+                                             request=False)
+    total, provenance = external_display_duration(info, metadata, generation=generation)
+    position = clock.value()
+    if provenance == "provider" and position is not None and position > total:
+        return  # stale provider length cannot move the observed playhead backwards
+    clock.duration = total
+    window._external_duration_label = label(info, total, provenance)
+    from playback_state import external_details
+
+    if hasattr(window, "np_meta"):
+        window.np_meta.set_text(external_details(info, length_label=window._external_duration_label))
+    publish = getattr(window, "_publish_portal_status", None)
+    if callable(publish):
+        publish()

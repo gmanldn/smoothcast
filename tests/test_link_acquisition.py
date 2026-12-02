@@ -1347,3 +1347,29 @@ def test_archive_request_searches_metadata_and_keeps_licence_filter(monkeypatch)
     assert 'description:"Orchestra"' in query
     assert "licenseurl:*" in query
     assert acquisition.ARCHIVE_RESULT_LIMIT == 8
+
+
+def test_exact_youtube_duration_uses_only_canonical_video_metadata(monkeypatch):
+    from types import SimpleNamespace
+
+    provider = acquisition.CommandProvider(("youtube",))
+    provider.launcher = "/trusted/sandbox"
+    provider.tools["youtube"] = "/trusted/yt-dlp"
+    monkeypatch.setattr(provider, "_search_verified", lambda *_a, **_k: True)
+    rows = iter([
+        b'{"id":"abcdefghijk","title":"Example","duration":90}\n',
+        b'{"id":"aaaaaaaaaaa","title":"Other","duration":90}\n',
+        b'{"id":"abcdefghijk","title":"Live","duration":90,"is_live":true}\n',
+    ])
+    def launch(command, **kwargs):
+        assert command[:2] == [provider.launcher, provider.tools["youtube"]]
+        assert command[-2:] == ["--", "https://www.youtube.com/watch?v=abcdefghijk"]
+        assert {"--no-playlist", "--skip-download", "--no-cookies"} <= set(command)
+        kwargs["stdout"].write(next(rows))
+        kwargs["stdout"].flush()
+        return SimpleNamespace(poll=lambda: 0, returncode=0)
+    monkeypatch.setattr(acquisition.subprocess, "Popen", launch)
+    assert provider.youtube_duration("http://127.0.0.1/private", lambda: False) is None
+    assert provider.youtube_duration("abcdefghijk", lambda: False) == 90
+    assert provider.youtube_duration("abcdefghijk", lambda: False) is None
+    assert provider.youtube_duration("abcdefghijk", lambda: False) is None

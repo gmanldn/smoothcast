@@ -173,9 +173,12 @@ class PortalRoomController:
                 from cast_widgets import fmt_time
 
                 state["title"], state["media_size"] = external_media_labels(w.device_info)
-                state["media_details"] = external_details(w.device_info)
+                label = getattr(w, "_external_duration_label", None)
+                state["media_details"] = external_details(w.device_info, length_label=label)
                 runtime = external_runtime(w.device_info)
-                if runtime is not None:
+                if label is not None:
+                    state["length_label"] = label
+                elif runtime is not None:
                     state["length_label"] = fmt_time(runtime[1])
                 elif str((w.device_info or {}).get("stream_type") or "").upper() == "LIVE":
                     state["length_label"] = "Live"

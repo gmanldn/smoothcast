@@ -38,6 +38,7 @@ DEFAULTS: dict = {
     # Normal media capabilities; qualified workers and per-request consent still apply.
     "acquisition_defaults_applied": True,
     "portal_link_youtube": True,
+    "external_duration_lookup": False,  # explicit consent to public video metadata lookup
     "portal_link_magnet": True,
     "mesh_remote_acquisition": True,
     "mesh_accept_acquisition": True,
