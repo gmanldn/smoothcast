@@ -1,3 +1,5 @@
+import json
+
 import local_api as api
 
 
@@ -54,3 +56,20 @@ def test_unrepresentable_numbers_and_nul_media_are_rejected():
     for command in ("play", "queue.add"):
         result = api.parse_request(req(cmd=command, args={"media": "film\x00.mp4"}))
         assert result["error"]["code"] == "bad_arguments"
+
+
+def test_correlation_ids_are_bounded_and_utf8_safe():
+    for invalid in (True, False, [], {}, 1 << 63, -(1 << 63) - 1,
+                    "x" * 257, "é" * 129, "\ud800"):
+        assert api.parse_request(req(id=invalid)) == ("status", {}, None)
+        error = api.parse_request(req(id=invalid, cmd=[]))
+        assert error["id"] is None
+        json.dumps(error, ensure_ascii=False).encode("utf-8")
+    for valid in (0, -(1 << 63), (1 << 63) - 1, "", "é" * 128):
+        assert api.parse_request(req(id=valid)) == ("status", {}, valid)
+
+
+def test_media_rejects_lone_surrogates_but_keeps_unicode():
+    for command in ("play", "queue.add"):
+        assert api.parse_request(req(cmd=command, args={"media": "bad\udfff.mp4"}))["error"]["code"] == "bad_arguments"
+        assert api.parse_request(req(cmd=command, args={"media": "映画🎬.mp4"}))[1] == {"media": "映画🎬.mp4"}
