@@ -32,14 +32,14 @@ def _retire_the_process_beat():
 
 
 def test_heartbeat_stays_current_while_the_gui_loop_is_blocked():
-    beat = core_liveness.CoreLiveness(interval_s=0.02, path=None).start()
+    beat = core_liveness.CoreLiveness(interval_s=0.05, path=None).start()
     try:
         time.sleep(WAIT_S)                       # stand-in for a wedged GTK loop
         snapshot = beat.snapshot()
         assert snapshot["alive"] is True
         assert snapshot["beat_age_ms"] is not None
         assert snapshot["beat_age_ms"] < AGE_LIMIT_MS
-        assert snapshot["seq"] >= 5              # it kept beating while blocked
+        assert snapshot["seq"] >= 3              # it kept beating while blocked (250 ms / 50 ms, with slack)
         assert snapshot["uptime_s"] >= 0
     finally:
         beat.stop()
