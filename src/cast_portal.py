@@ -220,6 +220,9 @@ class PortalController:
 
 
     def _portal_dispatch(self, operation: str, payload: dict) -> object:
+        if operation == "host_receivers":
+            import portal_host_receivers
+            return portal_host_receivers.dispatch(self.w, payload)
         return portal_dispatch.dispatch(self.w, operation, payload)
 
 

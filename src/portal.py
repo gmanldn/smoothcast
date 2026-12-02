@@ -43,6 +43,7 @@ import failure_boundary
 import task_runtime
 import peer_discovery
 import portal_room
+import portal_host_receivers
 import portal_room_access
 import activity_feed
 import room_activity
@@ -1391,7 +1392,7 @@ class _Handler(BaseHTTPRequestHandler):
         if handler_name == "preview":
             portal_preview.route(self, "POST", path)
             return
-        if (handler_name in {"login", "action", "profile", "room_rename", "room_access", "settings_update",
+        if (handler_name in {"login", "action", "profile", "room_rename", "room_access", "host_receivers", "settings_update",
                              "link_jobs", "link_jobs_cancel", "link_jobs_retry", "magnet_settings_update",
                              "search_youtube", "search_magnets"}
                 or path.startswith("/api/uploads")) and not self._client_compatible():
@@ -1574,6 +1575,8 @@ class _Handler(BaseHTTPRequestHandler):
             room = self.server.room.snapshot(participant_id)
             room["can_rename"] = True
             return self._send(200, {"ok": True, "room": room})
+        if handler_name == "host_receivers":
+            return portal_host_receivers.respond(self, body)
         if handler_name == "room_access":
             return portal_room_access.respond(self, body)
         if handler_name == "magnet_settings_update":
@@ -6114,7 +6117,7 @@ function syncMediaSession(s){
 </script></body></html>"""
 _HTML = (_HTML.replace("/*TOKENS*/", design_tokens.css() + ui_tokens.web_css())
          .replace("__SC_SETTINGS_CATALOG__", settings_catalog.web_overview_html() + magnet_sources.panel_html()
-                  + portal_room_access.panel_html())
+                  + portal_room_access.panel_html() + portal_host_receivers.panel_html())
          .replace("__SC_ROOM_NAV__", ui_tokens.web_room_nav_html())
          .replace("__SC_ROOM_GLANCE__", ui_tokens.web_glance_html())
          .replace("__SC_TAGLINE__", smoothcast_assets.TAGLINE)
