@@ -75,6 +75,8 @@ control. The gap list is empty when the web UI can replace the native window.
 - Open recent (casts a recent file as the desktop menu does) and a prepared Report-a-problem link are host-only controls in the Settings pane.
 - Screenshot (saved on the host only) and the playback-quality benchmark (one at a time, off the UI thread) are host-only controls; the menu ratchet has no known gaps left.
 - Desktop-only player keys (K, J, L, comma, period, Home, Shift+arrows, G/H subtitle delay, Shift+G/H lip-sync, S stop) work in the room page through the Settings-pane script; `/` focuses house search in place of Ctrl+F. A ratchet in `tests/test_menu_item_inventory.py` keeps them in step.
+- Room access: **Remove guest** and **Sign everyone out** are host-only controls in the Settings pane (`#roomAccessList`, `#roomAccessSignOutAll`, `POST /api/room/access`, `src/portal_room_access.py`). They call the portal server's own revocation methods, so they need no native window (#2156).
+- `tests/test_native_button_inventory.py` ratchets every labelled native button outside menus: a web control, a reasoned exemption or a known gap. It only fails when a native button that still exists has no web counterpart; deleting native code never trips it. Open gaps: add receiver by IP, scan again, check connection, clear activity and Check this film (#2156).
 - Host file locations (library folders, buffering/upload storage, subtitle search,
   folders, and one external subtitle file) are editable by the host session in the web Folders section, through a
   server-side directory browser limited to the home folder and mount points

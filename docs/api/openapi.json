@@ -252,6 +252,28 @@
         ],
         "type": "object"
       },
+      "RoomAccess": {
+        "properties": {
+          "confirmed": {
+            "type": "boolean"
+          },
+          "op": {
+            "enum": [
+              "remove",
+              "sign_out_all"
+            ],
+            "type": "string"
+          },
+          "participant_id": {
+            "maxLength": 64,
+            "type": "string"
+          }
+        },
+        "required": [
+          "op"
+        ],
+        "type": "object"
+      },
       "RoomName": {
         "properties": {
           "name": {
@@ -1269,6 +1291,50 @@
           }
         ],
         "summary": "Rename yourself in the room",
+        "tags": [
+          "room"
+        ]
+      }
+    },
+    "/api/room/access": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoomAccess"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "csrf": []
+          }
+        ],
+        "summary": "Remove one guest or sign everyone out, from the host computer",
         "tags": [
           "room"
         ]
