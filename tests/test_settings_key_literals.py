@@ -28,7 +28,6 @@ BASELINE = {
     "src/cast_portal.py": 1,
     "src/cast_portal_host.py": 1,
     "src/cast_portal_room.py": 5,
-    "src/cast_queue.py": 1,
     "src/cast_retry_ui.py": 4,
     "src/cast_session.py": 4,
     "src/cast_session_controls.py": 1,
@@ -45,6 +44,7 @@ BASELINE = {
     "src/preferences_ui.py": 4,
     "src/preferences_update_ui.py": 3,
     "src/queue_prewarm_ui.py": 3,
+    "src/queue_selection.py": 1,  # moved from cast_queue.py (#1992)
     "src/streamer.py": 0,
     "src/update_facts.py": 1,
     "src/video_settings.py": 1,
