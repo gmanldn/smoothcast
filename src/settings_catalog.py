@@ -198,6 +198,14 @@ HOST_CONTROLS: dict[str, HostControl] = {
         "choices": (("Off", "off"), ("Automatic", "auto"), ("Embedded text", "embedded")),
         "apply_timing": "Applies to the next cast or encoder restart.",
     },
+    "external_duration_lookup": {
+        "group": "Shared room",
+        "title": "Look up external video duration",
+        "description": "Sends the exact public YouTube video ID to the isolated metadata worker. "
+                       "Off by default; never sends local filenames or private URLs.",
+        "kind": "boolean", "default": False,
+        "apply_timing": "Applies to the next external video.",
+    },
     "burn_subs": {
         "group": "Captions",
         "title": "Burn subtitles into the video",
@@ -361,11 +369,6 @@ HOST_CONTROLS: dict[str, HostControl] = {
 # ``host_local_html`` with the reason it stays local, and the parity ratchet
 # treats this map as the only sanctioned exemption (#635).
 HOST_LOCAL_ONLY: dict[str, dict[str, str]] = {
-    "external_duration_lookup": {
-        "title": "Look up external video duration",
-        "reason": "The host explicitly opts in on the computer before public video IDs "
-                  "are sent to the isolated metadata provider.",
-    },
     "room_name": {
         "title": "Room name",
         "reason": "Renamed with the dedicated room control, which only the host session may use.",

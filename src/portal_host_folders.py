@@ -112,6 +112,10 @@ def browse(requested: object = None, files: bool = False) -> dict:
             "truncated": len(entries) >= MAX_ENTRIES or len(subtitles) >= MAX_ENTRIES}
 
 
+def _value(cfg: dict, key: str):
+    return cfg.get(key)
+
+
 def _app_root() -> Path:
     return Path(__file__).resolve().parent.parent
 
@@ -124,8 +128,8 @@ def state(cfg: dict) -> dict:
         "library": [{"id": f.id, "label": f.label, "kind": f.kind, "shared": f.shared, "path": f.path}
                     for f in library_folders.load(cfg)],
         "library_kinds": list(library_folders.KINDS),
-        "subtitle": subtitle_search.clean_folders(cfg.get("subtitle_search_folders")),
-        "subtitle_file": (cfg.get("subs_path") or "") if cfg.get("subs") == "pick" else "",
+        "subtitle": subtitle_search.clean_folders(_value(cfg, "subtitle_search_folders")),
+        "subtitle_file": (_value(cfg, "subs_path") or "") if _value(cfg, "subs") == "pick" else "",
         "storage": {"custom": configured is not None,
                     "path": str(configured if configured is not None else paths.cache_dir())},
     }
@@ -176,12 +180,12 @@ def apply(w, payload: dict) -> dict:
         elif op == "subtitle_add":
             path = resolve_allowed(payload.get("path"))
             w.cfg["subtitle_search_folders"] = subtitle_search.clean_folders(
-                [*(w.cfg.get("subtitle_search_folders") or []), str(path)])
+                [*(_value(w.cfg, "subtitle_search_folders") or []), str(path)])
             save_config(w.cfg)
         elif op == "subtitle_remove":
             target = payload.get("path")
             w.cfg["subtitle_search_folders"] = [
-                f for f in subtitle_search.clean_folders(w.cfg.get("subtitle_search_folders"))
+                f for f in subtitle_search.clean_folders(_value(w.cfg, "subtitle_search_folders"))
                 if f != target]
             save_config(w.cfg)
         elif op == "subtitle_file":
