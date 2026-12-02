@@ -1396,6 +1396,8 @@ def test_idle_install_waits_for_a_primary_before_commit(tmp_path, monkeypatch):
     repo, tip = _candidate_repo(tmp_path)
     installed, _runtime = _managed_install(tmp_path)
     _green_probe(monkeypatch)
+    # No desktop session: the idle switch must wait for a primary, never spawn one (macOS hosts report a display).
+    monkeypatch.setattr(A, "has_display", lambda: False)
     monkeypatch.setitem(sys.modules, "launch", types.SimpleNamespace(gui_instances=lambda **kw: []))
     monkeypatch.setitem(sys.modules, "paths", types.SimpleNamespace(cache_dir=lambda: tmp_path / "cache"))
     monkeypatch.setitem(sys.modules, "checkout_refresh",
