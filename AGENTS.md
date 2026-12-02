@@ -25,8 +25,8 @@ checkout); claim only files you edit, prefer 30-minute slices and release
 promptly with SHA, checks and next action. Honour live leases; stage named files
 and ship only the ticket branch (exit 5/7: rerun ship here). See
 [workflow](docs/agents/workflow.md) and [coordination](docs/COORDINATION.md);
-close only with demonstrated acceptance (use `finish --defer-close` when only
-automated tests remain). `scripts/ticket_digest.py --next` is not claim-aware.
+close only on demonstrated acceptance (`finish --defer-close` if only tests
+remain; then run `reconcile --close-tested`). `scripts/ticket_digest.py --next` is not claim-aware.
 
 ## Version and journal (P0)
 

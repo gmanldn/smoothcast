@@ -1805,3 +1805,132 @@ def test_queued_receipt_never_enters_legacy_reallocation(monkeypatch):
     monkeypatch.setattr(agent, "resume_queued_shipment", lambda t: 7)
     monkeypatch.setattr(agent, "resume_pending_shipment", lambda t: pytest.fail("legacy reallocation"))
     assert agent.cmd_ship(agent.build_parser().parse_args(["ship"])) == 7
+
+
+def test_owner_tested_notice_never_supersedes_a_deferred_receipt():
+    issue = {"title": "Test ticket", "body": "Acceptance: automated only"}
+    digest = agent.acceptance_digest(issue)
+    sha, tested = "a" * 40, "c" * 40
+    body = (f"Required tests: tests/test_core.py::test_example\n"
+            f"<!-- sc-await-tests v1 issue=584 sha={sha} acceptance={digest} -->")
+    receipt = {"id": 1, "body": body, "author_association": "OWNER"}
+    notice = {"id": 2, "author_association": "OWNER",
+              "body": f"Tested: develop `{tested[:12]}` passed.\nEvidence: RUN\n"
+                      f"<!-- sc-tested v1 issue=584 sha={tested} -->\n"}
+    assert agent.deferred_candidate(584, [receipt, notice]) == (sha, digest, body)
+    # A spoofed notice, or one carrying other text first, still supersedes the receipt.
+    assert agent.deferred_candidate(584, [receipt, dict(notice, author_association="NONE")]) is None
+    assert agent.deferred_candidate(584, [receipt, dict(notice, body="Bug!\n" + notice["body"])]) is None
+
+
+def _qualify_gh(sha, jobs, *, run=None):
+    run = run or {"id": 77, "head_sha": sha, "head_branch": "develop", "event": "workflow_dispatch",
+                  "status": "completed", "conclusion": "success"}
+
+    def gh(endpoint, *rest):
+        if endpoint.startswith(f"repos/{agent.REPO}/actions/workflows/{agent.QUALIFY_WORKFLOW}/runs"):
+            return {"workflow_runs": [run], "total_count": 1}
+        if endpoint.startswith(f"repos/{agent.REPO}/actions/runs/{run['id']}/jobs"):
+            return {"jobs": [{"name": n, "conclusion": c} for n, c in jobs.items()]}
+        return {"workflow_runs": [], "total_count": 0}
+    return gh
+
+
+GREEN_QUALIFY_JOBS = {
+    "Plan qualification": "success",
+    "Regressions / Regression suite (ubuntu-24.04)": "success",
+    "Regressions / Regression suite (macos-15)": "success",
+    "Regressions / Regression suite (windows-2025)": "success",
+    "Verify / Fast syntax": "success",
+    agent.QUALIFY_PROMOTE_JOB: "success",
+    "Mark covered tickets tested": "success",
+}
+
+
+def test_green_qualification_run_is_closure_evidence_only_if_every_lane_ran(monkeypatch):
+    sha = "a" * 40
+    monkeypatch.setattr(agent, "gh", _qualify_gh(sha, GREEN_QUALIFY_JOBS))
+    assert agent.regression_run(sha) == f"https://github.com/{agent.REPO}/actions/runs/77"
+    # A superseded or already-promoted head ends "success" with its lanes skipped.
+    skipped = {"Plan qualification": "success", agent.QUALIFY_PROMOTE_JOB: "skipped",
+               "Regressions / Regression suite (ubuntu-24.04)": "skipped"}
+    for jobs in (skipped,
+                 {k: v for k, v in GREEN_QUALIFY_JOBS.items() if "macos" not in k and "windows" not in k},
+                 dict(GREEN_QUALIFY_JOBS, **{"Verify / Fast syntax": "failure"})):
+        monkeypatch.setattr(agent, "gh", _qualify_gh(sha, jobs))
+        assert agent.qualification_run(sha) is None
+    for change in ({"head_sha": "b" * 40}, {"event": "pull_request"}, {"head_branch": "test"},
+                   {"conclusion": "failure"}):
+        run = {"id": 77, "head_sha": sha, "head_branch": "develop", "event": "push",
+               "status": "completed", "conclusion": "success", **change}
+        monkeypatch.setattr(agent, "gh", _qualify_gh(sha, GREEN_QUALIFY_JOBS, run=run))
+        assert agent.qualification_run(sha) is None
+
+
+def _sweep(monkeypatch, *, head, promoted, ready_for):
+    calls = []
+    run = f"https://github.com/{agent.REPO}/actions/runs/77"
+
+    def git(*args, **kw):
+        if args[:2] == ("rev-parse", "origin/develop"):
+            return head
+        if args[:1] == ("rev-parse",):
+            return promoted
+        return ""
+
+    monkeypatch.setattr(agent, "git", git)
+    monkeypatch.setattr(agent, "_ancestor", lambda *a: True)
+    monkeypatch.setattr(agent, "regression_run", lambda s: None)
+    monkeypatch.setattr(agent, "qualification_run", lambda s: run if s == promoted else None)
+    monkeypatch.setattr(agent, "latest_ticket_commits", lambda *a: {})
+    monkeypatch.setattr(agent.closure_evidence, "fetch_reports", lambda repo, sha, rid: calls.append(
+        ("reports", sha, rid)) or {platform: [("tests.test_core", "test_example", "passed")]
+                                   for platform in agent.closure_evidence.PLATFORMS})
+    monkeypatch.setattr(agent, "_closure_ready", lambda n, tested, **kw:
+                        ready_for.get(n) if tested == promoted else None)
+    monkeypatch.setattr(agent, "cmd_claim", lambda a: calls.append(("claim", a.number)) or 0)
+    monkeypatch.setattr(agent, "gh", lambda *a: calls.append(("record",)) or {"id": 10})
+    monkeypatch.setattr(agent, "close_issue", lambda n: calls.append(("close", n)))
+    monkeypatch.setattr(agent, "release", lambda n, *a: calls.append(("release", n)))
+    # A green run on develop's newer head can be absent: regression_run(head) is None.
+    monkeypatch.setattr(agent, "regression_run", lambda s: run if s == promoted else None)
+    return calls
+
+
+def test_close_tested_sweep_closes_every_finished_ticket_from_the_test_tip(monkeypatch, capsys):
+    head, promoted, source = "d" * 40, "c" * 40, "a" * 40
+    ready = (source, "Required tests: tests/test_core.py")
+    calls = _sweep(monkeypatch, head=head, promoted=promoted,
+                   ready_for={584: ready, 600: ready})
+    args = agent.build_parser().parse_args(["reconcile", "584", "585", "600", "--close-tested"])
+    assert agent.cmd_reconcile(args) == 0
+    assert ("reports", promoted, 77) in calls
+    assert [c for c in calls if c[0] == "close"] == [("close", 584), ("close", 600)]
+    assert ("close", 585) not in calls  # unfinished: no deferred receipt
+    assert calls.count(("reports", promoted, 77)) == 1  # JUnit fetched once per sweep
+    out = capsys.readouterr().out
+    assert "closed 2 finished and tested ticket(s): #584 #600" in out
+
+
+def test_close_tested_skips_tickets_whose_tests_did_not_pass_and_rejects_mixed_modes(monkeypatch, capsys):
+    head, promoted, source = "d" * 40, "c" * 40, "a" * 40
+    calls = _sweep(monkeypatch, head=head, promoted=promoted,
+                   ready_for={584: (source, "Required tests: tests/test_missing.py")})
+    args = agent.build_parser().parse_args(["reconcile", "584", "--close-tested"])
+    assert agent.cmd_reconcile(args) == 0
+    assert not [c for c in calls if c[0] in ("claim", "close")]
+    assert "WAIT" in capsys.readouterr().out
+    args = agent.build_parser().parse_args(["reconcile", "584", "--close", "--close-tested",
+                                            "--verification", "x passed"])
+    assert agent.cmd_reconcile(args) == 2
+
+
+def test_qualification_evidence_job_names_match_the_workflows():
+    # A rename here would silently stop every --close-tested closure.
+    workflows = agent.ROOT / ".github" / "workflows"
+    qualify = (workflows / agent.QUALIFY_WORKFLOW).read_text(encoding="utf-8")
+    gate = (workflows / "develop-regressions.yml").read_text(encoding="utf-8")
+    assert f"    name: {agent.QUALIFY_PROMOTE_JOB}\n" in qualify
+    assert "  regressions:\n    name: Regressions\n" in qualify
+    assert "    name: Regression suite (${{ matrix.os }})\n" in gate
+    assert "name: regressions-${{ github.sha }}-${{ matrix.os }}" in gate
