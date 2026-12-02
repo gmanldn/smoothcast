@@ -29,6 +29,7 @@ WEB = {
     "Choose folder…": 'id="hostStorageChoose"', "Choose…": 'id="hostSubtitleFileChoose"',
     "Reset to default": 'id="hostStorageReset"', "Copy join link": 'id="roomLinkCopy"',
     "Copy link": 'id="roomLinkCopy"', "Remove (0)": 'id="removeSelectedQueue"',
+    "Add IP": 'id="hostReceiverAdd"', "Scan again": 'id="hostReceiverScan"',
     "Remove guest": 'id="roomAccessList"', "Sign everyone out": 'id="roomAccessSignOutAll"',
     "Reset picture": 'reset.id="pictureReset"', "Run benchmark": 'id="hostBenchmarkRun"',
     "Save": 'id="hostDiagnosticsSave"', "Set up": 'id="hostLinkSetup"',
@@ -44,8 +45,6 @@ EXEMPT = {
 
 # Native buttons with no web control yet.
 KNOWN_GAPS = {
-    "Add IP": "add a Google Cast receiver by private IPv4",
-    "Scan again": "rescan the network for receivers",
     "Check connection": "test the route to the selected receiver",
     "Clear activity": "clear the room activity feed",
     "Check": "Check this film: preview automatic crop and deinterlace",

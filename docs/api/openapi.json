@@ -37,6 +37,25 @@
         },
         "type": "object"
       },
+      "HostReceiver": {
+        "properties": {
+          "address": {
+            "maxLength": 64,
+            "type": "string"
+          },
+          "op": {
+            "enum": [
+              "add",
+              "scan"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "op"
+        ],
+        "type": "object"
+      },
       "HostSetting": {
         "properties": {
           "key": {
@@ -1291,6 +1310,50 @@
           }
         ],
         "summary": "Rename yourself in the room",
+        "tags": [
+          "room"
+        ]
+      }
+    },
+    "/api/receivers": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HostReceiver"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "csrf": []
+          }
+        ],
+        "summary": "Scan for receivers or add a Google Cast receiver by private IPv4, from the host computer",
         "tags": [
           "room"
         ]
