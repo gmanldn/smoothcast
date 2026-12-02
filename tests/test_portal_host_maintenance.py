@@ -77,3 +77,34 @@ def test_update_route_serves_notes_and_routes_diagnostics(monkeypatch):
     assert http.route(ok, "POST", "/api/update") and ok.sent == [(200, {"ok": True, "file": "f.json"})]
     denied = H({"action": "diagnostics"}, host=False)
     assert http.route(denied, "POST", "/api/update") and denied.errors[0][0] == 403
+
+
+def test_link_setup_is_host_only_single_flight_and_reports_without_paths(monkeypatch):
+    import link_setup
+
+    started = []
+    monkeypatch.setattr(link_setup.link_provision, "unsupported_reason", lambda: "")
+    monkeypatch.setattr(link_setup, "start_setup", lambda cb: started.append(cb))
+    hm._link.update(state="idle", message="")
+    guest = _Handler(host=False)
+    hm.link_setup_response(guest)
+    assert guest.errors[0][0] == 403 and not started
+    host = _Handler()
+    hm.link_setup_response(host)
+    assert host.sent == [(202, {"ok": True, "state": "running"})] and len(started) == 1
+    again = _Handler()
+    hm.link_setup_response(again)
+    assert again.errors[0][0] == 409 and len(started) == 1
+    started[0](True, "Qualified search tools: curl.")
+    assert hm.link_setup_status()["state"] == "ok"
+    hm._link.update(state="idle", message="")
+
+
+def test_link_setup_unsupported_platform_is_refused(monkeypatch):
+    import link_setup
+
+    monkeypatch.setattr(link_setup.link_provision, "unsupported_reason", lambda: "bwrap is missing")
+    hm._link.update(state="idle", message="")
+    handler = _Handler()
+    hm.link_setup_response(handler)
+    assert handler.errors == [(409, "Not available here: bwrap is missing.")]

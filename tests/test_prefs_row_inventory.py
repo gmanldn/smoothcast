@@ -36,6 +36,7 @@ WEB_ACTIONS = {
     "Save diagnostics bundle": "hostDiagnosticsSave",
     "What's new": "hostReleaseNotesList",
     "Current version": "hostUpdateCheck",
+    "Set up link isolation": "hostLinkSetup",
     "Restore original colours": "pictureReset",
 }
 
@@ -51,7 +52,6 @@ KNOWN_GAPS = {
     "Film audio track": "per-film audio picker (#2094)",
     "External subtitle file": "subtitle file choose (#2094)",
     "Embedded subtitle track": "per-film embedded subtitle picker (#2094)",
-    "Set up link isolation": "link isolation setup route (#2094)",
 }
 
 

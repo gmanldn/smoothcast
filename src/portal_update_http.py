@@ -34,6 +34,10 @@ def route(handler, method: str, path: str) -> bool:
         import portal_host_maintenance
         portal_host_maintenance.diagnostics_response(handler)
         return True
+    if handler._body_cache.get("action") == "link_setup":
+        import portal_host_maintenance
+        portal_host_maintenance.link_setup_response(handler)
+        return True
     runner = getattr(handler.server, "update_runner", None)
     if runner is None:
         handler._error(503, "Updates are not available on this install")
@@ -43,6 +47,7 @@ def route(handler, method: str, path: str) -> bool:
         import portal_host_maintenance
         handler._send(200, {"ok": True, "can_start": host,
                             "notes": portal_host_maintenance.release_notes(),
+                            "link_setup": portal_host_maintenance.link_setup_status(),
                             **runner.snapshot()})
         return True
     body = handler._body_cache
