@@ -1,11 +1,14 @@
 """Shared Preferences outline and host-authorized controls for the web room (#708, #635).
 
-The web room renders the same Preferences outline as the desktop window. Guests
-see the read-only map; the host session may change the allowlisted settings
-through the fenced ``/api/settings`` route, which validates every value against
-this catalogue before it reaches the saved config or the GTK owner. Surfaces
-that need a host filesystem path stay on the computer and are listed in
-``HOST_LOCAL_ONLY`` so desktop/web parity cannot silently regress.
+The web room renders the same Preferences outline as the desktop window. Every
+desktop Preference appears in the browser Settings pane: the host session may
+change the browser-safe ones through the fenced ``/api/settings`` route, which
+validates every value against this catalogue before it reaches the saved config
+or the GTK owner, and the rows that need a host filesystem path are listed
+read-only by ``host_local_html`` and enumerated in ``HOST_LOCAL_ONLY`` so no
+desktop setting is ever silently absent. ``test_settings_host_dispatch`` fails
+if a desktop Preferences key is neither a web control nor a reasoned host-local
+row, so parity cannot silently regress.
 """
 from __future__ import annotations
 
@@ -129,34 +132,34 @@ HOST_CONTROLS: dict[str, HostControl] = {
     "picture_brightness": {
         "group": "Colour adjustments",
         "title": "Brightness",
-        "description": "Preview updates now; TV output changes on the next cast or restart.",
+        "description": "Applies live to the running cast, and to the preview and the next cast.",
         "kind": "number", "default": 0.0,
         "min": -0.5, "max": 0.5, "step": 0.05,
-        "apply_timing": "Applies to the next cast or transcode restart.",
+        "apply_timing": "Applies live while a cast is running.",
     },
     "picture_contrast": {
         "group": "Colour adjustments",
         "title": "Contrast",
-        "description": "Preview updates now; TV output changes on the next cast or restart.",
+        "description": "Applies live to the running cast, and to the preview and the next cast.",
         "kind": "number", "default": 1.0,
         "min": 0.5, "max": 1.5, "step": 0.05,
-        "apply_timing": "Applies to the next cast or transcode restart.",
+        "apply_timing": "Applies live while a cast is running.",
     },
     "picture_saturation": {
         "group": "Colour adjustments",
         "title": "Saturation",
-        "description": "Preview updates now; TV output changes on the next cast or restart.",
+        "description": "Applies live to the running cast, and to the preview and the next cast.",
         "kind": "number", "default": 1.0,
         "min": 0.0, "max": 2.0, "step": 0.05,
-        "apply_timing": "Applies to the next cast or transcode restart.",
+        "apply_timing": "Applies live while a cast is running.",
     },
     "picture_hue": {
         "group": "Colour adjustments",
         "title": "Hue (degrees)",
-        "description": "Preview updates now; TV output changes on the next cast or restart.",
+        "description": "Applies live to the running cast, and to the preview and the next cast.",
         "kind": "number", "default": 0.0,
         "min": -180.0, "max": 180.0, "step": 5.0,
-        "apply_timing": "Applies to the next cast or transcode restart.",
+        "apply_timing": "Applies live while a cast is running.",
     },
     "audio": {
         "group": "Audio",
@@ -354,13 +357,34 @@ HOST_CONTROLS: dict[str, HostControl] = {
 
 # Desktop Preferences that cannot cross the browser boundary because they name a
 # host filesystem path or are runtime state. Each stays reachable on the
-# computer; listing them here keeps the parity ratchet honest (#635).
-HOST_LOCAL_ONLY: dict[str, str] = {
-    "room_name": "Set with the dedicated room-rename control, which only the host session may use.",
-    "subtitle_search_folders": "Host filesystem folders are not exposed to the browser.",
-    "library_folders": "Host filesystem folders are not exposed to the browser.",
-    "sleep_fade_seconds": "Sleep-timer runtime state, changed from the player.",
-    "sleep_timer_deadline": "Sleep-timer runtime state, changed from the player.",
+# computer; the browser still lists every one of them read-only via
+# ``host_local_html`` with the reason it stays local, and the parity ratchet
+# treats this map as the only sanctioned exemption (#635).
+HOST_LOCAL_ONLY: dict[str, dict[str, str]] = {
+    "room_name": {
+        "title": "Room name",
+        "reason": "Renamed with the dedicated room control, which only the host session may use.",
+    },
+    "library_folders": {
+        "title": "Library folders",
+        "reason": "Host filesystem folders are not exposed to the browser.",
+    },
+    "storage_folder": {
+        "title": "Buffering & upload storage",
+        "reason": "The host folder for guest uploads and progressive buffers is not exposed to the browser.",
+    },
+    "subtitle_search_folders": {
+        "title": "Subtitle search folders",
+        "reason": "Host filesystem folders are not exposed to the browser.",
+    },
+    "sleep_fade_seconds": {
+        "title": "Sleep timer fade",
+        "reason": "Sleep-timer runtime state, changed from the player.",
+    },
+    "sleep_timer_deadline": {
+        "title": "Sleep timer deadline",
+        "reason": "Sleep-timer runtime state, changed from the player.",
+    },
 }
 
 
@@ -430,9 +454,21 @@ def host_setting_values(config: object) -> dict[str, object]:
     return result
 
 
+def page_for_group(group: str) -> str:
+    """Return the desktop Preferences page that owns *group*, in page order."""
+    for page, groups in PREFERENCES:
+        if any(name == group for name, _summary in groups):
+            return page
+    raise KeyError(f"Unknown Preferences group: {group}")
+
+
 def host_controls_html() -> str:
-    """Host-only controls; values arrive only after host authorization."""
-    groups: dict[str, list[str]] = {}
+    """Host-only controls; values arrive only after host authorization.
+
+    Controls follow the same page/group order as the desktop Preferences window,
+    so the browser mirrors the computer instead of one flat list.
+    """
+    pages: dict[str, dict[str, list[str]]] = {}
     for key, descriptor in HOST_CONTROLS.items():
         ident = "hostSetting-" + key
         help_id = ident + "-help"
@@ -467,19 +503,44 @@ def host_controls_html() -> str:
             f'{control}<span id="{help_id}" class="field-hint">{escape(descriptor["description"])} '
             f'{escape(default_text)} · {escape(descriptor["apply_timing"])}</span></label>'
         )
-        groups.setdefault(descriptor["group"], []).append(field_html)
+        page_groups = pages.setdefault(page_for_group(descriptor["group"]), {})
+        page_groups.setdefault(descriptor["group"], []).append(field_html)
     sections = []
-    for group, items in groups.items():
-        field_html = "".join(items)
-        sections.append(
+    for page, groups in pages.items():
+        group_sections = "".join(
             f'<section aria-label="{escape(group)} settings"><h5>{escape(group)}</h5>'
-            f'<div class="host-setting-grid">{field_html}</div></section>'
+            f'<div class="host-setting-grid">{"".join(items)}</div></section>'
+            for group, items in groups.items()
+        )
+        sections.append(
+            f'<section aria-label="{escape(page)} settings"><h4>{escape(page)}</h4>'
+            f'{group_sections}</section>'
         )
     return ('<section id="hostSettingsControls" class="preference-map" hidden '
             'aria-labelledby="hostSettingsHeading"><h4 id="hostSettingsHeading">Host playback and appearance</h4>'
             '<p>Changes save to the SmoothCast computer. Each setting explains when it takes effect.</p>'
             + "".join(sections)
             + '<p id="hostSettingsStatus" class="field-hint" role="status" aria-live="polite"></p></section>')
+
+
+def host_local_html() -> str:
+    """Read-only list of desktop Preferences that stay on the host computer.
+
+    Nothing here is editable from the browser. Listing each row with the reason it
+    stays local keeps the Settings pane complete, so no desktop setting is
+    silently absent and a guest can tell a computer-only row from a missing one
+    (#635).
+    """
+    items = "".join(
+        f'<li><strong>{escape(entry["title"])}</strong>'
+        f'<span>{escape(entry["reason"])}</span></li>'
+        for entry in HOST_LOCAL_ONLY.values()
+    )
+    return ('<section id="hostLocalSettings" class="preference-map" '
+            'aria-labelledby="hostLocalHeading">'
+            '<h4 id="hostLocalHeading">Kept on the SmoothCast computer</h4>'
+            '<p>These desktop Preferences need the host computer and are never sent to the browser.</p>'
+            f"<ul>{items}</ul></section>")
 
 
 def web_overview_html() -> str:
@@ -494,4 +555,4 @@ def web_overview_html() -> str:
             f'<section class="preference-map" aria-label="{escape(page)} preferences">'
             f"<h4>{escape(page)}</h4><ul>{details}</ul></section>"
         )
-    return "".join(sections) + host_controls_html()
+    return "".join(sections) + host_controls_html() + host_local_html()

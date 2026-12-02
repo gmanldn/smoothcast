@@ -54,14 +54,20 @@ name the tracking issue. Browser controls are named by `#id` or by the
 - Audio processing is a shared on/off preference (`#musicAutogain`) with no live
   meter or per-band control; the desktop meters stay host-side (#635).
 - Local preview stays desktop-only: the browser must not mirror the host screen.
-- Every desktop Preferences row is reachable from the browser room: the host
-  session changes playback, picture, queue, room, artwork, alert, caption,
-  appearance and update settings through the fenced `/api/settings` route
-  (`settings_catalog.HOST_CONTROLS`), and guests see a read-only map. The
-  ratchet test asserts no desktop preference key is left uncovered.
-- Host file locations (library folders, upload storage and subtitle search
-  folders) stay on the computer and are listed in
-  `settings_catalog.HOST_LOCAL_ONLY`; they are never sent to the browser.
+- Every desktop Preferences row is present in the browser Settings pane: the host
+  session changes the browser-safe ones through the fenced `/api/settings` route
+  (`settings_catalog.HOST_CONTROLS`, rendered under the same Playback /
+  Sound & subtitles / Appearance pages and group order as the desktop window) and
+  guests see the read-only map. The ratchet test asserts no desktop preference
+  key is left uncovered.
+- Host file locations and runtime state (library folders, buffering/upload
+  storage, subtitle search folders, room name, sleep timer) stay on the computer.
+  They are never sent to the browser, and the browser still lists each one
+  read-only via `settings_catalog.host_local_html` with the reason it is
+  computer-only, from the `settings_catalog.HOST_LOCAL_ONLY` map. The ratchet
+  test now also resolves keys a Preferences row binds through a sibling
+  `CONFIG_KEY` constant (upload storage is referenced that way), so an indirectly
+  referenced row cannot slip past a literal-only scan.
 
 ## Qualification notes
 

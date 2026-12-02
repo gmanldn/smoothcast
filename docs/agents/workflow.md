@@ -137,13 +137,24 @@ as a force-with-lease fence, then normal PR merge rules. It waits at a
 prepared head while merge eligibility is pending and skips genuine conflicts.
 There is no direct develop push, admin merge or automatic main promotion.
 
-During migration the existing agent ship path remains supported; do not
-mix independent and queued shipping on the same ticket. Old local journals
-may reference the superseded allocation SHA; retain them and reconcile the
-original source ancestry and merged PR before any new work, never reset or
-blindly reallocate. Automatic source-only submission, journal reconciliation
-and coordinator service activation are follow-up work in #2075. The queue
-does not replace required GitHub branch rules.
+Once the designated worker and label exist, native agents can submit with
+`python3 scripts/agent.py ship --queue --message "fix: concrete result"`
+(or set `SC_INTEGRATION_QUEUE=1` in each worker's environment). The agent
+performs its existing source checks, journals the exact source SHA before
+pushing, creates or recovers its PR, journals the PR number, and labels it
+for the coordinator. No agent-side PATCH or independent auto-merge is
+requested. Exit 7 means delivery remains pending, not that the slice failed;
+rerun ordinary `ship` or `finish` in the same worktree to reconcile it.
+Recovery verifies the exact merged PR and source ancestry, fast-forwards
+only the private worktree, and records the integrated SHA. Source-only
+checks are not evidence that the integrated tree has passed tests.
+
+During migration ordinary ship remains supported; do not mix independent
+and queued shipping on the same ticket. Old manually handed-off allocated
+PRs may have receipts referencing superseded allocation SHAs: preserve
+those for manual reconciliation. Service activation and strict server-side
+branch rule verification remain follow-up work in #2075. The queue does
+not replace required GitHub branch rules.
 
 Research: [GitHub merge queues](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue),
 [Git explicit force-with-lease](https://git-scm.com/docs/git-push),
