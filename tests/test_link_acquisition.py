@@ -1191,7 +1191,7 @@ def test_provisioned_wrapper_is_discovered_but_not_trusted(tmp_path, monkeypatch
     assert acquisition.CommandProvider().launcher == ""
     wrapper = link_provision.wrapper_path()
     wrapper.parent.mkdir(parents=True, exist_ok=True)
-    wrapper.write_text(body)
+    wrapper.write_bytes(body.encode("utf-8"))  # exact bytes: text mode would add CRs on Windows
     wrapper.chmod(0o700)
     provider = acquisition.CommandProvider(("youtube",))
     assert provider.launcher == str(wrapper)
