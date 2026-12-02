@@ -293,7 +293,7 @@ def test_local_library_queue_add_preserves_receiver_and_reports_real_acceptance(
     host = QueueHost()
     host.busy = busy
     session, playing = host.session, host.now_playing
-    path = "/shared/film.mp4"
+    path = str(Path("/shared/film.mp4"))
     host._portal_library_path = lambda key: Path(path)
     host._portal_contributor = lambda payload: "Guest"
 
@@ -322,7 +322,7 @@ def test_queue_add_key_is_revision_fenced_for_http_clients():
     host = QueueHost()
     host._portal_queue_status()          # publish the authoritative revision
     revision = host._portal_queue_revision
-    path = "/shared/film.mp4"
+    path = str(Path("/shared/film.mp4"))
     host._portal_library_path = lambda key: Path(path)
     host._portal_contributor = lambda payload: "Guest"
     host._enqueue = lambda paths: host.queue.extend(paths)
