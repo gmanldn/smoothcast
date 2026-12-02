@@ -61,7 +61,7 @@ jobs:
     uses: ./.github/workflows/verify.yml
     with:
       lane: full
-      native_suite: false
+      skip_native_suite: true
 
   promote:
     name: Promote test or record red
