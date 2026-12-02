@@ -703,6 +703,38 @@ class DlnaPrepareTests(unittest.TestCase):
             self.assertEqual(args[args.index("-f") + 1], "mpegts")
             self.assertNotIn("-movflags", args)
 
+    def test_he_aac_audio_is_reencoded_not_copied_to_the_renderer(self):
+        """HE-AAC reports codec aac; copying it leaves TVs silent (#2253)."""
+        def run(profile):
+            with tempfile.TemporaryDirectory() as dirname:
+                source = Path(dirname) / "episode.mkv"
+                source.write_bytes(b"mock film")
+                media = streamer.MediaInfo(
+                    path=source, vcodec="hevc", acodec="aac", acodec_profile=profile,
+                    pix_fmt="yuv420p", width=1280, height=720, fps=24, duration=5,
+                    audio_streams=[streamer.AudioTrack(
+                        index=0, codec="aac", channels=2, layout="stereo", profile=profile)],
+                )
+                target = Path(dirname) / "prepared.mp4"
+
+                def make_file(args, **kwargs):
+                    Path(args[-1]).write_bytes(b"mock mp4")
+                    proc = mock.MagicMock()
+                    proc.poll.return_value = 0
+                    proc.returncode = 0
+                    return proc
+
+                with mock.patch.object(dlna.subprocess, "Popen", side_effect=make_file) as ffmpeg:
+                    dlna.prepare_mp4(media, target, audio_track=0)
+                return ffmpeg.call_args.args[0]
+
+        for profile in ("HE-AAC", "HE-AACv2", "xHE-AAC"):
+            args = run(profile)
+            self.assertEqual(args[args.index("-c:a") + 1], "aac", profile)
+            self.assertEqual(args[args.index("-ac") + 1], "2", profile)
+        for profile in ("LC", ""):
+            self.assertEqual(run(profile)[run(profile).index("-c:a") + 1], "copy", profile)
+
     def test_selected_dts_is_encoded_without_needlessly_reencoding_h264(self):
         with tempfile.TemporaryDirectory() as dirname:
             source = Path(dirname) / "dual-track.mkv"
