@@ -4,7 +4,7 @@
 
 **Media Engineered Beautifully - Automatically**
 
-Source snapshot: [82f050e710f0c7ad817d19e2d4305e79a874606b](https://github.com/gmanldn/smoothcast/commit/82f050e710f0c7ad817d19e2d4305e79a874606b), build identity `v2.5.56 - 2026-12-02 054054 - Happy-Stiletto`. PDF: [SmoothCast_Manual.pdf](SmoothCast_Manual.pdf), built from this file by `scripts/build_manual.py`. Screenshots show the real web room served on loopback with sample titles; no receiver was involved. *Implemented* means the code is present, *verified* means a recorded automated check, and *qualified* means the native or physical scenario was tested.
+Source snapshot: [82f050e710f0c7ad817d19e2d4305e79a874606b](https://github.com/gmanldn/smoothcast/commit/82f050e710f0c7ad817d19e2d4305e79a874606b), build identity `v2.5.56 - 2026-12-02 054054 - Happy-Stiletto`. PDF: [SmoothCast_Manual.pdf](SmoothCast_Manual.pdf), built from this file by `scripts/build_manual.py`. Layout revision and targeted Find/trackers update reviewed on 2 December 2026 against [2.5.70](https://github.com/gmanldn/smoothcast/commit/9e54e8ea8eba57239afc95f1fea1cc9f7d4feebf); the original technical audit baseline above is retained. Screenshots show the real web room served on loopback with sample titles; no receiver was involved. *Implemented* means the code is present, *verified* means a recorded automated check, and *qualified* means the native or physical scenario was tested.
 
 ## PART I — The experience
 
@@ -117,11 +117,11 @@ Sources: docs/LAN_PORTAL.md; docs/WEB_DESKTOP_PARITY.md; src/portal.py
 
 Choose audio or video from your device. **Add to Up Next** is the default, so nothing that is playing gets interrupted. Several files upload one after another with per-file progress. Audio is always checked and queued, never cast directly.
 
-#### Upload and cast now
+#### Upload and cast now [unique]
 
 For a video you want on the TV straight away, choose **Upload & Cast Now**. SmoothCast names the receiver and asks you to confirm before a single byte is sent. That target is pinned to your upload; if someone changes the receiver meanwhile, the cast is refused rather than quietly redirected. A suitable video can begin playing while the rest of the file is still arriving.
 
-#### Always know where you are
+#### Always know where you are [unique]
 
 The page shows bytes the host has acknowledged, a percentage, measured speed and an approximate time remaining. Pause, resume or cancel at any time. After a dropped connection, reselect the same file and the transfer continues from the host's confirmed offset; a different file is recognised and refused.
 
@@ -135,19 +135,23 @@ Sources: docs/WEB_TRANSFER_JOURNEY.md; docs/UPLOAD_ARCHITECTURE.md; src/portal_u
 
 ### Find something to play
 
-*Your own shared collection comes first. Everything else is opt-in.*
+*Your own shared collection comes first. One explicit search can fall back to external catalogues.*
 
 #### The house library
 
 Search the folders the host has chosen to share, by title, artist or type, and add results to Up Next. When several SmoothCast computers are on the network, each shares its own library and keeps a read-only copy of the others' catalogues, so search stays instant and keeps working when a machine is asleep.
 
-#### YouTube, when the owner allows it
+#### One Find, three discovery routes [unique]
 
-With the owner's YouTube worker enabled, type a title and choose **Search YouTube**. Typing alone sends nothing. Up to ten single-video results appear; you confirm you are entitled to the media, and it is fetched, checked and added to Up Next.
+Type a title and press **Find** or Enter. Typing alone searches locally. If the completed local search has no match, SmoothCast tries YouTube, then reviewed open-torrent catalogues when **Magnet auto** is checked (the default for a new browser). Manual YouTube and Magnet buttons remain available. External searches send your search terms to the relevant providers; turn Magnet auto off to stop the automatic magnet fallback. Discovery requires a qualified search worker, and downloading is a separate, explicit action.
 
 #### Openly licensed films and music
 
-Opt in to open-torrent search and SmoothCast queries reviewed open catalogues, the Internet Archive and a curated WebTorrent open-film list, for titles carrying Creative Commons or public-domain licence metadata. A public BitTorrent v1 magnet can also be pasted directly when a torrent-capable worker is available.
+SmoothCast queries reviewed open catalogues, the Internet Archive and a curated WebTorrent open-film list, for titles carrying Creative Commons or public-domain licence metadata. Results can be copied as canonical magnet links even when no torrent download worker is available. An unmeasured seed count is shown as unverified. A public BitTorrent v1 magnet can also be pasted directly when a torrent-capable worker is available.
+
+#### Configure magnet discovery
+
+The host's Settings pane controls the two catalogues, maximum results (1–8), DHT and additional announce trackers (up to eight public HTTP or HTTPS URLs, HTTPS preferred). Refresh provider health without losing unsaved edits. Restore defaults includes a public HTTPS tracker; existing explicitly empty lists remain empty. Trackers find peers for a selected infohash, not titles, and are contacted only by the qualified acquisition worker. UDP is not yet supported.
 
 #### From request to ready
 
@@ -155,7 +159,7 @@ Every acquisition appears in the room feed with real progress: resolving, downlo
 
 > **Status today.** External acquisition is off by default and never runs outside an isolation launcher that has passed SmoothCast's own attack test. The reference Linux sandbox supports YouTube but refuses BitTorrent peers, and live provider qualification on native installs is still open (#588). Licence metadata is not legal verification: acquire only media you are entitled to.
 
-Sources: docs/LAN_PORTAL.md; docs/LINK_SANDBOX.md; docs/MESH_SEARCH.md; src/link_acquisition.py
+Sources: docs/LAN_PORTAL.md; docs/LINK_SANDBOX.md; docs/MESH_SEARCH.md; docs/MAGNET_DISCOVERY.md; src/link_acquisition.py; src/magnet_sources.py; src/portal.py
 
 ### Every screen has a role
 
@@ -271,7 +275,7 @@ Sources: README.md; docs/HDR_TONEMAP.md; docs/PICTURE_ADJUSTMENTS.md; docs/LOW_E
 
 SmoothCast computers on the same private network discover one another automatically and share a live inventory: which machines are up, who is connected, and which televisions, speakers and screens each can reach. A machine that closes cleanly disappears from the map at once; a crashed one is detected within seconds.
 
-#### One library across the house
+#### One library across the house [unique]
 
 Each computer shares the folders its owner chose. Any of them can serve a shared file to another by streaming byte ranges, resuming at the exact offset if the link hiccups. Absolute paths never leave the machine that owns the file.
 
@@ -303,7 +307,7 @@ Before a new cast replaces the one that is playing, SmoothCast checks FFmpeg, th
 
 When a cast or seek fails, your place is kept and the most useful next step is offered as a single button: **Try again**, **Convert and retry**, or **Continue on** another receiver. A combination that has failed twice is not offered again.
 
-#### It learns your receiver
+#### It learns your receiver [unique]
 
 After two confirmed refusals of the original file by the same receiver, SmoothCast prefers conversion for that kind of file; three confirmed successes restore direct play. Only what the receiver actually reported counts as evidence.
 
@@ -696,7 +700,7 @@ A guest confirms acquisition authority with each request. The room host executes
 
 #### Sources
 
-HTTPS single-video YouTube links (no playlists or live streams) and v1 public magnet infohashes. Guest tracker and webseed parameters are discarded. Torrent metadata is matched to the requested infohash and checked for unsafe paths and size; the largest supported media file is selected, and no seeding is requested. The host's Settings pane enables each reviewed search catalogue, caps results at 1–8, and sets the DHT and extra HTTPS announce-tracker policy for new acquisitions on that node. YouTube search is metadata-only: 1–200 character query, up to ten results, one process, a 20-second deadline and a 512 KiB output budget.
+HTTPS single-video YouTube links (no playlists or live streams) and v1 public magnet infohashes. Guest tracker and webseed parameters are discarded. Torrent metadata is matched to the requested infohash and checked for unsafe paths and size; the largest supported media file is selected, and no seeding is requested. The host's Settings pane enables each reviewed search catalogue, caps results at 1–8, and sets DHT and up to eight additional public HTTP(S) announce endpoints (default ports 80/443, no credentials or query parameters) for new acquisitions on that node. Policy is persisted atomically; provider health is separate from trust and keeps bounded per-provider failure backoff. Discovery and acquisition have separate readiness gates: a qualified HTTPS worker can search without a peer-capable download worker. Canonical magnet copy does not contact a tracker. YouTube search is metadata-only: 1–200 character query, up to ten results, one process, a 20-second deadline and a 512 KiB output budget. UDP tracker support and live peer-capable isolation qualification remain outstanding.
 
 #### Sandbox
 
@@ -712,7 +716,7 @@ Cross-node acquisition telemetry (`mesh.acquisition.telemetry.v1`) is read-only 
 
 > **Qualification.** Real YouTube downloads were not run for the reference launcher, and live provider qualification on native installs is open (#588). A host with no local worker cannot yet submit jobs remotely (#589).
 
-Sources: docs/LINK_SANDBOX.md; docs/LAN_PORTAL.md; docs/MESH_PROTOCOL.md; src/link_acquisition.py
+Sources: docs/LINK_SANDBOX.md; docs/LAN_PORTAL.md; docs/MESH_PROTOCOL.md; docs/MAGNET_DISCOVERY.md; src/link_acquisition.py; src/magnet_sources.py; src/portal.py
 
 ### Security model
 

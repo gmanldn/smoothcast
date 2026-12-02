@@ -15,6 +15,8 @@ is missing).
 Supported Markdown: ``##`` parts, ``###`` chapters, ``####`` topics, a leading
 ``*italic*`` strapline, paragraphs, ``-`` lists, pipe tables, ``>`` call-outs,
 images, a closing ``Sources:`` line, and inline code, bold, italic and links.
+Part I topic headings may end in `` [unique]`` to mark an editorially reviewed
+feature combination; the marker is never applied automatically.
 Screenshots come from ``scripts/manual_screenshots.py``.
 """
 from __future__ import annotations
@@ -34,6 +36,8 @@ TARGET = ROOT / "docs" / "SmoothCast_Manual.pdf"
 _INLINE = re.compile(r"`([^`]+)`|\*\*([^*]+)\*\*|\*([^*]+)\*|\[([^\]]+)\]\(([^)]+)\)")
 _IMAGE = re.compile(r"!\[([^\]]*)\]\(([^)]+)\)\Z")
 _NUMERIC = re.compile(r"[0-9][0-9,.]*\Z")
+_UNIQUE_MARKER = " [unique]"
+_UNIQUE_BADGE = '<span class="unique-badge" title="Distinctive feature combination; see the contents legend">unique</span>'
 
 
 def inline(text: str) -> str:
@@ -82,7 +86,11 @@ def _blocks(lines: list[str]) -> list[tuple[str, str]]:
             index += 1
             continue
         if line.startswith("#### "):
-            blocks.append(("topic", inline(line[5:].strip())))
+            title = line[5:].strip()
+            distinctive = title.endswith(_UNIQUE_MARKER)
+            if distinctive:
+                title = title[:-len(_UNIQUE_MARKER)]
+            blocks.append(("unique-topic" if distinctive else "topic", inline(title)))
             index += 1
         elif line.startswith("|"):
             end = index
@@ -140,7 +148,7 @@ def _chapter(number: int, part: str, title: str, lines: list[str], cards: bool) 
     index, opened = 0, False
     while index < len(blocks):
         kind, markup = blocks[index]
-        if kind == "topic":
+        if kind in {"topic", "unique-topic"}:
             end = index + 1
             while end < len(blocks) and blocks[end][0] in {"para", "list", "table"}:
                 end += 1
@@ -149,7 +157,10 @@ def _chapter(number: int, part: str, title: str, lines: list[str], cards: bool) 
                 out.append('<div class="topics">')
                 opened = True
             wide = " wide" if "<table" in inner else ""
-            out.append(f'<div class="topic{wide}"><h3>{markup}</h3><div>{inner}</div></div>')
+            distinctive = cards and kind == "unique-topic"
+            unique_class = " unique-feature" if distinctive else ""
+            badge = _UNIQUE_BADGE if distinctive else ""
+            out.append(f'<div class="topic{wide}{unique_class}"><h3>{markup}{badge}</h3><div>{inner}</div></div>')
             index = end
             continue
         if opened:
@@ -206,6 +217,8 @@ CSS = """
  @bottom-left{content:"SmoothCast  ·  Product guide and technical reference";font:600 7pt/1 var(--font);color:#52637B;letter-spacing:.04em}
  @bottom-right{content:"__VERSION__  ·  " counter(page);font:700 7pt/1 var(--font);color:#52637B;letter-spacing:.04em}}
 @page full{margin:0;@bottom-left{content:none}@bottom-right{content:none}}
+@page guide-page{background:#F4F8FC;@bottom-left{content:"SmoothCast  ·  Part I  /  The experience";color:#47637E}}
+@page reference-page{background:#FFFFFF;@bottom-left{content:"SmoothCast  ·  Part II  /  Technical reference";color:#475569}}
 :root{--font:"Noto Sans","Inter","Inter Variable",system-ui,sans-serif;--ink:__TEXT__;--muted:__MUTED__;
  --accent:__ACCENT__;--navy:__BOOT_BG__;--glow-a:__BOOT_GLOW_FROM__;--glow-b:__BOOT_GLOW_TO__;--sky:__BOOT_TEXT__;
  --cyan:#24e3ed;--blue:#2764f5;--brand:linear-gradient(120deg,var(--cyan),var(--blue));--line:#D9E2EC;--tint:#F1F6FB}
@@ -258,6 +271,36 @@ li::before{content:"";position:absolute;left:0;top:.5em;width:.6em;height:.6em;b
 .divider p{font-size:12.5pt;color:var(--sky);max-width:120mm;line-height:1.45}
 .divider svg{position:absolute;right:-22mm;bottom:-22mm;width:120mm;height:120mm;opacity:.16}
 .chapter{break-before:page}
+.guide{page:guide-page;background:linear-gradient(145deg,#E6F2FC 0%,#F5F9FC 34%,#FFFFFF 78%);border-radius:3mm;
+ padding:4mm;box-decoration-break:clone;-webkit-box-decoration-break:clone}
+.guide header{background:linear-gradient(110deg,#DDECF9,#F6FBFF 85%);border-left:1.1mm solid #1686B5;
+ border-radius:2mm;padding:4mm 5mm 1.5mm;margin-bottom:4mm}
+.guide .topic{border:.2mm solid #D6E4EE}
+.guide .topic.unique-feature{background:linear-gradient(135deg,#E3F8FA,#FFFFFF 80%);border:.35mm solid #29A9BA;
+ box-shadow:0 0 2.8mm .5mm rgba(36,182,204,.24)}
+.guide .topic.unique-feature::before{width:17mm;background:linear-gradient(90deg,#18B9CC,#2464D9)}
+.unique-badge{display:inline-block;vertical-align:middle;margin-left:1.7mm;padding:.4mm 1.25mm;
+ border:.22mm solid #219BAA;border-radius:1.2mm;background:#E4FAFC;color:#075966;
+ font:750 6.2pt/1.1 var(--font);letter-spacing:.055em;white-space:nowrap}
+.unique-legend{margin:4mm 0 0;padding:2.5mm 3mm;background:#ECF8FA;border-left:.6mm solid #29A9BA;
+ color:#334155;font-size:7.6pt;line-height:1.4;break-inside:avoid}
+.unique-legend .unique-badge{margin:0 1.5mm 0 0}
+.reference{page:reference-page;counter-reset:ref-topic;color:#17202E}
+.reference header{border-bottom:.35mm solid #334155;padding-bottom:2.4mm;margin-bottom:3mm}
+.reference h2,.reference h3{font-family:"Noto Serif",Georgia,"Liberation Serif",serif;letter-spacing:0}
+.reference .kicker{color:#475569;letter-spacing:.09em}
+.reference .kicker span{background:none;color:#334155;border: .25mm solid #94A3B8;border-radius:0}
+.reference .topic{counter-increment:ref-topic}
+.reference .topic h3::before{content:counter(ref-topic,decimal-leading-zero) ". ";color:#64748B;font-size:.85em}
+.reference th{background:#334155;border-radius:0}
+.reference .note{background:#F8FAFC;border-left:.6mm solid #64748B;border-image:none}
+.reference .note b,.reference .topic h3{color:#334155}
+.reference .sources{color:#475569}
+.divider.reference-divider{background:#F7F8FA;color:#182235;border-top:2mm solid #334155}
+.divider.reference-divider .label{color:#475569}
+.divider.reference-divider .wordmark{font-family:"Noto Serif",Georgia,"Liberation Serif",serif;font-size:35pt;letter-spacing:-.025em}
+.divider.reference-divider p{color:#475569}
+.divider.reference-divider svg{opacity:.085}
 .chapter header{break-inside:avoid;break-after:avoid}
 .reference td{padding:1.35mm 2.6mm}
 .reference table{margin-bottom:2.5mm}
@@ -286,7 +329,7 @@ h2{font-size:23pt;line-height:1.08;font-weight:800;letter-spacing:-.035em;margin
 .reference .lead{font-size:10.2pt;margin-bottom:5mm}
 h3{font-size:10.6pt;line-height:1.25;font-weight:740;letter-spacing:-.012em;margin:0 0 1.2mm;break-after:avoid}
 .guide .topics{display:grid;grid-template-columns:1fr 1fr;gap:3mm;margin:1mm 0 3.5mm}
-.guide .topic{background:var(--tint);border-radius:2.6mm;padding:3.6mm 4.2mm 2.6mm;break-inside:avoid;position:relative}
+.guide .topic{background:#FFFFFF;border-radius:2.6mm;padding:3.6mm 4.2mm 2.6mm;break-inside:avoid;position:relative}
 .guide .topic::before{content:"";position:absolute;left:4.6mm;top:0;width:9mm;height:.8mm;border-radius:0 0 .8mm .8mm;
  background:var(--brand)}
 .guide .topic p:last-child{margin-bottom:.3em}
@@ -373,10 +416,13 @@ def document(manual: dict, pages: dict[int, int] | None = None) -> str:
                 "<div><b>Verified</b>A recorded automated check passes, using fake receivers, "
                 "synthetic media or loopback networking.</div>"
                 "<div><b>Qualified</b>The native or physical scenario was run on real hardware "
-                "and recorded.</div></div></section>")
+                "and recorded.</div></div>"
+                f'<p class="unique-legend">{_UNIQUE_BADGE} Highlights a distinctive SmoothCast feature combination.'
+                " It is an editorial differentiator, not proof that no other player or extension offers comparable behaviour."</n                "</p></section>")
     number = 0
     for index, part in enumerate(manual["parts"]):
-        body.append(f'<section class="full divider"><div class="label">{html.escape(part["label"])}</div>'
+        divider_class = " reference-divider" if index == 1 else ""
+        body.append(f'<section class="full divider{divider_class}"><div class="label">{html.escape(part["label"])}</div>'
                     f'<div class="wordmark">{html.escape(part["title"])}</div>'
                     f'<p>{html.escape(STRAPS.get(index, ""))}</p>{_mark(f"mPart{index}")}</section>')
         for chapter in part["chapters"]:
