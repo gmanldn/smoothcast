@@ -105,12 +105,18 @@ def preferred_room_port(value: int, *, pick=secrets.randbelow) -> int:
     return value
 
 
+# Windows reports a port held by another listener as WSAEACCES (10013) as well as
+# WSAEADDRINUSE, so both mean "taken" there; elsewhere only EADDRINUSE does.
+_PORT_COLLISION_ERRNOS = frozenset({errno.EADDRINUSE} | (
+    {errno.WSAEACCES} if hasattr(errno, "WSAEACCES") else set()))
+
+
 def bind_room_server(address, pin, dispatch, **kwargs):
     """Bind preferred port; fall back only on an actual port collision."""
     try:
         return _PortalHTTPServer(address, pin, dispatch, **kwargs), False
     except OSError as exc:
-        if exc.errno != errno.EADDRINUSE:
+        if exc.errno not in _PORT_COLLISION_ERRNOS:
             raise
         return _PortalHTTPServer((address[0], 0), pin, dispatch, **kwargs), True
 

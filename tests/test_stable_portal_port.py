@@ -68,3 +68,33 @@ def test_port_config_is_bounded_and_desktop_persists_selected_port():
     assert 'w._portal.port_fallback' in host
     assert '"Room remote port"' in pref
     assert 'self.owner.cfg["portal_port"] = value' in pref
+
+
+def test_windows_access_denied_on_a_busy_port_falls_back_like_address_in_use(monkeypatch):
+    """Windows reports a taken port as WSAEACCES; that must fall back, anything else must raise."""
+    import errno
+
+    real = portal._PortalHTTPServer
+    calls = []
+
+    def flaky(address, *args, **kwargs):
+        calls.append(address)
+        if len(calls) == 1:
+            raise PermissionError(errno.EACCES, "access denied")
+        return real(address, *args, **kwargs)
+
+    monkeypatch.setattr(portal, "_PortalHTTPServer", flaky)
+    monkeypatch.setattr(portal, "_PORT_COLLISION_ERRNOS",
+                        frozenset({errno.EADDRINUSE, errno.EACCES}))
+    server, fallback = _server(("127.0.0.1", 50000))
+    try:
+        assert fallback is True and calls[1] == ("127.0.0.1", 0)
+    finally:
+        server.server_close()
+    # Where EACCES is not a collision (POSIX), it still propagates.
+    calls.clear()
+    monkeypatch.setattr(portal, "_PORT_COLLISION_ERRNOS", frozenset({errno.EADDRINUSE}))
+    import pytest
+
+    with pytest.raises(PermissionError):
+        _server(("127.0.0.1", 50000))
