@@ -54,6 +54,12 @@ class ActivityFeed:
         self._seq += 1
         return self._seq
 
+    def clear(self) -> None:
+        """Drop the visible lines; the next change still logs (the signature is kept)."""
+        with self._lock:
+            self._lines.clear()
+            self._seen.clear()
+
     def note(self, text: str, level: str = "info", key: str | None = None) -> None:
         with self._lock:
             self._put(level, text, key)

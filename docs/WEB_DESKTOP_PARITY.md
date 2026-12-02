@@ -95,3 +95,4 @@ control. The gap list is empty when the web UI can replace the native window.
 - Keep this table synchronised with `src/state_parity.py`, `src/actions.py`,
   `src/ui_tokens.py` and the portal and GTK control surfaces in the same commit
   that changes a surface.
+- Check connection and Clear activity are host-only buttons beside the receiver controls (`#hostReceiverCheck`, `#hostActivityClear`, `POST /api/receivers` ops `check` and `clear_activity`). The route diagnostic is opt-in, Cast-only, one at a time and runs off the owner thread; it reports local route facts only. Only Check this film remains in `KNOWN_GAPS` (#2156).
