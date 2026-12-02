@@ -9,6 +9,9 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 import media_tools
+import paths
+
+LOG_NAME = "ffplay.log"
 
 
 class LocalPlayback:
@@ -16,6 +19,7 @@ class LocalPlayback:
 
     def __init__(self) -> None:
         self.proc: subprocess.Popen | None = None
+        self.log_path: Path | None = None
 
     @property
     def player(self) -> str | None:
@@ -42,19 +46,51 @@ class LocalPlayback:
         file_path = Path(path)
         if not file_path.is_file():
             raise FileNotFoundError(f"no such file: {file_path}")
-        self.proc = subprocess.Popen(
-            [
-                self.player,
-                "-loglevel",
-                "warning",
-                "-window_title",
-                "SmoothCast — local playback",
-                str(file_path),
-            ],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            start_new_session=True,
-        )
+        # Keep ffplay's warnings (e.g. an audio device that failed to open)
+        # instead of discarding them, so a silent start can be explained.
+        log = None
+        self.log_path = None
+        try:
+            log_path = paths.cache_dir() / LOG_NAME
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            log = open(log_path, "wb")
+            self.log_path = log_path
+        except OSError:
+            log = None
+        try:
+            self.proc = subprocess.Popen(
+                [
+                    self.player,
+                    "-loglevel",
+                    "warning",
+                    "-window_title",
+                    "SmoothCast — local playback",
+                    str(file_path),
+                ],
+                stdout=subprocess.DEVNULL,
+                stderr=log if log is not None else subprocess.DEVNULL,
+                start_new_session=True,
+            )
+        finally:
+            if log is not None:
+                log.close()  # the child keeps its own inherited descriptor
+
+    def failure_reason(self, tail_lines: int = 3) -> str:
+        """Why ffplay ended abnormally, or "" while running or after a clean exit."""
+        proc = self.proc
+        if proc is None:
+            return ""
+        code = proc.poll()
+        if code is None or code == 0:
+            return ""
+        detail = ""
+        if self.log_path is not None:
+            try:
+                lines = self.log_path.read_text(errors="replace").strip().splitlines()
+                detail = " | ".join(line.strip() for line in lines[-tail_lines:])
+            except OSError:
+                detail = ""
+        return f"ffplay exited with code {code}" + (f": {detail}" if detail else "")
 
     def stop(self) -> None:
         """Stop and reap ffplay; do not leave a zombie after forced termination."""
