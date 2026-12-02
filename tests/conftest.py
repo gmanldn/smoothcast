@@ -187,6 +187,30 @@ def _apply_tiers(items):
         item.add_marker(getattr(pytest.mark, tier))
 
 
+# Hardware-to-software retry tests script a stalled VAAPI attempt followed by a
+# software one. That only happens when VAAPI counts as usable, which depends on
+# the host (render node present, Linux): hosted macOS/Windows/Linux runners
+# have none, so the scripted sequence never started. Make availability
+# deterministic for exactly these modules.
+_VAAPI_READY_MODULES = frozenset({
+    "test_audio_delay", "test_audio_tracks", "test_encoder_attempt_artifacts",
+    "test_hw_encoder_state", "test_streamer_reliability", "test_volume_cache",
+})
+
+
+@pytest.fixture(autouse=True)
+def _vaapi_ready_for_fallback_tests(request, monkeypatch):
+    if Path(str(request.node.path)).stem not in _VAAPI_READY_MODULES:
+        return
+    import hw_port
+
+    def available(self):
+        self.node = "/dev/dri/renderD128"
+        return True, f"render node {self.node}"
+
+    monkeypatch.setattr(hw_port.Vaapi, "available", available)
+
+
 @pytest.fixture(autouse=True)
 def _no_public_tcp(monkeypatch):
     """Hermetic guard: a test may not open a TCP connection to a public address (#699)."""
