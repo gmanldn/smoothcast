@@ -418,7 +418,8 @@ def document(manual: dict, pages: dict[int, int] | None = None) -> str:
                 "<div><b>Qualified</b>The native or physical scenario was run on real hardware "
                 "and recorded.</div></div>"
                 f'<p class="unique-legend">{_UNIQUE_BADGE} Highlights a distinctive SmoothCast feature combination.'
-                " It is an editorial differentiator, not proof that no other player or extension offers comparable behaviour."</n                "</p></section>")
+                " It is an editorial differentiator, not proof that no other player or extension offers comparable behaviour."
+                "</p></section>")
     number = 0
     for index, part in enumerate(manual["parts"]):
         divider_class = " reference-divider" if index == 1 else ""

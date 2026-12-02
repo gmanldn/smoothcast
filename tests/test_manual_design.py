@@ -43,3 +43,13 @@ def test_root_manual_link_targets_canonical_pdf():
         assert alias.resolve() == canonical.resolve()
     else:
         assert alias.read_text(encoding="utf-8") == "docs/SmoothCast_Manual.pdf"
+
+
+def test_complete_manual_html_renders_without_pdf_dependencies():
+    data = manual.parse(manual.SOURCE.read_text(encoding="utf-8"))
+    markup = manual.document(data)
+    assert markup.startswith("<!doctype html>")
+    assert markup.endswith("</body></html>")
+    assert 'class="unique-legend"' in markup
+    assert "reference-divider" in markup
+    assert markup.count('class="chapter ') == sum(len(part["chapters"]) for part in data["parts"])
