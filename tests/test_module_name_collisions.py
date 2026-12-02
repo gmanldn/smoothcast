@@ -13,7 +13,7 @@ GENERIC_RISKY = GENERIC_ALLOWED | {
 
 
 def _modules():
-    data = tomllib.loads((ROOT / "pyproject.toml").read_text())
+    data = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     return set(data["tool"]["setuptools"]["py-modules"])
 
 

@@ -128,7 +128,7 @@ def test_non_ubuntu_or_invalid_release_fails_before_touching_apt():
 
 
 def test_workflow_retains_real_codec_and_caption_assertions():
-    workflow = (ROOT / ".github" / "workflows" / "verify.yml").read_text()
+    workflow = (ROOT / ".github" / "workflows" / "verify.yml").read_text(encoding="utf-8")
     assert "python scripts/ci/ensure_ffmpeg.py" in workflow
     assert "Verify required encoders and caption filter" in workflow
     for codec in ("libx264", "mpeg4", "aac", "subtitles"):

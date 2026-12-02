@@ -20,12 +20,12 @@ def test_single_source_maps_all_required_keys_to_both_surfaces():
     assert {item[0] for item in shortcut_map.desktop_labels()} == {
         "space", "Left", "Right", "Up", "Down", "m", "n", "p", "question",
     }
-    gtk = (ROOT / "src" / "cast_ui.py").read_text()
+    gtk = (ROOT / "src" / "cast_ui.py").read_text(encoding="utf-8")
     for item in shortcut_map.SHARED:
         assert 'add("' + item.desktop + '"' in gtk, item.desktop
     # The shortcuts action lives in the lifecycle-actions mixin after the
     # #634 split.
-    lifecycle = (ROOT / "src" / "cast_lifecycle_actions.py").read_text()
+    lifecycle = (ROOT / "src" / "cast_lifecycle_actions.py").read_text(encoding="utf-8")
     assert "shortcut_map.desktop_labels()" in lifecycle
     html = portal._page().decode("utf-8")
     assert "__SC_SHORTCUTS__" not in html

@@ -308,7 +308,7 @@ FORBIDDEN = {"play", "load", "load_media", "launch", "start_app", "stop", "pause
 
 
 def test_the_module_contains_no_receiver_control_calls():
-    tree = ast.parse(SRC.read_text())
+    tree = ast.parse(SRC.read_text(encoding="utf-8"))
     called = {node.func.attr for node in ast.walk(tree)
               if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)}
     called |= {node.func.id for node in ast.walk(tree)

@@ -144,7 +144,7 @@ def test_gtk_animation_preference_is_optional_and_changes_live():
 
 
 def test_reduced_motion_wiring_does_not_schedule_meter_animation():
-    source = (ROOT / "src" / "cast_widgets.py").read_text()
+    source = (ROOT / "src" / "cast_widgets.py").read_text(encoding="utf-8")
     assert "self._gtk_settings.connect_object(" in source
     assert "notify::gtk-enable-animations" in source
     assert "if not idle_chrome.animations_enabled(self._gtk_settings):" in source
@@ -154,7 +154,7 @@ def test_reduced_motion_wiring_does_not_schedule_meter_animation():
 
 
 def test_web_reduced_motion_uses_live_media_query():
-    source = (ROOT / "src" / "portal.py").read_text()
+    source = (ROOT / "src" / "portal.py").read_text(encoding="utf-8")
     assert "@media(prefers-reduced-motion:reduce)" in source
     assert "animation:none!important" in source
     assert "transition:none!important" in source

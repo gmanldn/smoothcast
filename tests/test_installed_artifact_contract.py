@@ -55,7 +55,7 @@ def test_wheel_declares_package_data_instead_of_checkout_asset_path():
 
 
 def test_hls_server_is_installed_as_local_python_module():
-    assert "server" in (ROOT / "pyproject.toml").read_text()
+    assert "server" in (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     assert streamer.SERVER_SCRIPT.is_file()
     assert streamer.SERVER_SCRIPT.samefile(Path(server.__file__))
     assert server.public_resource("/movie.m3u8")
@@ -86,7 +86,7 @@ def test_ci_builds_wheel_from_sdist_not_checkout_and_scrubs_desktop():
     assert "expected_modules = sorted(p.stem" in source
     assert 'metadata["tool"]["setuptools"]["py-modules"]' in source
     assert "importlib.util.find_spec(name)" in source
-    workflow = (ROOT / ".github" / "workflows" / "verify.yml").read_text()
+    workflow = (ROOT / ".github" / "workflows" / "verify.yml").read_text(encoding="utf-8")
     assert "installed-artifact:" in workflow
     assert "python scripts/ci/verify_installed_artifact.py" in workflow
     for platform in ("ubuntu-24.04", "macos-15", "windows-2025"):

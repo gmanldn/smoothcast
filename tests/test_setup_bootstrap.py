@@ -626,7 +626,7 @@ class SetupContractTests(unittest.TestCase):
             self.assertEqual(list(app.parent.glob(".smoothcast-app-backup-*")), [])
             script = app / "Contents" / "MacOS" / "SmoothCast"
             self.assertTrue(script.is_file())
-            self.assertIn(str(ROOT / "sc.py"), script.read_text())
+            self.assertIn(str(ROOT / "sc.py"), script.read_text(encoding="utf-8"))
             # Windows does not expose POSIX executable mode bits for files.
             if os.name != "nt":
                 self.assertTrue(script.stat().st_mode & 0o111)
@@ -732,13 +732,13 @@ class SetupContractTests(unittest.TestCase):
             self.assertFalse(streamer.Session().used_software_fallback)
 
     def test_canonical_launcher_delegates_to_shared_bootstrap(self):
-        script = (ROOT / "sc.py").read_text()
+        script = (ROOT / "sc.py").read_text(encoding="utf-8")
         self.assertTrue(script.startswith("#!/usr/bin/env python3\n"))
         self.assertIn('str(SETUP / "bootstrap.py")', script)
         self.assertIn("launch.runtime_ready()", script)
         self.assertIn("launch.main(args)", script)
         self.assertIn('"install_desktop.py"', script)
-        wrapper = (ROOT / "smoothcast").read_text()
+        wrapper = (ROOT / "smoothcast").read_text(encoding="utf-8")
         self.assertIn("from sc import main", wrapper)
         self.assertNotIn("def _bootstrap", wrapper)
 

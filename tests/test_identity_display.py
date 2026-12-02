@@ -40,9 +40,9 @@ def test_label_marks_missing_revision_unknown_instead_of_inventing_identity():
 def _install(tmp_path, *, date="2026-11-28 1950", sha=SHA):
     (tmp_path / "src").mkdir()
     (tmp_path / "src" / ".smoothcast-build").write_text(sha + "\n" + (date + "\n" if date else ""))
-    (tmp_path / "src" / "version.py").write_text((ROOT / "src" / "version.py").read_text())
+    (tmp_path / "src" / "version.py").write_text((ROOT / "src" / "version.py").read_text(encoding="utf-8"))
     for name in ("commit_identity.py",):
-        (tmp_path / "src" / name).write_text((ROOT / "src" / name).read_text())
+        (tmp_path / "src" / name).write_text((ROOT / "src" / name).read_text(encoding="utf-8"))
     return tmp_path
 
 
