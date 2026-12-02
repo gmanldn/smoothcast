@@ -29,18 +29,26 @@ def route(handler, method: str, path: str) -> bool:
     # POST is throttled by the caller's route gate; GET reaches this module first.
     if method == "GET" and policy.throttle and handler._throttle(policy.throttle):
         return True
+    handler._body_cache = handler._body() if method == "POST" else {}
+    if handler._body_cache.get("action") == "diagnostics":
+        import portal_host_maintenance
+        portal_host_maintenance.diagnostics_response(handler)
+        return True
     runner = getattr(handler.server, "update_runner", None)
     if runner is None:
         handler._error(503, "Updates are not available on this install")
         return True
     host = _is_host(handler)
     if method == "GET":
-        handler._send(200, {"ok": True, "can_start": host, **runner.snapshot()})
+        import portal_host_maintenance
+        handler._send(200, {"ok": True, "can_start": host,
+                            "notes": portal_host_maintenance.release_notes(),
+                            **runner.snapshot()})
         return True
+    body = handler._body_cache
     if not host:
         handler._error(403, "Only the computer running SmoothCast can update it")
         return True
-    body = handler._body()
     if body.get("action") == "check":
         import task_runtime
         rt = task_runtime.shared()

@@ -560,4 +560,6 @@ def web_overview_html() -> str:
             f'<section class="preference-map" aria-label="{escape(page)} preferences">'
             f"<h4>{escape(page)}</h4><ul>{details}</ul></section>"
         )
-    return "".join(sections) + host_controls_html() + host_local_html()
+    import portal_host_maintenance  # deferred: keeps this module import-light
+    return ("".join(sections) + host_controls_html() + portal_host_maintenance.panel_html()
+            + host_local_html())
