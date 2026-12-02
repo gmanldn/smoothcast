@@ -299,3 +299,32 @@ def pytest_make_collect_report(collector):
            ("No module named 'gi'", "No module named '_gi'", "cannot import name '_gi'")):
         report.outcome = "skipped"
         report.longrepr = (str(getattr(collector, "path", collector.name)), 0, f"Skipped: {_GTK_SKIP_REASON}")
+
+
+@pytest.fixture(autouse=True)
+def _node_scripts_from_files_on_windows(monkeypatch):
+    """Windows runners hang when node reads its program from a pipe (``node -`` / ``-e``).
+
+    Run piped programs from a temp file with stdin closed instead; behaviour is identical.
+    """
+    if sys.platform != "win32":
+        return
+    import subprocess as _sp
+
+    real_run = _sp.run
+
+    def run(args, *a, **kw):
+        if (isinstance(args, (list, tuple)) and len(args) >= 2 and args[0] == "node"
+                and args[1] == "-" and kw.get("input") is not None):
+            source = kw.pop("input")
+            if isinstance(source, bytes):
+                source = source.decode("utf-8")
+            with tempfile.TemporaryDirectory() as directory:
+                script = os.path.join(directory, "script.js")
+                with open(script, "w", encoding="utf-8", newline="\n") as handle:
+                    handle.write(source)
+                kw["stdin"] = _sp.DEVNULL
+                return real_run(["node", script, *args[2:]], *a, **kw)
+        return real_run(args, *a, **kw)
+
+    monkeypatch.setattr(_sp, "run", run)
