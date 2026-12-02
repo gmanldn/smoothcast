@@ -26,7 +26,9 @@ def test_find_section_is_labelled_and_announces_results():
     assert 'id="findStatus" class="muted" role="status" aria-live="polite"' in html
     assert 'href="#findPanel"' in html and 'id="findResults"' in html
     # actions go through the existing authenticated, CSRF-protected post helper
-    assert 'post("/api/action",{action:"queue_add_key",key:it.id})' in html
+    # and carry the same revision/command fence as every other queue edit (#414)
+    assert 'post("/api/action",{action:"queue_add_key",key:it.id,queue_revision:queueRevision,' in html
+    assert 'queue_command_id:"qa"+Date.now().toString(36)' in html
     # stale searches are cancelled and typing is debounced
     assert "source.close()" in html and "controller.abort()" in html and "setTimeout(run,120)" in html
     # all result text is inserted with textContent, never innerHTML
@@ -91,16 +93,30 @@ def test_queue_add_key_refuses_unknown_remote_and_escaped_paths(tmp_path):
 def test_queue_add_key_over_http_validates_key_and_requires_session():
     harness = RoomHarness(count=1)
     try:
-        body = {"action": "queue_add_key", "key": "qh:" + "a" * 32}
+        key = "qh:" + "a" * 32
+        body = {"action": "queue_add_key", "key": key}
         status, _, _ = harness.request("POST", "/api/action", body)
         assert status in (401, 403)
         guest = harness.login("Alice")
         for bad in ("../etc/passwd", "qh:short", 5, None, "qh:" + "G" * 32):
             status, reply, _ = guest.action({"action": "queue_add_key", "key": bad})
             assert status == 400, bad
-        status, reply, _ = guest.action(body)
+        # The add is fenced like every other queue edit: a command ID and the
+        # revision the client saw are required before dispatch (#414).
+        for missing in ({}, {"queue_revision": 0}, {"queue_command_id": "kq-add-1"}):
+            status, _, _ = guest.action({**body, **missing})
+            assert status == 400, missing
+        command = {**body, "queue_revision": 0, "queue_command_id": "kq-add-1"}
+        status, reply, _ = guest.action(command)
         assert status == 202
-        assert harness.calls[-1][0] == "queue_add_key" and harness.calls[-1][1]["key"] == body["key"]
+        assert harness.calls[-1][0] == "queue_add_key" and harness.calls[-1][1]["key"] == key
+        # An identical retry replays the receipt without a second enqueue.
+        status, replay, _ = guest.action(command)
+        assert status == 202 and replay == reply
+        assert [action for action, _ in harness.calls].count("queue_add_key") == 1
+        # The same command ID carrying different data is refused.
+        status, _, _ = guest.action({**command, "key": "qh:" + "b" * 32})
+        assert status == 409
     finally:
         harness.close()
 
