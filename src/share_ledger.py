@@ -15,11 +15,12 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 from pathlib import Path
 import threading
 import time
 from typing import Callable
+
+import store
 
 VERSION = 1
 MAX_ENTRIES = 500
@@ -60,10 +61,7 @@ class ShareLedger:
             return
         except (OSError, ValueError):
             # Keep the unreadable file for inspection instead of overwriting it.
-            try:
-                os.replace(self.path, self.path.with_name(FILE_NAME + ".bad"))
-            except OSError:
-                pass
+            store.quarantine(self.path, ".bad")
             return
         if not isinstance(raw, dict) or raw.get("version") != VERSION:
             return
@@ -121,16 +119,8 @@ class ShareLedger:
             self._wants = dict(keep)
         raw = json.dumps({"version": VERSION, "entries": entries, "wants": self._wants},
                          separators=(",", ":")).encode("utf-8")
-        temp = self.path.with_name(FILE_NAME + ".tmp")
         try:
-            fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC
-                         | getattr(os, "O_NOFOLLOW", 0), 0o600)
-            try:
-                os.write(fd, raw)
-                os.fsync(fd)
-            finally:
-                os.close(fd)
-            os.replace(temp, self.path)
+            store.replace_bytes(self.path, raw, durable=True)
         except OSError:
             pass  # History is a convenience; never fail an upload over it.
 

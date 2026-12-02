@@ -16,8 +16,10 @@ PATTERN = re.compile(
     r"|import (fcntl|pwd|grp|termios|resource)|from (fcntl|pwd|grp|termios|resource) import)\b")
 
 BASELINE = {
-    "cache_policy.py": 4, "cache_privacy.py": 3, "config_control.py": 2, "library_index.py": 1,
+    "cache_policy.py": 4, "cache_privacy.py": 2, "config_control.py": 2, "library_index.py": 1,
     "link_acquisition.py": 11, "portal_uploads.py": 1, "room_checkpoint.py": 2, "startup_cleanup.py": 3,
+    # Owner check on the update receipt runs only after `os.name != "nt"` (#1975).
+    "update_installed.py": 1,
 }
 
 

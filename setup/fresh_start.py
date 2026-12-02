@@ -91,6 +91,7 @@ def reap_helpers(src_dir: Path, *, keep_streaming: bool):
         result = subprocess.run(
             [sys.executable, "-c", code, "1" if keep_streaming else "0"],
             cwd=src_dir, capture_output=True, text=True, check=True,
+            encoding="utf-8", errors="replace",
         )
     except subprocess.CalledProcessError as exc:
         raise RuntimeError((exc.stderr or "").strip() or str(exc)) from exc
