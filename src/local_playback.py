@@ -86,7 +86,7 @@ class LocalPlayback:
         detail = ""
         if self.log_path is not None:
             try:
-                lines = self.log_path.read_text(errors="replace").strip().splitlines()
+                lines = self.log_path.read_text(encoding="utf-8", errors="replace").strip().splitlines()
                 detail = " | ".join(line.strip() for line in lines[-tail_lines:])
             except OSError:
                 detail = ""
