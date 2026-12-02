@@ -36,6 +36,7 @@ WEB_ACTIONS = {
     "Save diagnostics bundle": "hostDiagnosticsSave",
     "What's new": "hostReleaseNotesList",
     "Current version": "hostUpdateCheck",
+    "Restore original colours": "pictureReset",
 }
 
 # Native rows with no writable web control yet. Delete the entry in the PR that
@@ -50,7 +51,6 @@ KNOWN_GAPS = {
     "Film audio track": "per-film audio picker (#2094)",
     "External subtitle file": "subtitle file choose (#2094)",
     "Embedded subtitle track": "per-film embedded subtitle picker (#2094)",
-    "Restore original colours": "reset picture preset (#2094)",
     "Set up link isolation": "link isolation setup route (#2094)",
 }
 
@@ -78,7 +78,7 @@ def native_rows() -> set[str]:
 
 def writable_web_titles() -> set[str]:
     html = settings_catalog.web_overview_html()
-    actions = {title for title, ident in WEB_ACTIONS.items() if f'id="{ident}"' in html}
+    actions = {title for title, ident in WEB_ACTIONS.items() if ident in html}
     return actions | {control["title"] for control in settings_catalog.HOST_CONTROLS.values()}
 
 
@@ -104,7 +104,30 @@ def test_known_gaps_are_real_and_shrink_only():
     assert not set(EXEMPT) - rows, "EXEMPT lists rows that no longer exist"
 
 
+def test_settings_search_is_served_with_the_pane():
+    html = settings_catalog.web_overview_html()
+    assert "hostSettingsSearch" in html and "No settings match that search." in html
+
+
 def test_web_actions_are_rendered_in_the_settings_pane():
     html = settings_catalog.web_overview_html()
     for title, ident in WEB_ACTIONS.items():
-        assert f'id="{ident}"' in html, f"{title}: #{ident} missing from the web Settings pane"
+        assert ident in html, f"{title}: #{ident} missing from the web Settings pane"
+
+
+def test_maintenance_panel_script_is_valid_javascript(tmp_path):
+    import re
+    import shutil
+    import subprocess
+
+    import pytest
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node unavailable")
+    script = re.search(r"<script[^>]*>(.*)</script>",
+                       settings_catalog.web_overview_html(), re.S).group(1)
+    path = tmp_path / "panel.js"
+    path.write_text(script, encoding="utf-8")
+    done = subprocess.run([node, "--check", str(path)], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr

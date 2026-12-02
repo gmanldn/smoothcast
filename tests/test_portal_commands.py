@@ -979,3 +979,36 @@ def test_audio_delay_target_prefers_the_playing_film_over_the_selection():
     window.media = None
     window._preview_path = "/media/preview.mkv"
     assert commands.audio_delay_target(window) == "/media/preview.mkv"
+
+
+def test_parse_envelope_accepts_picture_reset_only_when_true():
+    body = {"client_id": "phone", "command_id": "cmd", "expected_session_id": SESSION,
+            "expected_revision": 2, "action": "picture", "payload": {"reset": True}}
+    assert commands.parse_envelope(body).payload == {"reset": True}
+    body["payload"] = {"reset": "yes"}
+    with pytest.raises(commands.CommandError):
+        commands.parse_envelope(body)
+
+
+def test_reset_picture_drops_only_the_current_films_preset(monkeypatch):
+    from types import SimpleNamespace
+
+    import av_picture_choice
+
+    saved = []
+    monkeypatch.setattr(av_picture_choice, "save_config", lambda cfg: saved.append(dict(cfg)))
+    restarted = []
+    w = SimpleNamespace(
+        _syncing=False, external=False, busy=False,
+        media=SimpleNamespace(path="/m/a.mkv", duration=60.0),
+        session=SimpleNamespace(state=SimpleNamespace(file="/m/a.mkv"), mode="hls"),
+        cfg={"picture_by_file": {"/m/a.mkv": {"picture_hue": 30.0}, "/m/b.mkv": {"picture_hue": 5.0}}},
+        tracker=SimpleNamespace(value=lambda: 12.0, device_update=lambda *a: None),
+        _refresh_controls=lambda: None, toast=lambda *_: None,
+        _restart_at=lambda session, position: restarted.append(position))
+    assert av_picture_choice.reset_picture(w) is True
+    assert w.cfg["picture_by_file"] == {"/m/b.mkv": {"picture_hue": 5.0}} and restarted == [12.0]
+    w.busy = False
+    assert av_picture_choice.reset_picture(w) is True and restarted == [12.0]  # already original: no restart
+    w.session.mode = "dlna"
+    assert av_picture_choice.reset_picture(w) is False
