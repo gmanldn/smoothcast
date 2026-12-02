@@ -55,7 +55,6 @@ PLAYER_ACTIONS = {
 # Native rows with no writable web control yet. Delete the entry in the PR that
 # closes the gap. Never add one: new desktop rows must ship with a web control.
 KNOWN_GAPS = {
-    "Look up external video duration": "read-only listing only (#2094)",
 }
 
 
