@@ -128,7 +128,11 @@ def dispatch(w, operation: str, payload: dict, *,
         if cancelled.is_set():
             return False
         try:
-            result.append(w._portal_handle(operation, payload))
+            if operation == "host_folders":
+                import portal_host_folders
+                result.append(portal_host_folders.apply(w, payload))
+            else:
+                result.append(w._portal_handle(operation, payload))
         except Exception as exc:  # noqa: BLE001 - any handler failure is returned to the waiting caller
             result.append(exc)
         finally:

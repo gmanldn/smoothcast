@@ -1,0 +1,128 @@
+"""Host-only folder browser and folder settings for the web Settings pane (#2094)."""
+from __future__ import annotations
+
+import os
+from types import SimpleNamespace
+
+import pytest
+
+import portal_host_folders as hf
+from portal_errors import PortalRequestError
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    base = tmp_path / "home"
+    (base / "Films" / "Action").mkdir(parents=True)
+    (base / "Music").mkdir()
+    (base / ".secret").mkdir()
+    (base / "notes.txt").write_text("x")
+    monkeypatch.setattr(hf.paths, "home", lambda: base)
+    monkeypatch.setattr(hf, "_MOUNT_ROOTS", ())
+    return base.resolve()
+
+
+def test_browse_lists_only_visible_folders_inside_roots(home):
+    top = hf.browse(None)
+    assert top["path"] == str(home) and top["parent"] is None
+    assert [f["name"] for f in top["folders"]] == ["Films", "Music"]
+    inner = hf.browse(str(home / "Films"))
+    assert inner["parent"] == str(home) and [f["name"] for f in inner["folders"]] == ["Action"]
+
+
+def test_browse_refuses_outside_roots_files_and_links(home, tmp_path):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    os.symlink(outside, home / "escape")
+    for bad in (str(outside), "/etc", "relative", str(home / "notes.txt"), "", "a\0b", 7):
+        with pytest.raises(hf.FolderError):
+            hf.resolve_allowed(bad)
+    assert "escape" not in [f["name"] for f in hf.browse(None)["folders"]]
+    with pytest.raises(hf.FolderError):
+        hf.resolve_allowed(str(home / "escape"))
+
+
+class _Server:
+    def __init__(self, host=True):
+        self.host = host
+
+    def session_key_is_host(self, key):
+        return self.host
+
+
+def _window(home, host=True):
+    saved = []
+    changed = []
+    w = SimpleNamespace(cfg={}, _portal=SimpleNamespace(server=_Server(host)),
+                        on_library_folders_changed=changed.append)
+    return w, saved, changed
+
+
+def _call(w, **payload):
+    return hf.apply(w, {"_portal_auth_key": "k", **payload})
+
+
+def test_library_folder_lifecycle(home, monkeypatch):
+    import cast_widgets
+    saves = []
+    monkeypatch.setattr(cast_widgets, "save_config", lambda cfg: saves.append(dict(cfg)))
+    w, _, changed = _window(home)
+    state = _call(w, op="library_add", path=str(home / "Films"), label="Movies", kind="video")
+    (folder,) = state["library"]
+    assert folder["label"] == "Movies" and folder["kind"] == "video" and folder["shared"] is True
+    state = _call(w, op="library_update", id=folder["id"], shared=False, label="Cinema")
+    assert state["library"][0]["shared"] is False and state["library"][0]["label"] == "Cinema"
+    state = _call(w, op="library_remove", id=folder["id"])
+    assert state["library"] == [] and len(changed) == 3 and len(saves) == 3
+    with pytest.raises(PortalRequestError) as gone:
+        _call(w, op="library_remove", id=folder["id"])
+    assert gone.value.status == 400
+
+
+def test_library_rejects_home_itself_outside_paths_and_bad_share_flag(home, monkeypatch):
+    import cast_widgets
+    monkeypatch.setattr(cast_widgets, "save_config", lambda cfg: None)
+    w, _, _ = _window(home)
+    for path in (str(home), "/etc"):
+        with pytest.raises(PortalRequestError) as refused:
+            _call(w, op="library_add", path=path)
+        assert refused.value.status == 400
+    state = _call(w, op="library_add", path=str(home / "Music"))
+    with pytest.raises(PortalRequestError):
+        _call(w, op="library_update", id=state["library"][0]["id"], shared="yes")
+
+
+def test_subtitle_search_folders_add_and_remove(home, monkeypatch):
+    import cast_widgets
+    monkeypatch.setattr(cast_widgets, "save_config", lambda cfg: None)
+    w, _, _ = _window(home)
+    state = _call(w, op="subtitle_add", path=str(home / "Music"))
+    assert state["subtitle"] == [str(home / "Music")]
+    assert _call(w, op="subtitle_add", path=str(home / "Music"))["subtitle"] == [str(home / "Music")]
+    assert _call(w, op="subtitle_remove", path=str(home / "Music"))["subtitle"] == []
+
+
+def test_storage_folder_set_and_reset(home, monkeypatch):
+    import cast_widgets
+    import storage_folder
+    monkeypatch.setattr(cast_widgets, "save_config", lambda cfg: None)
+    monkeypatch.setattr(storage_folder, "configured", lambda root, **kw: None)
+    w, _, _ = _window(home)
+    _call(w, op="storage_set", path=str(home / "Music"))
+    assert w.cfg[storage_folder.CONFIG_KEY] == str(home / "Music")
+    _call(w, op="storage_reset")
+    assert storage_folder.CONFIG_KEY not in w.cfg
+
+
+def test_guest_and_unknown_operations_are_refused_without_mutation(home):
+    guest, _, _ = _window(home, host=False)
+    with pytest.raises(PortalRequestError) as denied:
+        _call(guest, op="library_add", path=str(home / "Films"))
+    assert denied.value.status == 403 and guest.cfg == {}
+    host, _, _ = _window(home)
+    with pytest.raises(PortalRequestError) as unknown:
+        _call(host, op="format_disk")
+    assert unknown.value.status == 400 and host.cfg == {}
+    anonymous = SimpleNamespace(cfg={}, _portal=None)
+    with pytest.raises(PortalRequestError):
+        hf.apply(anonymous, {"op": "state"})

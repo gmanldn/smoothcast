@@ -91,6 +91,41 @@ def link_setup_response(handler) -> None:
         handler._error(result["status"], result["error"])
 
 
+def browse_response(handler) -> None:
+    """Answer ``POST /api/update {action: browse, path}``: sub-folders, host session only."""
+    if not _is_host(handler):
+        handler._error(403, "Only the host computer can use this")
+        return
+    import portal_host_folders
+    try:
+        handler._send(200, {"ok": True, **portal_host_folders.browse(handler._body_cache.get("path"))})
+    except portal_host_folders.FolderError as exc:
+        handler._error(400, str(exc))
+
+
+def folders_response(handler) -> None:
+    """Answer ``POST /api/update {action: folders, op, ...}`` through the app owner."""
+    if not _is_host(handler):
+        handler._error(403, "Only the host computer can use this")
+        return
+    from portal_errors import PortalRequestError
+    body = handler._body_cache
+    payload = {k: body[k] for k in ("op", "id", "path", "label", "kind", "shared") if k in body}
+    payload["_portal_auth_key"] = handler.server._session_key(handler._cookie_token() or "")
+    try:
+        handler._send(200, {"ok": True, **handler.server.dispatch("host_folders", payload)})
+    except PortalRequestError as exc:
+        handler._error(exc.status, str(exc))
+
+
+ACTIONS = {
+    "link_setup": "link_setup_response",
+    "diagnostics": "diagnostics_response",
+    "browse": "browse_response",
+    "folders": "folders_response",
+}
+
+
 def diagnostics_response(handler) -> None:
     """Answer ``POST /api/update {action: diagnostics}`` for the host session only."""
     if not _is_host(handler):

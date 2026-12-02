@@ -1,0 +1,104 @@
+"""Host-only folder editors for the web Settings pane (#2094).
+
+Markup and script served inside the settings catalogue. Folder names and paths
+reach the page only after the host session asks for them, and are always
+written with ``textContent``.
+"""
+from __future__ import annotations
+
+
+def panel_html() -> str:
+    return _PANEL
+
+
+_PANEL = r"""<section id="hostFolders" class="preference-map" hidden aria-labelledby="hostFoldersHeading">
+<h4 id="hostFoldersHeading">Folders on the SmoothCast computer</h4>
+<p class="field-hint">Choose folders from the computer's own disks. Files are never removed by changing a folder here.</p>
+<section aria-label="Library folders settings"><h5>Library folders</h5>
+<p class="field-hint">Folders SmoothCast indexes on this computer. Shared folders can be searched and played from every device in the house.</p>
+<ul id="hostLibraryList" class="host-folder-list"></ul>
+<button id="hostLibraryAdd" type="button" class="secondary">Add folder…</button></section>
+<section aria-label="Subtitle search folders settings"><h5>Search other folders for subtitles</h5>
+<p class="field-hint">When Auto finds no sidecar next to the film, look in these folders. Nothing is downloaded.</p>
+<ul id="hostSubtitleList" class="host-folder-list"></ul>
+<button id="hostSubtitleAdd" type="button" class="secondary">Add folder…</button></section>
+<section aria-label="Storage folder settings"><h5>Buffering &amp; upload storage</h5>
+<p class="field-hint">Where the room keeps guest uploads and progressive-cast buffers.</p>
+<p id="hostStorageCurrent" class="field-hint"></p>
+<button id="hostStorageChoose" type="button" class="secondary">Choose folder…</button>
+<button id="hostStorageReset" type="button" class="secondary">Reset to default</button></section>
+<p id="hostFoldersStatus" class="field-hint" role="status" aria-live="polite"></p>
+<dialog id="hostFolderBrowser" aria-labelledby="hostFolderBrowserTitle">
+<h4 id="hostFolderBrowserTitle">Choose a folder</h4>
+<p id="hostFolderBrowserPath" class="field-hint"></p>
+<div id="hostFolderRoots"></div>
+<button id="hostFolderUp" type="button" class="secondary">Up one level</button>
+<ul id="hostFolderEntries" class="host-folder-list"></ul>
+<p id="hostFolderBrowserMsg" class="field-hint" role="status"></p>
+<div><button id="hostFolderUse" type="button">Use this folder</button>
+<button id="hostFolderCancel" type="button" class="secondary">Cancel</button></div>
+</dialog>
+<script type="text/javascript">
+(()=>{
+const gate=document.getElementById("hostSettingsControls"),box=document.getElementById("hostFolders");
+if(!gate||!box)return;
+const byId=id=>document.getElementById(id),status=byId("hostFoldersStatus"),dlg=byId("hostFolderBrowser");
+const KIND_LABELS={auto:"Auto",video:"Films & TV",music:"Music",photos:"Photos & home video"};
+let loaded=false,onPick=null,here=null,parent=null;
+const call=body=>post("/api/update",body);
+function el(tag,text,cls){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n}
+function button(text,handler,cls){const b=el("button",text,cls||"secondary");b.type="button";b.addEventListener("click",handler);return b}
+async function run(body,done){
+  status.textContent="Saving…";
+  try{const d=await call(body);render(d);status.textContent=done||"Saved on this computer."}
+  catch(error){status.textContent=error.message||"Could not change that folder."}
+}
+function render(d){
+  const lib=byId("hostLibraryList");lib.replaceChildren();
+  if(!d.library.length)lib.append(el("li","No library folders yet. Add the folders that hold your films, shows and music.","empty"));
+  for(const f of d.library){
+    const li=el("li");li.append(el("strong",f.path));
+    const name=el("input");name.type="text";name.maxLength=40;name.value=f.label;name.setAttribute("aria-label","Name for "+f.path);
+    name.addEventListener("change",()=>run({action:"folders",op:"library_update",id:f.id,label:name.value}));
+    const kind=el("select");kind.setAttribute("aria-label","Contains, "+f.label);
+    for(const k of d.library_kinds){const o=el("option",KIND_LABELS[k]||k);o.value=k;o.selected=k===f.kind;kind.append(o)}
+    kind.addEventListener("change",()=>run({action:"folders",op:"library_update",id:f.id,kind:kind.value}));
+    const share=el("input");share.type="checkbox";share.checked=f.shared;share.setAttribute("aria-label","Share "+f.label+" with the house");
+    share.addEventListener("change",()=>run({action:"folders",op:"library_update",id:f.id,shared:share.checked}));
+    const shareLabel=el("label");shareLabel.append(share," Share with the house");
+    li.append(name,kind,shareLabel,button("Stop indexing this folder",()=>{
+      if(confirm("Stop indexing “"+f.label+"”? Its entries disappear from house search. Files are kept."))run({action:"folders",op:"library_remove",id:f.id})}));
+    lib.append(li);
+  }
+  const sub=byId("hostSubtitleList");sub.replaceChildren();
+  if(!d.subtitle.length)sub.append(el("li","No extra folders. Auto only looks next to each film.","empty"));
+  for(const path of d.subtitle){const li=el("li");li.append(el("span",path),button("Remove",()=>run({action:"folders",op:"subtitle_remove",path})));sub.append(li)}
+  byId("hostStorageCurrent").textContent="Current: "+d.storage.path+(d.storage.custom?"":" (default)");
+  byId("hostStorageReset").disabled=!d.storage.custom;
+}
+async function listFolder(path){
+  const msg=byId("hostFolderBrowserMsg");msg.textContent="Loading…";
+  try{
+    const d=await call({action:"browse",path});
+    here=d.path;parent=d.parent;byId("hostFolderBrowserPath").textContent=d.path;byId("hostFolderUp").disabled=!d.parent;
+    byId("hostFolderRoots").replaceChildren(...d.roots.map(r=>button(r.name,()=>listFolder(r.path))));
+    byId("hostFolderEntries").replaceChildren(...d.folders.map(f=>{const li=el("li");li.append(button(f.name,()=>listFolder(f.path)));return li}));
+    msg.textContent=d.folders.length?(d.truncated?"Showing the first folders only.":""):"No sub-folders here.";
+  }catch(error){msg.textContent=error.message||"Could not list that folder."}
+}
+function choose(title,handler){onPick=handler;byId("hostFolderBrowserTitle").textContent=title;dlg.showModal();void listFolder(here)}
+byId("hostFolderUp").addEventListener("click",()=>{if(parent)void listFolder(parent)});
+byId("hostFolderCancel").addEventListener("click",()=>dlg.close());
+byId("hostFolderUse").addEventListener("click",()=>{const pick=onPick,path=here;dlg.close();if(pick&&path)pick(path)});
+byId("hostLibraryAdd").addEventListener("click",()=>choose("Choose a library folder",path=>run({action:"folders",op:"library_add",path})));
+byId("hostSubtitleAdd").addEventListener("click",()=>choose("Choose a subtitle search folder",path=>run({action:"folders",op:"subtitle_add",path})));
+byId("hostStorageChoose").addEventListener("click",()=>choose("Choose buffering & upload storage folder",path=>run({action:"folders",op:"storage_set",path},"Storage folder updated.")));
+byId("hostStorageReset").addEventListener("click",()=>run({action:"folders",op:"storage_reset"},"Storage folder reset to default."));
+async function sync(){
+  box.hidden=gate.hidden;
+  if(gate.hidden||loaded)return;loaded=true;
+  try{render(await call({action:"folders",op:"state"}))}catch(error){loaded=false;status.textContent=error.message||"Folders are unavailable."}
+}
+new MutationObserver(sync).observe(gate,{attributes:true,attributeFilter:["hidden"]});sync();
+})();
+</script></section>"""

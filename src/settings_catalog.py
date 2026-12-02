@@ -372,15 +372,15 @@ HOST_LOCAL_ONLY: dict[str, dict[str, str]] = {
     },
     "library_folders": {
         "title": "Library folders",
-        "reason": "Host filesystem folders are not exposed to the browser.",
+        "reason": "Edited by the host in the Folders section; guests never see paths.",
     },
     "storage_folder": {
         "title": "Buffering & upload storage",
-        "reason": "The host folder for guest uploads and progressive buffers is not exposed to the browser.",
+        "reason": "Edited by the host in the Folders section; guests never see paths.",
     },
     "subtitle_search_folders": {
         "title": "Subtitle search folders",
-        "reason": "Host filesystem folders are not exposed to the browser.",
+        "reason": "Edited by the host in the Folders section; guests never see paths.",
     },
     "sleep_fade_seconds": {
         "title": "Sleep timer fade",
@@ -560,6 +560,7 @@ def web_overview_html() -> str:
             f'<section class="preference-map" aria-label="{escape(page)} preferences">'
             f"<h4>{escape(page)}</h4><ul>{details}</ul></section>"
         )
-    import portal_host_maintenance  # deferred: keeps this module import-light
-    return ("".join(sections) + host_controls_html() + portal_host_maintenance.panel_html()
-            + host_local_html())
+    import portal_host_folders_panel  # deferred: keeps this module import-light
+    import portal_host_maintenance
+    return ("".join(sections) + host_controls_html() + portal_host_folders_panel.panel_html()
+            + portal_host_maintenance.panel_html() + host_local_html())

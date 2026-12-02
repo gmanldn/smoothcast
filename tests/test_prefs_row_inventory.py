@@ -36,6 +36,11 @@ WEB_ACTIONS = {
     "Save diagnostics bundle": "hostDiagnosticsSave",
     "What's new": "hostReleaseNotesList",
     "Current version": "hostUpdateCheck",
+    "Name": "hostLibraryList",
+    "Contains": "hostLibraryList",
+    "Stop indexing this folder": "hostLibraryList",
+    "Search other folders": "hostSubtitleAdd",
+    "Buffering & upload storage": "hostStorageChoose",
     "Set up link isolation": "hostLinkSetup",
     "Restore original colours": "pictureReset",
 }
@@ -44,11 +49,6 @@ WEB_ACTIONS = {
 # closes the gap. Never add one: new desktop rows must ship with a web control.
 KNOWN_GAPS = {
     "Look up external video duration": "read-only listing only (#2094)",
-    "Buffering & upload storage": "folder picker, host-only directory browser (#2094)",
-    "Search other folders": "subtitle search folder add/remove (#2094)",
-    "Name": "library folder rename (#2094)",
-    "Contains": "library folder kind (#2094)",
-    "Stop indexing this folder": "library folder removal (#2094)",
     "Film audio track": "per-film audio picker (#2094)",
     "External subtitle file": "subtitle file choose (#2094)",
     "Embedded subtitle track": "per-film embedded subtitle picker (#2094)",
@@ -115,7 +115,7 @@ def test_web_actions_are_rendered_in_the_settings_pane():
         assert ident in html, f"{title}: #{ident} missing from the web Settings pane"
 
 
-def test_maintenance_panel_script_is_valid_javascript(tmp_path):
+def test_settings_panel_scripts_are_valid_javascript(tmp_path):
     import re
     import shutil
     import subprocess
@@ -125,9 +125,10 @@ def test_maintenance_panel_script_is_valid_javascript(tmp_path):
     node = shutil.which("node")
     if node is None:
         pytest.skip("node unavailable")
-    script = re.search(r"<script[^>]*>(.*)</script>",
-                       settings_catalog.web_overview_html(), re.S).group(1)
-    path = tmp_path / "panel.js"
-    path.write_text(script, encoding="utf-8")
-    done = subprocess.run([node, "--check", str(path)], capture_output=True, text=True)
-    assert done.returncode == 0, done.stderr
+    scripts = re.findall(r"<script[^>]*>(.*?)</script>", settings_catalog.web_overview_html(), re.S)
+    assert len(scripts) >= 2, "folder and maintenance panels each ship a script"
+    for index, script in enumerate(scripts):
+        path = tmp_path / f"panel{index}.js"
+        path.write_text(script, encoding="utf-8")
+        done = subprocess.run([node, "--check", str(path)], capture_output=True, text=True)
+        assert done.returncode == 0, done.stderr
