@@ -101,13 +101,16 @@ class StartDirectConfirmationTests(unittest.TestCase):
                  mock.patch.object(streamer.time, "sleep"), \
                  mock.patch.object(streamer.castctl, "info",
                                    return_value={"player_state": "PLAYING",
-                                                 "title": "Film"}) as info, \
+                                                 "title": "Film",
+                                                 "content_id": "http://host:9000/movie.mp4"}) as info, \
                  mock.patch.object(streamer.subprocess, "Popen",
                                    return_value=_fake_caster(code=0)):
                 session.start_direct(
                     self._media(root), device="TV", title="Film",
                     subs_file=None, subs_disabled=True)
             self.assertIsNotNone(session.state)
+            self.assertEqual(session.state.direct_content_id, "http://host:9000/movie.mp4")
+            self.assertEqual(session._smoothcast_direct_content_id, session.state.direct_content_id)
             self.assertEqual(info.call_args.args[0], "TV")
 
     def test_start_direct_fails_when_the_receiver_never_confirms(self):

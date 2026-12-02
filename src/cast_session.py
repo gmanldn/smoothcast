@@ -866,8 +866,8 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
                     current = finite_seconds(info.get("current_time"))
             except (OSError, TypeError, ValueError, OverflowError):
                 current = None
-            if session.mode == "direct" and not playback_state.direct_session_matches(
-                info, state.title,
+            if session.mode == "direct" and not playback_state.direct_owned_matches(
+                info, state.title, state.direct_content_id,
             ):
                 return None, 0.0, info
             if session.mode == "transcode" and (
@@ -888,8 +888,8 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
                 return  # User changed the target or started a different cast.
             media, current, info = result
             if media is None or (
-                session.mode == "direct" and not playback_state.direct_session_matches(
-                    info, state.title,
+                session.mode == "direct" and not playback_state.direct_owned_matches(
+                    info, state.title, state.direct_content_id,
                 )
             ) or (
                 session.mode == "transcode" and not playback_state.hls_session_matches(
@@ -905,9 +905,7 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
                 return
             # Expose controls only after receiver identity is confirmed.
             if session.mode == "direct":
-                content_id = str((info or {}).get("content_id") or "").strip()
-                if content_id:
-                    session._smoothcast_direct_content_id = content_id
+                session._smoothcast_direct_content_id = state.direct_content_id
             self.session = session
             self.external = False
             self.now_playing = state.file

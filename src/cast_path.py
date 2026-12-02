@@ -385,17 +385,8 @@ class CastPathMixin:
                                 "Cast cancelled before the HLS fallback started.")
                         session = streamer.Session()
                     else:
-                        if outcome == "accepted":
-                            # Retain the exact receiver URL so later Stop can be
-                            # fenced against another app taking over the dongle.
-                            try:
-                                observed = castctl.info(device, timeout=2)
-                            except (OSError, ValueError, TypeError, TimeoutError):
-                                observed = None
-                            content_id = str((observed or {}).get("content_id") or "").strip()
-                            if (content_id and playback_state.direct_session_matches(
-                                    observed, title)):
-                                session._smoothcast_direct_content_id = content_id
+                        # The LOAD confirmation recorded the content identity.
+                        # Never rebind it from a later title-only status sample.
                         stop_if_cancelled_after_start()
                         if outcome == "accepted" and receiver_key:
                             learned.record(receiver_key, codec_key, "direct", True)

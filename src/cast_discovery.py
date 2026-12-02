@@ -478,8 +478,8 @@ class DeviceDiscoveryController:
                 observation.reset_window(w)
                 w.external = False  # Exact saved HLS URL; encoder may be done.
                 return
-            if (state.mode == "direct" and
-                    playback_state.direct_session_matches(info, state.title)):
+            if (state.mode == "direct" and playback_state.direct_owned_matches(
+                    info, state.title, getattr(state, "direct_content_id", ""))):
                 observation.reset_window(w)
                 w.external = False
                 return
