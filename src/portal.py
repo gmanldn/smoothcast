@@ -2632,7 +2632,7 @@ __SC_ROOM_GLANCE__
 <div class="find-search">
 <form id="findForm" role="search" aria-label="Search shared libraries">
 <label for="findInput">Search films, shows, music and online sources</label><div class="find-field"><input id="findInput" type="search" placeholder="Title, artist, album or keyword" autocomplete="off" maxlength="200" enterkeyhint="search"><button id="findClear" type="button" class="secondary">Clear</button></div>
-<div class="find-sources"><div class="find-source"><button type="submit" id="findSubmit">Search shared libraries</button><p class="field-hint">Searches your house as you type. Stays on your local network.</p></div><div class="find-source"><button id="youtubeSearch" type="button" class="secondary" aria-describedby="youtubeAvailability" disabled>Search YouTube</button><p id="youtubeAvailability" class="field-hint">Checking YouTube search availability…</p></div><div class="find-source"><button id="magnetSearch" type="button" class="secondary" disabled>Magnet search</button><p id="magnetAvailability" class="field-hint">Checking magnet search availability…</p><label class="toggle"><input id="magnetAuto" type="checkbox"><span>Search open torrents as I type (sends terms to external search providers)</span></label></div></div>
+<div class="find-sources"><div class="find-source"><button type="submit" id="findSubmit">Search shared libraries</button><p class="field-hint">Searches your house first. External fallback is optional.</p></div><div class="find-source"><button id="youtubeSearch" type="button" class="secondary" aria-describedby="youtubeAvailability" disabled>Search YouTube</button><p id="youtubeAvailability" class="field-hint">Checking YouTube search availability…</p></div><div class="find-source"><button id="magnetSearch" type="button" class="secondary" disabled>Magnet search</button><p id="magnetAvailability" class="field-hint">Checking magnet search availability…</p><label class="toggle"><input id="magnetAuto" type="checkbox"><span>Automatically search magnets if the mesh has no available match (sends search terms to external providers)</span></label></div></div>
 </form>
 <div id="findChips" role="group" aria-label="Filter search results"><button type="button" class="tiny secondary" data-kind="film" aria-pressed="false">Films</button><button type="button" class="tiny secondary" data-kind="show" aria-pressed="false">Shows</button><button type="button" class="tiny secondary" data-kind="music" aria-pressed="false">Music</button><button type="button" class="tiny secondary" data-kind="video" aria-pressed="false">Videos</button><button type="button" class="tiny secondary" data-available="1" aria-pressed="false">Available now</button></div>
 </div>
@@ -5210,6 +5210,7 @@ function syncMediaSession(s){
   const empty=$("findEmpty"),reset=$("findReset");
   if(!input||!out||!status)return;
   let timer=null,source=null,controller=null,searchGeneration=0;
+  let localHit=false,localReceived=false;
   const clock=s=>{s=Math.round(Number(s)||0);const h=Math.floor(s/3600),m=Math.floor(s%3600/60);return(h?h+":"+String(m).padStart(2,"0"):m)+":"+String(s%60).padStart(2,"0")};
   const LABELS={films:"Films",shows:"Shows",artists:"Artists",albums:"Albums",songs:"Songs",other:"Other"};
   function where(copies){
@@ -5256,12 +5257,14 @@ function syncMediaSession(s){
   }
   function render(d){
     out.replaceChildren();let n=0;
+    localReceived=true;localHit=false;
     for(const g of d.groups||[]){
       const h=document.createElement("h3");h.textContent=LABELS[g.type]||g.type;
       const ul=document.createElement("ul");ul.setAttribute("aria-label",h.textContent);ul.className="find-list";
       for(const it of g.items||[]){
         if(availableOnly&&g.type!=="artists"&&g.type!=="albums"&&g.type!=="shows"&&!(it.copies||[]).some(c=>c.online))continue;
-        ul.append(item(it,g.type));n++}
+        ul.append(item(it,g.type));n++;
+        if(["artists","albums","shows"].includes(g.type)||(it.copies||[]).some(c=>c.online))localHit=true}
       if(ul.children.length)out.append(h,ul);
     }
     const pending=(d.pending_origins||[]).length;
@@ -5272,7 +5275,13 @@ function syncMediaSession(s){
   async function run(){
     clearTimeout(timer);stop();const typed=input.value.trim();
     const generation=searchGeneration,session=csrf;
+    localHit=false;localReceived=false;
     const current=()=>generation===searchGeneration&&csrf===session;
+    const complete=()=>{
+      if(current()&&localReceived&&!localHit&&!kind&&!availableOnly&&typed.length>=3&&
+         !/[\\w-]+:/.test(typed)&&input.value.trim()===typed)
+        input.dispatchEvent(new Event("sc-local-miss"));
+    };
     if(!session)return;
     if(reset)reset.hidden=!kind&&!availableOnly;
     if(empty)empty.hidden=Boolean(typed||kind);
@@ -5285,12 +5294,12 @@ function syncMediaSession(s){
       const accept=e=>{if(!current()||source!==stream)return;try{render(JSON.parse(e.data))}catch(_){status.textContent="Search update could not be read.";stop()}};
       stream.addEventListener("results",accept);
       stream.addEventListener("more",accept);
-      stream.addEventListener("done",()=>{if(current()&&source===stream)stop()});
+      stream.addEventListener("done",()=>{if(current()&&source===stream){complete();stop()}});
       stream.onerror=()=>{if(current()&&source===stream){status.textContent="Search connection interrupted. Change the query or filter to retry.";stop()}};
       return;
     }
     const request=new AbortController();controller=request;
-    try{const r=await fetch(url,{credentials:"same-origin",signal:request.signal});const d=await r.json();if(!current()||request.signal.aborted)return;if(!r.ok)throw Error(d.error||"Search failed");render(d)}
+    try{const r=await fetch(url,{credentials:"same-origin",signal:request.signal});const d=await r.json();if(!current()||request.signal.aborted)return;if(!r.ok)throw Error(d.error||"Search failed");render(d);complete()}
     catch(err){if(current()&&err.name!=="AbortError")status.textContent=err.message}
     finally{if(controller===request)controller=null}
   }
@@ -5439,20 +5448,22 @@ function syncMediaSession(s){
   const input=$("findInput"),button=$("magnetSearch"),auto=$("magnetAuto"),panel=$("magnetResultsPanel"),
     status=$("magnetSearchStatus"),out=$("magnetResults"),consent=$("magnetAuthorised");
   if(!input||!button||!auto||!panel||!status||!out||!consent)return;
-  let generation=0,timer=null,busy=false,pending=null;
+  let generation=0,busy=false,pending=null,lastAutomatic=null,lastRequested=null;
   function invalidate(){
-    generation++;clearTimeout(timer);pending=null;panel.hidden=true;out.replaceChildren();consent.checked=false;
+    generation++;pending=null;lastAutomatic=null;lastRequested=null;panel.hidden=true;out.replaceChildren();consent.checked=false;
   }
-  function schedule(){
-    invalidate();
-    if(auto.checked&&input.value.trim().length>=3)timer=setTimeout(()=>request(),850);
+  try{auto.checked=localStorage.getItem("sc_magnet_fallback")==="1"}catch(_){}
+  function fallback(){
+    if(!auto.checked||!csrf||!linkCapabilities.magnet_search)return;
+    const q=input.value.trim();
+    if(q.length<3||lastRequested===q||lastAutomatic===q)return;
+    lastAutomatic=q;request();
   }
   function request(){
-    clearTimeout(timer);
     const q=input.value.trim(),session=csrf;
     if(!session||!linkCapabilities.magnet_search)return;
     if(q.length<3){panel.hidden=false;status.textContent="Enter at least three characters.";input.focus();return}
-    pending={q,session,generation:++generation};
+    lastRequested=q;pending={q,session,generation:++generation};
     out.replaceChildren();consent.checked=false;panel.hidden=false;
     status.textContent=busy?"Waiting for the previous search…":"Searching open torrents…";
     void drain();
@@ -5501,8 +5512,13 @@ function syncMediaSession(s){
     }catch(err){if(current())status.textContent=err.message||"Magnet search unavailable."}
     finally{busy=false;if(pending)void drain()}
   }
-  input.addEventListener("input",schedule);
-  auto.addEventListener("change",schedule);
+  input.addEventListener("input",invalidate);
+  input.addEventListener("sc-local-miss",fallback);
+  auto.addEventListener("change",()=>{
+    try{localStorage.setItem("sc_magnet_fallback",auto.checked?"1":"0")}catch(_){}
+    if(!auto.checked){invalidate();return}
+    const form=$("findForm");if(form&&typeof form.requestSubmit==="function")form.requestSubmit();
+  });
   button.addEventListener("click",request);
 })();
 // #591: the Home control is always in the sticky app bar. It returns to the top
