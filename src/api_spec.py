@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import settings_catalog
 
-API_VERSION = "1.8"  # bumped only when the HTTP contract changes
+API_VERSION = "1.9"  # bumped only when the HTTP contract changes
 
 JSON = "application/json"
 ERR = {"description": "Error", "content": {JSON: {"schema": {"$ref": "#/components/schemas/Error"}}}}
@@ -50,6 +50,9 @@ PATHS: dict[str, dict] = {
         "get": _op("Read the host's safe appearance settings", tag="settings"),
         "post": _op("Update one allowlisted host appearance setting", csrf=True,
                      method_body="HostSetting", tag="settings")},
+    "/api/settings/magnets": {
+        "get": _op("Read host magnet discovery policy and provider health", tag="settings"),
+        "post": _op("Save host magnet discovery policy", csrf=True, method_body="MagnetSettings", tag="settings")},
     "/api/status": {"get": _op("Playback, queue, room presence, receiver state and link acquisitions")},
     "/api/preview": {"post": {
         **_op("Request a lazy source-video still by opaque preview identifier", csrf=True,
@@ -210,6 +213,8 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str | None] = {
     ("/api/room/rename", "post"): "room:host",
     ("/api/settings", "get"): "room:host",
     ("/api/settings", "post"): "room:host",
+    ("/api/settings/magnets", "get"): "room:host",
+    ("/api/settings/magnets", "post"): "room:host",
     ("/api/action", "post"): "room:write",
     ("/api/pool", "post"): "room:write",
     ("/api/screens", "post"): "room:write",
@@ -264,6 +269,11 @@ SCHEMAS = {
         "queue_revision": {"type": "integer"}, "queue_command_id": {"type": "string"}}},
     "YouTubeSearch": {"type": "object", "required": ["q"], "properties": {
         "q": {"type": "string", "minLength": 1, "maxLength": 200}}},
+    "MagnetSettings": {"type": "object", "additionalProperties": False,
+        "required": ["archive", "webtorrent", "dht", "result_limit", "trackers"], "properties": {
+            "archive": {"type": "boolean"}, "webtorrent": {"type": "boolean"},
+            "dht": {"type": "boolean"}, "result_limit": {"type": "integer", "minimum": 1, "maximum": 8},
+            "trackers": {"type": "array", "maxItems": 8, "items": {"type": "string", "maxLength": 256}}}},
     "MagnetSearch": {"type": "object", "required": ["q"], "properties": {
         "q": {"type": "string", "minLength": 1, "maxLength": 200}}},
     "LinkStart": {"type": "object", "required": ["url", "request_id", "authorised"], "properties": {

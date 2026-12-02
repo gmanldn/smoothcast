@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import math
+import re
+from urllib.parse import urlsplit
 from pathlib import Path
 import time
 
@@ -78,3 +80,109 @@ class Registry:
             data[provider] = row
 
         return self.store.update(update)
+
+
+# Owner configuration is distinct from advisory provider health. Only reviewed
+# catalogue IDs are enabled here; user tracker URLs never become search URLs.
+MAX_TRACKERS = 8
+MAX_RESULTS = 8
+DEFAULT_POLICY = {"archive": True, "webtorrent": True, "dht": True,
+                  "result_limit": MAX_RESULTS, "trackers": []}
+_HOST = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}\\Z", re.ASCII)
+
+
+def validate_policy(value: object) -> dict:
+    """Validate owner settings without network or DNS lookups."""
+    if not isinstance(value, dict) or set(value) != set(DEFAULT_POLICY):
+        raise ValueError("Supply all magnet discovery settings.")
+    for key in ("archive", "webtorrent", "dht"):
+        if type(value[key]) is not bool:
+            raise ValueError("Catalogue and DHT settings must be on or off.")
+    limit = value["result_limit"]
+    if type(limit) is not int or not 1 <= limit <= MAX_RESULTS:
+        raise ValueError("Result limit must be between 1 and 8.")
+    raw = value["trackers"]
+    if not isinstance(raw, list) or len(raw) > MAX_TRACKERS:
+        raise ValueError("Supply no more than eight HTTPS announce trackers.")
+    trackers = []
+    for item in raw:
+        if (not isinstance(item, str) or not 1 <= len(item) <= 256
+                or any(ord(c) <= 32 or ord(c) >= 127 for c in item)
+                or any(c in item for c in (",", "\\\\", "%", "@", "?", "#"))):
+            raise ValueError("Use public HTTPS tracker announce URLs without credentials or parameters.")
+        try:
+            url = urlsplit(item)
+            host = url.hostname or ""
+            if (url.scheme != "https" or not _HOST.fullmatch(host)
+                    or host.endswith((".local", ".localhost", ".internal", ".lan", ".home"))
+                    or url.port not in (None, 443) or url.path != "/announce"
+                    or url.netloc.lower() not in (host, host + ":443")):
+                raise ValueError
+        except ValueError as exc:
+            raise ValueError("Use HTTPS public DNS tracker URLs ending in /announce (port 443).") from exc
+        canonical = "https://" + host + "/announce"
+        if canonical not in trackers:
+            trackers.append(canonical)
+    if not value["dht"] and not trackers:
+        raise ValueError("Keep DHT on or configure at least one tracker.")
+    return {**value, "trackers": trackers}
+
+
+class Policy:
+    def __init__(self, path: Path | None = None):
+        self.store = Store(path if path is not None else paths.state_dir() / "magnet-discovery.json")
+
+    def read(self) -> dict:
+        raw = self.store.read()
+        try:
+            return validate_policy(raw)
+        except ValueError:
+            return {**DEFAULT_POLICY, "trackers": []}
+
+    def save(self, value: object) -> dict:
+        clean = validate_policy(value)
+        if not self.store.write(clean):
+            raise OSError("Could not save magnet discovery settings.")
+        return clean
+
+
+def tracker_options(policy: dict) -> list[str]:
+    """Only explicit owner-approved trackers; worker must already be qualified."""
+    clean = validate_policy(policy)
+    options = ["--enable-dht=" + ("true" if clean["dht"] else "false")]
+    if clean["trackers"]:
+        options += ["--bt-tracker=" + ",".join(clean["trackers"]),
+                    "--bt-tracker-connect-timeout=10", "--bt-tracker-timeout=15"]
+    return options
+
+
+def settings_snapshot() -> dict:
+    registry = Registry()
+    rows = registry.store.read()
+    health = {}
+    for provider, origin in ORIGINS.items():
+        row = _row(rows.get(provider), origin)
+        health[provider] = {"origin": origin, "last_success": row["last_success"],
+                            "last_failure": row["last_failure"], "failures": row["failures"],
+                            "ready": registry.ready(provider)}
+    return {"policy": Policy().read(), "health": health}
+
+
+def panel_html() -> str:
+    return """
+<section id="magnetSettingsPanel" class="preference-map" hidden aria-labelledby="magnetSettingsHeading">
+<h4 id="magnetSettingsHeading">Magnet search &amp; peer discovery</h4>
+<p>Choose reviewed open-media catalogues. Trackers help find peers for a selected authorised torrent, not titles. Settings apply on this computer to new requests.</p>
+<form id="magnetSettingsForm">
+<div class="host-setting-grid">
+<label class="host-setting"><strong>Internet Archive catalogue</strong><input id="magnetSettingArchive" type="checkbox"><span id="magnetHealthArchive" class="field-hint"></span></label>
+<label class="host-setting"><strong>WebTorrent open films</strong><input id="magnetSettingWebtorrent" type="checkbox"><span id="magnetHealthWebtorrent" class="field-hint"></span></label>
+<label class="host-setting"><strong>Maximum search results</strong><input id="magnetSettingLimit" type="number" min="1" max="8" step="1" required></label>
+<label class="host-setting"><strong>Enable DHT peer discovery</strong><input id="magnetSettingDht" type="checkbox"><span class="field-hint">Default on; works without additional trackers.</span></label>
+</div>
+<label class="host-setting" for="magnetSettingTrackers"><strong>Additional HTTPS announce trackers (one per line)</strong>
+<textarea id="magnetSettingTrackers" rows="5" maxlength="2055" spellcheck="false" placeholder="https://your-reviewed-tracker.example.org/announce"></textarea>
+<span class="field-hint">Optional, maximum eight; public HTTPS port 443 only. A tracker learns your IP and selected infohash. No guest-supplied trackers, credentials or automatic downloads.</span></label>
+<div class="queue-actions"><button type="submit" id="magnetSettingsSave">Save magnet settings</button><button type="button" class="secondary" id="magnetSettingsDefaults">Restore defaults</button></div>
+<p id="magnetSettingsStatus" role="status" aria-live="polite"></p>
+</form></section>"""

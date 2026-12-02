@@ -63,6 +63,7 @@ import portal_routing
 import portal_screens_http
 import portal_uploads
 import link_acquisition
+import magnet_sources
 import shortcut_map
 import version
 
@@ -1314,6 +1315,11 @@ class _Handler(BaseHTTPRequestHandler):
             result = {**result, "storage_folder": str(upload_root)}
         return self._send(200, {"ok": True, "settings": result})
 
+    def _get_magnet_settings(self) -> None:
+        if not self._authorized("/api/settings/magnets", "GET") or self._throttle("read"):
+            return
+        return self._send(200, {"ok": True, **magnet_sources.settings_snapshot()})
+
     _ROUTED_GET = {
         "libraries": lambda self, path: self._libraries(),
         "search_stream": lambda self, path: self._search_stream(),
@@ -1322,6 +1328,7 @@ class _Handler(BaseHTTPRequestHandler):
         "mesh_file": lambda self, path: self._mesh_file(path, head=False),
         "session": lambda self, path: self._get_session(),
         "settings": lambda self, path: self._get_host_settings(),
+        "magnet_settings": lambda self, path: self._get_magnet_settings(),
         "status": lambda self, path: self._get_status(),
         "pool": lambda self, path: self._pool_read(path),
         "network": lambda self, path: self._pool_read(path),
@@ -1383,7 +1390,7 @@ class _Handler(BaseHTTPRequestHandler):
             portal_preview.route(self, "POST", path)
             return
         if (handler_name in {"login", "action", "profile", "room_rename", "settings_update",
-                             "link_jobs", "link_jobs_cancel", "link_jobs_retry",
+                             "link_jobs", "link_jobs_cancel", "link_jobs_retry", "magnet_settings_update",
                              "search_youtube", "search_magnets"}
                 or path.startswith("/api/uploads")) and not self._client_compatible():
             return
@@ -1565,6 +1572,14 @@ class _Handler(BaseHTTPRequestHandler):
             room = self.server.room.snapshot(participant_id)
             room["can_rename"] = True
             return self._send(200, {"ok": True, "room": room})
+        if handler_name == "magnet_settings_update":
+            try:
+                magnet_sources.Policy().save(body)
+            except ValueError as exc:
+                return self._error(400, str(exc))
+            except OSError:
+                return self._error(503, "Could not save magnet discovery settings.")
+            return self._send(200, {"ok": True, **magnet_sources.settings_snapshot()})
         if handler_name == "settings_update":
             try:
                 key, value = settings_catalog.validate_host_setting(
@@ -4055,6 +4070,47 @@ function renderGlanceQueue(items,total){
   if(link.textContent!==text)link.textContent=text;
   if(link.getAttribute("aria-label")!==label)link.setAttribute("aria-label",label);
 }
+let magnetSettingsLoaded=false,magnetSettingsLoading=false;
+function renderMagnetSettings(data){
+  const policy=data.policy,health=data.health||{};
+  if(!policy)return;
+  $("magnetSettingArchive").checked=policy.archive;
+  $("magnetSettingWebtorrent").checked=policy.webtorrent;
+  $("magnetSettingDht").checked=policy.dht;
+  $("magnetSettingLimit").value=String(policy.result_limit);
+  $("magnetSettingTrackers").value=policy.trackers.join("\\n");
+  for(const [key,id] of [["archive","magnetHealthArchive"],["webtorrent","magnetHealthWebtorrent"]]){
+    const row=health[key];if(!row){$(id).textContent="";continue}
+    const when=row.last_success?new Date(row.last_success*1000).toLocaleString():"Not yet verified";
+    $(id).textContent=row.origin+" · "+(row.ready?"Ready to try":"Cooling down")+" · Last success: "+when;
+  }
+}
+async function loadMagnetSettings(){
+  if(magnetSettingsLoaded||magnetSettingsLoading||!csrf||stalePage)return;
+  magnetSettingsLoading=true;const session=csrf;
+  try{
+    const response=await fetch("/api/settings/magnets",{credentials:"same-origin",cache:"no-store",headers:clientHeaders});
+    const data=await response.json();
+    if(!response.ok||session!==csrf||lastRoom?.can_rename!==true)return;
+    renderMagnetSettings(data);$("magnetSettingsPanel").hidden=false;magnetSettingsLoaded=true;
+  }catch(_){/* host can retry after the next room update */}
+  finally{magnetSettingsLoading=false}
+}
+$("magnetSettingsDefaults").addEventListener("click",()=>renderMagnetSettings({policy:{archive:true,webtorrent:true,dht:true,result_limit:8,trackers:[]}}));
+$("magnetSettingsForm").addEventListener("submit",async event=>{
+  event.preventDefault();if(!csrf||stalePage||lastRoom?.can_rename!==true)return;
+  const save=$("magnetSettingsSave"),status=$("magnetSettingsStatus"),session=csrf;
+  if(save.disabled)return;
+  save.disabled=true;status.textContent="Saving magnet settings…";
+  const policy={archive:$("magnetSettingArchive").checked,webtorrent:$("magnetSettingWebtorrent").checked,
+    dht:$("magnetSettingDht").checked,result_limit:Number($("magnetSettingLimit").value),
+    trackers:$("magnetSettingTrackers").value.split(/\\r?\\n/).map(s=>s.trim()).filter(Boolean)};
+  try{
+    const data=await post("/api/settings/magnets",policy);
+    if(session===csrf&&lastRoom?.can_rename===true){renderMagnetSettings(data);status.textContent="Saved. Applies to new searches and acquisitions on this computer."}
+  }catch(error){if(session===csrf)status.textContent=error.message||"Could not save magnet settings."}
+  finally{save.disabled=false}
+});
 let hostSettingsLoaded=false,hostSettingsLoading=false;
 function renderHostSettings(values){
   for(const [key,value] of Object.entries(values||{})){
@@ -4098,6 +4154,8 @@ function renderRoomIdentity(room){
   const hostControls=$("hostSettingsControls");
   if(!canRename&&hostControls)hostControls.hidden=true;
   if(canRename)void loadHostSettings();
+  const magnetSettings=$("magnetSettingsPanel");
+  if(magnetSettings){if(canRename)void loadMagnetSettings();else{magnetSettings.hidden=true;magnetSettingsLoaded=false}}
   const renameLink=$("roomRenameLink"),renameForm=$("roomNameForm"),renameInput=$("roomNameInput");
   if(renameLink)renameLink.hidden=!canRename;
   if(renameForm)renameForm.hidden=!canRename;
@@ -6020,7 +6078,7 @@ function syncMediaSession(s){
 })();
 </script></body></html>"""
 _HTML = (_HTML.replace("/*TOKENS*/", design_tokens.css() + ui_tokens.web_css())
-         .replace("__SC_SETTINGS_CATALOG__", settings_catalog.web_overview_html())
+         .replace("__SC_SETTINGS_CATALOG__", settings_catalog.web_overview_html() + magnet_sources.panel_html())
          .replace("__SC_ROOM_NAV__", ui_tokens.web_room_nav_html())
          .replace("__SC_ROOM_GLANCE__", ui_tokens.web_glance_html())
          .replace("__SC_TAGLINE__", smoothcast_assets.TAGLINE)
