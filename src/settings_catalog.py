@@ -361,6 +361,11 @@ HOST_CONTROLS: dict[str, HostControl] = {
 # ``host_local_html`` with the reason it stays local, and the parity ratchet
 # treats this map as the only sanctioned exemption (#635).
 HOST_LOCAL_ONLY: dict[str, dict[str, str]] = {
+    "external_duration_lookup": {
+        "title": "Look up external video duration",
+        "reason": "The host explicitly opts in on the computer before public video IDs "
+                  "are sent to the isolated metadata provider.",
+    },
     "room_name": {
         "title": "Room name",
         "reason": "Renamed with the dedicated room control, which only the host session may use.",
