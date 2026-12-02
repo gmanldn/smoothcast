@@ -47,8 +47,14 @@ STEPS = (
 # restart (3010). That is honest. Failure (1603), a hang or a half-registered
 # product is not. 1641 means it restarted the machine itself.
 IN_USE_ACCEPTED = (0, 3010)
-HOLDER = ("import sys,time\nf=open(sys.argv[1],'rb')\nprint('held',flush=True)\n"
-          "sys.stdin.read()\n")
+HOLDER = """import os, sys, time
+held, marker, stop = sys.argv[1:4]
+handle = open(held, 'rb')
+open(marker, 'w').write('held')
+deadline = time.time() + 600
+while not os.path.exists(stop) and time.time() < deadline:
+    time.sleep(0.2)
+"""
 
 
 class AdverseError(InstallerError):
@@ -79,27 +85,62 @@ def run(argv: list[str], *, timeout: int = 300, runner=subprocess.run) -> int:
         raise AdverseError("could not start Windows Installer") from exc
 
 
-def hold_open(path: Path):
-    """A child that keeps ``path`` open (no delete sharing) until its stdin closes.
+class Holder:
+    """A process, outside this harness's process tree, that keeps one file open.
 
-    Stands in for the running app: Windows Installer must then cope with a file
-    it cannot delete or replace. Returns the process; call ``release`` to end it.
-    """
-    child = subprocess.Popen([sys.executable, "-I", "-c", HOLDER, str(path)],
-                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
-    if (child.stdout.readline() if child.stdout else "").strip() != "held":
-        child.kill()
+    Stands in for the running app. Windows Installer's Restart Manager shuts
+    down what holds an installed file; the first native attempt lost the whole
+    harness when the holder was its child, so on Windows the holder is created
+    through WMI (parented by the WMI provider, not this process). It signals
+    readiness and receives its release through marker files, never a pipe."""
+
+    def __init__(self, directory: Path, held: Path) -> None:
+        self.script = directory / "holder.py"
+        self.marker, self.stop = directory / "holder.ready", directory / "holder.stop"
+        self.script.write_text(HOLDER, encoding="utf-8")
+        argv = [sys.executable, "-I", str(self.script), str(held), str(self.marker), str(self.stop)]
+        self.pid = self._start(argv)
+        for _ in range(100):
+            if self.marker.exists():
+                return
+            time.sleep(0.1)
+        self.release()
         raise AdverseError("could not hold the file open for the in-use check")
-    return child
 
+    @staticmethod
+    def _start(argv: list[str]) -> int:
+        if os.name != "nt":
+            return subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL).pid
+        command = " ".join(f'"{part}"' for part in argv).replace("'", "''")
+        script = ("$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create "
+                  f"-Arguments @{{CommandLine='{command}'}}; "
+                  "if ($r.ReturnValue -ne 0) { exit 3 }; $r.ProcessId")
+        done = subprocess.run(["pwsh", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script],
+                              capture_output=True, text=True, timeout=60, check=False)
+        digits = done.stdout.strip().splitlines()[-1:] or [""]
+        if done.returncode or not digits[0].isdigit():
+            raise AdverseError(f"could not start the holder outside the harness ({done.returncode})")
+        return int(digits[0])
 
-def release(child) -> None:
-    try:
-        if child.stdin:
-            child.stdin.close()
-        child.wait(timeout=30)
-    except (OSError, subprocess.SubprocessError):
-        child.kill()
+    def alive(self) -> bool:
+        if os.name != "nt":
+            try:
+                os.kill(self.pid, 0)    # POSIX only: signal 0 just probes
+            except OSError:
+                return False
+            return Path(f"/proc/{self.pid}/stat").exists() and "Z" not in Path(
+                f"/proc/{self.pid}/stat").read_text().split(")")[-1][:3]
+        out = subprocess.run(["tasklist", "/FI", f"PID eq {self.pid}", "/NH", "/FO", "CSV"],
+                             capture_output=True, text=True, timeout=30, check=False).stdout
+        return f'"{self.pid}"' in out
+
+    def release(self) -> None:
+        self.stop.write_text("stop", encoding="utf-8")
+        for _ in range(100):
+            if not self.alive():
+                return
+            time.sleep(0.1)
 
 
 def log_text(log: Path) -> str:
@@ -283,13 +324,13 @@ def run_matrix(directory: Path, report: Path, *, commit: str) -> dict:
                         raise AdverseError(f"install before the in-use check failed ({code})")
                     healthy(work)
                     held = _local(install, victims(manifest)["shallow"])
-                    child = hold_open(held)
+                    child = Holder(work, held)
                     try:
                         code = msiexec(name, "/x")
-                        holder = ("was terminated by Windows Installer" if child.poll() is not None
-                                  else "was left running")
+                        holder = ("was left running" if child.alive()
+                                  else "was terminated by Windows Installer")
                     finally:
-                        release(child)
+                        child.release()
                     if code not in IN_USE_ACCEPTED:
                         raise AdverseError(f"uninstall with {held.name} in use returned {code}; "
                                            f"accepted {IN_USE_ACCEPTED}")

@@ -140,13 +140,21 @@ def test_snapshot_detects_any_change_to_the_install_folder(tmp_path):
 def test_holder_keeps_a_file_open_until_released_and_steps_are_registered(tmp_path):
     target = tmp_path / "held.dll"
     target.write_bytes(b"x")
-    child = adverse.hold_open(target)
+    work = tmp_path / "work"
+    work.mkdir()
+    child = adverse.Holder(work, target)
     try:
-        assert child.poll() is None          # still holding the file
+        assert child.alive() and child.marker.exists()
     finally:
-        adverse.release(child)
-    assert child.poll() == 0
+        child.release()
+    assert not child.alive()
     assert adverse.STEPS[-2:] == ("uninstall_with_file_in_use", "reinstall_after_in_use_removal")
     assert adverse.IN_USE_ACCEPTED == (0, 3010)
+
+
+def test_holder_that_cannot_open_its_file_is_an_error(tmp_path, monkeypatch):
+    monkeypatch.setattr(adverse.time, "sleep", lambda _s: None)
+    work = tmp_path / "work"
+    work.mkdir()
     with pytest.raises(adverse.AdverseError):
-        adverse.hold_open(tmp_path / "missing.dll")
+        adverse.Holder(work, tmp_path / "missing.dll")
