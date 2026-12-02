@@ -331,7 +331,7 @@ const document={hidden:false};
 let csrf="token",stalePage=false;
 const performance={now:()=>now};
 const clock=pos=>String(Math.floor(pos));
-function setTimeout(fn,delay){assert.equal(delay,200);const id=++nextId;timers.set(id,fn);scheduled++;return id}
+function setTimeout(fn,delay){assert.ok([33,250].includes(delay));const id=++nextId;timers.set(id,fn);scheduled++;return id}
 function clearTimeout(id){timers.delete(id);cancelled++}
 const nodes={};
 const $=id=>nodes[id]??=(new Proxy({value:0,textContent:"",hasAttribute:()=>true},
@@ -371,3 +371,25 @@ csrf="";trackPlayhead(state);assert.equal(timers.size,0);
 """
     subprocess.run(["node", "-"], input=harness + source[start:end] + scenario,
                    check=True, text=True, timeout=8)
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
+def test_now_playing_title_only_formats_release_style_episode_names():
+    script = _js_function("nowPlayingTitle") + """
+const assert=require("node:assert/strict");
+assert.equal(nowPlayingTitle("Curb.Your.Enthusiasm.S04E05.1080p.WEBRip.x265-RARBG"),
+             "Curb Your Enthusiasm · S04 E05");
+assert.equal(nowPlayingTitle("Mr. Robot"),"Mr. Robot");
+assert.equal(nowPlayingTitle("A.B.S01E02.Documentary"),"A.B.S01E02.Documentary");
+assert.equal(nowPlayingTitle("Nothing playing"),"Nothing playing");
+"""
+    subprocess.run(["node", "-"], input=script, check=True, text=True, timeout=8)
+
+
+def test_now_playing_uses_one_timeline_and_keeps_diagnostics_available():
+    html = portal._HTML
+    assert 'step="any"' in html
+    assert 'seek.hidden=!seekable;pr.hidden=seekable;' in html
+    assert 'duration>0?clock(duration)' in html
+    assert '<summary>Playback activity</summary><ol id="activityLog"' in html
+    assert 'titleNode.title=titleCopy' in html

@@ -2,9 +2,13 @@
 from __future__ import annotations
 
 import ast
+import math
 import pathlib
 import time
 from types import SimpleNamespace
+
+import playback_state
+import position_tracker
 
 SRC = pathlib.Path(__file__).parents[1] / "src" / "cast_discovery.py"
 
@@ -31,7 +35,8 @@ def make(device="TV", renderers=None, watch=False, devices=None, cfg=None):
     fake_trace = SimpleNamespace(receiver_mutation_after=lambda target, started:
                                  target in mutations)
     ns = {"castctl": fake_cast, "dlna": fake_dlna, "Async": FakeAsync,
-          "command_trace": fake_trace, "time": time,
+          "command_trace": fake_trace, "time": time, "math": math,
+          "playback_state": playback_state,
           "GLib": SimpleNamespace(idle_add=None)}
     exec(compile(ast.fix_missing_locations(ast.Module([cls], [])), str(SRC), "exec"), ns)  # noqa: S102
     log = []
@@ -136,3 +141,71 @@ def test_device_host_resolution_order():
     assert ctl._device_host("R") == "10.0.0.5"
     assert ctl._device_host("192.168.1.9") == "192.168.1.9"
     assert ctl._device_host("Den") == "10.0.0.7"
+
+
+def owned_clock(monkeypatch, *, mode="transcode", duration=1800.0):
+    now = [100.0]
+    monkeypatch.setattr(position_tracker.time, "monotonic", lambda: now[0])
+    ctl, w, *_ = make()
+    w.tracker = position_tracker.PositionTracker()
+    w.session = SimpleNamespace(mode=mode, state=SimpleNamespace(
+        mode=mode, offset=600.0, duration=duration, speed=2.0,
+        stream_url="http://192.168.1.2:8767/owned.m3u8", title="Film"))
+    w.external = False
+    w._join_slate_showing = lambda _info: False
+    w.device_state = "PLAYING"
+    return ctl, w, now
+
+
+def test_finite_owned_hls_uses_source_runtime_and_source_position(monkeypatch):
+    ctl, w, now = owned_clock(monkeypatch)
+    info = {"player_state": "PLAYING", "current_time": 20.0,
+            "stream_type": "LIVE", "content_id": w.session.state.stream_url}
+    w.device_info = info
+    ctl._update_owned_clock(info)
+    ctl._detect_external()
+    assert not w.external
+    assert w.tracker.known and w.tracker.duration == 1800.0
+    assert w.tracker.value() == 640.0
+    now[0] += 1
+    assert w.tracker.value() == 642.0
+    # A different URL remains external even with the same title and port.
+    w.device_info = {**info, "content_id": "http://192.168.1.2:8767/other.m3u8",
+                     "title": "Film"}
+    ctl._update_owned_clock(w.device_info)
+    ctl._detect_external()
+    assert w.external and not w.tracker.known
+
+
+def test_direct_receiver_cannot_replace_probed_source_duration(monkeypatch):
+    ctl, w, _ = owned_clock(monkeypatch, mode="direct")
+    ctl._update_owned_clock({"current_time": 42, "duration": 30})
+    assert w.tracker.duration == 1800.0
+    assert w.tracker.value() == 42.0
+
+
+def test_buffer_pause_resume_clock_matches_web_projection(monkeypatch):
+    ctl, w, now = owned_clock(monkeypatch, mode="direct")
+    ctl._update_owned_clock({"current_time": 42})
+    now[0] += 3
+    assert w.tracker.value() == 45.0
+    w.device_state = "BUFFERING"
+    ctl._update_owned_clock({"stream_type": "BUFFERED"})
+    now[0] += 12
+    assert w.tracker.value() == 45.0
+    w.device_state = "PAUSED"
+    ctl._update_owned_clock({"current_time": 45})
+    now[0] += 5
+    assert w.tracker.value() == 45.0
+    w.device_state = "PLAYING"
+    ctl._update_owned_clock({"stream_type": "BUFFERED"})
+    now[0] += 3
+    assert w.tracker.value() == 48.0
+
+
+def test_missing_or_invalid_receiver_time_does_not_invent_position(monkeypatch):
+    ctl, w, _ = owned_clock(monkeypatch)
+    for value in (None, True, float("nan"), float("inf"), -1, "bad"):
+        ctl._update_owned_clock({"current_time": value, "stream_type": "LIVE"})
+        assert w.tracker.duration == 1800.0
+        assert not w.tracker.known and w.tracker.value() is None
