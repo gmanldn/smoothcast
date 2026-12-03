@@ -104,3 +104,11 @@ def test_screen_page_uses_shared_radius_tokens():
     assert "var(--sc-radius-pill)" in html and "var(--sc-radius-sm)" in html
     for hard in ("border-radius:999px", "border-radius:12px", "border-radius:10px"):
         assert hard not in html
+
+
+def test_page_stylesheet_radii_use_shared_tokens():
+    import re
+    from src import portal_page_css
+    css = portal_page_css.CSS
+    assert css.count("var(--sc-radius-") > 50
+    assert not re.search(r"border-radius:(?:8|9|1\d|2\d|99\d?)px", css)
