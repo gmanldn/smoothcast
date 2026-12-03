@@ -177,3 +177,28 @@ def test_etag_cache_evicts_oldest_instead_of_freezing_when_full(monkeypatch):
         mf._json(f"https://api.github.com/{name}", lambda req, timeout: Resp())
     assert list(mf._CACHE) == ["https://api.github.com/b", "https://api.github.com/c"]
     mf._CACHE.clear()
+
+
+def test_truncated_http_answer_is_offline_not_a_crash():
+    import http.client
+
+    class Cut:
+        def read(self, *_a):
+            raise http.client.IncompleteRead(b"{")
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return False
+
+    assert mf.latest_tip(lambda *_a, **_k: Cut()) is None
+    assert mf.is_forward("c" * 40, TIP, lambda *_a, **_k: Cut()) is False
+
+
+def test_corrupt_stage_marker_is_a_fetch_error(tmp_path):
+    final = tmp_path / TIP[:12]
+    (final / "src").mkdir(parents=True)
+    (final / mf.MARKER).write_bytes(b"\xff\xfe\x00bad")
+    with pytest.raises(mf.FetchError):
+        mf.verify_stage(final, TIP)

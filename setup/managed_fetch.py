@@ -11,6 +11,7 @@ GitHub reports as invalid is still refused; unsigned is accepted.
 """
 from __future__ import annotations
 
+import http.client
 import json
 import os
 from collections import OrderedDict
@@ -49,7 +50,7 @@ def _open(url: str, opener, accept: str, timeout: float, etag: str = ""):
         **({"If-None-Match": etag} if etag else {})})
     try:
         return (opener or urllib.request.urlopen)(request, timeout=timeout)
-    except OSError as exc:
+    except (OSError, http.client.HTTPException) as exc:
         raise FetchError(f"{type(exc).__name__} fetching {url.split('/')[2]}") from exc
 
 
@@ -62,9 +63,12 @@ def _json(url: str, opener, timeout: float = 15.0):
             _CACHE.move_to_end(url)
             return _decode(cached[1])
         raise
-    with response:
-        raw = response.read(MAX_JSON + 1)
-        etag = (getattr(response, "headers", None) or {}).get("ETag") or ""
+    try:
+        with response:
+            raw = response.read(MAX_JSON + 1)
+            etag = (getattr(response, "headers", None) or {}).get("ETag") or ""
+    except (OSError, http.client.HTTPException) as exc:
+        raise FetchError(f"{type(exc).__name__} reading {url.split('/')[2]}") from exc
     if len(raw) > MAX_JSON:
         raise FetchError("API answer too large")
     data = _decode(raw)
@@ -166,7 +170,7 @@ def fetch_stage(stage_root: Path, tip: str, opener=None) -> Path:
             verify_stage(final, tip)
         else:
             os.replace(tree, final)
-    except OSError as exc:
+    except (OSError, http.client.HTTPException) as exc:
         raise FetchError(f"staging failed: {type(exc).__name__}") from exc
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
@@ -179,7 +183,11 @@ def verify_stage(stage: Path, tip: str) -> None:
     marker = stage / MARKER
     if stage.is_symlink() or not stage.is_dir() or marker.is_symlink() or not marker.is_file():
         raise FetchError("staged path is not a private archive directory")
-    if marker.read_text(encoding="utf-8").splitlines()[:1] != [tip]:
+    try:
+        named = marker.read_text(encoding="utf-8").splitlines()[:1]
+    except (OSError, UnicodeError) as exc:
+        raise FetchError("staged marker is unreadable") from exc
+    if named != [tip]:
         raise FetchError("staged revision does not match pinned candidate")
 
 
