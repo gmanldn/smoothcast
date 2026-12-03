@@ -101,13 +101,24 @@ def retire_generations(root: Path, *, keep: int = DEFAULT_KEEP, live: set[str] |
             return []
     except ma.ActivationError:
         return []
-    live = live_generations(root) if live is None else live
+    releases = root / "releases"
+    if releases.is_symlink() or root.is_symlink():
+        return []  # never delete through a redirected releases directory
+    try:
+        live = live_generations(root) if live is None else live
+    except OSError:
+        return []
     if live is None:
         return []
-    for stale in (root / "releases").glob(".retired-*"):  # a crash between rename and delete
-        shutil.rmtree(stale, ignore_errors=True)
+    try:
+        candidates = retirement_candidates(root, live=live, keep=keep)
+    except ma.ActivationError:
+        return []  # a corrupt active reference means the keep set is unprovable
+    for stale in releases.glob(".retired-*"):  # a crash between rename and delete
+        if not stale.is_symlink():
+            shutil.rmtree(stale, ignore_errors=True)
     removed: list[str] = []
-    for commit in retirement_candidates(root, live=live, keep=keep):
+    for commit in candidates:
         source = root / "releases" / commit
         doomed = root / "releases" / f".retired-{commit}"
         try:
