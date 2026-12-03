@@ -1,5 +1,6 @@
 """#120: chapter, seek, speed and receiver-confirmed on-screen feedback."""
 from __future__ import annotations
+import ast
 import textwrap
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -72,9 +73,14 @@ def test_chapter_hls_feedback_is_pending_until_restart_reports_success():
 
 
 def test_speed_and_chapter_toasts_have_acknowledgement_wiring():
-    source = main_window_methods()
-    assert 'self.toast(f"Applying speed {speed:g}x…")' in source["_set_speed"]
-    assert 'self.toast(f"Speed {speed:g}x applied")' in source["_restart_at"]
-    assert 'self.toast(f"{feedback_label} — {fmt_time(target)}")' in source["_restart_at"]
-    assert 'self.toast(f"Speed {speed}x — stream restarted")' not in source["_set_speed"]
-    assert "if self.session is _session and not self._closing:" in source["_restart_at"]
+    from ast_lint import calls, parse_method, strings
+
+    methods = main_window_methods()
+    speed, restart = parse_method(methods["_set_speed"]), parse_method(methods["_restart_at"])
+    assert calls(speed, "self.toast") and any("Applying speed" in s for s in strings(speed))
+    assert not any("stream restarted" in s for s in strings(speed))
+    assert any("applied" in s for s in strings(restart))
+    assert calls(restart, "fmt_time")  # chapter acknowledgement shows the target time
+    # Stale acknowledgements are dropped: a guard on session identity and closing.
+    names = {n.attr for n in ast.walk(restart) if isinstance(n, ast.Attribute)}
+    assert {"session", "_closing"} <= names

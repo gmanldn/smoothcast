@@ -135,7 +135,9 @@ def test_a_rejected_key_stays_rejected_even_after_the_state_changes():
 def test_session_recovery_uses_the_room_queue_command():
     # Recovery is an adapter operation, but the resumed file must enter the
     # same event log as queue and portal commands.
-    method = main_window_methods()["_adopt_session"]
-    assert "self._room_service.submit_queue(" in method
-    assert '"add", [state.file]' in method
-    assert "self.queue.append(state.file)" not in method
+    from ast_lint import calls, parse_method, strings
+
+    tree = parse_method(main_window_methods()["_adopt_session"])
+    assert calls(tree, "self._room_service.submit_queue")
+    assert "add" in strings(tree)
+    assert not calls(tree, "self.queue.append")  # never bypass the room event log

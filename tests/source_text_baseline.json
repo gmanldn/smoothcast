@@ -24,7 +24,6 @@
   "test_discovery_identity.py",
   "test_dlna_discovery_budget.py",
   "test_dlna_gui.py",
-  "test_error_codes_694_cast_control.py",
   "test_ffmpeg_version_guard.py",
   "test_film_screenshot_selection.py",
   "test_gui_a11y_walk.py",
