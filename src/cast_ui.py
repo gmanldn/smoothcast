@@ -163,10 +163,11 @@ class UiMixin(PanelMixin, BookmarkUiMixin):
             recents.append("Clear recent files", "app.clear-recents")
             section.append_submenu("Open recent", recents)
         favourites = Gio.Menu()
-        for index, path in enumerate(self.cfg["favourites"][:16]):
+        pinned = RoomSettings.from_config(self.cfg).media_favourites
+        for index, path in enumerate(pinned):
             favourites.append(pathlib.Path(path).name, f"app.favourite-{index}")
         favourites.append("Pin or unpin current file", "app.favourite")
-        if self.cfg["favourites"]:
+        if pinned:
             favourites.append("Clear favourites", "app.clear-favourites")
         section.append_submenu("Favourites", favourites)
         section.append_submenu("Bookmarks", self._build_bookmarks_menu())
