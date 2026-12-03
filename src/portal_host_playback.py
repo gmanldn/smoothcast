@@ -147,7 +147,7 @@ def _bookmark_change(w, op: str, payload: dict) -> None:
             raise PlaybackChoiceError("Enter a bookmark name and use a valid playback position.")
         try:
             w.cfg["bookmarks"] = bookmarks.add(_value(w.cfg, "bookmarks"), digest, name,
-                                               pathlib.Path(path).name, float(position), time.time())
+                                               pathlib.Path(path).name, position, time.time())  # bookmarks validates; float() overflows on huge ints
         except ValueError as exc:
             raise PlaybackChoiceError("Enter a bookmark name and use a valid playback position.") from exc
         _save(w)
