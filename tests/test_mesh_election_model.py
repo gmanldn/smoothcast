@@ -220,3 +220,27 @@ def test_grants_from_another_epoch_never_count_after_membership_change():
     # Joint consensus: a majority of only the old set is not enough.
     assert not transition_quorum(transition, voters[:2])
     assert transition_quorum(transition, voters[:2] + (newcomer, voters[2]))
+
+
+def test_fenced_recovery_needs_operator_fencing_and_new_epoch_and_isolates_old_grants():
+    from mesh_roles import fenced_recovery_config
+    config, voters, states = _cluster(3)
+    logs = {v: (0, 0) for v in voters}
+    won, old_request = _elect(config, states, logs, voters[0], 1, voters)
+    assert won
+    keep, gone = voters[:1], voters[1:]
+    ok = dict(survivors=keep, fenced_removed=gone, operator_approved=True, next_epoch=2)
+    for bad in (dict(operator_approved=False), dict(operator_approved=1),
+                dict(fenced_removed=gone[:1]), dict(fenced_removed=voters),
+                dict(survivors=("f" * 32,)), dict(survivors=()),
+                dict(survivors=voters, fenced_removed=()), dict(next_epoch=3)):
+        with pytest.raises(ValueError):
+            fenced_recovery_config(config, **{**ok, **bad})
+    recovered = fenced_recovery_config(config, **ok)
+    assert (recovered.epoch, recovered.voters) == (2, frozenset(keep))
+    # Old-epoch grants (even from the full old set) never elect in the new epoch.
+    request = replace(old_request, config_epoch=2, term=2)
+    assert not election_majority(recovered, request, [(v, old_request) for v in voters])
+    # A removed (fenced) voter can no longer win or vote in the new configuration.
+    assert not election_majority(
+        recovered, replace(request, candidate=gone[0]), [(gone[0], replace(request, candidate=gone[0]))])
