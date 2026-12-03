@@ -37,8 +37,6 @@ class PortalHostController:
             "subs": ("subs_dropdown", "choice"),
             "autonext": ("autonext_switch", "boolean"),
         }
-        if key == "quality":
-            w.cfg["quality_auto"] = False
         target = getattr(w, widgets.get(key, ("", ""))[0], None)
         if target is None:
             return

@@ -34,11 +34,55 @@ sys.meta_path.insert(0, RejectGUI())
 sys.path.insert(0, sys.argv[1])
 
 import portal
+import portal_host_ops
 import portal_dispatch  # noqa: F401 - host dispatch used by every portal command
 import portal_host_receivers  # noqa: F401
 import portal_service  # noqa: F401
 import sc_core_daemon  # noqa: F401 - what `sc.py --core` runs
 import web_launch  # noqa: F401 - default-launch decision
+
+
+class HeadlessOwner:
+    """Minimal GTK-free owner: portal_dispatch + portal_host_ops, injected scheduler."""
+    _closing = False
+
+    def __init__(self):
+        self.cfg = {"color_scheme": "prefer-dark", "auto_theme": True, "quality": "auto"}
+        self.saved = []
+
+    def _publish_portal_status(self):
+        pass
+
+    def _portal_handle(self, operation, payload):
+        if operation == "settings_update":
+            return portal_host_ops.settings_update(
+                self.cfg, payload, save=lambda cfg: self.saved.append(dict(cfg)))
+        raise AssertionError(operation)
+
+
+class ImmediateScheduler:
+    def idle_add(self, callback):
+        callback()
+        return 1
+
+    def source_remove(self, token):
+        return False
+
+
+owner = HeadlessOwner()
+values = portal_dispatch.dispatch(
+    owner, "settings_update", {"key": "color_scheme", "value": "force-light"},
+    scheduler=ImmediateScheduler())
+assert values["color_scheme"] == "force-light" and values["auto_theme"] is False, values
+assert owner.cfg["auto_theme"] is False and owner.saved[-1]["color_scheme"] == "force-light"
+assert set(values) == set(portal_host_ops.settings_read(owner.cfg))
+try:
+    portal_dispatch.dispatch(owner, "settings_update", {"key": "nope", "value": 1},
+                             scheduler=ImmediateScheduler())
+except portal_dispatch.PortalRequestError as exc:
+    assert exc.status == 400
+else:
+    raise AssertionError("unknown setting accepted")
 
 seen = []
 server = portal._PortalHTTPServer(("127.0.0.1", 0), "123456",
