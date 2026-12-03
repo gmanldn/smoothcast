@@ -205,3 +205,64 @@ def test_hung_stop_after_runtime_shutdown_is_still_bounded():
         fake.release.set()
     finally:
         task_runtime._SHARED = None
+
+
+def test_tick_probes_hung_services_concurrently():
+    fakes = [Fake() for _ in range(4)]
+    release = threading.Event()
+    for f in fakes:
+        f.healthy = lambda: release.wait(5) and True
+    s = sv.Supervisor()
+    for i, f in enumerate(fakes):
+        s.add(f"svc{i}", f, graceful=0.3, hard=0.05)
+        s.start(f"svc{i}")
+    began = time.monotonic()
+    states = s.tick()
+    elapsed = time.monotonic() - began
+    release.set()
+    assert elapsed < 0.3 * 4 * 0.75        # not the sum of four probe deadlines
+    assert set(states.values()) <= {sv.FAILED, sv.STUCK}
+
+
+def test_one_unhealthy_service_does_not_affect_others():
+    bad, good = Fake(healthy=False), Fake()
+    s = sv.Supervisor(clock=lambda: 0.0)
+    s.add("a", bad)
+    s.add("b", good)
+    s.start("a")
+    s.start("b")
+    assert s.tick() == {"a": sv.FAILED, "b": sv.RUNNING}
+
+
+def test_stuck_service_recovers_when_stop_later_succeeds_with_backoff():
+    now = [0.0]
+    fake = Fake(healthy=False, hang=True)
+    s = sv.Supervisor(clock=lambda: now[0])
+    s.add("portal", fake, hard=0.05)
+    s.start("portal")
+    assert s.tick()["portal"] == sv.STUCK
+    assert fake.stops == 1
+    s.tick()
+    assert fake.stops == 1                  # backoff not elapsed: no stop storm
+    fake.hang = False                       # the stop path heals
+    now[0] = 10.0
+    assert s.tick()["portal"] == sv.FAILED  # retired, now eligible for restart
+    now[0] = 20.0
+    assert s.tick()["portal"] == sv.RUNNING
+    assert fake.starts == 2
+    fake.release.set()
+
+
+def test_stuck_retries_are_bounded_and_never_double_start():
+    now = [0.0]
+    fake = Fake(healthy=False, hang=True)
+    s = sv.Supervisor(clock=lambda: now[0], backoff_base=1.0, backoff_cap=1.0)
+    s.add("portal", fake, hard=0.01, max_restarts=2)
+    s.start("portal")
+    for t in range(1, 12):
+        now[0] = float(t)
+        s.tick()
+    assert s.states()["portal"] == sv.STUCK
+    assert fake.starts == 1
+    assert fake.stops == 3                  # first attempt + max_restarts retries, then visible STUCK
+    fake.release.set()
