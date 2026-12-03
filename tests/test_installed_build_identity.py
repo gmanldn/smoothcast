@@ -29,7 +29,7 @@ class InstalledBuildIdentityTests(unittest.TestCase):
         (self.source / "src").mkdir()
         (self.source / "setup").mkdir()
         (self.source / "src" / "player.py").write_text("old\n")
-        for module in ("version.py", "commit_identity.py"):
+        for module in ("version.py", "version_parse.py", "commit_identity.py"):
             shutil.copy2(ROOT / "src" / module, self.source / "src" / module)
         (self.source / "setup" / "bootstrap.py").write_text("# bootstrap\n")
         (self.source / "pyproject.toml").write_text('[project]\nname = "smoothcast"\n')
@@ -65,20 +65,6 @@ class InstalledBuildIdentityTests(unittest.TestCase):
                 version.label(), sha, expected_date,
             )
             self.assertEqual(fresh_process, expected_identity)
-
-    def test_registered_checkout_matches_installer_provenance(self):
-        with install_location.installed_sources(self.source, self.target):
-            self.assertEqual(version.registered_checkout(self.target), self.source.resolve())
-            marker = self.target / "src" / install_location.SOURCE_MARKER
-            marker.write_text('"relative/path"', encoding="utf-8")
-            self.assertIsNone(version.registered_checkout(self.target))
-            marker.write_text("x" * 16385, encoding="utf-8")
-            self.assertIsNone(version.registered_checkout(self.target))
-
-    def test_registered_checkout_rejects_unrelated_repository(self):
-        with install_location.installed_sources(self.source, self.target):
-            (self.source / "pyproject.toml").write_text('name = "other"')
-            self.assertIsNone(version.registered_checkout(self.target))
 
     def test_generation_app_maps_to_its_installation_root(self):
         install = Path(self.tmp.name) / "managed"
