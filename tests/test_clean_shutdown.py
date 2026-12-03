@@ -175,14 +175,15 @@ def test_headless_core_quits_inside_the_budget_and_leaves_nothing_behind(tmp_pat
 
 
 def test_lifecycle_close_uses_named_steps_and_records_a_clean_exit():
-    text = (Path(__file__).resolve().parents[1] / "src" / "cast_lifecycle.py").read_text(encoding="utf-8")
-    body = text.split("def _on_close", 1)[1].split("def _finish_delayed_close", 1)[0]
+    # The sequencing moved verbatim from cast_lifecycle._on_close into the GTK-free core (#3070).
+    text = (Path(__file__).resolve().parents[1] / "src" / "lifecycle_core.py").read_text(encoding="utf-8")
+    body = text.split("def shutdown", 1)[1].split("def flush_stale_state", 1)[0]
     steps = [line.split('"')[1] for line in body.splitlines() if "plan.run(" in line]
     assert steps == ["ui_timers", "metrics", "background_work", "join_slate", "sc_core", "portal",
                      "house_services", "supervisor", "receiver_watch", "media", "settings", "activity"]
     assert body.index('plan.run("sc_core"') < body.index('plan.run("portal"')
     assert body.index('plan.run("portal"') < body.index('plan.run("house_services"')
-    assert body.rstrip().endswith("return False") and "w._finish_shutdown()" in body
+    assert body.rstrip().endswith("return False") and "host._finish_shutdown()" in body
     # #1849: the portal stop blocks on the mesh goodbye and a 3 s bounded server
     # stop, so it must never run inline on the GTK main loop (a non-threaded step
     # cannot be preempted by its deadline and wedges the window).
