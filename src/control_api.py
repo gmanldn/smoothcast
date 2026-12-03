@@ -201,7 +201,12 @@ def build_args(command: str, body: dict, roots: list[Path]) -> argparse.Namespac
         args["file"] = str(_check_media(_text(body, "file", required=True), roots, what="file"))
         subs = _text(body, "subs")
         args["subs"] = str(_check_media(subs, roots, what="subtitle file")) if subs else None
-        args["no_subs"] = bool(body.get("no_subs", False))
+        no_subs = body.get("no_subs")
+        if no_subs is None:
+            no_subs = False
+        if type(no_subs) is not bool:  # "false" or 0 must not silently mean true/false
+            raise RequestError(400, "no_subs must be true or false")
+        args["no_subs"] = no_subs
         args["mode"] = _choice(body, "mode", _MODES, "auto")
         args["quality"] = _choice(body, "quality", _QUALITIES, "balanced")
         args["audio"] = _choice(body, "audio", _AUDIO, "original")
