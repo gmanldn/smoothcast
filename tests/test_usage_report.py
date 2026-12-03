@@ -325,3 +325,18 @@ def test_daily_opened_vs_completed_and_undated_unavailable():
     assert daily["undated_attempts"] == 1
     with __import__("pytest").raises(u.UsageError):
         u.parse_record({**base, "issue": 1, "attempt_id": "d", "acceptance_state": "failed", "date": "yesterday"})
+
+
+def test_qualification_lag_and_unavailable():
+    u = usage
+    base = dict(model="m", provider="p", sha="s", input_tokens=1, output_tokens=1,
+                acceptance_state="completed")
+    recs = [u.parse_record({**base, "issue": 1, "attempt_id": "a", "date": "2026-12-01",
+                            "qualified_date": "2026-12-04"}),
+            u.parse_record({**base, "issue": 2, "attempt_id": "b", "date": "2026-12-01"})]
+    qual = u.aggregate(recs, "x")["qualification"]
+    assert qual == {"qualified_issues": 1, "unavailable_issues": 1,
+                    "lag_days_mean": 3.0, "lag_days_max": 3}
+    assert "qualification lag mean 3.0d" in u._human(u.aggregate(recs, "x"))
+    with __import__("pytest").raises(u.UsageError):
+        u.parse_record({**base, "issue": 1, "attempt_id": "c", "qualified_date": "soon"})
