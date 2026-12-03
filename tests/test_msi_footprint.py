@@ -39,3 +39,26 @@ def test_snapshot_script_covers_every_category_and_never_modifies():
         assert name in fp.SNAPSHOT_SCRIPT
     for verb in ("Set-", "New-", "Remove-", "Add-"):
         assert verb not in fp.SNAPSHOT_SCRIPT
+
+
+GOOD = {"exists": True, "install": "C:\\Users\\Zoe\\AppData\\Local\\Programs\\SmoothCast",
+        "target": "C:\\Users\\Zoe\\AppData\\Local\\Programs\\SmoothCast\\SmoothCast.exe",
+        "workdir": "C:\\Users\\Zoe\\AppData\\Local\\Programs\\SmoothCast\\", "icon": "C:\\x\\SmoothCast.ico,0",
+        "target_exists": True}
+
+
+def test_a_correct_shortcut_has_no_problems_even_with_case_and_trailing_slash_differences():
+    assert fp.check_shortcut(GOOD) == []
+    assert fp.check_shortcut({**GOOD, "target": GOOD["target"].upper()}) == []
+
+
+def test_each_shortcut_defect_is_reported():
+    assert "not created" in fp.check_shortcut({"exists": False})[0]
+    assert any("target is" in p for p in fp.check_shortcut({**GOOD, "target": "C:\\other\\SmoothCastCLI.exe"}))
+    assert any("does not exist" in p for p in fp.check_shortcut({**GOOD, "target_exists": False}))
+    assert any("working directory" in p for p in fp.check_shortcut({**GOOD, "workdir": "C:\\Windows"}))
+    assert any("icon" in p for p in fp.check_shortcut({**GOOD, "icon": ",0"}))
+
+
+def test_steps_order_puts_the_shortcut_check_between_install_and_uninstall():
+    assert fp.STEPS.index("start_menu_shortcut_resolves") == fp.STEPS.index("install_adds_no_system_hook") + 1

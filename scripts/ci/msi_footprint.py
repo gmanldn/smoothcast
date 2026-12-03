@@ -21,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import smoke_windows_msi as smoke  # noqa: E402
 
 SCHEMA = "smoothcast-windows-msi-footprint/1"
-STEPS = ("baseline", "install_adds_no_system_hook", "uninstall_restores_baseline")
+STEPS = ("baseline", "install_adds_no_system_hook", "start_menu_shortcut_resolves", "uninstall_restores_baseline")
 CATEGORIES = ("firewall_rules", "services", "scheduled_tasks", "run_keys", "startup_files")
 
 SNAPSHOT_SCRIPT = r"""
@@ -50,8 +50,46 @@ $startup = foreach ($d in [Environment]::GetFolderPath('Startup'), [Environment]
 """
 
 
+SHORTCUT_SCRIPT = r"""
+$ErrorActionPreference = 'Stop'
+$lnk = Join-Path ([Environment]::GetFolderPath('Programs')) 'SmoothCast\SmoothCast.lnk'
+$facts = [ordered]@{ exists = (Test-Path -LiteralPath $lnk); install = (Join-Path $env:LOCALAPPDATA 'Programs\SmoothCast') }
+if ($facts.exists) {
+  $s = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk)
+  $facts.target = $s.TargetPath; $facts.workdir = $s.WorkingDirectory; $facts.icon = $s.IconLocation
+  $facts.target_exists = (Test-Path -LiteralPath $s.TargetPath)
+}
+$facts | ConvertTo-Json -Compress
+"""
+
+
 class FootprintError(RuntimeError):
     pass
+
+
+def check_shortcut(facts: dict) -> list[str]:
+    """Problems with the installed Start Menu shortcut (empty list = correct). Pure."""
+    if not facts.get("exists"):
+        return ["Start Menu shortcut SmoothCast\\SmoothCast.lnk was not created"]
+    install = str(facts.get("install", "")).rstrip("\\").lower()
+    problems = []
+    if str(facts.get("target", "")).lower() != install + "\\smoothcast.exe":
+        problems.append(f"target is {facts.get('target')!r}, not the installed SmoothCast.exe")
+    if not facts.get("target_exists"):
+        problems.append("shortcut target does not exist")
+    if str(facts.get("workdir", "")).rstrip("\\").lower() != install:
+        problems.append(f"working directory is {facts.get('workdir')!r}, not the install folder")
+    if ".ico" not in str(facts.get("icon", "")).lower():
+        problems.append(f"icon is {facts.get('icon')!r}, not an .ico")
+    return problems
+
+
+def read_shortcut() -> dict:
+    done = subprocess.run(["pwsh", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", SHORTCUT_SCRIPT],
+                          capture_output=True, text=True, timeout=120, check=False)
+    if done.returncode:
+        raise FootprintError(f"shortcut probe failed: {done.stderr.strip()[:300]}")
+    return json.loads(done.stdout.strip().splitlines()[-1])
 
 
 def parse_snapshot(text: str) -> dict[str, list[str]]:
@@ -123,6 +161,12 @@ def run(directory: Path, report: Path, *, commit: str) -> dict:
         if changes or mentions_product(installed):
             raise FootprintError(f"install changed system hooks: {json.dumps(changes)[:600]}")
         finish("install_adds_no_system_hook", "pass", "no firewall rule, service, task, Run key or Startup file")
+        facts = read_shortcut()
+        problems = check_shortcut(facts)
+        if problems:
+            raise FootprintError("; ".join(problems) + f" | {json.dumps(facts)[:300]}")
+        finish("start_menu_shortcut_resolves", "pass",
+               f"target {facts['target']}, working directory and icon correct")
         code = msiexec("/x", msi, log_dir / "uninstall.log")
         if code not in (0, 3010):
             raise FootprintError(f"uninstall returned {code}")
