@@ -16,7 +16,7 @@ import threading
 import time
 
 CATEGORIES = ("app", "cast", "discovery", "dlna", "ffmpeg", "media", "network", "portal",
-              "room", "subtitle", "upload", "internal")
+              "room", "runtime", "subtitle", "ui", "upload", "internal")
 SEVERITIES = ("info", "warning", "error")
 
 
@@ -96,6 +96,19 @@ CATALOGUE: dict[str, ErrorSpec] = {s.code: s for s in (
           "Choose a lower stream quality.",
           "Turn off subtitle burn-in or choose receiver subtitles.",
           "Retry the cast and include Copy diagnostics if it keeps happening."),
+    _spec("ffmpeg.version_cache_unsaved", "info", True,
+          "SmoothCast could not save the FFmpeg version check. It will check again next time.",
+          "No action is needed.", "Check that the SmoothCast data folder is writable."),
+    _spec("ui.main_loop_stall", "warning", True,
+          "The SmoothCast window stopped responding briefly. Include Copy diagnostics if it keeps happening.",
+          "Wait a moment for the window to recover.",
+          "Use Copy diagnostics and include it in a bug report."),
+    _spec("ui.join_slate_failed", "info", True,
+          "SmoothCast could not check the idle join slate. Playback is not affected.",
+          "No action is needed.", "Turn the idle join slate off if it keeps happening."),
+    _spec("runtime.shutdown_budget_missed", "warning", False,
+          "Some background work did not stop in time while SmoothCast was closing.",
+          "No action is needed.", "Use Copy diagnostics if this keeps happening."),
     _spec("ffmpeg.probe_missing", "error", False,
           "ffprobe is missing. Install FFmpeg, which includes it.",
           "Install FFmpeg 5.0 or newer.", "Restart SmoothCast."),

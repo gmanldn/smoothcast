@@ -57,6 +57,7 @@ class Async:
             domains.shutdown()
         runtime = task_runtime.shared()
         if not runtime.shutdown(budget=0.75):
-            error_log.log("Task runtime did not stop within its shutdown budget", exc_info=False)
+            error_log.log("Task runtime did not stop within its shutdown budget", exc_info=False,
+                          code="runtime.shutdown_budget_missed")
         if _dispatcher is not None:
             _dispatcher.shutdown()

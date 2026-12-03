@@ -159,6 +159,42 @@ Codes are never translated. See [UX copy](UX_COPY.md) for the voice.
   2. Turn off subtitle burn-in or choose receiver subtitles.
   3. Retry the cast and include Copy diagnostics if it keeps happening.
 
+<a id="errors-ffmpeg-version-cache-unsaved"></a>
+## `ffmpeg.version_cache_unsaved`
+
+- Severity: info; retryable: yes
+- Message: SmoothCast could not save the FFmpeg version check. It will check again next time.
+- Try:
+  1. No action is needed.
+  2. Check that the SmoothCast data folder is writable.
+
+<a id="errors-ui-main-loop-stall"></a>
+## `ui.main_loop_stall`
+
+- Severity: warning; retryable: yes
+- Message: The SmoothCast window stopped responding briefly. Include Copy diagnostics if it keeps happening.
+- Try:
+  1. Wait a moment for the window to recover.
+  2. Use Copy diagnostics and include it in a bug report.
+
+<a id="errors-ui-join-slate-failed"></a>
+## `ui.join_slate_failed`
+
+- Severity: info; retryable: yes
+- Message: SmoothCast could not check the idle join slate. Playback is not affected.
+- Try:
+  1. No action is needed.
+  2. Turn the idle join slate off if it keeps happening.
+
+<a id="errors-runtime-shutdown-budget-missed"></a>
+## `runtime.shutdown_budget_missed`
+
+- Severity: warning; retryable: no
+- Message: Some background work did not stop in time while SmoothCast was closing.
+- Try:
+  1. No action is needed.
+  2. Use Copy diagnostics if this keeps happening.
+
 <a id="errors-ffmpeg-probe-missing"></a>
 ## `ffmpeg.probe_missing`
 
