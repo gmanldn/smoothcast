@@ -1099,3 +1099,44 @@ def test_room_transfer_correlation_is_stable_and_never_exposes_upload_handle(tmp
             manager.status("second", first["id"])
     finally:
         manager.close()
+
+
+def test_early_cast_finalizes_without_hard_link_support(tmp_path):
+    # exFAT/FAT32/SMB upload roots refuse os.link; finalize must still finish (#2406).
+    import errno
+    uploads = portal_uploads.UploadManager(
+        tmp_path / "uploads", early_cast_min_bytes=1,
+        disk_usage=lambda _path: SimpleNamespace(free=10 * 1024**3))
+    uid = uploads.create("owner", "film.mkv", 6)["id"]
+    try:
+        receipt = uploads.append("owner", uid, "bytes 0-2/6", 3, BytesIO(b"abc"))
+        assert receipt["ready_to_cast"]
+        uploads.mark_early_cast(uid, accepted=True)
+        uploads.append("owner", uid, "bytes 3-5/6", 3, BytesIO(b"def"))
+        with patch.object(os, "link", side_effect=OSError(errno.EPERM, "no links")):
+            final, _, _ = uploads.finalize("owner", uid)
+        assert final == Path(receipt["cast_path"]) and final.read_bytes() == b"abcdef"
+    finally:
+        uploads.close()
+
+
+def test_early_cast_stops_retrying_after_bounded_refusals(tmp_path):
+    # A lasting Cast Now preflight failure must not replay on every chunk (#2407).
+    now = [1000.0]
+    size = portal_uploads.EARLY_CAST_MAX_TRANSIENT_RETRIES + 3
+    uploads = portal_uploads.UploadManager(
+        tmp_path / "uploads", clock=lambda: now[0], early_cast_min_bytes=1,
+        disk_usage=lambda _path: SimpleNamespace(free=10 * 1024**3))
+    uid = uploads.create("owner", "film.mkv", size)["id"]
+    requests = 0
+    try:
+        for offset in range(size - 1):
+            receipt = uploads.append("owner", uid, f"bytes {offset}-{offset}/{size}", 1, BytesIO(b"x"))
+            if receipt["ready_to_cast"]:
+                requests += 1
+                uploads.mark_early_cast(uid, accepted=False, transient=True)
+            now[0] += portal_uploads.EARLY_CAST_RETRY_INTERVAL
+        assert requests == portal_uploads.EARLY_CAST_MAX_TRANSIENT_RETRIES + 1
+        assert uploads.status("owner", uid)["early_cast_state"] == "declined"
+    finally:
+        uploads.close()
