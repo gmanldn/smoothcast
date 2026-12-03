@@ -390,3 +390,10 @@ def test_active_upload_title_survives_clear_until_playback_ends():
     host.now_playing = None
     host._portal_queue_status()
     assert host._portal_queue_display_names == {}
+
+
+def test_portal_queue_id_survives_non_utf8_filename():
+    from cast_portal_queue import portal_queue_id
+    bad = portal_queue_id("/music/\udcff.mp3")
+    assert len(bad) == 12 and bad != portal_queue_id("/music/ok.mp3")
+    assert portal_queue_id("/music/ok.mp3") == portal_queue_id("/music/ok.mp3")
