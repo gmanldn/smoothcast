@@ -31,7 +31,8 @@ time.
 
 `reliability_metrics.dashboard_summary()` provides the data-only hook for the
 release qualification dashboard (#59): bounded sample count, outcome/protocol/
-mode counts, and medians for confirmed-PLAYING latency and observed stall
+mode counts, `success_rate` (share of sessions not `failed` or
+`interrupted`; null when empty), and medians for confirmed-PLAYING latency and observed stall
 ratio. It contains no per-session rows or receiver/media identifiers.
 
 ## Mesh transfer benchmark

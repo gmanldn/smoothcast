@@ -240,3 +240,14 @@ def test_default_path_migrates_macos_legacy(tmp_path, monkeypatch):
     monkeypatch.setattr(metrics, "sys_platform", lambda: "darwin")
     monkeypatch.setattr(metrics, "_MIGRATED", False)
     assert metrics.default_path().read_bytes() == b"{}"
+
+
+def test_dashboard_summary_reports_success_rate(tmp_path):
+    path = tmp_path / "reliability.json"
+    assert metrics.dashboard_summary(path)["success_rate"] is None
+    wall = 1_700_000_000
+    for i, outcome in enumerate(("completed", "stopped", "failed", "interrupted")):
+        summary = metrics.SessionMetrics("cast", started=10.0, wall_time=wall + i).finish(
+            outcome, now=11.0)
+        metrics.append(summary, path, now=wall + i)
+    assert metrics.dashboard_summary(path, now=wall + 10)["success_rate"] == 0.5

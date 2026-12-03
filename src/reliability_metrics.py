@@ -196,9 +196,11 @@ def dashboard_summary(path: str | Path | None = None, *, now: float | None = Non
     first_playing = [row["first_playing_ms"] for row in rows
                      if row["first_playing_ms"] is not None]
     stalls = [row["stall_ratio"] for row in rows if row["stall_ratio"] is not None]
+    bad = sum(row["outcome"] in ("failed", "interrupted") for row in rows)
     return {
         "schema": SCHEMA_VERSION,
         "sample_count": len(rows),
+        "success_rate": round((len(rows) - bad) / len(rows), 4) if rows else None,
         "outcomes": {key: sum(row["outcome"] == key for row in rows) for key in sorted(OUTCOMES)},
         "protocols": {key: sum(row["protocol"] == key for row in rows)
                       for key in sorted(PROTOCOLS)},
