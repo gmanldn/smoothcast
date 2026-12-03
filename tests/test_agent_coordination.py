@@ -698,8 +698,6 @@ def test_plan_checks_runs_mypy_only_for_gated_modules(monkeypatch):
 
 
 def test_missing_optional_checker_returns_unverified_instead_of_crashing(monkeypatch):
-    import subprocess
-
     check, reason = agent.run_headless_check(["smoothcast-does-not-exist-584"])
     assert check is None and "unavailable" in reason
 
