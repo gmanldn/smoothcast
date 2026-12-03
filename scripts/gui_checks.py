@@ -197,8 +197,18 @@ def upload_recovery_smoke_checks(root: Path, name: str = "upload-recovery-smoke"
     ]
 
 
+# Scenarios that need no Xvfb/GTK: run in-process against temp dirs (#1987).
+HEADLESS = {"subtitle-smoke": subtitle_smoke_checks, "upload-recovery-smoke": upload_recovery_smoke_checks}
+
+
 def run_scenario(name: str) -> tuple[int, list[tuple[str, str, bool, str]]]:
     scratch = Path(tempfile.mkdtemp(prefix="smoothcast-guicheck-"))
+    if name in HEADLESS:
+        try:
+            checks = HEADLESS[name](scratch / "work", name)
+            return (0 if checks and all(c[2] for c in checks) else 1), checks
+        finally:
+            isolation.discard_scratch(scratch)
     demo = name in ("demo-journey", "demo-journey-keys", "demo-failed-receiver")
     holder: dict = {}
     try:
@@ -247,18 +257,19 @@ def main(argv: list[str] | None = None) -> int:
     if os.environ.get("SMOOTHCAST_TEST_CONTEXT") == "1":
         print("GUI checks are opt-in and must run outside pytest.", file=sys.stderr)
         return 2
-    if sys.platform != "linux":
+    chosen = args or [*SCENARIOS, *HEADLESS]
+    unknown = [n for n in chosen if n not in SCENARIOS and n not in HEADLESS]
+    needs_display = any(n in SCENARIOS for n in chosen)
+    if sys.platform != "linux" and needs_display:
         print("GUI checks require Linux/Xvfb.", file=sys.stderr)
         return 2
-    missing = [n for n in ("Xvfb", "xvfb-run", "xauth") if not shutil.which(n)]
+    missing = [n for n in ("Xvfb", "xvfb-run", "xauth") if not shutil.which(n)] if needs_display else []
     if missing:
         print("GUI checks skipped safely: missing " + ", ".join(missing)
               + ". Install xvfb and xauth; never use your desktop DISPLAY.", file=sys.stderr)
         return 2
-    chosen = args or list(SCENARIOS)
-    unknown = [n for n in chosen if n not in SCENARIOS]
     if unknown:
-        print(f"unknown scenario(s): {', '.join(unknown)}; choose from {', '.join(SCENARIOS)}", file=sys.stderr)
+        print(f"unknown scenario(s): {', '.join(unknown)}; choose from {', '.join([*SCENARIOS, *HEADLESS])}", file=sys.stderr)
         return 2
     failures = 0
     for name in chosen:
