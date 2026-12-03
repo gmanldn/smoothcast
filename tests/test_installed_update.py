@@ -3,7 +3,6 @@ from pathlib import Path
 import os
 import subprocess
 import sys
-from unittest.mock import Mock
 
 import pytest
 
