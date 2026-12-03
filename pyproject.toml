@@ -151,6 +151,7 @@ py-modules = [
     "donate",
     "drain",
     "early_cast_policy",
+    "egress",
     "encode_plan",
     "encoder_ladder",
     "encoder_supervised",

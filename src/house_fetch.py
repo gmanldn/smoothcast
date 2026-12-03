@@ -14,10 +14,9 @@ import re
 import shutil
 import time
 from typing import Callable
-from urllib.parse import urlsplit
 
 import fingerprint
-import lan_guard
+import egress
 import store
 
 CHUNK = 1024 * 1024
@@ -96,18 +95,20 @@ def fetch(url: str, key: str, dest_dir: Path, *, suffix: str = ".bin",
         return existing
     final = cache_path(dest_dir, key, suffix)
     part = final.with_name(final.name + ".part")
-    parts = urlsplit(url)
-    host = parts.hostname or ""
-    if not lan_guard.is_lan_address(host):
-        raise FetchError("That computer is not on your home network.")
+    try:
+        target = egress.check_url(url, schemes=("http",), allow_lan=True, allow_loopback=True,
+                                allow_public=False)
+    except egress.EgressDenied as exc:
+        raise FetchError("That computer is not on your home network.") from exc
+    host = target.host
     have = part.stat().st_size if part.exists() else 0
     for attempt in range(4):
         if cancelled():
             raise FetchError("Cancelled.")
         conn = None
         try:
-            conn = connect(host, parts.port or 80, timeout=TIMEOUT)
-            headers = {"Host": f"{host}:{parts.port}", "X-SmoothCast-Hop": "1"}
+            conn = connect(host, target.port, timeout=TIMEOUT)
+            headers = {"Host": f"[{host}]:{target.port}" if ":" in host else f"{host}:{target.port}", "X-SmoothCast-Hop": "1"}
             if have:
                 headers["Range"] = f"bytes={have}-"
             conn.request("GET", f"/mesh/file/{key}", headers=headers)
