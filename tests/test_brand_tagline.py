@@ -18,5 +18,5 @@ def test_canonical_tagline_in_splash_and_web_room():
 
 def test_canonical_tagline_in_product_documentation():
     for path in ("README.md", "docs/PRODUCT.md", "docs/VISION.md",
-                 "docs/SmoothCast_Manual.md"):
+                 "manual/SmoothCast_Manual.md"):
         assert TAGLINE in (ROOT / path).read_text(encoding="utf-8"), path

@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Capture the manual's web-room screenshots (docs/manual/*.jpg).
+"""Capture the manual's web-room screenshots (manual/images/*.jpg).
 
 Serves the real room page from a loopback-only portal with sample titles and a
 recording fake dispatcher, then photographs it in headless Chromium. No GTK
 window is opened, no receiver or LAN is contacted and no user settings are read.
 
 Needs the optional test-only Playwright package with its Chromium runtime, and
-Pillow:  python3 scripts/manual_screenshots.py
+Pillow:  python3 manual/manual_screenshots.py
 """
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / "docs" / "manual"
+OUT = ROOT / "manual" / "images"
 SAMPLE_QUEUE = (
     ("Sintel", "video", 888), ("Tears of Steel", "video", 734),
     ("Elephants Dream", "video", 654), ("Saturday night mix — side A", "audio", 2710),
@@ -123,7 +123,7 @@ def main() -> int:
         rig.close()
     for name, width in (("hero", 2400), ("join", 1800), ("queue", 1800), ("phone", 900)):
         _save(shots[name], name + ".jpg", width)
-        print(f"wrote docs/manual/{name}.jpg")
+        print(f"wrote manual/images/{name}.jpg")
     return 0
 
 

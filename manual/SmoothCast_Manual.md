@@ -1,10 +1,10 @@
 # SmoothCast Manual
 
-**Product guide and technical reference | develop v2.5.56 | 2 December 2026**
+**Product guide and technical reference | develop v2.5.273 | 3 December 2026**
 
 **Media Engineered Beautifully - Automatically**
 
-Source snapshot: [82f050e710f0c7ad817d19e2d4305e79a874606b](https://github.com/gmanldn/smoothcast/commit/82f050e710f0c7ad817d19e2d4305e79a874606b), build identity `v2.5.56 - 2026-12-02 054054 - Happy-Stiletto`. PDF: [SmoothCast_Manual.pdf](SmoothCast_Manual.pdf), built from this file by `scripts/build_manual.py`. Layout revision and targeted Find/trackers update reviewed on 2 December 2026 against [2.5.70](https://github.com/gmanldn/smoothcast/commit/9e54e8ea8eba57239afc95f1fea1cc9f7d4feebf); the original technical audit baseline above is retained. Screenshots show the real web room served on loopback with sample titles; no receiver was involved. *Implemented* means the code is present, *verified* means a recorded automated check, and *qualified* means the native or physical scenario was tested.
+**Documented version: SmoothCast 2.5.273.** Source snapshot: [dc4a72b8d413e07d76a974eebc77d8dfcad0d47e](https://github.com/gmanldn/smoothcast/commit/dc4a72b8d413e07d76a974eebc77d8dfcad0d47e), build identity `v2.5.273 - 2026-12-03 042000 - Meek-Falchion`. PDF: [SmoothCast_Manual.pdf](SmoothCast_Manual.pdf), built from this file by `manual/build_manual.py`; everything the manual needs lives in the `manual/` folder. Reviewed on 3 December 2026 against the changes since 2.5.70; figures quoted here were rechecked against source constants at this commit, and no physical receiver was involved. Screenshots show the real web room served on loopback with sample titles. *Implemented* means the code is present, *verified* means a recorded automated check, and *qualified* means the native or physical scenario was tested.
 
 ## PART I — The experience
 
@@ -12,7 +12,7 @@ Source snapshot: [82f050e710f0c7ad817d19e2d4305e79a874606b](https://github.com/g
 
 *Your media on every screen in the house, and everyone in the room has a hand on the queue.*
 
-![The SmoothCast web room on a laptop and a phone: Now Playing, transport controls and the shared queue](manual/hero.jpg)
+![The SmoothCast web room on a laptop and a phone: Now Playing, transport controls and the shared queue](images/hero.jpg)
 
 SmoothCast is a media player, a casting engine and a shared room in one self-hosted product. One computer holds the media and runs the app. Every other device needs only a browser. There is no account, no cloud service and no app for guests to install.
 
@@ -22,7 +22,7 @@ SmoothCast is a media player, a casting engine and a shared room in one self-hos
 - **Built not to break.** Commands are sequenced and idempotent, a stale or double tap cannot skip a film, and a misbehaving phone, screen or receiver cannot interrupt what is playing.
 - **It stays yours.** Everything runs on your own network and is never reachable from the internet. Free software under GPL-3.0-or-later, with every feature included.
 
-| 0 | 1 | 8 | 737 |
+| 0 | 1 | 8 | 778 |
 | --- | --- | --- | --- |
 | accounts, cloud services or guest installs | computer runs the app; every other device uses a browser | browser screens or speakers per room, beside your Cast and DLNA receivers | automated test modules guard the build, all runnable without a television |
 
@@ -32,7 +32,7 @@ Sources: README.md; docs/PRODUCT.md; docs/VISION.md; LICENSE
 
 *Python 3.10 or newer is the only thing you install yourself.*
 
-![The join page: a name, three steps and no account](manual/join.jpg)
+![The join page: a name, three steps and no account](images/join.jpg)
 
 #### Install and open
 
@@ -58,7 +58,7 @@ Sources: README.md; setup/README.md; docs/PLATFORM_STATUS.md
 
 *Film night and party playlists, without passing one remote around.*
 
-![Shared Up Next in the web room: vote, play now, move or remove](manual/queue.jpg)
+![Shared Up Next in the web room: vote, play now, move or remove](images/queue.jpg)
 
 #### Join in one step
 
@@ -70,11 +70,11 @@ Everyone can add music and films, vote, play now, play next, move items earlier 
 
 #### Stay in step
 
-The room shows who is here, what is playing, where it is playing and a feed of recent activity. Play, pause, seek, skip, stop and receiver volume work from any phone. If two people edit the queue at once, the later edit is refused and the page refreshes rather than guessing. A request that is waiting or refused is never shown as done.
+The room shows who is here, what is playing, where it is playing and a feed of recent activity. Play, pause, seek, skip, stop and receiver volume work from any phone. If two people edit the queue at once, the later edit is refused and the page refreshes rather than guessing. A request that is waiting or refused is never shown as done. If the host app restarts, an open tab rejoins an open room by itself with the name it had; a room with a House PIN asks for the PIN again.
 
 #### The host stays in charge
 
-The room and its queue belong to the running desktop app. The host can rename the room, sign everyone out, turn guest screens off and decide which folders are shared. Up to 32 named participants are shown, and sessions last eight hours or until the room stops.
+The room and its queue belong to the running desktop app. The host can rename the room, remove one guest or sign everyone out, turn guest screens off and decide which folders are shared. From a browser on the host computer the same controls are available, along with scanning for receivers again and adding a Google Cast receiver by its private IP address. Up to 32 named participants are shown, and sessions last eight hours or until the room stops.
 
 Sources: docs/LAN_PORTAL.md; docs/PRODUCT.md; src/portal.py; src/portal_room.py
 
@@ -82,13 +82,13 @@ Sources: docs/LAN_PORTAL.md; docs/PRODUCT.md; src/portal.py; src/portal_room.py
 
 *The browser room is a first-class way to run the evening, not a cut-down companion.*
 
-![The web room on a phone](manual/phone.jpg)
+![The web room on a phone](images/phone.jpg)
 
 The room is one page, served by the host with no external assets, laid out in one column on a phone and as a two-column workspace on larger screens. It follows your light or dark preference and honours high-contrast and reduced-motion settings.
 
 | Pane | What it is for |
 | --- | --- |
-| **Live** | Now Playing, the selected target, transport, ±10 s, mute, subtitles, picture and volume, plus one place to cast or add media |
+| **Live** | Now Playing with a live poster frame, the selected target, transport, ±10 s, mute, subtitles, picture and volume, plus one place to cast or add media |
 | **Queue** | The shared Up Next: vote, play now, play next, move, remove, and add files or links |
 | **Find** | Search shared libraries first, then optional YouTube and openly licensed torrent sources |
 | **Media** | One pool of everything this room knows about: shared libraries, earlier uploads and unfinished shares |
@@ -101,11 +101,15 @@ The room is one page, served by the host with no external assets, laid out in on
 
 From the browser you can choose the soundtrack, pick an embedded subtitle track, toggle captions, nudge subtitle timing, fix lip-sync in 50 ms steps, jump between chapters and adjust brightness, contrast, saturation and hue. Each control appears only when the current film and receiver can honour it.
 
+#### A real picture of what is playing
+
+The Now Playing card shows the actual frame at the current position, refreshed about every five seconds while playing and exact when paused. It is decoded from the film itself, never captured from the host's screen, and it stops fetching when the tab is hidden or another pane is open. A film with no label shows a cleaned-up title rather than a raw file name.
+
 #### Honest feedback
 
-The header always shows the build that is actually running. Taps show a waiting state until the host answers. Dragging the volume slider sends at most one request every 150 ms and commits the final value on release.
+The header always shows the build that is actually running. When an update is available or in progress, one plain line at the top of the room says so. Taps show a waiting state until the host answers. Dragging the volume slider sends at most one request every 150 ms and commits the final value on release.
 
-> **Status today.** Local preview stays on the desktop by design. Rotation and live audio meters are still desktop-side. Host preferences, playback speed, the sleep timer, bookmarks and playlists are editable only from a browser on the host computer.
+> **Status today.** Playing a film locally with sound before casting stays on the desktop. Rotation and live audio meters are still desktop-side. Host preferences, playback speed, the sleep timer, bookmarks and playlists are editable only from a browser on the host computer.
 
 Sources: docs/LAN_PORTAL.md; docs/WEB_DESKTOP_PARITY.md; src/portal.py
 
@@ -119,7 +123,7 @@ Choose audio or video from your device. **Add to Up Next** is the default, so no
 
 #### Upload and cast now [unique]
 
-For a video you want on the TV straight away, choose **Upload & Cast Now**. SmoothCast names the receiver and asks you to confirm before a single byte is sent. That target is pinned to your upload; if someone changes the receiver meanwhile, the cast is refused rather than quietly redirected. A suitable video can begin playing while the rest of the file is still arriving.
+For a video you want on the TV straight away, choose **Upload & Cast Now**. SmoothCast names the receiver and asks you to confirm before a single byte is sent. That target is pinned to your upload; if someone changes the receiver meanwhile, the cast is refused rather than quietly redirected. A suitable video can begin playing while the rest of the file is still arriving, including an MP4 whose index sits at the end of the file.
 
 #### Always know where you are [unique]
 
@@ -143,7 +147,7 @@ Search the folders the host has chosen to share, by title, artist or type, and a
 
 #### One Find, three discovery routes [unique]
 
-Type a title and press **Find** or Enter. Typing alone searches locally. If the completed local search has no match, SmoothCast tries YouTube, then reviewed open-torrent catalogues when **Magnet auto** is checked (the default for a new browser). Manual YouTube and Magnet buttons remain available. External searches send your search terms to the relevant providers; turn Magnet auto off to stop the automatic magnet fallback. Discovery requires a qualified search worker, and downloading is a separate, explicit action.
+Type a title and press **Find** or Enter. Typing alone searches locally. If the completed local search has no match, SmoothCast tries YouTube, then reviewed open-torrent catalogues when **Magnet auto** is checked (the default for a new browser). Manual YouTube and Magnet buttons remain available. Results are compact single rows, and magnet results are grouped by kind of media. External searches send your search terms to the relevant providers; turn Magnet auto off to stop the automatic magnet fallback. Discovery requires a qualified search worker, and downloading is a separate, explicit action.
 
 #### Openly licensed films and music
 
@@ -151,7 +155,7 @@ SmoothCast queries reviewed open catalogues, the Internet Archive and a curated 
 
 #### Configure magnet discovery
 
-The host's Settings pane controls the two catalogues, maximum results (1–8), DHT and additional announce trackers (up to eight public HTTP or HTTPS URLs, HTTPS preferred). Refresh provider health without losing unsaved edits. Restore defaults includes a public HTTPS tracker; existing explicitly empty lists remain empty. Trackers find peers for a selected infohash, not titles, and are contacted only by the qualified acquisition worker. UDP is not yet supported.
+The host's Settings pane controls the two catalogues, maximum results (1–8), DHT and additional announce trackers (up to eight public HTTP or HTTPS URLs, HTTPS preferred). Refresh provider health without losing unsaved edits. Restore defaults includes a public HTTPS tracker; existing explicitly empty lists remain empty. A single switch also lets SmoothCast keep its own ranked list of public trackers, refreshed at most once a day from published tracker lists. Trackers find peers for a selected infohash, not titles, and are contacted only by the qualified acquisition worker. UDP is not yet supported.
 
 #### From request to ready
 
@@ -257,7 +261,7 @@ Compatible media is sent as it is. Otherwise SmoothCast converts to H.264 and AA
 
 #### Make the picture right
 
-Brightness, contrast, saturation and hue, with neutral defaults and a preset remembered per film. Rotation and aspect-ratio overrides (fit, fill, crop). Optional automatic black-bar cropping and deinterlacing, with a **Check this film** preview of what each would do.
+Brightness, contrast, saturation and hue, with neutral defaults and a preset remembered per film. Rotation and aspect-ratio overrides (fit, fill, crop). Optional automatic black-bar cropping and deinterlacing, with a **Check this film** preview of what each would do, available on the desktop and from a browser on the host computer.
 
 #### Subtitles done properly
 
@@ -358,7 +362,8 @@ Sources: docs/VISION.md; docs/PORTAL_THREAT_MODEL.md; docs/MESH_SECURITY.md; doc
 | Media will not play | Follow the recovery button on the error. Try another audio track or remove a transform. Check FFmpeg is 5.0 or newer: `ffmpeg -version`. |
 | Upload stalls | Keep the page open. Open the transfer monitor for the last offset the host confirmed. Check free disk space on the host. |
 | Browser screen is silent | Tap **Start screen** once; browsers block sound until you do. |
-| Version looks old after an update | A running app keeps the code it loaded. Finish playback, quit and relaunch. The header shows the build that is really running. |
+| Version looks old after an update | A running app keeps the code it loaded. Finish playback, quit and relaunch. The header shows the build that is really running, and the line at the top of the web room reports update progress. |
+| Something on the network looks wrong | Run `smoothcast doctor`. It checks Python, FFmpeg, disk space, the room listener, routing, multicast, the firewall and SSDP without changing anything, and suggests a fix for each problem. |
 | You need to report a problem | Menu, then **Save diagnostics…**, or `smoothcast --diagnostics`. Attach the file to the prefilled report yourself; nothing is sent by the app. |
 
 Sources: README.md; docs/ERRORS.md; docs/WEB_TRANSFER_JOURNEY.md; docs/UPDATE_ARCHITECTURE.md
@@ -367,7 +372,7 @@ Sources: README.md; docs/ERRORS.md; docs/WEB_TRANSFER_JOURNEY.md; docs/UPDATE_AR
 
 *An honest account of what is built, what is checked and what still needs real hardware.*
 
-| Area | State at v2.5.56 |
+| Area | State at v2.5.273 |
 | --- | --- |
 | Desktop player, Google Cast casting, audio processing, subtitles | Implemented on Linux, the working reference platform |
 | Shared web room, uploads, Up Next, browser screens | Implemented; verified by loopback tests and an opt-in headless-browser journey |
@@ -375,9 +380,9 @@ Sources: README.md; docs/ERRORS.md; docs/WEB_TRANSFER_JOURNEY.md; docs/UPDATE_AR
 | Mesh discovery, shared library, range streaming | Implemented; on by default on a private LAN |
 | YouTube and open-torrent acquisition | Implemented; off by default; live provider qualification open (#588) |
 | macOS and Windows | Setup implemented; portable CI passes; native GUI and casting unverified (#209) |
-| Windows MSI | Unsigned CI artefact; install, repair, upgrade and uninstall passed on a hosted runner at v2.3.567 |
+| Windows MSI | Unsigned CI artefact; install, repair, upgrade and uninstall passed on a hosted runner at v2.3.567. A version tag attaches the verified MSI and its checksum to the GitHub release |
 | macOS disk image, Flatpak | Unsigned CI artefact; experimental recipe |
-| One-click updates | Foundations implemented; no zero-downtime claim |
+| One-click updates | Installed copies stage an exact build over HTTPS without git; activation is Linux-only so far; no zero-downtime claim |
 | Multi-node rooms, handoff, synchronised rooms | Designed for 3.0.0; not shipped |
 | Physical receivers | No verified device rows are recorded yet (#208) |
 
@@ -432,7 +437,7 @@ A bounded `ffmpeg -version` check runs off the GTK thread before any existing re
 
 #### Direct play and conversion
 
-Compatible files are passed through untouched. An explicit audio track, playback speed, rotation, aspect override, non-neutral picture setting, non-zero audio or subtitle delay, subtitle style or burn-in each require conversion. Conversion targets H.264 8-bit 4:2:0 with AAC over HLS.
+Compatible files are passed through untouched. Audio is copied only when it is MP3 or AAC-LC (or AAC with no reported profile); HE-AAC and xHE-AAC are re-encoded to AAC-LC, because many televisions play a copied HE-AAC stream silently. An explicit audio track, playback speed, rotation, aspect override, non-neutral picture setting, non-zero audio or subtitle delay, subtitle style or burn-in each require conversion. Conversion targets H.264 8-bit 4:2:0 with AAC over HLS.
 
 #### Encoders
 
@@ -582,7 +587,7 @@ The browser stores only session metadata, never media bytes. On resume it compar
 
 #### Cast while receiving
 
-A growing upload may start casting when its container is progressively readable (MKV, MPEG-TS, WebM, MPEG, or MP4/MOV whose index precedes the media data). `early_cast_policy.py` starts once the remaining transfer, with a 1.5× safety margin, fits inside the playback runway: never before 4 MiB, and no later than 64 MiB. FFmpeg reads through a private loopback Range server that waits on the upload watermark, and the cast is always converted to HLS, so a receiver is never handed a partial file.
+A growing upload may start casting when its container is progressively readable (MKV, MPEG-TS, WebM, MPEG, or MP4/MOV whose index precedes the media data). An MP4 or MOV with its index at the end can start early too: the uploading page reports the file's top-level box map, the host trusts none of it until the boxes tile the file exactly (at most 256 boxes and a 64 MiB index), and then fetches only the index range from the browser on demand while the media data streams in order. `early_cast_policy.py` starts once the remaining transfer, with a 1.5× safety margin, fits inside the playback runway: never before 16 MiB, and no later than 64 MiB. FFmpeg reads through a private loopback Range server that waits on the upload watermark, and the cast is always converted to HLS, so a receiver is never handed a partial file.
 
 #### Limits
 
@@ -627,7 +632,7 @@ Media is addressed only by opaque queue IDs, and only items currently in the que
 | Subtitle track, toggle and timing | Partial (#635) |
 | Colour adjustments | Partial: rotation stays host-side (#635) |
 | Audio processing | Partial: on/off only, no live meters (#635) |
-| Local preview | Desktop only, by design |
+| Local preview | Present: live poster frame and scrub preview; local playback with sound stays on the desktop |
 
 Sources: docs/LAN_PORTAL.md; docs/WEB_DESKTOP_PARITY.md; src/portal_screens.py; src/portal_media.py
 
@@ -700,7 +705,7 @@ A guest confirms acquisition authority with each request. The room host executes
 
 #### Sources
 
-HTTPS single-video YouTube links (no playlists or live streams) and v1 public magnet infohashes. Guest tracker and webseed parameters are discarded. Torrent metadata is matched to the requested infohash and checked for unsafe paths and size; the largest supported media file is selected, and no seeding is requested. The host's Settings pane enables each reviewed search catalogue, caps results at 1–8, and sets DHT and up to eight additional public HTTP(S) announce endpoints (default ports 80/443, no credentials or query parameters) for new acquisitions on that node. Policy is persisted atomically; provider health is separate from trust and keeps bounded per-provider failure backoff. Discovery and acquisition have separate readiness gates: a qualified HTTPS worker can search without a peer-capable download worker. Canonical magnet copy does not contact a tracker. YouTube search is metadata-only: 1–200 character query, up to ten results, one process, a 20-second deadline and a 512 KiB output budget. UDP tracker support and live peer-capable isolation qualification remain outstanding.
+HTTPS single-video YouTube links (no playlists or live streams) and v1 public magnet infohashes. Guest tracker and webseed parameters are discarded. Torrent metadata is matched to the requested infohash and checked for unsafe paths and size; the largest supported media file is selected, and no seeding is requested. The host's Settings pane enables each reviewed search catalogue, caps results at 1–8, and sets DHT and up to eight additional public HTTP(S) announce endpoints (default ports 80/443, no credentials or query parameters) for new acquisitions on that node. With the managed tracker list switched on, the node keeps up to 100 ranked public trackers harvested at most daily from a fixed registry of published lists, drops entries unseen for 14 days, and hands a download the owner's trackers first and then at most 40 ranked ones. Policy is persisted atomically; provider health is separate from trust and keeps bounded per-provider failure backoff. Discovery and acquisition have separate readiness gates: a qualified HTTPS worker can search without a peer-capable download worker. Canonical magnet copy does not contact a tracker. YouTube search is metadata-only: 1–200 character query, up to ten results, one process, a 20-second deadline and a 512 KiB output budget. UDP tracker support and live peer-capable isolation qualification remain outstanding.
 
 #### Sandbox
 
@@ -822,7 +827,11 @@ MPRIS2 (`org.mpris.MediaPlayer2.smoothcast`) exposes play/pause, next, previous,
 
 #### Maintenance commands
 
-`--version` and `--build-id`; `--diagnostics [path]`; `--network-check` for an intentionally selected private receiver; `--link-check`; `--library-index`; `--forget-receiver`; `--reprobe-encoder`; `--demo`.
+`--version` and `--build-id`; `--update-status`; `--diagnostics [path]`; `doctor [--json] [--receiver HOST]` for read-only environment checks; `--network-check` for an intentionally selected private receiver; `--link-check`; `--library-index`; `--forget-receiver`; `--reprobe-encoder`; `--demo`. `import` reads Jellyfin, Plex or Kodi watch state as a dry run unless `--apply` is given, `export` writes the queue, history, rooms and preferences as plain files, and `house` is a command-line client for the room API.
+
+#### Windowless core
+
+`--core` starts the `sc-core` coordinator without a window and serves status over a Unix socket in a private directory. Only a process running as the same user may connect, and it never binds a network interface. Playback commands are refused until a receiver owner is attached, so the daemon cannot become a second owner of a television.
 
 > **Qualification.** The command line and control API control Google Cast receivers only; DLNA is not supported there yet. Both are covered by portable tests with fake handlers; a real-receiver check is pending.
 
@@ -852,11 +861,15 @@ No update request is made at startup by default. Opting in (`check_release_updat
 
 The updater stages an exact commit through an archive gate that rejects traversal, links, case collisions and compression bombs, into an immutable `releases/<sha>` with a SHA-256 manifest. Activation re-hashes the tree, runs a GUI-free health probe and replaces a single owner-only `active.json` atomically under an expiring lease. The new primary must acknowledge its exact commit, otherwise the previous generation is restored. Automatic activation also requires a passing Linux, macOS and Windows regression verdict for that exact SHA.
 
+#### Staging without git
+
+An installed copy stages the exact `develop` commit as an archive from `codeload.github.com` over HTTPS using only the Python standard library, so neither `git` nor a checkout is needed on Linux, macOS or Windows. The archive passes the same gate, and repeated checks use conditional requests so they do not spend the GitHub rate limit. `GET /api/update` gives the web room a headline, one line of detail and at most one host-only action.
+
 #### Installed Linux nodes
 
 With explicit consent (`auto_update_installed`), a systemd user timer checks about every five minutes and stages builds in the background. It switches only when there is one primary, no recent upload or transfer, and either no playback or a qualified direct or HLS cast whose workers outlive the window. `bounce.py` does the same for a source checkout on request and refuses a dirty or diverged tree.
 
-> **Qualification.** Channel selection, discovery, staging, activation journal and rollback primitives are implemented and unit-tested. No real switch has been run on a live node, zero-interruption handoff is unverified on physical receivers, and no zero-downtime updater is claimed (#579–#582).
+> **Qualification.** Channel selection, discovery, staging, activation journal and rollback primitives are implemented and unit-tested. Activation of a staged build is still Linux-only; a native run of two consecutive updates on Windows and macOS is outstanding. No real switch has been run on a live node, zero-interruption handoff is unverified on physical receivers, and no zero-downtime updater is claimed (#579–#582).
 
 Sources: docs/UPDATE_ARCHITECTURE.md; docs/BOUNCE.md; docs/RELEASE_FLOW.md; docs/INSTALL_STATE.md
 
@@ -905,14 +918,14 @@ Routine tests never launch the real window, steal desktop focus or contact a rea
 
 | Layer | What it uses |
 | --- | --- |
-| Portable suite (737 test modules) | Fake receivers, synthetic media, loopback HTTP, fake clocks |
+| Portable suite (778 test modules) | Fake receivers, synthetic media, loopback HTTP, fake clocks |
 | Google Cast protocol fake | An in-process CASTV2 receiver (`fakecast`) |
 | Mesh simulator | Deterministic network and clock, with budget assertions |
 | Real-FFmpeg lane | Synthetic clips through actual filters and encoders |
 | Browser smoke (opt-in) | Headless Chromium against the served room page |
 | Performance lane (opt-in) | Control latency and cross-surface freshness against checked-in baselines |
 
-Patch-level changes take a fast lane; CI then qualifies `develop` lazily and fast-forwards a `test` branch to the newest commit that passed every lane; the full regression suite is required for MINOR and MAJOR releases.
+Patch-level changes take a fast lane; CI then qualifies `develop` lazily and fast-forwards a `test` branch to the newest commit that passed every lane; the full regression suite is required for MINOR and MAJOR releases, and a MAJOR release also needs a clean real-browser journey run recorded for its exact commit.
 
 #### Ratchets
 
@@ -939,11 +952,12 @@ Sources: docs/TESTING.md; docs/agents/testing.md; docs/RELEASE_QUALIFICATION.md;
 | Media | docs/PICTURE_ADJUSTMENTS.md, docs/HDR_TONEMAP.md, docs/LOW_END.md, docs/CHAPTER_NAVIGATION.md |
 | Reliability and errors | docs/INVARIANTS.md, docs/RELIABILITY.md, docs/ERRORS.md, docs/CAST_RECOVERY.md |
 | Updates and packaging | docs/UPDATE_ARCHITECTURE.md, docs/BOUNCE.md, docs/PACKAGING.md, docs/PLATFORM_STATUS.md |
+| This manual | manual/README.md: source, images, builder and the committed PDF |
 | Exact API contract | docs/api/openapi.json, served at `/api/openapi.json` |
 
 #### Snapshot
 
-This edition describes `develop` at v2.5.56, commit `82f050e710f0c7ad817d19e2d4305e79a874606b`, committed 2 December 2026 at 05:40:54 UTC. Figures were checked against source constants at that commit; where a document and the source disagreed, the source was followed. Ticket numbers refer to github.com/gmanldn/smoothcast.
+This edition describes `develop` at v2.5.273, commit `dc4a72b8d413e07d76a974eebc77d8dfcad0d47e`, committed 3 December 2026 at 04:20:00 UTC. `develop` moves many times a day, so later commits are not covered; `smoothcast --build-id` names the build you are running. Figures were checked against source constants at that commit; where a document and the source disagreed, the source was followed. Ticket numbers refer to github.com/gmanldn/smoothcast.
 
 #### Licence
 

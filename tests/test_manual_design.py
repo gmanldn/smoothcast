@@ -3,7 +3,7 @@ from pathlib import Path
 import importlib.util
 
 ROOT = Path(__file__).resolve().parents[1]
-SPEC = importlib.util.spec_from_file_location("build_manual", ROOT / "scripts" / "build_manual.py")
+SPEC = importlib.util.spec_from_file_location("build_manual", ROOT / "manual" / "build_manual.py")
 assert SPEC and SPEC.loader
 manual = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(manual)
@@ -37,7 +37,7 @@ def test_manual_markers_are_editorial_and_guide_only():
 def test_manual_pdf_is_canonical_and_tree_has_no_links():
     # The self-updater refuses archives containing links (setup/managed_archive.py),
     # so a tracked symlink such as a root Manual.pdf alias blocks every update (#2295).
-    assert (ROOT / "docs" / "SmoothCast_Manual.pdf").is_file()
+    assert (ROOT / "manual" / "SmoothCast_Manual.pdf").is_file()
     assert not (ROOT / "Manual.pdf").exists() and not (ROOT / "Manual.pdf").is_symlink()
     import subprocess
     try:
@@ -71,8 +71,8 @@ def test_manual_is_rebuilt_for_minor_and_major_bumps_but_not_patches():
     current = f"{version.MAJOR}.{version.MINOR}"
     stamp = json.loads(manual.STAMP.read_text(encoding="utf-8"))["edition"]
     assert stamp == current, (
-        f"docs/SmoothCast_Manual.pdf is for {stamp} but the app is {current}: update the manual "
-        "text and run `python3 scripts/build_manual.py` (PATCH bumps do not need this)")
+        f"manual/SmoothCast_Manual.pdf is for {stamp} but the app is {current}: update the manual "
+        "text and run `python3 manual/build_manual.py` (PATCH bumps do not need this)")
     written = manual.parse(manual.SOURCE.read_text(encoding="utf-8"))["version"]
     assert manual.edition_of(written) == current
     assert manual.edition_of("v2.5.56") == manual.edition_of("v2.5.99") == "2.5"
