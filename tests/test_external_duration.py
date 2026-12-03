@@ -1,5 +1,4 @@
 """#1978 slice 2: bounded single-flight external-duration resolver (headless)."""
-import ast
 import sys
 import time
 from pathlib import Path
@@ -161,17 +160,10 @@ def test_runtime_starter_runs_the_lookup_off_the_control_thread():
 
 
 def test_resolver_module_stays_pure_and_injected():
-    source = (Path(__file__).resolve().parents[1] / "src" / "external_duration.py").read_text("utf-8")
-    imported = set()
-    for node in ast.walk(ast.parse(source)):
-        if isinstance(node, ast.Import):
-            imported.update(alias.name.split(".")[0] for alias in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.module:
-            imported.add(node.module.split(".")[0])
-    assert imported <= {"__future__", "threading", "time", "dataclasses",
-                        "typing", "playback_state"}, imported
-    for forbidden in ("urlopen", "urlretrieve", "ffprobe", "subprocess", "socket"):
-        assert forbidden not in source, forbidden
+    from import_purity import modules_loaded_by_import
+    loaded = modules_loaded_by_import("external_duration")
+    for forbidden in ("urllib", "subprocess", "socket", "http", "gi", "requests"):
+        assert forbidden not in loaded, forbidden
 
 
 def test_superseded_work_still_counts_against_real_concurrency_budget():

@@ -5,7 +5,6 @@ retired around every test so no thread or state file outlives a case.
 """
 from __future__ import annotations
 
-import ast
 import json
 import os
 import time
@@ -220,13 +219,8 @@ def test_sc_core_retains_the_beat_while_a_generation_cannot_stop(monkeypatch):
 
 
 def test_the_module_is_gtk_and_transport_free_and_declared_core():
-    source = (SRC / "core_liveness.py").read_text(encoding="utf-8")
-    imported: set[str] = set()
-    for node in ast.walk(ast.parse(source)):
-        if isinstance(node, ast.Import):
-            imported.update(alias.name.split(".")[0] for alias in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.module:
-            imported.add(node.module.split(".")[0])
+    from import_purity import modules_loaded_by_import
     banned = {"gi", "socket", "subprocess", "http", "urllib", "ssl", "asyncio"}
-    assert not imported & banned, sorted(imported & banned)
+    loaded = modules_loaded_by_import("core_liveness")
+    assert not loaded & banned, sorted(loaded & banned)
     assert "core_liveness" in CORE, "declare the new core module in the purity ratchet"
