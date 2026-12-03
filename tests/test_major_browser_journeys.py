@@ -172,15 +172,15 @@ def test_volume_change_reaches_the_host_and_every_guest_shows_it():
             ben = Guest(browser, room, "Ben", (390, 844))
             ann.open("queuePanel")
             ann.page.get_by_role("button", name="Play track0.mp3 now").click()
-            wait_until(lambda: room.app.now_playing == TRACKS[0], "the host to start track0")
+            wait_until(lambda: room.app.now_playing == TRACKS[0], "the host to start track0", pump=ann.page)
             for guest in (ann, ben):
                 guest.open("homePanel")
-                wait_until(guest.page.locator("#volume").is_enabled, "volume to enable")
+                wait_until(guest.page.locator("#volume").is_enabled, "volume to enable", pump=ann.page)
 
             ann.page.locator("#volume").evaluate(
                 "(el) => { el.value = '73'; el.dispatchEvent(new Event('input', {bubbles: true}));"
                 " el.dispatchEvent(new Event('change', {bubbles: true})); }")
-            wait_until(lambda: room.app.volume == 73, "the host to store volume 73")
+            wait_until(lambda: room.app.volume == 73, "the host to store volume 73", pump=ann.page)
             for guest in (ann, ben):
                 guest.page.locator("#volumeText").filter(has_text="73%").wait_for(timeout=8000)
             assert room.app.now_playing == TRACKS[0] and room.app.state == "PLAYING", \
