@@ -10,6 +10,10 @@ Exemptions (#701; allowlist in tests/test_store.py): ``install_store`` (SQLite,
 ``user_version``), ``exporters`` (user-owned export files via ``replace_bytes``),
 the HLS migration marker, the demo config and media/upload renames. Private JSON
 (room checkpoint etc.) reaches Store via ``cache_privacy.write_private_json_atomic``.
+``cache_privacy`` writers (loudness, restart_intent, version, link_acquisition) use Store unframed
+(``schema=None``) by design. ``config_control`` is a deliberate exemption: its own
+``schema_version`` + MIGRATIONS + ``.lock`` + ``.bak``, refuses writes on a newer schema, and a
+Store frame would break reads by the previous version.
 ``set_aside_notice()`` tells the user once at start-up about ``.corrupt``/``.future`` files.
 """
 from __future__ import annotations
@@ -307,7 +311,12 @@ class Store:
             if self.path.name not in QUARANTINED:
                 QUARANTINED.append(self.path.name)
         except OSError:
-            pass
+            return
+        try:
+            import errors
+            errors.record("app.store_corrupt_set_aside", {"file": self.path.name})
+        except Exception:  # noqa: BLE001 - diagnostics must never block start-up
+            logging.getLogger(__name__).debug("could not record app.store_corrupt_set_aside", exc_info=True)
 
     def write(self, data: dict[str, Any], *, raise_errors: bool = False) -> bool:
         """Atomically replace the file; optionally propagate I/O errors to the caller."""
