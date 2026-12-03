@@ -57,6 +57,8 @@ PATHS: dict[str, dict] = {
     "/api/settings/magnets": {
         "get": _op("Read host magnet discovery policy and provider health", tag="settings"),
         "post": _op("Save host magnet discovery policy", csrf=True, method_body="MagnetSettings", tag="settings")},
+    "/api/import": {"post": _op("Dry-run or apply a Jellyfin, Plex or Kodi watched-state export (host only)",
+                                 csrf=True, method_body="StateImport", tag="settings")},
     "/api/status": {"get": _op("Playback, queue, room presence, receiver state and link acquisitions")},
     "/api/preview": {"post": {
         **_op("Request a lazy source-video still by opaque preview identifier", csrf=True,
@@ -221,6 +223,7 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str | None] = {
     ("/api/receivers", "post"): "room:host",
     ("/api/settings", "get"): "room:host",
     ("/api/settings", "post"): "room:host",
+    ("/api/import", "post"): "room:host",
     ("/api/settings/magnets", "get"): "room:host",
     ("/api/settings/magnets", "post"): "room:host",
     ("/api/action", "post"): "room:write",
@@ -275,6 +278,11 @@ SCHEMAS = {
         "op": {"type": "string", "enum": ["remove", "sign_out_all"]},
         "participant_id": {"type": "string", "maxLength": 64},
         "confirmed": {"type": "boolean"}}},
+    "StateImport": {"type": "object", "additionalProperties": False,
+        "required": ["source", "data"], "properties": {
+            "source": {"type": "string", "enum": ["jellyfin", "plex", "kodi"]},
+            "data": {"type": "string", "description": "base64 of the export file"},
+            "apply": {"type": "boolean", "description": "false (default) is a dry run"}}},
     "HostSetting": {"type": "object", "required": ["key", "value"], "properties": {
         "key": {"type": "string", "enum": sorted(settings_catalog.HOST_CONTROLS)},
         "value": {}}},

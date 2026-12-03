@@ -2498,3 +2498,47 @@ def test_export_is_host_only_and_plain_files(rig, monkeypatch):
     assert status == 403 and "files" not in decode(body)
     status, body, _ = rig.request("GET", "/api/export", cookie=f"sc_portal_session={host_token}")
     assert status == 200 and decode(body)["files"] == {"queue.m3u8": "#EXTM3U\n"}
+
+
+def test_state_import_is_host_only_dry_run_by_default(rig, monkeypatch):
+    import base64
+    calls = []
+
+    def fake(source, payload, *, apply_changes=False, **_kw):
+        calls.append((source, payload, apply_changes))
+        return {"matched": 1, "ambiguous": 0, "unmatched": 0, "exported": 1,
+                "applied": apply_changes, "changed": int(apply_changes)}
+    monkeypatch.setattr("importers.run_upload", fake)
+    host_token, host_csrf, _ = rig.server.login("127.0.0.1", PIN, "Host")
+    guest_token, guest_csrf, _ = rig.server.login("127.0.0.2", PIN, "Guest")
+    body = {"source": "jellyfin", "data": base64.b64encode(b'{"Items": []}').decode()}
+    origin = f"http://{rig.host}"
+    status, _, _ = rig.request("POST", "/api/import", body, cookie=f"sc_portal_session={guest_token}",
+                               csrf=guest_csrf, origin=origin)
+    assert status == 403 and not calls
+    status, raw, _ = rig.request("POST", "/api/import", body, cookie=f"sc_portal_session={host_token}",
+                                 csrf=host_csrf, origin=origin)
+    assert status == 200 and decode(raw)["applied"] is False and calls == [("jellyfin", b'{"Items": []}', False)]
+    bad = {"source": "nope", "data": "AAAA"}
+    status, _, _ = rig.request("POST", "/api/import", bad, cookie=f"sc_portal_session={host_token}",
+                               csrf=host_csrf, origin=origin)
+    assert status == 400
+    bad = {"source": "plex", "data": "!!not base64!!"}
+    status, _, _ = rig.request("POST", "/api/import", bad, cookie=f"sc_portal_session={host_token}",
+                               csrf=host_csrf, origin=origin)
+    assert status == 400
+
+
+def test_run_upload_matches_without_writing_unless_applied(tmp_path):
+    import importers
+    media = tmp_path / "Film (2001).mkv"
+    media.write_bytes(b"x")
+    cfg = tmp_path / "config.json"
+    cfg.write_text("{}", encoding="utf-8")
+    payload = ('{"Items": [{"Type": "Movie", "Name": "Film", "ProductionYear": 2001, '
+               '"Path": "/elsewhere/Film (2001).mkv", "UserData": {"Played": true}}]}').encode()
+    result = importers.run_upload("jellyfin", payload, config_file=cfg, folders=[tmp_path])
+    assert result["matched"] == 1 and result["applied"] is False
+    assert cfg.read_text(encoding="utf-8") == "{}"
+    with pytest.raises(importers.ImportError_):
+        importers.run_upload("jellyfin", payload, config_file=cfg, folders=[])

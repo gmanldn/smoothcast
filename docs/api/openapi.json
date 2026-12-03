@@ -314,6 +314,32 @@
         ],
         "type": "object"
       },
+      "StateImport": {
+        "additionalProperties": false,
+        "properties": {
+          "apply": {
+            "description": "false (default) is a dry run",
+            "type": "boolean"
+          },
+          "data": {
+            "description": "base64 of the export file",
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "jellyfin",
+              "plex",
+              "kodi"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "data"
+        ],
+        "type": "object"
+      },
       "UploadStart": {
         "properties": {
           "name": {
@@ -621,6 +647,50 @@
           }
         ],
         "summary": "Download queue, history, rooms and preferences as plain files (host only, no secrets)",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/api/import": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StateImport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "csrf": []
+          }
+        ],
+        "summary": "Dry-run or apply a Jellyfin, Plex or Kodi watched-state export (host only)",
         "tags": [
           "settings"
         ]

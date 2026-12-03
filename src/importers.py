@@ -349,6 +349,33 @@ def _library_folders(config_file: Path) -> list[Path]:
     return result
 
 
+def run_upload(source: str, payload: bytes, *, apply_changes: bool = False,
+               config_file: Path | None = None, folders: list[Path] | None = None) -> dict:
+    """Web import (#2094): match an uploaded export; write only when asked. Counts only."""
+    import tempfile
+    parser = PARSERS.get(source)
+    if parser is None:
+        raise ImportError_("Unsupported import source")
+    config_file = config_file or cache_policy.config_path()
+    folders = _library_folders(config_file) if folders is None else folders
+    if not folders:
+        raise ImportError_("Add a library folder first so imported items can be matched")
+    if len(payload) > MAX_INPUT_BYTES:
+        raise ImportError_("Export is too large")
+    with tempfile.TemporaryDirectory(prefix="sc-import-") as tmp:
+        upload = Path(tmp) / "export"
+        upload.write_bytes(payload)
+        records = parser(upload)
+    report = match_all(records, Library(scan(folders)))
+    result = {"matched": len(report.matched), "ambiguous": len(report.ambiguous),
+              "unmatched": len(report.unmatched), "exported": len(records),
+              "applied": False, "changed": 0}
+    if apply_changes:
+        result["changed"] = _save(config_file, report)
+        result["applied"] = True
+    return result
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="smoothcast import",
