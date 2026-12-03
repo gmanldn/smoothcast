@@ -33,6 +33,7 @@ from typing import Callable
 import managed_generations as mg
 
 ACTIVE, JOURNAL, LEASE = "active.json", "journal.json", "activation.lease"
+MARKER = "install-marker.json"  # written by the installer (#3106)
 TERMINAL = {"acked", "rolled_back", "aborted"}
 MAX_JSON = 1 << 20
 DEFAULT_ACK_SECONDS = 300.0
@@ -532,3 +533,88 @@ def staged_notice(root: Path, running_commit: str | None) -> str | None:
     if current is None or current == running_commit:
         return None
     return "An update is staged but not yet running. Restart SmoothCast when you are ready."
+
+
+def write_install_marker(root: Path, *, hook: Callable[[str], None] = _noop) -> None:
+    """Record, explicitly, the activation sequence a manual install observed.
+
+    A generation activated at or before this sequence predates the flat tree the
+    installer just wrote and must not shadow it. No mtimes are involved.
+    """
+    root = Path(root)
+    _atomic_write(root / MARKER, {"active_seq": read_active(root)["seq"]}, hook)
+
+
+def generation_shadowed(root: Path) -> bool:
+    """True when the installer marker says the flat install is newer than the
+    activated generation (no activation happened since the install).
+
+    No marker (legacy installs), a corrupt marker or unreadable state never
+    shadow a generation: today's behaviour is kept.
+    """
+    try:
+        marker = _read(Path(root) / MARKER, max_bytes=4096)
+        if marker is None or type(marker.get("active_seq")) is not int:
+            return False
+        active = read_active(root)
+    except ActivationError:
+        return False
+    return ((active["current"] is not None or active["previous"] is not None)
+            and active["seq"] <= marker["active_seq"])
+
+
+def reconcile_install(root: Path, *, clock: Callable[[], float] = time.time,
+                      ttl: float = 60.0, hook: Callable[[str], None] = _noop) -> str:
+    """After a manual (re)install, retire the stale generation reference.
+
+    Runs under the activation lease and journal, so a crash at any point is
+    replayed by ``recover``: ``releases/`` is never touched and the previous
+    state is restorable until the single ``active.json`` replace. Returns
+    ``flat`` (nothing to do), ``retired`` or ``busy`` (a live activation owns
+    the lease; it is never stolen and the marker guard keeps the flat tree
+    running). The marker is written whenever an activation reference exists.
+    """
+    root = Path(root)
+    if not (root / ACTIVE).is_file():
+        return "flat"
+    try:
+        active = read_active(root)
+        if active["current"] is None and active["previous"] is None:
+            write_install_marker(root, hook=hook)
+            return "retired"
+        now = clock()
+        if not _finite_time(now) or not _finite_time(ttl) or ttl <= 0:
+            raise ActivationError("Invalid activation clock")
+        txn = secrets.token_hex(8)
+        try:
+            _take_lease(root, txn, now, ttl, hook)
+        except ActivationError:
+            write_install_marker(root, hook=hook)
+            return "busy"
+        try:
+            prior = _load_journal(root)
+            if prior is not None and prior.get("state") not in TERMINAL:
+                _settle(root, prior, hook)
+            active = read_active(root)
+            anchor = active["current"] or active["previous"]
+            if anchor is None:
+                write_install_marker(root, hook=hook)
+                return "retired"
+            journal = {"txn": txn, "to": anchor, "from": active["current"],
+                       "prev_before": active["previous"], "runtime": None,
+                       "runtime_before": active["runtime"], "state": "planned",
+                       "retired": True}
+            _save(root, journal, "planned", hook)
+            hook("before_switch")
+            _atomic_write(root / ACTIVE, {"current": None, "previous": None,
+                                          "seq": active["seq"] + 1, "runtime": None}, hook)
+            hook("after_switch")
+            write_install_marker(root, hook=hook)
+            _finish(root, journal, "aborted", hook)  # known terminal state for status/retry
+            return "retired"
+        finally:
+            lease = _read(root / LEASE)
+            if lease and lease.get("txn") == txn:
+                (root / LEASE).unlink(missing_ok=True)
+    except ActivationError:
+        return "busy"
