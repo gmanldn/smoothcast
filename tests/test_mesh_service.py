@@ -343,6 +343,27 @@ def test_restart_on_a_new_interface_address_keeps_the_identity(tmp_path):
     assert s.restart("8.8.8.8") is False and s.status()["state"] == "unavailable"
 
 
+def test_core_restart_rejoins_with_a_new_boot_and_frees_the_old_listener(tmp_path):
+    """#1230: a control-plane restart keeps identity, takes a new boot, and rejoins."""
+    import socket
+    a, b = make(tmp_path, "alpha"), make(tmp_path, "beta")
+    assert a.start() and b.start()
+    link(a, b)
+    assert wait_for(lambda: len(a.view.nodes) == 2 and len(b.view.nodes) == 2)
+    identity, old_port, old_boot = a.node_id, a._http.port, a.mesh_state.own.boot_id
+    assert a.restart(LOOP), a.error
+    link(a, b)
+    assert a.node_id == identity and a.mesh_state.own.boot_id != old_boot
+    assert a.status()["state"] == "running" and a._http.port != 0
+    if a._http.port != old_port:
+        with pytest.raises(OSError):
+            socket.create_connection((LOOP, old_port), timeout=1).close()
+    assert wait_for(lambda: len(a.view.nodes) == 2 and len(b.view.nodes) == 2)
+    a.stop()
+    b.stop()
+    assert wait_for(lambda: not mesh_threads())
+
+
 def test_cache_is_written_and_available_for_warm_start(pair, monkeypatch):
     a, b, _ = pair
     assert wait_for(lambda: len(a.view.nodes) == 2)
