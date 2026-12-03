@@ -7,7 +7,7 @@ import subprocess
 
 import pytest
 
-SOURCE = (Path(__file__).resolve().parents[1] / "src" / "portal.py").read_text("utf-8")
+SOURCE = "\n".join((Path(__file__).resolve().parents[1] / "src" / n).read_text("utf-8") for n in ("portal.py", "portal_page_js.py"))
 
 
 def _retry_js() -> str:
