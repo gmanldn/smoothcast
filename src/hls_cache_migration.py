@@ -60,7 +60,7 @@ def _copy_tree(source: Path, target: Path) -> None:
             destination.mkdir(mode=0o700, exist_ok=True)
             continue
         destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        fd = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        fd = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
         with os.fdopen(fd, "wb") as out, (source / rel).open("rb") as inp:
             while chunk := inp.read(_CHUNK):
                 out.write(chunk)
