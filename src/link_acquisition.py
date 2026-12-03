@@ -278,7 +278,13 @@ def _tree_bytes(root: Path) -> int:
         for name in dirs + files:
             count += 1
             path = Path(directory) / name
-            info = path.lstat()
+            try:
+                info = path.lstat()
+            except FileNotFoundError:
+                # A worker renames or removes temp/control files while it runs.
+                if count > MAX_FILES * 2:
+                    raise LinkError(422, "That download contains unsafe or too many files, so it was stopped.") from None
+                continue
             if count > MAX_FILES * 2 or stat.S_ISLNK(info.st_mode):
                 raise LinkError(422, "That download contains unsafe or too many files, so it was stopped.")
             if stat.S_ISREG(info.st_mode):
@@ -930,9 +936,12 @@ class CommandProvider:
                     bt = re.search(rb"\[#\w+ ([0-9]+)B/([0-9]+)B", line)
                     match = yt or bt
                     if match:
-                        done = int(match[1])
-                        total = int(match[2]) if match[2].isdigit() else None
-                        progress(done, total)
+                        try:
+                            done = int(match[1])
+                            total = int(match[2]) if match[2].isdigit() else None
+                            progress(done, total)
+                        except Exception:  # noqa: BLE001 - keep draining or the worker blocks on a full pipe
+                            continue
             except (OSError, ValueError):
                 return
 
@@ -978,7 +987,10 @@ class CommandProvider:
                         process.kill()
                 except OSError:
                     pass
-                process.wait(timeout=5)
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    pass
             reader_scope.cancel()
             if reader is not None:
                 reader.join(timeout=1)
