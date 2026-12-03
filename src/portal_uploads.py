@@ -1333,6 +1333,7 @@ class UploadManager:
                         (self.root / f"{upload.upload_id}{upload.suffix}").unlink(missing_ok=True)
                     upload.complete_path = None
                     _cancel_progress(upload)
+                    growing_http.unregister(upload.partial_path)
                     upload.partial_path.unlink(missing_ok=True)
                     self._remove_metadata(upload_id)
                     message = ("The uploaded file is not readable audio" if upload.audio_only
@@ -1351,6 +1352,7 @@ class UploadManager:
                         (self.root / f"{upload.upload_id}{upload.suffix}").unlink(missing_ok=True)
                     upload.complete_path = None
                     _cancel_progress(upload)
+                    growing_http.unregister(upload.partial_path)
                     upload.partial_path.unlink(missing_ok=True)
                     self._remove_metadata(upload_id)
                     message = (
