@@ -420,3 +420,26 @@ def test_live_snapshot_survives_failing_supervisor():
     sup.snapshot = lambda: 1 / 0
     assert sh.live_snapshot() == {"services": {}, "problems": [], "truncated": False, "errors": 1}
     sh._live.clear()
+
+
+def test_tick_not_wedged_by_unbounded_start_and_skips_inflight():
+    import threading
+    import time
+    import supervisor as sv
+
+    gate = threading.Event()
+
+    class Hang:
+        def start(self): gate.wait(30)
+        def healthy(self): return False
+        def stop(self): pass
+
+    s = sv.Supervisor()
+    s.add("hang", Hang(), graceful=0.05, hard=0.05, start_timeout=0)
+    s._services["hang"].state = sv.FAILED
+    t0 = time.monotonic()
+    s.tick()
+    assert time.monotonic() - t0 < 5
+    assert s._services["hang"].tick_inflight
+    s.tick()  # straggler still in flight: skipped, not duplicated
+    gate.set()
