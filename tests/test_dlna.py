@@ -425,6 +425,17 @@ class DlnaSOAPTests(unittest.TestCase):
         self.assertIn(b"A &amp;amp; &amp;lt;B&amp;gt;", args.kwargs["body"])
         self.assertIn("AVTransport:1#SetAVTransportURI", args.kwargs["headers"]["SOAPACTION"])
 
+    def test_set_uri_hostile_titles_still_send_well_formed_xml(self):
+        envelope = b"<s:Envelope xmlns:s='urn:test'><s:Body /></s:Envelope>"
+        for title in ("a\udcffb", "a\x00b\x01c", "x\r\ny", "t" * (1 << 20)):
+            connection = mock.MagicMock()
+            connection.getresponse.return_value = self._reply(envelope)
+            with mock.patch.object(dlna, "HTTPConnection", return_value=connection):
+                dlna.set_uri(self.renderer, "http://192.168.12.2:9000/media/token", title)
+            body = connection.request.call_args.kwargs["body"]
+            root = dlna.ET.fromstring(body)  # raises on NUL / control characters
+            self.assertIsNotNone(root)
+
     def test_set_uri_advertises_the_selected_mpeg_ts_mime(self):
         conn = mock.MagicMock()
         conn.getresponse.return_value = self._reply(b"<root />")

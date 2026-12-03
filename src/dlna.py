@@ -398,6 +398,20 @@ def _limit_status_socket(sock: socket.socket | None, deadline: float) -> None:
         sock.settimeout(timeout)
 
 
+_XML_BAD = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
+
+
+def _xml_text(value: object) -> str:
+    """Escape text for an XML body, dropping characters XML 1.0 cannot carry.
+
+    Titles come from filenames, which may hold NUL, other control characters or
+    lone surrogates (non-UTF-8 names); those would make the envelope ill-formed
+    or raise UnicodeEncodeError when it is encoded.
+    """
+    text = str(value).encode("utf-8", "replace").decode("utf-8")
+    return escape(_XML_BAD.sub("", text))
+
+
 def _soap(renderer: Renderer, action: str, params: dict[str, str],
           *, rendering: bool = False, connection: bool = False,
           deadline: float | None = None) -> ET.Element:
@@ -410,7 +424,7 @@ def _soap(renderer: Renderer, action: str, params: dict[str, str],
     else:
         url, service = renderer.transport_url, renderer.transport_service
     host, port, target = _url(url, expected_host=renderer.host)
-    params_xml = "".join(f"<{k}>{escape(str(v))}</{k}>" for k, v in params.items())
+    params_xml = "".join(f"<{k}>{_xml_text(v)}</{k}>" for k, v in params.items())
     request_xml = (
         '<?xml version="1.0" encoding="utf-8"?>'
         '<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" '
