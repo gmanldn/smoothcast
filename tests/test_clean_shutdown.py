@@ -191,7 +191,7 @@ def test_lifecycle_close_uses_named_steps_and_records_a_clean_exit():
     # ...and its only GLib call is removed earlier, on the main thread.
     timers = (Path(__file__).resolve().parents[1] / "src" / "cast_ui_timers.py").read_text(encoding="utf-8")
     stop_timers = timers.split("def _stop_ui_timers", 1)[1].split("def ", 1)[0]
-    assert "_portal_activity_timer" in stop_timers and "GLib.source_remove" in stop_timers
+    assert "_portal_activity_timer" in stop_timers and "owner_loop.source_remove" in stop_timers
     host = (Path(__file__).resolve().parents[1] / "src" / "cast_portal_host.py").read_text(encoding="utf-8")
     assert "ShutdownLedger().end(report)" in host
     control = (Path(__file__).resolve().parents[1] / "src" / "cast_control.py").read_text(encoding="utf-8")

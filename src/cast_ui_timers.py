@@ -1,7 +1,7 @@
 """Idle-aware UI timers and resize reflow for the main window (#443)."""
 from __future__ import annotations
 
-from gi_lazy import GLib  # desktop main-loop timers, loaded on first use (#2007)
+import owner_loop  # the state owner's timers: GLib on the desktop, OwnerLoop headless (#2007)
 
 import time
 
@@ -31,15 +31,15 @@ class UiTimerController:
         # The first FFmpeg version query can take seconds; pay it before the first cast.
         Async.run(streamer.require_compatible_ffmpeg, failed=lambda _message: None)
         w._refresh_portal()
-        GLib.timeout_add_seconds(15, w._refresh_portal)
-        GLib.timeout_add_seconds(15, w._refresh_network_activity)
-        GLib.timeout_add_seconds(1, w._mesh_heartbeat_tick)
-        GLib.timeout_add_seconds(2, w._publish_core_status)
+        owner_loop.timeout_add_seconds(15, w._refresh_portal)
+        owner_loop.timeout_add_seconds(15, w._refresh_network_activity)
+        owner_loop.timeout_add_seconds(1, w._mesh_heartbeat_tick)
+        owner_loop.timeout_add_seconds(2, w._publish_core_status)
         w._sync_ui_timers()
-        GLib.timeout_add(900, lambda: (w._poll_device(), False)[1])
-        GLib.timeout_add(400, w._initial_scan)
-        GLib.timeout_add(600, w._adopt_session)
-        GLib.timeout_add_seconds(600, w._theme_tick)
+        owner_loop.timeout_add(900, lambda: (w._poll_device(), False)[1])
+        owner_loop.timeout_add(400, w._initial_scan)
+        owner_loop.timeout_add(600, w._adopt_session)
+        owner_loop.timeout_add_seconds(600, w._theme_tick)
 
     def _publish_core_status(self) -> bool:
         """Publish a bounded cast summary for the always-on sc-core coordinator.
@@ -101,7 +101,7 @@ class UiTimerController:
     def _queue_reflow(self, *_args) -> None:
         w = self.w
         if not w._closing and w._reflow_source is None:
-            w._reflow_source = GLib.idle_add(w._flush_reflow)
+            w._reflow_source = owner_loop.idle_add(w._flush_reflow)
 
     def _flush_reflow(self) -> bool:
         w = self.w
@@ -137,11 +137,11 @@ class UiTimerController:
         ):
             return
         if previous is not None:
-            GLib.source_remove(previous)
+            owner_loop.source_remove(previous)
             w._timer_ids.pop(name, None)
         w._timer_periods[name] = interval
         if interval is not None:
-            w._timer_ids[name] = GLib.timeout_add(interval, callback)
+            w._timer_ids[name] = owner_loop.timeout_add(interval, callback)
 
     def _sync_ui_timers(self) -> None:
         w = self.w
@@ -169,7 +169,7 @@ class UiTimerController:
         w._set_ui_timer("fade", schedule.fade_ms, w._scheduled_fade_tick)
         w._set_ui_timer("watchdog", schedule.watchdog_ms, w._hidden_watchdog_tick)
         if wake_seek:
-            w._seek_idle_source = GLib.idle_add(w._resume_seek_tick)
+            w._seek_idle_source = owner_loop.idle_add(w._resume_seek_tick)
         elif schedule.seek_ms is None:
             w._cancel_seek_resume()
 
@@ -182,7 +182,7 @@ class UiTimerController:
     def _cancel_seek_resume(self) -> None:
         w = self.w
         if w._seek_idle_source is not None:
-            GLib.source_remove(w._seek_idle_source)
+            owner_loop.source_remove(w._seek_idle_source)
             w._seek_idle_source = None
 
     def _hidden_watchdog_tick(self) -> bool:
@@ -220,12 +220,12 @@ class UiTimerController:
         w = self.w
         w._timers_enabled = False
         for source in w._timer_ids.values():
-            GLib.source_remove(source)
+            owner_loop.source_remove(source)
         w._timer_ids.clear()
         w._timer_periods.clear()
         w._cancel_seek_resume()
         if w._reflow_source is not None:
-            GLib.source_remove(w._reflow_source)
+            owner_loop.source_remove(w._reflow_source)
             w._reflow_source = None
         # The room-activity refresh belongs to the portal stop, which now runs on
         # a worker (#1849). Remove its timer here, on the main thread, so that
@@ -233,7 +233,7 @@ class UiTimerController:
         portal_timer = getattr(w, "_portal_activity_timer", None)
         if portal_timer is not None:
             try:
-                GLib.source_remove(portal_timer)
+                owner_loop.source_remove(portal_timer)
             except (ValueError, TypeError):
                 pass
             w._portal_activity_timer = None

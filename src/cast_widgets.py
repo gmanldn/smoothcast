@@ -21,6 +21,7 @@ import audio_monitor
 import ui_theme
 from smoothcast_assets import APP_ID as APP_ID, APP_NAME as APP_NAME, ICON_NAME as ICON_NAME
 import error_log
+import owner_loop
 import task_runtime
 import ui_async
 from ui_dispatcher import CoalescingDispatcher
@@ -28,6 +29,8 @@ from ui_dispatcher import CoalescingDispatcher
 _UI_DISPATCHER = CoalescingDispatcher(GLib.idle_add)
 task_runtime.configure(_UI_DISPATCHER)
 ui_async.configure(_UI_DISPATCHER)
+# The desktop's state owner is the GLib main loop; owner_loop delegates to it (#2007).
+owner_loop.install(GLib)
 
 
 # One GTK-free owner for the profile directory (#2007): GLib's answer matched this on every
