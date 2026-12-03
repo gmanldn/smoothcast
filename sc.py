@@ -171,6 +171,36 @@ def _launch_installed(root: Path, args: list[str], *, updated: bool = False) -> 
         return 1
 
 
+def _run_portable_cache(target: str, args: list[str]) -> int | None:
+    """Not installed: run the latest develop from a private cache (#3020); None runs this tree.
+
+    The tree that started the launcher is never read for code or modified here. A failure of the
+    check only changes which tree runs: last good cache, else this tree as it is, with one reason.
+    """
+    try:
+        import portable_cache
+        if not portable_cache.enabled() or os.environ.get("SMOOTHCAST_HANDOFF"):
+            return None
+        choice = portable_cache.resolve(portable_cache.default_cache_root(target), ROOT)
+    except Exception as exc:  # noqa: BLE001 - the update check never prevents a launch
+        print(f"SmoothCast: latest-version check skipped ({type(exc).__name__}).", file=sys.stderr)
+        return None
+    if choice.source == "checkout" or choice.tree.resolve() == ROOT:
+        print(f"SmoothCast: running this copy as it is ({choice.reason or 'no newer build'}).",
+              file=sys.stderr, flush=True)
+        return None
+    if choice.reason:
+        print(f"SmoothCast: running the last downloaded build ({choice.reason}).",
+              file=sys.stderr, flush=True)
+    env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "PYTHONHOME")}
+    env[portable_cache.IN_CACHE_ENV] = str(choice.tree)
+    try:
+        return subprocess.call([sys.executable, str(choice.tree / "sc.py"), "--portable", *args], env=env)
+    except OSError as exc:
+        print(f"SmoothCast could not start the downloaded build: {exc}", file=sys.stderr)
+        return None
+
+
 def main(argv: list[str] | None = None) -> int:
     """Run the launcher; expected environment failures end in one civil line, not a traceback."""
     try:
@@ -277,6 +307,11 @@ def _main(argv: list[str] | None = None) -> int:
         return _launch_installed(installed, args)
     if _headless(args):
         return launch.main(args)
+
+    if target is not None and installed is None and not version_query:
+        code = _run_portable_cache(target, args)
+        if code is not None:
+            return code
 
     if target is None:
         print("SmoothCast supports Linux, macOS and Windows 10/11 x64.", file=sys.stderr)
