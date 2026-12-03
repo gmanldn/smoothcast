@@ -266,6 +266,63 @@ def test_ffprobe_finds_tail_index_mp4_without_transferring_full_source(tmp_path,
             registry.close()
 
 
+def test_seek_near_end_reads_only_index_and_nearby_bytes(tmp_path, monkeypatch):
+    import shutil
+    import streamer
+    import struct
+    import subprocess
+
+    ffmpeg, ffprobe = shutil.which("ffmpeg"), shutil.which("ffprobe")
+    if not ffmpeg or not ffprobe:
+        pytest.skip("ffmpeg and ffprobe are required")
+    media = tmp_path / "seek.mp4"
+    subprocess.run(
+        [ffmpeg, "-v", "error", "-f", "lavfi", "-i", "testsrc=size=64x64:rate=10",
+         "-t", "20", "-c:v", "mpeg4", "-g", "10", "-movflags", "+faststart", str(media)],
+        check=True, capture_output=True, timeout=20,
+    )
+    prefix_size = media.stat().st_size
+    padding = 16 * 1024 * 1024
+    with media.open("ab") as output:
+        output.write(struct.pack(">I4s", padding, b"free"))
+        output.truncate(prefix_size + padding)
+
+    monkeypatch.setattr(streamer.media_tools, "resolve_media_tool", lambda _name: ffprobe)
+    registry = RangeRegistry()
+    session = registry.create(OWNER, media.stat().st_size)
+    with ThreadPoolExecutor(max_workers=1) as pool, media.open("rb") as source:
+        try:
+            def pump(job):
+                sent = 0
+                while not job.done():
+                    request = session.poll(OWNER)
+                    if request is None:
+                        time.sleep(0.005)
+                        continue
+                    source.seek(request["offset"])
+                    data = source.read(request["length"])
+                    assert session.reply(OWNER, request["id"], data)
+                    sent += len(data)
+                job.result()
+                return sent
+
+            result_job = pool.submit(streamer.ffprobe_browser, session, "seek.mp4")
+            sent = pump(result_job)
+            result = result_job.result()
+            encode = pool.submit(
+                subprocess.run,
+                [ffmpeg, "-v", "error", *streamer._browser_encoder_input(result)[:-2],
+                 "-ss", "19", *streamer._browser_encoder_input(result)[-2:],
+                 "-frames:v", "1", "-f", "null", "-"],
+                check=True, capture_output=True, timeout=10,
+            )
+            sent += pump(encode)
+            # Index plus the final seconds only: never the 16 MiB trailing body.
+            assert 0 < sent < session.total // 10
+        finally:
+            registry.close()
+
+
 def test_browser_probe_rejects_unregistered_url_and_unsupported_container():
     import streamer
 
