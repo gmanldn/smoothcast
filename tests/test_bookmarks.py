@@ -70,6 +70,14 @@ class BookmarkTests(unittest.TestCase):
         }])
         self.assertEqual(config_control.sanitise_config({"bookmarks": None}, defaults), defaults)
 
+    def test_clean_skips_integers_too_large_for_a_float(self):
+        good = {"fingerprint": "c" * 64, "name": "Scene", "media": "film.mkv",
+                "position": 5, "created": 10}
+        for field in ("position", "created"):
+            huge = dict(good, **{field: 10 ** 400})
+            self.assertEqual(bookmarks.clean([huge, good]),
+                             [dict(good, position=5.0, created=10.0)])
+
 
 if __name__ == "__main__":
     unittest.main()
