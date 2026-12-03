@@ -325,3 +325,9 @@ class LiveBusTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_track_id_survives_non_utf8_filename():
+    bad = mpris._track_id("/media/\udcff.mkv")
+    assert bad.startswith("/org/mpris/MediaPlayer2/Track/")
+    assert bad != mpris._track_id("/media/ok.mkv")
