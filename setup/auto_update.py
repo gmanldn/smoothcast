@@ -1241,11 +1241,35 @@ def _rollback_ignore(_directory, names):
     return {name for name in names if name in _ROLLBACK_SKIP or name.endswith(".pyc")}
 
 
-def _snapshot_revision(path: Path) -> str | None:
+MAX_MARKER_BYTES = 4096
+
+
+def _read_build_marker(root: Path) -> str | None:
+    """The ``src/.smoothcast-build`` text, or None when absent, hostile or oversized.
+
+    Same discipline as ``_read_json_object``: non-blocking open, regular file
+    only (a symlink to one is fine), capped read; a FIFO or device reads as absent.
+    """
+    import stat as stat_module
     try:
-        lines = (Path(path) / "src" / ".smoothcast-build").read_text(encoding="ascii").splitlines()
-    except (OSError, UnicodeError):
+        fd = os.open(Path(root) / "src" / ".smoothcast-build",
+                     os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
+        with os.fdopen(fd, "rb") as handle:
+            if not stat_module.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                return None
+            raw = handle.read(MAX_MARKER_BYTES + 1)
+        if len(raw) > MAX_MARKER_BYTES:
+            return None
+        return raw.decode("ascii")
+    except (OSError, UnicodeError, ValueError):
         return None
+
+
+def _snapshot_revision(path: Path) -> str | None:
+    text = _read_build_marker(path)
+    if text is None:
+        return None
+    lines = text.splitlines()
     value = lines[0].strip().lower() if lines else ""
     return value if _SHA.fullmatch(value) else None
 
@@ -1310,8 +1334,11 @@ def restore_install(installed: Path, snapshot: Path, previous: str, *, log=print
     if _snapshot_revision(snapshot) != previous:
         log("SmoothCast update: rollback copy does not match the previous build; not restored.")
         return False
+    marker = _read_build_marker(snapshot)
+    if marker is None:
+        log("SmoothCast update: rollback marker unreadable; not restored.")
+        return False
     try:
-        marker = (snapshot / "src" / ".smoothcast-build").read_text(encoding="ascii")
         with install_location.installed_sources(snapshot, installed):
             (installed / "src" / ".smoothcast-build").write_text(marker, encoding="ascii")
     except (OSError, ValueError) as exc:
