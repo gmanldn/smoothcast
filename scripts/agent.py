@@ -563,6 +563,47 @@ def all_open_issue_pool(tiers: set[str], max_pages: int = 20) -> tuple[dict, set
         "refusing incomplete dependency detection")
 
 
+def open_ticket_prs(max_pages: int = 10) -> dict[int, list[tuple[int, str]]]:
+    """Complete bounded snapshot of same-repository open develop ticket PRs.
+
+    Branch identity, not a loose issue reference in a title/body, owns a ticket.
+    A fork or unrelated branch mentioning the issue must not block dispatch.
+    """
+    pending: dict[int, list[tuple[int, str]]] = {}
+    for page in range(1, max_pages + 1):
+        rows = gh(f"repos/{REPO}/pulls?state=open&base=develop&per_page=100&page={page}")
+        if not isinstance(rows, list):
+            raise td.DigestError("cannot establish open ticket PR snapshot")
+        for row in rows:
+            if not isinstance(row, dict):
+                raise td.DigestError("invalid open PR row")
+            head, base, number = row.get("head"), row.get("base"), row.get("number")
+            if (not isinstance(head, dict) or not isinstance(base, dict)
+                    or type(number) is not int or number < 1
+                    or not isinstance(head.get("ref"), str)
+                    or not isinstance(base.get("ref"), str) or "repo" not in head):
+                raise td.DigestError("invalid open PR identity")
+            source = head["repo"]
+            if source is None:
+                continue  # deleted source repository
+            if not isinstance(source, dict) or not isinstance(source.get("full_name"), str):
+                raise td.DigestError("invalid open PR source repository")
+            if source["full_name"].casefold() != REPO.casefold() or base["ref"] != "develop":
+                continue
+            branch = head["ref"]
+            match = re.fullmatch(r"sc/issue-([1-9]\d*)-.+", branch)
+            if match:
+                pending.setdefault(int(match[1]), []).append((number, branch))
+        if len(rows) < 100:
+            return pending
+    raise td.DigestError("open PR snapshot exceeded pagination bound; refusing incomplete dispatch")
+
+
+def pending_pr_reason(prs: list[tuple[int, str]]) -> str:
+    return ("pending PR " + ", ".join(f"#{n} ({branch})" for n, branch in prs[:3])
+            + "; recover existing delivery, do not implement again")
+
+
 def ranked_candidates(a: argparse.Namespace) -> tuple[list, list, list, set, str]:
     me, now = agent_id(), utcnow()
     recent = recent_comments()
@@ -579,6 +620,7 @@ def ranked_candidates(a: argparse.Namespace) -> tuple[list, list, list, set, str
     hot = hot_files()
     tiers = ["now", "next"] + (["later"] if a.later else [])
     pool, open_numbers = all_open_issue_pool(set(tiers))
+    pending = open_ticket_prs()
     ranked, skipped = [], []
     for n, raw in pool.items():
         issue = td.normalize(td._rest_issue(raw))
@@ -597,6 +639,9 @@ def ranked_candidates(a: argparse.Namespace) -> tuple[list, list, list, set, str
                 continue
         files = predicted_files(raw.get("body") or "")
         if a.lane and not any(f.startswith(a.lane) or a.lane in f for f in files):
+            continue
+        if n in pending:
+            skipped.append((n, pending_pr_reason(pending[n])))
             continue
         bad = conflicts(n, files, me, claims)
         if bad:
@@ -649,7 +694,7 @@ def cmd_next(a: argparse.Namespace) -> int:
 
 
 
-BRIEF_POLICY_VERSION = 4
+BRIEF_POLICY_VERSION = 5
 BRIEF_VOLATILE_MARKER = (
     "\n<!-- volatile: issue-specific context follows; keep the byte-stable "
     "policy prefix above unchanged for client prompt caching -->\n\n"
@@ -671,7 +716,9 @@ def brief_policy(version: int | None = None) -> str:
         "a live lease or update another agent's branch.\n"
         "Fleet: keep a stable numbered worker slot (1–20); use start, not raw ticket\n"
         "digests. Read prior handovers and check existing PR/source before coding.\n"
-        "Recover pending delivery rather than rebuilding. Narrow scope with scope;\n"
+        "Recover pending delivery rather than rebuilding. Pending ticket PRs are\n"
+        "excluded from coding; resume on their original host or integration lane.\n"
+        "Narrow scope with scope;\n"
         "never wait on a rival lease or poll CI holding a lease. Report blockers,\n"
         "release after durable handover, then start another eligible ticket. Stop\n"
         "on uncertain claims; never bypass them. Prefer the live serial integration\n"
@@ -933,9 +980,10 @@ def cmd_fleet(a: argparse.Namespace) -> int:
     ready = [c for c in ranked if not c[4]]
     lanes = worker_lanes(ready)
     pressure = dependency_pressure(ranked)
+    pending = sum(reason.startswith("pending PR ") for _, reason in skipped)
     print(f"Fleet: {WORKER_SLOTS} slots; {len(claims)} live claims; "
           f"{len(ready)} ready; {len(ranked) - len(ready)} dependency-blocked; "
-          f"{len(skipped)} excluded; {len(lanes)} advisory lanes")
+          f"{len(skipped)} excluded ({pending} pending delivery); {len(lanes)} advisory lanes")
     for slot in range(1, WORKER_SLOTS + 1):
         if not lanes:
             print(f"  slot {slot:02}: no eligible work")
@@ -947,7 +995,9 @@ def cmd_fleet(a: argparse.Namespace) -> int:
         unlock = f"; unlocks {pressure[n]}" if n in pressure else ""
         print(f"  slot {slot:02}: #{n} {td.display_title(issue['title'])[:70]}{shared}"
               f"; scope={', '.join(sorted(files)[:3]) or 'unknown'}; fallback={fallback}{unlock}")
-    for n, reason in skipped[:10]:
+    # Delivery work is actionable; do not bury it behind live file conflicts.
+    exclusions = sorted(skipped, key=lambda row: not row[1].startswith("pending PR "))
+    for n, reason in exclusions[:10]:
         print(f"  avoid #{n}: {reason}")
     for _, n, _, _, wait in [c for c in ranked if c[4]][:10]:
         print(f"  blocked #{n}: depends on {', '.join(f'#{b}' for b in wait)}")
@@ -1064,6 +1114,17 @@ def _start_ticket(a: argparse.Namespace, number: int) -> int:
         # Inspect resumable work only while holding the confirmed ticket lease.
         if not getattr(a, "fresh", False):
             resume = resumable_worktree(number, remote)
+        # Recheck under the confirmed lease: a PR can appear after ranking.
+        # Only a unique matching managed local worktree may resume it; never
+        # adopt another host's branch or fork around pending delivery.
+        pending = open_ticket_prs().get(number, [])
+        if pending and (resume is None or len(pending) != 1 or resume[1] != pending[0][1]):
+            reason = pending_pr_reason(pending)
+            print(f"DEFER #{number}: {reason}")
+            release(number, reason)
+            claimed = False
+            a.retry_selection = True
+            return 3
         if resume is not None:
             target, branch = resume
         else:
