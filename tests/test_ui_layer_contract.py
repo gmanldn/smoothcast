@@ -21,7 +21,6 @@ KNOWN: dict[str, set[str]] = {
     "cast_queue": {"queue_row_ui"},
     "cast_remote_url": {"gui_link_add"},
     "frozen_entry": {"cli"},
-    "portal_host_folders": {"cast_widgets"},
     "portal_host_playback": {"cast_widgets"},
 }
 

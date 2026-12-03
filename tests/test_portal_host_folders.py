@@ -76,9 +76,9 @@ def _call(w, **payload):
 
 
 def test_library_folder_lifecycle(home, monkeypatch):
-    import cast_widgets
+    import config_persistence
     saves = []
-    monkeypatch.setattr(cast_widgets, "save_config", lambda cfg: saves.append(dict(cfg)))
+    monkeypatch.setattr(config_persistence, "save_config", lambda cfg: saves.append(dict(cfg)))
     w, _, changed = _window(home)
     state = _call(w, op="library_add", path=str(home / "Films"), label="Movies", kind="video")
     (folder,) = state["library"]
@@ -93,8 +93,8 @@ def test_library_folder_lifecycle(home, monkeypatch):
 
 
 def test_library_rejects_home_itself_outside_paths_and_bad_share_flag(home, monkeypatch):
-    import cast_widgets
-    monkeypatch.setattr(cast_widgets, "save_config", lambda cfg: None)
+    import config_persistence
+    monkeypatch.setattr(config_persistence, "save_config", lambda cfg: None)
     w, _, _ = _window(home)
     for path in (str(home), "/etc"):
         with pytest.raises(PortalRequestError) as refused:
@@ -106,8 +106,8 @@ def test_library_rejects_home_itself_outside_paths_and_bad_share_flag(home, monk
 
 
 def test_subtitle_search_folders_add_and_remove(home, monkeypatch):
-    import cast_widgets
-    monkeypatch.setattr(cast_widgets, "save_config", lambda cfg: None)
+    import config_persistence
+    monkeypatch.setattr(config_persistence, "save_config", lambda cfg: None)
     w, _, _ = _window(home)
     state = _call(w, op="subtitle_add", path=str(home / "Music"))
     assert state["subtitle"] == [str(home / "Music")]
@@ -116,9 +116,9 @@ def test_subtitle_search_folders_add_and_remove(home, monkeypatch):
 
 
 def test_storage_folder_set_and_reset(home, monkeypatch):
-    import cast_widgets
+    import config_persistence
     import storage_folder
-    monkeypatch.setattr(cast_widgets, "save_config", lambda cfg: None)
+    monkeypatch.setattr(config_persistence, "save_config", lambda cfg: None)
     monkeypatch.setattr(storage_folder, "configured", lambda root, **kw: None)
     w, _, _ = _window(home)
     _call(w, op="storage_set", path=str(home / "Music"))
@@ -142,8 +142,8 @@ def test_guest_and_unknown_operations_are_refused_without_mutation(home):
 
 
 def test_subtitle_file_pick_is_confined_and_clearable(home, monkeypatch, tmp_path):
-    import cast_widgets
-    monkeypatch.setattr(cast_widgets, "save_config", lambda cfg: None)
+    import config_persistence
+    monkeypatch.setattr(config_persistence, "save_config", lambda cfg: None)
     good = home / "Films" / "movie.en.srt"
     good.write_text("1")
     (home / "Films" / "movie.mkv").write_text("x")
