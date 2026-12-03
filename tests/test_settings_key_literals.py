@@ -23,7 +23,7 @@ BASELINE = {
     "src/cast_av.py": 4,
     "src/cast_control.py": 0,
     "src/cast_discovery.py": 1,
-    "src/cast_lifecycle.py": 1,
+    "src/cast_lifecycle.py": 0,
     "src/cast_path.py": 3,
     "src/cast_portal.py": 1,
     "src/cast_portal_host.py": 1,

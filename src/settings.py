@@ -277,6 +277,16 @@ class HistorySettings:
 
 
 @dataclass(frozen=True)
+class CaptureSettings:
+    screenshot_dir: str = ""       # last frame-capture folder; "" means Pictures
+
+    @classmethod
+    def from_config(cls, cfg: dict) -> "CaptureSettings":
+        raw = cfg.get("screenshot_dir")
+        return cls(screenshot_dir=raw.strip() if isinstance(raw, str) else "")
+
+
+@dataclass(frozen=True)
 class Settings:
     update: UpdateSettings
     portal: PortalSettings
@@ -289,6 +299,7 @@ class Settings:
     tracks: TrackSettings = TrackSettings()
     window: WindowSettings = WindowSettings()
     history: HistorySettings = HistorySettings()
+    capture: CaptureSettings = CaptureSettings()
 
     @classmethod
     def from_config(cls, cfg: object) -> "Settings":
@@ -300,4 +311,5 @@ class Settings:
                    notifications=NotificationsSettings.from_config(data),
                    tracks=TrackSettings.from_config(data),
                    window=WindowSettings.from_config(data),
-                   history=HistorySettings.from_config(data))
+                   history=HistorySettings.from_config(data),
+                   capture=CaptureSettings.from_config(data))

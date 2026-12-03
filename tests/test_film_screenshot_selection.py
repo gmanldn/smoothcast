@@ -13,6 +13,7 @@ from unittest import mock
 
 from gui_source import main_window_methods
 import screenshot as screenshot_module
+import settings
 
 
 CURRENT = str(Path("/films/playing.mkv"))
@@ -29,7 +30,7 @@ def make_window():
     jobs = []
     capture = mock.Mock(return_value=Path("/screens/active.png"))
     ns = {
-        "pathlib": pathlib,
+        "pathlib": pathlib, "settings": settings,
         "screenshot": SimpleNamespace(
             capture_frame=capture, owned_frame_time=screenshot_module.owned_frame_time,
             FramePositionError=screenshot_module.FramePositionError,

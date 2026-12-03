@@ -280,7 +280,7 @@ class LifecycleController(LifecycleActionsController):
             w.toast(exc.message, error=True)
             return
         output_dir = pathlib.Path(
-            w.cfg.get("screenshot_dir") or pathlib.Path.home() / "Pictures"
+            settings.CaptureSettings.from_config(w.cfg).screenshot_dir or pathlib.Path.home() / "Pictures"
         ).expanduser()
         w.toast("Capturing screenshot…")
         video_index = media.video_stream_index
