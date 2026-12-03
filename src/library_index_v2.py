@@ -215,12 +215,12 @@ class LibraryIndexer:
         folder = next((f for f in self._folders if entry and f.id == entry["folder_id"]), None)
         if entry is None or folder is None or not folder.shared:
             return None
-        root = Path(os.path.realpath(folder.path))
-        path = Path(os.path.realpath(root / entry["rel_path"]))
         try:
+            root = Path(os.path.realpath(folder.path))
+            path = Path(os.path.realpath(root / entry["rel_path"]))
             path.relative_to(root)
             info = path.stat()
-        except (OSError, ValueError):
+        except (OSError, ValueError, TypeError):    # NUL bytes / non-text rel_path
             return None
         import stat as _stat
         return path if _stat.S_ISREG(info.st_mode) and os.access(path, os.R_OK) else None
@@ -252,6 +252,12 @@ class LibraryIndexer:
 
     # -- reads for replication / search ----------------------------------
     def entry(self, key: str) -> dict | None:
+        if not isinstance(key, str):
+            return None
+        try:
+            key.encode("utf-8")          # lone surrogates cannot be bound by sqlite
+        except UnicodeEncodeError:
+            return None
         with self._lock:
             row = self._conn.execute(
                 f"SELECT {','.join(ENTRY_COLUMNS)} FROM entries WHERE content_key=?", (key,)).fetchone()
