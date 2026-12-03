@@ -158,6 +158,11 @@ class _Handler:
     def _authenticated(self):
         return self._authed
 
+    def _authorized(self, path, method, *, csrf=False):
+        if not self._authed:
+            self._error(401, "Enter the PIN shown in SmoothCast")
+        return self._authed
+
     def _send(self, code, body):
         self.sent = (code, body)
 

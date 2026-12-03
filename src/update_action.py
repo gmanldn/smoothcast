@@ -7,6 +7,7 @@ and refuses while playback is mid-handoff unless the caller confirms.
 """
 from __future__ import annotations
 
+import shutil
 import subprocess
 import sys
 import threading
@@ -116,6 +117,7 @@ class UpdateRunner:
         self._lock = threading.Lock()
         self.state, self.message, self.behind = "idle", "Not checked yet.", 0
         self.target_version: str | None = None
+        self.dirty_files: list[str] = []   # tracked edits behind a dirty-checkout block (#2889)
         self._since = time.monotonic()
 
     def snapshot(self) -> dict:
@@ -147,12 +149,27 @@ class UpdateRunner:
         if update_control.is_installed_build():  # defence in depth: never run git for a frozen build
             return "current", MSI_UPDATE_MESSAGE
         g = lambda *a: self._git(self.repo, list(a))  # noqa: E731
+        self.dirty_files = []
+        if self._git is _git and shutil.which("git") is None:
+            return "failed", "Git is not installed or not on PATH, so SmoothCast cannot update itself. Install Git, then check again."
         if g("rev-parse", "--is-inside-work-tree") != "true":
             return "current", "This install is not a source checkout, so it updates through its installer."
-        if g("rev-parse", "--abbrev-ref", "HEAD") != self.channel:
-            return "blocked", f"This checkout is not on the {self.channel} branch, so it was not updated."
-        if g("status", "--porcelain") != "":
-            return "blocked", "This checkout has local changes, so it was left alone. Commit or stash them to update."
+        branch = g("rev-parse", "--abbrev-ref", "HEAD")
+        if branch != self.channel:
+            now = f" (it is on '{branch}')" if branch and branch != "HEAD" else " (it is on a detached commit)"
+            return "blocked", (f"This checkout is not on the {self.channel} branch{now}, so it was not updated. "
+                               f"Run 'git switch {self.channel}' in {self.repo}, then check again.")
+        # Untracked files never block a fast-forward that does not touch them; if one collides the
+        # merge itself refuses and reports it, so only tracked edits count as "local changes".
+        dirty = g("status", "--porcelain")
+        if dirty is None or any(not ln.startswith("??") for ln in dirty.splitlines() if ln.strip()):
+            names = [ln.split(None, 1)[-1] for ln in (dirty or "").splitlines()
+                     if ln.strip() and not ln.startswith("??")]
+            shown = ", ".join(names[:5]) + (f" and {len(names) - 5} more" if len(names) > 5 else "")
+            what = f" ({shown})" if shown else ""
+            self.dirty_files = names
+            return "blocked", ("This checkout has local changes, so it was left alone" + what +
+                               f". Commit them, or run 'git stash' in {self.repo}, then check again.")
         return None
 
     def check(self) -> dict:
@@ -186,6 +203,12 @@ class UpdateRunner:
             self._set("failed", "Could not confirm which build is latest. Check again before updating.")
             return self.snapshot()
         behind = int(count)
+        ahead = self._git(self.repo, ["rev-list", "--count", f"origin/{self.channel}..HEAD"])
+        if behind and ahead is not None and ahead.isdigit() and int(ahead):
+            self._set("blocked", f"This checkout has {ahead} local commit{'' if ahead == '1' else 's'} that "
+                      f"{self.channel} does not have, so it cannot fast-forward and was left alone. Push or move "
+                      f"them to another branch, then check again.", 0)
+            return self.snapshot()
         if behind:
             revision = self._git(self.repo, ["rev-parse", f"origin/{self.channel}"])
             source = (self._git(self.repo, ["show", f"{revision}:src/version.py"])
@@ -209,7 +232,72 @@ class UpdateRunner:
         self._expire_locked()
         return {"state": self.state, "message": self.message, "behind": self.behind,
                 "channel": self.channel, "can_update": self.state == "available",
-                "target_version": self.target_version, "candidate_label": None}
+                "target_version": self.target_version, "candidate_label": None,
+                "can_stash": self.state == "blocked" and bool(self.dirty_files),
+                "dirty_files": list(self.dirty_files) if self.state == "blocked" else []}
+
+    def stash_and_update(self, *, confirmed: bool = False, play_confirmed: bool = False) -> dict:
+        """Dirty-checkout only (#2889): stash tracked edits, run the normal update, restore on failure.
+
+        Offered only when the last check was blocked by tracked local changes; a wrong branch or
+        diverged commits stay manual. Edits are stashed, never discarded.
+        """
+        with self._lock:
+            self._expire_locked()
+            files = list(self.dirty_files) if self.state == "blocked" else []
+        if not files:
+            return {"ok": False, "message": "There are no local changes to stash. Check for updates first."}
+        if not confirmed:
+            return {"ok": False, "needs_stash_confirmation": True, "files": files,
+                    "message": "These local changes will be stashed (kept, not discarded) so SmoothCast can update: "
+                               + ", ".join(files[:5]) + (f" and {len(files) - 5} more" if len(files) > 5 else "")}
+        try:
+            return self._stash_and_update(files, play_confirmed)
+        except Exception:  # noqa: BLE001 - never strand the user's edits in a stash silently
+            self._restore_stash()
+            self._set("failed", "The update hit an unexpected error. Your changes were restored; check again.")
+            return {"ok": False, "message": self.message}
+
+    def _stash_ref(self) -> str | None:
+        return self._git(self.repo, ["rev-parse", "-q", "--verify", "refs/stash"])
+
+    def _restore_stash(self) -> bool:
+        if not getattr(self, "_stashed", False):
+            return True
+        ok = self._git(self.repo, ["stash", "pop", "--quiet"], 60) is not None
+        self._stashed = not ok
+        return ok
+
+    def _stash_and_update(self, files: list[str], play_confirmed: bool) -> dict:
+        before = self._stash_ref()
+        message = "SmoothCast update: local changes stashed " + time.strftime("%Y-%m-%d %H:%M:%S")
+        # Tracked changes only (the default): untracked files never block a fast-forward.
+        if self._git(self.repo, ["stash", "push", "-m", message], 60) is None or self._stash_ref() in (None, before):
+            self._set("blocked", "Your local changes could not be stashed, so nothing was changed. "
+                      f"Run 'git stash' in {self.repo} yourself, then check again.", 0)
+            return {"ok": False, "message": self.message}
+        self._stashed = True
+        snap = self.check()
+        if snap["state"] != "available":
+            restored = self._restore_stash()
+            note = " Your changes were restored." if restored else (
+                f" Your changes are saved in 'git stash' in {self.repo}.")
+            self._set("blocked" if snap["state"] == "blocked" else snap["state"], snap["message"] + note, 0)
+            return {"ok": False, "message": self.message}
+        out = self.apply(confirmed=play_confirmed)
+        if out.get("ok"):
+            self._stashed = False
+            return {"ok": True, "message": out["message"] + f" Your changes are kept in 'git stash' ({', '.join(files[:3])}).",
+                    "stashed": files}
+        restored = self._restore_stash()
+        if out.get("needs_confirmation"):   # nothing applied yet: put state back so the user can retry
+            self._set("blocked", "This checkout has local changes, so it was left alone (" + ", ".join(files[:5]) + ").", 0)
+            self.dirty_files = files
+        else:
+            self._set("failed", out["message"] + (" Your changes were restored." if restored else
+                      f" Your changes are saved in 'git stash' in {self.repo}."), 0)
+        out["message"] = self.message
+        return out
 
     def apply(self, *, confirmed: bool = False) -> dict:
         try:
@@ -243,7 +331,7 @@ class UpdateRunner:
                 self._set("failed", "The update is not signed by a trusted key, so it was not installed.")
                 return {"ok": False, "message": self.message}
         if self._git(self.repo, ["merge", "--ff-only", f"origin/{self.channel}"], 60) is None:
-            self._set("failed", "The update could not be applied cleanly. Nothing was changed.")
+            self._set("failed", "The update could not be applied cleanly (a local file or commit is in the way). Nothing was changed; resolve it in the checkout, then check again.")
             return {"ok": False, "message": self.message}
         if keep and not self._bounce:
             try:

@@ -22,6 +22,36 @@ def test_default_slots_bounds():
     assert pb.default_slots(available_mib=2400, cpus=64) == 4
 
 
+def test_memory_and_cpu_pressure_shrink_the_pool_but_never_below_one():
+    assert pb.default_slots(available_mib=0, cpus=64) == 1
+    assert pb.default_slots(available_mib=-5, cpus=64) == 1
+    assert pb.default_slots(available_mib=pb.WORKER_MIB * 3 - 1, cpus=64) == 2
+    assert pb.default_slots(available_mib=pb.WORKER_MIB * 3, cpus=64) == 3
+    assert pb.default_slots(available_mib=10**6, cpus=3) == 1   # CPU pressure alone also caps
+
+
+def test_meminfo_is_read_and_unreadable_meminfo_falls_back_to_cpus(monkeypatch):
+    import builtins
+    real_open = builtins.open
+
+    def fake_open(path, *args, **kwargs):
+        if path == "/proc/meminfo":
+            import io
+            return io.StringIO("MemTotal: 99999999 kB\nMemAvailable: %d kB\n" % (pb.WORKER_MIB * 1024 * 2))
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "open", fake_open)
+    assert pb.default_slots(cpus=64) == 2
+
+    def broken_open(path, *args, **kwargs):
+        if path == "/proc/meminfo":
+            raise OSError("no /proc")
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "open", broken_open)
+    assert pb.default_slots(cpus=8) == 4
+
+
 def test_permits_are_exclusive_and_bounded_wait(tmp_path):
     first = pb.acquire(1, 0, tmp_path)
     started = time.monotonic()

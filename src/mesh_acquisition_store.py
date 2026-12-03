@@ -20,7 +20,7 @@ import secrets
 import stat
 from typing import Callable
 
-from store import replace_bytes
+from store import quarantine, replace_bytes
 from mesh_acquisition_assignment import AssignmentLedger, LedgerError
 
 MAX_BYTES = 4 << 20
@@ -101,10 +101,6 @@ class LedgerStore:
         try:
             ledger = self.load(**kwargs)
         except LedgerError as exc:
-            aside = self.directory / f"{NAME}.corrupt-{secrets.token_hex(4)}"
-            try:
-                os.replace(self.path, aside)
-            except OSError:
-                pass
+            quarantine(self.path, f".corrupt-{secrets.token_hex(4)}")
             return AssignmentLedger(**kwargs), str(exc)
         return ledger or AssignmentLedger(**kwargs), None

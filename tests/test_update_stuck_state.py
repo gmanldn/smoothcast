@@ -80,7 +80,7 @@ def _ui(monkeypatch, runner, submit):
     ui = ub.UpdateButton.__new__(ub.UpdateButton)
     ui._window = SimpleNamespace(update_runner=runner)
     ui.button, ui._pending, ui._last = _Btn(), False, float("-inf")
-    rt = SimpleNamespace(scope=lambda: object(), submit=submit)
+    rt = SimpleNamespace(scope=lambda deadline=None: object(), submit=submit)
     monkeypatch.setattr(ub.task_runtime, "shared", lambda: rt)
     monkeypatch.setattr(ub.Gtk, "AlertDialog", Alert)
     return ui, dialogs

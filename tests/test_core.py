@@ -160,6 +160,9 @@ class StreamerTests(unittest.TestCase):
         self.assertIn("mcompand=", chain[1])
         self.assertIn("alimiter=", chain[-1])
 
+    def test_pid_alive_tolerates_out_of_range_pid(self):
+        self.assertFalse(streamer.pid_alive(2 ** 70))
+
     def test_atempo_filters_normal_is_identity(self):
         self.assertEqual(streamer.atempo_filters(1.0), [])
         self.assertEqual(streamer.atempo_filters(1.00), [])

@@ -95,3 +95,79 @@ def test_peer_discovery_close_logs_cleanup_failures(monkeypatch):
 def test_new_codes_are_catalogued():
     assert "ui.timer_tick_failed" in errors.CATALOGUE
     assert "discovery.cleanup_failed" in errors.CATALOGUE
+
+
+def test_portal_dispatch_status_publish_failure_is_logged(monkeypatch):
+    import portal_dispatch
+    monkeypatch.setattr(error_log, "_THROTTLE", {})
+    logged = _capture(monkeypatch)
+
+    class W:
+        _closing = False
+
+        def _portal_handle(self, _op, _payload):
+            return "ok"
+
+        def _publish_portal_status(self):
+            raise RuntimeError("publish")
+
+    class Inline:
+        def idle_add(self, fn):
+            fn()
+            return 1
+
+        def source_remove(self, _i):
+            raise RuntimeError("gone")
+
+    assert portal_dispatch.dispatch(W(), "other", {}, scheduler=Inline()) == "ok"
+    assert [c for _, c, _ in logged] == ["portal.dispatch_cleanup_failed"]
+
+
+def test_mesh_error_callback_failure_is_logged(monkeypatch):
+    import mesh_service
+    monkeypatch.setattr(error_log, "_THROTTLE", {})
+    logged = _capture(monkeypatch)
+
+    def bad(_exc):
+        raise RuntimeError("cb")
+    svc = object.__new__(mesh_service.MeshService)
+    svc.errors, svc.error = 0, ""
+    svc.config = SimpleNamespace(on_error=bad)
+    svc._on_error(ValueError("x"))
+    assert svc.errors == 1
+    assert [c for _, c, _ in logged] == ["network.mesh_cleanup_failed"]
+
+
+def test_mesh_teardown_close_failures_are_logged(monkeypatch):
+    import mesh_service
+    logged = _capture(monkeypatch)
+    svc = object.__new__(mesh_service.MeshService)
+    svc._probe_runtime, svc._http, svc._udp = None, _Boom(), _Boom()
+    svc._cache_writer, svc.cache, svc.heartbeat = None, _Boom(), None
+    try:
+        svc._teardown()
+    except AttributeError:
+        pass  # later teardown steps need a full service; the closes above already ran
+    assert [c for _, c, _ in logged][:3] == ["network.mesh_cleanup_failed"] * 3
+
+
+def test_backend_close_logs_discovery_stop_failure(monkeypatch):
+    import threading
+    import pychromecast_backend as pb
+    logged = _capture(monkeypatch)
+    b = object.__new__(pb.PyChromecastBackend)
+    b._lock = threading.RLock()
+    b._changed = threading.Condition(b._lock)
+    b._closed, b._status, b._subscribers, b._casts = False, {}, {}, {}
+    b._browser = SimpleNamespace(stop_discovery=lambda: (_ for _ in ()).throw(RuntimeError("stop")))
+    try:
+        b.close()
+    except AttributeError:
+        pass
+    assert [c for _, c, _ in logged][:1] == ["cast.backend_cleanup_failed"]
+
+
+def test_new_694_batch_codes_are_catalogued():
+    for code in ("cast.backend_cleanup_failed", "portal.dispatch_cleanup_failed",
+                 "network.mesh_cleanup_failed"):
+        assert code in errors.CATALOGUE
