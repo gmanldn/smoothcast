@@ -462,6 +462,11 @@ def open_store(path) -> room_store.RoomStore:
     records = journal.recover_records()
     if journal.recovery_error is not None:
         raise JournalRecoveryError(journal.recovery_error)
-    store = room_store.RoomStore(events=[event for event, _key in records], journal=journal)
+    events = [event for event, _key in records]
+    try:  # a checksummed prefix that cannot replay must fail closed, not poison every read
+        room_store.replay(events)
+    except ValueError as exc:
+        raise JournalRecoveryError("journal_invalid_event") from exc
+    store = room_store.RoomStore(events=events, journal=journal)
     store.restore_keys(records)
     return store
