@@ -9,7 +9,7 @@ authoritative ([reference](docs/AGENT_REFERENCE.md)).
 
 Only `develop` receives agent changes; never push it. Hosted agents use the
 GitHub connector ([sandbox networking](docs/agents/sandbox-network.md)).
-`main` is owner-controlled: never force-push, promote, tag or publish it, or
+`main` is owner-controlled: never force-push, auto-promote, tag or publish main, or
 update another agent's branch. Refresh only your own PR branch with
 `--force-with-lease` after rebasing on `develop`.
 
@@ -36,8 +36,8 @@ Canonical SemVer lives in `src/version.py`. Every integrated ticket PR advances
 exactly one PATCH, the final version-only commit by `agent.py ship` after checks.
 Hosted agents use the same `shipment_source(base, source_SHA)` (see workflow);
 a source SHA fence stops concurrent identical bumps merging. After a
-race rebase/reallocate only your generated tail. Builds record commit SHA, date
-and a two-word mnemonic; `smoothcast --version` prints them. Main and MINOR/MAJOR remain owner-directed. Generate the journal with `python3 scripts/ci/changelog.py --revision origin/develop`.
+race rebase/reallocate only your generated tail. Builds record Git commit SHA, date and
+a two-word mnemonic; `smoothcast --version` prints them. Main and MINOR/MAJOR are owner-directed. Journal: `python3 scripts/ci/changelog.py --revision origin/develop`.
 
 ## Product and quality (P0)
 
@@ -50,7 +50,7 @@ playback, ownership, privacy and consent. Never fake readiness, hide failure or 
 Ship small ticket PRs; do not wait for optional checks and record skipped
 ones as UNVERIFIED. `worddone` means source integrated, not CI
 or hardware passed; proven baseline red is nonblocking but recorded, new
-regressions block checked shipments; MINOR/MAJOR require full regression. Lease, branch and version guards apply. **Never launch the real GUI** or control real receivers in tests. Use
+regressions block checked shipments; MINOR/MAJOR require full regression. Lease/branch/version guards apply. **Never launch the real GUI** or control real receivers in tests. Use
 `scripts/test_gui_isolated.py`; full suite `python3 -m pytest -q tests`. See
 [testing](docs/agents/testing.md). Follow
 [Ponytail](.kilo/skills/ponytail/SKILL.md) and
