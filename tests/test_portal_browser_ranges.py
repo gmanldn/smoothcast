@@ -114,7 +114,7 @@ def reply(handler, rid=RID):
 def test_unrelated_and_malformed_paths_are_not_claimed():
     h = FakeHandler(FakeSession())
     for path in ("/api/other", "/api/browser-source/", f"/api/browser-source/{SID}",
-                 f"/api/browser-source/{SID}/poll/x", f"/api/browser-source/short/poll",
+                 f"/api/browser-source/{SID}/poll/x", "/api/browser-source/short/poll",
                  f"/api/browser-source/{'!' * 32}/poll", f"/api/browser-source/{SID}/{'c' * 31}",
                  f"/api/browser-source/{SID}/{'c' * 33}", f"/x/api/browser-source/{SID}/poll",
                  f"/api/browser-source/{SID}/poll\n", "/api/browser-source/../../etc/passwd"):
