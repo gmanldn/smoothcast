@@ -182,6 +182,51 @@ def replace_bytes(path: Path | str, payload: bytes, *, durable: bool = True,
         raise
 
 
+def create_exclusive(path: Path | str, payload: bytes, *, mode: int = 0o600,
+                     durable: bool = True) -> None:
+    """Create *path* with *payload* only if it does not exist (#701).
+
+    Exclusive-create for secrets and markers where a second creator must lose,
+    not overwrite. The bytes go to a private temp file, then ``os.link`` publishes
+    them under the target name, so the target never exists half-written and exactly
+    one concurrent creator wins. Raises ``FileExistsError`` when the target exists;
+    the temp file is always removed. Without hard-link support it falls back to a
+    plain ``O_EXCL`` create.
+    """
+    target = Path(path)
+    fd, name = tempfile.mkstemp(prefix=f".{target.name}-", suffix=".tmp", dir=target.parent)
+    try:
+        try:
+            pending = memoryview(payload)
+            while pending:
+                written = os.write(fd, pending)
+                if written <= 0:
+                    raise OSError(errno.EIO, "exclusive create made no progress")
+                pending = pending[written:]
+            if durable:
+                os.fsync(fd)
+        finally:
+            os.close(fd)
+        os.chmod(name, mode)
+        try:
+            os.link(name, target)
+        except (FileExistsError, IsADirectoryError):
+            raise
+        except OSError as exc:
+            if exc.errno not in (errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS):
+                raise
+            out = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), mode)
+            with os.fdopen(out, "wb") as handle:
+                handle.write(payload)
+    finally:
+        try:
+            os.unlink(name)
+        except OSError:
+            pass
+    if durable:
+        _fsync_dir(target.parent)
+
+
 def quarantine(path: Path | str, suffix: str) -> bool:
     """Move an unreadable record aside, never deleting user data. False if it failed."""
     source = Path(path)

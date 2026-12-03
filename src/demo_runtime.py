@@ -77,8 +77,8 @@ def demo_runtime(parent: Path | None = None, *, run: Callable[..., object] | Non
                 raise RuntimeError("demo receiver must be loopback-only")
             _register_target(session, receiver.host, receiver.port)
             token = secrets.token_hex(32)
-            store.replace_bytes(session.runtime_dir / ".smoothcast-demo-token",
-                                token.encode("ascii"), mode=0o600)
+            store.create_exclusive(session.runtime_dir / ".smoothcast-demo-token",
+                                   token.encode("ascii"), mode=0o600)
             yield DemoRuntime(session, receiver.host, receiver.port, tuple(media), token)
         finally:
             receiver.stop()
