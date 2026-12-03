@@ -68,6 +68,11 @@ def test_seed_parsing_keeps_only_private_addresses():
         "192.168.1.5", "10.0.0.2:4000")
 
 
+def test_seed_parsing_rejects_non_ascii_port_digits_without_raising():
+    # str.isdigit() accepts superscripts, which int() cannot parse.
+    assert mb.parse_seeds(["192.168.1.5:\u00b2", "10.0.0.2:4000"]) == ("10.0.0.2:4000",)
+
+
 hypothesis = pytest.importorskip("hypothesis")
 from hypothesis import given, settings, strategies as st  # noqa: E402
 

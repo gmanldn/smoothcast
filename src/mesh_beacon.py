@@ -650,7 +650,7 @@ def parse_seeds(values: Iterable[object]) -> tuple[str, ...]:
         host, _, port = value.strip().partition(":")
         if not mesh_model.is_lan_address(host):
             continue
-        if port and not (port.isdigit() and 1 <= int(port) <= 65535):
+        if port and not (port.isascii() and port.isdigit() and 1 <= int(port) <= 65535):
             continue
         seeds.append(host if not port else f"{host}:{int(port)}")
     return tuple(dict.fromkeys(seeds))[:16]
