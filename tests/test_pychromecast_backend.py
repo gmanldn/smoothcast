@@ -461,6 +461,24 @@ def test_fmp4_hls_cast_declares_segment_formats_to_receiver():
     backend.close()
 
 
+def test_streamer_cast_flags_set_live_stream_type_and_title():
+    cast = FakeCast()
+    backend, _browser = discovered_backend([cast])
+    backend.scan(timeout=0)
+    url = "http://192.168.1.5/live.m3u8"
+
+    assert backend.command("Living Room", "cast", "--stream-type", "live",
+                           "-l", "My Film", url) == (True, "")
+    assert cast.media_controller.calls[-1] == (
+        "play_media", url, "application/vnd.apple.mpegurl",
+        {"title": "My Film", "stream_type": "LIVE"})
+    assert backend.command("Living Room", "cast", "--stream-type", "buffered",
+                           "-l", "http://not-the-url", url) == (True, "")
+    assert cast.media_controller.calls[-1][3] == {
+        "title": "http://not-the-url", "stream_type": "BUFFERED"}
+    backend.close()
+
+
 def test_status_push_reaches_subscriber_and_unsubscribe_stops_delivery():
     cast = FakeCast()
     backend, _browser = discovered_backend([cast])
