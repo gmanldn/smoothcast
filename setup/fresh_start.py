@@ -91,11 +91,20 @@ def reap_helpers(src_dir: Path, *, keep_streaming: bool):
         result = subprocess.run(
             [sys.executable, "-c", code, "1" if keep_streaming else "0"],
             cwd=src_dir, capture_output=True, text=True, check=True,
-            encoding="utf-8", errors="replace",
+            encoding="utf-8", errors="replace", timeout=120,
         )
     except subprocess.CalledProcessError as exc:
         raise RuntimeError((exc.stderr or "").strip() or str(exc)) from exc
-    return SimpleNamespace(**json.loads(result.stdout))
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError("helper cleanup timed out") from exc
+    try:
+        data = json.loads(result.stdout.strip().splitlines()[-1])
+        stopped, removed = data["stopped"], data["files_removed"]
+        if (not isinstance(stopped, list) or type(removed) is not int):
+            raise TypeError("unexpected report shape")
+    except (IndexError, ValueError, KeyError, TypeError) as exc:
+        raise RuntimeError("helper cleanup returned an unreadable report") from exc
+    return SimpleNamespace(stopped=stopped, files_removed=removed)
 
 
 def reset(pids: list[int], src_dir: Path, *, keep_streaming: bool = False,
