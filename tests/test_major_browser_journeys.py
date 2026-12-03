@@ -131,6 +131,35 @@ def test_clear_up_next_keeps_current_playback_and_every_guest_converges():
         room.close()
 
 
+def test_next_and_previous_move_the_host_and_every_guest_follows():
+    room = Room(TRACKS[:3])
+    try:
+        with chromium() as browser:
+            ann = Guest(browser, room, "Ann", (1280, 900))
+            ben = Guest(browser, room, "Ben", (390, 844))
+            ann.open("queuePanel")
+            ann.page.get_by_role("button", name="Play track0.mp3 now").click()
+            wait_until(lambda: room.app.now_playing == TRACKS[0], "the host to start track0")
+            for guest in (ann, ben):
+                guest.open("homePanel")
+                guest.page.locator("#title").filter(has_text="track0.mp3").wait_for(timeout=8000)
+
+            ann.page.locator('#playback [data-action="next"]').click()
+            wait_until(lambda: room.app.now_playing == TRACKS[1], "the host to skip to track1")
+            for guest in (ann, ben):
+                guest.page.locator("#title").filter(has_text="track1.mp3").wait_for(timeout=8000)
+
+            ben.page.locator('#playback [data-action="previous"]').click()
+            wait_until(lambda: room.app.now_playing == TRACKS[0], "the host to go back to track0")
+            for guest in (ann, ben):
+                guest.page.locator("#title").filter(has_text="track0.mp3").wait_for(timeout=8000)
+            assert room.app.state == "PLAYING"
+            ann.assert_clean()
+            ben.assert_clean()
+    finally:
+        room.close()
+
+
 def test_host_setting_saves_to_the_host_and_survives_a_reload():
     room = Room(TRACKS[:1])
     try:
