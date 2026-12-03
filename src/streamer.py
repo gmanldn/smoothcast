@@ -719,6 +719,7 @@ class MediaInfo:
     fps: float = 0.0
     vcodec: str = ""
     vprofile: str = ""
+    vlevel: int = 0  # ffprobe H.264 level (41 = 4.1); 0 when unknown
     pix_fmt: str = ""
     acodec: str = ""
     acodec_profile: str = ""
@@ -1306,6 +1307,7 @@ def _read_probe(media: MediaInfo, data: dict) -> None:
             media.video_stream_index = int(stream.get("index", stream_position))
             media.vcodec = str(stream.get("codec_name") or "")
             media.vprofile = str(stream.get("profile") or "")
+            media.vlevel = stream.get("level") if type(stream.get("level")) is int else 0
             media.pix_fmt = str(stream.get("pix_fmt") or "")
             media.color_transfer = str(stream.get("color_transfer") or "").lower()
             media.color_primaries = str(stream.get("color_primaries") or "").lower()
@@ -2329,7 +2331,7 @@ class Session:
             and browser_input is None and not burn_subs and not _may_still_be_arriving(media.path)
             and (video_plan is None or video_plan.empty)
             and not hls_copy_plan.video_copy_reason(
-                media, speed=speed, rotation=rotation, picture_adjusted=picture_adjustments.active(picture_config),
+                media, speed=speed, rotation=rotation, offset_seconds=offset, picture_adjusted=picture_adjustments.active(picture_config),
                 hdr=bool(hdr_tonemap.filter_for(media)), aspect_changed=aspect_mode != "original"))
         self.video_copied = copy_video
         args = [
