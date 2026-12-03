@@ -120,13 +120,28 @@ Status: SHIPPED = on develop; TARGET = not started.
    dropped integrations (tray, notifications, global shortcuts, drag-drop) with their
    tests. Shrink `GTK_DEPENDENT`/`GTK_RUNTIME` in the same PR. No `--gtk`, no fallback.
    Parity ratchets never fail on deletion (stale gap entries are ignored by design).
-5. TARGET: MPRIS port (slice 8, before cutover). Keep the pure `MprisSnapshot` and
-   `MprisService`; replace `GioBus` with a `dbus-fast` session-bus backend and
-   `WindowAdapter` with a `HostAdapter` over `HeadlessHost`/`HeadlessOwner`
-   (play/pause/stop/next/prev/seek/set_position via the owner). `CanRaise` and `CanQuit`
-   false. Refresh via `owner_loop.timeout_add`, not GLib. Name stays
-   `org.mpris.MediaPlayer2.smoothcast`. Tests use a fake bus; no session bus must degrade
-   silently with one log line.
+5. PARTLY SHIPPED: MPRIS port (slice 8, before cutover). `src/mpris_service.py` (GTK-free,
+   in `SERVICE_CORE`) holds the pure layer (snapshot, track ids, metadata, `MprisService`)
+   that `mpris.py` re-exports unchanged, plus `Ports`, `DbusFastBus` and `start`/`stop`.
+   Transport: optional `dbus-fast` (extra `mpris`, pure Python, lazy import, own thread and
+   asyncio loop, commands run on a one-thread executor so a slow portal call never stalls the
+   bus). No Linux, library, session bus or free name: one log line, `start` returns `None`;
+   it never starts a bus and never blocks. `CanRaise`/`CanQuit` false. Still TARGET: the
+   daemon wiring (below), `dbus-fast` in packaging, and a real-session check (UNVERIFIED
+   beyond a private `dbus-daemon` round trip). Wiring, from the daemon after the owner and
+   portal status exist and before serving; call `stop()` during shutdown:
+
+   ```python
+   import mpris_service
+   mpris_service.start(mpris_service.Ports(
+       state=mpris_service.StatusState(lambda: owner._portal_status.read()),
+       commands=mpris_service.PortalCommands(send)))  # send(action, payload)
+   ```
+
+   `send` must reach the same serialized owner path as the portal (`portal_dispatch.dispatch`
+   with the owner scheduler, actions `play_pause`, `stop`, `next`, `previous`, `seek` with
+   `{"value": seconds}`); it may block (it runs off the bus loop) and may raise (logged).
+   `StatusState` maps the portal `status` document; use a custom `StatePort` for richer ids.
 6. TARGET: delete `gi_lazy` and `GI_FREE_CONTROLLERS`/lazy tests once `GTK_RUNTIME` is
    empty.
 7. TARGET, after the code deletion: remove GTK from CI (regressions GTK venv,

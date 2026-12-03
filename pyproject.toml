@@ -37,6 +37,12 @@ gtk = [
     "PyGObject>=3.46",
 ]
 
+mpris = [
+    # Linux desktop media keys and now-playing for the headless daemon; pure Python,
+    # imported lazily, and the daemon runs without it.
+    "dbus-fast>=2,<6",
+]
+
 packaging = [
     "pyinstaller>=6.21,<7",
     "pillow>=11,<14",
@@ -304,6 +310,7 @@ py-modules = [
     "movie_poll",
     "mp4_index",
     "mpris",
+    "mpris_service",
     "music_autogain",
     "music_catalog",
     "music_import",
@@ -385,6 +392,7 @@ py-modules = [
     "portal_track_choices",
     "portal_tracks",
     "portal_update_http",
+    "portal_update_install",
     "portal_update_reload",
     "portal_update_runner",
     "portal_update_status",
