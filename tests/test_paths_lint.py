@@ -20,7 +20,6 @@ BASELINE = {
     "src/mesh_library.py": 1,
     "src/portal_uploads.py": 1,
     "src/preferences_update_ui.py": 1,
-    "src/reliability_metrics.py": 3,
     "src/replica_store.py": 1,
     "src/server.py": 0,
     "src/smoothcast_assets/__init__.py": 1,
