@@ -84,6 +84,7 @@
               "house_pin_enabled",
               "idle_join_slate",
               "keep_streaming",
+              "language_overrides",
               "loop",
               "loop_all",
               "music_autogain",

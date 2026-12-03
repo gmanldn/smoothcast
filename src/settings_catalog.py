@@ -21,7 +21,7 @@ class _HostControlBase(TypedDict):
     group: str
     title: str
     description: str
-    kind: Literal["choice", "boolean", "number", "languages"]
+    kind: Literal["choice", "boolean", "number", "languages", "overrides"]
     default: str | int | float | bool | list[str]
     apply_timing: str
 
@@ -203,6 +203,13 @@ HOST_CONTROLS: dict[str, HostControl] = {
         "title": "Preferred subtitle languages",
         "description": "Comma-separated, most wanted first (for example en). Empty keeps the previous behaviour.",
         "kind": "languages", "default": [], "web_only": True,
+        "apply_timing": "Applies to the next cast or encoder restart.",
+    },
+    "language_overrides": {
+        "group": "Audio",
+        "title": "Per-series language overrides",
+        "description": "One series per line or separated by |, like: some show: audio=fr, en; subs=en. Empty clears them.",
+        "kind": "overrides", "default": "", "web_only": True,
         "apply_timing": "Applies to the next cast or encoder restart.",
     },
     "subs": {
@@ -436,6 +443,45 @@ def _choices_for(key: str, descriptor: HostControl) -> tuple[tuple[str, str | in
     return preference_choices.OPTIONS[key]
 
 
+def _parse_overrides(value: object) -> dict[str, dict[str, list[str]]]:
+    """Parse ``series: audio=fr, en; subs=en`` entries (newline or ``|`` separated)."""
+    import language_prefs  # deferred: keep catalogue imports light
+    if isinstance(value, dict):
+        return language_prefs.clean_overrides(value)
+    if not isinstance(value, str) or len(value) > 8000:
+        raise HostSettingError("Enter overrides like: some show: audio=fr; subs=en")
+    result: dict[str, dict[str, list[str]]] = {}
+    for line in value.replace("|", "\n").splitlines():
+        if not line.strip():
+            continue
+        series, sep, rest = line.rpartition(":")
+        if not sep or not series.strip():
+            raise HostSettingError("Each override needs a series name, a colon, then audio= and/or subs=")
+        entry: dict[str, list[str]] = {}
+        for part in rest.split(";"):
+            if not part.strip():
+                continue
+            name, eq, langs = part.partition("=")
+            field = {"audio": "audio", "subs": "subtitles", "subtitles": "subtitles"}.get(name.strip().lower())
+            if not eq or field is None:
+                raise HostSettingError("Use audio=... and subs=... after the series name")
+            entry[field] = language_prefs.clean_languages([x.strip() for x in langs.split(",")])
+        if not any(entry.values()):
+            raise HostSettingError("Give at least one language for " + series.strip())
+        result[series.strip()] = entry
+    return language_prefs.clean_overrides(result)
+
+
+def _format_overrides(value: object) -> str:
+    import language_prefs
+    lines = []
+    for series, entry in language_prefs.clean_overrides(value).items():
+        parts = [f"{label}={', '.join(entry[field])}"
+                 for field, label in (("audio", "audio"), ("subtitles", "subs")) if entry.get(field)]
+        lines.append(f"{series}: " + "; ".join(parts))
+    return " | ".join(lines)
+
+
 def validate_host_setting(key: object, value: object) -> tuple[str, object]:
     """Validate the host-authorized allowlist and exact value types."""
     if not isinstance(key, str) or key not in HOST_CONTROLS:
@@ -449,6 +495,8 @@ def validate_host_setting(key: object, value: object) -> tuple[str, object]:
             raise HostSettingError("Enter language names or codes separated by commas")
         import language_prefs  # deferred: keep catalogue imports light
         return key, language_prefs.clean_languages([item.strip() for item in value])
+    if descriptor["kind"] == "overrides":
+        return key, _parse_overrides(value)
     if descriptor["kind"] == "boolean":
         if type(value) is not bool:
             raise HostSettingError("That setting must be on or off")
@@ -486,6 +534,9 @@ def host_setting_values(config: object) -> dict[str, object]:
     result: dict[str, object] = {}
     for key, descriptor in HOST_CONTROLS.items():
         value = values.get(key, descriptor["default"])
+        if descriptor["kind"] == "overrides":
+            result[key] = _format_overrides(value)
+            continue
         try:
             _key, safe = validate_host_setting(key, value)
         except ValueError:
@@ -514,6 +565,9 @@ def host_controls_html() -> str:
         help_id = ident + "-help"
         if descriptor["kind"] == "boolean":
             control = f'<input id="{ident}" type="checkbox" aria-describedby="{help_id}">'
+        elif descriptor["kind"] == "overrides":
+            control = (f'<input id="{ident}" type="text" maxlength="2000" autocomplete="off" '
+                       f'spellcheck="false" aria-describedby="{help_id}">')
         elif descriptor["kind"] == "languages":
             control = (f'<input id="{ident}" type="text" maxlength="200" autocomplete="off" '
                        f'spellcheck="false" aria-describedby="{help_id}">')
@@ -531,7 +585,7 @@ def host_controls_html() -> str:
             control = f'<select id="{ident}" aria-describedby="{help_id}">{options}</select>'
         if descriptor["kind"] == "boolean":
             default_text = "On by default" if descriptor["default"] else "Off by default"
-        elif descriptor["kind"] == "languages":
+        elif descriptor["kind"] in ("languages", "overrides"):
             default_text = "Default: none (file default)"
         elif descriptor["kind"] == "number":
             unit = cast(str, descriptor.get("unit", ""))
