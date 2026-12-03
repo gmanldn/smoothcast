@@ -47,7 +47,7 @@ class InstalledBuildIdentityTests(unittest.TestCase):
     def test_clean_checkout_identity_survives_copy_without_git(self):
         sha = self.git("rev-parse", "HEAD")
         stamp = self.git("show", "-s", "--format=%cI", sha)
-        expected_date = datetime.fromisoformat(stamp).astimezone(timezone.utc).strftime("%Y-%m-%d %H%M%S")
+        expected_date = datetime.fromisoformat(stamp.replace("Z", "+00:00")).astimezone(timezone.utc).strftime("%Y-%m-%d %H%M%S")
         with install_location.installed_sources(self.source, self.target):
             self.assertFalse((self.target / ".git").exists())
             self.assertEqual(version.read_checkout_revision(self.target), sha)
@@ -105,7 +105,7 @@ class InstalledBuildIdentityTests(unittest.TestCase):
     def test_install_rollback_restores_previous_identity(self):
         old = self.git("rev-parse", "HEAD")
         stamp = self.git("show", "-s", "--format=%cI", old)
-        old_date = datetime.fromisoformat(stamp).astimezone(timezone.utc).strftime("%Y-%m-%d %H%M%S")
+        old_date = datetime.fromisoformat(stamp.replace("Z", "+00:00")).astimezone(timezone.utc).strftime("%Y-%m-%d %H%M%S")
         with install_location.installed_sources(self.source, self.target):
             pass
         self.git("commit", "--allow-empty", "-qm", "new")
