@@ -397,6 +397,56 @@ async function fetch(){return {ok:probeOk,json:async()=>({stream_epoch:probeEpoc
                    check=True, text=True, timeout=30)
 
 
+
+def test_fresh_load_retries_a_restarting_server_behind_the_splash_then_gives_up():
+    """A load that lands mid-restart retries with bounded backoff before the join panel (#2279)."""
+    import re
+    import shutil
+    import subprocess
+    import pytest
+
+    script = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
+    start = script.index("async function restoreSession(")
+    depth, i = 0, script.index("{", start)
+    while True:
+        depth += script[i] == "{"
+        depth -= script[i] == "}"
+        i += 1
+        if depth == 0:
+            break
+    restore = script[start:i]
+    delays = re.search(r"const SESSION_RESTORE_RETRY_MS=(\[[^\]]*\]);", script).group(1)
+    if not shutil.which("node"):
+        pytest.skip("Node.js required to run the page script")
+    harness = "const SESSION_RESTORE_RETRY_MS=" + delays + ";\n" + r"""
+const assert=require("node:assert/strict");
+let replies=[],calls=0;const waited=[],entered=[];
+function setTimeout(fn,ms){waited.push(ms);fn()}
+function reloadForChangedBuild(){return false}
+function matchingBuild(){return true}
+function enterRoom(d){entered.push(d.participant)}
+async function fetch(){calls++;const r=replies.shift();if(r==="down")throw new TypeError("Failed to fetch");return r}
+const reply=(status,body)=>({status,ok:status>=200&&status<300,json:async()=>body});
+"""
+    scenario = r"""
+(async()=>{
+  replies=["down",reply(502,null),reply(200,{ok:true,csrf:"c",participant:"Gill"})];
+  assert.equal(await restoreSession(),true,"the session survives a restart that ends within the budget");
+  assert.deepEqual(entered,["Gill"]);assert.deepEqual(waited,[500,1000]);
+  calls=0;waited.length=0;replies=[reply(401,{ok:false})];
+  assert.equal(await restoreSession(),false,"a real 401 shows the panel at once");
+  assert.equal(calls,1);assert.deepEqual(waited,[]);
+  calls=0;replies=Array(20).fill("down");
+  assert.equal(await restoreSession(),false,"a server that stays down gives up");
+  assert.equal(calls,5,"bounded: no request storm");
+  assert.ok(waited.reduce((a,b)=>a+b,0)<8000,"stays inside the 8s splash watchdog");
+  calls=0;replies=[{status:200,ok:true,json:async()=>{throw new SyntaxError("bad")}}];
+  assert.equal(await restoreSession(),false,"a non-JSON answer from a live server is not retried");
+  assert.equal(calls,1);
+})().catch(error=>{console.error(error);process.exitCode=1});
+"""
+    subprocess.run(["node", "-"], input=harness + restore + scenario, check=True, text=True, timeout=30)
+
 def test_update_notice_focuses_recovery_action():
     """A stale remote must offer a reachable reload button to keyboard users."""
     text = portal._HTML
