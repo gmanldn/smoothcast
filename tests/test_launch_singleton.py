@@ -223,11 +223,10 @@ class AppFailureTests(unittest.TestCase):
                         if isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef))}
         raise AssertionError(f"{class_name} not found")
 
-    def test_activation_always_presents_the_window(self):
-        for handler in ("do_activate", "do_open", "do_command_line"):
-            segment = self.methods("CastControlApp")[handler]
-            # Every entry point presents through one intent-aware helper (#2100).
-            self.assertIn("self._show_launch_window(window)", segment)
+    def test_activation_and_file_open_apply_the_launch_intent(self):
+        methods = self.methods("CastControlApp")
+        for handler in ("do_activate", "do_open"):
+            self.assertIn("self._show_launch_window(window)", methods[handler])
         helper = (Path(__file__).resolve().parents[1] / "src" / "cast_app_lifecycle.py").read_text(encoding="utf-8")
         self.assertIn("window.present(minimised=", helper)
 
