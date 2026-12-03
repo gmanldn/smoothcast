@@ -134,6 +134,19 @@ def receiver_url_host(value: str) -> str | None:
     return f"[{address.compressed}]" if address.version == 6 else str(address)
 
 
+def choose_advertised_host(addresses: list[str], prefer_ipv6: bool = False) -> str | None:
+    """Pick one publishable host from a dual-stack address list (#210). Pure.
+
+    Unsafe entries (link-local, zone ids, loopback...) are skipped. IPv4 is
+    preferred unless ``prefer_ipv6``; an IPv6-only receiver still gets IPv6.
+    """
+    hosts = [h for h in (receiver_url_host(a) for a in addresses) if h]
+    v6 = [h for h in hosts if h.startswith("[")]
+    v4 = [h for h in hosts if not h.startswith("[")]
+    ordered = v6 + v4 if prefer_ipv6 else v4 + v6
+    return ordered[0] if ordered else None
+
+
 def receiver_url(host: str, port: int, path: str = "") -> str | None:
     """``http://host:port/path`` for a receiver, IPv6-safe; None if unpublishable."""
     url_host = receiver_url_host(host)
