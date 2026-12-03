@@ -149,7 +149,7 @@ def test_catalogue_runtime_matches_exact_identity_not_first_result():
 
 
 def test_library_rows_match_exact_identity_only():
-    from external_duration_observation import library_duration_from_rows as pick
+    from library_runtime import library_duration_from_rows as pick
     film = [{"kind": "video", "title": "Example", "year": 2020, "duration": 7200.0},
             {"kind": "video", "title": "Example", "year": 2000, "duration": 6000.0}]
     assert pick(("film", "example", 2020, 0), film) == 7200.0
