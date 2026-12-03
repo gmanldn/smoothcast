@@ -108,9 +108,13 @@ class OwnerLoop:
     def run_pending(self) -> int:
         """Run every source due now, on the calling thread; returns how many ran."""
         ran = 0
+        # One pass: sources (re-)armed during it wait for the next, so a
+        # repeating idle source cannot starve quit() (#2413).
+        with self._condition:
+            now, last = self._clock(), next(self._order)
         while True:
             with self._condition:
-                if not self._heap or self._heap[0][0] > self._clock():
+                if not self._heap or self._heap[0][0] > now or self._heap[0][1] > last:
                     return ran
                 _due, _order, source = heapq.heappop(self._heap)
                 entry = self._sources.get(source)
