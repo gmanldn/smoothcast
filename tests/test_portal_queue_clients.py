@@ -119,3 +119,23 @@ def test_batch_queue_edits_are_atomic_and_stale_edits_leave_queue_unchanged(tmp_
     assert room.queue == [paths[index] for index in (0, 2, 4)]
     assert room._portal_observe_queue() == revision + 2
     assert room.now_playing == "/private/playing.mkv"
+
+
+def test_batch_remove_of_the_playing_item_succeeds_but_moving_it_is_refused(tmp_path):
+    import pytest
+    from cast_portal_queue import portal_queue_id
+    from portal_errors import PortalRequestError
+
+    room = Room(tmp_path)
+    paths = [str(path) for path in _files(tmp_path, 3)]
+    room.queue.extend(paths)
+    room.now_playing = paths[1]
+    room.session = SimpleNamespace(state="playing")
+    revision = room._portal_observe_queue()
+    ids = [portal_queue_id(paths[1])]
+    with pytest.raises(PortalRequestError) as moved:
+        room._portal_queue_action("queue_move", {"ids": ids, "direction": "earlier", "queue_revision": revision})
+    assert moved.value.status == 409
+    room._portal_queue_action("queue_remove", {"ids": ids, "queue_revision": revision})
+    assert room.queue == [paths[0], paths[2]]
+    assert room.now_playing == paths[1]  # playback is untouched
