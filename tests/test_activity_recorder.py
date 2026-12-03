@@ -45,3 +45,26 @@ def test_start_uses_the_runtime_daemon_not_a_raw_thread():
     recorder = activity_recorder.start(lambda *_: None, runtime=FakeRuntime())
     assert started["name"] == "activity-recorder" and started["scope"] == "scope"
     assert recorder.pending() == 0
+
+
+def test_failing_after_drain_is_logged_with_a_code_not_swallowed(monkeypatch):
+    import error_log
+    logged = []
+    monkeypatch.setattr(error_log, "log",
+                        lambda msg, **kw: logged.append((msg, kw.get("code"))))
+
+    class Runtime:
+        def scope(self):
+            class Scope:
+                def wait(self, _interval):
+                    return True
+            return Scope()
+
+        def spawn_daemon(self, _name, scope, fn):
+            fn(scope)
+
+    def boom():
+        raise RuntimeError("sampler broke")
+
+    activity_recorder.start(lambda *_: None, runtime=Runtime(), after_drain=boom)
+    assert logged == [("Activity telemetry sample failed", "ui.telemetry_sample_failed")]

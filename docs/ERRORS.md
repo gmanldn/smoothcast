@@ -186,6 +186,15 @@ Codes are never translated. See [UX copy](UX_COPY.md) for the voice.
   1. No action is needed.
   2. Turn the idle join slate off if it keeps happening.
 
+<a id="errors-ui-telemetry-sample-failed"></a>
+## `ui.telemetry_sample_failed`
+
+- Severity: info; retryable: yes
+- Message: SmoothCast could not record an optional diagnostics sample. Playback is not affected.
+- Try:
+  1. No action is needed.
+  2. Use Copy diagnostics and include it in a bug report if it keeps happening.
+
 <a id="errors-runtime-shutdown-budget-missed"></a>
 ## `runtime.shutdown_budget_missed`
 

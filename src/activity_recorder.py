@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from collections import deque
 
+import error_log
 import task_runtime
 
 MAX_QUEUE = 256
@@ -62,7 +63,8 @@ def start(sink, *, runtime=None, interval: float = FLUSH_SECONDS,
                 try:
                     after_drain()
                 except Exception:  # noqa: BLE001 - optional telemetry must not stop activity recording
-                    pass
+                    error_log.log("Activity telemetry sample failed", exc_info=True,
+                                  code="ui.telemetry_sample_failed")
 
         while not scope.wait(interval):
             drain_and_sample()
