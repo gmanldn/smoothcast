@@ -20,15 +20,14 @@ below is load-bearing.
 
 ## Native surface (all imported only through `cast_control` or `cast_ui`)
 
-- Import-time GTK (`GTK_DEPENDENT`): cast_control, cast_ui, cast_widgets, panel_ui,
+- Import-time GTK (`GTK_DEPENDENT`): cast_control, cast_ui, cast_widgets,
   preferences_ui.
 - Runtime GTK via `gi_lazy` (`GTK_RUNTIME` extras): cast_app_lifecycle, cast_av,
   cast_discovery, cast_lifecycle_actions, cast_portal, cast_portal_host,
   cast_portal_room, cast_queue, cast_remote_url, cast_settings, cli, mesh_ui,
   mpris, idle_chrome, jank_ui, selftest_hold, interaction_benchmark, error_banner_ui,
   peer_discovery_ui, update_button, text_fit, picture_check, queue_selection, queue_row_ui,
-  find_ui,
-  gui_link_add, plus the `*_ui` / `preferences_*_ui` pages.
+  find_ui, panel_ui, gui_link_add, plus the `*_ui` / `preferences_*_ui` pages.
 - Entry points: `src/cast_control.py::main`, `setup/launch.py` (spawns the GTK app,
   `--core` is the only headless path), `sc.py`, `src/cli.py`, `src/frozen_entry.py`.
 - Tooling: `scripts/gui_*`, `scripts/test_gui_isolated.py`, `scripts/visual_gallery.py`,
