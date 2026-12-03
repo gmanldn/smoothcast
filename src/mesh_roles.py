@@ -292,6 +292,27 @@ def transition_quorum(transition: VoterTransition, acknowledgements: Iterable[st
 
 
 
+def fenced_recovery_config(committed: VoterConfig, *, survivors: Iterable[str],
+                           fenced_removed: Iterable[str], operator_approved: bool,
+                           next_epoch: int) -> VoterConfig:
+    """Explicit operator recovery after losing a voter majority (#1229).
+
+    Never automatic: heartbeat loss cannot shrink a quorum. The caller attests
+    that every removed voter is fenced (cannot vote or write in the old epoch)
+    and an operator approved. Returns the next-epoch config; a survivor must
+    still bootstrap a fresh durable vote for it, and old-epoch grants never
+    count (election_majority binds the epoch). Not a leader lease.
+    """
+    keep = frozenset(survivors)
+    removed = committed.voters - keep
+    if (operator_approved is not True or not keep or not keep <= committed.voters
+            or not removed or type(next_epoch) is not int
+            or next_epoch != committed.epoch + 1
+            or frozenset(fenced_removed) != removed):
+        raise ValueError("fenced recovery is not authorized for the committed configuration")
+    return VoterConfig(committed.room_id, next_epoch, keep)
+
+
 class DurableVoter:
     """Fixed-config durable vote adapter; call on a disk worker, not the control loop.
 
@@ -387,4 +408,5 @@ class DurableVoter:
 
 
 __all__ = ["Candidate", "PrimaryChanged", "PrimaryTracker", "choose_primary",
-           "VoterConfig", "VoteState", "VoteRequest", "consider_vote", "election_majority", "DurableVoter", "VoterTransition", "begin_transition", "transition_quorum"]
+           "VoterConfig", "VoteState", "VoteRequest", "consider_vote", "election_majority", "DurableVoter", "VoterTransition", "begin_transition", "transition_quorum",
+           "fenced_recovery_config"]
