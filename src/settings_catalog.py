@@ -299,6 +299,15 @@ HOST_CONTROLS: dict[str, HostControl] = {
         "kind": "boolean", "default": False,
         "apply_timing": "Applies when the last queue item finishes.",
     },
+    "sleep_fade_seconds": {
+        "group": "Queue behaviour",
+        "title": "Sleep timer fade-out",
+        "description": "Lowers the receiver volume over this many seconds before the sleep timer "
+                       "stops playback, then restores it. 0 turns the fade off.",
+        "kind": "number", "web_only": True, "default": 30,
+        "min": 0.0, "max": 600.0, "step": 1.0, "unit": "s", "integer": True,
+        "apply_timing": "Applies the next time the sleep timer is set.",
+    },
     "notifications": {
         "group": "Playback alerts",
         "title": "Show in-app playback alerts",
@@ -459,10 +468,6 @@ HOST_LOCAL_ONLY: dict[str, dict[str, str]] = {
     "subtitle_search_folders": {
         "title": "Subtitle search folders",
         "reason": "Edited by the host in the Folders section; guests never see paths.",
-    },
-    "sleep_fade_seconds": {
-        "title": "Sleep timer fade",
-        "reason": "Sleep-timer runtime state, changed from the player.",
     },
     "sleep_timer_deadline": {
         "title": "Sleep timer deadline",
