@@ -278,3 +278,15 @@ def test_live_poster_end_to_end_in_the_real_portal():
     finally:
         rig.server.shutdown()
         rig.server.server_close()
+
+
+def test_poster_functions_never_shadow_page_functions():
+    # Page harnesses slice the room script from "function clock(s){" and similar
+    # anchors; a same-named poster function would be found first (#635).
+    import re
+
+    import portal
+
+    for name in re.findall(r"function (\w+)\(", poster.SCRIPT):
+        assert name.startswith("lp"), name
+        assert portal._HTML.count(f"function {name}(") == 1, name
