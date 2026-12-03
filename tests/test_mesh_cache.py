@@ -175,6 +175,23 @@ def test_corruption_is_quarantined_and_a_fresh_cache_starts(tmp_path):
     c.close()
 
 
+def test_transient_lock_is_not_treated_as_corruption(tmp_path, monkeypatch):
+    path = tmp_path / "c.sqlite"
+    mc.MeshCache(path).open().close()
+    before = path.read_bytes()
+
+    def locked(self):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(mc.MeshCache, "_connect", locked)
+    cache = mc.MeshCache(path)
+    with pytest.raises(sqlite3.OperationalError):
+        cache.open()
+    assert not cache.recovered
+    assert path.read_bytes() == before
+    assert not list(tmp_path.glob("c.sqlite.corrupt-*"))
+
+
 def test_quarantine_files_are_bounded(tmp_path):
     for stamp in range(5):
         (tmp_path / f"c.sqlite.corrupt-{stamp}").write_bytes(b"x")
