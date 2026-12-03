@@ -485,7 +485,8 @@ def test_pytest_phase_is_bounded_and_reports_stragglers(monkeypatch):
     res, reason = agent.run_headless_check(cmd, timeout=1)
     assert time.monotonic() - started < 4  # did not wait for the slow files
     assert res is None
-    assert reason.endswith("4 of 4 test files unresolved")
+    assert "4 of 4 test files unresolved" in reason
+    assert "4 of the 4 most relevant files" in reason  # nothing near the change drops silently
 
 
 def test_prune_helper_bounds_the_sweep_to_one_issue(monkeypatch, tmp_path):
