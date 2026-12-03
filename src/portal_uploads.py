@@ -1325,7 +1325,9 @@ class UploadManager:
                     # The new directory entry must be synced before success.
                 else:
                     destination = self.root / f"{upload.upload_id}{upload.suffix}"
-                    os.replace(upload.partial_path, destination)
+                    # Directory fsync follows below; a failed rename keeps the partial.
+                    store.promote_file(upload.partial_path, destination,
+                                       durable=False, keep_source=True)
                     upload.complete_path = destination
             if not upload.directory_synced:
                 # Persist the rename before acknowledging finalisation. If a
