@@ -348,14 +348,14 @@ HOST_CONTROLS: dict[str, HostControl] = {
         "group": "Shared room",
         "title": "Use other rooms' workers to fetch links",
         "description": "Lets this room hand authorised link downloads to trusted mesh peers.",
-        "kind": "boolean", "default": True,
+        "kind": "boolean", "web_only": True, "default": True,
         "apply_timing": "Applies to the next acquisition.",
     },
     "mesh_accept_acquisition": {
         "group": "Shared room",
         "title": "Fetch links for other rooms",
         "description": "Lets trusted mesh peers use this computer's isolated worker to fetch authorised links.",
-        "kind": "boolean", "default": True,
+        "kind": "boolean", "web_only": True, "default": True,
         "apply_timing": "Applies to the next acquisition.",
     },
     "idle_join_slate": {
