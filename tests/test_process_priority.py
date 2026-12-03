@@ -92,11 +92,11 @@ class YieldCurrentProcessTests(unittest.TestCase):
             self.assertFalse(pp.yield_current_process(platform="win32"))
         nice.assert_not_called()
 
-    def test_conftest_applies_it_outside_xdist_workers_with_an_opt_out(self):
-        text = (ROOT / "tests" / "conftest.py").read_text(encoding="utf-8")
-        self.assertIn("yield_current_process()", text)
-        self.assertIn("PYTEST_XDIST_WORKER", text)
-        self.assertIn(pp.TEST_PRIORITY_ENV, text)
+    def test_conftest_lowered_this_test_run_unless_opted_out(self):
+        if os.environ.get("PYTEST_XDIST_WORKER") or \
+                os.environ.get("SMOOTHCAST_TEST_PRIORITY", "").strip().lower() == "normal":
+            self.skipTest("conftest leaves priority alone here")
+        self.assertGreaterEqual(os.getpriority(os.PRIO_PROCESS, 0), pp.TEST_NICE_VALUE)
 
 
 class WiringTests(unittest.TestCase):
@@ -110,11 +110,60 @@ class WiringTests(unittest.TestCase):
         cfg = config_control.sanitise_config({"lower_ffmpeg_priority": "no"}, defaults)
         self.assertIs(cfg["lower_ffmpeg_priority"], True)
 
-    def test_encoder_launches_use_the_helper(self):
-        for name in ("streamer.py", "dlna.py"):
-            text = (ROOT / "src" / name).read_text(encoding="utf-8")
-            self.assertIn("process_priority.launch_kwargs", text, name)
-            self.assertIn("process_priority.lower(", text, name)
+    def test_live_encoder_launch_goes_through_the_helper(self):
+        import streamer
+        source = Path(tempfile.mkdtemp(prefix="pp-"))
+        self.addCleanup(lambda: __import__("shutil").rmtree(source, ignore_errors=True))
+        (source / "film.mkv").write_bytes(b"x")
+        info = streamer.MediaInfo(path=source / "film.mkv", duration=60, vcodec="h264",
+                                  acodec="aac", pix_fmt="yuv420p", width=1280, height=720, fps=24)
+        session = streamer.Session()
+        proc = mock.MagicMock(pid=4321)
+        proc.poll.return_value = None
+        with mock.patch.object(streamer, "ROOT", source), \
+             mock.patch.object(streamer, "FFMPEG_LOG", source / "ffmpeg.log"), \
+             mock.patch.object(streamer, "PROGRESS_FILE", source / "progress.log"), \
+             mock.patch.object(streamer, "host_ip", return_value="192.168.1.9"), \
+             mock.patch.object(streamer, "require_compatible_ffmpeg", return_value=(7, 0)), \
+             mock.patch.object(session, "_start_server"), \
+             mock.patch.object(session, "_wait_for_segments", return_value=True), \
+             mock.patch.object(streamer, "_save_session"), \
+             mock.patch.object(streamer.time, "sleep"), \
+             mock.patch.object(session, "_await_receiver"), \
+             mock.patch.object(pp, "launch_kwargs", return_value={"marker": 1}) as launch, \
+             mock.patch.object(pp, "lower") as lower, \
+             mock.patch.object(streamer.subprocess, "Popen", return_value=proc) as popen:
+            session.start_transcode(info, 0.0, device="TV", quality="balanced",
+                                    audio_profile="original", subs_file=None,
+                                    burn_subs=False, title="Film")
+        launch.assert_called_once()
+        self.assertEqual(popen.call_args_list[0].kwargs.get("marker"), 1)
+        lower.assert_called_once()
+        self.assertIs(lower.call_args.args[0], proc)
+
+    def test_dlna_conversion_launch_goes_through_the_helper(self):
+        import dlna
+        import streamer
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        src = Path(d.name) / "film.mkv"
+        src.write_bytes(b"x")
+        info = streamer.MediaInfo(path=src, vcodec="h264", acodec="aac", pix_fmt="yuv420p",
+                                  width=1280, height=720, fps=24, duration=85)
+
+        def make_file(args, **_kw):
+            Path(args[-1]).write_bytes(b"mp4")
+            proc = mock.MagicMock()
+            proc.poll.return_value = 0
+            proc.returncode = 0
+            return proc
+
+        with mock.patch.object(pp, "launch_kwargs", return_value={}) as launch, \
+             mock.patch.object(pp, "lower") as lower, \
+             mock.patch.object(dlna.subprocess, "Popen", side_effect=make_file):
+            dlna.prepare_mp4(info, Path(d.name) / "out" / "movie.mp4")
+        launch.assert_called_once()
+        lower.assert_called_once()
 
 
 if __name__ == "__main__":

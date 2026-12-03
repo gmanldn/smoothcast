@@ -293,8 +293,7 @@ def test_poster_functions_never_shadow_page_functions():
 
 
 def test_live_poster_radii_use_shared_web_tokens():
-    import inspect
     import portal_live_poster
-    src = inspect.getsource(portal_live_poster)
+    src = portal_live_poster.panel_html()
     assert "var(--sc-radius-md)" in src and "var(--sc-radius-pill)" in src
     assert "border-radius:14px" not in src and "border-radius:999px" not in src

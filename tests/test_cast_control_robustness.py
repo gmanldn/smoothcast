@@ -14,21 +14,12 @@ from gi.repository import GLib  # noqa: E402
 
 
 def _handler_class():
-    import ast
-    import os
-    import pathlib
-    import textwrap
-    import start_minimised
-    root = Path(__file__).resolve().parents[1]
-    source = (root / "src" / "cast_control.py").read_text("utf-8")
-    app = next(n for n in ast.parse(source).body
-               if isinstance(n, ast.ClassDef) and n.name == "CastControlApp")
-    method = next(n for n in app.body
-                  if isinstance(n, ast.FunctionDef) and n.name == "do_command_line")
-    code = "class T:\n" + textwrap.indent(textwrap.dedent(ast.get_source_segment(source, method)), "    ")
-    ns = {"os": os, "pathlib": pathlib, "GLib": GLib, "start_minimised": start_minimised}
-    exec(compile(code, "<real-handler>", "exec"), ns)
-    return ns["T"]
+    """Real ``do_command_line`` bound to a bare object (no Gtk application needed)."""
+    import cast_control
+
+    class T:
+        do_command_line = cast_control.CastControlApp.do_command_line
+    return T
 
 
 def _run(args, tmp_path):

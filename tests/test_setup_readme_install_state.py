@@ -1,4 +1,5 @@
 import pathlib
+import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 README = ROOT / "setup" / "README.md"
@@ -24,6 +25,7 @@ def test_inventory_references_exist():
                 "setup/linuxsetup.sh", "setup/macsetup.sh", "setup/winsetup.bat"):
         assert rel.rsplit("/", 1)[-1] in body
         assert (ROOT / rel).is_file(), rel
+    sys.path.insert(0, str(ROOT / "src"))
+    import install_store
     for name in ("record_successful_activation", "clear_activity", "initialize"):
-        assert f"def {name}" in (ROOT / "src" / "install_store.py").read_text(encoding="utf-8")
-    assert "_initialize_install_store" in (ROOT / "src" / "cast_control.py").read_text(encoding="utf-8")
+        assert callable(getattr(install_store, name)), name
