@@ -315,3 +315,15 @@ def test_lone_surrogate_message_is_logged_not_raised(tmp_path, monkeypatch, fmt)
     el.add("cannot open bad\udcffname.mp4", code="x.y")
     assert "udcffname.mp4" in el.read()[0]
     assert "udcffname.mp4" in (tmp_path / "errors.log").read_text("utf-8")
+
+
+def test_persist_goes_through_store_replace_bytes_and_leaves_no_tmp(tmp_path):
+    from unittest import mock
+    import error_log, store
+    logger = error_log.ErrorLog(tmp_path / "errors.log")
+    logger.add("one")
+    with mock.patch.object(store, "replace_bytes", wraps=store.replace_bytes) as rb:
+        logger._persist()
+    assert rb.called
+    assert not list(tmp_path.glob("*.tmp"))
+    assert "one" in (tmp_path / "errors.log").read_text(encoding="utf-8")
