@@ -103,3 +103,11 @@ def test_history_group_accepts_only_lists():
     assert st.Settings.from_config({"bookmarks": "x", "watch_history": 3}).history == st.HistorySettings()
     got = st.HistorySettings.from_config({"bookmarks": [{"a": 1}], "watch_history": []})
     assert got.bookmarks == [{"a": 1}] and got.watch_history == []
+
+
+def test_gain_writeback_compares_against_the_validated_gain():
+    # A corrupt stored gain must not suppress or crash the write-back (#693).
+    import pathlib
+    src = (pathlib.Path(__file__).resolve().parents[1] / "src" / "cast_av.py").read_text(encoding="utf-8")
+    assert 'w.cfg.get("audio_gain")' not in src
+    assert st.AudioSettings.from_config({"audio_gain": "loud"}).gain == 6.0
