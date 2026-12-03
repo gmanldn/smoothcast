@@ -37,3 +37,30 @@ def test_allow_list_shrinks_with_the_code():
     found = {name: silent_handlers(ROOT / "src" / name) for name in ALLOWED}
     stale = {n: (found[n], limit) for n, limit in ALLOWED.items() if found[n] < limit}
     assert not stale, f"lower ALLOWED so the ratchet keeps tightening: {stale}"
+
+
+# Whole-tree ratchet (#694): silent *broad* handlers (``except Exception: pass``,
+# ``BaseException`` or bare) anywhere in src/. Route new ones through
+# ``error_log.log(..., code=...)``. The number only goes down.
+BROAD_SILENT_LIMIT = 80
+
+
+def broad_silent_handlers() -> int:
+    total = 0
+    for path in sorted((ROOT / "src").glob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if (isinstance(node, ast.ExceptHandler)
+                    and all(isinstance(stmt, ast.Pass) for stmt in node.body)
+                    and (node.type is None
+                         or ast.unparse(node.type) in ("Exception", "BaseException"))):
+                total += 1
+    return total
+
+
+def test_broad_silent_handlers_across_src_only_shrink():
+    found = broad_silent_handlers()
+    assert found <= BROAD_SILENT_LIMIT, (
+        f"new silent broad except: {found} > {BROAD_SILENT_LIMIT}; log it with a code")
+    assert found >= BROAD_SILENT_LIMIT, (
+        f"lower BROAD_SILENT_LIMIT to {found} so the ratchet keeps tightening")
