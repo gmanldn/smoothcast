@@ -16,17 +16,17 @@ def panel_html() -> str:
 _PANEL = r"""
 <style>
 #mediaPanel .media-nodes{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
-#mediaPanel .media-node{display:flex;align-items:center;gap:8px;padding:7px 12px;border:var(--hair);border-radius:999px;background:var(--input);font-size:.84rem;min-width:0}
+#mediaPanel .media-node{display:flex;align-items:center;gap:8px;padding:7px 12px;border:var(--hair);border-radius:var(--sc-radius-pill);background:var(--input);font-size:.84rem;min-width:0}
 #mediaPanel .media-node strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:14rem}
 #mediaPanel .media-node span{color:var(--muted);white-space:nowrap}
 #mediaPanel .media-dot{flex:none;width:9px;height:9px;border-radius:50%;background:var(--ok)}
 #mediaPanel .media-node.away .media-dot{background:transparent;border:2px solid var(--dim)}
 #mediaPanel .media-bar{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;margin:14px 0 6px}
 @media(min-width:760px){#mediaPanel .media-bar{grid-template-columns:auto minmax(0,1fr);align-items:center}}
-#mediaPanel .media-tabs{display:flex;gap:2px;padding:4px;border:var(--hair);border-radius:14px;background:var(--input);overflow-x:auto;scrollbar-width:none}
-#mediaPanel .media-tabs button{flex:1 0 auto;display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 14px;border:0;border-radius:10px;background:transparent;color:var(--muted);font-weight:650;white-space:nowrap}
+#mediaPanel .media-tabs{display:flex;gap:2px;padding:4px;border:var(--hair);border-radius:var(--sc-radius-md);background:var(--input);overflow-x:auto;scrollbar-width:none}
+#mediaPanel .media-tabs button{flex:1 0 auto;display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 14px;border:0;border-radius:var(--sc-radius-sm);background:transparent;color:var(--muted);font-weight:650;white-space:nowrap}
 #mediaPanel .media-tabs button[aria-selected="true"]{background:var(--accent);color:var(--on-accent)}
-#mediaPanel .media-tabs .n{font-size:.74rem;font-variant-numeric:tabular-nums;padding:1px 7px;border-radius:999px;background:var(--tint)}
+#mediaPanel .media-tabs .n{font-size:.74rem;font-variant-numeric:tabular-nums;padding:1px 7px;border-radius:var(--sc-radius-pill);background:var(--tint)}
 #mediaPanel .media-tabs button[aria-selected="true"] .n{background:color-mix(in srgb,var(--on-accent) 16%,transparent)}
 @media(max-width:480px){#mediaPanel .media-tabs button{padding:0 8px;gap:5px;font-size:.88rem}}
 #mediaPanel #mediaSearch{min-height:48px;margin:0}
