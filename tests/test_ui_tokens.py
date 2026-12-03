@@ -96,3 +96,11 @@ def test_web_nav_orders_find_third_mesh_fourth_with_settings_last():
     assert [key for key, _, _ in ui_tokens.gtk_panel_tabs()] == [
         "queue", "room", "devices", "settings", "info",
     ]
+
+
+def test_screen_page_uses_shared_radius_tokens():
+    from src import portal_screen_page
+    html = portal_screen_page._SCREEN_HTML + portal_screen_page._PANEL_HTML
+    assert "var(--sc-radius-pill)" in html and "var(--sc-radius-sm)" in html
+    for hard in ("border-radius:999px", "border-radius:12px", "border-radius:10px"):
+        assert hard not in html
