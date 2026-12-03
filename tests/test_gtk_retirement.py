@@ -29,14 +29,13 @@ SRC = Path(__file__).resolve().parents[1] / "src"
 
 # Shrink-only. Remove a name when its module stops needing GTK at import time.
 GTK_DEPENDENT = frozenset({
-    "bookmark_ui", "cast_av", "cast_control", "cast_discovery", "cast_lifecycle",
-    "cast_lifecycle_actions", "cast_portal_host", "cast_queue",
-    "cast_remote_url", "cast_session", "cast_settings", "cast_ui", "cast_ui_timers",
+    "bookmark_ui", "cast_av", "cast_control", "cast_lifecycle", "cast_lifecycle_actions",
+    "cast_portal_host", "cast_session", "cast_settings", "cast_ui", "cast_ui_timers",
     "cast_widgets", "find_ui", "library_folders_ui", "mesh_heartbeat_ui", "mesh_ui",
     "music_import_ui", "network_activity_ui", "panel_ui", "picture_check", "playlist_ui",
     "preferences_diagnose_ui", "preferences_link_ui", "preferences_picture_ui",
-    "preferences_room_ui", "preferences_tracks_ui", "preferences_ui",
-    "preferences_update_ui", "queue_row_ui", "queue_selection", "text_fit", "update_button",
+    "preferences_room_ui", "preferences_tracks_ui", "preferences_ui", "preferences_update_ui",
+    "queue_row_ui", "text_fit", "update_button",
 })
 
 # Grow-only. The headless service path; none of these may need GTK.
@@ -113,8 +112,14 @@ def test_service_core_never_needs_gtk_statically():
     assert all((SRC / f"{name}.py").is_file() for name in SERVICE_CORE)
 
 
-def test_service_core_imports_with_gi_blocked():
-    # Confirms the static model for the service path, including dynamic imports.
+# Desktop controllers whose logic now imports without GTK, so their tests can run on
+# GitHub-hosted runners that have no PyGObject (#961). Their dialog and widget calls
+# go through gi_lazy, which loads GTK only on first use. Grow-only.
+GI_FREE_CONTROLLERS = ("cast_discovery", "cast_queue", "cast_remote_url", "gi_lazy",
+                       "queue_selection")
+
+
+def _import_with_gi_blocked(names) -> subprocess.CompletedProcess:
     code = (
         "import importlib, importlib.abc, sys\n"
         "class Block(importlib.abc.MetaPathFinder):\n"
@@ -123,14 +128,36 @@ def test_service_core_imports_with_gi_blocked():
         "            raise ImportError('gi is blocked: the service path must not need GTK')\n"
         "sys.meta_path.insert(0, Block())\n"
         f"sys.path.insert(0, {str(SRC)!r})\n"
-        f"for name in {SERVICE_CORE!r}:\n"
+        f"for name in {tuple(names)!r}:\n"
         "    importlib.import_module(name)\n"
     )
     env = {key: value for key, value in os.environ.items() if key != "PYTHONPATH"}
     env["SMOOTHCAST_TEST_CONTEXT"] = "1"
-    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
-                            timeout=120, env=env, cwd=SRC.parent)
+    return subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
+                          timeout=120, env=env, cwd=SRC.parent)
+
+
+def test_service_core_imports_with_gi_blocked():
+    # Confirms the static model for the service path, including dynamic imports.
+    result = _import_with_gi_blocked(SERVICE_CORE)
     assert result.returncode == 0, result.stderr[-2000:]
+
+
+def test_gi_free_controllers_import_with_gi_blocked():
+    assert not set(GI_FREE_CONTROLLERS) & GTK_DEPENDENT
+    result = _import_with_gi_blocked(GI_FREE_CONTROLLERS)
+    assert result.returncode == 0, result.stderr[-2000:]
+
+
+def test_queue_checkpoint_path_matches_the_desktop_owner():
+    import pytest
+
+    pytest.importorskip("gi")
+    sys.path.insert(0, str(SRC))
+    import cast_queue
+    import cast_widgets
+
+    assert cast_queue.ROOM_CHECKPOINT_FILE == cast_widgets.ROOM_CHECKPOINT_FILE
 
 
 def test_ui_async_runs_on_an_injected_owner_without_gtk(monkeypatch):
@@ -145,3 +172,29 @@ def test_ui_async_runs_on_an_injected_owner_without_gtk(monkeypatch):
         assert "not configured" in str(exc)
     else:
         raise AssertionError("unconfigured ui_async must refuse work")
+
+
+def test_gi_lazy_defers_gtk_until_first_use():
+    code = (
+        "import sys\n"
+        f"sys.path.insert(0, {str(SRC)!r})\n"
+        "import gi_lazy\n"
+        "assert 'gi' not in sys.modules, 'importing gi_lazy must not load gi'\n"
+        "print(repr(gi_lazy.GLib))\n"
+    )
+    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
+                            timeout=60, cwd=SRC.parent)
+    assert result.returncode == 0, result.stderr[-2000:]
+    assert result.stdout.strip() == "<gi_lazy GLib>"
+
+
+def test_gi_lazy_resolves_the_real_namespace():
+    import pytest
+
+    pytest.importorskip("gi")
+    sys.path.insert(0, str(SRC))
+    import gi_lazy
+    from gi.repository import GLib
+
+    assert gi_lazy.GLib.idle_add is GLib.idle_add
+    assert gi_lazy.Gtk.INVALID_LIST_POSITION == 0xFFFFFFFF

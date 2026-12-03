@@ -1,18 +1,13 @@
 """Casting a remote URL or YouTube link straight to the receiver."""
 from __future__ import annotations
-import gi
-
-gi.require_version("Gtk", "4.0")
-gi.require_version("Adw", "1")
-
-from gi.repository import Adw, Gtk
+from gi_lazy import Adw, Gtk  # desktop-only namespaces, loaded on first use
 import castctl
 import errors
 import failure_boundary
 import gui_link_add
 import playback_state
 import url_control
-from cast_widgets import Async
+from ui_async import Async
 
 
 class RemoteUrlCastMixin:
