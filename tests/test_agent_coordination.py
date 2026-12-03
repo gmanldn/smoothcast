@@ -1260,6 +1260,23 @@ def test_fleet_defers_cross_lane_overlap_and_reports_blockers(monkeypatch, capsy
     assert "idle; no independent lane" in output
 
 
+def test_unknown_scopes_share_one_discovery_lane_and_fleet_labels_it(monkeypatch, capsys):
+    candidates = [(100, 1, {"title": "U1"}, set(), ()),
+                  (99, 2, {"title": "A"}, {"src/a.py"}, ()),
+                  (98, 3, {"title": "U2"}, set(), ()),
+                  (97, 4, {"title": "U3"}, set(), ())]
+    lanes = [[c[1] for c in lane] for lane in agent.worker_lanes(candidates)]
+    assert lanes == [[2], [1, 3, 4][:agent.WORKER_ATTEMPTS]]
+    assert agent.worker_order(candidates, 3) == []
+    monkeypatch.setattr(agent, "ranked_candidates",
+                        lambda args: (candidates, [], [], set(), "ours"))
+    assert agent.cmd_fleet(agent.build_parser().parse_args(["fleet"])) == 0
+    output = capsys.readouterr().out
+    assert "slot 01: #2" in output
+    assert "slot 02: #1" in output and "scope discovery only" in output
+    assert "slot 03: idle" in output
+
+
 def test_start_worker_slot_preserves_explicit_ticket_and_custom_scope(monkeypatch):
     candidates = [(100, n, {}, {f"src/{n}.py"}, ()) for n in range(1, 21)]
     candidates[0] = (100, 1, {}, {"src/1.py", "src/x.py"}, ())
