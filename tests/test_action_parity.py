@@ -40,7 +40,7 @@ KNOWN_GAPS = {
     ("previous", "cli"): "the CLI controls a receiver, not the room queue",
     **{(name, surface): "queue editing exists as widgets on the desktop and in the room API only"
        for name in ("queue_play", "queue_remove", "queue_move", "queue_next", "queue_clear",
-                    "queue_vote", "queue_add_key")
+                    "queue_vote", "queue_add_key", "play_key")
        for surface in ("desktop", "mpris", "cli")},
     ("subtitle_delay", "desktop"): "dedicated timing buttons and keyboard actions",
     ("subtitle_delay", "mpris"): "MPRIS has no subtitle timing control",

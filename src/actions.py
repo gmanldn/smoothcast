@@ -89,6 +89,8 @@ REGISTRY: tuple[Action, ...] = (
            "emblem-ok-symbolic", web=("queue_vote",)),
     Action("queue_add_key", "Add a search result to Up Next",
            "Add a search result to Up Next.", "list-add-symbolic", web=("queue_add_key",)),
+    Action("play_key", "Play a search result now",
+           "Play a local search result now.", "media-playback-start-symbolic", web=("play_key",)),
     Action("subtitle_delay", "Subtitle timing", "Adjust subtitle timing for the current film.",
            "media-subtitles-icon", web=("subtitle_delay",), envelope=True),
     Action("subtitle_toggle", "Toggle captions", "Show or hide receiver captions.",

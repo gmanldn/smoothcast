@@ -1721,7 +1721,7 @@ class _Handler(BaseHTTPRequestHandler):
                 if envelope is None:
                     if not isinstance(action, str) or action not in actions.WEB_ACTIONS:
                         return self._error(400, "Unsupported action")
-                    if action == "queue_add_key" and not (
+                    if action in {"queue_add_key", "play_key"} and not (
                             isinstance(body.get("key"), str)
                             and re.fullmatch(r"qh:[0-9a-f]{32}", body["key"])):
                         return self._error(400, "That search result is not valid")
@@ -1747,7 +1747,7 @@ class _Handler(BaseHTTPRequestHandler):
                                                 "vote": result})
                     queue_reply = None
                     if action in {"queue_remove", "queue_move", "queue_next", "queue_clear",
-                                  "queue_add_key"}:
+                                  "queue_add_key", "play_key"}:
                         queue_reply = portal_queue_http.dispatch_queue_edit(
                             self.server, participant_id, action, body,
                             session_key=self.server._session_key(self._cookie_token() or ""),

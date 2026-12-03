@@ -79,7 +79,7 @@ PATHS: dict[str, dict] = {
     "/api/action": {"post": _op(
         "Transport and queue commands (play_pause, stop, seek, volume, next, previous, "
         "queue_play, queue_remove, queue_move, queue_next, queue_clear, queue_vote, "
-        "queue_add_key)", csrf=True, method_body="Action")},
+        "queue_add_key, play_key)", csrf=True, method_body="Action")},
     "/api/search": {"get": _op("Search every shared library in the house", params=[
         _p("q", required=True, desc="Query; filters kind: year: artist: album:"),
         _p("limit"), _p("cursor")], tag="search")},
