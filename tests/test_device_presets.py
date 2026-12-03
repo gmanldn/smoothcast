@@ -32,3 +32,8 @@ def test_corrupt_config_and_entry_cap():
     for i in range(dp.MAX_ENTRIES + 5):
         dp.remember(cfg, f"r{i}", codec="h264")
     assert len(cfg["device_presets"]) == dp.MAX_ENTRIES
+
+
+def test_huge_config_integers_are_dropped_not_raised():
+    huge = 10 ** 400
+    assert dp.clean({"codec": "h264", "bitrate_kbps": huge, "volume": -huge}) == {"codec": "h264"}
