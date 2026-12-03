@@ -13,6 +13,7 @@ import paths
 import command_trace
 import jank_watchdog
 
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -35,6 +36,9 @@ MAX_LOG_READ = 2 * 1024 * 1024
 
 # IPv4 addresses (private or otherwise) are never useful in a report.
 _IPV4 = re.compile(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])")
+# IPv6 candidates; each is confirmed with ``ipaddress`` so clock times
+# ("12:30:45") and prose such as "error::" are left alone.
+_IPV6 = re.compile(r"(?<![\w:.])(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}(?:%[\w.-]+)?(?![\w:])")
 # Absolute path shapes are collapsed to their basename before export.
 _WIN_PATH = re.compile(r"[A-Za-z]:\\[^\s\"']*")
 _HOME_PATH = re.compile(r"~/[^\s\"']*")
@@ -44,6 +48,14 @@ _SENSITIVE_KEY = re.compile(r"(token|password|secret|credential|apikey|api_key)"
 
 class DiagnosticError(ValueError):
     """The diagnostic bundle could not be assembled or written safely."""
+
+
+def _mask_ipv6(match: re.Match) -> str:
+    try:
+        ipaddress.IPv6Address(match.group(0).split("%", 1)[0])
+    except ValueError:
+        return match.group(0)
+    return "[ip]"
 
 
 def _basename(value: str) -> str:
@@ -64,6 +76,7 @@ def redact(text: object, *, home: str | None = None) -> str:
         for form in {str(home), str(Path(str(home)).expanduser())}:
             if form:
                 value = value.replace(form, "~")
+    value = _IPV6.sub(_mask_ipv6, value)
     value = _IPV4.sub("[ip]", value)
     value = _WIN_PATH.sub(lambda match: _basename(match.group(0)), value)
     value = _HOME_PATH.sub(lambda match: _basename(match.group(0)), value)
