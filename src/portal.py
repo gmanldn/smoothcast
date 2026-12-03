@@ -737,12 +737,18 @@ class _PortalHTTPServer(ThreadingHTTPServer):
             if len(attempts) >= MAX_ATTEMPTS:
                 self._lockouts[client] = now + LOCKOUT_SECONDS
                 return False
-            if hmac.compare_digest(pin.encode("utf-8"), self.pin.encode("utf-8")):
+            if _secret_equal(pin, self.pin):
                 attempts.clear()
                 self._lockouts.pop(client, None)
                 return True
             attempts.append(now)
             return False
+
+
+def _secret_equal(supplied: str, expected: str) -> bool:
+    """Constant-time text compare that tolerates lone surrogates from JSON ``\\ud800`` escapes."""
+    return hmac.compare_digest(supplied.encode("utf-8", "surrogatepass"),
+                               expected.encode("utf-8", "surrogatepass"))
 
 
 def _silent_wav(seconds: int = 1, rate: int = 8000) -> bytes:
@@ -1233,7 +1239,7 @@ class _Handler(BaseHTTPRequestHandler):
             return False
         if csrf:
             supplied = self.headers.get("X-CSRF-Token", "")
-            return hmac.compare_digest(supplied.encode("utf-8"), expected.encode("utf-8"))
+            return _secret_equal(supplied, expected)
         return True
 
     def _authorized(self, path: str, method: str, *, csrf: bool = False) -> bool:
