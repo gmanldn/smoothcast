@@ -642,3 +642,15 @@ def test_key_from_path_rejects_hostile_keys(suffix):
     hostile = good + suffix if len(suffix) < 5 else "qh:" + suffix
     assert mesh_files.key_from_path("/mesh/file/" + hostile) is None
     assert mesh_files.key_from_path("/mesh/other/" + good) is None
+
+
+@pytest.mark.parametrize("url", ["http://10.0.0.5:abc/", "http://10.0.0.5:99999/",
+                                 "http://[::1/", "http://10.0.0.5:80\ud800/"])
+def test_malformed_peer_url_gives_404_not_a_server_error(url):
+    proxy = RoomHarness(count=1)
+    try:
+        key = "qh:" + "b" * 32
+        proxy.server.mesh_files = mesh_files.MeshFiles(lambda k: None, lambda k: ["p"], lambda o: url)
+        assert get(proxy, f"/mesh/file/{key}")[0] == 404
+    finally:
+        proxy.close()

@@ -96,7 +96,7 @@ class MeshFiles:
         range_header = handler.headers.get("Range")
         try:
             conn, reply = self._open(url, key, range_header, head)
-        except (OSError, HTTPException):
+        except (OSError, HTTPException, ValueError):  # ValueError: malformed peer URL (port, IPv6)
             return False
         try:
             if reply.status not in (200, 206):
