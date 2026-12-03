@@ -19,21 +19,42 @@ CORE_MODULES = frozenset({
 FORBIDDEN_IMPORTS = frozenset({"gi", "Gtk", "Adw", "socket", "subprocess"})
 
 
-@lru_cache(maxsize=1)
-def _imports() -> dict[str, set[str]]:
-    paths = sorted((ROOT / "src").glob("*.py"))
-    modules = {path.stem: path for path in paths}
-    imports: dict[str, set[str]] = {}
-    for name, path in modules.items():
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+class _LazyImports(dict):
+    """Module -> imported top-level names, parsing a source file only when first asked.
+
+    The closure walk reaches a small part of ``src``; parsing every module up
+    front cost seconds for no extra coverage.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._paths = {path.stem: path for path in sorted((ROOT / "src").glob("*.py"))}
+
+    def __contains__(self, name: object) -> bool:
+        return name in self._paths
+
+    def keys(self):  # type: ignore[override]
+        return self._paths.keys()
+
+    def __missing__(self, name: str) -> set[str]:
+        tree = ast.parse(self._paths[name].read_text(encoding="utf-8"),
+                         filename=str(self._paths[name]))
         targets: set[str] = set()
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 targets.update(alias.name.split(".", 1)[0] for alias in node.names)
             elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
                 targets.add(node.module.split(".", 1)[0])
-        imports[name] = targets
-    return imports
+        self[name] = targets
+        return targets
+
+    def get(self, name, default=None):  # type: ignore[override]
+        return self[name] if name in self._paths else default
+
+
+@lru_cache(maxsize=1)
+def _imports() -> dict[str, set[str]]:
+    return _LazyImports()
 
 
 def _transitive_imports(root: str, imports: dict[str, set[str]]) -> set[str]:
