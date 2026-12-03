@@ -1562,6 +1562,36 @@ def test_prepare_generation_does_not_switch_active_reference(tmp_path, monkeypat
     assert managed_activation.read_active(installed)["current"] == tip
 
 
+@pytest.mark.parametrize("result", ["timeout", "malformed"])
+def test_prepare_generation_distinguishes_busy_git_from_invalid_provenance(
+        tmp_path, monkeypatch, result):
+    import managed_source
+
+    timeouts = []
+
+    def git(args, *, timeout, **_kwargs):
+        timeouts.append(timeout)
+        if result == "timeout":
+            raise subprocess.TimeoutExpired(args, timeout)
+        return subprocess.CompletedProcess(args, 0, stdout="invalid commit date")
+
+    monkeypatch.setattr(managed_source.subprocess, "run", git)
+    logs = []
+    installed = tmp_path / "install"
+    assert not A.prepare_generation(installed, tmp_path / "stage", TIP, log=logs.append)
+    assert not (installed / "releases").exists()
+    assert not (installed / "active.json").exists()
+    assert len(logs) == 1
+    if result == "timeout":
+        assert timeouts == [30, 90, 180]
+        assert "machine busy" in logs[0]
+        assert "retry later" in logs[0]
+        assert "could not be verified" not in logs[0]
+    else:
+        assert timeouts == [30]
+        assert "candidate commit date could not be verified" in logs[0]
+
+
 def test_failed_preparation_never_acknowledges_restart(tmp_path, monkeypatch):
     events = []
     monkeypatch.setattr(A, "prepare_generation",

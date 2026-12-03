@@ -5,11 +5,18 @@ writes go to a temp file in the same directory, are fsynced, then renamed over
 the target, so a crash leaves the old or the new file and never a torn one.
 Reads never raise: a missing, corrupt, non-object or foreign-schema file reads
 as the default, so a bad file can never block start-up.
+
+Exemptions (#701; allowlist in tests/test_store.py): ``install_store`` (SQLite,
+``user_version``), ``exporters`` (user-owned export files via ``replace_bytes``),
+the HLS migration marker, the demo config and media/upload renames. Private JSON
+(room checkpoint etc.) reaches Store via ``cache_privacy.write_private_json_atomic``.
+``set_aside_notice()`` tells the user once at start-up about ``.corrupt``/``.future`` files.
 """
 from __future__ import annotations
 
 import errno
 import json
+import logging
 import os
 import tempfile
 import threading
@@ -31,6 +38,19 @@ def classify_error(exc: OSError) -> str:
 
 
 QUARANTINED: list[str] = []  # names of corrupt records set aside this run (#701)
+FUTURE_SET_ASIDE: list[str] = []  # names of newer-schema records set aside this run (#701)
+
+
+def set_aside_notice() -> str | None:
+    """One user-facing sentence for records set aside this run, or None (#701)."""
+    parts = []
+    if QUARANTINED:
+        parts.append("A damaged settings file was set aside and defaults were used: "
+                     + ", ".join(QUARANTINED[:3]))
+    if FUTURE_SET_ASIDE:
+        parts.append("A file saved by a newer SmoothCast was kept aside (.future) and defaults "
+                     "were used: " + ", ".join(FUTURE_SET_ASIDE[:3]))
+    return " ".join(parts) or None
 
 _PATH_LOCKS: dict[str, threading.RLock] = {}
 _PATH_LOCKS_GUARD = threading.Lock()
@@ -63,8 +83,61 @@ def _replace(src: Path | str, dst: Path | str) -> None:
             delay = min(delay * 2, 0.1)
 
 
+def _fsync_dir(directory: Path) -> None:
+    """Best-effort directory fsync so a completed rename survives power loss (POSIX)."""
+    if os.name == "nt":
+        return
+    try:
+        fd = os.open(directory, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
+def promote_file(src: Path | str, dst: Path | str, *, durable: bool = True,
+                 mode: int | None = None, keep_source: bool = False) -> Path:
+    """Atomically promote an already-written file *src* to *dst* (#2819).
+
+    For large or streamed artifacts (``.part`` downloads) that cannot go through
+    ``replace_bytes``. *src* must sit in the same directory as *dst* so the rename
+    is atomic. The data is fsynced when *durable*, *mode* (if given) is applied
+    before the rename, the rename retries a transient Windows sharing violation,
+    and the directory is fsynced afterwards. On failure the source is removed
+    unless *keep_source* (resumable partials); the original error is re-raised.
+    """
+    source, target = Path(src), Path(dst)
+    if os.path.abspath(source.parent) != os.path.abspath(target.parent):
+        raise ValueError("promote_file needs src and dst in the same directory")
+    try:
+        if durable:
+            fd = os.open(source, os.O_RDWR | getattr(os, "O_BINARY", 0))
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+        if mode is not None:
+            os.chmod(source, mode)
+        _replace(source, target)
+    except BaseException:  # noqa: BLE001 - clean up the partial, then re-raise unchanged
+        if not keep_source:
+            try:
+                os.unlink(source)
+            except OSError:
+                pass
+        raise
+    if durable:
+        _fsync_dir(target.parent)
+    return target
+
+
 def replace_bytes(path: Path | str, payload: bytes, *, durable: bool = True,
-                  before_replace: Callable[[], None] | None = None) -> None:
+                  before_replace: Callable[[], None] | None = None,
+                  mode: int | None = None) -> None:
     """Atomically replace *path* with exact *payload* bytes, owner-only (#2163).
 
     For records that cannot use ``Store`` framing (exact bytes, compact ASCII
@@ -73,7 +146,9 @@ def replace_bytes(path: Path | str, payload: bytes, *, durable: bool = True,
     over the target. Raises ``OSError`` and leaves no temp file on failure.
     Directory durability stays with the caller, which owns its ordering.
     *before_replace* runs after the data is durable and before the rename (a
-    crash-injection point); if it raises, the temp file is removed.
+    crash-injection point); if it raises, the temp file is removed. *mode*, when
+    given, is applied to the temp file before the rename (never a window where the
+    target exists with the wrong permissions).
     """
     target = Path(path)
     fd, name = tempfile.mkstemp(prefix=f".{target.name}-", suffix=".tmp", dir=target.parent)
@@ -90,6 +165,8 @@ def replace_bytes(path: Path | str, payload: bytes, *, durable: bool = True,
                 os.fsync(fd)
         finally:
             os.close(fd)
+        if mode is not None:
+            os.chmod(name, mode)
         if before_replace is not None:
             before_replace()
         _replace(name, target)
@@ -208,7 +285,20 @@ class Store:
             except Exception:  # noqa: BLE001 - a bad migration reads as default
                 return fallback
             return migrated if isinstance(migrated, dict) else fallback
-        return fallback  # written by a newer or unknown schema: do not guess
+        self._set_aside_future(found)  # newer or unknown schema: never guess, never overwrite
+        return fallback
+
+    def _set_aside_future(self, found: Any) -> None:
+        """Keep a newer-version file as ``.future`` so a later write cannot destroy it."""
+        if quarantine(self.path, ".future"):
+            if self.path.name not in FUTURE_SET_ASIDE:
+                FUTURE_SET_ASIDE.append(self.path.name)
+            try:
+                import errors
+                errors.record("app.store_future_schema",
+                              {"file": self.path.name, "found": str(found)[:16], "supported": self.schema})
+            except Exception:  # noqa: BLE001 - diagnostics must never block start-up
+                logging.getLogger(__name__).debug("could not record app.store_future_schema", exc_info=True)
 
     def _quarantine(self) -> None:
         """Move a corrupt file aside (never delete user data) so it is not re-read."""

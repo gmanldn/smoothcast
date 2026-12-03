@@ -1,10 +1,9 @@
-"""Decide whether a launch should leave the window minimised (#2100).
-
-An ordinary user launch must end with a visible, focused window. An automated
-relaunch (update, bounce) passes ``--minimised`` so it returns quietly. The
-decision is pure so it can be tested without GTK.
-"""
+"""What a launch does with the window (#2100, #2007); pure. Default: web UI."""
 from __future__ import annotations
+
+from collections.abc import Mapping
+
+import web_launch
 
 FLAGS = ("--minimised", "--minimized")
 
@@ -14,14 +13,15 @@ def requested(args: list[str]) -> bool:
     return any(arg in FLAGS for arg in args)
 
 
-def intent(args: list[str], *, window_exists: bool) -> str:
+def intent(args: list[str], *, window_exists: bool,
+           env: Mapping[str, str] | None = None) -> str:
     """Return what a launch should do with the window.
 
-    ``show``     present and focus it (every ordinary launch);
+    ``web``      leave the window unpresented, open the web UI (ordinary launch);
+    ``show``     present and focus it (``--native-window`` opt-in);
     ``minimise`` build it and leave it minimised (first quiet launch);
-    ``keep``     a quiet relaunch reached a primary that already has a window:
-                 leave it exactly as the user has it.
+    ``keep``     quiet relaunch of a primary with a window: leave it as is.
     """
-    if not requested(args):
-        return "show"
-    return "keep" if window_exists else "minimise"
+    if requested(args):
+        return "keep" if window_exists else "minimise"
+    return "show" if web_launch.native_requested(args, env) else "web"

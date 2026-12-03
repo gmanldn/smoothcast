@@ -483,3 +483,32 @@ def test_one_flooding_peer_cannot_take_a_whole_read_turn():
     finally:
         transport.close()
         loop.stop()
+
+
+def test_raising_datagram_handler_does_not_forfeit_the_rest_of_the_read_turn():
+    errors = []
+    loop = mesh_udp.MeshLoop("smoothcast-udp-poison", on_error=errors.append)
+    transport = mesh_udp.UdpTransport(loop, "127.0.0.1", 0, multicast=False)
+    queue = [(b"bad", ("127.0.0.1", 1)), (b"ok1", ("127.0.0.2", 1)), (b"ok2", ("127.0.0.3", 1))]
+
+    class Incoming:
+        def recvfrom(self, _size):
+            if not queue:
+                raise BlockingIOError
+            return queue.pop(0)
+
+    seen = []
+
+    def handler(packet):
+        if packet.payload == b"bad":
+            raise ValueError("hostile")
+        seen.append(packet.payload)
+
+    try:
+        transport.set_datagram_handler(handler)
+        transport._read(Incoming(), False)
+        assert seen == [b"ok1", b"ok2"]
+        assert loop.errors == 1 and len(errors) == 1
+    finally:
+        transport.close()
+        loop.stop()

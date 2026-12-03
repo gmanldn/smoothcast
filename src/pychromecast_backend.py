@@ -18,6 +18,7 @@ from typing import Any, cast
 from urllib.parse import unquote, urlsplit
 
 import errors
+import error_log
 from cast_contract import (
     CastError, COMMAND_TIMEOUT_MESSAGE, Device, NO_DEVICE_MESSAGE,
     log_backend_failure, validate_manual_target,
@@ -240,7 +241,7 @@ class PyChromecastBackend:
                 try:
                     browser.stop_discovery()
                 except Exception:  # noqa: BLE001 - late discovery teardown is best-effort
-                    pass
+                    error_log.log("Late Cast discovery teardown failed", exc_info=True, code="cast.backend_cleanup_failed")
                 raise CastError("Cast backend is closed")
 
         with self._changed:
@@ -283,7 +284,7 @@ class PyChromecastBackend:
             try:
                 cast.media_controller.update_status()
             except Exception:  # noqa: BLE001 - the initial status request is optional
-                pass
+                error_log.log("Initial Cast status request failed", exc_info=True, code="cast.backend_cleanup_failed")
             return identifier
 
         # A rejected connection can wait on its socket thread. Keep unrelated
@@ -291,7 +292,7 @@ class PyChromecastBackend:
         try:
             cast.disconnect(timeout=1)
         except Exception:  # noqa: BLE001 - best-effort disconnect of rejected connection
-            pass
+            error_log.log("Disconnect of rejected Cast connection failed", exc_info=True, code="cast.backend_cleanup_failed")
         return identifier
 
     def _admit_locked(self, cast: Any, cast_info: Any, identifier: str) -> None:
@@ -701,4 +702,4 @@ class PyChromecastBackend:
             try:
                 browser.stop_discovery()
             except Exception:  # noqa: BLE001 - best-effort stop on close
-                pass
+                error_log.log("Cast discovery stop on close failed", exc_info=True, code="cast.backend_cleanup_failed")

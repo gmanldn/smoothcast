@@ -85,10 +85,9 @@ def install() -> tuple[bool, str]:
         path.parent.mkdir(parents=True, exist_ok=True)
         if _matches(path, body):
             return True, str(path)
-        store.replace_bytes(path, body.encode("utf-8"))
-        # Owner-only and executable. Until this lands the file fails the X_OK check in
-        # _matches, so a crash here can never advertise a half-provisioned launcher.
-        path.chmod(0o700)
+        # Owner-only and executable, applied to the temp file before the rename so a
+        # crash can never advertise a half-provisioned launcher.
+        store.replace_bytes(path, body.encode("utf-8"), mode=0o700)
     except (OSError, UnicodeError) as exc:
         return False, f"could not write launcher: {exc}"
     return True, str(path)

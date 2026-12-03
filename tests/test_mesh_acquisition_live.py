@@ -1,16 +1,18 @@
 """Live Mesh shows who is really doing remote link work (#589)."""
 from __future__ import annotations
 
-from pathlib import Path
 import threading
+from types import SimpleNamespace
+
+import pytest
 
 import mesh_acquisition_activity as activity
 import mesh_acquisition_app as app
 import mesh_acquisition_executor as executor
 import mesh_acquisition_rpc as wire
 import mesh_acquisition_assignment as core
+import portal_mesh_panel
 
-ROOT = Path(__file__).resolve().parents[1]
 JOB = "0123456789abcdef01234567"  # 24 hex, like every telemetry row id
 VIDEO = "abcdefghijk"
 
@@ -74,12 +76,23 @@ def test_host_shows_delegated_jobs_as_waiting_not_as_a_second_download(tmp_path)
     assert rows[0]["stage"] == "downloading"  # input not mutated
 
 
-def test_job_ids_issued_to_workers_are_valid_telemetry_ids():
-    assert activity.ID.fullmatch(app.secrets.token_hex(12))
-    source = (ROOT / "src" / "mesh_acquisition_app.py").read_text(encoding="utf-8")
-    assert "secrets.token_hex(12)" in source
+def test_job_ids_issued_to_workers_are_valid_telemetry_ids(tmp_path):
+    seen = []
+
+    class Host:
+        def submit(self, job_id, *_rest):
+            seen.append(job_id)
+            raise core.LedgerError("refused")
+
+    remote = app.RemoteAcquisition(tmp_path, bind_ip="127.0.0.1", local_provider=None)
+    remote.host, remote.ledger, remote.collector = Host(), object(), object()
+    remote.offers = lambda kind: []
+    source = SimpleNamespace(kind="youtube", identity=VIDEO)
+    with pytest.raises(app.links.LinkError):
+        remote.acquire(source, tmp_path, lambda s: None, lambda a, b: None, lambda: False)
+    assert len(seen) == 1 and activity.ID.fullmatch(seen[0])
 
 
 def test_panel_labels_remote_rows():
-    panel = (ROOT / "src" / "portal_mesh_panel.py").read_text(encoding="utf-8")
+    panel = portal_mesh_panel.panel_html()
     assert "running for another room" in panel and "job.remote===true" in panel

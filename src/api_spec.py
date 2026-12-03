@@ -121,7 +121,7 @@ PATHS: dict[str, dict] = {
                                 tag="mesh")},
     "/api/export": {"get": _op("Download queue, history, rooms and preferences as plain files (host only, no secrets)", tag="settings")},
     "/api/update": {"get": _op("One-click update availability (host only)"),
-                    "post": _op("Start the one-click update (host only)", csrf=True)},
+                    "post": _op("Start the one-click update, or stash a dirty checkout and update (host only)", csrf=True)},
     "/api/browser-source/{id}/poll": {"get": _op(
         "Poll the decoder range requested from this browser source", params=[_p("id", "path")], tag="uploads")},
     "/api/browser-source/{id}/{request}": {"put": _op(
@@ -302,7 +302,7 @@ SCHEMAS = {
         "op": {"type": "string", "enum": ["add", "scan", "check", "clear_activity", "check_film"]},
         "address": {"type": "string", "maxLength": 64}}},
     "RoomAccess": {"type": "object", "required": ["op"], "properties": {
-        "op": {"type": "string", "enum": ["remove", "sign_out_all"]},
+        "op": {"type": "string", "enum": ["remove", "sign_out_all", "lock", "unlock", "status"]},
         "participant_id": {"type": "string", "maxLength": 64},
         "confirmed": {"type": "boolean"}}},
     "StateImport": {"type": "object", "additionalProperties": False,

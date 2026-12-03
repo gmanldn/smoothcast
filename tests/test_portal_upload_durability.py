@@ -366,3 +366,15 @@ def test_duplicate_and_overlapping_chunks_are_rejected_without_changing_bytes(up
     assert final["committed"] <= final["received"]  # volatile until finalize
     done = manager.finalize("owner", upload_id)
     assert done[0].read_bytes() == b"abcdefgh"
+
+
+def test_checkpoint_temp_from_shared_writer_is_swept_on_restart(tmp_path):
+    first = portal_uploads.UploadManager(tmp_path, clock=lambda: 1.0)
+    upload_id = first.create("owner", "song.mp3", 3, queue_only=True)["id"]
+    first.append("owner", upload_id, "bytes 0-2/3", 3, BytesIO(b"abc"))
+    assert not list(tmp_path.glob(".*.tmp"))
+    temp = tmp_path / f".{upload_id}.upload.json-abc123.tmp"
+    temp.write_text("interrupted", encoding="ascii")
+    portal_uploads.UploadManager(tmp_path, clock=lambda: 2.0).close()
+    assert not temp.exists()
+    first.close()
