@@ -292,7 +292,7 @@ def _read_text_retrying(path: Path) -> str:
 def _read_object(path: Path) -> dict | None:
     try:
         value = json.loads(_read_text_retrying(path))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):  # deeply nested JSON is corrupt, not fatal
         return None
     return value if isinstance(value, dict) else None
 
@@ -421,7 +421,7 @@ def load_file(path: Path, defaults: dict) -> dict:
         with _STATE_LOCK:
             _PROTECTED.add(key)  # Unreadable now does not mean worthless.
         return _remember(path, sanitise_config({}, defaults))
-    except ValueError:
+    except (ValueError, RecursionError):  # nested-too-deep JSON is corrupt, not fatal
         if _backup(path, "corrupt"):
             with _STATE_LOCK:
                 _CORRUPT_BACKED_UP.add(key)
