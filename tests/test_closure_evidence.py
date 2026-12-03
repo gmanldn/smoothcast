@@ -73,3 +73,23 @@ def test_exact_run_downloads_each_platform_once():
 def test_invalid_selectors(selector):
     with pytest.raises(E.EvidenceError):
         E.selectors(selector)
+
+
+def test_module_level_skip_is_kept_under_its_module_and_still_refuses_a_required_module(tmp_path):
+    file = tmp_path / "regression-results.xml"
+    file.write_text(
+        '<testsuites><testsuite>'
+        '<testcase classname="tests.test_core" name="test_example"/>'
+        '<testcase classname="" name="tests.test_skipped_module"><skipped message="no display"/></testcase>'
+        '</testsuite></testsuites>', encoding="utf-8")
+    cases = E.load_report(file)
+    assert ("tests.test_skipped_module", "<module>", "skipped") in cases
+    assert ("tests.test_core", "test_example", "passed") in cases
+    data = reports(*cases)
+    assert E.check(data, "tests/test_core.py::test_example").startswith("linux: 1 required cases passed")
+    with pytest.raises(E.EvidenceError):
+        E.check(data, "tests/test_skipped_module.py")
+    file.write_text('<testsuites><testsuite><testcase classname="" name=""/></testsuite></testsuites>',
+                    encoding="utf-8")
+    with pytest.raises(E.EvidenceError, match="no identity"):
+        E.load_report(file)
