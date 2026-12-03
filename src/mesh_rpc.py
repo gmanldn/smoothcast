@@ -9,11 +9,12 @@ never an exception on the mesh loop. GTK-free.
 """
 from __future__ import annotations
 
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from collections.abc import Callable
 import json
 import math
 import re
+import time
 from typing import Any
 
 from mesh_ports import Clock, Transport
@@ -24,6 +25,10 @@ MAX_RPC_BYTES = 128 * 1024
 # remote outcome and are not safe for blind mutation retries.
 RETRYABLE_BUSY = "busy"
 _KIND = re.compile(r"^[a-z][a-z0-9_]{0,23}$")
+# Handler time is how long one request holds the mesh loop (#1230). Keep the last few per
+# registered kind (a bounded set) so a slow callback is attributable before anything is tuned.
+HANDLER_SAMPLES = 64
+SLOW_HANDLER_S = 0.1
 
 Handler = Callable[[str, dict[str, Any]], "dict[str, Any] | None"]
 Callback = Callable[["dict[str, Any] | None", "str | None"], None]
@@ -88,14 +93,37 @@ class RpcRouter:
         self.errors = 0
         self.denied = 0
         self.rate_limited = 0
+        self.slow_handlers = 0
+        self._handler_time: dict[str, deque[float]] = {}
         transport.set_request_handler(self._dispatch)
 
     def register(self, kind: str, handler: Handler, *, protected: bool = False) -> None:
         if not _KIND.fullmatch(kind):
             raise ValueError("invalid rpc kind")
         self._handlers[kind] = handler
+        self._handler_time.setdefault(kind, deque(maxlen=HANDLER_SAMPLES))
         if protected:
             self._protected.add(kind)
+
+    def _now(self) -> float:
+        return self._clock.monotonic() if self._clock is not None else time.monotonic()
+
+    def _note_handler(self, kind: str, seconds: float) -> None:
+        self._handler_time[kind].append(max(0.0, seconds))
+        if seconds >= SLOW_HANDLER_S:
+            self.slow_handlers += 1
+
+    def handler_timing(self) -> dict[str, dict[str, float]]:
+        """Per kind: recent handler count, p95 and max in milliseconds. Read-only, bounded."""
+        out: dict[str, dict[str, float]] = {}
+        for kind, samples in self._handler_time.items():
+            if not samples:
+                continue
+            ordered = sorted(samples)
+            p95 = ordered[min(len(ordered) - 1, math.ceil(0.95 * len(ordered)) - 1)]
+            out[kind] = {"count": len(ordered), "p95_ms": round(p95 * 1000, 3),
+                         "max_ms": round(ordered[-1] * 1000, 3)}
+        return out
 
     def _allow_rate(self, source: str) -> bool:
         if self._clock is None:
@@ -155,7 +183,12 @@ class RpcRouter:
                     and not self._authorize(source, kind)):
                 self.denied += 1
                 return None
-            reply = handler(source, _decode_object(tail))
+            body = _decode_object(tail)
+            started = self._now()
+            try:
+                reply = handler(source, body)
+            finally:
+                self._note_handler(kind, self._now() - started)
             if reply is None:
                 return None
             return _encode_object(reply)
