@@ -17,8 +17,8 @@ from version_parse import parse_version_text  # noqa: F401  (re-export)
 
 MAJOR = 2
 MINOR = 5
-PATCH = 751
-BUILD_ALLOCATION = "868eee92b32fa6551f08e9cb1d904c20c109ff29"
+PATCH = 753
+BUILD_ALLOCATION = "a48c658bde45cf67704c02e30e5ae6782ce24a4e"
 
 __version__ = f"{MAJOR}.{MINOR}.{PATCH}"
 
@@ -134,6 +134,32 @@ def installation_root(app_root: Path) -> Path:
     """
     app_root = Path(app_root)
     return app_root.parent.parent if app_root.parent.name == "releases" else app_root
+
+
+def registered_checkout(repo: Path) -> Path | None:
+    """Locate an installer-recorded checkout for read-only update notices."""
+    marker = repo / "src" / ".smoothcast-source"
+    if marker.is_symlink() or not marker.is_file():
+        return None
+    try:
+        with marker.open("rb") as stream:
+            raw = stream.read(16385)
+        if len(raw) > 16384:
+            return None
+        value = json.loads(raw)
+        if not isinstance(value, str) or not Path(value).is_absolute():
+            return None
+        source = Path(value).resolve()
+        root = repo.resolve()
+        if (source == root or source in root.parents or root in source.parents
+                or not (source / ".git").exists()
+                or not (source / "setup" / "bootstrap.py").is_file()
+                or 'name = "smoothcast"' not in
+                (source / "pyproject.toml").read_text(encoding="utf-8")):
+            return None
+        return source
+    except (OSError, ValueError, RuntimeError):
+        return None
 
 
 def read_checkout_commit_date(repo: Path, revision: str | None = None) -> str | None:
