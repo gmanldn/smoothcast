@@ -251,3 +251,34 @@ def test_stale_base_retry_is_bounded(monkeypatch):
     with pytest.raises(q.StaleBase):
         q.integrate_with_retry(42, True, "host")
     assert len(seen) == 3
+
+
+def test_forty_fresh_lease_guards_need_no_additional_remote_write(clones, monkeypatch):
+    a, b = clones
+    monkeypatch.chdir(a)
+    assert q.lease_acquire("host-a:1", now=1000)
+    original, data = q.lease_read()
+    assert data["expires"] == 1120
+    for _ in range(40):
+        assert q.lease_acquire("host-a:1", now=1010)
+    assert q.lease_read()[0] == original
+    monkeypatch.chdir(b)
+    assert not q.lease_acquire("host-b:2", now=1010)
+    monkeypatch.chdir(a)
+    assert q.lease_acquire("host-a:1", now=1031)
+    renewed, data = q.lease_read()
+    assert renewed != original
+    assert data["expires"] == 1151
+
+
+def test_reuse_requires_fresh_remote_read(monkeypatch):
+    reads = iter([("a" * 40, {"holder": "host", "expires": 1120}),
+                  ("b" * 40, {"holder": "other", "expires": 1120})])
+    monkeypatch.setattr(q, "lease_read", lambda: next(reads))
+    monkeypatch.setattr(q, "_lease_commit", lambda *args: pytest.fail("unneeded lease write"))
+    assert q.lease_acquire("host", now=1000)
+    assert not q.lease_acquire("host", now=1001)
+
+
+def test_holder_identity_is_unique_even_with_same_host_and_pid():
+    assert q.holder_name() != q.holder_name()
