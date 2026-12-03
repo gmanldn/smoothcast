@@ -57,7 +57,7 @@ from queue_component import QueueComponent
 from music_import_ui import MusicImportController
 from playlist_ui import PlaylistController
 from queue_prewarm_ui import QueuePrewarmController
-from queue_row_ui import QueueRowController
+from queue_row_ui import QueueItem, QueueRowController
 from cast_retry_ui import RetryController
 from cast_session import SessionMixin
 from cast_av import AvController
@@ -86,7 +86,7 @@ class MainWindow(UiMixin, SessionMixin, Adw.ApplicationWindow):
         self._device_catalog = DeviceCatalogState()
         self._preview_state = PreviewState()
         self._retry = RetryController(self)
-        self._portal_queue = PortalQueueController.install(self)
+        self._portal_queue = PortalQueueController.install(self, QueueItem)
         self._lifecycle = LifecycleController.install(self)
         self._queue_ctl = QueueController.install(self)
         self._av = AvController.install(self)
