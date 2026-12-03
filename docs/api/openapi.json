@@ -485,7 +485,7 @@
             "csrf": []
           }
         ],
-        "summary": "Transport and queue commands (play_pause, stop, seek, volume, next, previous, queue_play, queue_remove, queue_move, queue_next, queue_clear, queue_vote, queue_add_key)",
+        "summary": "Transport and queue commands (play_pause, stop, seek, volume, next, previous, queue_play, queue_remove, queue_move, queue_next, queue_clear, queue_vote, queue_add_key, play_key)",
         "tags": [
           "room"
         ]
