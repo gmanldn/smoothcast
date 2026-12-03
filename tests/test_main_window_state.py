@@ -43,7 +43,7 @@ UI_AND_WIRING = frozenset({
     "_on_burn", "_on_mapping_change", "_play_icon_name", "_playlist_ctl", "_portal",
     "_portal_apply_command", "_portal_apply_music_autogain", "_portal_confirm_end_access",
     "_portal_ctl", "_portal_dispatch", "_portal_end_guest_access", "_portal_handle",
-    "_portal_host", "_portal_ip", "_portal_queue", "_portal_revoke_selected", "_portal_room",
+    "_portal_host", "_portal_ip", "_portal_queue", "_portal_revoke_selected", "_portal_room", "_portal_toggle_lock", "_sync_room_lock",
     "_portal_timing", "_portal_upload_target", "_preflight_ok",
     "_publish_core_status", "_publish_portal_status", "_queue_ctl",
     "_queue_prewarm", "_queue_reflow", "_queue_rows", "_reconcile_portal_casts",

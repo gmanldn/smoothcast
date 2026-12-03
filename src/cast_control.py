@@ -142,6 +142,8 @@ class MainWindow(UiMixin, SessionMixin, Adw.ApplicationWindow):
         self._ensure_mesh_library = self._portal_host._ensure_mesh_library
         self.on_library_folders_changed = self._portal_host.on_library_folders_changed
         self._portal_revoke_selected = self._portal_host._portal_revoke_selected
+        self._portal_toggle_lock = self._portal_host._portal_toggle_lock
+        self._sync_room_lock = self._portal_host._sync_room_lock
         self._portal_confirm_end_access = self._portal_host._portal_confirm_end_access
         self._portal_end_guest_access = self._portal_host._portal_end_guest_access
         self._sync_portal_guest_roster = self._portal_host._sync_portal_guest_roster
