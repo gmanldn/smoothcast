@@ -57,7 +57,8 @@ branch and reallocate only its generated version tail.
 
 ## Claims and evidence
 
-Structured leases expire after 30–180 minutes (90 by default); heartbeat only
+Structured leases expire after 30–180 minutes (default 30 for zero/one production
+path, 45 for two/three, 60 for broader scope); heartbeat only
 while real work continues. Assignees and `in-flight` labels are advisory.
 Claims include anticipated production files; overlapping live leases block a
 second ticket. Shared release metadata, docs and tests are not exclusive paths.
@@ -122,7 +123,9 @@ commit messages or use a private runner result as a public deployment verdict.
 - Use the live serial integration lane when available; never compete over
   version metadata manually. Finish with SHA, checks and specific remaining
   work; defer test-only closure and release before picking the next slot task.
-- A shared-lane or unknown-scope recommendation is not proof of safety.
+- Forty slots; disjoint fallback scope unions, at most one unknown discovery lane
+  per snapshot, idle surplus slots. Establish a concrete lease before editing.
+  Snapshots can diverge; live claim arbitration remains authoritative.
   On uncertain claims stop and resolve ownership; on definite contention
   choose the next assigned alternative or refresh the snapshot. Do not spin.
 

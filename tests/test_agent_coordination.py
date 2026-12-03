@@ -583,7 +583,7 @@ def test_heartbeat_renews_with_new_arbitrated_claim_event(monkeypatch):
     assert len(requested) == 1
     assert requested[0].number == 584
     assert requested[0].files == "src/a.py,src/b.py"
-    assert requested[0].ttl == 45
+    assert requested[0].ttl == 45 and requested[0].renewal
 
 
 def test_scope_expansion_fences_new_source_files_and_persists_metadata(monkeypatch, tmp_path):
@@ -1140,7 +1140,7 @@ def test_start_fallback_bounded_and_never_after_uncertain_claim(monkeypatch):
         return 3
     monkeypatch.setattr(agent, "_start_ticket", pick)
     assert agent.cmd_start(agent.build_parser().parse_args(["start"])) == 3
-    assert calls == [1, 21]
+    assert calls == [1, 2, 3]
     calls.clear()
     assert agent.cmd_start(agent.build_parser().parse_args(["start", "5"])) == 3
     assert calls == [5]
@@ -1170,40 +1170,60 @@ def test_worker_slots_prefer_independent_ready_scopes():
     ]
     assert [agent.worker_order(candidates, slot)[0][1]
             for slot in range(1, 5)] == [1, 4, 5, 6]
-    assert [c[1] for c in agent.worker_order(candidates, 2)] == [4, 3]
-    assert agent.worker_order(candidates[:3], 4) == candidates[:3]
+    assert [c[1] for c in agent.worker_order(candidates, 2)] == [4]
+    assert [c[1] for c in agent.worker_order(candidates, 5)] == [3]
+    assert agent.worker_order(candidates[:3], 4) == []
     assert agent.worker_order([], 4) == []
 
 
-def test_twenty_worker_slots_and_bounded_lookahead():
+def test_forty_worker_slots_and_bounded_lookahead():
     import pytest
 
-    # Interleave duplicate and unknown scopes: the final independent choice
-    # lands at position 58, beyond the previous twelve-candidate window.
     candidates = []
-    for n in range(20):
+    for n in range(40):
         path = f"src/worker_{n}.py"
         candidates.extend([
             (100, 3*n + 1, {}, {path}, ()),
             (99, 3*n + 2, {}, {path}, ()),
             (98, 3*n + 3, {}, set(), ()),
         ])
-    assert agent.WORKER_SLOTS == 20
+    assert agent.WORKER_SLOTS == 40
+    assert agent.WORKER_LOOKAHEAD == 120
     assert [agent.worker_order(candidates, slot)[0][1]
-            for slot in range(1, 21)] == list(range(1, 60, 3))
+            for slot in range(1, 41)] == list(range(1, 120, 3))
     lanes = agent.worker_lanes(candidates)
-    assert len(lanes) == 20
-    assert {c[1] for lane in lanes for c in lane} == set(range(1, 61))
-    assert sum(len(lane) for lane in lanes) == 60
-    assert agent.worker_order(candidates[:57], 20) == agent.worker_order(candidates[:57], 1)
-    beyond = candidates[:57] + [(100, n, {}, set(), ()) for n in (61, 62, 63)] + [candidates[57]]
-    assert all(c[1] != 58 for lane in agent.worker_lanes(beyond) for c in lane)
+    assert len(lanes) == 40
+    assert sum(len(lane) for lane in lanes) == 80
+    assert agent.worker_order(candidates[:57], 40) == []
+    beyond = candidates[:117] + [(100, n, {}, set(), ()) for n in (121, 122, 123)] + [candidates[117]]
+    assert all(c[1] != 118 for lane in agent.worker_lanes(beyond) for c in lane)
     parser = agent.build_parser()
-    for slot in range(1, 21):
+    for slot in range(1, 41):
         assert parser.parse_args(["start", "--worker-slot", str(slot)]).worker_slot == slot
-    for slot in (0, 21):
+    for slot in (0, 41):
         with pytest.raises(SystemExit):
             parser.parse_args(["start", "--worker-slot", str(slot)])
+
+
+def test_fallback_union_prevents_secondary_scope_collision():
+    candidates = [(100, 1, {}, {"src/a.py"}, ()),
+                  (99, 2, {}, {"src/b.py"}, ()),
+                  (98, 3, {}, {"src/a.py", "src/x.py"}, ()),
+                  (97, 4, {}, {"src/b.py", "src/x.py"}, ()),
+                  (96, 5, {}, {"src/a.py"}, ()),
+                  (95, 6, {}, {"src/a.py"}, ())]
+    assert [[c[1] for c in lane] for lane in agent.worker_lanes(candidates)] == [[1, 3, 5], [2]]
+
+
+def test_scope_proportional_lease_defaults_and_explicit_overrides():
+    assert agent.proportional_ttl(set()) == 30
+    assert agent.proportional_ttl({"src/a.py", "tests/test_a.py"}) == 30
+    assert agent.proportional_ttl({"src/a.py", "src/b.py"}) == 45
+    assert agent.proportional_ttl({f"src/{n}.py" for n in range(4)}) == 60
+    assert agent.proportional_ttl(set(), 90) == 90
+    assert agent.proportional_ttl(set(), 999) == agent.TTL_MAX
+    assert agent.build_parser().parse_args(["start"]).ttl is None
+    assert agent.build_parser().parse_args(["claim", "42"]).ttl is None
 
 
 def test_fleet_defers_cross_lane_overlap_and_reports_blockers(monkeypatch, capsys):
@@ -1219,7 +1239,7 @@ def test_fleet_defers_cross_lane_overlap_and_reports_blockers(monkeypatch, capsy
     output = capsys.readouterr().out
     assert "slot 01: #1" in output and "slot 02: #2" in output
     assert "unlocks 1" in output and "avoid #9" in output and "blocked #4" in output
-    assert "shared lane" in output
+    assert "idle; no independent lane" in output
 
 
 def test_start_worker_slot_preserves_explicit_ticket_and_custom_scope(monkeypatch):

@@ -42,8 +42,9 @@ ISSUE_REPO = REPO
 TTL_MIN, TTL_MAX = 30, 180
 LEGACY_TTL = 45
 HOT_MINUTES = 45
-WORKER_SLOTS = 20
+WORKER_SLOTS = 40
 WORKER_LOOKAHEAD = 3 * WORKER_SLOTS
+WORKER_ATTEMPTS = 3
 SKIP_LABELS = {"epic", "icebox", "needs-human", "needs-split"}
 TIER_SCORE = {"now": 300, "next": 200, "later": 100}
 PRIORITY_SCORE = {"P0": 150, "P1": 50, "P2": 20, "P3": 0}
@@ -98,6 +99,14 @@ def safe_claim_ttl(raw: str | int | None) -> int:
     except (ValueError, TypeError):
         return TTL_MAX
     return min(max(value, TTL_MIN), TTL_MAX)
+
+
+def proportional_ttl(files: set[str], requested: int | None = None) -> int:
+    """Short default slices; explicit operator overrides keep legacy bounds."""
+    if requested is not None:
+        return safe_claim_ttl(requested)
+    count = len(lease_paths(files))
+    return 30 if count <= 1 else 45 if count <= 3 else 60
 
 
 def parse_events(comments: list[dict]) -> list[dict]:
@@ -737,7 +746,7 @@ def cmd_next(a: argparse.Namespace) -> int:
 
 
 
-BRIEF_POLICY_VERSION = 5
+BRIEF_POLICY_VERSION = 6
 BRIEF_VOLATILE_MARKER = (
     "\n<!-- volatile: issue-specific context follows; keep the byte-stable "
     "policy prefix above unchanged for client prompt caching -->\n\n"
@@ -757,7 +766,7 @@ def brief_policy(version: int | None = None) -> str:
         "owner-only.\n"
         "Lease: claim only named production files and release promptly; never bypass\n"
         "a live lease or update another agent's branch.\n"
-        "Fleet: keep a stable numbered worker slot (1–20); use start, not raw ticket\n"
+        "Fleet: keep a stable numbered worker slot (1–40); use start, not raw ticket\n"
         "digests. Read prior handovers and check existing PR/source before coding.\n"
         "Recover pending delivery rather than rebuilding. Pending ticket PRs are\n"
         "excluded from coding; resume on their original host or integration lane.\n"
@@ -975,46 +984,46 @@ def resumable_worktree(number: int, remote: str) -> tuple[Path, str] | None:
 
 
 def worker_lanes(candidates: list) -> list[list]:
-    """One deterministic, bounded dispatch plan with disjoint fallback queues.
-
-    Seed independent known scopes in ranked order. Alternatives that touch
-    multiple primary scopes are deferred to a fresh snapshot; alternatives
-    touching one belong only to that lane. Unknown scopes are never asserted
-    independent. Live claims remain the authority across changing snapshots.
-    """
+    """Bounded disjoint lane unions, with at most one unknown discovery lane."""
     window = candidates[:WORKER_LOOKAHEAD]
-    primaries, scopes, used = [], [], set()
+    lanes, scopes, used = [], [], set()
+    unknown = []
     for candidate in window:
         files = lease_paths(candidate[3])
-        if files and not files & used:
-            primaries.append(candidate)
+        if not files:
+            unknown.append(candidate)
+        elif len(lanes) < WORKER_SLOTS and not files & used:
+            lanes.append([candidate])
             scopes.append(files)
             used.update(files)
-            if len(primaries) == WORKER_SLOTS:
-                break
-    if not primaries:
-        primaries = window[:WORKER_SLOTS]
-        scopes = [set() for _ in primaries]
-    if not primaries:
-        return []
-    lanes = [[candidate] for candidate in primaries]
-    selected = {candidate[1] for candidate in primaries}
+    selected = {lane[0][1] for lane in lanes}
     for candidate in window:
         if candidate[1] in selected:
             continue
         files = lease_paths(candidate[3])
-        owners = [i for i, scope in enumerate(scopes) if files & scope]
-        if len(owners) > 1:
+        if not files:
             continue
-        lane = owners[0] if owners else min(range(len(lanes)), key=lambda i: (len(lanes[i]), i))
+        owners = [i for i, scope in enumerate(scopes) if files & scope]
+        if len(owners) != 1:
+            # Every known alternative intersects a primary (or a previous
+            # alternative) once the slots are filled. If none, balance it.
+            if owners or not lanes:
+                continue
+            owners = [min(range(len(lanes)), key=lambda i: (len(lanes[i]), i))]
+        lane = owners[0]
+        if len(lanes[lane]) >= WORKER_ATTEMPTS:
+            continue
         lanes[lane].append(candidate)
+        scopes[lane].update(files)
+    if unknown and len(lanes) < WORKER_SLOTS:
+        lanes.append(unknown[:WORKER_ATTEMPTS])
     return lanes
 
 
 def worker_order(candidates: list, slot: int) -> list:
-    """Advisory slot queue; sparse fleets share lanes rather than starve."""
+    """Never send excess workers to another slot's lane in the same snapshot."""
     lanes = worker_lanes(candidates)
-    return lanes[(slot - 1) % len(lanes)] if lanes else []
+    return lanes[slot - 1] if 1 <= slot <= len(lanes) else []
 
 
 def cmd_fleet(a: argparse.Namespace) -> int:
@@ -1028,13 +1037,13 @@ def cmd_fleet(a: argparse.Namespace) -> int:
           f"{len(ready)} ready; {len(ranked) - len(ready)} dependency-blocked; "
           f"{len(skipped)} excluded ({pending} pending delivery); {len(lanes)} advisory lanes")
     for slot in range(1, WORKER_SLOTS + 1):
-        if not lanes:
-            print(f"  slot {slot:02}: no eligible work")
+        if slot > len(lanes):
+            print(f"  slot {slot:02}: idle; no independent lane")
             continue
-        queue = lanes[(slot - 1) % len(lanes)]
+        queue = lanes[slot - 1]
         _, n, issue, files, _ = queue[0]
         fallback = ", ".join(f"#{c[1]}" for c in queue[1:4]) or "rescan"
-        shared = " (shared lane)" if slot > len(lanes) else ""
+        shared = " (scope discovery only)" if not files else ""
         unlock = f"; unlocks {pressure[n]}" if n in pressure else ""
         print(f"  slot {slot:02}: #{n} {td.display_title(issue['title'])[:70]}{shared}"
               f"; scope={', '.join(sorted(files)[:3]) or 'unknown'}; fallback={fallback}{unlock}")
@@ -1102,7 +1111,7 @@ def cmd_start(a: argparse.Namespace) -> int:
             slot = getattr(a, "worker_slot", 1)
             available = worker_order(available, slot)
             print(f"slot {slot:02} dispatch: " + ", ".join(f"#{c[1]}" for c in available[:5]))
-        for candidate in available[:WORKER_SLOTS]:
+        for candidate in available[:WORKER_ATTEMPTS]:
             a.retry_selection = False
             code = _start_ticket(a, candidate[1])
             if code != 3 or not a.retry_selection:
@@ -1200,7 +1209,8 @@ def _start_ticket(a: argparse.Namespace, number: int) -> int:
                     "files": sorted(set(prior.get("files") or []) |
                                     {p for p in chosen_files.split(",") if p}),
                     "source_head": head, "branch": branch, "started_at": utcnow().isoformat(),
-                    "lease_ttl": safe_claim_ttl(a.ttl)}
+                    "lease_ttl": getattr(claim_args, "effective_ttl",
+                                         proportional_ttl(set(chosen_files.split(",")) - {""}, a.ttl))}
         temporary = folder / f"sc-agent-task-{uuid.uuid4().hex}.tmp"
         try:
             temporary.write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
@@ -1279,7 +1289,8 @@ def cmd_claim(a: argparse.Namespace) -> int:
         a.retry_selection = True
         return 3
     files = lease_paths(set(a.files.split(","))) if a.files else predicted_files(issue["body"])
-    ttl = min(max(a.ttl, TTL_MIN), TTL_MAX)
+    ttl = proportional_ttl(files, a.ttl)
+    a.effective_ttl = ttl
 
     def check() -> list[str]:
         return conflicts(a.number, files, me, active_claims(parse_events(recent_comments()), utcnow()))
@@ -1348,14 +1359,15 @@ def cmd_claim(a: argparse.Namespace) -> int:
     # The confirmed structured comment is the lock. GitHub labels/assignees
     # are advisory and must never turn a successful lease into a false failure.
     # Otherwise start() can leave an invisible orphan lease on metadata 403.
-    try:
-        gh("-X", "POST", f"repos/{ISSUE_REPO}/issues/{a.number}/labels", "-f", "labels[]=in-flight")
-        login = gh("user")
-        if isinstance(login, dict) and login.get("login"):
-            gh("-X", "POST", f"repos/{ISSUE_REPO}/issues/{a.number}/assignees",
-               "-f", f"assignees[]={login['login']}")
-    except td.DigestError as exc:
-        print(f"claim confirmed; advisory labels/assignees unavailable: {exc}")
+    if not getattr(a, "renewal", False):
+        try:
+            gh("-X", "POST", f"repos/{ISSUE_REPO}/issues/{a.number}/labels", "-f", "labels[]=in-flight")
+            login = gh("user")
+            if isinstance(login, dict) and login.get("login"):
+                gh("-X", "POST", f"repos/{ISSUE_REPO}/issues/{a.number}/assignees",
+                   "-f", f"assignees[]={login['login']}")
+        except td.DigestError as exc:
+            print(f"claim confirmed; advisory labels/assignees unavailable: {exc}")
     print(f"claimed #{a.number} as {me}; lease {ttl} min (heartbeat to extend). Files: {', '.join(sorted(files)) or 'tbd'}")
     if files & PLAN_FIRST:
         print("NOTE: plan-first module; comment a short plan before editing (CLAUDE.md).")
@@ -1503,7 +1515,7 @@ def cmd_heartbeat(a: argparse.Namespace) -> int:
         current = max(mine, key=lambda c: c["id"])
         renewed = cmd_claim(argparse.Namespace(
             number=a.number, files=",".join(sorted(current["files"])),
-            ttl=safe_claim_ttl(current["ttl"])))
+            ttl=safe_claim_ttl(current["ttl"]), renewal=True))
         if renewed == 0:
             print(f"lease on #{a.number} refreshed")
         return renewed
@@ -3528,7 +3540,7 @@ def build_parser() -> argparse.ArgumentParser:
     scope_check = sub.add_parser("scope-check", help="read-only: are these files under a live lease?")
     scope_check.add_argument("files", help="comma-separated paths you plan to edit")
     scope_check.set_defaults(fn=cmd_scope_check)
-    fleet = sub.add_parser("fleet", help="preview all twenty advisory dispatch lanes and blockers")
+    fleet = sub.add_parser("fleet", help="preview all forty advisory dispatch lanes and blockers")
     fleet.add_argument("--lane", default="")
     fleet.add_argument("--later", action="store_true")
     fleet.add_argument("--include-skipped", action="store_true")
@@ -3539,7 +3551,7 @@ def build_parser() -> argparse.ArgumentParser:
     start.add_argument("--new", metavar="TITLE", default="",
                        help="create an issue with this title, then claim it (no auto-pickup of another ticket)")
     start.add_argument("--new-label", default="P1", help="comma-separated labels for --new")
-    start.add_argument("--ttl", type=int, default=90, help="short-lived lease minutes")
+    start.add_argument("--ttl", type=int, default=None, help="lease minutes (default 30/45/60 by scope)")
     start.add_argument("--fresh", action="store_true",
                        help="fork a new worktree even when an unmerged one can be resumed")
     start.add_argument("--lane", default="", help="limit automatically chosen tickets to a subsystem")
@@ -3558,7 +3570,7 @@ def build_parser() -> argparse.ArgumentParser:
     c = sub.add_parser("claim")
     c.add_argument("number", type=int)
     c.add_argument("--files", default="", help="comma-separated files you will edit (default: from the ticket)")
-    c.add_argument("--ttl", type=int, default=90, help="lease minutes (30-180)")
+    c.add_argument("--ttl", type=int, default=None, help="lease minutes (30-180; default by scope)")
     c.set_defaults(fn=cmd_claim)
     scope = sub.add_parser("scope", help="relinquish unused production paths in a private task")
     scope.add_argument("--files", required=True, help="comma-separated subset of current paths")

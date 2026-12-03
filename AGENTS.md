@@ -14,7 +14,7 @@ update another agent's branch. Refresh only your own PR branch with
 `--force-with-lease` after rebasing on `develop`.
 
 ```sh
-python3 scripts/agent.py start --worker-slot N  # stable unique slot 1–20
+python3 scripts/agent.py start --worker-slot N  # stable unique slot 1–40
 # cd into the printed private detached worktree; read the task brief
 python3 scripts/agent.py ship --message "fix: concrete result"
 python3 scripts/agent.py finish --done "landed" --next "remaining checks" --verification "not run (unverified)"
