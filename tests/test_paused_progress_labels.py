@@ -1,12 +1,12 @@
 """Progress labels repaint only when their displayed text changes (#781)."""
 from __future__ import annotations
 
-import textwrap
 from types import SimpleNamespace
+from unittest import mock
 
 import playback_state
 import progress_model
-from gui_source import main_window_methods
+import cast_session
 
 
 def _fmt_time(value):
@@ -56,19 +56,14 @@ class TickHarness:
         pass
 
 
-_TICK_NAMESPACE = {
-    "fmt_time": _fmt_time,
-    "progress_model": progress_model,
-    "playback_state": playback_state,
-    "stream_watchdog": SimpleNamespace(recover_window=lambda *_a: None),
-}
-exec("class TickController:\n" + textwrap.indent(
-    main_window_methods()["_tick"], "    "), _TICK_NAMESPACE)
-_TICK = _TICK_NAMESPACE["TickController"]._tick
+_TICK = cast_session.SessionMixin._tick
 
 
 def _tick(harness):
-    _TICK(harness)
+    with mock.patch.object(cast_session, "fmt_time", _fmt_time), \
+            mock.patch.object(cast_session, "stream_watchdog",
+                              SimpleNamespace(recover_window=lambda *_a: None)):
+        _TICK(harness)
 
 
 def test_paused_ticks_write_once_then_resume_seek_and_duration_corrections_repaint():
