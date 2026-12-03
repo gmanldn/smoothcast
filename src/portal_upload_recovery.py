@@ -10,12 +10,6 @@ import portal_uploads
 PORTAL_CAST_GRACE_SECONDS = 5.0
 
 
-def _glib():
-    from gi.repository import GLib
-
-    return GLib
-
-
 class PortalUploadRecoveryController:
     """Composition replacement for PortalUploadRecoveryMixin (#691); GLib is injectable."""
 

@@ -45,6 +45,7 @@ import peer_discovery
 import portal_room
 import portal_host_receivers
 import portal_live_poster
+import portal_update_reload
 import portal_room_access
 import activity_feed
 import room_activity
@@ -6175,18 +6176,6 @@ function syncMediaSession(s){
     if(document.hidden||typeof csrf==="undefined"||!csrf)return;
     try{const r=await fetch("/api/update",{credentials:"same-origin",cache:"no-store"});show(r.ok?await r.json():null)}catch(_){}
   }
-  // The portal goes away while it restarts. Reload (splash included) only once it has come back,
-  // instead of guessing a delay; give up quietly if it never went down (nothing to restart).
-  async function reloadWhenBack(){
-    let down=false;
-    for(let i=0;i<90;i++){
-      await new Promise(r=>setTimeout(r,1000));
-      try{await fetch("/api/session",{credentials:"same-origin",cache:"no-store"});if(down)return location.reload()}
-      catch(_){down=true}
-      if(!down&&i>=20)break;
-    }
-    busy=false;load();
-  }
   btn.addEventListener("click",async()=>{
     busy=true;btn.disabled=true;
     try{
@@ -6194,15 +6183,16 @@ function syncMediaSession(s){
       if(d.needs_confirmation){if(!confirm(d.message+" Update anyway?")){busy=false;return load()}d=await post("/api/update",{confirmed:true})}
       btn.textContent="Restarting…";
       showError("errorDash",d.message||"Restarting SmoothCast…");
-      reloadWhenBack();
+      void scReloadWhenBack(()=>{busy=false;load()});
     }catch(e){showError("errorDash",e.message);busy=false;load()}
   });
   let last=0;
   window.updateTick=function(){const n=Date.now();if(n-last<60000)return;last=n;load()};
 })();
 
-</script></body></html>"""
-_HTML = (_HTML.replace("/*TOKENS*/", design_tokens.css() + ui_tokens.web_css())
+</script><script>__SC_RELOAD_WHEN_BACK__</script></body></html>"""
+_HTML = (_HTML.replace("__SC_RELOAD_WHEN_BACK__", portal_update_reload.SCRIPT)
+         .replace("/*TOKENS*/", design_tokens.css() + ui_tokens.web_css())
          .replace("__SC_SETTINGS_CATALOG__", settings_catalog.web_overview_html() + magnet_sources.panel_html()
                   + portal_room_access.panel_html() + portal_host_receivers.panel_html())
          .replace("__SC_MAGNET_SCRIPT__", magnet_sources.settings_script())

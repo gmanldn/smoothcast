@@ -8,6 +8,7 @@ import hashlib
 import hmac
 import json
 import math
+import errno
 import os
 from pathlib import Path
 import re
@@ -67,6 +68,13 @@ EARLY_CAST_MIN_BYTES = early_cast_policy.FLOOR_BYTES
 # Retry transient receiver contention at a bounded rate, not a bounded
 # number of chunks: a fast LAN must not exhaust the playback opportunity.
 EARLY_CAST_RETRY_INTERVAL = 0.5
+# ...but stop replaying Cast Now after this many refusals: a lasting preflight
+# failure (no receiver, target changed) falls back to the finished file (#2407).
+EARLY_CAST_MAX_TRANSIENT_RETRIES = 20
+# Filesystems without hard links (exFAT/FAT32, some SMB mounts) (#2406).
+_NO_HARDLINK_ERRNOS = frozenset(getattr(errno, name) for name in
+                                ("EPERM", "EOPNOTSUPP", "ENOTSUP", "ENOSYS", "EXDEV", "EMLINK")
+                                if hasattr(errno, name))
 _EARLY_CAST_SUFFIXES = frozenset({".mkv", ".ts", ".webm", ".mpeg", ".mpg"})
 _INDEXED_SUFFIXES = frozenset({".mp4", ".m4v", ".mov"})
 _MP4_SCAN_LIMIT = 64 * 1024 * 1024
@@ -273,6 +281,7 @@ class _Upload:
     # "idle" -> "requested" -> "active"/"declined"; early casting state.
     early_cast: str = "idle"
     early_retry_at: float = 0.0
+    early_retries: int = 0
     early_source: growing_http.PartialFile | None = field(default=None, repr=False, compare=False)
     mp4_index_cursor: _Mp4IndexCursor = field(default_factory=_Mp4IndexCursor)
     keep_partial: bool = False
@@ -1068,7 +1077,9 @@ class UploadManager:
         if upload is None:
             return
         with upload.lock:
-            if not accepted and transient and upload.early_cast == "requested":
+            if (not accepted and transient and upload.early_cast == "requested"
+                    and upload.early_retries < EARLY_CAST_MAX_TRANSIENT_RETRIES):
+                upload.early_retries += 1
                 upload.early_retry_at = self._clock() + EARLY_CAST_RETRY_INTERVAL
                 upload.early_cast = "idle"
             elif upload.early_cast == "requested":
@@ -1287,6 +1298,11 @@ class UploadManager:
                     except FileExistsError:
                         if destination.is_symlink() or not destination.samefile(upload.partial_path):
                             raise UploadError(409, "Completed upload name is already occupied") from None
+                    except OSError as exc:
+                        if exc.errno not in _NO_HARDLINK_ERRNOS:
+                            raise
+                        # No hard links here: finish without the alias; the
+                        # verified catalogue record still marks it complete.
                     upload.complete_path = upload.partial_path
                     # The new directory entry must be synced before success.
                 else:
