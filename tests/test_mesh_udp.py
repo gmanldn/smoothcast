@@ -460,3 +460,26 @@ def test_malformed_stand_in_entry_does_not_stop_the_fan_out(loop):
     assert a.send_errors == 3
     a.close()
     b.close()
+
+
+def test_one_flooding_peer_cannot_take_a_whole_read_turn():
+    loop = mesh_udp.MeshLoop("smoothcast-udp-fair")
+    transport = mesh_udp.UdpTransport(loop, "127.0.0.1", 0, multicast=False)
+    queue = [(b"f", ("127.0.0.1", 1))] * 40 + [(b"g", ("127.0.0.2", 1))] * 3
+
+    class Incoming:
+        def recvfrom(self, _size):
+            if not queue:
+                raise BlockingIOError
+            return queue.pop(0)
+
+    seen = []
+    try:
+        transport.set_datagram_handler(lambda packet: seen.append(packet.src))
+        transport._read(Incoming(), False)
+        assert seen.count("127.0.0.1") == mesh_udp.MAX_READ_PER_PEER
+        assert seen.count("127.0.0.2") == 3
+        assert transport.fair_drops == 40 - mesh_udp.MAX_READ_PER_PEER
+    finally:
+        transport.close()
+        loop.stop()

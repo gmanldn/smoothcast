@@ -37,6 +37,10 @@ GROUP = "239.255.83.67"
 READ_SIZE = 1024                   # larger than MAX_DATAGRAM so oversize is detectable
 MAX_TIMERS_PER_TURN = 64
 ROUTINE_SLICE_S = 0.005
+MAX_READ_PER_TURN = 64
+# One source may be dispatched at most a quarter of a read turn; its excess is drained and
+# dropped so a flooding peer cannot monopolise the loop or starve other peers (#1230).
+MAX_READ_PER_PEER = MAX_READ_PER_TURN // 4
 MAX_URGENT_PENDING = 16
 MAX_URGENT_PER_TURN = 8
 HEALTH_STALL_S = 5.0
@@ -371,6 +375,7 @@ class UdpTransport:
         self.send_errors = 0
         self.sent_bytes = 0
         self.recv_bytes = 0
+        self.fair_drops = 0
         self.closed = False
         self._unicast = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self._group_sock: socket.socket | None = None
@@ -471,7 +476,8 @@ class UdpTransport:
 
     def _read(self, sock: socket.socket, multicast: bool) -> None:
         deadline = time.monotonic() + ROUTINE_SLICE_S
-        for index in range(64):                     # bound count and wall time
+        per_peer: dict[str, int] = {}
+        for index in range(MAX_READ_PER_TURN):      # bound count and wall time
             if self.closed or (index and time.monotonic() >= deadline):
                 return
             try:
@@ -481,6 +487,11 @@ class UdpTransport:
             except OSError:
                 return
             self.recv_bytes += len(data)
+            seen = per_peer.get(source, 0) + 1
+            per_peer[source] = seen
+            if seen > MAX_READ_PER_PEER:
+                self.fair_drops += 1
+                continue
             handler = self._datagram_handler
             if handler is not None:
                 handler(Datagram(source, data, multicast))
