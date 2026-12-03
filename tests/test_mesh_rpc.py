@@ -127,10 +127,10 @@ def test_handler_time_is_attributed_per_kind_and_slow_handlers_are_counted(link)
     for _ in range(3):
         _call(clock, client, server, "echo")
     _call(clock, client, server, "slowpoke")
-    timing = router.handler_timing()
+    timing = router.timing.snapshot()
     assert timing["echo"]["count"] == 3 and timing["echo"]["max_ms"] == 0
     assert timing["slowpoke"] == {"count": 1, "p95_ms": 250.0, "max_ms": 250.0}
-    assert router.slow_handlers == 1
+    assert router.timing.slow == 1
 
 
 def test_a_raising_handler_is_still_timed_and_a_refused_request_is_not(link):
@@ -143,17 +143,17 @@ def test_a_raising_handler_is_still_timed_and_a_refused_request_is_not(link):
 
     router.register("boom", boom)
     assert _call(clock, client, server, "boom") == [(None, "refused")]
-    assert router.errors == 1 and router.slow_handlers == 1
-    assert router.handler_timing()["boom"]["max_ms"] == 500.0
+    assert router.errors == 1 and router.timing.slow == 1
+    assert router.timing.snapshot()["boom"]["max_ms"] == 500.0
     _call(clock, client, server, "unregistered")
-    assert set(router.handler_timing()) == {"boom"}
+    assert set(router.timing.snapshot()) == {"boom"}
 
 
 def test_handler_timing_memory_is_bounded(link):
-    from mesh_rpc import HANDLER_SAMPLES
+    from mesh_rpc_timing import SAMPLES as HANDLER_SAMPLES
     clock, client, server = link
     router = RpcRouter(server, clock=clock)
     router.register("echo", lambda source, value: clock.advance(0.001) or {})
     for _ in range(HANDLER_SAMPLES + 20):
         _call(clock, client, server)
-    assert router.handler_timing()["echo"]["count"] == HANDLER_SAMPLES
+    assert router.timing.snapshot()["echo"]["count"] == HANDLER_SAMPLES
