@@ -216,3 +216,37 @@ def test_ordering_and_repeat_semantics_match_glib():
     loop.timeout_add(50, finish)
     loop.run()
     assert ours == glib_seen
+
+
+def test_repeating_idle_source_runs_once_per_pass_and_quit_still_works():
+    # A truthy idle callback must not trap run_pending forever (#2413).
+    loop = OwnerLoop()
+    count = {"n": 0}
+
+    def forever():
+        count["n"] += 1
+        if count["n"] == 50:
+            loop.quit()
+        return True
+
+    loop.idle_add(forever)
+    assert loop.run_pending() == 1
+    owner = threading.Thread(target=loop.run, daemon=True)
+    owner.start()
+    owner.join(2)
+    assert not owner.is_alive()
+
+
+def test_a_raising_error_reporter_does_not_stop_the_owner(capsys):
+    # A broken on_error must not end the loop or leak the failed source (#2414).
+    def reporter(exc):
+        raise RuntimeError("reporter broke")
+
+    loop = OwnerLoop(on_error=reporter)
+    seen = []
+    failing = loop.idle_add(lambda: 1 / 0)
+    loop.idle_add(lambda: seen.append("next"))
+    loop.run_pending()
+    assert seen == ["next"]
+    assert loop.source_remove(failing) is False
+    assert "reporter broke" in capsys.readouterr().err
