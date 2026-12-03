@@ -70,17 +70,13 @@ def test_cached_hover_avoids_another_ffmpeg_but_exact_seek_still_decodes():
         else:
             if done:
                 done(value)
-    glib = SimpleNamespace(
-        Bytes=SimpleNamespace(new=lambda data: data), Error=ValueError,
-        timeout_add=lambda delay, fn: timers.append((delay, fn)) or len(timers),
-        source_remove=lambda _id: None)
     ns = {
-        "owner_loop": glib,  # timers go through owner_loop (#2007)
         "pathlib": pathlib,
         "screenshot": SimpleNamespace(SparseFrameCache=screenshot.SparseFrameCache,
                                       preview_frame=decode),
         "Async": SimpleNamespace(run=run),
-        "GLib": glib,
+        "GLib": SimpleNamespace(Bytes=SimpleNamespace(new=lambda data: data),
+                                 Error=ValueError, timeout_add=lambda *_: 1),
         "Gdk": SimpleNamespace(Texture=SimpleNamespace(new_from_bytes=lambda data: data)),
         "picture_adjustments": picture_adjustments,
         "VideoSettings": VideoSettings,
@@ -213,10 +209,7 @@ def make_window(decoded: dict[float, bytes], *, deferred: list | None = None):
             preview_frame=lambda _p, position, **kw: (
                 calls.append((position, kw)) or decoded.get(position, JPEG))),
         "Async": SimpleNamespace(run=run),
-        "GLib": SimpleNamespace(
-            Bytes=SimpleNamespace(new=lambda data: data), Error=ValueError,
-            timeout_add=lambda delay, fn: timers.append((delay, fn)) or len(timers),
-            source_remove=lambda _id: None),
+        "GLib": glib,
         "Gdk": SimpleNamespace(Texture=SimpleNamespace(new_from_bytes=lambda data: data)),
         "picture_adjustments": picture_adjustments,
         "VideoSettings": VideoSettings,
