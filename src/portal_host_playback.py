@@ -180,6 +180,8 @@ def _save_playlist(w, folder: object, name: object) -> str:
         raise PlaybackChoiceError(f"{name} already exists there; choose another name.")
     try:
         playlist_control.save_playlist(target, list(w.queue))
+    except playlist_control.PlaylistError as exc:
+        raise PlaybackChoiceError(str(exc)) from exc
     except OSError as exc:
         raise PlaybackChoiceError(f"Could not save the playlist ({exc.strerror or 'denied'}).") from exc
     return name
