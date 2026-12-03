@@ -41,3 +41,10 @@ def test_boolean_track_index_is_not_a_stream_index():
     assert tc.describe("film-a", 1, malformed)["audio"] == []
     assert tc.resolve("film-a", 1, malformed, "audio", "off", True) == (None, "")
     assert tc.resolve("film-a", 1, malformed, "audio", "t" + "0" * 12, True)[0] == -1
+
+
+def test_track_ids_survive_non_utf8_media_path():
+    key = "/media/\udcff.mkv"
+    assert tc.track_id(key, "g", "audio", 0) != tc.track_id("/media/ok.mkv", "g", "audio", 0)
+    block = tc.describe(key, "g", [{"kind": "audio", "index": 1, "language": "en"}])["audio"]
+    assert len(block) == 1

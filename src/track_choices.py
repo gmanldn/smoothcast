@@ -14,7 +14,7 @@ KINDS = ("audio", "subtitle")
 
 
 def track_id(media_key: str, generation: object, kind: str, index: int) -> str:
-    raw = f"{media_key}|{generation}|{kind}|{index}".encode()
+    raw = f"{media_key}|{generation}|{kind}|{index}".encode("utf-8", "surrogatepass")
     return "t" + hashlib.sha256(raw).hexdigest()[:12]
 
 
