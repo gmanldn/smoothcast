@@ -65,9 +65,13 @@ median nanoseconds per event and the measured delta; this is descriptive, not a
 gate, because hosted-runner scheduling noise makes small callback timings
 unstable. Persistence, diagnostics and disk I/O are outside the measured loop.
 
-The first matching-run artifact is the baseline source. Check in its profile
-and median as `docs/reliability-baseline-ubuntu-24.04.json`; do not substitute
-a developer workstation measurement. Targets for physical playback, recovery,
+The baseline is committed as `docs/reliability-baseline-ubuntu-24.04.json`
+(91 ms median, runner profile `ubuntu-24.04-py3.13`, taken from a hosted Verify
+run recorded in its `source_run`). Refresh it only from a later matching-run
+artifact; do not substitute a developer workstation measurement. Only a
+`regression` status fails the job (exit 1); `profile-mismatch`,
+`baseline-invalid` and `baseline-pending` are reported but do not gate.
+Targets for physical playback, recovery,
 resource cost and orphan count remain unset until the real-device and chaos
 fixtures produce dated evidence.
 
