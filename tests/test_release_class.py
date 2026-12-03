@@ -9,6 +9,8 @@ from __future__ import annotations
 import importlib.util
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location(
     "smoothcast_release_class", ROOT / "scripts" / "ci" / "release_class.py"
@@ -60,7 +62,7 @@ def test_cli_prints_the_class_line(monkeypatch, capsys):
     _stub(monkeypatch, VERSION.format(major=1, minor=2, patch=9),
           VERSION.format(major=1, minor=2, patch=10))
     assert release_class.main(["--before", "before", "--after", "after"]) == 0
-    assert capsys.readouterr().out == "class=patch\n"
+    assert capsys.readouterr().out == "class=patch\nmajor=false\n"
 
 
 def test_develop_gate_wires_the_classifier_and_fails_closed():
@@ -88,3 +90,28 @@ def test_workflow_classifies_after_cumulative_history_selection():
     classify = workflow.index('scripts/ci/release_class.py --before "$BASE"')
     assert selection < history < classify
     assert workflow.count("scripts/ci/release_class.py --before") == 1
+
+
+@pytest.mark.parametrize("before, after, expected", [
+    ((2, 5, 227), (2, 5, 228), False),
+    ((2, 5, 227), (2, 6, 0), False),
+    ((2, 5, 227), (3, 0, 0), True),
+])
+def test_only_a_major_change_requires_the_browser_journeys(monkeypatch, before, after, expected):
+    _stub(monkeypatch, VERSION.format(major=before[0], minor=before[1], patch=before[2]),
+          VERSION.format(major=after[0], minor=after[1], patch=after[2]))
+    assert release_class.major_changed("before", "after") is expected
+
+
+def test_unreadable_versions_fail_safe_to_running_the_browser_journeys(monkeypatch):
+    def boom(_ref):
+        raise OSError("no git")
+
+    monkeypatch.setattr(release_class, "_version_source", boom)
+    assert release_class.major_changed("before", "after") is True
+
+
+def test_main_prints_class_then_major(monkeypatch, capsys):
+    _stub(monkeypatch, VERSION.format(major=2, minor=5, patch=1), VERSION.format(major=3, minor=0, patch=0))
+    assert release_class.main(["--before", "before", "--after", "after"]) == 0
+    assert capsys.readouterr().out.splitlines() == ["class=minor_major", "major=true"]
