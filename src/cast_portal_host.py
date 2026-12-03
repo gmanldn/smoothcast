@@ -90,6 +90,10 @@ class PortalHostController:
         import update_managed
         intent = (lambda: restart_intent.write(paths.cache_dir(), os.getpid()),
                   lambda: restart_intent.clear(paths.cache_dir()))
+        frozen = update_action.frozen_runner(channel)
+        if frozen is not None:               # MSI build: a newer installer, never git (#533)
+            server.update_runner = w.update_runner = frozen
+            return
         if not (root / ".git").exists():     # installed copy: stage from GitHub, install on click (#138)
             # Load the updater's setup/ modules by path instead of mutating
             # sys.path (#690). The deps are auto_update's transitive sibling

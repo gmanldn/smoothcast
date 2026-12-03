@@ -24,6 +24,18 @@ def _git(repo: Path, args: list[str], timeout: int = 30) -> str | None:
     return done.stdout.strip() if done.returncode == 0 else None
 
 
+MSI_UPDATE_MESSAGE = "This installed copy updates by installing a newer SmoothCast installer."
+
+
+def frozen_runner(channel: str):
+    """An inert runner for a frozen (MSI/PyInstaller) build, else None. A nested ``.git`` or an
+    unusual working directory must never re-enable the source updater (#533)."""
+    import update_control
+    if update_control.is_installed_build():
+        return UnavailableRunner(channel, MSI_UPDATE_MESSAGE)
+    return None
+
+
 def spawn_relaunch(root: Path, delay: float = 3.0) -> bool:
     """Start a detached launcher that waits for this process to exit, then runs ``sc.py``."""
     script = Path(root) / "sc.py"
@@ -112,6 +124,9 @@ class UpdateRunner:
 
         "current" is a benign non-source install; "blocked" is something the owner can fix.
         """
+        import update_control
+        if update_control.is_installed_build():  # defence in depth: never run git for a frozen build
+            return "current", MSI_UPDATE_MESSAGE
         g = lambda *a: self._git(self.repo, list(a))  # noqa: E731
         if g("rev-parse", "--is-inside-work-tree") != "true":
             return "current", "This install is not a source checkout, so it updates through its installer."
