@@ -1067,7 +1067,7 @@ def test_start_reuses_ranked_snapshot_after_definite_contention(monkeypatch):
 
 
 def test_start_fallback_bounded_and_never_after_uncertain_claim(monkeypatch):
-    candidates = [(100, n, {}, set(), ()) for n in range(1, 7)]
+    candidates = [(100, n, {}, set(), ()) for n in range(1, 26)]
     calls = []
     monkeypatch.setattr(agent, "git", lambda *args, **kw: "")
     monkeypatch.setattr(agent, "ranked_candidates",
@@ -1078,7 +1078,7 @@ def test_start_fallback_bounded_and_never_after_uncertain_claim(monkeypatch):
         return 3
     monkeypatch.setattr(agent, "_start_ticket", pick)
     assert agent.cmd_start(agent.build_parser().parse_args(["start"])) == 3
-    assert calls == [1, 2, 3, 4]
+    assert calls == list(range(1, 21))
     calls.clear()
     assert agent.cmd_start(agent.build_parser().parse_args(["start", "5"])) == 3
     assert calls == [5]
@@ -1110,8 +1110,35 @@ def test_worker_slots_prefer_independent_ready_scopes():
     assert agent.worker_order([], 4) == []
 
 
+def test_twenty_worker_slots_and_bounded_lookahead():
+    import pytest
+
+    # Interleave duplicate and unknown scopes: the final independent choice
+    # lands at position 58, beyond the previous twelve-candidate window.
+    candidates = []
+    for n in range(20):
+        path = f"src/worker_{n}.py"
+        candidates.extend([
+            (100, 3*n + 1, {}, {path}, ()),
+            (99, 3*n + 2, {}, {path}, ()),
+            (98, 3*n + 3, {}, set(), ()),
+        ])
+    assert agent.WORKER_SLOTS == 20
+    assert [agent.worker_order(candidates, slot)[0][1]
+            for slot in range(1, 21)] == list(range(1, 60, 3))
+    assert agent.worker_order(candidates[:57], 20) == candidates[:57]
+    beyond = candidates[:57] + [candidates[0]] * 3 + [candidates[57]]
+    assert agent.worker_order(beyond, 20) == beyond
+    parser = agent.build_parser()
+    for slot in range(1, 21):
+        assert parser.parse_args(["start", "--worker-slot", str(slot)]).worker_slot == slot
+    for slot in (0, 21):
+        with pytest.raises(SystemExit):
+            parser.parse_args(["start", "--worker-slot", str(slot)])
+
+
 def test_start_worker_slot_preserves_explicit_ticket_and_custom_scope(monkeypatch):
-    candidates = [(100, n, {}, {f"src/{n}.py"}, ()) for n in range(1, 5)]
+    candidates = [(100, n, {}, {f"src/{n}.py"}, ()) for n in range(1, 21)]
     monkeypatch.setattr(agent, "git", lambda *args, **kw: "")
     monkeypatch.setattr(agent, "ranked_candidates",
                         lambda args: (candidates, [], [], set(), "ours"))
@@ -1120,11 +1147,11 @@ def test_start_worker_slot_preserves_explicit_ticket_and_custom_scope(monkeypatc
         calls.append(number)
         return 0
     monkeypatch.setattr(agent, "_start_ticket", pick)
-    for argv in (["start", "--worker-slot", "4"],
-                 ["start", "2", "--worker-slot", "4"],
-                 ["start", "--worker-slot", "4", "--files", "src/x.py"]):
+    for argv in (["start", "--worker-slot", "20"],
+                 ["start", "2", "--worker-slot", "20"],
+                 ["start", "--worker-slot", "20", "--files", "src/x.py"]):
         assert agent.cmd_start(agent.build_parser().parse_args(argv)) == 0
-    assert calls == [4, 2, 1]
+    assert calls == [20, 2, 1]
 
 def test_claim_reuses_direct_start_snapshot_but_still_checks_live_conflicts(monkeypatch):
     args = agent.build_parser().parse_args(["claim", "42"])
