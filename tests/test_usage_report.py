@@ -185,13 +185,14 @@ def test_human_summary_is_bounded_and_names_the_denominator(tmp_path, capsys):
     path = _write(tmp_path, FIXTURE)
     assert usage.main(["--input", str(path), "--cohort", "B"]) == 0
     lines = capsys.readouterr().out.splitlines()
-    assert len(lines) == 3
+    assert len(lines) == 4
+    assert "first-pass acceptance" in lines[2] and "rework" in lines[2]
     assert "cohort B" in lines[0]
     assert "2 completed tickets" in lines[0]
     assert "failed/abandoned attempts included" in lines[0]
     assert "per completed ticket 252.5" in lines[1]
-    assert "EUR 2.0, USD 2.0" in lines[2]
-    assert "reasoning_tokens=4" in lines[2]
+    assert "EUR 2.0, USD 2.0" in lines[3]
+    assert "reasoning_tokens=4" in lines[3]
 
 
 def test_outcome_metrics_distinguish_retries_from_collaboration():
@@ -261,6 +262,7 @@ def test_baseline_comparison_reports_deltas_sample_and_missing(tmp_path, capsys)
     assert comparison["delta"] == {
         "attempts": 1, "issues": 0, "completed_tickets": 0, "billed_tokens": 0,
         "tokens_per_completed_ticket": 0, "tokens_per_completed_ticket_ratio": 1,
+        "completed_tickets_per_million_tokens": 0.0,
     }
 
 
@@ -288,10 +290,13 @@ def test_human_comparison_line_is_added_only_with_a_baseline(tmp_path, capsys):
     assert usage.main(["--input", str(candidate), "--cohort", "after",
                        "--baseline", str(base), "--baseline-cohort", "before"]) == 0
     lines = capsys.readouterr().out.splitlines()
-    assert len(lines) == 4
-    assert lines[3].startswith("comparison before -> after:")
-    assert "billed tokens -150" in lines[3]
-    assert "per-completed-ticket delta -150.0 (0.50x)" in lines[3]
+    assert len(lines) == 5
+    assert lines[4].startswith("comparison before -> after:")
+    assert "billed tokens -150" in lines[4]
+    assert "per-completed-ticket delta -150.0 (0.50x)" in lines[4]
+    out = usage.compare(usage.aggregate(usage.load_records(base), "b"),
+                        usage.aggregate(usage.load_records(candidate), "c"))
+    assert out["delta"]["completed_tickets_per_million_tokens"] == pytest.approx(3333.333, abs=0.01)
 
 
 def test_first_pass_and_rework_rates_cover_supplied_issues():
