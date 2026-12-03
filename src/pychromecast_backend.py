@@ -54,6 +54,32 @@ def _stream_volume(media: Any, volume: dict) -> bool:
     return True
 
 
+def _cast_options(args: tuple[str, ...]) -> tuple[str, str, str]:
+    """Read the catt-style ``cast`` flags the streamer sends: URL, stream type, title.
+
+    ``--stream-type live`` must reach the receiver as LIVE (a live HLS encode is
+    not a seekable BUFFERED file) and ``-l`` carries the title shown on screen.
+    """
+    url, stream_type, title = "", "BUFFERED", ""
+    items = list(args)
+    index = 0
+    while index < len(items):
+        arg = items[index]
+        if arg == "--stream-type" and index + 1 < len(items):
+            stream_type = "LIVE" if items[index + 1].lower() == "live" else "BUFFERED"
+            index += 2
+        elif arg == "-l" and index + 1 < len(items):
+            title = items[index + 1]
+            index += 2
+        elif arg == "-s" and index + 1 < len(items):
+            index += 2   # receiver subtitle sidecar: not carried by this transport
+        else:
+            if arg.startswith(("http://", "https://")):
+                url = arg
+            index += 1
+    return url, stream_type, title
+
+
 class _MediaStatusListener:
     def __init__(self, backend: PyChromecastBackend, identifier: str, cast: Any):
         self.backend = backend
@@ -456,7 +482,7 @@ class PyChromecastBackend:
                         return _fail("cast.no_subtitle_track")
                     _media_call(media.enable_subtitle, track_ids[0], timeout=timeout)
             elif action == "cast":
-                url = next((arg for arg in reversed(args[1:]) if arg.startswith(("http://", "https://"))), "")
+                url, stream_type, requested_title = _cast_options(args[1:])
                 if not url:
                     return _fail("media.url_invalid")
                 parsed = urlsplit(url)
@@ -467,7 +493,7 @@ class PyChromecastBackend:
                     content_type = "application/vnd.apple.mpegurl"
                 if not content_type:
                     return _fail("media.type_unsupported")
-                title = PurePosixPath(unquote(parsed.path)).name or "SmoothCast media"
+                title = requested_title or PurePosixPath(unquote(parsed.path)).name or "SmoothCast media"
                 media_info = None
                 if parsed.path.endswith("-fmp4.m3u8"):
                     # Cast defaults unspecified HLS segment formats to TS.
@@ -477,7 +503,7 @@ class PyChromecastBackend:
                         "hlsSegmentFormat": "fmp4",
                         "hlsVideoSegmentFormat": "fmp4",
                     }
-                options: dict[str, Any] = {"title": title, "stream_type": "BUFFERED"}
+                options: dict[str, Any] = {"title": title, "stream_type": stream_type}
                 if media_info is not None:
                     options["media_info"] = media_info
                 _media_call(media.play_media, url, content_type, timeout=timeout, **options)
