@@ -193,15 +193,13 @@ def test_auto_staging_toggle_persists_consent_only_for_develop(monkeypatch):
     prefs.owner = SimpleNamespace(cfg={"update_channel": "develop"})
     save = UI._set_auto_staging.__globals__["save_config"]
     save.reset_mock()
-    with mock.patch.dict(sys.modules, {"cast_widgets": SimpleNamespace(save_config=save)}):
-        prefs._set_auto_staging(True)
+    prefs._set_auto_staging(True)
     assert prefs.owner.cfg["auto_update_installed"] is True
     save.assert_called_once_with(prefs.owner.cfg)
 
     save.reset_mock()
     prefs.owner.cfg["update_channel"] = "main"
-    with mock.patch.dict(sys.modules, {"cast_widgets": SimpleNamespace(save_config=save)}):
-        prefs._set_auto_staging(True)
+    prefs._set_auto_staging(True)
     assert prefs.owner.cfg["auto_update_installed"] is True
     prefs.auto_stage_row.set_active.assert_called_with(False)
     save.assert_not_called()

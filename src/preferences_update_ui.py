@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import sys
 
+from config_persistence import save_config
 from gi_lazy import Adw, GLib, Gtk  # desktop-only namespaces, loaded on first use (#961)
 
 _ROOT = Path(__file__).resolve().parent.parent
@@ -66,7 +67,6 @@ class UpdatePreferencesMixin:
             self.auto_stage_row.set_active(False)
             return
         cfg["auto_update_installed"] = bool(enabled)
-        from cast_widgets import save_config
         save_config(cfg)
 
     def _sync_auto_staging(self, cfg: dict) -> None:
