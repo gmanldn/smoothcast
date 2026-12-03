@@ -118,7 +118,7 @@ def _track_id(path: str) -> str:
     if not path:
         return DEFAULT_TRACK
     return "/org/mpris/MediaPlayer2/Track/" + hashlib.sha1(
-        pathlib.Path(path).as_posix().encode("utf-8")).hexdigest()
+        pathlib.Path(path).as_posix().encode("utf-8", "surrogatepass")).hexdigest()
 
 
 def metadata_dict(snapshot: MprisSnapshot) -> dict[str, object]:
