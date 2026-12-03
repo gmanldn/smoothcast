@@ -153,13 +153,45 @@ def test_staged_candidate_marker_carries_the_commit_time(tmp_path, checkout):
     ("2026-11-28T24:00:00Z", None),
     ("2026-11-28T07:60:00Z", None),
     ("2026-11-28T07:26:00+01:60", None),
+    ("9999-12-31T23:59:59-00:01", None),
     ("2026-11-28", None),
 ])
 def test_commit_display_date_requires_complete_valid_provenance(
     tmp_path, monkeypatch, value, expected
 ):
-    monkeypatch.setattr(managed_source, "_git", lambda *args: value)
+    calls = []
+
+    def git(_repo, _args, timeout, **_kwargs):
+        calls.append(timeout)
+        return value
+
+    monkeypatch.setattr(managed_source, "_git", git)
     assert managed_source.commit_display_date(tmp_path, "a" * 40) == expected
+    assert calls == [30]
+
+
+def test_commit_display_date_retries_timeout_then_accepts_valid_provenance(tmp_path, monkeypatch):
+    calls = []
+
+    def git(_repo, args, timeout, **_kwargs):
+        calls.append((args, timeout))
+        if timeout == 30:
+            raise subprocess.TimeoutExpired(args, timeout)
+        return "2026-12-03T07:15:00Z"
+
+    monkeypatch.setattr(managed_source, "_git", git)
+    commit = "a" * 40
+    assert managed_source.commit_display_date(tmp_path, commit) == "2026-12-03 071500"
+    expected = ["show", "-s", "--format=%cI", commit]
+    assert calls == [(expected, 30), (expected, 90)]
+
+
+def test_git_timeout_is_tolerated_by_normal_metadata_probes(tmp_path, monkeypatch):
+    def git(args, *, timeout, **_kwargs):
+        raise subprocess.TimeoutExpired(args, timeout)
+
+    monkeypatch.setattr(managed_source.subprocess, "run", git)
+    assert managed_source.signed_provenance(tmp_path, "a" * 40) is False
 
 
 def test_trusted_stage_refuses_missing_identity_before_export(tmp_path, checkout, monkeypatch):
