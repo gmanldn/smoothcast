@@ -159,7 +159,8 @@ def _payload(action: str, value: object) -> dict:
         if isinstance(setting, bool) or not isinstance(setting, (int, float)):
             raise CommandError(400, "Picture value must be a number")
         low, high = picture_adjustments.BOUNDS[key]
-        if not low <= float(setting) <= high:
+        # Compare before float(): an oversized JSON integer overflows float().
+        if not low <= setting <= high:
             raise CommandError(400, "Picture value is out of range")
         return {"key": key, "value": float(setting)}
     if action == "subtitle_delay":

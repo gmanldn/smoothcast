@@ -164,6 +164,8 @@ def test_parse_envelope_accepts_bounded_picture(key, value):
     {"key": "nope", "value": 0},
     {"key": "picture_contrast", "value": True},
     {"key": "picture_contrast", "value": "1"},
+    {"key": "picture_hue", "value": 10**400},
+    {"key": "picture_hue", "value": -(10**400)},
 ])
 def test_parse_envelope_rejects_invalid_picture(payload):
     body = {"client_id": "phone", "command_id": "cmd",
