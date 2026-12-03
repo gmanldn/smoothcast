@@ -1284,8 +1284,16 @@ def restore_install(installed: Path, snapshot: Path, previous: str, *, log=print
     return checkout_refresh.installed_revision(installed) == previous
 
 
+def _spawn_app(installed: Path, quiet: bool) -> None:
+    """Relaunch quietly by default; only a user-requested update asks for a visible window."""
+    if quiet:
+        relaunch(installed)
+    else:
+        relaunch(installed, quiet=False)
+
+
 def _verify_or_rollback(installed: Path, tip: str, previous: str | None, snapshot: Path | None, *,
-                        log=print) -> bool:
+                        log=print, quiet: bool = True) -> bool:
     if await_live_build(installed, tip, log=log):
         return True
     import launch
@@ -1299,7 +1307,7 @@ def _verify_or_rollback(installed: Path, tip: str, previous: str | None, snapsho
         log(f"SmoothCast update: {tip[:12]} did not confirm; managed switch rolled back.")
         fallback = managed_running_commit(installed) or previous
         try:
-            relaunch(installed)
+            _spawn_app(installed, quiet)
         except OSError as exc:
             log(f"SmoothCast update: previous build selected, but relaunch failed ({type(exc).__name__}).")
             return False
@@ -1310,7 +1318,7 @@ def _verify_or_rollback(installed: Path, tip: str, previous: str | None, snapsho
         log(f"SmoothCast update: {tip[:12]} did not confirm; rolling back to {previous[:12]}.")
         if restore_install(installed, snapshot, previous, log=log):
             try:
-                relaunch(installed)
+                _spawn_app(installed, quiet)
             except OSError as exc:
                 log(f"SmoothCast update: previous sources restored, but relaunch failed ({type(exc).__name__}).")
                 return False
@@ -1473,7 +1481,8 @@ def resume_pending_launch(installed: Path, tip: str, *, log=print) -> bool:
 
 
 def _launch_after_install(installed: Path, tip: str, previous: str | None,
-                          snapshot: Path | None, ok: bool, launch_app, *, log=print) -> bool:
+                          snapshot: Path | None, ok: bool, launch_app, *, log=print,
+                          quiet: bool = True) -> bool:
     """Recover even when installation or spawning the control plane fails."""
     if not ok and previous and snapshot is not None:
         import launch
@@ -1485,18 +1494,23 @@ def _launch_after_install(installed: Path, tip: str, previous: str | None,
             log("SmoothCast update: failed installation could not be restored; refusing to launch.")
             return False
     try:
-        (launch_app or relaunch)(installed)
+        if launch_app is not None:
+            launch_app(installed)
+        else:
+            _spawn_app(installed, quiet)
     except OSError as exc:
         log(f"SmoothCast update: could not launch the control plane ({type(exc).__name__}).")
         if launch_app is None and target_name() == "linux" and ok:
-            return _verify_or_rollback(installed, tip, previous, snapshot, log=log)
+            return _verify_or_rollback(installed, tip, previous, snapshot, log=log, quiet=quiet)
         return False
     if ok and launch_app is None and target_name() == "linux":
-        return _verify_or_rollback(installed, tip, previous, snapshot, log=log)
+        return _verify_or_rollback(installed, tip, previous, snapshot, log=log, quiet=quiet)
     return ok
 
 
-def relaunch(installed: Path) -> None:
+def relaunch(installed: Path, *, quiet: bool = True) -> None:
+    """Start the installed app. ``quiet`` (timer/idle updates) leaves the window minimised;
+    a user-requested update passes ``quiet=False`` so the new build appears in front."""
     import sys
     import launch
     detach = ({"creationflags": 0x00000008 | 0x00000200} if os.name == "nt" else {"start_new_session": True})
@@ -1504,7 +1518,7 @@ def relaunch(installed: Path) -> None:
     # updater's service cgroup. It must survive to settle the activation
     # journal even if the helper exits immediately after first paint.
     # An automated relaunch must not raise or focus a window over the user's work (#2100).
-    direct = [sys.executable, str(Path(installed) / "sc.py"), "--minimised"]
+    direct = [sys.executable, str(Path(installed) / "sc.py"), *(["--minimised"] if quiet else [])]
     command = launch.desktop_command(direct)
     if command == direct and sys.platform.startswith("linux") and os.environ.get("NOTIFY_SOCKET"):
         raise OSError("cannot isolate successor from the notifying update service")
@@ -1856,7 +1870,9 @@ def apply_staged(installed: Path, tip: str, *, wait_pid: int | None = None, stag
     if not ok:
         log("SmoothCast update: could not verify the new build; restarting the previous one.")
     report("relaunching" if ok else "install_failed")
-    result = _launch_after_install(Path(installed), tip, previous, snapshot, ok, launch_app, log=log)
+    # The user pressed Upgrade & Restart: the new build must come up in front, not minimised.
+    result = _launch_after_install(Path(installed), tip, previous, snapshot, ok, launch_app,
+                                   log=log, quiet=False)
     report("confirmed" if result else "not_confirmed" if ok else "install_failed")
     return result
 
