@@ -185,7 +185,7 @@ def test_human_summary_is_bounded_and_names_the_denominator(tmp_path, capsys):
     path = _write(tmp_path, FIXTURE)
     assert usage.main(["--input", str(path), "--cohort", "B"]) == 0
     lines = capsys.readouterr().out.splitlines()
-    assert len(lines) == 4
+    assert len(lines) == 5
     assert "first-pass acceptance" in lines[2] and "rework" in lines[2]
     assert "cohort B" in lines[0]
     assert "2 completed tickets" in lines[0]
@@ -215,6 +215,7 @@ def test_outcome_metrics_distinguish_retries_from_collaboration():
         "failed": {"attempts": 1, "billed_tokens": 300},
         "abandoned": {"attempts": 1, "billed_tokens": 200},
         "in_progress": {"attempts": 1, "billed_tokens": 100},
+        "blocked": {"attempts": 0, "billed_tokens": 0},
     }
     assert outcomes["completed_tickets"] == 2
     assert outcomes["completed_tickets_per_million_tokens"] == 2000
@@ -290,10 +291,10 @@ def test_human_comparison_line_is_added_only_with_a_baseline(tmp_path, capsys):
     assert usage.main(["--input", str(candidate), "--cohort", "after",
                        "--baseline", str(base), "--baseline-cohort", "before"]) == 0
     lines = capsys.readouterr().out.splitlines()
-    assert len(lines) == 5
-    assert lines[4].startswith("comparison before -> after:")
-    assert "billed tokens -150" in lines[4]
-    assert "per-completed-ticket delta -150.0 (0.50x)" in lines[4]
+    assert len(lines) == 6
+    assert lines[5].startswith("comparison before -> after:")
+    assert "billed tokens -150" in lines[5]
+    assert "per-completed-ticket delta -150.0 (0.50x)" in lines[5]
     out = usage.compare(usage.aggregate(usage.load_records(base), "b"),
                         usage.aggregate(usage.load_records(candidate), "c"))
     assert out["delta"]["completed_tickets_per_million_tokens"] == pytest.approx(3333.333, abs=0.01)
@@ -340,3 +341,20 @@ def test_qualification_lag_and_unavailable():
     assert "qualification lag mean 3.0d" in u._human(u.aggregate(recs, "x"))
     with __import__("pytest").raises(u.UsageError):
         u.parse_record({**base, "issue": 1, "attempt_id": "c", "qualified_date": "soon"})
+
+
+def test_work_status_splits_accepted_awaiting_blocked_open():
+    u = usage
+    base = dict(model="m", provider="p", sha="s", input_tokens=1, output_tokens=1)
+    recs = [u.parse_record({**base, "issue": 1, "attempt_id": "a", "acceptance_state": "completed",
+                            "qualified_date": "2026-12-02"}),
+            u.parse_record({**base, "issue": 2, "attempt_id": "b", "acceptance_state": "completed"}),
+            u.parse_record({**base, "issue": 3, "attempt_id": "c", "acceptance_state": "blocked"}),
+            u.parse_record({**base, "issue": 3, "attempt_id": "d", "acceptance_state": "failed"}),
+            u.parse_record({**base, "issue": 4, "attempt_id": "e", "acceptance_state": "in_progress"}),
+            u.parse_record({**base, "issue": 2, "attempt_id": "f", "acceptance_state": "blocked"})]
+    report = u.aggregate(recs, "x")
+    assert report["work_status"] == {"source_integrated": 2, "accepted": 1,
+                                     "awaiting_verification": 1, "blocked": 1, "open": 1}
+    assert report["outcomes"]["by_state"]["blocked"]["attempts"] == 2
+    assert "work status: 2 source-integrated (1 accepted, 1 awaiting verification); 1 blocked; 1 open" in u._human(report)

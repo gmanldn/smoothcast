@@ -2,7 +2,8 @@
 
 Only the host's own browser (loopback) may start an update unless the app sets
 ``server.update_allow_remote``; everyone with a paired session may read the
-status. 503 until the app attaches an ``UpdateRunner`` as ``server.update_runner``.
+status. A host-only ``action: stash_update`` stashes a dirty checkout's edits after
+confirmation (#2889). 503 until the app attaches an ``UpdateRunner`` as ``server.update_runner``.
 """
 from __future__ import annotations
 
@@ -61,6 +62,16 @@ def route(handler, method: str, path: str) -> bool:
         rt = task_runtime.shared()
         rt.submit("network", rt.scope(deadline=120.0), lambda _s: runner.check())
         handler._send(202, {"ok": True, **runner.snapshot()})
+        return True
+    if body.get("action") == "stash_update":
+        # Dirty checkout only (#2889): the runner re-checks it; without the flag it just asks.
+        stash = getattr(runner, "stash_and_update", None)
+        if stash is None:
+            handler._error(409, "Stash-and-update is not available on this install")
+            return True
+        result = stash(confirmed=body.get("confirmed") is True, play_confirmed=body.get("play_confirmed") is True)
+        asking = result.get("needs_stash_confirmation")
+        handler._send(200 if result.get("ok") or asking else 409, result)
         return True
     result = runner.apply(confirmed=body.get("confirmed") is True)
     handler._send(200 if result.get("ok") or result.get("needs_confirmation") else 409, result)

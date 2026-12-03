@@ -161,6 +161,9 @@ class UpdateButton:
         if state == "available":
             self._confirm_update(runner)
             return
+        if state == "blocked" and snap.get("can_stash") and snap.get("dirty_files"):
+            self._confirm_stash(runner, snap["dirty_files"])
+            return
         self._start_check(runner, manual=True)
 
     def _confirm_update(self, runner) -> None:
@@ -190,6 +193,31 @@ class UpdateButton:
 
         dialog.choose(self._window, None, answered)
 
+    def _confirm_stash(self, runner, files: list) -> None:
+        """Dirty checkout only (#2889): name the files, stash (never discard), then update."""
+        self._pending = True
+        self._last = time.monotonic()
+        self.button.set_label("Reviewing update…")
+        shown = ", ".join(files[:5]) + (f" and {len(files) - 5} more" if len(files) > 5 else "")
+        dialog = Gtk.AlertDialog(
+            message="Stash your local changes and update?",
+            detail=f"These changes will be stashed, not discarded: {shown}. SmoothCast then updates and restarts. "
+                   "If the update fails, your changes are restored.",
+            buttons=["Cancel", "Stash & Update"], cancel_button=0, default_button=0)
+
+        def answered(dlg, result) -> None:
+            try:
+                choice = dlg.choose_finish(result)
+            except Exception:  # noqa: BLE001 - dismiss safely means Cancel
+                choice = 0
+            if choice == 1:
+                self._apply(runner, False, stash=True)
+            else:
+                self._pending = False
+                self.refresh()
+
+        dialog.choose(self._window, None, answered)
+
     def _start_check(self, runner, manual: bool = False) -> None:
         self._pending = True
         self._last = time.monotonic()
@@ -203,9 +231,9 @@ class UpdateButton:
             if epoch == self._epoch:
                 self._check_done(error, manual)
 
-        # The runner owns bounded I/O; an expiring task scope could suppress
-        # completion after staging took longer than the UI's former deadline.
-        if rt.submit("network", rt.scope(), lambda _s: runner.check(), complete) is None:
+        # The scope deadline matches the UI deadline; an expired deadline still
+        # delivers the runner's result (explicit cancel/shutdown stay silent).
+        if rt.submit("network", rt.scope(deadline=CHECK_DEADLINE_S), lambda _s: runner.check(), complete) is None:
             self._check_done(True, manual)
 
     def _check_done(self, error, manual: bool = False) -> bool:
@@ -225,7 +253,7 @@ class UpdateButton:
                 self._notify(snap.get("message") or "The update check finished.")
         return False
 
-    def _apply(self, runner, confirmed: bool) -> None:
+    def _apply(self, runner, confirmed: bool, stash: bool = False) -> None:
         self._pending = True
         self._last = time.monotonic()
         self._epoch = epoch = getattr(self, "_epoch", 0) + 1
@@ -233,8 +261,10 @@ class UpdateButton:
         self.button.set_label("Updating…")
         self.button.set_sensitive(False)
         rt = task_runtime.shared()
+        self._stash_flow = stash
         failed = {"ok": False, "message": "The update failed."}
-        if rt.submit("network", rt.scope(), lambda _s: runner.apply(confirmed=confirmed),
+        if rt.submit("network", rt.scope(deadline=APPLY_DEADLINE_S), lambda _s: (runner.stash_and_update(confirmed=True, play_confirmed=confirmed) if stash
+                                                         else runner.apply(confirmed=confirmed)),
                      lambda result, error: epoch == self._epoch and self._done(
                          failed if error or result is None else result)) is None:
             self._done(failed)
@@ -254,7 +284,7 @@ class UpdateButton:
                 except Exception:  # noqa: BLE001 - a dismissed or failed dialog counts as the default choice
                     choice = 0
                 if choice == 1:
-                    self._apply(runner, True)
+                    self._apply(runner, True, stash=getattr(self, '_stash_flow', False))
                 else:
                     self._pending = False
                     self.refresh()

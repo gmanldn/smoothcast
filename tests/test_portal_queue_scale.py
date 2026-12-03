@@ -47,3 +47,27 @@ def test_status_with_1000_items_is_ordered_and_fast_for_many_clients():
         assert elapsed < BUDGET_SECONDS
     finally:
         rig.close()
+
+
+def test_remove_in_1000_item_room_queue_is_exact_and_bounded():
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+    import room_events
+    import room_service
+    from cast_portal_queue import portal_queue_id
+    from test_portal_queue import QueueHost
+
+    host = QueueHost(with_room_service=True)
+    host.queue[:] = [f"/m/{i}.mp3" for i in range(ITEMS)]
+    host._room_service = room_service.RoomService(
+        queue_store=room_events.QueueStore(host.queue))
+    revision = host._portal_observe_queue()
+    target = host.queue[500]
+    started = time.perf_counter()
+    host._portal_queue_action("queue_remove", {
+        "id": portal_queue_id(target), "queue_revision": revision})
+    elapsed = time.perf_counter() - started
+
+    assert elapsed < BUDGET_SECONDS
+    assert len(host.queue) == ITEMS - 1
+    assert target not in host.queue
+    assert room_events.replay(host._room_service.queue.log).items == host.queue

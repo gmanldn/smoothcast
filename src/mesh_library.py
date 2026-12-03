@@ -9,19 +9,19 @@ from __future__ import annotations
 import zlib
 from http.client import HTTPConnection
 import json
-import os
 from pathlib import Path
 import threading
 import time
 from typing import Callable
 from urllib.parse import urlencode, urlsplit
 
+import egress
 import federated_search
 import house_fetch
 import lan_budget
 import library_browse
-import lan_guard
 import mesh_files
+import paths
 import replica_manager
 import replica_store
 import search_engine
@@ -83,8 +83,8 @@ class PeerFetcher:
             raise OSError("unknown peer")
         parts = urlsplit(url)
         host = parts.hostname or ""
-        if not lan_guard.is_lan_address(host):
-            raise OSError("peer is not on the home LAN")
+        egress.check_url(url, schemes=("http",), allow_lan=True, allow_loopback=True,
+                         allow_public=False)  # EgressDenied is an OSError: not on the home LAN
         conn = HTTPConnection(host, parts.port or 80, timeout=TIMEOUT)
         try:
             conn.request("GET", f"{path}?{urlencode(params)}",
@@ -279,8 +279,7 @@ class MeshLibrary:
 
     @property
     def cache_dir(self) -> Path:
-        base = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
-        return Path(base) / "smoothcast" / "house"
+        return paths.legacy_cache_dir() / "house"
 
     def remote_sources(self, key: str) -> list[dict]:
         """Every online peer that holds ``key``, best first (for failover)."""

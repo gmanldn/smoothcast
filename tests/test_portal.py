@@ -834,10 +834,10 @@ def test_login_is_serialised_with_host_rotation(rig, monkeypatch):
     entered = threading.Event()
     proceed = threading.Event()
     original = rig.server.create_session
-    def delayed_create(name):
+    def delayed_create(name, **kwargs):
         entered.set()
         assert proceed.wait(2)
-        return original(name)
+        return original(name, **kwargs)
     monkeypatch.setattr(rig.server, "create_session", delayed_create)
     login_result = {}
     def run_login():

@@ -291,6 +291,56 @@ class PortalHostController:
         self._refresh_portal_activity()
         w.toast("Everyone signed out. New room PIN ready; playback continues.")
 
+    def _sync_room_lock(self) -> None:
+        """Show the lock state on the host button; the policy read stays off GTK."""
+        w = self.w
+        button = getattr(w, "portal_lock_button", None)
+        server = getattr(getattr(w, "_portal", None), "server", None)
+        if button is None or server is None:
+            return
+        import portal_room_lock
+        Async.run(lambda: portal_room_lock.is_locked(server),
+                  done=lambda locked: self._show_room_lock(server, locked),
+                  failed=lambda _message=None: None, domain="background")
+
+    def _show_room_lock(self, server, locked) -> None:
+        w = self.w
+        button = getattr(w, "portal_lock_button", None)
+        current = getattr(getattr(w, "_portal", None), "server", None)
+        if button is None or current is not server or getattr(w, "_closing", False):
+            return
+        text = "Unlock room" if locked else "Lock room"
+        if button.get_label() != text:
+            button.set_label(text)
+
+    def _portal_toggle_lock(self, *_args) -> None:
+        """Host-only lock/unlock through the shared module, not HTTP (#2887, #2882)."""
+        w = self.w
+        server = getattr(getattr(w, "_portal", None), "server", None)
+        button = getattr(w, "portal_lock_button", None)
+        if server is None:
+            w.toast("The shared room is not running", error=True)
+            return
+        import portal_room_lock
+        if button is not None:
+            button.set_sensitive(False)
+
+        def done(locked):
+            if button is not None:
+                button.set_sensitive(True)
+            self._show_room_lock(server, locked)
+            w.toast("Room locked: new guests are refused" if locked
+                    else "Room unlocked: new guests can join")
+
+        def failed(_message=None):
+            if button is not None:
+                button.set_sensitive(True)
+            w.toast("Could not change the room lock. Try again.", error=True)
+
+        if not Async.run(lambda: portal_room_lock.toggle(server), done=done,
+                         failed=failed, domain="background"):
+            failed()
+
     def _sync_portal_guest_roster(self, participants) -> None:
         """Refresh labels without moving a selection to a different guest."""
         w = self.w
@@ -394,6 +444,7 @@ class PortalHostController:
         if len(names) > 4:
             roster += f", +{len(names) - 4} more"
         self._sync_portal_guest_roster(participants)
+        self._sync_room_lock()
         summary = portal_uploads.format_portal_activity(activity)
         presence = f"In room: {roster}" if roster else "No guests connected"
         ready = [f"{row['name']} ({row['state']})" for row in screen_rows[:3]

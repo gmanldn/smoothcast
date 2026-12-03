@@ -227,7 +227,7 @@ def error_code_counts(lines: list[str]) -> dict[str, int]:
 
 
 def collect(*, error_log=None, activity=None, config=None, home=None, server_log=None,
-            receiver=None, reliability=None, receiver_learning=None) -> dict:
+            receiver=None, reliability=None, receiver_learning=None, supervisor=None) -> dict:
     """Assemble the redacted diagnostic document over known-safe inputs."""
     from version import __version__, label
     from reliability_metrics import recent as recent_reliability
@@ -236,11 +236,11 @@ def collect(*, error_log=None, activity=None, config=None, home=None, server_log
     import startup_timeline
     import receiver_memory
 
-    home_value = str(home) if home is not None else str(Path.home())
-    config_home = (Path(home_value) / ".config" if home is not None else
-                   Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config"))
+    home_value = str(home) if home is not None else str(paths.home())
+    config_root = (Path(home_value) / ".config" / paths.APP_DIR if home is not None
+                   else paths.config_dir())
     learning_path = (Path(receiver_learning) if receiver_learning is not None else
-                     config_home / paths.APP_DIR / receiver_memory.STATE_NAME)
+                     config_root / receiver_memory.STATE_NAME)
     error_lines = _tail(error_log, MAX_ERROR_LINES)
     payload: dict = {
         "smoothcast": {"version": __version__, "label": label()},
@@ -277,6 +277,12 @@ def collect(*, error_log=None, activity=None, config=None, home=None, server_log
                          if isinstance(entry.get("context"), dict) and entry["context"] else {})}
             for entry in errors.recent() if isinstance(entry, dict)],
     }
+    if supervisor is not None:
+        # Exhausted or STUCK supervised services must be visible (#2815).
+        try:
+            payload["supervisor"] = supervisor.snapshot()
+        except Exception as exc:  # noqa: BLE001 - diagnostics must never fail on a probe
+            payload["supervisor"] = {"error": type(exc).__name__}
     for name, args in (
         ("ffmpeg", ("-version",)), ("ffprobe", ("-version",)),
         ("ffplay", ("-version",)), ("catt", ("--version",)),

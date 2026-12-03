@@ -35,6 +35,8 @@ import re
 import unicodedata
 from typing import Any
 
+import egress
+
 PROTOCOL_VERSION = 1
 SUPPORTED_PROTOCOLS: tuple[int, ...] = (1,)
 
@@ -90,10 +92,6 @@ _TOKEN = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
 _EXTRA_KEY = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 _FORMAT = re.compile(r"^[a-z0-9][a-z0-9/.+-]{0,47}$")
 _VERSION = re.compile(r"^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$")
-_LAN_NETWORKS = tuple(ipaddress.ip_network(block) for block in (
-    "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
-    "169.254.0.0/16", "127.0.0.0/8"))
-
 _MAX_REL_MS = 7 * 24 * 3600 * 1000        # relative ages never exceed a week
 _MAX_REL_S = 7 * 24 * 3600
 _MAX_EPOCH = 2 ** 40
@@ -190,14 +188,18 @@ def clean_text(value: object, limit: int, *, fallback: str = "") -> str:
 
 
 def is_lan_address(value: object) -> bool:
-    """True for a numeric IPv4 address in a private, link-local or loopback range."""
+    """True for a numeric dotted IPv4 address in a private, link-local or loopback range.
+
+    Delegates to ``egress.is_lan_address`` (IPv4 only: the mesh wire format has no IPv6),
+    so the cloud metadata address is refused here too.
+    """
     if not isinstance(value, str):
         return False
     try:
-        address = ipaddress.IPv4Address(value)
+        ipaddress.IPv4Address(value)  # strict dotted quad: no zero-padding, no shorthand
     except ValueError:
         return False
-    return any(address in network for network in _LAN_NETWORKS)
+    return egress.is_lan_address(value, ipv6=False)
 
 
 # ---------------------------------------------------------------------------

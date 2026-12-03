@@ -3138,14 +3138,15 @@ function syncMediaSession(s){
 
 (function(){
   const btn=document.getElementById("updateBtn"),line=document.getElementById("updateStatus");if(!btn)return;
-  let busy=false,timer=0;
+  let busy=false,timer=0,stashFiles=[];
   function show(d){
     if(!d||!d.ok){btn.hidden=true;if(line)line.hidden=true;return}
-    const h=d.home;
+    const h=d.home;delete btn.dataset.stash;stashFiles=d.can_stash?(d.dirty_files||[]):[];
     if(line&&h){line.hidden=false;line.dataset.tone=h.tone||"";line.textContent=h.headline+(h.detail?" — "+h.detail:"")}
     btn.title=d.message||"";
     if(d.state==="available"&&d.can_start){btn.hidden=false;btn.disabled=busy;btn.textContent=h&&h.restarts?"Update and restart page":"Update"}
     else if(d.state==="updating"||d.state==="restarting"){btn.hidden=false;btn.disabled=true;btn.textContent=d.state==="updating"?"Updating…":"Restarting…"}
+    else if(d.state==="blocked"&&d.can_start&&d.can_stash){btn.hidden=false;btn.disabled=busy;btn.textContent="Stash my changes and update";btn.dataset.stash="1"}
     else if(d.state==="blocked"&&d.can_start){btn.hidden=false;btn.disabled=true;btn.textContent="Update unavailable"}
     else btn.hidden=true;
     const fast=h&&h.busy;if(fast&&!timer)timer=setInterval(load,3000);else if(!fast&&timer){clearInterval(timer);timer=0}
@@ -3157,6 +3158,13 @@ function syncMediaSession(s){
   btn.addEventListener("click",async()=>{
     busy=true;btn.disabled=true;
     try{
+      if(btn.dataset.stash){
+        const shown=stashFiles.slice(0,5).join(", ")+(stashFiles.length>5?" and "+(stashFiles.length-5)+" more":"");
+        if(!confirm("These local changes will be stashed (kept, not discarded) so SmoothCast can update: "+shown+". If the update fails they are restored. Continue?")){busy=false;return load()}
+        const s=await post("/api/update",{action:"stash_update",confirmed:true});
+        btn.textContent="Restarting…";showError("errorDash",s.message||"Restarting SmoothCast…");
+        void scReloadWhenBack(()=>{busy=false;load()});return;
+      }
       let d=await post("/api/update",{});
       if(d.needs_confirmation){if(!confirm(d.message+" Update anyway?")){busy=false;return load()}d=await post("/api/update",{confirmed:true})}
       btn.textContent="Restarting…";
