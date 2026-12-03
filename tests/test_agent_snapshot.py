@@ -52,3 +52,15 @@ def test_lock_busy_fails_closed(tmp_path, monkeypatch):
         pytest.fail("must not stampede the remote")
     with pytest.raises(snapshot.SnapshotBusy):
         snapshot.backlog(tmp_path, "a", unexpected, wait=0)
+
+
+def test_waiters_sleep_with_bounded_jitter(tmp_path, monkeypatch):
+    delays = []
+    monkeypatch.setattr(snapshot, "_lock", lambda handle: False)
+    monkeypatch.setattr(snapshot.time, "sleep", delays.append)
+    ticks = iter(range(0, 40))
+    monkeypatch.setattr(snapshot.time, "monotonic", lambda: next(ticks) * 0.05)
+    with pytest.raises(snapshot.SnapshotBusy):
+        snapshot.backlog(tmp_path, "a", lambda: pytest.fail("no fetch"), wait=0.5)
+    assert delays and all(0.04 <= d <= 0.08 for d in delays)
+    assert len(set(delays)) > 1

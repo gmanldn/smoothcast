@@ -5,6 +5,7 @@ import errno
 import hashlib
 import json
 import os
+import random
 from pathlib import Path
 import tempfile
 import time
@@ -99,7 +100,8 @@ def backlog(directory, key, fetch, *, ttl=TTL_SECONDS, wait=WAIT_SECONDS):
                 return cached
             if time.monotonic() >= deadline:
                 raise SnapshotBusy("fleet backlog refresh busy; retry start after a short pause")
-            time.sleep(0.05)
+            # Bounded jitter so many waiters do not poll the lock in lockstep.
+            time.sleep(0.04 + random.random() * 0.04)
         cached = _read(path, key, ttl)
         if cached is not None:
             return cached
