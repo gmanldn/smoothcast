@@ -1,0 +1,77 @@
+"""Host-only lock/unlock of the room for new guests (#2882, #2840, #2094). GTK-free.
+
+Reached through ``POST /api/room/access`` (ops ``lock``, ``unlock``, ``status``);
+the host check lives in ``portal_room_access.respond``. Join enforcement is
+``participant_panel.Policy`` read per guest join, so a change applies to the next
+join without a restart and never evicts guests already in the room.
+"""
+from __future__ import annotations
+
+import json
+
+OPS = ("lock", "unlock", "status")
+
+
+def _policy(server):
+    import participant_panel
+    return participant_panel.Policy(server.guest_policy_path)
+
+
+def write_lock(server, locked: bool) -> None:
+    """Persist atomically via store.replace_bytes, keeping the stored default role.
+
+    A corrupt or unreadable policy is replaced by a valid document, so the host
+    can always recover by unlocking.
+    """
+    import store
+    doc = {"default_role": _policy(server).default_role, "locked": bool(locked)}
+    store.replace_bytes(server.guest_policy_path, json.dumps(doc, indent=2, sort_keys=True).encode("utf-8"))
+
+
+def respond(handler, op: str) -> None:
+    server = handler.server
+    if op != "status":
+        try:
+            write_lock(server, op == "lock")
+        except OSError:
+            handler._error(500, "Could not save the room lock. Try again.")
+            return
+    handler._send(200, {"ok": True, "locked": bool(_policy(server).locked)})
+
+
+def panel_html() -> str:
+    return _PANEL
+
+
+_PANEL = r"""
+<section id="roomLockPanel" class="preference-map" hidden aria-labelledby="roomLockHeading">
+<h4 id="roomLockHeading">Lock room</h4>
+<p>A locked room refuses new guests. Guests already in the room stay, and playback continues.</p>
+<p><button type="button" class="secondary" id="roomLockToggle" aria-pressed="false">Lock room</button>
+<span id="roomLockState">Room is open to new guests.</span></p>
+<p id="roomLockStatus" role="status" aria-live="polite"></p>
+<script type="text/javascript">
+(()=>{
+const box=document.getElementById("roomLockPanel"),btn=document.getElementById("roomLockToggle");
+const state=document.getElementById("roomLockState"),status=document.getElementById("roomLockStatus");
+if(!box||!btn)return;
+let locked=false,loaded=false;
+function show(v){
+  locked=Boolean(v);btn.textContent=locked?"Unlock room":"Lock room";btn.setAttribute("aria-pressed",String(locked));
+  state.textContent=locked?"Room is locked: new guests are refused.":"Room is open to new guests.";
+}
+function isHost(){const room=typeof lastRoom==="undefined"?null:lastRoom;return Boolean(room&&room.can_rename===true)}
+async function sync(){
+  box.hidden=!isHost();
+  if(box.hidden||loaded)return;
+  try{show((await post("/api/room/access",{op:"status"})).locked);loaded=true}catch(error){}
+}
+btn.addEventListener("click",async()=>{
+  btn.disabled=true;
+  try{show((await post("/api/room/access",{op:locked?"unlock":"lock"})).locked);status.textContent=""}
+  catch(error){status.textContent=error.message||"Could not change the room lock."}
+  btn.disabled=false;
+});
+setInterval(sync,2000);sync();
+})();
+</script></section>"""
