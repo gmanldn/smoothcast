@@ -1363,3 +1363,37 @@ def test_malformed_timestamps_never_crash_claim_scan():
     # A claim with a valid created_at but a malformed updated_at falls back to created_at.
     odd = dict(good, id=10, updated_at="nope", body="<!-- sc-claim v1 agent=c ttl=30 -->")
     assert [e["id"] for e in agent.parse_events([odd])] == [10]
+
+
+# Optimistic private worktree coordination (#3048).
+def test_work_claims_fence_ticket_not_files_and_keep_legacy_compatibility():
+    body = agent.claim_marker("a", ["src/hot.py"], 30, NOW.timestamp(), phase="work")
+    assert "files= scope=src/hot.py phase=work" in body
+    live = claims(comment(1, 10, 1, body))
+    assert live[0]["files"] == {"src/hot.py"}
+    assert live[0]["phase"] == "work"
+    assert agent.conflicts(10, set(), "b", live)
+    assert not agent.conflicts(11, {"src/hot.py"}, "b", live)
+    assert agent.scope_report({"src/hot.py"}, live, "b", NOW) == ([], ["src/hot.py"])
+    legacy = claims(marker_comment(2, 12, 1, "legacy", ["src/hot.py"]))
+    assert agent.conflicts(11, {"src/hot.py"}, "b", legacy)
+
+
+def test_optimistic_dispatch_fills_forty_hot_file_slots_without_duplicate_tickets():
+    candidates = [(100, n, {}, {"src/hot.py"}, ()) for n in range(1, 81)]
+    lanes = agent.worker_lanes(candidates, allow_overlap=True)
+    assert len(lanes) == 40
+    all_tickets = [c[1] for lane in lanes for c in lane]
+    assert len(all_tickets) == len(set(all_tickets))
+    assert [lane[0][1] for lane in lanes] == list(range(1, 41))
+
+
+def test_work_heartbeat_preserves_advisory_phase(monkeypatch):
+    body = agent.claim_marker("me", ["src/hot.py"], 30, NOW.timestamp(), phase="work")
+    monkeypatch.setattr(agent, "issue_comments", lambda n: [comment(1, n, 1, body)])
+    monkeypatch.setattr(agent, "agent_id", lambda: "me")
+    monkeypatch.setattr(agent, "utcnow", lambda: NOW)
+    calls = []
+    monkeypatch.setattr(agent, "cmd_claim", lambda args: calls.append(args) or 0)
+    assert agent.cmd_heartbeat(agent.build_parser().parse_args(["heartbeat", "42"])) == 0
+    assert calls[0].phase == "work" and calls[0].files == "src/hot.py"
