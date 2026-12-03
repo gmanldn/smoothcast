@@ -2,29 +2,20 @@
 from __future__ import annotations
 
 import guest_messages
-import media_names
-import pathlib
 import time
 from concurrent.futures import TimeoutError as FutureTimeoutError
 
-import action_state
-import castctl
 import entry_name
-import state_labels
 import lan_interfaces
 from portal_errors import PortalRequestError
 import portal_status
-import recovery_view
+import portal_status_view
 import portal_commands
 import portal_dispatch
 import portal_host_ops
-import portal_picture
 import portal_service
-import portal_tracks
-import portal_track_choices
 import settings
 import peer_discovery_ui
-import network_activity
 import task_runtime
 from config_persistence import save_config
 
@@ -299,96 +290,7 @@ class PortalController:
                 raise PortalRequestError(400, "Invalid command envelope")
             return portal_commands.run_mutation(w, fence, envelope)
         if operation == "status":
-            position, duration = w._portal_timing()
-            title = w.np_title.get_text()
-            if not title and w.now_playing:
-                # A release filename is never a title: show what a person would call the film.
-                name = pathlib.Path(w.now_playing).name
-                title = media_names.clean_title(name) or name
-            queue = w._portal_queue_status()
-            volume = castctl.volume_percent(w.device_info)
-            active = bool(w.session is not None or w.external)
-            can_seek = bool(active and w.session is not None and not w.busy
-                            and not w.external and w.tracker.known)
-            feedback = getattr(w, "_cast_feedback", None)
-            media = getattr(w, "media", None) if active and not w.external else None
-            session_state = getattr(w.session, "state", None) if w.session is not None else None
-            media_matches = bool(media is not None and session_state is not None
-                                 and str(getattr(media, "path", "")) == session_state.file)
-            fence = getattr(w, "_portal_fence", None)
-            track_generation = fence.snapshot()[0] if fence is not None else ""
-            media_key = str(getattr(media, "path", "")) if media is not None else ""
-            raw_audio_tracks = portal_tracks.audio_tracks(media, media_matches)
-            can_select_audio_track = bool(
-                raw_audio_tracks and action_state.can_select_audio_track(
-                    w.session, w.external, w.busy, media))
-            raw_subtitle_tracks = portal_tracks.subtitle_tracks(media, media_matches)
-            can_select_subtitle_track = bool(
-                raw_subtitle_tracks and action_state.can_select_subtitle_track(
-                    w.session, w.external, w.busy, media))
-            track_set = portal_track_choices.choices(
-                media, media_matches, media_key=media_key, generation=track_generation,
-                audio_selected=(getattr(session_state, "audio_track_index", -1)
-                                if session_state is not None else -1),
-                subtitle_selected=(getattr(session_state, "embedded_subtitle_index", -1)
-                                   if session_state is not None else -1))
-            picture, picture_bounds, can_adjust_picture = portal_picture.picture_state(
-                w, media, media_matches)
-            kind = ("video" if getattr(media, "has_video", False) else
-                    "audio" if getattr(media, "is_audio_only", False) else "")
-            can_delay_subtitles, can_toggle_subtitles = portal_commands.subtitle_capabilities(w)
-            can_adjust_audio_delay, _audio_delay_ms = portal_commands.audio_sync_capabilities(w)
-            state = {
-                "can_adjust_audio_delay": can_adjust_audio_delay,
-                "can_delay_subtitles": can_delay_subtitles,
-                "can_toggle_subtitles": can_toggle_subtitles,
-                "cast_feedback": feedback if feedback and feedback.get("receiver") == w._device() else None,
-                "title": title, "receiver": w._device(), "state": w.device_state,
-                "state_label": state_labels.present(w.device_state).label,
-                "state_short": state_labels.present(w.device_state).short,
-                "state_description": state_labels.present(w.device_state).accessible,
-                "state_icon": state_labels.present(w.device_state).icon,
-                "position": position, "duration": duration, "media_kind": kind,
-                # Source seconds per wall second. The tracker is authoritative,
-                # not HLS segment timestamps or a browser-side playback guess.
-                "rate": (w.tracker.rate
-                         if 0.05 <= w.tracker.rate <= 4.0 else 1.0),
-                "volume": volume,
-                "queue": queue, "queue_total": len(w.queue),
-                "queue_revision": w._portal_observe_queue(),
-                "library_copies": w._portal_copy_status(),
-                "active": active, "busy": bool(w.busy),
-                "recovery": recovery_view.view(
-                    getattr(getattr(w, "_stream_watchdog", None), "status", lambda: None)()),
-                "preparing": bool(w.busy and getattr(w, "_dlna_cancel", None) is not None),
-                "can_stop": action_state.can_stop(
-                    w.device_state, w.session, w.external, None,
-                    w.busy, getattr(w, "_dlna_cancel", None),
-                    restart_pending=getattr(w, "_restart_token", None) is not None),
-                "can_play_pause": active and action_state.can_play_pause(
-                    w.device_state, w.session, w.external, None, w.busy),
-                "can_seek": can_seek,
-                "audio_tracks": track_set["audio"],
-                "selected_audio_track": next((t["id"] for t in track_set["audio"] if t["selected"]), "off"),
-                "can_select_audio_track": can_select_audio_track,
-                "subtitle_tracks": track_set["subtitle"],
-                "selected_subtitle_track": next((t["id"] for t in track_set["subtitle"] if t["selected"]), "off"),
-                "can_select_subtitle_track": can_select_subtitle_track,
-                "picture": picture,
-                "picture_bounds": picture_bounds,
-                "can_adjust_picture": can_adjust_picture,
-                "music_autogain": settings.AudioSettings.from_config(w.cfg).music_autogain,
-                "accent": settings.AppearanceSettings.from_config(w.cfg).accent,
-                "network_activity": network_activity.portal_entries(
-                    getattr(w, "_network_activity_entries", []),
-                    w._device_host(w._device()),
-                    getattr(w, "_network_activity_updated", None),
-                ),
-            }
-            fence = getattr(w, "_portal_fence", None)
-            if fence is not None:
-                state["session_id"], state["revision"], _owner = fence.snapshot()
-            return state
+            return portal_status_view.build(w, title=w.np_title.get_text())
         handled = w._portal_queue_action(operation, payload)
         if handled is not None:
             return handled
