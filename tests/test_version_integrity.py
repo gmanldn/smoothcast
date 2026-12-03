@@ -131,6 +131,21 @@ class CanonicalVersionTests(unittest.TestCase):
         self.assertIsNone(version.parse_version_text("def bad(:\n"))
         self.assertIsNone(version.parse_version_text("MAJOR = 1\nMINOR = 2\n"))
 
+    def test_candidate_version_parser_fails_closed_on_hostile_input(self):
+        deep = "MAJOR = 1\nMINOR = 2\nPATCH = 3\nx = " + "(" * 200_000 + "1" + ")" * 200_000 + "\n"
+        nested = "MAJOR = 1\nMINOR = 2\nPATCH = 3\nx = " + "-" * 200_000 + "1\n"
+        for hostile in (deep, nested, "MAJOR = 1\x00\n", b"MAJOR = \xff\xfe\n"):
+            with self.subTest(kind=type(hostile).__name__, size=len(hostile)):
+                self.assertIsNone(version.parse_version_text(hostile))
+        for exc in (RecursionError, MemoryError, UnicodeDecodeError("utf-8", b"", 0, 1, "x")):
+            with self.subTest(exc=type(exc).__name__):
+                original = version.ast.parse
+                version.ast.parse = lambda *_a, _e=exc, **_k: (_ for _ in ()).throw(_e)
+                try:
+                    self.assertIsNone(version.parse_version_text("MAJOR = 1\n"))
+                finally:
+                    version.ast.parse = original
+
     def test_candidate_version_rejects_shadowed_and_mutated_components(self):
         base = "MAJOR = 2\nMINOR = 3\nPATCH = 4\n"
         for extra in (
