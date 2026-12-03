@@ -69,6 +69,8 @@ control. The gap list is empty when the web UI can replace the native window.
   (`rotation`, `audio`, `audio_loudness`, `audio_gain`); `#musicAutogain` is the
   shared music normalisation switch. `tests/test_web_desktop_parity.py` asserts each is a
   writable control (#2094).
+- Sleep timer fade-out length (`sleep_fade_seconds`, 0–600 s, 0 off) is a host-only
+  Settings control (Queue behaviour group), no longer a read-only computer-only row (#2094).
 - Settings export (plain files) and Jellyfin/Plex/Kodi watched-state import are host-only
   controls in the Settings pane (`#hostExportRun`, `#hostImportPreview`; `GET /api/export`,
   `POST /api/import`, `src/portal_host_transfer_panel.py`). Import previews before it applies.
