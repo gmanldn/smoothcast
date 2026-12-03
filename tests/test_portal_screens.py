@@ -622,3 +622,14 @@ def test_hundreds_of_concurrent_commands_keep_sequence_unique(registry):
     seqs = [o["seq"] for o in live.orders]
     assert seqs == sorted(seqs) and len(set(seqs)) == len(seqs)
     assert len(seqs) <= screens.MAX_PENDING_ORDERS
+
+
+def test_oversized_integers_clamp_or_reject_instead_of_overflowing(registry):
+    screen = make(registry)
+    assert screens._number(10**400) == screens.MAX_POSITION
+    assert screens._number(-(10**400)) is None
+    assert registry.command(screen.id, "seek", value=10**400)["ok"]
+    with pytest.raises(screens.ScreenError) as error:
+        registry.command(screen.id, "seek", value=-(10**400))
+    assert error.value.status == 400
+    assert registry.report(screen.id, "k1", {"state": "playing", "position": 10**400})

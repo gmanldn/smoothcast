@@ -147,7 +147,10 @@ def clean_capabilities(value: object) -> frozenset[str]:
 def _number(value: object, upper: float = MAX_POSITION) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    number = float(value)
+    try:
+        number = float(value)
+    except OverflowError:  # an oversized JSON integer: clamp, or reject if negative
+        return float(upper) if value > 0 else None
     if not math.isfinite(number) or number < 0:
         return None
     return min(number, upper)
