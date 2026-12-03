@@ -93,3 +93,45 @@ def test_module_level_skip_is_kept_under_its_module_and_still_refuses_a_required
                     encoding="utf-8")
     with pytest.raises(E.EvidenceError, match="no identity"):
         E.load_report(file)
+
+
+def test_shared_archive_cache_reuses_only_digest_verified_evidence(tmp_path, monkeypatch):
+    import hashlib
+    import io
+    import json
+    import sys
+    import zipfile
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("regression-results.xml",
+                         '<testsuite><testcase classname="tests.test_core" name="test_example"/></testsuite>')
+    data = buffer.getvalue()
+    digest = hashlib.sha256(data).hexdigest()
+    sha = "a" * 40
+    entries = [{"name": f"regressions-{sha}-{runner}", "id": i + 1,
+                "digest": f"sha256:{digest}", "expired": False, "size_in_bytes": len(data),
+                "workflow_run": {"id": 10, "head_sha": sha}}
+               for i, runner in enumerate(E.PLATFORMS.values())]
+    downloads = []
+
+    def run(args, **kwargs):
+        if "/artifacts?" in args[2]:
+            return SimpleNamespace(returncode=0, stdout=json.dumps(
+                {"total_count": len(entries), "artifacts": entries}))
+        downloads.append(args[2])
+        kwargs["stdout"].write(data)
+        return SimpleNamespace(returncode=0)
+
+    for _ in range(2):
+        result = E.fetch_reports("gmanldn/smoothcast", sha, 10, run=run, cache_dir=tmp_path)
+        assert E.check(result, "tests/test_core.py::test_example").count("passed") == 3
+    assert len(downloads) == 1  # identical archives share a digest
+    (tmp_path / f"{digest}.zip").write_bytes(b"corrupt")
+    E.fetch_reports("gmanldn/smoothcast", sha, 10, run=run, cache_dir=tmp_path)
+    assert len(downloads) == 2
+    entries[0]["expired"] = True
+    with pytest.raises(E.EvidenceError, match="expired"):
+        E.fetch_reports("gmanldn/smoothcast", sha, 10, run=run, cache_dir=tmp_path)
+    assert len(downloads) == 2
