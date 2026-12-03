@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import importlib.util
+import re
 import sys
 from pathlib import Path
 
@@ -79,6 +80,16 @@ def test_the_gate_runs_the_existing_browser_suites_too():
     assert files[0].startswith("tests/test_major_browser_journeys")
     for suite in smoke.EXISTING_BROWSER_SUITES:
         assert suite in files and (ROOT / suite).is_file(), suite
+
+
+def test_every_playwright_suite_is_in_the_major_gate():
+    """A new real-browser test file cannot silently stay outside the MAJOR gate."""
+    driving = {str(path.relative_to(ROOT).as_posix()) for path in ROOT.glob("tests/test_*.py")
+               if re.search(r"^\s*(from|import) playwright\b",
+                            path.read_text(encoding="utf-8"), re.MULTILINE)}
+    assert driving, "no Playwright-driven suites found; the scan is broken"
+    missing = driving - set(smoke.gate_files())
+    assert not missing, f"add to EXISTING_BROWSER_SUITES: {sorted(missing)}"
 
 
 class _Run:
