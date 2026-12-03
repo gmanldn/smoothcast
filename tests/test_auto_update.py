@@ -21,9 +21,11 @@ def gate(**kw):
 
 
 def test_flip_gate_allows_only_when_safe():
-    assert gate() == "flip"
-    assert gate(playback=True, handoff_ok=True) == "flip"
+    # #2438: a running GUI is never bounced automatically, even when a handoff is possible.
+    assert gate() == "wait"
+    assert gate(playback=True, handoff_ok=True) == "wait"
     assert gate(playback=True, handoff_ok=False) == "wait"
+    assert "press Update" in A.decide_flip(**GOOD)[1]
     assert gate(transfers=True) == "wait" and gate(transfers=None) == "wait"
     assert gate(primaries=2) == "wait"
     assert gate(primaries=0) == "start" and gate(primaries=0, playback=True) == "wait"
@@ -299,7 +301,7 @@ def test_transfers_busy_uses_recent_partial_files(tmp_path):
 
 def _cycle(tmp_path, *, tip=TIP, facts=None, stage_error=False, enabled=True, verdict=True, probe=True):
     log, events = [], []
-    f = dict(running_commit="b" * 40, primaries=1, playback=False, handoff_ok=False, transfers=False)
+    f = dict(running_commit="b" * 40, primaries=0, playback=False, handoff_ok=False, transfers=False)
     f.update(facts or {})
 
     def stage(root, t):
@@ -316,9 +318,16 @@ def _cycle(tmp_path, *, tip=TIP, facts=None, stage_error=False, enabled=True, ve
     return action, events, log
 
 
-def test_cycle_flips_when_safe_and_stages_first(tmp_path):
+def test_cycle_installs_when_nothing_runs_and_stages_first(tmp_path):
     action, events, _ = _cycle(tmp_path)
-    assert action == "flip" and [e[0] for e in events] == ["stage", "flip"]
+    assert action == "start" and [e[0] for e in events] == ["stage", "apply"]
+
+
+def test_cycle_never_bounces_a_running_gui(tmp_path):
+    # #2438: with SmoothCast open the cycle stages and waits for the user's Update press.
+    action, events, log = _cycle(tmp_path, facts={"primaries": 1})
+    assert action == "wait" and [e[0] for e in events] == ["stage"]
+    assert any("press Update" in line for line in log)
 
 
 def test_cycle_never_activates_without_exact_sha_green(tmp_path):
@@ -363,7 +372,7 @@ def test_cycle_does_not_retry_a_rolled_back_tip_until_develop_advances(tmp_path)
     assert any("waiting for a newer revision" in line for line in log)
 
     action, events, _ = _cycle(tmp_path, tip="c" * 40, facts=failed)
-    assert action == "flip" and [event[0] for event in events] == ["stage", "flip"]
+    assert action == "start" and [event[0] for event in events] == ["stage", "apply"]
 
 
 def test_disabled_consent_skips_host_facts_and_network_check(tmp_path):
@@ -684,12 +693,12 @@ def test_background_work_runs_below_normal_priority():
 # Regression: the service must not confuse files on disk with the live primary.
 def test_current_disk_does_not_hide_stale_running_build(tmp_path):
     action, events, _ = _cycle(tmp_path, facts={"installed_commit": TIP})
-    assert action == "flip" and events[-1] == ("flip", TIP)
+    assert action == "start" and events[-1] == ("apply", TIP)
 
 
 def test_unknown_live_identity_is_not_reported_current(tmp_path):
     action, events, _ = _cycle(tmp_path, facts={"running_commit": None, "installed_commit": TIP})
-    assert action == "flip" and events[-1] == ("flip", TIP)
+    assert action == "start" and events[-1] == ("apply", TIP)
 
 
 def test_quit_timeout_clears_intent_and_never_installs(monkeypatch, tmp_path):
@@ -1579,7 +1588,7 @@ def test_automatic_cycle_does_not_retry_exact_rolled_back_build(tmp_path):
         assert action == "wait" and events == []
         assert any("rollback" in message for message in messages)
     action, events, _ = _cycle(tmp_path, tip="c" * 40)
-    assert action == "flip" and [event[0] for event in events] == ["stage", "flip"]
+    assert action == "start" and [event[0] for event in events] == ["stage", "apply"]
 
 
 def test_automatic_cycle_defers_if_activation_journal_is_corrupt(tmp_path):

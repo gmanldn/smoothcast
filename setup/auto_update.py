@@ -603,7 +603,11 @@ def transfers_busy(roots, *, now: float | None = None, quiet_s: float = QUIET_S)
 def decide_flip(*, installed: bool, enabled: bool, running_commit: str | None, staged_commit: str | None,
                 primaries: int, playback: bool, handoff_ok: bool,
                 transfers: bool | None, qualified: bool = False) -> tuple[str, str]:
-    """Pure gate: (action, message). Actions: none | wait | start | flip. Unknown facts fail closed."""
+    """Pure gate: (action, message). Actions: none | wait | start. Unknown facts fail closed.
+
+    ``flip`` (automatic handoff of a running GUI) is no longer returned (#2438);
+    ``run_once`` keeps handling it for the manual path and older callers.
+    """
     # The staged restart_scope is informational only until #1976; it never affects this decision.
     if not installed:
         return "none", "Not an installed build; it updates through its checkout."
@@ -622,9 +626,9 @@ def decide_flip(*, installed: bool, enabled: bool, running_commit: str | None, s
             "start", f"Installing {staged_commit[:12]}; nothing is running.")
     if primaries != 1:
         return "wait", "Update staged; more than one SmoothCast is running."
-    if playback and not handoff_ok:
-        return "wait", "Update staged; waiting for the playback session to finish."
-    return "flip", f"Switching to {staged_commit[:12]}; playback is preserved."
+    # Owner ruling (#1973, #2438): the automatic cycle never bounces a running
+    # GUI. The user's Update press restarts into the staged build (manual path).
+    return "wait", f"Update {staged_commit[:12]} staged; press Update in SmoothCast to restart into it."
 
 
 # ---- one automatic cycle -------------------------------------------------------------------
