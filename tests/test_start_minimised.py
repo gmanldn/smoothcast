@@ -116,3 +116,7 @@ def test_open_web_ui_prints_url_and_survives_a_broken_browser(capsys):
 
     assert web_launch.open_web_ui("http://h/", opener=broken) is False
     assert "http://h/" in capsys.readouterr().err
+
+
+def test_web_flag_is_a_noop_alias_of_the_default():
+    assert start_minimised.intent(["--web"], window_exists=False, env={}) == "web"
