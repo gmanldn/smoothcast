@@ -105,3 +105,43 @@ def test_cli_exit_codes(tmp_path, monkeypatch):
     assert pb.main(["--slots", "1", "--", sys.executable, "-c", "raise SystemExit(0)"]) == 0
     assert pb.main(["--slots", "1", "--timeout", "1", "--", sys.executable, "-c",
                     "import time;time.sleep(30)"]) == 124
+
+
+def test_forty_workers_never_exceed_slots_and_none_starve(tmp_path):
+    import threading
+
+    slots, workers = 4, 40
+    lock, state = threading.Lock(), {"now": 0, "peak": 0, "done": 0}
+    errors: list[BaseException] = []
+
+    def work():
+        try:
+            with pb.acquire(slots, 60, tmp_path):
+                with lock:
+                    state["now"] += 1
+                    state["peak"] = max(state["peak"], state["now"])
+                time.sleep(0.01)
+                with lock:
+                    state["now"] -= 1
+                    state["done"] += 1
+        except BaseException as exc:  # noqa: BLE001 - surfaced below
+            errors.append(exc)
+
+    threads = [threading.Thread(target=work) for _ in range(workers)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(90)
+    assert not errors
+    assert state["done"] == workers
+    assert 1 <= state["peak"] <= slots
+
+
+def test_cancelled_waiter_leaves_pool_usable(tmp_path):
+    held = pb.acquire(1, 0, tmp_path)
+    with pytest.raises(pb.BudgetWaitExceeded):
+        pb.acquire(1, 0.1, tmp_path)  # a waiter that gives up must not leak a lock
+    held.release()
+    again = pb.acquire(1, 0, tmp_path)
+    assert again.index == 0
+    again.release()
