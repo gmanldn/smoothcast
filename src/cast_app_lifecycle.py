@@ -17,6 +17,7 @@ import demo_mode
 import error_banner_ui
 import error_log
 import paths
+import store
 import version
 
 
@@ -118,21 +119,11 @@ class AppLifecycleMixin:
         commit = version.RUNNING_REVISION
         if not path or not commit:
             return
-        tmp = f"{path}.{os.getpid()}.tmp"
         try:
-            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-            with os.fdopen(fd, "w", encoding="ascii") as out:
-                out.write(commit)
-                out.flush()
-                os.fsync(out.fileno())
-            # This one-shot launcher receipt is the exact ASCII commit, not
-            # JSON state; Store framing would make acknowledgement fail.
-            os.replace(tmp, path)
-        except OSError:
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
+            # Exact ASCII commit, not JSON state: Store framing would make
+            # acknowledgement fail, so use the shared byte-exact atomic write.
+            store.replace_bytes(path, commit.encode("ascii"))
+        except (OSError, UnicodeError):
             return
         self._record_activation_success(commit)
 

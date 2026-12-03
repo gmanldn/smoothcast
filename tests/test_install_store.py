@@ -280,6 +280,7 @@ def test_confirmed_switch_is_recorded_from_the_activation_ready_path(tmp_path, m
     host._publish_activation_ready()
 
     assert ready.read_text(encoding="ascii") == commit
+    assert [p.name for p in tmp_path.iterdir() if p.name.endswith(".tmp")] == []
     state = install_store.installed_state(target)
     assert state["installed_revision"] == commit
     assert state["last_successful_activation_at"]
