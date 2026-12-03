@@ -54,6 +54,7 @@ import portal_screen_page
 import portal_media
 import portal_mesh_http
 import portal_update_http
+import portal_pwa
 import portal_mesh_panel
 import portal_network_panel
 import portal_pool
@@ -191,6 +192,7 @@ def _page(*, room_name: object = None, pin_required: bool | None = None) -> byte
     markup = markup.replace("<!--SC_NETWORK_PANEL-->", portal_network_panel.panel_html(), 1)
     markup = markup.replace(dashboard_close, portal_screen_page.panel_html()
                             + portal_pool_panel.panel_html() + dashboard_close, 1)
+    markup = markup.replace("</head><body>", portal_pwa.REGISTER_HEAD + "</head><body>", 1)
     markup = (markup.replace("__SC_BUILD__", page_build())
             .replace("__SC_VERSION__", version.identity_label())
             .replace("<!--SC_DEMO-->", _demo_badge())
@@ -847,7 +849,7 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Content-Security-Policy",
                          "default-src 'self'; style-src 'unsafe-inline'; "
-                         "script-src 'unsafe-inline'; connect-src 'self'; "
+                         "script-src 'unsafe-inline'; worker-src 'self'; connect-src 'self'; "
                          "base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
         if cookie:
             self.send_header("Set-Cookie", cookie)
@@ -1403,6 +1405,8 @@ class _Handler(BaseHTTPRequestHandler):
             handler = self._PUBLIC_GET.get(public.handler)
             if handler is not None:
                 return handler(self)
+        if portal_pwa.route(self, "GET", path):
+            return
         if portal_browser_ranges.route(self, "GET", path):
             return
         if portal_screens_http.route(self, "GET", path):

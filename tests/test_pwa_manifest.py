@@ -29,4 +29,4 @@ def test_install_offer_requires_secure_https_lan_and_explains_otherwise():
 
 def test_service_worker_excludes_api_and_uses_allowlist_only():
     js = pw.service_worker()
-    assert "/static/app.js" in js and "/api/" not in js and "u.search" in js and "caches.delete" in js
+    assert "/offline.html" in js and "/api/" not in js and "u.search" in js and "caches.delete" in js
