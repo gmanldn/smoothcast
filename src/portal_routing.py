@@ -61,7 +61,7 @@ ROUTES: tuple[Route, ...] = (
     _put("/api/browser-source/", "browser_range_reply", prefix=True, throttle="upload", body_schema="none"),
     _post("/api/login", "login", auth=False, csrf=False, body_schema="Login"),
     _post("/api/uploads/target", "upload_target", throttle="upload", body_schema="none"),
-    _post("/api/uploads/announce", "upload_announce", throttle="upload", body_schema="debt"),
+    _post("/api/uploads/announce", "upload_announce", throttle="upload", body_schema="UploadAnnounce"),
     _post("/api/uploads", "upload", throttle="upload", body_schema="UploadStart"),
     _post("/api/search/magnets", "search_magnets", throttle="mutation", body_schema="MagnetSearch"),
     _post("/api/search/youtube", "search_youtube", throttle="mutation", body_schema="YouTubeSearch"),

@@ -340,6 +340,32 @@
         ],
         "type": "object"
       },
+      "UploadAnnounce": {
+        "properties": {
+          "files": {
+            "items": {
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "queue": {
+                  "type": "boolean"
+                },
+                "size": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "files"
+        ],
+        "type": "object"
+      },
       "UploadStart": {
         "properties": {
           "name": {
@@ -2333,6 +2359,84 @@
           }
         ],
         "summary": "Start a resumable upload",
+        "tags": [
+          "uploads"
+        ]
+      }
+    },
+    "/api/uploads/announce": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UploadAnnounce"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "csrf": []
+          }
+        ],
+        "summary": "Announce a browser file batch before its bytes upload",
+        "tags": [
+          "uploads"
+        ]
+      }
+    },
+    "/api/uploads/target": {
+      "post": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "csrf": []
+          }
+        ],
+        "summary": "Pick the receiver an upload will cast to",
         "tags": [
           "uploads"
         ]
