@@ -22,7 +22,7 @@ ALLOWED = {
     "hls_cache_migration.py": 1,
     "house_fetch.py": 1,
     "link_provision.py": 1,
-    "mesh_acquisition_store.py": 2,
+    "mesh_acquisition_store.py": 1,
     "mesh_acquisition_transfer.py": 1,
     # 1 = the finished-upload rename (a file move, not state). 1 = the queue-upload
     # checkpoint writer, which needs O_NOFOLLOW, short-write handling, a compact ASCII
