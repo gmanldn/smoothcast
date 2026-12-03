@@ -23,7 +23,6 @@ KNOWN: dict[str, set[str]] = {
     "frozen_entry": {"cli"},
     "portal_host_folders": {"cast_widgets"},
     "portal_host_playback": {"cast_widgets"},
-    "room_checkpoint_ui": {"cast_widgets"},
 }
 
 
