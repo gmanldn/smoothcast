@@ -26,6 +26,7 @@ import early_cast_policy
 import growing_http
 import media_catalogue
 import room_checkpoint
+import store
 
 # Larger HTTP chunks amortise request and sync costs while 64 KiB reads keep RAM bounded.
 # Coalesced durable checkpoint: fsync every N bytes or T seconds instead of per chunk.
@@ -546,8 +547,12 @@ class UploadManager:
             os.close(fd)
 
     def _remove_metadata(self, upload_id: str) -> None:
-        for path in (self._metadata_path(upload_id),
-                     self.root / f".{upload_id}.upload.tmp"):
+        paths_ = [self._metadata_path(upload_id), self.root / f".{upload_id}.upload.tmp"]
+        try:
+            paths_.extend(self.root.glob(f".{upload_id}{_UPLOAD_META_SUFFIX}-*.tmp"))
+        except OSError:
+            pass
+        for path in paths_:
             try:
                 path.unlink(missing_ok=True)
             except OSError:
@@ -571,29 +576,14 @@ class UploadManager:
             "batch_total": upload.batch_total,
         }
         raw = json.dumps(metadata, separators=(",", ":"), ensure_ascii=True).encode("ascii")
-        temp = self.root / f".{upload.upload_id}.upload.tmp"
-        target = self._metadata_path(upload.upload_id)
-        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0) | _O_BINARY
-        fd = os.open(temp, flags, 0o600)
-        try:
-            if hasattr(os, "fchmod"):
-                os.fchmod(fd, 0o600)
-            view = memoryview(raw)
-            while view:
-                written = os.write(fd, view)
-                if written <= 0:
-                    raise OSError("short write while storing upload checkpoint")
-                view = view[written:]
-            os.fsync(fd)
-        finally:
-            os.close(fd)
-        os.replace(temp, target)
+        store.replace_bytes(self._metadata_path(upload.upload_id), raw)
         self._sync_directory()
 
     def _recover_uploads(self) -> None:
         """Recover uploads at their durable checkpoint without replaying playback intent."""
         try:
-            for temp in self.root.glob(".*.upload.tmp"):
+            for temp in (*self.root.glob(".*.upload.tmp"),
+                         *self.root.glob(f".*{_UPLOAD_META_SUFFIX}-*.tmp")):
                 if temp.is_symlink() or temp.is_file():
                     temp.unlink(missing_ok=True)
             metadata_paths = tuple(self.root.glob(f"*{_UPLOAD_META_SUFFIX}"))
