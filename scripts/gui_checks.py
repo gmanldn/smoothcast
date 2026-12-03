@@ -128,6 +128,37 @@ def _demo_runtime(stack, env: dict[str, str], holder: dict, *, refuse_load: bool
     env["SMOOTHCAST_DEMO_MEDIA"] = str(runtime.session.media_dir)
 
 
+def subtitle_smoke_checks(root: Path, name: str = "subtitle-smoke") -> list[tuple[str, str, bool, str]]:
+    """Headless sidecar and embedded subtitle handling; no GUI, display or receiver."""
+    sys.path.insert(0, str(ROOT / "src"))
+    import streamer
+    import subtitle_encoding
+    root.mkdir(parents=True, exist_ok=True)
+    video = root / "Film.mkv"
+    video.write_bytes(b"")
+    (root / "Film2.srt").write_text("1\n00:00:00,000 --> 00:00:01,000\nwrong\n", encoding="utf-8")
+    caption = "1\n00:00:00,000 --> 00:00:01,000\nCaf\u00e9\n"
+    (root / "Film.en.srt").write_bytes(caption.encode("cp1252"))
+    found = streamer.find_subtitles(video)
+    staged_ok, detail = False, "no sidecar"
+    if found is not None:
+        staged, codec = subtitle_encoding.stage_srt(found, root / "staged.srt")
+        staged_ok = staged.read_text(encoding="utf-8") == caption
+        detail = f"{found.name} as {codec}"
+    text = streamer.SubtitleTrack(index=0, codec="subrip", language="en")
+    image = streamer.SubtitleTrack(index=1, codec="hdmv_pgs_subtitle")
+    odd = streamer.SubtitleTrack(index=2, codec="mystery")
+    media = type("Media", (), {"path": str(video), "subtitle_tracks": [text, image, odd]})()
+    pick = streamer.preferred_embedded_subtitle
+    return [
+        (name, "sidecar matches only this film and stages as UTF-8",
+         found is not None and found.name == "Film.en.srt" and staged_ok, detail),
+        (name, "embedded text and image tracks select; unknown format is refused",
+         pick(media, 0) is text and pick(media, 1) is image and pick(media, 2) is None,
+         "0,1 selectable; 2 refused"),
+    ]
+
+
 def run_scenario(name: str) -> tuple[int, list[tuple[str, str, bool, str]]]:
     scratch = Path(tempfile.mkdtemp(prefix="smoothcast-guicheck-"))
     demo = name in ("demo-journey", "demo-journey-keys", "demo-failed-receiver")
