@@ -92,7 +92,11 @@ def _read_receipt(path: Path | None) -> dict | None:
     finally:
         if fd is not None:
             os.close(fd)
-    return {"target": target, "phase": phase, "at": at}
+    result = {"target": target, "phase": phase, "at": at}
+    previous = data.get("from")
+    if isinstance(previous, str) and re.fullmatch(r"[0-9a-f]{40}", previous):
+        result["from"] = previous
+    return result
 
 
 def acknowledged_activation() -> tuple[str, float] | None:
@@ -120,14 +124,18 @@ def manual_attempt_report(path: Path | None, running: str | None = None,
     fixed label and never leaks file paths, logs or exception text. ``activation``
     is the last acknowledged ``(revision, epoch)``: when the running build was
     activated after the attempt and is not its target, the install has moved on
-    and the old outcome is no longer news (#2368).
+    and the old outcome is no longer news (#2368). A fallback relaunch of the
+    build that was running when the attempt began (recorded as ``from``) does not
+    count as moving on, and a receipt without ``from`` is never hidden: a failure
+    stays visible unless it is provably superseded (#2417).
     """
     receipt = _read_receipt(path)
     if receipt is None:
         return None
     target, phase, at = receipt["target"], receipt["phase"], receipt["at"]
-    if (running is not None and running != target and activation is not None
-            and activation[0] == running and activation[1] > at):
+    previous = receipt.get("from")
+    if (running is not None and running != target and previous is not None and running != previous
+            and activation is not None and activation[0] == running and activation[1] > at):
         return None
     # Avoid platform-dependent C timestamp limits (notably Windows).
     when = (datetime(1970, 1, 1, tzinfo=timezone.utc) + timedelta(seconds=at)).strftime(
