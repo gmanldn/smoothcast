@@ -86,7 +86,6 @@
   "test_sparse_thumbnail_cache.py",
   "test_stable_portal_port.py",
   "test_stale_runtime_notice.py",
-  "test_start_confirmation.py",
   "test_startup_cleanup.py",
   "test_stop_acknowledgement.py",
   "test_stream_watchdog.py",
