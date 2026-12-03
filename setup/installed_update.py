@@ -41,15 +41,24 @@ def _keep_current(reason: str) -> int:
 def refresh(installed: Path, target: str, running) -> int:
     """Run the installed updater; never let the invoking checkout source an update."""
     os.environ.pop("SMOOTHCAST_LAUNCH_SOURCE", None)
-    if (target != "linux" or not Path("/proc/self/cmdline").is_file() or running()):
+    if target != "linux" or not Path("/proc/self/cmdline").is_file():
         return 0
-    installed = Path(installed).resolve()
+    try:
+        if running():
+            return 0
+        installed = Path(installed).resolve()
+    except (OSError, RuntimeError, ValueError, TypeError) as exc:
+        return _keep_current(f"update precheck failed ({type(exc).__name__})")
     setup, source = installed / "setup", installed / "src"
     updater = setup / "auto_update.py"
     python = next((path for path in (installed / ".venv/bin/python",
                                      installed / ".venv/bin/python3")
                    if path.is_file()), None)
-    if updater.is_symlink() or not updater.is_file() or python is None:
+    try:
+        unavailable = updater.is_symlink() or not updater.is_file() or python is None
+    except (OSError, ValueError):
+        unavailable = True
+    if unavailable:
         return _keep_current("installed remote updater unavailable")
 
     env = _installed_env(setup, source)
