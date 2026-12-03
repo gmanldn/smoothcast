@@ -19,6 +19,7 @@ import time
 
 import mesh_model
 from mesh_rpc import MAX_RPC_BYTES, RETRYABLE_BUSY
+from mesh_rpc_timing import HandlerTimes
 from mesh_udp import MeshLoop
 import task_runtime
 
@@ -96,6 +97,11 @@ class HttpRpc:
         self._client_scopes: dict[Future, task_runtime.Scope] = {}
         self._pending_client_scopes: set[task_runtime.Scope] = set()
         self._closed = False
+        # How long an admitted request waits before it runs, per lane (#1230). Urgent is the
+        # reserved probe lane; routine shares the loop with everything else.
+        self.queue_delay = HandlerTimes()
+        self.queue_delay.track("urgent")
+        self.queue_delay.track("routine")
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -172,10 +178,13 @@ class HttpRpc:
             raise _InboundBusy()
         done = threading.Event()
         box: list[bytes | None] = []
-        deadline = time.monotonic() + SERVE_TIMEOUT_S
+        queued_at = time.monotonic()
+        deadline = queued_at + SERVE_TIMEOUT_S
+        lane = "urgent" if probe else "routine"
 
         def run() -> None:
             try:
+                self.queue_delay.note(lane, time.monotonic() - queued_at)
                 # A queued RPC must not mutate a retired generation or run
                 # after the caller has already timed out.
                 if self._closed or time.monotonic() >= deadline:
