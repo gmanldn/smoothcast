@@ -14,7 +14,6 @@ from dataclasses import dataclass
 import hashlib
 from http.client import HTTPConnection, HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-import ipaddress
 import logging
 import math
 import os
