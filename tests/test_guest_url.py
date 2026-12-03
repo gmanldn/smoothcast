@@ -48,3 +48,15 @@ def test_guest_url_and_link_egress_agree_on_public_addresses():
     import link_egress
     for text in ("8.8.8.8", "1.1.1.1", "10.0.0.1", "127.0.0.1", "169.254.169.254", "100.64.0.1", "2606:4700::1111", "fc00::1", "::1"):
         assert guest_url._addr_ok(ipaddress.ip_address(text)) is link_egress.is_public_address(text)
+
+
+def test_redirect_bounds_match_the_egress_policy():
+    import link_egress
+    assert gu.MAX_BYTES == link_egress.MAX_TUNNEL_BYTES
+    ok = ["8.8.8.8"]
+    assert gu.redirect_target("https://a.example/x", "/y.mp3", 0, ok) == ("https://a.example/y.mp3", "")
+    assert gu.redirect_target("https://a.example/x", "/y", gu.MAX_REDIRECTS, ok)[0] is None
+    assert gu.redirect_target("https://a.example/x", "http://b.example/y", 0, ok)[0] is None
+    assert gu.redirect_target("http://a.example/x", "http://127.0.0.1/y", 0, ok)[0] is None
+    assert gu.redirect_target("http://a.example/x", "http://b.example/y", 0, ["10.0.0.1"])[0] is None
+    assert gu.redirect_target("http://a.example/x", "file:///etc/passwd", 0, ok)[0] is None
