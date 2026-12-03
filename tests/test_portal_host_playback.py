@@ -163,6 +163,18 @@ def test_playlist_load_adds_only_new_entries_and_save_never_overwrites(tmp_path,
         _call(w, op="playlist_save", folder=str(tmp_path), name="empty")
 
 
+def test_playlist_save_of_unencodable_queue_path_is_a_400_not_a_crash(tmp_path, monkeypatch):
+    import portal_host_folders as hf
+    monkeypatch.setattr(hf.paths, "home", lambda: tmp_path)
+    monkeypatch.setattr(hf, "_MOUNT_ROOTS", ())
+    w, _ = _window()
+    w.queue = ["/films/bad\udc80name.mkv"]
+    with pytest.raises(PortalRequestError) as refused:
+        _call(w, op="playlist_save", folder=str(tmp_path), name="mine")
+    assert refused.value.status == 400
+    assert not (tmp_path / "mine.m3u").exists()
+
+
 def test_playlist_browse_lists_only_playlists(tmp_path, monkeypatch):
     import portal_host_folders as hf
     monkeypatch.setattr(hf.paths, "home", lambda: tmp_path)

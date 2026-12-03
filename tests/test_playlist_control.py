@@ -19,6 +19,15 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class PlaylistTests(unittest.TestCase):
+    def test_save_rejects_unencodable_path_as_playlist_error_and_leaves_no_file(self):
+        with TemporaryDirectory() as folder:
+            base = Path(folder).resolve()
+            playlist = base / "p.m3u"
+            for name in ("bad\ud800name.mp4", "bad\udc80name.mp4"):
+                with self.assertRaises(playlist_control.PlaylistError):
+                    playlist_control.save_playlist(playlist, [str(base / name)])
+            self.assertEqual(list(base.iterdir()), [])
+
     def test_round_trip_preserves_local_track_order(self):
         with TemporaryDirectory() as folder:
             base = Path(folder).resolve()

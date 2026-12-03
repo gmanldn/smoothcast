@@ -65,7 +65,10 @@ def save_playlist(path: Path, items: list[str]) -> None:
     """Atomically save a local M3U playlist so interrupted writes cannot lose it."""
     if not items:
         raise PlaylistError("Queue is empty")
-    path = Path(path).expanduser().resolve()
+    try:
+        path = Path(path).expanduser().resolve()
+    except UnicodeEncodeError:
+        raise PlaylistError("Playlist path cannot be saved as UTF-8 text") from None
     temp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
     entries: list[str] = []
     for item in items:
@@ -73,7 +76,10 @@ def save_playlist(path: Path, items: list[str]) -> None:
         # an unrelated queued item into the exported playlist.
         if any(char in str(item) for char in ("\n", "\r", "\0")):
             raise PlaylistError("Media path contains an invalid line or null character")
-        media = Path(item).expanduser().resolve()
+        try:
+            media = Path(item).expanduser().resolve()
+        except UnicodeEncodeError:
+            raise PlaylistError("Media path cannot be saved as UTF-8 text") from None
         try:
             # Relocating a playlist and its sibling media tree should preserve
             # playback order without hand-editing paths.
@@ -85,7 +91,13 @@ def save_playlist(path: Path, items: list[str]) -> None:
         entries.append(entry)
     data = "#EXTM3U\n" + "".join(entry + "\n" for entry in entries)
     try:
-        temp.write_text(data, encoding="utf-8")
+        # A non-UTF-8 file name reaches here as a lone surrogate; it cannot be written
+        # to a UTF-8 playlist, and must fail as a playlist error, not an uncaught crash.
+        payload = data.encode("utf-8")
+    except UnicodeEncodeError:
+        raise PlaylistError("Media path cannot be saved as UTF-8 text") from None
+    try:
+        temp.write_bytes(payload)
         temp.replace(path)
     except OSError as exc:
         raise PlaylistError(f"Cannot save playlist: {exc}") from exc
