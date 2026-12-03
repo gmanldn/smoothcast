@@ -126,9 +126,10 @@ def test_host_control_choices_and_defaults_match_desktop_preferences():
     )
     html = settings_catalog.host_controls_html()
     for key, descriptor in settings_catalog.HOST_CONTROLS.items():
-        assert cast_widgets.DEFAULTS[key] == descriptor["default"]
-        assert descriptor["title"] in gtk_preferences
-        assert descriptor["description"] in gtk_preferences
+        if not descriptor.get("web_only"):
+            assert cast_widgets.DEFAULTS[key] == descriptor["default"]
+            assert descriptor["title"] in gtk_preferences
+            assert descriptor["description"] in gtk_preferences
         assert descriptor["group"] in {group for page, groups in settings_catalog.PREFERENCES
                                         for group, _summary in groups}
         assert descriptor["apply_timing"]
@@ -329,3 +330,17 @@ def test_checkout_still_selects_checkout_updater(tmp_path, monkeypatch):
     cast_portal_host.PortalHostController(window)._attach_update_runner()
     assert selected == [tmp_path]
     assert window.update_runner is window._portal.server.update_runner
+
+
+def test_language_preferences_are_writable_web_controls():
+    key = "preferred_audio_languages"
+    assert settings_catalog.validate_host_setting(key, "Japanese, en; xx, ja") == (key, ["jpn", "eng", "xx"])
+    assert settings_catalog.validate_host_setting(key, " ") == (key, [])
+    assert settings_catalog.validate_host_setting(
+        "preferred_subtitle_languages", ["en"]) == ("preferred_subtitle_languages", ["eng"])
+    for bad in (5, {"a": 1}, [1], ["en"] * 40):
+        with pytest.raises(settings_catalog.HostSettingError):
+            settings_catalog.validate_host_setting(key, bad)
+    assert settings_catalog.host_setting_values({key: ["eng", 7]})[key] == []
+    html = settings_catalog.host_controls_html()
+    assert 'id="hostSetting-preferred_audio_languages" type="text"' in html
