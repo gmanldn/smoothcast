@@ -3,7 +3,7 @@
 GTK-free and clock-injected. A service is any object with ``start()``, ``healthy()``
 and ``stop()``. ``stop`` runs on a helper thread so a hung service can never hold
 the caller past ``hard_stop``; the service is then abandoned and reported ``stuck``.
-Wiring the portal in is a later slice.
+Wiring the portal in is a later slice; mesh uses ``mesh_supervised.MeshSupervised``.
 """
 from __future__ import annotations
 
