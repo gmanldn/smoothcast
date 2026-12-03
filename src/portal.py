@@ -2198,6 +2198,7 @@ main{max-width:1120px;padding:clamp(12px,3vw,28px)}
 #findPanel .find-list .queue-actions{justify-content:flex-start}
 #findPanel .find-list .queue-actions button{min-height:44px;padding:8px 12px;width:100%}
 #findPanel .find-list .field-hint:empty{display:none}
+#findPanel .find-list .find-group-head{grid-column:1/-1;list-style:none;margin:8px 0 0;font-weight:700;font-size:.9rem;letter-spacing:.02em;color:var(--muted)}
 #findPanel .find-availability{font-weight:650}
 #findPanel #youtubeResultsPanel{box-shadow:none;margin-top:12px}
 #findPanel #libraries{margin-top:16px}
@@ -5986,13 +5987,14 @@ function syncMediaSession(s){
       const response=await post("/api/search/magnets",{q:job.q});
       if(!current())return;
       const results=Array.isArray(response.results)?response.results.slice(0,8):[];
+      const groups={film:[],show:[],music:[],book:[],other:[]};
       for(const result of results){
         if(!result||typeof result.id!=="string"||!/^[a-f0-9]{40}$/.test(result.id))continue;
         const row=document.createElement("li");row.className="queue-item";
         const info=document.createElement("div"),title=document.createElement("strong"),meta=document.createElement("div");
         title.textContent=result.title||"Open media";meta.className="muted";
         const downloads=Number.isSafeInteger(result.downloads)?result.downloads.toLocaleString()+" Archive downloads":"";
-        meta.textContent=[result.source||"Internet Archive",result.creator||"",downloads,"Seed count unverified",Number.isFinite(result.size)?(result.size/1048576).toFixed(0)+" MiB":""].filter(Boolean).join(" · ");
+        meta.textContent=[result.source||"Internet Archive",result.creator||"",downloads,(Number.isSafeInteger(result.seeders)&&result.seeders_observed_at?result.seeders+" seeds":"Seeds not measured"),Number.isFinite(result.size)?(result.size/1048576).toFixed(0)+" MiB":""].filter(Boolean).join(" · ");
         info.append(title,meta);
         const source=document.createElement("a");
         if(typeof result.archive_id==="string"&&/^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$/.test(result.archive_id)){
@@ -6000,7 +6002,7 @@ function syncMediaSession(s){
         }else if(result.source==="WebTorrent · Blender Foundation"){
           source.href="https://webtorrent.io/free-torrents";source.target="_blank";source.rel="noopener noreferrer";source.textContent="Check source and licence";info.append(source);
         }
-        const add=document.createElement("button");add.type="button";add.className="tiny";add.textContent="Download & add";
+        const add=document.createElement("button");add.type="button";add.className="tiny";add.textContent="Add to queue";
         const actions=document.createElement("div");actions.className="queue-actions";actions.append(add);
         const copy=document.createElement("button");copy.type="button";copy.className="tiny secondary";copy.textContent="Copy magnet";
         const link=document.createElement("input");link.type="text";link.readOnly=true;link.hidden=true;link.value="magnet:?xt=urn:btih:"+result.id;link.setAttribute("aria-label","Canonical magnet link");
@@ -6022,9 +6024,16 @@ function syncMediaSession(s){
             void refresh();
           }catch(err){if(current()){status.textContent=err.message;add.disabled=false;add.textContent="Retry download"}}
         });
-        row.append(info,actions);out.append(row);
+        row.append(info,actions);(groups[result.kind]||groups.other).push(row);
       }
-      status.textContent=out.children.length?out.children.length+" compatible open torrents. Check the licence and "+(linkCapabilities.magnet?"choose a download or copy a magnet.":"copy a magnet; no qualified download worker available."):"No compatible openly licensed torrents found.";
+      const heads={film:"Films",show:"TV shows",music:"Music",book:"Books",other:"Other"};
+      for(const kind of Object.keys(groups)){
+        const rows=groups[kind];if(!rows.length)continue;
+        const head=document.createElement("li");head.className="find-group-head";head.setAttribute("role","presentation");head.textContent=heads[kind]+" ("+rows.length+")";
+        out.append(head,...rows);
+      }
+      const shown=out.querySelectorAll(".queue-item").length;
+      status.textContent=shown?shown+" compatible open torrents. Check the licence and "+(linkCapabilities.magnet?"choose a download or copy a magnet.":"copy a magnet; no qualified download worker available."):"No compatible openly licensed torrents found.";
     }catch(err){if(current())status.textContent=err.message||"Magnet search unavailable."}
     finally{busy=false;if(pending)void drain()}
   }

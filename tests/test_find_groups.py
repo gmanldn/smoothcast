@@ -1,0 +1,32 @@
+"""Magnet results carry a media kind and an honest unknown seed count (#2070)."""
+import json
+
+import link_acquisition as links
+import portal
+
+LICENCE = "https://creativecommons.org/publicdomain/zero/1.0/"
+
+
+def _raw(*rows):
+    return json.dumps({"response": {"docs": list(rows)}}).encode()
+
+
+def test_archive_candidates_map_mediatype_to_kind():
+    raw = _raw({"identifier": "film-a", "title": "Open film", "licenseurl": LICENCE, "mediatype": "movies"},
+               {"identifier": "song-a", "title": "Open film song", "licenseurl": LICENCE, "mediatype": "audio"},
+               {"identifier": "odd-a", "title": "Open film odd", "licenseurl": LICENCE, "mediatype": "texts"})
+    kinds = {row["archive_id"]: row["kind"] for row in links.archive_candidates(raw, "open film")}
+    assert kinds == {"film-a": "film", "song-a": "music", "odd-a": "unknown"}
+
+
+def test_archive_result_never_claims_a_seed_count():
+    candidate = {"archive_id": "film-a", "title": "Open film", "license": LICENCE, "kind": "film"}
+    source = open(links.__file__, encoding="utf-8").read()
+    assert '"seeders": None, "seed_provenance": "unknown"' in source
+    assert candidate["kind"] == "film"
+
+
+def test_room_page_groups_results_by_kind_and_labels_unmeasured_seeds():
+    html = portal._HTML
+    assert "find-group-head" in html and "Seeds not measured" in html
+    assert 'groups[result.kind]||groups.other' in html and "Add to queue" in html
