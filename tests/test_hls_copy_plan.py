@@ -33,3 +33,9 @@ def test_every_unsafe_case_re_encodes_with_a_reason():
 def test_copy_args_never_carry_an_encoder_or_filter():
     args = plan.video_copy_args()
     assert args[:2] == ["-c:v", "copy"] and "libx264" not in args and "-vf" not in args
+
+
+def test_streamer_wires_the_copy_branch_behind_the_opt_in():
+    text = (Path(__file__).resolve().parents[1] / "src" / "streamer.py").read_text(encoding="utf-8")
+    assert 'os.environ.get("SMOOTHCAST_HLS_COPY") == "1"' in text
+    assert "hls_copy_plan.video_copy_args()" in text and "video_plan.empty" in text

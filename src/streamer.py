@@ -41,6 +41,7 @@ import hw_encoder_state
 import hw_port
 import render_nodes
 import hdr_tonemap
+import hls_copy_plan
 import lan_interfaces
 import language_prefs
 import loudness
@@ -2321,6 +2322,16 @@ class Session:
                 hardware = None
                 fallback_reason = "software encode (vaapi: previously stalled on this setup)"
         software = True if audio_only else self.used_software_fallback
+        # Opt-in (SMOOTHCAST_HLS_COPY=1) until qualified on real receivers (#2363): carry plain
+        # H.264 unchanged instead of re-encoding it.
+        copy_video = (
+            not audio_only and os.environ.get("SMOOTHCAST_HLS_COPY") == "1"
+            and browser_input is None and not burn_subs and not _may_still_be_arriving(media.path)
+            and (video_plan is None or video_plan.empty)
+            and not hls_copy_plan.video_copy_reason(
+                media, speed=speed, rotation=rotation, picture_adjusted=picture_adjustments.active(picture_config),
+                hdr=bool(hdr_tonemap.filter_for(media)), aspect_changed=aspect_mode != "original"))
+        self.video_copied = copy_video
         args = [
             media_tools.resolve_media_tool("ffmpeg"), "-hide_banner", "-loglevel", "warning",
             "-progress", str(PROGRESS_FILE), "-nostats",
@@ -2331,7 +2342,7 @@ class Session:
         if browser_input is None and not _may_still_be_arriving(media.path):
             # The first two segments no longer take 8 s of wall clock.
             args += ffmpeg_compat.initial_burst_args()
-        if not audio_only:
+        if not audio_only and not copy_video:
             args += self._hwaccel_args(software, hardware)
         if browser_input is not None:
             args += browser_input
@@ -2345,7 +2356,9 @@ class Session:
         elif bitmap_track is None:
             args += ["-map", f"0:{media.video_stream_index}"]
         args += ["-map", audio_map]
-        if not audio_only:
+        if copy_video:
+            args += hls_copy_plan.video_copy_args()
+        elif not audio_only:
             args += self._codec_args(quality, software,
                                      hardware.encoder() if hardware is not None else "h264_vaapi")
         # Extract Matroska font attachments so embedded ASS/SSA styles keep
@@ -2357,7 +2370,7 @@ class Session:
         self._fonts_dir = None
         if bitmap_track is None and embedded_codec.lower() in {"ass", "ssa"}:
             self._fonts_dir = font_attachments.prepare_fonts(media.path, ROOT, generation)
-        filter_args = [] if audio_only else self._filter_args(
+        filter_args = [] if audio_only or copy_video else self._filter_args(
             burn_subs, staged, software, speed, rotation, aspect_mode=aspect_mode,
             embedded_subtitle_index=embedded_subtitle_index,
             embedded_source=media.path if embedded_subtitle_index is not None else None,
@@ -2418,9 +2431,9 @@ class Session:
         filters = filters + audio_delay.filters(audio_delay_ms)
         if filters:
             args += ["-af", ",".join(filters)]
-        if not audio_only and media.fps > 30.01:
+        if not audio_only and not copy_video and media.fps > 30.01:
             args += ["-r", "30"]
-        if not audio_only:
+        if not audio_only and not copy_video:
             # The HLS muxer cuts on keyframes. Without this, a long encoder
             # GOP can delay the first playable segments well past hls_time.
             args += ["-force_key_frames", f"expr:gte(t,n_forced*{HLS_SEGMENT_SECONDS})"]
