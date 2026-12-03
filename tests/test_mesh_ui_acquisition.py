@@ -56,14 +56,38 @@ def test_saved_keys_round_trip_through_the_real_settings_reader(tmp_path):
     assert got["remote_acquisition"] is True and got["accept_acquisition"] is False  # strict booleans
 
 
-def test_popover_builds_both_switches_with_accessible_labels_and_a_guarded_handler():
-    source = (ROOT / "src" / "mesh_ui.py").read_text(encoding="utf-8")
-    tree = ast.parse(source)
-    assert '"remote_acquisition"' in source and '"accept_acquisition"' in source
-    options = ast.get_source_segment(source, next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "_link_download_options"))
-    assert "AccessibleProperty.LABEL" in options  # each switch is named for screen readers
-    toggled = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "_toggled")
-    assert "_syncing" in ast.get_source_segment(source, toggled)  # programmatic sync cannot re-save
+def test_popover_builds_both_switches_with_accessible_labels_and_a_guarded_handler(monkeypatch):
+    from unittest import mock
+    import mesh_ui
+    gtk = mock.MagicMock()
+    switches = []
+
+    def make_switch(**_kw):
+        switch = mock.MagicMock()
+        switches.append(switch)
+        return switch
+
+    gtk.Switch.side_effect = make_switch
+    monkeypatch.setattr(mesh_ui, "Gtk", gtk)
+    calls = []
+    import cast_mesh
+    monkeypatch.setattr(cast_mesh, "set_acquisition", lambda w, name, value: calls.append((name, value)) or True)
+    popover = mesh_ui.NetworkPopover.__new__(mesh_ui.NetworkPopover)
+    popover._window, popover._syncing, popover.switches = object(), False, {}
+    popover.sync_switches = lambda: None
+    popover._link_download_options()
+    assert set(popover.switches) == {"remote_acquisition", "accept_acquisition"}
+    for switch in switches:  # each switch is named for screen readers
+        assert switch.update_property.call_args.args[1][0]
+    handlers = {c.args[2]: c.args[1] for s in switches for c in s.connect.call_args_list}
+    assert set(handlers) == {"remote_acquisition", "accept_acquisition"}
+    popover._syncing = True  # programmatic sync cannot re-save
+    handlers["accept_acquisition"](switches[1], None, "accept_acquisition")
+    assert calls == []
+    popover._syncing = False
+    switches[1].get_active.return_value = True
+    handlers["accept_acquisition"](switches[1], None, "accept_acquisition")
+    assert calls == [("accept_acquisition", True)]
 
 
 def test_acquisition_defaults_are_on_for_legacy_and_fresh_profiles(tmp_path):
