@@ -225,6 +225,50 @@ def test_cancelled_scope_skips_pending_work_and_swallows_callbacks():
     rt.shutdown()
 
 
+def test_queued_task_past_deadline_delivers_cancelled_once():
+    now = [0.0]
+    got = []
+    rt = tr.Runtime(limits={"cpu": 1})
+    scope = tr.Scope(deadline=1.0, clock=lambda: now[0])
+    gate = threading.Event()
+    rt.submit("cpu", scope, lambda s: gate.wait(2))
+    queued = rt.submit("cpu", scope, lambda s: "late", lambda r, e: got.append((r, e)))
+    now[0] = 2.0
+    gate.set()
+    queued.result(2)
+    assert len(got) == 1 and got[0][0] is None and isinstance(got[0][1], tr.Cancelled)
+    rt.shutdown()
+
+
+def test_running_task_past_deadline_still_delivers_its_result_once():
+    now = [0.0]
+    got = []
+    rt = tr.Runtime(limits={"cpu": 1})
+    scope = tr.Scope(deadline=1.0, clock=lambda: now[0])
+
+    def work(s):
+        now[0] = 2.0
+        return "done"
+
+    rt.submit("cpu", scope, work, lambda r, e: got.append((r, e))).result(2)
+    assert got == [("done", None)]
+    rt.shutdown()
+
+
+def test_explicit_cancel_stays_silent_even_with_a_deadline():
+    got = []
+    rt = tr.Runtime(limits={"cpu": 1})
+    scope = tr.Scope(deadline=60.0)
+    gate = threading.Event()
+    rt.submit("cpu", scope, lambda s: gate.wait(2))
+    queued = rt.submit("cpu", scope, lambda s: "late", lambda r, e: got.append((r, e)))
+    scope.cancel()
+    gate.set()
+    queued.result(2)
+    assert got == []
+    rt.shutdown()
+
+
 def test_deadline_cancels_cooperatively():
     now = [0.0]
     scope = tr.Scope(deadline=1.0, clock=lambda: now[0])
