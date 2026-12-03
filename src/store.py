@@ -5,6 +5,12 @@ writes go to a temp file in the same directory, are fsynced, then renamed over
 the target, so a crash leaves the old or the new file and never a torn one.
 Reads never raise: a missing, corrupt, non-object or foreign-schema file reads
 as the default, so a bad file can never block start-up.
+
+Exemptions (#701; allowlist in tests/test_store.py): ``install_store`` (SQLite,
+``user_version``), ``exporters`` (user-owned export files via ``replace_bytes``),
+the HLS migration marker, the demo config and media/upload renames. Private JSON
+(room checkpoint etc.) reaches Store via ``cache_privacy.write_private_json_atomic``.
+``set_aside_notice()`` tells the user once at start-up about ``.corrupt``/``.future`` files.
 """
 from __future__ import annotations
 
