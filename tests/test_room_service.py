@@ -62,6 +62,14 @@ def test_live_room_queue_facade_shares_desktop_store_and_hides_paths():
     assert stale["reason"] == "stale_revision" and paths[0] == "/private/two.mkv"
 
 
+def test_live_room_queue_snapshot_survives_non_utf8_filename():
+    """A surrogateescape'd filename must not crash the snapshot (#2691)."""
+    queue = room_events.QueueStore(["/music/\udcff.mp3", "/music/ok.mp3"])
+    room = svc.RoomService(queue_store=queue)
+    items = room.snapshot()["queue"]["items"]
+    assert len({item["item"] for item in items}) == 2
+
+
 def test_live_queue_reconciles_desktop_edit_before_checking_browser_revision():
     paths = ["/media/first.mkv"]
     queue = room_events.QueueStore(paths)
