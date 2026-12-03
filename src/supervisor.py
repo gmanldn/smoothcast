@@ -57,6 +57,8 @@ class _Entry:
     graceful: float
     hard: float
     max_restarts: int
+    stable_after: float = 60.0
+    started_at: float = 0.0
     state: str = STOPPED
     restarts: int = 0
     next_retry: float = 0.0
@@ -71,14 +73,15 @@ class Supervisor:
     _services: dict = field(default_factory=dict)
 
     def add(self, name: str, service: Service, *, graceful: float = 1.0, hard: float = 3.0,
-            max_restarts: int = 5) -> None:
-        self._services[name] = _Entry(service, graceful, hard, max_restarts)
+            max_restarts: int = 5, stable_after: float = 60.0) -> None:
+        self._services[name] = _Entry(service, graceful, hard, max_restarts, stable_after)
 
     def start(self, name: str) -> str:
         entry = self._services[name]
         try:
             entry.service.start()
             entry.state, entry.last_error = RUNNING, ""
+            entry.started_at = self.clock()
         except Exception as exc:  # a service failing to start must not take the app down  # noqa: BLE001 - a service failing to start is recorded and must not take the app down
             self._fail(entry, exc)
         return entry.state
@@ -100,6 +103,10 @@ class Supervisor:
                     entry.last_error = f"health probe timed out after {entry.graceful:g}s"
                 elif error is not None:  # a failing probe means unhealthy
                     entry.last_error = str(error)[:200]
+                if ok and entry.restarts and self.clock() - entry.started_at >= entry.stable_after:
+                    # A service that stayed healthy earns its restart budget back, so
+                    # occasional failures over a long uptime never exhaust it for good.
+                    entry.restarts = 0
                 if not ok:
                     # Retire the failed instance before a later restart. Some
                     # services (including PortalService) keep their instance
