@@ -8,6 +8,8 @@ import json
 import os
 from pathlib import Path
 import re
+import random
+import socket
 import subprocess
 import tempfile
 import time
@@ -21,6 +23,15 @@ SUBJECT = f"chore(version): advance shipment PATCH {MARKER}"
 SHA = re.compile(r"[0-9a-f]{40}")
 BRANCH = re.compile(r"sc/issue-[1-9][0-9]*-[a-zA-Z0-9._-]+")
 FIELDS = "number,headRefName,headRefOid,baseRefName,isCrossRepository,isDraft,state,labels,autoMergeRequest"
+
+
+LEASE_REF = "refs/sc-integration/lease"
+LEASE_TTL = 120          # seconds a silent holder keeps the lease; renewed every sweep
+EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+MIN_AVAILABLE_MIB = 768  # below this free memory the sweep is skipped, not started
+MAX_LOAD_PER_CPU = 1.5
+MIN_FREE_DISK_MIB = 1024
+BUSY_POLL, IDLE_POLL_MAX = 5, 60
 
 
 class Refused(RuntimeError):
@@ -180,6 +191,94 @@ def integrate(number, apply):
     return True
 
 
+def pressure(meminfo="/proc/meminfo", load=os.getloadavg, disk=None) -> str:
+    """A reason to skip this sweep because the machine is short of memory, CPU or disk; else ''.
+
+    The worker only moves Git objects and calls gh, so it must never be the process that
+    pushes a busy laptop over the edge. Best effort and portable: a missing probe is ignored.
+    """
+    try:
+        with open(meminfo, encoding="ascii") as handle:
+            for line in handle:
+                if line.startswith("MemAvailable:"):
+                    if int(line.split()[1]) // 1024 < MIN_AVAILABLE_MIB:
+                        return f"memory available below {MIN_AVAILABLE_MIB} MiB"
+                    break
+    except (OSError, ValueError, IndexError):
+        pass
+    try:
+        if load()[0] / (os.cpu_count() or 1) > MAX_LOAD_PER_CPU:
+            return "CPU load is high"
+    except (OSError, AttributeError):
+        pass
+    try:
+        import shutil
+        free = (disk or shutil.disk_usage)(tempfile.gettempdir()).free
+        if free // (1024 * 1024) < MIN_FREE_DISK_MIB:
+            return f"temp disk below {MIN_FREE_DISK_MIB} MiB"
+    except OSError:
+        pass
+    return ""
+
+
+def _lease_commit(holder, expires):
+    env = dict(os.environ, GIT_AUTHOR_NAME="SmoothCast integration",
+               GIT_AUTHOR_EMAIL="integration@users.noreply.github.com",
+               GIT_COMMITTER_NAME="SmoothCast integration",
+               GIT_COMMITTER_EMAIL="integration@users.noreply.github.com")
+    body = json.dumps({"holder": holder, "expires": int(expires)}, sort_keys=True)
+    return identity(git("commit-tree", EMPTY_TREE, "-m", body, env=env))
+
+
+def lease_read():
+    """(sha, {'holder','expires'}) of the current GitHub lease, or (None, None) if absent."""
+    try:
+        git("fetch", "--no-tags", "origin", f"+{LEASE_REF}:refs/sc-integration/seen")
+    except Refused:
+        return None, None
+    sha = identity(git("rev-parse", "refs/sc-integration/seen"))
+    try:
+        data = json.loads(git("show", "-s", "--format=%B", sha))
+        return sha, {"holder": str(data["holder"]), "expires": int(data["expires"])}
+    except (ValueError, KeyError, TypeError):
+        return sha, {"holder": "", "expires": 0}  # a malformed lease is treated as expired
+
+
+def lease_acquire(holder, now=None, ttl=LEASE_TTL):
+    """Take or renew the cross-machine lease with a compare-and-swap push; True if we hold it.
+
+    Any machine may run the coordinator: exactly one holds the lease, the others stay on
+    standby. A crashed holder is replaced once its lease expires (clock skew << ttl).
+    """
+    now = time.time() if now is None else now
+    old, data = lease_read()
+    if data and data["holder"] != holder and data["expires"] > now:
+        return False
+    new = _lease_commit(holder, now + ttl)
+    expect = old or ""
+    try:
+        git("push", "--quiet", f"--force-with-lease={LEASE_REF}:{expect}", "origin", f"{new}:{LEASE_REF}")
+    except Refused:
+        return False  # lost the race to another machine
+    return True
+
+
+def lease_release(holder, now=None):
+    """Expire our lease immediately so another machine can take over without waiting."""
+    now = time.time() if now is None else now
+    old, data = lease_read()
+    if data and data["holder"] == holder:
+        try:
+            git("push", "--quiet", f"--force-with-lease={LEASE_REF}:{old}", "origin",
+                f"{_lease_commit(holder, 0)}:{LEASE_REF}")
+        except Refused:
+            pass
+
+
+def holder_name():
+    return f"{socket.gethostname()}:{os.getpid()}"
+
+
 @contextmanager
 def exclusive():
     # One designated coordinator host. GitHub's strict fresh-base check is
@@ -209,6 +308,7 @@ def sweep(apply, limit):
                 break  # keep the allocated head stable while required checks run
         except (Refused, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
             print(f"PR #{number}: preserved; {exc}", flush=True)
+    return bool(rows)
 
 
 def main():
@@ -222,17 +322,38 @@ def main():
     origin = git("remote", "get-url", "origin").removesuffix(".git")
     if origin not in (f"https://github.com/{REPO}", f"git@github.com:{REPO}"):
         raise Refused("origin must be the canonical SmoothCast repository")
+    if os.name == "posix":
+        try:
+            os.nice(10)  # never compete with the interactive session on the same machine
+        except OSError:
+            pass
+    holder = holder_name()
+    idle = BUSY_POLL
     with exclusive():
-        while True:
-            try:
-                sweep(args.apply, args.limit)
-            except (Refused, subprocess.SubprocessError) as exc:
-                print(f"queue unavailable: {exc}", flush=True)
+        try:
+            while True:
+                reason = pressure()
+                if reason:
+                    print(f"standing down: {reason}", flush=True)
+                    idle = min(IDLE_POLL_MAX, max(idle, BUSY_POLL) * 2)
+                elif args.apply and not lease_acquire(holder):
+                    print("standby: another machine holds the integration lease", flush=True)
+                    idle = IDLE_POLL_MAX // 2
+                else:
+                    try:
+                        worked = sweep(args.apply, args.limit)
+                        idle = BUSY_POLL if worked else min(IDLE_POLL_MAX, idle * 2)
+                    except (Refused, subprocess.SubprocessError) as exc:
+                        print(f"queue unavailable: {exc}", flush=True)
+                        if not args.watch:
+                            return 1
+                        idle = min(IDLE_POLL_MAX, idle * 2)
                 if not args.watch:
-                    return 1
-            if not args.watch:
-                return 0
-            time.sleep(5)
+                    return 0
+                time.sleep(idle + random.uniform(0, 2))  # jitter so machines do not poll in step
+        finally:
+            if args.apply:
+                lease_release(holder)
 
 
 if __name__ == "__main__":
