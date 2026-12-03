@@ -5,6 +5,9 @@ entry attributes only (no service calls), so it can never block on a hung servic
 """
 from __future__ import annotations
 
+import threading
+import weakref
+
 MAX_SERVICES = 64
 MAX_NAME = 64
 MAX_ERROR = 200
@@ -31,3 +34,49 @@ def snapshot(entries: dict) -> dict:
                       if row["exhausted"] or row["state"] == "stuck")
     return {"services": services, "problems": problems,
             "truncated": len(entries) > MAX_SERVICES}
+
+
+_live: list = []            # weakrefs to live Supervisor instances; dead ones are pruned
+_live_lock = threading.Lock()
+
+
+def register(supervisor) -> None:
+    """Remember *supervisor* (weakly) so diagnostics can report it without plumbing."""
+    with _live_lock:
+        _live[:] = [r for r in _live if r() is not None]
+        _live.append(weakref.ref(supervisor))
+
+
+def live_snapshot() -> dict | None:
+    """Merged snapshot of every live supervisor, or None when there is none.
+
+    Service names from later supervisors that collide with earlier ones are
+    prefixed ``<n>:`` so no row is lost. Never raises: a failing supervisor is
+    reported as an ``errors`` count instead.
+    """
+    with _live_lock:
+        sups = [s for s in (r() for r in _live) if s is not None]
+    if not sups:
+        return None
+    services: dict = {}
+    problems: list = []
+    truncated, errors = False, 0
+    for index, sup in enumerate(sups):
+        try:
+            snap = sup.snapshot()
+        except Exception:  # noqa: BLE001 - diagnostics must never fail on a probe
+            errors += 1
+            continue
+        truncated = truncated or bool(snap.get("truncated"))
+        for name, row in snap.get("services", {}).items():
+            key = name if name not in services else f"{index}:{name}"[:MAX_NAME]
+            if len(services) >= MAX_SERVICES:
+                truncated = True
+                break
+            services[key] = row
+            if name in snap.get("problems", ()):
+                problems.append(key)
+    out = {"services": services, "problems": sorted(problems), "truncated": truncated}
+    if errors:
+        out["errors"] = errors
+    return out

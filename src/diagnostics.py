@@ -277,12 +277,15 @@ def collect(*, error_log=None, activity=None, config=None, home=None, server_log
                          if isinstance(entry.get("context"), dict) and entry["context"] else {})}
             for entry in errors.recent() if isinstance(entry, dict)],
     }
-    if supervisor is not None:
-        # Exhausted or STUCK supervised services must be visible (#2815).
-        try:
-            payload["supervisor"] = supervisor.snapshot()
-        except Exception as exc:  # noqa: BLE001 - diagnostics must never fail on a probe
-            payload["supervisor"] = {"error": type(exc).__name__}
+    # Exhausted or STUCK supervised services must be visible (#2815); with no
+    # explicit supervisor, fall back to every live one.
+    try:
+        import supervisor_health
+        found = supervisor.snapshot() if supervisor is not None else supervisor_health.live_snapshot()
+        if found is not None:
+            payload["supervisor"] = found
+    except Exception as exc:  # noqa: BLE001 - diagnostics must never fail on a probe
+        payload["supervisor"] = {"error": type(exc).__name__}
     for name, args in (
         ("ffmpeg", ("-version",)), ("ffprobe", ("-version",)),
         ("ffplay", ("-version",)), ("catt", ("--version",)),
