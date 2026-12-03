@@ -20,11 +20,11 @@ name the tracking issue. Browser controls are named by `#id` or by the
 | Area | Desktop source | Browser surface | State |
 | --- | --- | --- | --- |
 | Transport controls | `src/cast_ui.py::self.transport_controls` | `data-action="play_pause"` `data-action="stop"` `data-action="next"` `data-action="previous"` | present |
-| Tracks and subtitles | `src/cast_subtitles.py` | `#subtitlesOpen` `#subtitleTrackJump` | partial (#635) |
+| Tracks and subtitles | `src/cast_subtitles.py` | `#subtitlesOpen` `#subtitleTrackJump` | present |
 | Timing and seek | `src/cast_ui.py::SeekBar(` | `#seek` `#progress` `#elapsed` | present |
-| Picture and video adjustments | `src/preferences_picture_ui.py` | `#pictureOpen` | partial (#635) |
-| Audio tracks, delay and volume | `src/cast_control.py::_adjust_audio_delay` | `#volume` `#toggleMute` `#audioTrackJump` | partial (#635) |
-| Audio processing and autogain | `src/cast_settings.py::music_autogain.add_settings_switch` | `#musicAutogain` | partial (#635) |
+| Picture and video adjustments | `src/preferences_picture_ui.py` | `#pictureOpen` | present |
+| Audio tracks, delay and volume | `src/cast_control.py::_adjust_audio_delay` | `#volume` `#toggleMute` `#audioTrackJump` | present |
+| Audio processing and autogain | `src/cast_settings.py::music_autogain.add_settings_switch` | `#musicAutogain` | present |
 | Chapters | `src/cast_ui.py::_build_chapters_menu` | `#chapterJump` | present |
 | Queue / Up Next | `src/cast_ui.py::queue_list` | `#queuePanel` `#queue` | present |
 | Target selection | `src/cast_ui.py::_build_device_card` | `#homeChooseScreen` `#localLivePanel` | present |
@@ -56,11 +56,14 @@ control. The gap list is empty when the web UI can replace the native window.
   below).
 - The desktop Preferences picture page (`src/preferences_picture_ui.py`) applies
   a colour change through the same live command, so a running cast re-encodes at
-  its current position instead of waiting for the next cast. Video adjustments
-  beyond colour (rotation) stay host-side until a fenced envelope exists
-  for them (#635).
-- Audio processing is a shared on/off preference (`#musicAutogain`) with no live
-  meter or per-band control; the desktop meters stay host-side (#635).
+  its current position instead of waiting for the next cast. Rotation, sound profile,
+  loudness normalisation and dialogue boost are host-only Settings controls
+  (`rotation`, `audio`, `audio_loudness`, `audio_gain`); `#musicAutogain` is the
+  shared music normalisation switch. `tests/test_web_desktop_parity.py` asserts each is a
+  writable control (#2094).
+- Settings export (plain files) and Jellyfin/Plex/Kodi watched-state import are host-only
+  controls in the Settings pane (`#hostExportRun`, `#hostImportPreview`; `GET /api/export`,
+  `POST /api/import`, `src/portal_host_transfer_panel.py`). Import previews before it applies.
 - Local preview: the Now Playing card shows a live poster (`#livePoster`,
   `src/portal_live_poster.py`), the real frame at the current playback position,
   refreshed about every five seconds while playing and exact when paused, from the

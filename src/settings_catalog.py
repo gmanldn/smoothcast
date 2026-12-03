@@ -692,5 +692,7 @@ def web_overview_html() -> str:
         )
     import portal_host_folders_panel  # deferred: keeps this module import-light
     import portal_host_maintenance
+    import portal_host_transfer_panel
     return ("".join(sections) + host_controls_html() + portal_host_folders_panel.panel_html()
-            + portal_host_maintenance.panel_html() + host_local_html())
+            + portal_host_maintenance.panel_html() + portal_host_transfer_panel.panel_html()
+            + host_local_html())
