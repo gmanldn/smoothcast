@@ -276,27 +276,69 @@ def _vaapi_ready_for_fallback_tests(request, monkeypatch):
     monkeypatch.setattr(hw_port.Vaapi, "available", available)
 
 
-@pytest.fixture(autouse=True)
-def _no_public_tcp(monkeypatch):
-    """Hermetic guard: a test may not open a TCP connection to a public address (#699)."""
+def _refusal(family, kind, address):
+    """Return why a real socket call is forbidden in a hermetic test, else None (#699).
+
+    Loopback (and the unspecified address, which means loopback for connect) stays open for
+    fakes. Anything else leaves the machine; AF_UNIX paths to a display server or the session
+    bus would touch the owner's desktop.
+    """
     import ipaddress
     import socket
-    real = socket.socket.connect
+    if family == getattr(socket, "AF_UNIX", None):
+        raw = address.decode("utf-8", "replace") if isinstance(address, bytes) else str(address)
+        low = raw.replace("\0", "@").lower()
+        if (".x11-unix" in low or "wayland-" in low
+                or (low.startswith("/run/user/") and low.endswith("/bus"))):
+            return f"display/desktop-bus socket {raw!r}"
+        return None
+    if family not in (socket.AF_INET, socket.AF_INET6):
+        return None
+    host = address[0] if isinstance(address, tuple) and address else None
+    if not isinstance(host, str) or host in ("", "<broadcast>", "localhost"):
+        return None
+    try:
+        ip = ipaddress.ip_address(host.split("%", 1)[0])
+    except ValueError:
+        return f"{kind} to unresolved host {host!r}"
+    if ip.is_loopback or ip.is_unspecified:
+        return None
+    if kind == "UDP" and (ip.is_multicast or host == "255.255.255.255"):
+        return None   # SSDP/mDNS discovery tests bind loopback-scoped multicast
+    return f"{kind} to non-loopback address {host}"
 
-    def guarded(self, address):
-        host = address[0] if isinstance(address, tuple) and address else None
-        if (isinstance(host, str) and self.type & socket.SOCK_STREAM
-                and self.family in (socket.AF_INET, socket.AF_INET6)):
-            try:
-                ip = ipaddress.ip_address(host)
-            except ValueError:
-                ip = None
-            if ip is not None and not (ip.is_loopback or ip.is_private or ip.is_unspecified
-                                       or ip.is_link_local or ip.is_multicast):
-                raise OSError(f"hermetic test guard: refused TCP connect to public address {host}")
-        return real(self, address)
 
-    monkeypatch.setattr(socket.socket, "connect", guarded)
+@pytest.fixture(autouse=True)
+def _hermetic_io(request, monkeypatch):
+    """Hermetic guard: no real outbound network or display/desktop-bus socket (#699).
+
+    Opt out per test or module with ``@pytest.mark.real_io`` (hardware or LAN checks, owner
+    opt-in only); opting out never disables the guard for other tests.
+    """
+    if request.node.get_closest_marker("real_io"):
+        return
+    import socket
+    real_connect = socket.socket.connect
+    real_sendto = socket.socket.sendto
+
+    def _check(sock, address):
+        kind = "TCP" if sock.type & socket.SOCK_STREAM else "UDP"
+        if sock.type & (socket.SOCK_STREAM | socket.SOCK_DGRAM):
+            why = _refusal(sock.family, kind, address)
+            if why:
+                raise OSError(f"hermetic test guard (#699): refused {why}; "
+                              "use a loopback fake or mark the test real_io")
+
+    def guarded_connect(self, address):
+        _check(self, address)
+        return real_connect(self, address)
+
+    def guarded_sendto(self, data, *args):
+        _check(self, args[-1])
+        return real_sendto(self, data, *args)
+
+    monkeypatch.setattr(socket.socket, "connect", guarded_connect)
+    monkeypatch.setattr(socket.socket, "sendto", guarded_sendto)
 
 
 _TIER_SECONDS: dict = {}
