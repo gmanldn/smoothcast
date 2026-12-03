@@ -13,7 +13,11 @@ push to `develop`.
    writes a scoped brief. Use a unique `start --worker-slot N` (1–40) for
    disjoint fallback scopes from the top 120 ready candidates. Excess slots
    idle, with at most one unknown-scope lane. Set a concrete scope before
-   editing. `agent.py fleet` previews all 40 slots.
+   editing. `agent.py fleet` previews all 40 slots (read-only): each lane shows
+   scope and fallbacks, an unknown-scope lane is labelled `(scope discovery
+   only)`, and `unlocks N` marks a ticket that is the sole open prerequisite for
+   N others. Such dependency pressure adds 15 rank points per unlocked ticket
+   (capped at 60); dependency-blocked tickets are listed, never assigned.
    Workers share a 10-second ranking snapshot in the Git common directory
    (refresh wait up to 20 seconds). Claims, pending PRs and shipment fences
    stay live. Explicit issue or `--files` selection overrides slot advice.
