@@ -16,3 +16,13 @@ def set_aside_failure() -> UserFailure | None:
     spec = errors.CATALOGUE["app.store_future_schema"]
     notice = store.set_aside_notice() or spec.message
     return UserFailure(notice, spec.steps, "", reviewed=True, code=spec.code)
+
+
+def announce(window) -> None:
+    """Tell the user once: a catalogued banner for ``.future`` files, else a plain toast."""
+    failure = set_aside_failure()
+    if failure:
+        import error_banner_ui
+        error_banner_ui.present(window, failure)
+    elif store.set_aside_notice():
+        window.toast(store.set_aside_notice(), error=True)
