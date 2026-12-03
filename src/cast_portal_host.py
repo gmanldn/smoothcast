@@ -160,7 +160,8 @@ class PortalHostController:
         w = self.w
         plan = w.__dict__.get("_shutdown_plan_obj")
         if plan is None:
-            plan = shutdown_plan.ShutdownPlan(log=error_log.log)
+            plan = shutdown_plan.ShutdownPlan(
+                log=lambda msg: error_log.log(msg, code="runtime.shutdown_slow"))
             w._shutdown_plan_obj = plan
         return plan
 
@@ -170,7 +171,8 @@ class PortalHostController:
         report = plan.report()
         if not report["within_budget"]:
             error_log.log(f"Shutdown took {report['total_ms']:.0f} ms (budget "
-                          f"{report['budget_ms']:.0f} ms); slow steps: {', '.join(report['overruns']) or 'none'}")
+                          f"{report['budget_ms']:.0f} ms); slow steps: {', '.join(report['overruns']) or 'none'}",
+                          code="runtime.shutdown_slow")
         shutdown_plan.ShutdownLedger().end(report)
         try:
             latency_stats.record_shutdown(report, paths.ensure_private(paths.cache_dir()))
