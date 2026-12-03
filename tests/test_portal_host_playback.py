@@ -73,8 +73,8 @@ DIGEST = "a" * 64
 
 
 def test_bookmark_add_open_and_clear(monkeypatch):
-    import cast_widgets
-    monkeypatch.setattr(cast_widgets, "save_config", lambda cfg: None)
+    import config_persistence
+    monkeypatch.setattr(config_persistence, "save_config", lambda cfg: None)
     w, calls = _bookmark_window()
     target = _call(w, op="bookmark_target")["target"]
     assert target == {"path": "/films/a.mkv", "position": 12.5}
@@ -88,8 +88,8 @@ def test_bookmark_add_open_and_clear(monkeypatch):
 
 @pytest.mark.parametrize("position", [10**400, -10**400, float("nan"), float("inf"), -1])
 def test_bookmark_add_rejects_hostile_positions_with_400(monkeypatch, position):
-    import cast_widgets
-    monkeypatch.setattr(cast_widgets, "save_config", lambda cfg: None)
+    import config_persistence
+    monkeypatch.setattr(config_persistence, "save_config", lambda cfg: None)
     w, calls = _bookmark_window()
     with pytest.raises(PortalRequestError) as refused:
         _call(w, op="bookmark_add", name="x", path="/films/a.mkv", position=position, digest=DIGEST)
@@ -98,8 +98,8 @@ def test_bookmark_add_rejects_hostile_positions_with_400(monkeypatch, position):
 
 
 def test_bookmark_refusals_never_seek_or_save(monkeypatch):
-    import cast_widgets
-    monkeypatch.setattr(cast_widgets, "save_config", lambda cfg: None)
+    import config_persistence
+    monkeypatch.setattr(config_persistence, "save_config", lambda cfg: None)
     w, calls = _bookmark_window()
     _call(w, op="bookmark_add", name="x", path="/films/a.mkv", position=1, digest=DIGEST)
     for payload in (

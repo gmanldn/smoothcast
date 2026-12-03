@@ -121,7 +121,7 @@ def apply(w, payload: dict) -> dict:
 
 
 def _save(w) -> None:
-    from cast_widgets import save_config
+    from config_persistence import save_config
     save_config(w.cfg)
     button = getattr(w, "menu_button", None)
     if button is not None:
