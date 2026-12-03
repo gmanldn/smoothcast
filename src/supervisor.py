@@ -44,8 +44,11 @@ def bounded(fn: Callable[[], object], hard: float, *, name: str = "bounded") -> 
     scope = runtime.scope()
     worker = runtime.spawn_daemon(name, scope, lambda _scope: run(), thread_name=name)
     if worker is None:
+        # The shared runtime refuses new work once it is shut down, which is exactly
+        # when the window closes and services must still be stopped. Never skip the
+        # call: run it on a plain daemon thread, still bounded by ``hard``.
         scope.cancel()
-        return False, RuntimeError("task runtime is closed")
+        threading.Thread(target=run, name=name, daemon=True).start()
     finished = done.wait(hard)
     scope.cancel()
     return finished, (failure[0] if failure else None)

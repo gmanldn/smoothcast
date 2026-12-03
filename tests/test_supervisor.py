@@ -173,3 +173,35 @@ def test_flapping_service_does_not_regain_budget():
         now[0] = float(t)
         s.tick()
     assert fake.starts == 3        # initial + 2 restarts, then given up
+
+
+def test_stop_still_runs_after_task_runtime_shutdown():
+    import task_runtime
+    runtime = task_runtime.shared()
+    runtime.shutdown(0.5)
+    try:
+        fake = Fake()
+        s = sv.Supervisor()
+        s.add("portal", fake)
+        s.start("portal")
+        assert s.stop("portal") == sv.STOPPED
+        assert fake.stops == 1
+    finally:
+        task_runtime._SHARED = None
+
+
+def test_hung_stop_after_runtime_shutdown_is_still_bounded():
+    import task_runtime
+    task_runtime.shared().shutdown(0.5)
+    try:
+        fake = Fake(hang=True)
+        s = sv.Supervisor()
+        s.add("portal", fake, hard=0.2)
+        s.start("portal")
+        began = time.monotonic()
+        assert s.stop("portal") == sv.STUCK
+        assert time.monotonic() - began < 2
+        assert fake.stops == 1
+        fake.release.set()
+    finally:
+        task_runtime._SHARED = None
