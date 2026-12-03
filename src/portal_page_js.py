@@ -1,0 +1,3153 @@
+"""Client script of the room page (#689): split out of portal.py, served inline."""
+from __future__ import annotations
+
+# Placeholders such as __SC_BUILD__ are replaced by portal.py.
+JS = r"""
+const PAGE_BUILD="__SC_BUILD__",CLIENT_SCHEMA=Number("__SC_SCHEMA__");
+const SHORTCUTS=typeof __SC_SHORTCUTS__==="undefined"?[]:__SC_SHORTCUTS__,shortcutMap=new Map(SHORTCUTS.map(entry=>[entry.key,entry]));
+let stalePage=false,shortcutState=null,rejoining=false;
+function showUpdateNotice(){
+  if(stalePage)return;
+  stalePage=true;
+  stopPlayhead();
+  roomEvents.stop();
+  void syncRemoteWakeLock();
+  document.getElementById("updateNotice").hidden=false;
+  document.getElementById("dashboard").hidden=true;
+  document.getElementById("uploadCard").hidden=true;
+  document.getElementById("login").hidden=true;
+  document.getElementById("reloadNow").focus?.({preventScroll:true});
+  // Never destroy an active upload or a local file selection on automatic reload.
+  if(!uploading&&!casting&&!document.getElementById("videoFile")?.files?.length){
+    location.reload();return;
+  }
+  if(window.scBootReady)window.scBootReady();
+}
+document.getElementById("reloadNow").addEventListener("click",()=>location.reload());
+function reloadForChangedBuild(data){
+  // Error responses without build metadata (including older hosts) are not
+  // proof of a version change. A same-build expiry must still require login.
+  if(typeof data?.build!=="string"||!data.build||!Number.isInteger(data.client_schema))return false;
+  if(data.build===PAGE_BUILD&&data.client_schema===CLIENT_SCHEMA)return false;
+  showUpdateNotice();return true;
+}
+function matchingBuild(data){
+  if(data?.build===PAGE_BUILD&&data.client_schema===CLIENT_SCHEMA)return true;
+  showUpdateNotice();return false;
+}
+const clientHeaders={"X-SmoothCast-Client-Schema":String(CLIENT_SCHEMA),"X-SmoothCast-Client-Build":PAGE_BUILD};
+let rateDelayUntil=0;
+const pendingControls=new Map(),editingControls=new Set();
+let csrf="",busy=false,uploading=false,cancelUpload=false,casting=false,pendingUpload=null,batchFiles=null,batchIndex=0,batchAdded=0,batchTotal=0,batchQueueOnly=true,activeUploadController=null,queueRevision=0,queueCommandSeq=0;const $=id=>document.getElementById(id),showError=(id,msg)=>$(id).textContent=msg;
+
+const roomInviteLink=location.origin+"/";
+$("roomLinkText").value=roomInviteLink;
+$("roomLinkCopy").addEventListener("click",async()=>{
+  try{
+    if(!navigator.clipboard?.writeText)throw Error("Clipboard unavailable");
+    await navigator.clipboard.writeText(roomInviteLink);
+    $("roomLinkStatus").textContent="Room link copied. Share it with someone on the same Wi-Fi.";
+  }catch(_){
+    $("roomLinkText").focus();
+    $("roomLinkText").select();
+    $("roomLinkStatus").textContent="Link selected. Copy it manually and share it on the same Wi-Fi.";
+  }
+});
+
+async function post(path,body){
+  if(stalePage)throw Error("Reload required");
+  // A missing action response must not indefinitely block every room control.
+  const controller=["/api/action","/api/profile","/api/room/rename","/api/settings"].includes(path)?new AbortController():null;
+  const deadline=controller?setTimeout(()=>controller.abort(),10000):null;
+  try{
+    const r=await fetch(path,{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-CSRF-Token":csrf,...clientHeaders},body:JSON.stringify(body),...(controller?{signal:controller.signal}:{})});
+    const d=await r.json();
+    if(d.code==="client_reload_required"){showUpdateNotice();throw Error(d.error||"Reload required")}
+    if(r.status===429){const retryAfter=Math.max(1,Number(r.headers.get("Retry-After"))||1);rateDelayUntil=Date.now()+retryAfter*1000;throw Object.assign(Error("Too many controls at once. Try again shortly."),{status:429,retryAfter})}
+    if(!r.ok)throw Error(d.error||"Request failed");
+    return d;
+  }catch(error){
+    if(controller?.signal.aborted)throw Error(path==="/api/profile"?"Name update timed out; check your current name and retry.":path==="/api/room/rename"?"Room rename timed out; check the displayed room name before retrying.":path==="/api/settings"?"Setting update timed out; reload Preferences to confirm its value.":"Command response timed out; playback may have changed. Check Now Playing before retrying.");
+    throw error;
+  }finally{if(deadline!==null)clearTimeout(deadline)}
+}
+const keepScreenOn=$("keepScreenOn");
+let remoteWakeLock=null,requestingWakeLock=false,remoteDimHintSeen=false;
+try{
+  keepScreenOn.checked=localStorage.getItem("sc_keep_screen_on")==="1";
+  remoteDimHintSeen=localStorage.getItem("sc_remote_dim_hint")==="1";
+}catch(_){}
+function wantsRemoteWakeLock(){
+  return keepScreenOn.checked&&!!csrf&&!stalePage&&!document.hidden;
+}
+async function syncRemoteWakeLock(){
+  if(!wantsRemoteWakeLock()){
+    const lock=remoteWakeLock;
+    remoteWakeLock=null;
+    if(lock&&!lock.released){try{await lock.release()}catch(_){}}
+    return;
+  }
+  if(requestingWakeLock||(remoteWakeLock&&!remoteWakeLock.released))return;
+  requestingWakeLock=true;
+  try{
+    const lock=await navigator.wakeLock.request("screen");
+    if(!wantsRemoteWakeLock()){await lock.release();return}
+    remoteWakeLock=lock;
+    lock.addEventListener("release",()=>{
+      if(remoteWakeLock===lock)remoteWakeLock=null;
+    });
+  }catch(_){
+    if(wantsRemoteWakeLock()&&!remoteDimHintSeen){
+      remoteDimHintSeen=true;
+      $("remoteDimHint").hidden=false;
+      try{localStorage.setItem("sc_remote_dim_hint","1")}catch(_){}
+    }
+  }finally{requestingWakeLock=false}
+}
+keepScreenOn.addEventListener("change",()=>{
+  try{localStorage.setItem("sc_keep_screen_on",keepScreenOn.checked?"1":"0")}catch(_){}
+  if(!keepScreenOn.checked)$("remoteDimHint").hidden=true;
+  return syncRemoteWakeLock();
+});
+const PIN_REQUIRED="__PIN_REQUIRED__"!=="0";
+const loginButton=$("loginForm").querySelector("button");
+function showJoinedName(value){
+  const name=typeof value==="string"&&value.trim()?value.trim():"Guest";
+  $("joinedAs").textContent="Joined as "+name;
+}
+function configureOpenJoin(){
+  // This is presentation only; the host still decides whether a PIN is required.
+  $("pinRow").hidden=true;
+  $("pin").required=false;
+  $("pin").value="";
+  $("loginHint").textContent="Enter your name to join the house.";
+  loginButton.textContent="Join";
+}
+if(!PIN_REQUIRED)configureOpenJoin();
+function enterRoom(d){
+  csrf=d.csrf;
+  try{localStorage.setItem("sc_name",d.participant.name)}catch(_){}
+  $("displayName").value=d.participant.name;
+  showJoinedName(d.participant.name);
+  $("login").hidden=true;
+  void syncRemoteWakeLock();
+  void restoreUpload();
+  refresh();
+}
+$("loginForm").addEventListener("submit",async e=>{
+  e.preventDefault();
+  if(loginButton.disabled)return;
+  loginButton.disabled=true;
+  showError("error","");
+  try{
+    const d=await post("/api/login",{pin:$("pin").value.trim(),name:$("name").value.trim()});
+    if(!matchingBuild(d))return;
+    $("pin").value="";
+    enterRoom(d);
+  }catch(err){showError("error",err.message);if(window.scBootReady)window.scBootReady()}
+  finally{loginButton.disabled=false}
+});
+// A fresh load that lands while an update restarts the portal retries behind the splash
+// (bounded, ~6.5s, inside the 8s splash watchdog) instead of showing the join panel (#2279).
+const SESSION_RESTORE_RETRY_MS=[500,1000,2000,3000];
+(()=>{
+  async function restoreSession(){
+    for(let attempt=0;;attempt++){
+      let response=null,data=null;
+      try{
+        response=await fetch("/api/session",{credentials:"same-origin",cache:"no-store"});
+        if(response.status<500)data=await response.json();
+      }catch(_){if(response&&response.status<500)return false}
+      if(!data){
+        if(attempt>=SESSION_RESTORE_RETRY_MS.length)return false;
+        await new Promise(resolve=>setTimeout(resolve,SESSION_RESTORE_RETRY_MS[attempt]));
+        continue;
+      }
+      if(reloadForChangedBuild(data))return true;
+      if(!response.ok)return false;
+      if(!data.ok||!data.csrf||!data.participant)return false;
+      if(!matchingBuild(data))return true;
+      enterRoom(data);
+      return true;
+    }
+  }
+  restoreSession().then(restored=>{
+    if(restored)return;
+    let saved="";try{saved=localStorage.getItem("sc_name")||""}catch(_){}
+    if(!PIN_REQUIRED&&saved){$("name").value=saved;loginButton.click()}
+    else if(window.scBootReady)window.scBootReady();
+  });
+})();
+// An update restarts the portal and drops every session. A tab that was already joined to an
+// open room rejoins with its saved name instead of asking again; an expiry or host revoke
+// (same server run) still needs a fresh login (#2279, #317).
+function rejoinName(){
+  let saved="";try{saved=localStorage.getItem("sc_name")||""}catch(_){}
+  return PIN_REQUIRED||!roomSnapshotEpoch||rejoining?"":saved;
+}
+async function rejoinAfterRestart(saved){
+  rejoining=true;
+  const held=csrf;csrf="";
+  try{
+    const probe=await fetch("/api/session",{credentials:"same-origin",cache:"no-store"});
+    const info=await probe.json();
+    if(probe.ok||typeof info.stream_epoch!=="string"||info.stream_epoch===roomSnapshotEpoch){csrf=held;return false}
+    const d=await post("/api/login",{pin:"",name:saved});
+    if(!matchingBuild(d))return true;
+    enterRoom(d);
+    return true;
+  }catch(_){csrf=held;return false}
+  finally{rejoining=false}
+}
+function expireSession(){
+  stopPlayhead();playhead=null;
+  csrf="";
+  resetProfileEdit();
+  resetRoomNameEdit();
+  roomEvents.stop();
+  void syncRemoteWakeLock();
+  shortcutState=null;
+  pendingControls.clear();
+  statusFailures=0;
+  $("dashboard").hidden=true;
+  $("uploadCard").hidden=true;
+  $("login").hidden=false;
+  loginButton.disabled=uploading;
+  if(activeUploadController)activeUploadController.abort();
+  if(!uploading)resetUploadBatch();
+  showError("errorDash","");
+  showError("error",PIN_REQUIRED
+    ?"Room access expired. Enter the current PIN to reconnect."
+    :"Room access expired. Enter your name to rejoin.");
+  $(PIN_REQUIRED?"pin":"name").focus();
+  if(window.scBootReady)window.scBootReady();
+}
+function clock(s){if(s==null||!Number.isFinite(s))return "--:--";s=Math.floor(Math.max(0,s));const h=Math.floor(s/3600),m=Math.floor((s%3600)/60),sec=s%60;return h?`${h}:${String(m).padStart(2,"0")}:${String(sec).padStart(2,"0")}`:`${m}:${String(sec).padStart(2,"0")}`}
+// Format only recognisable dot-separated episode release names; preserve original in tooltip.
+function nowPlayingTitle(title){const text=String(title||"");const match=/^(.+?)\.S(\d{2,3})E(\d{2,3})\.(?:\d{3,4}p|WEB(?:Rip|-DL)|HDTV|BluRay|DVDRip)(?:[.\s-]|$)/i.exec(text);return match&&match[1].includes(".")?match[1].replace(/\./g," ")+" · S"+match[2]+" E"+match[3]:text}
+function projectPosition(s,ageMs,sinceMs){const p=Number(s.position),d=Number(s.duration),dur=Number.isFinite(d)&&d>0?d:0;if(!Number.isFinite(p)||p<0)return 0;if(s.state!=="PLAYING")return dur?Math.min(p,dur):p;const rate=s.rate,speed=typeof rate==="number"&&Number.isFinite(rate)&&rate>=0.05&&rate<=4?rate:1;const lead=Math.min(Math.max(0,Number(ageMs)||0)+Math.max(0,Number(sinceMs)||0),21600000)/1000,v=p+lead*speed;return dur?Math.min(v,dur):v}
+let playhead=null,paintedAt=-1,playheadTimer=null;
+function stopPlayhead(){if(playheadTimer!==null){clearTimeout(playheadTimer);playheadTimer=null}}
+function schedulePlayhead(){
+  if(playheadTimer!==null||!playhead||document.hidden||!csrf||stalePage||playhead.s.state!=="PLAYING")return;
+  const duration=Number(playhead.s.duration)||0;
+  if(duration>0&&paintedAt>=duration)return;
+  playheadTimer=setTimeout(()=>{playheadTimer=null;if(document.hidden||!csrf||stalePage)return;paintPlayhead();schedulePlayhead()},duration>0?33:250);
+}
+function trackPlayhead(s){
+  // Refresh the authoritative anchor, not the timer. Frequent SSE snapshots
+  // must not continually postpone the next local projection tick.
+  playhead={s,age:Number(s.snapshot_age_ms)||0,at:performance.now()};
+  paintedAt=-1;paintPlayhead();
+  const duration=Number(s.duration)||0;
+  if(s.state!=="PLAYING"||document.hidden||!csrf||stalePage||(duration>0&&paintedAt>=duration))stopPlayhead();
+  else schedulePlayhead();
+}
+function paintPlayhead(){if(!playhead)return;const pos=projectPosition(playhead.s,playhead.age,performance.now()-playhead.at);const dur=Number(playhead.s.duration)||0;if(Math.abs(pos-paintedAt)<(dur>0?0.03:0.2)&&!(dur>0&&pos>=dur&&paintedAt<dur))return;paintedAt=pos;const value=Math.min(pos,dur||pos),pr=$("progress");if(dur>0||playhead.s.state!=="PLAYING"){if(pr.value!==value||pr.hasAttribute?.("value")===false)pr.value=value}if(!editingControls.has("seek")){const elapsed=$("elapsed"),seek=$("seek"),label=clock(pos);if(elapsed.textContent!==label)elapsed.textContent=label;if(Number(seek.value)!==value)$("seek").value=value}}
+let queueRenderKey=null,queuePressed=false,deferredQueue=null,queueState=[],queueLimit=100,queueTotal=0;
+const selectedQueueIds=new Set();
+let queueBulkRemoving=false;
+let pendingQueueAnnouncement=null;
+const queueElement=$("queue");
+function updateQueueBulkControls(){
+  const button=$("removeSelectedQueue");
+  if(!button)return;
+  const count=selectedQueueIds.size;
+  const invalid=count===0||count>1000||queueBulkRemoving;
+  button.disabled=invalid;
+  const label=`Remove selected (${count})`;
+  const earlier=$("moveSelectedEarlier"),later=$("moveSelectedLater");
+  const chosen=queueState.map(item=>selectedQueueIds.has(String(item.id)));
+  if(earlier)earlier.disabled=invalid||!chosen.some((yes,i)=>yes&&i>0&&!chosen[i-1]);
+  if(later)later.disabled=invalid||!chosen.some((yes,i)=>yes&&i+1<chosen.length&&!chosen[i+1]);
+  if(button.textContent!==label)button.textContent=label;
+  const visible=queueState.slice(0,queueLimit).map(item=>String(item.id));
+  const selectAll=$("selectVisibleQueue"),clear=$("clearQueueSelection"),status=$("queueSelectionCount");
+  if(selectAll)selectAll.disabled=queueBulkRemoving||!visible.some(id=>!selectedQueueIds.has(id));
+  if(clear)clear.disabled=queueBulkRemoving||count===0;
+  const summary=count>1000?"Select at most 1,000 items per edit":count?count+" selected · "+visible.length+" shown":"No items selected";
+  if(status&&status.textContent!==summary)status.textContent=summary;
+  for(const checkbox of queueElement.querySelectorAll?.("[data-queue-select]")||[]){
+    checkbox.checked=selectedQueueIds.has(checkbox.dataset.queueSelect);
+    checkbox.disabled=queueBulkRemoving;
+  }
+}
+$("selectVisibleQueue")?.addEventListener("click",()=>{
+  if(queueBulkRemoving)return;
+  for(const item of queueState.slice(0,queueLimit))selectedQueueIds.add(String(item.id));
+  updateQueueBulkControls();
+});
+$("clearQueueSelection")?.addEventListener("click",()=>{
+  if(queueBulkRemoving)return;
+  selectedQueueIds.clear();
+  updateQueueBulkControls();
+});
+queueElement.addEventListener("change",event=>{
+  const checkbox=event.target;
+  const row=checkbox?.closest?.("[data-queue-id]");
+  const id=checkbox?.dataset?.queueSelect;
+  if(!row||!id)return;
+  if(checkbox.checked)selectedQueueIds.add(id);
+  else selectedQueueIds.delete(id);
+  updateQueueBulkControls();
+});
+$("removeSelectedQueue").addEventListener("click",()=>void removeSelectedQueueItems());
+$("moveSelectedEarlier")?.addEventListener("click",()=>void editSelectedQueue("queue_move","earlier"));
+$("moveSelectedLater")?.addEventListener("click",()=>void editSelectedQueue("queue_move","later"));
+async function removeSelectedQueueItems(){
+  return editSelectedQueue("queue_remove");
+}
+async function editSelectedQueue(action,direction){
+  const ids=queueState.map(item=>String(item.id)).filter(id=>selectedQueueIds.has(id));
+  if(!ids.length||ids.length>1000||queueBulkRemoving||!csrf||stalePage)return;
+  const removing=action==="queue_remove";
+  if(removing&&!window.confirm(`Remove ${ids.length} selected item${ids.length===1?"":"s"} from Up Next for everyone? Current playback is unchanged.`))return;
+  const revision=queueRevision;
+  queueBulkRemoving=true;
+  updateQueueBulkControls();
+  $("queueFeedback").textContent=removing?"Removing selected items…":"Moving selected items together…";
+  try{
+    const body={action,ids,queue_revision:revision,
+      queue_command_id:"bulk-"+Date.now().toString(36)+"-"+(++queueCommandSeq).toString(36)};
+    if(!removing)body.direction=direction;
+    const result=await post("/api/action",body);
+    if(removing)for(const id of ids)selectedQueueIds.delete(id);
+    $("queueFeedback").textContent=result.message||"Selected queue change accepted.";
+  }catch(error){
+    $("queueFeedback").textContent="Selected queue change was not confirmed: "+error.message;
+  }finally{
+    queueBulkRemoving=false;
+    updateQueueBulkControls();
+    void refresh();
+  }
+}
+function announceQueueMove(){
+  const pending=pendingQueueAnnouncement;
+  if(!pending||!pending.accepted||!pending.updated)return;
+  const position=queueState.findIndex(item=>String(item.id)===pending.id);
+  if(position<0||position===pending.position)return;
+  $("queueFeedback").textContent=pending.title+" moved to position "+(position+1)+
+    " of "+queueState.length+" in Up Next.";
+  pendingQueueAnnouncement=null;
+}
+function queueAction(button){
+  if(queueBulkRemoving)return;
+  const row=button.closest("[data-queue-id]");
+  if(!row)return;
+  const id=row.dataset.queueId;
+  const index=queueState.findIndex(item=>String(item.id)===id);
+  if(index<0){showError("errorDash","That queue item is no longer here");return}
+  const item=queueState[index];
+  const verb={vote:"Vote",play:"Requesting playback", "move-earlier":"Move earlier", "move-later":"Move later",next:"Move to play next",remove:"Remove"}[button.dataset.queueAction];
+  const feedback=$("queueFeedback");
+  const moving=["move-earlier","move-later","next"].includes(button.dataset.queueAction);
+  if(moving){
+    const position=button.dataset.queueAction==="next"?0:
+      Math.max(0,Math.min(queueState.length-1,index+(button.dataset.queueAction==="move-earlier"?-1:1)));
+    if(position===index){
+      if(feedback)feedback.textContent=(item.title||"Selected item")+
+        (button.dataset.queueAction==="next"?" is already first in Up Next.":" is already in that position.");
+      return;
+    }
+    pendingQueueAnnouncement={id,title:item.title||"Selected item",position:index,revision:queueRevision,
+      accepted:false,updated:false};
+    if(feedback)feedback.textContent="Moving "+pendingQueueAnnouncement.title+" from position "+
+      (index+1)+" of "+queueState.length+" to position "+(position+1)+". Waiting for the room to accept the move.";
+  }else if(feedback&&verb)feedback.textContent=verb+" · "+(item.title||"selected item")+" · sending request…";
+  switch(button.dataset.queueAction){
+    case "vote":return act("queue_vote",!item.voted,{id});
+    case "play":return act("queue_play",undefined,{id});
+    case "move-earlier":return act("queue_move",undefined,{id,position:Math.max(0,index-1)});
+    case "move-later":return act("queue_move",undefined,{id,position:Math.min(queueState.length-1,index+1)});
+    case "next":return act("queue_next",undefined,{id});
+    case "remove":return act("queue_remove",undefined,{id});
+  }
+}
+queueElement.addEventListener("click",event=>{
+  const button=event.target?.closest?.("[data-queue-action]");
+  if(button&&queueElement.contains(button))queueAction(button);
+});
+// A drag uses the revision seen when it began, never a newer revision with
+// a stale target index. Keyboard and touch retain the existing move buttons.
+let queueDrag=null,queueDropRow=null;
+function clearQueueDrop(){
+  if(queueDropRow)queueDropRow.classList.remove("drag-target");
+  queueDropRow=null;
+}
+queueElement.addEventListener("dragstart",event=>{
+  const handle=event.target?.closest?.("[data-queue-drag]");
+  const row=handle?.closest?.("[data-queue-id]");
+  if(!row||queueBulkRemoving||!csrf||stalePage||!event.dataTransfer){event.preventDefault();return}
+  queueDrag={id:row.dataset.queueId,revision:queueRevision};
+  event.dataTransfer.effectAllowed="move";
+  event.dataTransfer.setData("text/plain","SmoothCast queue item");
+});
+queueElement.addEventListener("dragover",event=>{
+  if(!queueDrag)return;
+  const row=event.target?.closest?.("[data-queue-id]");
+  if(!row||row.dataset.queueId===queueDrag.id){clearQueueDrop();return}
+  event.preventDefault();
+  event.dataTransfer.dropEffect="move";
+  if(queueDropRow!==row){clearQueueDrop();queueDropRow=row;row.classList.add("drag-target")}
+});
+queueElement.addEventListener("dragleave",event=>{
+  if(queueDropRow&&!queueDropRow.contains(event.relatedTarget))clearQueueDrop();
+});
+queueElement.addEventListener("dragend",()=>{queueDrag=null;clearQueueDrop()});
+queueElement.addEventListener("drop",event=>{
+  if(!queueDrag)return;
+  event.preventDefault();
+  const drag=queueDrag;queueDrag=null;clearQueueDrop();
+  const row=event.target?.closest?.("[data-queue-id]");
+  if(!row||queueBulkRemoving)return;
+  if(drag.revision!==queueRevision){
+    $("queueFeedback").textContent="Up Next changed while dragging. Try the move again.";
+    return;
+  }
+  const from=queueState.findIndex(item=>String(item.id)===drag.id);
+  const position=queueState.findIndex(item=>String(item.id)===row.dataset.queueId);
+  if(from<0||position<0||from===position)return;
+  $("queueFeedback").textContent="Moving item to position "+(position+1)+"…";
+  void act("queue_move",undefined,{id:drag.id,position,queue_revision:drag.revision});
+});
+queueElement.addEventListener("pointerdown",event=>{
+  if(event.target?.closest?.("[data-queue-action]"))queuePressed=true;
+});
+function releaseQueuePointer(){
+  if(!queuePressed)return;
+  queuePressed=false;
+  const pending=deferredQueue;
+  deferredQueue=null;
+  if(pending)renderQueue(pending.rows,pending.revision);
+}
+// Click follows pointerup, so retain the pressed button until its click runs.
+document.addEventListener("pointerup",()=>setTimeout(releaseQueuePointer,0));
+document.addEventListener("pointercancel",releaseQueuePointer);
+function mediaKindLabel(kind){return kind==="audio"?"Audio":kind==="video"?"Video":""}
+function renderQueue(items,revision=queueRevision){
+  const queue=queueElement,rows=Array.isArray(items)?items:[];
+  if(queuePressed){deferredQueue={rows,revision};return}
+  queueRevision=revision;
+  queueState=rows;
+  const queueIds=new Set(rows.map(item=>String(item.id)));
+  for(const id of selectedQueueIds)if(!queueIds.has(id))selectedQueueIds.delete(id);
+  updateQueueBulkControls();
+  if(pendingQueueAnnouncement&&revision>pendingQueueAnnouncement.revision){
+    const position=rows.findIndex(item=>String(item.id)===pendingQueueAnnouncement.id);
+    if(position>=0&&position!==pendingQueueAnnouncement.position)
+      pendingQueueAnnouncement.updated=true;
+  }
+  const key=queueLimit+JSON.stringify(rows.map(item=>[
+    item.id,item.title,item.duration,item.votes,item.voted,item.contributor,item.source_kind,item.media_kind,
+  ]));
+  if(key===queueRenderKey){announceQueueMove();return}
+  const focused=document.activeElement;
+  const focusedRow=focused?.closest?.("[data-queue-id]");
+  const focusTarget=focusedRow&&focused.dataset?.queueAction
+    ?{id:focusedRow.dataset.queueId,action:focused.dataset.queueAction}:null;
+  queueRenderKey=key;
+  const oldRows=new Map(Array.from(queue.children)
+    .filter(row=>row.dataset?.queueId).map(row=>[row.dataset.queueId,row]));
+  const nodes=[];
+  const set=(node,key,value)=>{if(node[key]!==value)node[key]=value};
+  const attr=(node,key,value)=>{if(node.getAttribute(key)!==value)node.setAttribute(key,value)};
+  if(!rows.length){
+    const empty=document.createElement("li");
+    empty.className="empty";
+    empty.textContent="Up Next is empty. Find something to play and add it; everyone in the room will see it.";
+    nodes.push(empty);
+  }else rows.slice(0,queueLimit).forEach((item,index)=>{
+    const itemTitle=typeof item.title==="string"&&item.title?item.title:"Video";
+    const id=String(item.id||"");
+    let li=oldRows.get(id);
+    if(!li){
+      li=document.createElement("li");
+      li.className="queue-item";
+      li.dataset.queueId=id;
+      const text=document.createElement("div");
+      text.append(document.createElement("strong"),document.createElement("div"));
+      text.children[1].className="muted";
+      const chip=document.createElement("span");chip.className="chip";text.append(chip);
+      const actions=document.createElement("div");
+      actions.className="queue-actions";
+      for(const action of ["vote","play","move-earlier","move-later","next","remove"]){
+        const button=document.createElement("button");
+        button.dataset.queueAction=action;
+        actions.append(button);
+      }
+      li.append(text,actions);
+      const select=document.createElement("input");
+      select.type="checkbox";
+      select.className="queue-select";
+      select.dataset.queueSelect=id;
+      text.append(select);
+    }
+    attr(li,"aria-posinset",String(index+1));
+    attr(li,"aria-setsize",String(rows.length));
+    const titleNode=li.children[0].children[0];
+    set(titleNode,"textContent",itemTitle);
+    titleNode.dataset.queueDrag="1";
+    titleNode.draggable=true;
+    titleNode.title="Drag to reorder; or use the Earlier and Later buttons";
+    set(li.children[0].children[1],"textContent","Position "+(index+1)+" of "+rows.length+" · "+(item.votes?"▲ "+item.votes+" vote"+(item.votes===1?"":"s"):"No votes")
+      +(mediaKindLabel(item.media_kind)?" · "+mediaKindLabel(item.media_kind):"")
+      +(item.duration?" · "+clock(item.duration):"")
+      +" · "+(item.contributor?"Added by "+item.contributor:"Contributor not recorded")
+      +({upload:" · File upload",library:" · Shared library",link:" · Link download",local:" · Local media"}[item.source_kind]||""));
+    set(li.children[0].children[2],"textContent",index===0?"Up next":"Queued");
+    const selector=li.children[0].children[3];
+    selector.dataset.queueSelect=id;
+    attr(selector,"aria-label","Select "+itemTitle+" for queue management");
+    selector.disabled=queueBulkRemoving;
+    selector.checked=selectedQueueIds.has(id);
+    const buttons=li.children[1].children;
+    const labels=[
+      (item.voted?"Remove vote for":"Vote for")+" "+itemTitle,
+      "Play "+itemTitle+" now",
+      "Move "+itemTitle+" earlier in Up Next",
+      "Move "+itemTitle+" later in Up Next",
+      "Play "+itemTitle+" next",
+      "Remove "+itemTitle+" from Up Next",
+    ];
+    const captions=[item.voted?"Voted":"Vote","Play now","↑ Earlier","↓ Later","Play next","Remove"];
+    Array.from(buttons).forEach((button,i)=>{
+      set(button,"textContent",captions[i]);
+      attr(button,"aria-label",labels[i]);
+      set(button,"title",labels[i]);
+      set(button,"className","tiny"+(i===0?" vote"+(item.voted?" on":""):"")
+        +([2,3,4,5].includes(i)?" secondary":""));
+      set(button,"disabled",(i===2&&index===0)||(i===3&&index===rows.length-1)||(i===4&&index===0));
+    });
+    nodes.push(li);
+  });
+  if(rows.length>queueLimit){
+    let more=Array.from(queue.children).find(row=>row.className==="queue-more");
+    if(!more){
+      more=document.createElement("li");
+      more.className="queue-more";
+      const button=document.createElement("button");
+      button.type="button";
+      button.className="secondary";
+      button.dataset.queueMore="1";
+      button.addEventListener("click",()=>{
+      queueLimit+=100;
+      queueRenderKey=null;
+      renderQueue(queueState,queueRevision);
+      const total=Math.max(queueState.length,queueTotal);
+      const shown=Math.min(queueLimit,queueState.length);
+      const countText=queueState.length?(shown<total?`${shown} of ${total} shown`:`${total} waiting`):"";
+      $("queueCount").textContent=countText;
+      queueElement.querySelectorAll("[data-queue-id]")[queueLimit-100]?.querySelector("button")?.focus();
+      $("queueFeedback").textContent="Showing "+Math.min(queueLimit,queueState.length)+" of "+queueState.length+" Up Next items.";
+      });
+      more.append(button);
+    }
+    set(more.children[0],"textContent","Show "+Math.min(100,rows.length-queueLimit)+" more of "+(rows.length-queueLimit)+" remaining");
+    nodes.push(more);
+  }
+  // A vote or metadata change must not detach every queue row.
+  const structural=queue.children.length!==nodes.length||nodes.some((node,i)=>queue.children[i]!==node);
+  if(structural)queue.replaceChildren(...nodes);
+  paintIncoming();
+  if(structural&&focusTarget){
+    const row=nodes.find(item=>item.dataset?.queueId===focusTarget.id);
+    const target=row&&Array.from(row.children[1].children)
+      .find(item=>item.dataset.queueAction===focusTarget.action);
+    (target||queue).focus({preventScroll:true});
+  }
+  announceQueueMove();
+}
+let statusRequest=null,statusTimer=null,statusFailures=0;
+function scheduleRefresh(){
+  clearTimeout(statusTimer);
+  if(!csrf||stalePage||document.hidden||roomEvents.healthy())return;
+  const delay=statusFailures?Math.min(30000,2000*2**statusFailures+Math.random()*500):2000;
+  statusTimer=setTimeout(refresh,Math.max(delay,rateDelayUntil-Date.now()));
+}
+function makeRoomEvents(env){
+  let source=null,retry=null,watch=null,failures=0,last=0,healthy=false;
+  const delays=[1000,2000,4000,8000,15000];
+  function stop(){
+    env.clearTimeout(retry);retry=null;env.clearInterval(watch);watch=null;
+    const previous=source;source=null;healthy=false;
+    if(previous)previous.close();
+  }
+  function fail(es){
+    // Late callbacks from a closed connection cannot tear down its replacement.
+    if(source!==es)return;
+    stop();if(!env.canRun())return;
+    env.fallback();retry=env.setTimeout(start,delays[Math.min(failures++,4)]);
+  }
+  function start(){
+    if(!env.EventSource||source||!env.canRun())return;
+    env.clearTimeout(retry);retry=null;
+    const es=new env.EventSource("/api/events");source=es;last=env.now();
+    es.addEventListener("state",e=>{
+      if(source!==es||!env.canRun())return;
+      let d;try{d=JSON.parse(e.data)}catch(_){return}
+      if(!d||typeof d.state!=="object"||!d.state)return;
+      // Healthy means the frame was usable, not just that bytes arrived.
+      try{if(env.apply(d)===false){stop();return}}catch(_){fail(es);return}
+      if(source!==es)return;
+      last=env.now();healthy=true;failures=0;
+    });
+    es.onerror=()=>fail(es);
+    watch=env.setInterval(()=>{if(source===es&&env.now()-last>30000)fail(es)},5000);
+  }
+  return {start,stop,healthy:()=>healthy};
+}
+const roomEvents=makeRoomEvents({
+  EventSource:typeof EventSource==="function"?EventSource:null,
+  apply:d=>applyStatus(d),
+  canRun:()=>!!csrf&&!stalePage&&!document.hidden,
+  fallback:()=>scheduleRefresh(),
+  setTimeout:(f,ms)=>setTimeout(f,ms),clearTimeout:id=>clearTimeout(id),
+  setInterval:(f,ms)=>setInterval(f,ms),clearInterval:id=>clearInterval(id),
+  now:()=>Date.now()
+});
+// Raw markup is also executed by headless browser contract tests before
+// server-side placeholders are substituted. Treat that as no preset data.
+const ROOM_ACCENTS=(()=>{try{return JSON.parse(__SC_ACCENTS__)}catch(_){return {}}})();
+let appliedAccent="";
+function applyAccentPreset(value){
+  const preset=Object.hasOwn(ROOM_ACCENTS,value)?value:"default";
+  const colours=ROOM_ACCENTS[preset];
+  if(!colours||preset===appliedAccent)return;
+  appliedAccent=preset;
+  const root=document.documentElement.style;
+  for(const scheme of ["dark","light"]){
+    root.setProperty("--sc-user-accent-"+scheme,colours[scheme].accent);
+    root.setProperty("--sc-user-on-accent-"+scheme,colours[scheme].on_accent);
+  }
+}
+let roomSnapshotEpoch="",roomSnapshotVersion=-1;
+// A delayed poll or SSE frame must never roll a newer same-run film state back.
+function acceptRoomSnapshot(d){const epoch=d&&d.stream_epoch,ver=d&&d.state&&d.state.snapshot_version;if(typeof epoch!=="string"||!epoch||epoch.length>64||!Number.isSafeInteger(ver)||ver<0)return true;if(epoch!==roomSnapshotEpoch){roomSnapshotEpoch=epoch;roomSnapshotVersion=ver;return true}if(ver<roomSnapshotVersion)return false;roomSnapshotVersion=ver;return true}
+function playbackToggleCopy(state){
+  if(state==="PLAYING"||state==="BUFFERING")return ["Pause","Pause playback on the TV or speaker for everyone"];
+  if(state==="PAUSED")return ["Resume","Resume playback on the TV or speaker for everyone"];
+  return ["Play / pause","Toggle playback on the TV or speaker for everyone"];
+}
+function renderPlaybackToggle(state){
+  const button=document.querySelector('[data-action="play_pause"]');
+  if(!button)return;
+  const [label,description]=playbackToggleCopy(state);
+  if(button.textContent!==label)button.textContent=label;
+  if(button.title!==description)button.title=description;
+  if(button.getAttribute("aria-label")!==description)button.setAttribute("aria-label",description);
+}
+function showJoinedRoom(){
+  const entering=$("dashboard").hidden;
+  if(entering)$("dashboard").hidden=false;
+  if(entering)$("login").hidden=true;
+  if($("uploadCard").hidden)$("uploadCard").hidden=false;
+  if(entering&&!location.hash)$("homeHeading").focus({preventScroll:true});
+  if(window.scBootReady)window.scBootReady();
+}
+const linkForm=$("linkForm");
+let linkCapabilities={},linkOwnerEnabled=null,linkLocalPrerequisites=null,linkStorageAvailable=null,linkPosting=false,linkAttempt=null,linkSignature="",youtubeSearchBusy=false;
+const linkShortcut=$("openLinkAcquisition");
+function openLinkAcquisition(){const panel=$("linkAcquisition");if(panel)panel.open=true}
+if(linkShortcut)linkShortcut.addEventListener("click",()=>{openLinkAcquisition();$("linkInput").focus()});
+function focusContributionControl(id){
+  const control=$(id);
+  if(control&&!control.disabled)control.focus({preventScroll:true});
+}
+$("openUploadEntry").addEventListener("click",()=>focusContributionControl("videoFile"));
+$("openFindEntry").addEventListener("click",()=>focusContributionControl("findInput"));
+document.querySelectorAll("[data-home-link]").forEach(link=>link.addEventListener("click",()=>{
+  openLinkAcquisition();
+  const input=$("linkInput");
+  if(input)setTimeout(()=>input.focus({preventScroll:true}),0);
+}));
+if(location.hash==="#linkAcquisition")openLinkAcquisition();
+window.addEventListener("hashchange",()=>{if(location.hash==="#linkAcquisition")openLinkAcquisition()});
+function updateLinkControls(){
+  function linkWorkerExplanation(kind){
+    const owner=typeof linkOwnerEnabled==="undefined"?null:linkOwnerEnabled;
+    const prerequisites=typeof linkLocalPrerequisites==="undefined"?null:linkLocalPrerequisites;
+    if(owner?.[kind]===false)return "Ask the host to enable guest downloads in desktop Preferences → Queue.";
+    const local=prerequisites?.[kind],missing=[];
+    if(local?.engine===false)missing.push(kind==="youtube"?"yt-dlp":"aria2c");
+    if(local?.probe===false)missing.push("FFprobe");
+    if(local?.isolation===false)missing.push("isolated worker launcher");
+    if(missing.length)return "No eligible worker is currently available. Host prerequisites missing at startup: "+missing.join(", ")+". Ask the host to check desktop Preferences → Queue and restart after repair.";
+    return "Ask the host to check the acquisition worker in desktop Preferences → Queue. You can keep the link here.";
+  }
+  const search=$("youtubeSearch"),availability=$("youtubeAvailability");
+  if(search&&availability){
+    const ready=linkCapabilities.youtube_search??linkCapabilities.youtube;
+    search.disabled=false;
+    availability.textContent=ready?"Search YouTube explicitly; your house search stays local.":"YouTube search is unavailable. "+linkWorkerExplanation("youtube");
+  }
+  const magnetSearch=$("magnetSearch"),magnetAvailability=$("magnetAvailability");
+  if(magnetSearch&&magnetAvailability){
+    magnetSearch.disabled=false;
+    magnetAvailability.textContent=linkCapabilities.magnet_search?(linkCapabilities.magnet?"Search titles, artists and subjects across open films and audio.":"Search and copy magnets now; no qualified download worker available."):"Magnet discovery needs a qualified HTTPS search worker and curl. Download readiness is separate.";
+  }
+  const input=$("linkInput"),consent=$("linkAuthorised"),button=$("linkSubmit"),label=$("linkAvailability");
+  if(!input||!consent||!button||!label)return false;
+  const value=String(input.value||"").trim();
+  // Advisory preflight only; the server remains the validation/policy authority.
+  function classify(text){
+    const fail=message=>({kind:null,message});
+    if(!text)return {kind:null,message:""};
+    if(text.length>1500)return fail("This link is too long. Copy the video's share link instead.");
+    if(/[\s\x00-\x1f\x7f]/.test(text))return fail("Paste just one link, without surrounding text or spaces. For a title, use Find.");
+    const queryValues=(query,key)=>{
+      const fields=query.split("&");
+      if(fields.length>80)throw Error("Too many link parameters");
+      return fields.filter(Boolean).map(field=>{
+        const i=field.indexOf("="),decode=x=>decodeURIComponent(x.replace(/\+/g," "));
+        return i<0?[decode(field),""]:[decode(field.slice(0,i)),decode(field.slice(i+1))];
+      }).filter(pair=>pair[0]===key&&pair[1]).map(pair=>pair[1]);
+    };
+    try{
+      if(/^magnet:/i.test(text)){
+        const match=/^magnet:\?([^#]+)$/.exec(text);
+        if(match){
+          const xt=queryValues(match[1],"xt");
+          if(xt.length===1&&/^urn:btih:(?:[0-9a-f]{40}|[a-z2-7]{32})$/i.test(xt[0]))return {kind:"magnet"};
+        }
+        return fail("This magnet is incomplete or unsupported. Copy a single BitTorrent v1 magnet from its source.");
+      }
+      const match=/^https:\/\/([^/?#]+)([^?#]*)(?:\?([^#]*))?(?:#.*)?$/.exec(text);
+      if(match){
+        const host=match[1].toLowerCase().replace(/:443$/,""),path=match[2],query=match[3]||"";
+        const youtube=["youtube.com","www.youtube.com","m.youtube.com","youtu.be"].includes(host);
+        if(youtube){
+          const ids=path==="/watch"&&host!=="youtu.be"?queryValues(query,"v"):[host==="youtu.be"?path.slice(1):path.startsWith("/shorts/")?path.slice(8):""];
+          if(ids.length===1&&/^[A-Za-z0-9_-]{11}$/.test(ids[0]))return {kind:"youtube"};
+          return fail("Choose one YouTube video or Short, then copy its Share link. Channel and playlist links are not supported.");
+        }
+        return fail("This website is not supported for downloads here. Use a YouTube video, magnet link, shared library or a file from your device.");
+      }
+      if(/^http:\/\//i.test(text))return fail("Use the secure HTTPS Share link from the video page.");
+      if(/^(?:www\.)?(?:youtube\.com|youtu\.be)\//i.test(text))return fail("Copy the complete YouTube Share link, including https://.");
+      return fail("Looking for a title? Use Find. To add a download, paste a YouTube video or magnet link.");
+    }catch(_){return fail("The link contains invalid parameters. Copy a fresh Share link and try again.")}
+  }
+  const intent=classify(value),kind=intent.kind;
+  const sourceName=kind==="youtube"?"YouTube":"BitTorrent magnets";
+  const sources=[linkCapabilities.youtube?"YouTube":null,linkCapabilities.magnet?"BitTorrent magnets":null].filter(Boolean);
+  const allowed=!!(kind&&linkCapabilities[kind]&&linkStorageAvailable!==false);
+  input.disabled=linkPosting;consent.disabled=linkPosting;
+  button.disabled=!allowed||linkPosting||!consent.checked;
+  button.textContent=linkPosting?"Submitting…":kind==="youtube"?"Add YouTube video to Up Next":kind==="magnet"?"Add torrent media to Up Next":"Download and add to Up Next";
+  if(linkStorageAvailable===false){
+    label.textContent="Download storage is busy or unavailable. Ask whoever runs SmoothCast to check it and restart the room. Existing media is preserved.";
+  }else if(value&&!kind){
+    label.textContent=intent.message;
+  }else if(kind&&!allowed){
+    label.textContent=sourceName+" unavailable in this room. "+linkWorkerExplanation(kind);
+  }else if(kind){
+    label.textContent=sourceName+" recognised. "+(consent.checked?"Ready to request download; playback will not be interrupted.":"Confirm permission to download and add to Up Next.");
+  }else{
+    label.textContent=sources.length?"Available: "+sources.join(" and ")+".":"Downloads are not ready. Ask the host to enable or check the acquisition worker in desktop Preferences → Queue. You can still add files or use shared libraries.";
+  }
+  return !button.disabled;
+}
+function renderLinkJobs(state){
+  linkCapabilities={...(state.link_capabilities||{}),youtube_search:state.link_search_available,magnet_search:state.magnet_search_available};
+  linkOwnerEnabled=state.link_owner_enabled||null;
+  linkLocalPrerequisites=state.link_local_prerequisites||null;
+  linkStorageAvailable=state.link_storage_available;
+  updateLinkControls();
+  const list=$("linkJobs");if(!list||typeof list.replaceChildren!=="function")return;
+  const jobs=Array.isArray(state.link_jobs)?state.link_jobs.slice(-24):[];
+  const panel=$("linkJobPanel");if(panel)panel.hidden=!jobs.length;
+  const signature=JSON.stringify(jobs);
+  if(signature===linkSignature)return;linkSignature=signature;
+  const stages={pending:"Waiting to start",resolving:"Resolving source / torrent metadata",downloading:"Downloading",verifying:"Checking completed media",queueing:"Submitting to Up Next",ready:"Added to Up Next",failed:"Failed",cancelled:"Cancelled",delivery_uncertain:"Queue acceptance uncertain — check Up Next"};
+  // Progress-only snapshots must not destroy a focused or pending action.
+  const previous=new Map(Array.from(list.children,row=>[row.dataset.linkJobId,row]));
+  // Open for a newly active job, not every progress snapshot. Respect a
+  // guest who closes the disclosure while a download continues.
+  const active=stage=>["pending","resolving","downloading","verifying","queueing"].includes(stage);
+  if(jobs.some(job=>active(job.stage)&&!active(previous.get(String(job.id))?.dataset.linkJobStage)))openLinkAcquisition();
+  jobs.slice().reverse().forEach((job,index)=>{
+    const id=String(job.id);
+    let row=previous.get(id);
+    if(!row){
+      row=document.createElement("li");row.dataset.linkJobId=id;
+      const heading=document.createElement("strong"),detail=document.createElement("p");
+      detail.className="muted";
+      const meter=document.createElement("progress"),stats=document.createElement("p"),error=document.createElement("p");
+      meter.setAttribute("aria-label","Download progress");
+      stats.className=error.className="field-hint";
+      const action=(verb,success)=>{
+        const button=document.createElement("button");
+        button.type="button";button.className="secondary tiny";button.textContent=verb==="cancel"?"Cancel download":"Retry download";
+        button.addEventListener("click",async()=>{
+          if(button.disabled||button.hidden)return;
+          button.disabled=true;
+          try{const reply=await post("/api/link-jobs/"+verb,{id});showError("linkFeedback",reply.message||success);void refresh()}
+          catch(error){showError("linkFeedback",error.message);button.disabled=false}
+        });
+        return button;
+      };
+      row.append(heading,detail,meter,stats,error,action("cancel","Cancellation requested"),action("retry","Retry accepted"));
+    }
+    previous.delete(id);
+    row.dataset.linkJobStage=job.stage;
+    const [heading,detail,meter,stats,error,cancel,retry]=row.children;
+    const setText=(node,value)=>{if(node.textContent!==value)node.textContent=value};
+    setText(heading,job.title||"Download");
+    const sourceLabel=job.kind==="youtube"?"YouTube":job.kind==="magnet"?"BitTorrent magnet":"Link";
+    setText(detail,sourceLabel+" · "+(stages[job.stage]||"State unavailable")+" · "+(job.executor||"Executor unknown"));
+    const received=Number.isSafeInteger(job.received)&&job.received>=0?job.received:null;
+    const total=Number.isSafeInteger(job.total)&&job.total>0?job.total:null;
+    const progressing=job.stage==="downloading"||job.stage==="resolving";
+    meter.hidden=stats.hidden=!progressing;
+    if(progressing){
+      if(received!==null&&total!==null&&received<=total){
+        if(meter.max!==total)meter.max=total;
+        if(!meter.hasAttribute("value")||meter.value!==received)meter.value=received;
+      }else if(meter.hasAttribute("value"))meter.removeAttribute("value");
+      const rate=Number.isFinite(job.rate)&&job.rate>0?job.rate:null;
+      setText(stats,(received===null?"Waiting for progress":fileUnits(received)+(total===null?" reported":(" / "+fileUnits(total))))+(rate===null?"":" · "+fileUnits(rate)+"/s")+(rate!==null&&received!==null&&total!==null&&total>=received?" · approx. "+clock((total-received)/rate)+" remaining":""));
+    }
+    error.hidden=!job.error;setText(error,job.error||"");
+    for(const [button,allowed,verb] of [[cancel,job.can_cancel,"Cancel"],[retry,job.can_retry,"Retry"]]){
+      button.hidden=!allowed;
+      if(!allowed)button.disabled=false;
+      const label=verb+" "+(job.title||"acquisition");
+      if(button.getAttribute("aria-label")!==label)button.setAttribute("aria-label",label);
+    }
+    const current=list.children[index]||null;
+    if(current!==row)list.insertBefore(row,current);
+  });
+  for(const row of previous.values())row.remove();
+}
+if(linkForm&&typeof linkForm.addEventListener==="function"){
+  $("linkInput").addEventListener("input",updateLinkControls);
+  $("linkAuthorised").addEventListener("change",updateLinkControls);
+  linkForm.addEventListener("submit",async event=>{
+    event.preventDefault();if(!updateLinkControls())return;
+    const url=$("linkInput").value.trim();if(!url)return;
+    if(!linkAttempt||linkAttempt.url!==url)linkAttempt={url,id:"link-"+Date.now()+"-"+Math.random().toString(36).slice(2)};
+    linkPosting=true;updateLinkControls();showError("linkFeedback","Sending to the SmoothCast computer…");
+    try{
+      const result=await post("/api/link-jobs",{url,request_id:linkAttempt.id,authorised:true});
+      $("linkInput").value="";$("linkAuthorised").checked=false;linkAttempt=null;
+      showError("linkFeedback",result.message||"Download accepted");void refresh();
+    }catch(error){showError("linkFeedback",error.message)}
+    finally{linkPosting=false;updateLinkControls()}
+  });
+}
+let libraryCopySignature="";
+function renderLibraryCopies(state){
+  const list=$("libraryCopyRows");if(!list)return;
+  const rows=Array.isArray(state.library_copies)?state.library_copies.slice(-24).reverse():null;
+  const panel=$("libraryCopiesPanel");if(panel)panel.hidden=!rows?.length;
+  const signature=JSON.stringify(rows);if(signature===libraryCopySignature)return;libraryCopySignature=signature;
+  if(!rows||!rows.length){list.replaceChildren();return}
+  const labels={copying:"Copying and verifying media",ready:"Queue accepted",failed:"Copy failed — try again from Find",cancelled:"Cancelled",uncertain:"Queue acceptance uncertain — check Up Next"};
+  list.replaceChildren(...rows.map(row=>{
+    const li=document.createElement("li"),title=document.createElement("strong"),detail=document.createElement("p");
+    title.textContent=row.title||"Shared media";
+    detail.className="field-hint";
+    detail.textContent=[labels[row.stage]||"Unknown status",row.origin?"Requested from "+row.origin:"",row.contributor?"Added by "+row.contributor:""].filter(Boolean).join(" · ");
+    li.append(title,detail);return li;
+  }));
+}
+let roomTransferSignature=null,serverTransfers=[],localUploads=[],localUploadIndex=0,nowRow=null,incomingPaint=0;
+const INCOMING_CHIPS={waiting:"Waiting",paused:"Paused — resume available",retry:"Delivery needs retry",receiving:"Uploading",buffering:"Starting playback",verifying:"Checking",submitting:"Requesting delivery",awaiting_acceptance:"Awaiting host"};
+const NOW_CHIPS={PLAYING:"Playing",PAUSED:"Paused",BUFFERING:"Buffering",IDLE:"Preparing"};
+function renderRoomTransfers(state){
+  const rows=Array.isArray(state.room_transfers)?state.room_transfers.slice(0,24):[];
+  const signature=JSON.stringify(rows);
+  if(signature!==roomTransferSignature){roomTransferSignature=signature;serverTransfers=rows}
+  const active=state.active||state.preparing;
+  const key=active?[state.title,state.state,state.receiver,state.preparing].join("|"):"";
+  nowRow=active?{id:"now",cls:"now",title:state.title||"Preparing playback…",
+    stage:state.preparing&&!state.active?"IDLE":String(state.state||"PLAYING"),
+    note:state.receiver?"Playing on "+state.receiver:"",pos:Number(state.position)||0,dur:Number(state.duration)||0,key}:null;
+  paintIncomingSoon();
+}
+function setLocalUploads(files){
+  localUploads=Array.from(files||[],f=>({name:f.name,size:f.size,received:0,stage:"waiting"}));
+  localUploadIndex=0;paintIncomingSoon();
+}
+function retireLocalUpload(index){
+  // Keep batch indices stable. The host owns accepted queue/playback rows.
+  if(localUploads[index]){
+    localUploads[index]=null;
+    paintIncomingSoon();
+  }
+}
+function localUploadProgress(phase,received,total,note,transferId){
+  if(!localUploads.length)return;
+  if(phase==="choose"){if(!(total>0)){localUploads=[];paintIncomingSoon()}return}
+  const m=/^File (\d+) of/.exec(note||"");
+  if(m)localUploadIndex=Math.max(0,Number(m[1])-1);
+  const row=localUploads[localUploadIndex];if(!row)return;
+  row.stage=/^(Paused|Resumable)/.test(note)?"paused":/^Action not confirmed/.test(note)?"retry":
+    ({prepare:"waiting",transfer:"receiving",verify:"verifying",deliver:"submitting"}[phase]||row.stage);
+  if(typeof transferId==="string"&&/^[0-9a-f]{24}$/.test(transferId))row.transferId=transferId;
+  row.received=Number(received)||0;row.size=Number(total)||row.size;
+  paintIncomingSoon();
+}
+function paintIncomingSoon(){
+  if(incomingPaint)return;
+  incomingPaint=requestAnimationFrame(()=>{incomingPaint=0;paintIncoming()});
+}
+function paintIncoming(){
+  const q=queueElement;if(!q)return;
+  const byId=new Map(localUploads.filter(l=>l?.transferId).map(l=>[l.transferId,l]));
+  const seen=new Set(serverTransfers.map(r=>r.id));
+  const rows=[];
+  if(nowRow)rows.push(nowRow);
+  for(const r of serverTransfers){
+    const own=byId.get(r.id);
+    const stage=own&&["paused","retry"].includes(own.stage)?own.stage:r.stage;
+    rows.push({id:"s"+r.id,cls:"incoming",title:r.title||"Incoming media",stage,
+      received:Number(r.received)||0,size:Number(r.size)||0,
+      note:[own?"From this device":"",r.batch_total>1?"File "+r.batch_index+" of "+r.batch_total:"",r.intent==="queue"?"Up Next":"Play now"].filter(Boolean).join(" · ")});
+  }
+  localUploads.forEach((l,i)=>{if(l&&!seen.has(l.transferId))rows.push({id:"l"+i+"|"+l.name,cls:"incoming",title:l.name,stage:l.stage,
+    received:l.received,size:l.size,note:"From this device"})});
+  const summary=typeof $==="function"?$("queueTransferSummary"):null;
+  if(summary){
+    const count=rows.filter(row=>row.cls==="incoming").length;
+    const attention=rows.some(row=>["paused","retry"].includes(row.stage));
+    const copy=count?count+" incoming file"+(count===1?"":"s")+(attention?" · Your transfer needs attention":" · progress shown below"):"No active uploads";
+    if(summary.textContent!==copy)summary.textContent=copy;
+  }
+  const old=new Map(Array.from(q.querySelectorAll(":scope > li.pinned"),li=>[li.dataset.incomingId,li]));
+  const empty=q.querySelector(":scope > li.empty");
+  if(empty&&empty.hidden!==rows.length>0)empty.hidden=rows.length>0;
+  rows.forEach((row,index)=>{
+    let li=old.get(row.id);
+    if(!li){
+      li=document.createElement("li");li.className="queue-item pinned "+row.cls;li.dataset.incomingId=row.id;
+      const text=document.createElement("div"),detail=document.createElement("div"),chip=document.createElement("span");
+      text.append(document.createElement("strong"),detail);detail.className="muted";chip.className="chip";
+      const side=document.createElement("div");side.className="queue-actions";side.append(chip);
+      li.append(text,side,document.createElement("progress"));
+    }
+    old.delete(row.id);
+    const [text,side,meter]=li.children,chip=side.firstChild;
+    const upload=row.cls==="incoming",pct=row.size>0?Math.floor(row.received*100/row.size):0;
+    const byteProgress=upload&&["receiving","buffering","paused","retry"].includes(row.stage);
+    const label=upload?(INCOMING_CHIPS[row.stage]||"Waiting")+(byteProgress&&row.size>0?" "+pct+"%":""):(NOW_CHIPS[row.stage]||"Playing");
+    if(text.children[0].textContent!==row.title)text.children[0].textContent=row.title;
+    const detail=[row.note,byteProgress&&row.size>0?fileUnits(row.received)+" / "+fileUnits(row.size):""].filter(Boolean).join(" · ");
+    if(text.children[1].textContent!==detail)text.children[1].textContent=detail;
+    if(chip.textContent!==label)chip.textContent=label;
+    if(li.dataset.stage!==row.stage)li.dataset.stage=row.stage;
+    li.setAttribute("aria-label",row.title+": "+label);
+    const total=upload?(byteProgress?row.size:1):row.dur,value=upload?(byteProgress?row.received:(row.stage==="waiting"?0:1)):row.pos;
+    meter.hidden=!(total>0);
+    if(total>0){if(meter.max!==total)meter.max=total;if(meter.value!==value)meter.value=value}
+    const current=q.children[index]||null;
+    if(current!==li)q.insertBefore(li,current);
+  });
+  for(const li of old.values())li.remove();
+}
+function playbackFeedback(state){
+  const feedback=state.cast_feedback;
+  if(feedback&&feedback.receiver===state.receiver&&typeof feedback.message==="string"){
+    if(feedback.state==="failed")return "Cast failed: "+feedback.message;
+    if(feedback.state==="cancelled")return feedback.message;
+    if(feedback.state==="preparing"&&state.busy)return feedback.message;
+  }
+  return "";
+}
+function quickCastDestinationCopy(receiver){
+  return receiver?"Selected screen: "+receiver+". SmoothCast checks availability before sending any file.":
+    "No screen selected. Choose one before casting, or add your file to Up Next instead.";
+}
+function renderQueueDestination(state){
+  const quickStatus=$("quickCastStatus"),quickCopy=quickCastDestinationCopy(state.receiver);
+  if(quickStatus&&quickStatus.textContent!==quickCopy)quickStatus.textContent=quickCopy;
+  const mesh=$("queueMeshLink");
+  const target=state.receiver||"No casting target selected";
+  const playing=playbackFeedback(state)||(state.state_label||"Playback state unavailable")+(state.active&&state.title?" · "+state.title:"");
+  const liveTarget=$("liveRoomTarget"),livePlayback=$("liveRoomPlayback");
+  if(liveTarget&&liveTarget.textContent!==target)liveTarget.textContent=target;
+  if(livePlayback&&livePlayback.textContent!==playing)livePlayback.textContent=playing;
+  // The mesh panel owns visibility. Never infer remote readiness from room selection.
+  if(mesh){const details=$("meshDetails");mesh.hidden=!details||details.hidden;}
+}
+let networkActivityKey=null;
+function renderNetworkActivity(entries){
+  const streams=Array.isArray(entries)?entries:[],activityRows=$("networkActivityRows");
+  // Compare the displayed projection, not fractional receiver timestamps.
+  // This list is read-only and privacy-trimmed: row slots need no LAN identity.
+  const projected=streams.map(item=>{
+    const timing=item.position==null?"":` · ${clock(item.position)}${item.duration==null?"":` / ${clock(item.duration)}`}`;
+    return [item.title||"Media title unavailable",`${item.receiver||"Unknown receiver"} · ${item.protocol||"Receiver"} · ${item.state||"ACTIVE"}${timing}${item.is_local?" · This SmoothCast":""}`];
+  });
+  const signature=JSON.stringify(projected);
+  if(signature===networkActivityKey)return;
+  networkActivityKey=signature;
+  const summary=$("networkActivitySummary");
+  const message=streams.length?`${streams.length} active stream${streams.length===1?"":"s"} on reachable receivers`:"Nothing is playing on other TVs or speakers";
+  if(summary.textContent!==message)summary.textContent=message;
+  if(!projected.length){
+    const li=document.createElement("li");
+    li.textContent="When someone starts casting on this network, it appears here. Unreachable receivers are omitted.";
+    activityRows.replaceChildren(li);
+    return;
+  }
+  projected.forEach(([title,detail],index)=>{
+    let li=activityRows.children[index];
+    if(!li||li.children.length!==3){
+      li=document.createElement("li");
+      const heading=document.createElement("strong"),description=document.createElement("span");
+      description.className="muted";
+      li.append(heading,document.createElement("br"),description);
+      const previous=activityRows.children[index];
+      if(previous)previous.replaceWith(li);
+      else activityRows.append(li);
+    }
+    if(li.children[0].textContent!==title)li.children[0].textContent=title;
+    if(li.children[2].textContent!==detail)li.children[2].textContent=detail;
+  });
+  while(activityRows.children.length>projected.length)activityRows.lastElementChild.remove();
+}
+function renderSharedQueue(s){
+  const revision=Number.isSafeInteger(s.queue_revision)?s.queue_revision:0;
+  renderQueue(s.queue,revision);
+  const rows=Array.isArray(s.queue)?s.queue:[];
+  const total=Number.isSafeInteger(s.queue_total)?Math.max(rows.length,s.queue_total):rows.length;
+  queueTotal=total;
+  const shown=Math.min(typeof queueLimit==="number"?queueLimit:100,rows.length);
+  const text=rows.length?(shown<total?`${shown} of ${total} shown`:`${total} waiting`):"";
+  const count=$("queueCount"),clear=$("clearQueue");
+  if(count&&count.textContent!==text)count.textContent=text;
+  const empty=!rows.length;
+  if(clear.disabled!==empty)clear.disabled=empty;
+  renderGlanceQueue(rows,total);
+}
+function applyStatus(d){
+  if(!matchingBuild(d))return false;
+  if(!acceptRoomSnapshot(d))return true;
+    const s=d.state||{};
+    syncScrubPreview(s);
+    window.scLivePoster&&window.scLivePoster.update(s,csrf,clientHeaders);
+    // Queue and contribution progress are independent of pending transport commands.
+    // Do not discard their SSE snapshots while a control is awaiting acknowledgement.
+    renderSharedQueue(s);renderRoomTransfers(s);renderLibraryCopies(s);renderLinkJobs(s);
+    // Mesh and room observations are read-only and must remain live during a
+    // pending local playback command, just like the shared contribution queue.
+    renderRoom(s.room);renderPeers(s.peers,s.peer_discovery_available);
+    window.scRenderMeshRoom&&window.scRenderMeshRoom(s);window.scRenderNetwork&&window.scRenderNetwork(s);renderNetworkActivity(s.network_activity);
+    if(busy)return true;
+    applyAccentPreset(s.accent);shortcutState=s;renderExtraTransport(s);
+    renderPlaybackToggle(s.state);
+    $("subtitlesToggle").disabled=!s.can_toggle_subtitles;
+    document.querySelectorAll("[data-subtitle-delay]").forEach(b=>b.disabled=!s.can_delay_subtitles);
+    document.querySelectorAll("[data-action]").forEach(b=>{
+      const action=b.dataset.action;
+      const allowed=action==="stop"?s.can_stop:action==="play_pause"?s.can_play_pause:undefined;
+      b.disabled=typeof allowed==="boolean"?!allowed:!!s.busy||!s.active;
+    });
+    {const al=$("activityLog"),a=Array.isArray(s.activity)?s.activity:[],sig=a.map(x=>x.seq+":"+x.text).join("|");if(al&&al.dataset.sig!==sig){al.dataset.sig=sig;const stick=al.scrollTop+al.clientHeight>=al.scrollHeight-4;al.replaceChildren(...a.map(x=>{const li=document.createElement("li");li.dataset.level=x.level;li.textContent=new Date(x.at*1000).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit",second:"2-digit"})+"  "+x.text;return li}));if(stick)al.scrollTop=al.scrollHeight}}
+    {const rb=$("recoveryBanner"),r=s.recovery;if(rb){const on=!!(r&&r.show);rb.hidden=!on;rb.dataset.level=on?r.level:"";rb.textContent=on?r.title+" — "+r.detail:""}}
+    monitorText("state",playbackFeedback(s)||(!s.active&&s.preparing?"Preparing playback":s.state_label||"State unavailable"));
+    const titleCopy=s.active?(s.title||"Media title unavailable"):s.preparing?"Preparing playback…":"Nothing playing";
+    monitorText("title",nowPlayingTitle(titleCopy));const titleNode=$("title");if(titleNode.title!==titleCopy)titleNode.title=titleCopy;monitorText("glanceTitle",nowPlayingTitle(titleCopy));
+    {const h=$("idleHint");if(h)h.hidden=!!(s.active||s.preparing)||["OFFLINE","ERROR","UNKNOWN","EXTERNAL"].includes(String(s.state||"").toUpperCase())}
+    {const d=$("nowDetails"),parts=[];if(s.active&&typeof s.media_details==="string"&&s.media_details)parts.push(s.media_details);if(s.active&&typeof s.media_size==="string"&&s.media_size)parts.push(s.media_size);const t=parts.join(" · ");if(d){d.textContent=t;d.hidden=!t}}
+    const receiverCopy=(s.receiver||"—")+(s.active&&mediaKindLabel(s.media_kind)?" · "+mediaKindLabel(s.media_kind):"");
+    monitorText("receiver","Playing on: "+receiverCopy);
+    monitorText("glanceWhere",s.receiver?receiverCopy:"No TV or speaker yet");
+    // Optional lock-screen integration must not prevent core room controls.
+    try{syncMediaSession(s)}catch(_){}monitorText("transferRoomState",(s.receiver||"No TV or speaker chosen")+" · "+(s.state_label||"State unavailable"));
+    const duration=Number(s.duration)||0,position=projectPosition(s,Number(s.snapshot_age_ms)||0,0);
+    const pr=$("progress"),seek=$("seek"),elapsed=$("elapsed"),durationText=$("duration");
+    const max=duration||1,value=Math.min(position,duration||position);
+    if(pr.max!==max)pr.max=max;
+    if(s.active&&!(duration>0)&&s.state==="PLAYING"){if(pr.hasAttribute?.("value")!==false)pr.removeAttribute("value");}
+    else if(pr.value!==value||pr.hasAttribute?.("value")===false)pr.value=value;
+    if(!editingControls.has("seek")){
+      if(Number(seek.max)!==max)seek.max=max;
+      if(Number(seek.value)!==value)seek.value=value;
+      if(seek.disabled!==(!s.can_seek||!duration))seek.disabled=!s.can_seek||!duration;
+      const label=clock(position);if(elapsed.textContent!==label)elapsed.textContent=label;
+    }
+    const seekable=!!s.can_seek&&duration>0;
+    seek.hidden=!seekable;pr.hidden=seekable;
+    const seekHelp=$("seekHelp");seekHelp.hidden=seekable||!s.active;
+    if(!seekHelp.hidden)monitorText("seekHelp",duration>0?"Position is read-only for this playback session.":"Source duration unavailable; seeking is disabled.");
+    const estimated=typeof s.length_label==="string"&&s.length_label.endsWith(" (estimated)");
+    const length=duration>0?(estimated?s.length_label:clock(duration)):(typeof s.length_label==="string"&&s.length_label?s.length_label:(s.active?"length not reported":"—"));
+    if(durationText.textContent!==length)durationText.textContent=length;
+    trackPlayhead(s);
+    if(!editingControls.has("volume")){
+      const volume=$("volume"),volumeText=$("volumeText"),value=s.volume||0,label=s.volume==null?"Volume unavailable":`${s.volume}%`;
+      if(volume.disabled!==(s.volume==null))volume.disabled=s.volume==null;
+      if(Number(volume.value)!==value)volume.value=value;
+      if(volumeText.textContent!==label)volumeText.textContent=label;
+    }
+$("musicAutogain").checked=!!s.music_autogain;
+renderQueueDestination(s);
+window.scRenderScreens&&window.scRenderScreens(s);
+if(statusFailures)showError("errorDash","");
+statusFailures=0;showJoinedRoom();
+  return true;
+}
+let homePeopleKey=null;
+function renderHomePeople(room){
+  const host=$("homePeople");if(!host)return;
+  const participants=Array.isArray(room?.participants)?room.participants:[];
+  const signature=JSON.stringify([room?.me?.id,participants.map(person=>[person.id,person.name,person.color,person.online])]);
+  if(signature===homePeopleKey)return;homePeopleKey=signature;
+  if(!participants.length){const empty=document.createElement("span");empty.className="muted";empty.textContent="Just you so far.";host.replaceChildren(empty);return}
+  host.replaceChildren(...participants.map(person=>{
+    const chip=document.createElement("span");chip.className="person"+(person.online?"":" offline");
+    const avatar=document.createElement("span");avatar.className="avatar";avatar.style.background=person.color;avatar.textContent=initials(person.name);
+    const name=document.createElement("span");name.textContent=person.name+(room.me&&room.me.id===person.id?" (you)":"");
+    chip.append(avatar,name);return chip;
+  }));
+}
+async function refresh(){
+  clearTimeout(statusTimer);
+  if(!csrf||stalePage||document.hidden||statusRequest)return;
+  const controller=new AbortController();
+  statusRequest=controller;
+  const deadline=setTimeout(()=>controller.abort(),5000);
+  try{
+    const r=await fetch("/api/status",{credentials:"same-origin",cache:"no-store",signal:controller.signal});
+    const d=await r.json();
+    if(controller.signal.aborted)return;
+    if(r.status===401){if(!reloadForChangedBuild(d)){const saved=rejoinName();if(saved)rejoinAfterRestart(saved).then(ok=>{if(!ok)expireSession()});else expireSession()}return}
+    if(r.status===429){const seconds=Math.max(1,Number(r.headers.get("Retry-After"))||1);rateDelayUntil=Date.now()+seconds*1000;throw Error("Room updates are busy. Retrying shortly…")}
+    if(!r.ok)throw Error(d.error||"Connection lost");
+    if(applyStatus(d)===false)return;
+    roomEvents.start();
+  }catch(err){
+    if(!busy&&!document.hidden&&controller.signal.reason!=="superseded"){
+      statusFailures=Math.min(statusFailures+1,4);
+      showError("errorDash",err.name==="AbortError"?"Room update timed out. Retrying…":err.message);
+      if(window.scBootPending&&window.scBootPending())showJoinedRoom();
+    }
+  }finally{
+    clearTimeout(deadline);
+    statusRequest=null;
+    scheduleRefresh();
+  }
+}
+function initials(name){return (name||"?").trim().split(/\s+/).slice(0,2).map(p=>p[0]).join("").toUpperCase()}
+const activityLines=new Map();
+let lastRoom=null,participantRenderKey=null;
+function renderGlance(room){
+  const set=(id,text)=>{const el=$(id);if(el&&el.textContent!==text)el.textContent=text};
+  // Playback glance is committed with the authoritative playback snapshot below.
+  const people=Array.isArray(room&&room.participants)?room.participants:[];
+  const me=room&&room.me&&room.me.id;
+  const names=people.filter(p=>p.online&&p.id!==me).map(p=>typeof p.name==="string"?p.name.trim():"").filter(Boolean);
+  let who=names.length?"You, "+names.slice(0,2).join(", "):"Just you";
+  if(names.length>2)who+=` +${names.length-2} more`;
+  set("glanceWho",who);
+}
+function renderGlanceQueue(items,total){
+  const link=$("glanceQueue");if(!link)return;
+  const rows=Array.isArray(items)?items:[],first=rows[0];
+  const title=first&&typeof first.title==="string"&&first.title.trim()?first.title.trim():"Media";
+  const more=Math.max(0,(Number.isSafeInteger(total)?Math.max(total,rows.length):rows.length)-1);
+  const text=rows.length?(title+(more?` · +${more} more`:"")):"Nothing waiting";
+  const label=rows.length?`Up Next: ${title}${more?`, ${more} more waiting`:""}. Open queue`:"Up Next is empty. Open queue";
+  if(link.textContent!==text)link.textContent=text;
+  if(link.getAttribute("aria-label")!==label)link.setAttribute("aria-label",label);
+}
+__SC_MAGNET_SCRIPT__
+let hostSettingsLoaded=false,hostSettingsLoading=false;
+function renderHostSettings(values){
+  for(const [key,value] of Object.entries(values||{})){
+    const input=$("hostSetting-"+key);if(!input)continue;
+    if(input.type==="checkbox")input.checked=value===true;
+    else input.value=String(value);
+    input.disabled=false;
+    if(!input.dataset.bound){input.dataset.bound="1";input.addEventListener("change",()=>saveHostSetting(key,input))}
+  }
+}
+async function loadHostSettings(){
+  if(hostSettingsLoaded||hostSettingsLoading||!csrf||stalePage)return;
+  hostSettingsLoading=true;
+  try{
+    const response=await fetch("/api/settings",{credentials:"same-origin",cache:"no-store",headers:clientHeaders});
+    const data=await response.json();
+    if(!response.ok)throw Error(data.error||"Host settings are unavailable");
+    renderHostSettings(data.settings);
+    const controls=$("hostSettingsControls"),status=$("hostSettingsStatus");
+    if(controls)controls.hidden=false;
+    if(status)status.textContent="Saved on this computer. Changes apply to its interface immediately.";
+    const storage=$("hostStorageReadout"),path=$("hostStoragePath");
+    if(storage&&path&&typeof data.settings.storage_folder==="string"){
+      path.textContent=data.settings.storage_folder;storage.hidden=false;
+    }
+  }catch(_){const controls=$("hostSettingsControls");if(controls)controls.hidden=true}
+  finally{hostSettingsLoaded=true;hostSettingsLoading=false}
+}
+async function saveHostSetting(key,input){
+  if(stalePage||!csrf)return;
+  input.disabled=true;$("hostSettingsStatus").textContent="Saving host setting…";
+  const value=input.type==="checkbox"?input.checked:input.value;
+  try{
+    const data=await post("/api/settings",{key,value});
+    renderHostSettings(data.settings);
+    $("hostSettingsStatus").textContent="Saved on this computer. Changes apply to its interface immediately.";
+  }catch(error){$("hostSettingsStatus").textContent=error.message||"Could not save this setting.";input.disabled=false}
+}
+function renderRoomIdentity(room){
+  const canRename=room?.can_rename===true;
+  const hostControls=$("hostSettingsControls");
+  if(!canRename&&hostControls)hostControls.hidden=true;
+  if(canRename)void loadHostSettings();
+  const magnetSettings=$("magnetSettingsPanel");
+  if(magnetSettings){if(canRename)void loadMagnetSettings();else{magnetSettings.hidden=true;magnetSettingsLoaded=false}}
+  const renameLink=$("roomRenameLink"),renameForm=$("roomNameForm"),renameInput=$("roomNameInput");
+  if(renameLink)renameLink.hidden=!canRename;
+  if(renameForm)renameForm.hidden=!canRename;
+  if(typeof room?.name!=="string"||!room.name.trim())return;
+  const name=room.name;
+  const title=name==="Your room"?"Join the house":"Join "+name;
+  const heading=$("homeHeading");
+  if(heading&&heading.textContent!==name)heading.textContent=name;
+  const join=$("joinTitle");
+  if(join&&join.textContent!==title)join.textContent=title;
+  if(renameInput&&document.activeElement!==renameInput&&renameInput.value!==name)renameInput.value=name;
+}
+function renderRoom(room){lastRoom=room;renderRoomIdentity(room);renderGlance(room);if(window.updateTick)window.updateTick();renderHomePeople(room);const people=$("people");const participants=Array.isArray(room?.participants)?room.participants:[];
+const signature=JSON.stringify([room?.me?.id,participants.map(person=>[person.id,person.name,person.color,person.online])]);
+if(signature!==participantRenderKey){participantRenderKey=signature;people.replaceChildren();for(const person of participants){const chip=document.createElement("span");chip.className="person"+(person.online?"":" offline");const avatar=document.createElement("span");avatar.className="avatar";avatar.style.background=person.color;avatar.textContent=initials(person.name);const name=document.createElement("span");name.textContent=person.name+(room.me&&room.me.id===person.id?" (you)":"");chip.append(avatar,name);people.append(chip)}}const activity=$("activity");if(room&&room.activity){const filter=$("activityFilter").value,events=[...room.activity].filter(e=>activityMatches(e,filter)).slice(-12);$("activityEmpty").hidden=events.length>0||!room.activity.length;const keep=new Set(events.map(e=>e.seq));for(const [seq,line] of activityLines)if(!keep.has(seq)){line.remove();activityLines.delete(seq)}for(const event of events){let line=activityLines.get(event.seq);if(!line){line=document.createElement("div");line.className="ev";const time=document.createElement("time"),text=document.createElement("span");text.textContent=describe(event);line.append(time,text);activityLines.set(event.seq,line)}const time=line.firstChild,label=ago(event.at);if(time.textContent!==label)time.textContent=label;if(time.dataset.at!==String(event.at)){time.dataset.at=String(event.at);time.title=new Date(event.at*1000).toLocaleString()}}[...events].reverse().forEach((event,index)=>{const line=activityLines.get(event.seq);if(activity.children[index]!==line)activity.insertBefore(line,activity.children[index]||null)})}}
+$("activityFilter").addEventListener("change",()=>{if(lastRoom)renderRoom(lastRoom)});
+let peerRenderKey=null;
+function renderPeers(peers,available){
+  const list=$("peers");
+  const entries=available&&Array.isArray(peers)?peers:[];
+  // Discovery snapshots often repeat during playback. Only fields rendered by
+  // this list affect its DOM; heartbeat age and unrelated metadata do not.
+  const signature=JSON.stringify([!!available,entries.map(peer=>[peer.id,peer.name,!!peer.compatible,peer.compatible?peer.url:null])]);
+  if(signature===peerRenderKey)return;
+  peerRenderKey=signature;
+  const focused=document.activeElement;
+  if(!entries.length){
+    const message=available?"No other SmoothCast computers found on this network yet.":"Nearby-computer discovery is unavailable on this network. This room still works.";
+    if(list.firstElementChild?.className==="empty"&&list.firstElementChild.textContent===message)return;
+    const empty=document.createElement("li");
+    empty.className="empty";
+    empty.textContent=message;
+    list.replaceChildren(empty);
+    return;
+  }
+  const counts=new Map();
+  for(const peer of entries){
+    const key=peer.name.toLowerCase();
+    counts.set(key,(counts.get(key)||0)+1);
+  }
+  const rows=new Map(Array.from(list.children,row=>[row.dataset.peerId,row]));
+  const ordered=[];
+  for(const peer of entries){
+    const row=rows.get(peer.id)||document.createElement("li");
+    rows.delete(peer.id);
+    if(row.dataset.peerId!==peer.id)row.dataset.peerId=peer.id;
+    const label=peer.name+(counts.get(peer.name.toLowerCase())>1?" · "+peer.id.slice(0,6):"");
+    if(peer.compatible){
+      let link=row.firstElementChild;
+      if(!link){
+        link=document.createElement("a");
+        link.target="_blank";
+        link.rel="noopener noreferrer";
+        row.replaceChildren(link,document.createTextNode(" · video upload and Cast control after PIN"));
+      }
+      if(link.textContent!==label)link.textContent=label;
+      if(link.getAttribute("href")!==peer.url)link.href=peer.url;
+    }else{
+      const message=label+" · incompatible version";
+      if(row.textContent!==message)row.textContent=message;
+    }
+    ordered.push(row);
+  }
+  for(const row of rows.values())row.remove();
+  ordered.forEach((row,index)=>{
+    const current=list.children[index]||null;
+    if(row!==current)list.insertBefore(row,current);
+  });
+  if(focused&&list.contains(focused)&&document.activeElement!==focused){
+    focused.focus({preventScroll:true});
+  }
+}
+function activityMatches(event,filter){const d=(event&&event.data)||{},type=event&&event.type;if(!filter||filter==="all")return true;if(filter==="problems")return type==="action"&&(d.outcome==="rejected"||d.outcome==="uncertain");const a=String(d.action||"");if(filter==="queue")return type==="voted"||(type==="action"&&a.startsWith("queue_"));if(filter==="playback")return type==="action"&&!a.startsWith("queue_");if(filter==="people")return ["joined","left","renamed","screen"].includes(type);return false}
+function describe(event){const d=event.data||{},name=d.name||"Someone",q=d.title?" \u201c"+d.title+"\u201d":"";switch(event.type){case "joined":return name+(d.reconnected?" reconnected":" joined");case "left":return name+" left";case "renamed":return "You are now "+name;case "voted":return name+(d.voted===false?" removed a vote from":" voted for")+(q||" an item");case "action":{const a=d.action||"";const words={queue_play:"played"+q+" now",queue_remove:"removed"+q,queue_move:"moved"+q,queue_next:"queued"+q+" next",queue_add_key:"added"+q,queue_clear:"cleared Up Next",play_pause:"paused or resumed playback",stop:"stopped playback",seek:"changed the playback position",volume:"changed the volume",mute:"toggled mute",next:"skipped to the next item",previous:"went back to the previous item",music_autogain:"changed music normalisation"};const sentence=name+" "+(words[a]||"used "+(a||"a control").replaceAll("_"," "));const result={accepted:"request accepted; confirmation pending",rejected:"request refused",uncertain:"receiver confirmation unavailable",confirmed:"confirmed"}[d.outcome];return result?sentence+" \u00b7 "+result:sentence}case "screen":return name+" used a browser screen";default:return name+" updated the room"}}
+function ago(at){const s=Math.max(0,Date.now()/1000-Number(at));if(!Number.isFinite(s))return "";if(s<45)return "just now";if(s<3600)return Math.max(1,Math.round(s/60))+" min ago";return new Date(at*1000).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"})}
+function showShortcutHelp(){
+  const dialog=$("shortcutsHelp"),list=$("shortcutsList");
+  if(!list.children.length)for(const entry of SHORTCUTS){
+    const item=document.createElement("li"),description=document.createElement("span"),key=document.createElement("kbd");
+    description.textContent=entry.description;
+    key.textContent=entry.label==="space"?"Space":entry.label==="question"?"?":entry.label;
+    item.append(description,key);
+    list.append(item);
+  }
+  if(!dialog.open)dialog.showModal();
+}
+$("shortcutsClose").addEventListener("click",()=>$("shortcutsHelp").close());
+
+function shortcutCommand(action,state,seek,volume){
+  if(!state||state.busy||!state.active)return null;
+  if(action==="seek_back"||action==="seek_forward"){
+    if(!state.can_seek||!Number.isFinite(state.duration)||state.duration<=0)return null;
+    const delta=action==="seek_back"?-10:10;
+    return {action:"seek",value:Math.max(0,Math.min(state.duration,seek+delta))};
+  }
+  if(action==="volume_up"||action==="volume_down"){
+    if(state.volume==null||!Number.isFinite(volume))return null;
+    return {action:"volume",value:Math.max(0,Math.min(100,volume+(action==="volume_up"?5:-5)))};
+  }
+  if(action==="mute"&&state.volume==null)return null;
+  if(["play_pause","next","previous","mute"].includes(action))return {action};
+  return null;
+}
+
+const extraTransportClient="transport-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2);
+let extraTransportSequence=0;
+function extraTransportEnvelope(action,state,seek,volume){
+  if(!["seek_back","seek_forward","mute"].includes(action)||!state||
+    typeof state.session_id!=="string"||!/^[a-f0-9]{32}$/.test(state.session_id)||
+    !Number.isSafeInteger(state.revision)||state.revision<0)return null;
+  if(action!=="mute"&&!Number.isFinite(seek))return null;
+  const command=shortcutCommand(action,state,seek,volume);
+  if(!command)return null;
+  return {action:command.action,client_id:extraTransportClient,command_id:"control-"+(++extraTransportSequence),
+    expected_session_id:state.session_id,expected_revision:state.revision,
+    payload:command.value===undefined?{}:{value:command.value}};
+}
+const extraTransportControls=[["seekBackTen","seek_back"],["seekForwardTen","seek_forward"],["toggleMute","mute"]];
+function renderExtraTransport(state){
+  renderChapters(state);
+  renderAudioTracks(state);
+  renderSubtitleTracks(state);
+  renderPicture(state);
+  const valid=state&&typeof state.session_id==="string"&&/^[a-f0-9]{32}$/.test(state.session_id)&&
+    Number.isSafeInteger(state.revision)&&state.revision>=0;
+  for(const [id,action] of extraTransportControls){
+    const button=$(id),disabled=!valid||!shortcutCommand(action,state,0,0);
+    if(button&&button.disabled!==disabled)button.disabled=disabled;
+  }
+}
+function renderChapters(state){
+  const row=$("chapterRow"),pick=$("chapterJump");if(!row||!pick)return;
+  const list=state&&state.active&&state.can_seek&&Array.isArray(state.chapters)?state.chapters.filter(c=>c&&Number.isFinite(c.start)&&c.start>=0):[];
+  const valid=typeof state?.session_id==="string"&&/^[a-f0-9]{32}$/.test(state.session_id)&&
+    Number.isSafeInteger(state.revision)&&state.revision>=0;
+  const hidden=!list.length,disabled=hidden||!valid||!shortcutCommand("seek_forward",state,0,0);
+  if(row.hidden!==hidden)row.hidden=hidden;
+  if(pick.disabled!==disabled)pick.disabled=disabled;
+  // A focused select may retain the user's selection only for the same
+  // session and the same actual chapter choices, not merely the same count.
+  const sig=JSON.stringify([state?.session_id||"",list.map(c=>[c.start,c.title||"Chapter"])]);
+  const changed=pick.dataset.sig!==sig;
+  if(changed){
+    pick.dataset.sig=sig;pick.textContent="";
+    list.forEach((c,i)=>{const o=document.createElement("option");o.value=String(c.start);o.textContent=(i+1)+". "+(c.title||"Chapter")+" · "+clock(c.start);pick.append(o)});
+  }
+  if(hidden||(!changed&&pick===document.activeElement))return;
+  const pos=Number(state.position)||0;let at=0;list.forEach((c,i)=>{if(c.start<=pos+0.5)at=i});
+  if(pick.selectedIndex!==at)pick.selectedIndex=at;
+}
+function renderAudioTracks(state){
+  const row=$("audioTrackRow"),pick=$("audioTrackJump");if(!row||!pick)return;
+  const tracks=state&&Array.isArray(state.audio_tracks)?state.audio_tracks.filter(t=>
+    t&&typeof t.id==="string"&&/^t[0-9a-f]{12}$/.test(t.id)&&typeof t.label==="string"):[];
+  const valid=typeof state?.session_id==="string"&&/^[a-f0-9]{32}$/.test(state.session_id)&&
+    Number.isSafeInteger(state.revision)&&state.revision>=0;
+  const hidden=!tracks.length,disabled=hidden||!valid||!state.can_select_audio_track||state.busy;
+  if(row.hidden!==hidden)row.hidden=hidden;
+  if(pick.disabled!==disabled)pick.disabled=disabled;
+  const sig=JSON.stringify([state?.session_id||"",tracks.map(t=>[t.id,t.label,t.available,t.reason])]);
+  const changed=pick.dataset.sig!==sig;
+  if(changed){
+    pick.dataset.sig=sig;pick.textContent="";
+    const automatic=document.createElement("option");automatic.value="off";automatic.textContent="Auto (file default)";pick.append(automatic);
+    tracks.forEach(track=>{const option=document.createElement("option");option.value=track.id;option.textContent=track.label+(track.available?"":` · ${track.reason||"Unavailable"}`);option.disabled=!track.available;pick.append(option)});
+  }
+  if(hidden||(!changed&&pick===document.activeElement))return;
+  const selected=typeof state.selected_audio_track==="string"?state.selected_audio_track:"off";
+  const next=Array.from(pick.options).findIndex(option=>option.value===selected);
+  if(next>=0&&pick.selectedIndex!==next)pick.selectedIndex=next;
+}
+function renderSubtitleTracks(state){
+  const row=$("subtitleTrackRow"),pick=$("subtitleTrackJump");if(!row||!pick)return;
+  const tracks=state&&Array.isArray(state.subtitle_tracks)?state.subtitle_tracks.filter(t=>
+    t&&typeof t.id==="string"&&/^t[0-9a-f]{12}$/.test(t.id)&&typeof t.label==="string"):[];
+  const valid=typeof state?.session_id==="string"&&/^[a-f0-9]{32}$/.test(state.session_id)&&
+    Number.isSafeInteger(state.revision)&&state.revision>=0;
+  const hidden=!tracks.length,disabled=hidden||!valid||!state.can_select_subtitle_track||state.busy;
+  if(row.hidden!==hidden)row.hidden=hidden;
+  if(pick.disabled!==disabled)pick.disabled=disabled;
+  const sig=JSON.stringify([state?.session_id||"",tracks.map(t=>[t.id,t.label,t.available,t.reason])]);
+  const changed=pick.dataset.sig!==sig;
+  if(changed){
+    pick.dataset.sig=sig;pick.textContent="";
+    const automatic=document.createElement("option");automatic.value="off";automatic.textContent="Auto (file default)";pick.append(automatic);
+    tracks.forEach(track=>{const option=document.createElement("option");option.value=track.id;option.textContent=track.label+(track.available?"":` · ${track.reason||"Unavailable"}`);option.disabled=!track.available;pick.append(option)});
+  }
+  if(hidden||(!changed&&pick===document.activeElement))return;
+  const selected=typeof state.selected_subtitle_track==="string"?state.selected_subtitle_track:"off";
+  const next=Array.from(pick.options).findIndex(option=>option.value===selected);
+  if(next>=0&&pick.selectedIndex!==next)pick.selectedIndex=next;
+}
+function renderPicture(state){
+  const open=$("pictureOpen"),dialog=$("pictureDialog");if(!open||!dialog)return;
+  const bounds=state&&state.picture_bounds&&typeof state.picture_bounds==="object"?state.picture_bounds:{};
+  const values=state&&state.picture&&typeof state.picture==="object"?state.picture:{};
+  const can=Boolean(state&&state.can_adjust_picture);
+  if(open.disabled===can)open.disabled=!can;
+  dialog.querySelectorAll("input[data-picture-key]").forEach(input=>{
+    const key=input.dataset.pictureKey,range=bounds[key];
+    if(Array.isArray(range)&&range.length===2&&Number.isFinite(range[0])&&Number.isFinite(range[1])){
+      input.min=String(range[0]);input.max=String(range[1]);
+    }
+    if(input.disabled===can)input.disabled=!can;
+    const value=Number(values[key]);
+    if(Number.isFinite(value)&&input.value!==String(value))input.value=String(value);
+  });
+}
+$("chapterJump")?.addEventListener("change",()=>{
+  const pick=$("chapterJump"),state=shortcutState;
+  if(busy||stalePage||!csrf||!state||!pick||pick.disabled||typeof state.session_id!=="string"||!Number.isSafeInteger(state.revision))return;
+  const start=Number(pick.value);if(!Number.isFinite(start)||start<0||!state.active||!state.can_seek||
+    !Array.isArray(state.chapters)||!state.chapters.some(c=>c&&c.start===start))return;
+  const signature=JSON.stringify([state.session_id,state.chapters.filter(c=>c&&Number.isFinite(c.start)&&c.start>=0).map(c=>[c.start,c.title||"Chapter"])]);
+  if(pick.dataset.sig!==signature)return;
+  void act("seek",undefined,{client_id:extraTransportClient,command_id:"control-"+(++extraTransportSequence),
+    expected_session_id:state.session_id,expected_revision:state.revision,payload:{value:start}});
+});
+$("audioTrackJump")?.addEventListener("change",()=>{
+  const pick=$("audioTrackJump"),state=shortcutState;
+  if(busy||stalePage||!csrf||!state||!pick||pick.disabled||!state.can_select_audio_track||
+    typeof state.session_id!=="string"||!Number.isSafeInteger(state.revision))return;
+  const value=pick.value;
+  if(value!=="off"&&(!/^t[0-9a-f]{12}$/.test(value)))return;
+  const tracks=Array.isArray(state.audio_tracks)?state.audio_tracks:[];
+  if(value!=="off"&&!tracks.some(track=>track&&track.id===value&&track.available))return;
+  const signature=JSON.stringify([state.session_id,tracks.filter(t=>t&&typeof t.id==="string"&&typeof t.label==="string").map(t=>[t.id,t.label,t.available,t.reason])]);
+  if(pick.dataset.sig!==signature)return;
+  void act("audio_track",undefined,{client_id:extraTransportClient,command_id:"control-"+(++extraTransportSequence),
+    expected_session_id:state.session_id,expected_revision:state.revision,payload:{track_id:value}});
+});
+$("subtitleTrackJump")?.addEventListener("change",()=>{
+  const pick=$("subtitleTrackJump"),state=shortcutState;
+  if(busy||stalePage||!csrf||!state||!pick||pick.disabled||!state.can_select_subtitle_track||
+    typeof state.session_id!=="string"||!Number.isSafeInteger(state.revision))return;
+  const value=pick.value;
+  if(value!=="off"&&(!/^t[0-9a-f]{12}$/.test(value)))return;
+  const tracks=Array.isArray(state.subtitle_tracks)?state.subtitle_tracks:[];
+  if(value!=="off"&&!tracks.some(track=>track&&track.id===value&&track.available))return;
+  const signature=JSON.stringify([state.session_id,tracks.filter(t=>t&&typeof t.id==="string"&&typeof t.label==="string").map(t=>[t.id,t.label,t.available,t.reason])]);
+  if(pick.dataset.sig!==signature)return;
+  void act("subtitle_track",undefined,{client_id:extraTransportClient,command_id:"control-"+(++extraTransportSequence),
+    expected_session_id:state.session_id,expected_revision:state.revision,payload:{track_id:value}});
+});
+$("pictureOpen")?.addEventListener("click",()=>$("pictureDialog").showModal());
+$("pictureDialog")?.addEventListener("change",event=>{
+  const input=event.target,state=shortcutState;
+  if(!(input instanceof HTMLInputElement)||!input.dataset.pictureKey)return;
+  if(busy||stalePage||!csrf||!state||!state.can_adjust_picture||
+    typeof state.session_id!=="string"||!Number.isSafeInteger(state.revision))return;
+  const key=input.dataset.pictureKey,value=Number(input.value);
+  const range=state.picture_bounds&&state.picture_bounds[key];
+  if(!Array.isArray(range)||!Number.isFinite(value)||value<range[0]||value>range[1])return;
+  void act("picture",undefined,{client_id:extraTransportClient,command_id:"control-"+(++extraTransportSequence),
+    expected_session_id:state.session_id,expected_revision:state.revision,payload:{key,value}});
+});
+for(const [id,action] of extraTransportControls){
+  $(id)?.addEventListener("click",()=>{
+    if(busy||stalePage||!csrf||editingControls.has("seek"))return;
+    const command=extraTransportEnvelope(action,shortcutState,Number($("seek").value),Number($("volume").value));
+    if(!command)return;
+    const {action:transportAction,...envelope}=command;
+    void act(transportAction,undefined,envelope);
+  });
+}
+window.addEventListener("keydown",event=>{
+  if(event.defaultPrevented||event.repeat||event.isComposing||event.ctrlKey||event.metaKey||event.altKey)return;
+  if(event.target instanceof Element&&event.target.closest("input,textarea,select,button,[contenteditable],[role=textbox],[role=slider]"))return;
+  if($("shortcutsHelp").open)return;
+  const key=event.key.length===1?event.key.toLowerCase():event.key;
+  const shortcut=shortcutMap.get(key);
+  if(!shortcut)return;
+  event.preventDefault();
+  if(shortcut.action==="help"){showShortcutHelp();return;}
+  const command=shortcutCommand(shortcut.action,shortcutState,Number($("seek").value),Number($("volume").value));
+  if(!command||stalePage||!csrf||busy){
+    showError($("dashboard").hidden?"error":"errorDash","This shortcut is unavailable until the room and the TV or speaker are ready.");
+    return;
+  }
+  if(["play_pause","next","previous"].includes(command.action)){
+    const button=document.querySelector('[data-action="'+command.action+'"]');
+    if(!button||button.disabled){
+      showError("errorDash","This control is not available right now.");
+      return;
+    }
+  }
+  act(command.action,command.value);
+});
+
+$("subtitlesOpen").addEventListener("click",()=>$("subtitlesDialog").showModal());
+let subtitlePending=false;
+async function changeSubtitles(action,payload){
+  const state=shortcutState;
+  const feedback=$("subtitleFeedback");
+  if(subtitlePending||!state||!csrf||stalePage)return;
+  subtitlePending=true;
+  try{
+    const response=await post("/api/action",{
+      action,payload,client_id:extraTransportClient,
+      command_id:"subtitle-"+(++extraTransportSequence),
+      expected_session_id:state.session_id,expected_revision:state.revision
+    });
+    feedback.textContent=response.message||"Subtitle command accepted.";
+  }catch(err){feedback.textContent=err.message;}
+  finally{subtitlePending=false;}
+}
+$("subtitlesToggle").addEventListener("click",()=>changeSubtitles("subtitle_toggle",{}));
+document.querySelectorAll("[data-subtitle-delay]").forEach(button=>{
+  button.addEventListener("click",()=>changeSubtitles("subtitle_delay",{value:Number(button.dataset.subtitleDelay)}));
+});
+
+async function act(action,value,extra={}){
+  if(!csrf||stalePage){showError("errorDash","Reconnect to control this room");return}
+  // Queue edits are revision-fenced on the server, independently of transport.
+  const queueEdit=["queue_remove","queue_move","queue_next","queue_clear"].includes(action);
+  if(queueEdit&&extra.queue_revision===undefined){
+    extra={...extra,queue_revision:queueRevision};
+  }
+  if(busy&&!queueEdit){
+    // Stop supersedes waiting playback changes, not unrelated queue edits.
+    if(action==="stop")for(const [key,pending] of pendingControls){
+      if(["queue_play","play_pause","seek","next","previous"].includes(pending.action))pendingControls.delete(key);
+    }
+    const key=action+":"+(extra.id||"");
+    if(action!=="stop"&&!pendingControls.has(key)&&pendingControls.size>=16){
+      showError("errorDash","Too many controls are waiting; try again shortly");
+      return;
+    }
+    pendingControls.delete(key);
+    pendingControls.set(key,{action,value,extra});
+    showError("errorDash","Control waiting; your latest change will be sent");
+    return;
+  }
+  if(Date.now()<rateDelayUntil){
+    showError("errorDash","Too many controls at once. Try again shortly.");
+    return;
+  }
+  if(!queueEdit)busy=true;
+  showError("errorDash",action==="stop"?"Requesting Stop…":action==="queue_play"?"Requesting playback…":"Sending command…");
+  if(!queueEdit)statusRequest?.abort("superseded");
+  try{
+    const body={action,...extra};
+    if(queueEdit){
+      body.queue_revision=extra.queue_revision;
+      body.queue_command_id="q"+Date.now().toString(36)+"-"+(++queueCommandSeq).toString(36);
+    }
+    if(value!==undefined)body.value=value;
+    const result=await post("/api/action",body);
+    showError("errorDash",result.message||"Command accepted");
+    if(action.startsWith("queue_"))$("queueFeedback").textContent=result.message||"Queue change accepted; updating the list…";
+    if(["queue_move","queue_next"].includes(action)&&pendingQueueAnnouncement&&
+       pendingQueueAnnouncement.id===String(extra.id||"")){
+      pendingQueueAnnouncement.accepted=true;
+      announceQueueMove();
+      if(pendingQueueAnnouncement)
+        $("queueFeedback").textContent="Move accepted; waiting for the updated Up Next order.";
+    }
+  }catch(err){
+    showError("errorDash",err.message);
+    if(action.startsWith("queue_"))$("queueFeedback").textContent="Queue action was not applied: "+err.message;
+    if(["queue_move","queue_next"].includes(action)&&pendingQueueAnnouncement&&
+       pendingQueueAnnouncement.id===String(extra.id||""))pendingQueueAnnouncement=null;
+  }
+  finally{
+    if(queueEdit){
+      void refresh();
+    }else{
+      busy=false;
+    if(pendingControls.size&&csrf&&!stalePage){
+      const first=pendingControls.has("stop:")?"stop:":pendingControls.keys().next().value;
+      const next=pendingControls.get(first);
+      pendingControls.delete(first);
+      if(next)void act(next.action,next.value,next.extra);
+    }else refresh();
+    }
+  }
+}
+function confirmClearQueue(){
+  const count=queueState.length;
+  if(!count)return false;
+  return window.confirm(`Clear ${count} waiting item${count===1?"":"s"} from Up Next for everyone? This does not stop what is currently playing.`);
+}
+$("clearQueue").addEventListener("click",()=>{
+  if(confirmClearQueue())void act("queue_clear");
+});
+document.querySelectorAll("[data-action]").forEach(b=>b.addEventListener("click",()=>act(b.dataset.action)));
+for(const id of ["seek","volume"]){
+  const control=$(id);
+  control.addEventListener("pointerdown",()=>editingControls.add(id));
+  control.addEventListener("input",()=>editingControls.add(id));
+  control.addEventListener("pointercancel",()=>editingControls.delete(id));
+  control.addEventListener("blur",()=>editingControls.delete(id));
+}
+// Preview source-film time while dragging, without ever issuing a seek.
+// A cancelled pointer gesture must not submit a delayed change event.
+let seekCanceled=false;
+// Lazy stills: one browser request in flight, latest position wins.
+let previewToken=null,previewWanted=null,previewTimer=null,previewSettle=null,previewFlight=null,previewLastAt=0;
+const previewPanel=$("scrubPreview"),previewCanvas=$("scrubFrame");
+function previewVisible(){const dash=$("dashboard");return !!(previewToken&&csrf&&!stalePage&&!document.hidden&&previewPanel.open&&!previewPanel.hidden&&(!dash?.dataset.roomBlade||dash.dataset.roomBlade==="homePanel"))}
+function clearScrubPreview(){
+  clearTimeout(previewTimer);clearTimeout(previewSettle);
+  previewTimer=null;previewSettle=null;previewWanted=null;
+  if(previewFlight)previewFlight.abort();
+  previewCanvas.hidden=true;
+  previewCanvas.getContext("2d")?.clearRect(0,0,previewCanvas.width,previewCanvas.height);
+}
+function syncScrubPreview(s){
+  const next=s.can_preview&&typeof s.preview_id==="string"?s.preview_id:null;
+  if(next===previewToken)return;
+  clearScrubPreview();previewToken=next;previewPanel.hidden=!next;
+  monitorText("scrubPreviewStatus","Move the playback position to preview a frame.");
+  if(!next)previewPanel.open=false;
+  else if(previewPanel.open&&typeof s.position==="number")queueScrubPreview(s.position);
+}
+function scheduleScrubPreview(){
+  if(!previewWanted||!previewVisible()||previewFlight||previewTimer!==null)return;
+  previewTimer=setTimeout(()=>{previewTimer=null;void fetchScrubPreview()},Math.max(0,400-(performance.now()-previewLastAt)));
+}
+function queueScrubPreview(position,exact=false){
+  if(!previewVisible()||!Number.isFinite(position)||position<0)return;
+  previewWanted={position,exact,tries:0};scheduleScrubPreview();
+}
+function scrubAt(position){
+  if(!previewToken||!Number.isFinite(position)||position<0)return;
+  previewPanel.open=true;queueScrubPreview(position,false);
+  clearTimeout(previewSettle);
+  previewSettle=setTimeout(()=>queueScrubPreview(position,true),300);
+}
+async function fetchScrubPreview(){
+  if(!previewVisible()||!previewWanted||previewFlight)return;
+  const wanted=previewWanted,token=previewToken,session=csrf,controller=new AbortController();
+  previewFlight=controller;previewLastAt=performance.now();
+  const deadline=setTimeout(()=>controller.abort(),5000);
+  const current=()=>token===previewToken&&session===csrf&&previewVisible()&&!controller.signal.aborted;
+  try{
+    const r=await fetch("/api/preview",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-CSRF-Token":session,...clientHeaders},body:JSON.stringify({preview_id:token,position:wanted.position,exact:wanted.exact}),signal:controller.signal});
+    if(!current())return;
+    if(r.status===202||r.status===429){
+      if(previewWanted===wanted&&++wanted.tries>=12){previewWanted=null;monitorText("scrubPreviewStatus","Frame unavailable. Move the playhead to retry.");}
+      else if(previewCanvas.hidden)monitorText("scrubPreviewStatus","Preparing frame…");
+      return;
+    }
+    if(!r.ok||r.headers.get("Content-Type")!=="image/jpeg"){
+      if(previewWanted===wanted){previewWanted=null;monitorText("scrubPreviewStatus","Preview unavailable for this position.");}
+      return;
+    }
+    const rawStamp=r.headers.get("X-Preview-Position"),stamp=Number(rawStamp),blob=await r.blob();
+    if(!current())return;
+    if(rawStamp===null||!Number.isFinite(stamp)||blob.size>262144||typeof createImageBitmap!=="function"){
+      if(previewWanted===wanted){previewWanted=null;monitorText("scrubPreviewStatus","Preview unavailable in this browser.");}
+      return;
+    }
+    const bitmap=await createImageBitmap(blob);
+    try{
+      const latest=previewWanted;
+      if(!current()||!latest||Math.abs(stamp-latest.position)>6){if(latest===wanted&&++wanted.tries>=12)previewWanted=null;return;}
+      previewCanvas.width=Math.min(320,bitmap.width);
+      previewCanvas.height=Math.max(1,Math.round(bitmap.height*previewCanvas.width/bitmap.width));
+      previewCanvas.getContext("2d").drawImage(bitmap,0,0,previewCanvas.width,previewCanvas.height);
+      previewCanvas.hidden=false;
+      previewCanvas.setAttribute("aria-label","Video frame at "+clock(stamp));
+      monitorText("scrubPreviewStatus","Frame at "+clock(stamp));
+      if(previewWanted===wanted){
+        if(!wanted.exact||Math.abs(stamp-wanted.position)<=0.05)previewWanted=null;
+        else if(++wanted.tries>=12)previewWanted=null;
+      }
+    }finally{bitmap.close()}
+  }catch(_){
+    if(current()&&previewWanted===wanted){previewWanted=null;monitorText("scrubPreviewStatus","Preview unavailable. Move the playhead to retry.");}
+  }finally{
+    clearTimeout(deadline);
+    if(previewFlight===controller)previewFlight=null;
+    if(previewWanted===wanted&&controller.signal.aborted)previewWanted=null;
+    scheduleScrubPreview();
+  }
+}
+previewPanel.addEventListener("toggle",()=>{
+  if(!previewPanel.open){clearScrubPreview();return}
+  if(!editingControls.has("seek")&&playhead&&typeof playhead.s.position==="number")queueScrubPreview(projectPosition(playhead.s,playhead.age,performance.now()-playhead.at));
+});
+document.addEventListener("visibilitychange",()=>{if(document.hidden)clearScrubPreview()});
+function cancelSeekPreview(){
+  seekCanceled=true;
+  editingControls.delete("seek");
+  const pos=playhead
+    ?projectPosition(playhead.s,playhead.age,performance.now()-playhead.at)
+    :Math.max(0,Number($("progress").value)||0);
+  $("seek").value=pos;
+  $("elapsed").textContent=clock(pos);
+}
+function commitSeekPreview(){
+  const value=Number($("seek").value);
+  editingControls.delete("seek");
+  if(seekCanceled){cancelSeekPreview();seekCanceled=false;return}
+  if(!Number.isFinite(value)||value<0)return;
+  $("elapsed").textContent=clock(value);
+  void act("seek",value); // zero is valid; exactly one mutation on commit
+}
+$("seek").addEventListener("pointerdown",()=>{seekCanceled=false});
+$("seek").addEventListener("input",()=>{
+  if(!seekCanceled)$("elapsed").textContent=clock(Number($("seek").value));
+  if(!seekCanceled)scrubAt(Number($("seek").value));
+});
+$("seek").addEventListener("pointercancel",cancelSeekPreview);
+$("seek").addEventListener("keydown",event=>{
+  if(event.key==="Escape"){event.preventDefault();cancelSeekPreview()}
+});
+$("seek").addEventListener("change",commitSeekPreview);
+let volumeTimer=null,lastVolumeSent=0,volumePending=null;
+function flushVolume(){
+  volumeTimer=null;
+  if(volumePending===null)return;
+  const value=volumePending;
+  volumePending=null;
+  lastVolumeSent=Date.now();
+  void act("volume",value);
+}
+function queueVolume(value){
+  volumePending=value;
+  if(volumeTimer===null){
+    volumeTimer=setTimeout(flushVolume,Math.max(0,150-(Date.now()-lastVolumeSent)));
+  }
+}
+$("volume").addEventListener("input",()=>{
+  const value=Number($("volume").value);
+  $("volumeText").textContent=value+"%";
+  queueVolume(value);
+});
+$("volume").addEventListener("change",()=>{
+  editingControls.delete("volume");
+  queueVolume(Number($("volume").value));
+});
+let profileEdit=null;
+function resetProfileEdit(){
+  profileEdit=null;
+  $("saveDisplayName").disabled=false;
+  $("profileStatus").textContent="";
+}
+function resetRoomNameEdit(){
+  roomRenameEdit=null;
+  const button=$("saveRoomName"),feedback=$("roomNameStatus"),link=$("roomRenameLink"),form=$("roomNameForm");
+  if(button)button.disabled=false;
+  if(feedback)feedback.textContent="";
+  if(link)link.hidden=true;
+  if(form)form.hidden=true;
+}
+async function saveProfileName(event){
+  event.preventDefault();
+  if(!csrf||stalePage||profileEdit?.session===csrf)return;
+  const input=$("displayName"),button=$("saveDisplayName"),feedback=$("profileStatus");
+  const submitted=input.value,request={session:csrf};
+  profileEdit=request;button.disabled=true;feedback.textContent="Updating name…";
+  const current=()=>profileEdit===request&&csrf===request.session&&!stalePage;
+  try{
+    const data=await post("/api/profile",{name:submitted});
+    if(!current())return;
+    const confirmed=data.participant?.name;
+    if(typeof confirmed!=="string"||!confirmed.trim())throw Error("Host did not confirm the name");
+    // Preserve edits made while this request was in flight.
+    if(input.value===submitted)input.value=confirmed;
+    showJoinedName(confirmed);
+    try{localStorage.setItem("sc_name",confirmed)}catch(_){}
+    feedback.textContent="Display name updated.";
+    refresh();
+  }catch(error){if(current())feedback.textContent=error.message||"Could not update name. Try again."}
+  finally{if(profileEdit===request){profileEdit=null;button.disabled=false}}
+}
+$("nameForm").addEventListener("submit",saveProfileName);
+let roomRenameEdit=null;
+async function saveRoomName(event){
+  event.preventDefault();
+  if(!csrf||stalePage||roomRenameEdit?.session===csrf)return;
+  const input=$("roomNameInput"),button=$("saveRoomName"),feedback=$("roomNameStatus");
+  const submitted=input.value.trim(),request={session:csrf};
+  if(!submitted){feedback.textContent="Enter a room name.";input.focus();return}
+  roomRenameEdit=request;button.disabled=true;feedback.textContent="Saving room name…";
+  const current=()=>roomRenameEdit===request&&csrf===request.session&&!stalePage;
+  try{
+    const data=await post("/api/room/rename",{name:submitted});
+    if(!current())return;
+    if(data.room?.can_rename!==true||typeof data.room.name!=="string")throw Error("The host did not confirm the room name.");
+    if(input.value.trim()===submitted)input.value=data.room.name;
+    renderRoomIdentity(data.room);
+    feedback.textContent="Room name updated for everyone in this room.";
+    refresh();
+  }catch(error){if(current())feedback.textContent=error.message||"Could not rename this room. Try again."}
+  finally{if(roomRenameEdit===request){roomRenameEdit=null;button.disabled=false}}
+}
+$("roomNameForm").addEventListener("submit",saveRoomName);
+$("musicAutogain").addEventListener("change",()=>act("music_autogain",$("musicAutogain").checked));
+// A bounded, in-page diagnostic trail. Never log cookies, CSRF, upload IDs
+// or paths. Host ACKs and browser send progress are deliberately separate.
+let transferEvents=[];
+function monitorText(id,value){const node=$(id),text=String(value);if(node&&node.textContent!==text)node.textContent=text;}
+function transferEvent(message){
+  const stamp=new Date().toLocaleTimeString();
+  transferEvents.push(stamp+"  "+message);
+  if(transferEvents.length>24)transferEvents.shift();
+  monitorText("transferEvents",transferEvents.slice().reverse().join("\n"));
+}
+function resetTransferMonitor(){
+  transferEvents=[];
+  monitorText("transferFileName","No active file");
+  monitorText("transferOperation","Idle");
+  monitorText("transferElapsed","—");
+  monitorText("transferInFlight","—");
+  monitorText("transferResponse","—");
+  monitorText("transferDelivery","Not submitted");
+  monitorText("transferAck","—");
+  monitorText("transferRoomState","Awaiting room status");
+  monitorText("transferEvents","Choose a file to begin. Events appear here as they happen.");
+}
+function transferOperationName(method,path){
+  if(method==="PUT")return "Sending chunk / waiting for disk";
+  if(method==="GET")return "Checking saved host offset";
+  if(method==="DELETE")return "Cancelling upload";
+  return path.endsWith("/complete")?"Finalising media and submitting action":"Reserving host storage";
+}
+function uploadTransport(path,options){
+  // XHR exposes sender-side progress. Keep Fetch for headless/older clients.
+  if(options.method!=="PUT"||typeof XMLHttpRequest==="undefined")return fetch(path,options);
+  return new Promise((resolve,reject)=>{
+    const xhr=new XMLHttpRequest();
+    xhr.open(options.method,path,true);
+    for(const [name,value] of Object.entries(options.headers))xhr.setRequestHeader(name,value);
+    const abort=()=>xhr.abort();
+    const finish=(callback,value)=>{
+      options.signal.removeEventListener("abort",abort);
+      callback(value);
+    };
+    let lastProgressPaint=-Infinity;
+    xhr.upload.onprogress=event=>{
+      const total=event.lengthComputable?event.total:options.body.size;
+      const done=event.lengthComputable&&event.loaded===event.total;
+      const now=performance.now();
+      // Sender progress is diagnostic only; bound DOM writes to 10 Hz
+      // without slowing network transfer or suppressing the last event.
+      if(!done&&now-lastProgressPaint<100)return;
+      lastProgressPaint=now;
+      monitorText("transferInFlight",fileUnits(event.loaded)+" of "+fileUnits(total)+" (not yet confirmed)");
+      if(done)monitorText("transferOperation","Chunk sent — waiting for host storage");
+    };
+    xhr.onload=()=>finish(resolve,{
+      status:xhr.status,ok:xhr.status>=200&&xhr.status<300,
+      headers:{get:name=>xhr.getResponseHeader(name)},
+      json:async()=>JSON.parse(xhr.responseText),
+    });
+    xhr.onerror=()=>finish(reject,Error("Connection to SmoothCast interrupted"));
+    xhr.onabort=()=>finish(reject,Error("Upload request interrupted"));
+    if(options.signal.aborted){reject(Error("Upload request interrupted"));return;}
+    options.signal.addEventListener("abort",abort,{once:true});
+    xhr.send(options.body);
+  });
+}
+// The route planner supplies an owner-bound source ID only after consent.
+// Retain the selected File object for the entire generation; never read from
+// the live picker again, and never treat a different file as a reconnect.
+async function runBrowserRangeSource(file,sourceId,signal,onBytes=()=>{}){
+  const token=/^[A-Za-z0-9_-]{32}$/;
+  if(!file||!Number.isSafeInteger(file.size)||file.size<=0||
+     typeof file.slice!=="function"||!token.test(sourceId)||!signal)
+    throw Error("Invalid browser media source");
+  const session=csrf,base="/api/browser-source/"+sourceId;
+  if(!session||stalePage)throw Error("Room access expired");
+  const current=()=>!signal.aborted&&!stalePage&&csrf===session;
+  const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+  async function request(path,method,body){
+    if(!current())throw Error("Browser source cancelled");
+    const controller=new AbortController();
+    const abort=()=>controller.abort();
+    signal.addEventListener("abort",abort,{once:true});
+    const timer=setTimeout(abort,5000);
+    try{
+      return await fetch(path,{method,body,credentials:"same-origin",cache:"no-store",
+        headers:{"X-CSRF-Token":session,...clientHeaders,
+          ...(method==="PUT"?{"Content-Type":"application/octet-stream"}:{})},
+        signal:controller.signal});
+    }finally{
+      clearTimeout(timer);
+      signal.removeEventListener("abort",abort);
+    }
+  }
+  let failures=0;
+  while(current()){
+    try{
+      const response=await request(base+"/poll","GET");
+      if([401,403,404].includes(response.status))return "source-ended";
+      if(response.status===429){await sleep(1000);continue}
+      if(!response.ok)throw Error("Range poll failed");
+      const receipt=await response.json();
+      if(!current())break;
+      if(!receipt||receipt.ok!==true)throw Error("Invalid range poll receipt");
+      const range=receipt.request;
+      if(range===null){failures=0;await sleep(125);continue}
+      const {id,offset,length}=range||{};
+      if(typeof id!=="string"||!token.test(id)||
+         !Number.isSafeInteger(offset)||offset<0||
+         !Number.isSafeInteger(length)||length<1||length>262144||
+         offset>file.size-length)
+        throw new TypeError("Invalid decoder byte range");
+      const bytes=file.slice(offset,offset+length);
+      if(bytes.size!==length)throw new TypeError("Selected file changed");
+      const reply=await request(base+"/"+id,"PUT",bytes);
+      if(!current())break;
+      if([401,403,404].includes(reply.status))return "source-ended";
+      if(reply.status===429){await sleep(1000);continue}
+      if(reply.status===409){failures=0;continue} // Expired or already answered.
+      if(!reply.ok)throw Error("Range reply failed");
+      const acknowledged=await reply.json();
+      if(!current())break;
+      if(!acknowledged||acknowledged.ok!==true)throw Error("Invalid range reply receipt");
+      failures=0;
+      onBytes(length);
+    }catch(error){
+      if(!current())break;
+      if(error instanceof TypeError||++failures>=5)throw error;
+      await sleep(Math.min(1000,125*2**failures));
+    }
+  }
+  return "cancelled";
+}
+async function uploadRequest(method,path,body,headers={}){
+  if(stalePage)throw Error("Reload required");
+  if(!csrf)throw Object.assign(Error("Room access expired"),{status:401});
+  const controller=new AbortController();activeUploadController=controller;
+  let timedOut=false;
+  const deadline=setTimeout(()=>{timedOut=true;controller.abort();},60000);
+  const operation=transferOperationName(method,path),started=Date.now();
+  monitorText("transferOperation",operation);
+  monitorText("transferInFlight",method==="PUT"?"Sending…":"—");
+  monitorText("transferElapsed","0 sec");
+  if(method!=="PUT")transferEvent(operation);
+  const tick=setInterval(()=>monitorText("transferElapsed",Math.floor((Date.now()-started)/1000)+" sec"),500);
+  try{
+    const response=await uploadTransport(path,{method,credentials:"same-origin",cache:"no-store",headers:{"X-CSRF-Token":csrf,...clientHeaders,...headers},body,signal:controller.signal});
+    monitorText("transferResponse","HTTP "+response.status);
+    let data;
+    try{data=await response.json()}catch(_){
+      throw Object.assign(Error("The SmoothCast computer sent an unreadable reply."),{status:response.status, retryAfter:1});
+    }
+    if(data?.code==="client_reload_required")showUpdateNotice();
+    if(!response.ok||!data||data.ok===false)throw Object.assign(Error(response.status===429?"Upload requests are busy. Retrying shortly…":data?.error||"Upload request failed"),{status:response.status,code:data?.code,retryAfter:Math.max(1,Number(response.headers.get("Retry-After"))||1)});
+    const validReceipt=validUploadProgress(data.received,data.size);
+    if(method==="PUT"&&!validReceipt)
+      throw Error("The SmoothCast computer sent an unexpected reply. Resume to check where the upload got to.");
+    if(validReceipt)monitorText("transferAck",fileUnits(data.received));
+    if(method==="PUT")monitorText("transferInFlight","Chunk acknowledged by host");
+    else transferEvent(operation+" · HTTP "+response.status);
+    monitorText("transferOperation","Host response received");
+    return data;
+  }catch(error){
+    if(timedOut)error=Object.assign(Error("The SmoothCast computer did not respond within 60 seconds"),{status:408});
+    const message=error?.message||"Unknown upload failure";
+    monitorText("transferOperation","Request interrupted");
+    monitorText("transferResponse",(error?.status?"HTTP "+error.status+": ":"")+message);
+    transferEvent(operation+" · "+(error?.status?"HTTP "+error.status+" · ":"")+message);
+    throw error;
+  }finally{
+    clearTimeout(deadline);clearInterval(tick);
+    monitorText("transferElapsed",Math.floor((Date.now()-started)/1000)+" sec");
+    if(activeUploadController===controller)activeUploadController=null;
+  }
+}
+async function sendChunk(path,file,offset,end){
+  const body=file.slice(offset,end),headers={"Content-Type":"application/octet-stream","Content-Range":`bytes ${offset}-${end-1}/${file.size}`};
+  for(let attempt=0;;attempt++){
+    if(cancelUpload)throw Error("Upload cancelled");
+    if(pauseRequested)throw Error("Transfer paused");
+    try{return await uploadRequest("PUT",path,body,headers)}catch(error){
+      if(pauseRequested)throw Error("Transfer paused");
+      if(error.code==="upload.disk_full"||(error.status&&error.status<500&&![408,409,429].includes(error.status)))throw error;
+      if(attempt===4||cancelUpload||!csrf)throw error;
+      if(typeof transferEvent==="function")transferEvent("Retry "+(attempt+1)+" of 4 — checking the saved host offset");
+      showError("uploadStatus","Connection interrupted. Retrying…");
+      await new Promise(resolve=>setTimeout(resolve,Math.max(250*2**attempt,(error.status===429?error.retryAfter:0)*1000)));
+      if(cancelUpload)throw Error("Upload cancelled");
+      if(pauseRequested)throw Error("Transfer paused");
+      try{
+        const state=await uploadRequest("GET",path);
+        if(state.received===end)return state;
+        if(state.received!==offset){
+          throw Object.assign(Error("Upload position changed. Choose the file again to resume safely."),{status:409,offsetMismatch:true});
+        }
+      }catch(statusError){
+        if(statusError.offsetMismatch||statusError.status===404||statusError.status===401||statusError.status===403)throw statusError;
+      }
+    }
+  }
+}
+// The final room action (queue or play) is idempotent server-side, so a
+// transient busy or network error must be retried instead of stalling a
+// multi-file batch after every byte has already arrived.
+async function completeUpload(path,queueOnly,headers){
+  for(let attempt=0;;attempt++){
+    if(cancelUpload)throw Error("Upload cancelled");
+    if(pauseRequested)throw Error("Transfer paused");
+    try{return await uploadRequest("POST",path+"/complete",JSON.stringify({queue:queueOnly}),headers)}catch(error){
+      if(pauseRequested)throw Error("Transfer paused");
+      if(error.code==="client_reload_required")throw error;
+      const transient=!error.status||error.status>=500||[408,409,429].includes(error.status);
+      if(!transient||attempt===4||cancelUpload||!csrf)throw error;
+      transferEvent("Retry "+(attempt+1)+" of 4 — confirming room acceptance");
+      showError("uploadStatus","The room is busy. Retrying the queue request…");
+      await new Promise(resolve=>setTimeout(resolve,Math.max(500*2**attempt,(error.status===429?error.retryAfter:0)*1000)));
+      if(cancelUpload)throw Error("Upload cancelled");
+      if(pauseRequested)throw Error("Transfer paused");
+    }
+  }
+}
+// Keep only upload metadata. The server still owns the offset and checks the cookie.
+async function uploadStorage(mode, operation){
+  try{
+    const db=await new Promise((resolve,reject)=>{
+      const request=indexedDB.open("smoothcast-uploads",1);
+      request.onupgradeneeded=()=>request.result.createObjectStore("pending",{keyPath:"id"});
+      request.onsuccess=()=>resolve(request.result);
+      request.onerror=()=>reject(request.error);
+    });
+    try{
+      return await new Promise((resolve,reject)=>{
+        const transaction=db.transaction("pending",mode);
+        const request=operation(transaction.objectStore("pending"));
+        transaction.oncomplete=()=>resolve(request.result);
+        transaction.onabort=()=>reject(transaction.error);
+      });
+    }finally{db.close()}
+  }catch(_){return undefined}
+}
+const UPLOAD_FINGERPRINT_BYTES=64*1024;
+async function firstChunkHash(file,chunkSize,version=3){
+  // Recognition only, NOT a content digest. v3 samples first, middle and last
+  // blocks to reject most accidental file substitutions without an 8 MiB hash
+  // on the browser main thread; bytes read are bounded to 192 KiB.
+  if(version===3){
+    const width=Math.min(file.size,UPLOAD_FINGERPRINT_BYTES);
+    const offsets=[0,Math.floor((file.size-width)/2),file.size-width];
+    let a=0x811c9dc5,b=0x9e3779b9;
+    for(const offset of [...new Set(offsets)]){
+      // Include sample position so moving blocks cannot alias each other.
+      for(let n=offset;n>0;n=Math.floor(n/256)){
+        const byte=n%256;
+        a=Math.imul(a^byte,0x01000193);
+        b=Math.imul(b^byte,0x85ebca6b);
+      }
+      const bytes=new Uint8Array(await file.slice(offset,offset+width).arrayBuffer());
+      for(const byte of bytes){
+        a=Math.imul(a^byte,0x01000193);
+        b=Math.imul(b^byte,0x85ebca6b);
+      }
+      await new Promise(resolve=>setTimeout(resolve,0));
+    }
+    return [a,b].map(value=>(value>>>0).toString(16).padStart(8,"0")).join("");
+  }
+  if(version===2){
+    // Existing v2 IndexedDB records used only the first 64 KiB.
+    const bytes=new Uint8Array(await file.slice(0,Math.min(file.size,UPLOAD_FINGERPRINT_BYTES)).arrayBuffer());
+    let a=0x811c9dc5,b=0x9e3779b9;
+    for(const byte of bytes){
+      a=Math.imul(a^byte,0x01000193);
+      b=Math.imul(b^byte,0x85ebca6b);
+    }
+    return [a,b].map(value=>(value>>>0).toString(16).padStart(8,"0")).join("");
+  }
+  // Legacy v1 FNV-1a 64 over the full negotiated chunk. Yield for UI health.
+  // Corrupt/stale IndexedDB records must never trigger an unbounded legacy hash.
+  const count=Math.min(file.size,chunkSize,8*1024*1024);
+  let hash=0xcbf29ce484222325n;
+  for(let offset=0;offset<count;offset+=16*1024){
+    const bytes=new Uint8Array(await file.slice(offset,Math.min(count,offset+16*1024)).arrayBuffer());
+    for(const byte of bytes)hash=BigInt.asUintN(64,(hash^BigInt(byte))*0x100000001b3n);
+    await new Promise(resolve=>setTimeout(resolve,0));
+  }
+  return hash.toString(16).padStart(16,"0");
+}
+async function matchesPendingFile(file,upload){
+  return file.name===upload.name&&file.size===upload.size&&file.lastModified===upload.lastModified
+    &&await firstChunkHash(file,upload.chunkSize,upload.hashVersion||1)===upload.hash;
+}
+// Real host-ingest stages. Mesh forwarding is not claimed until #569 supplies a route.
+const TRANSFER_STAGES=["choose","prepare","transfer","verify","deliver"];
+let pauseRequested=false;
+let transferSample=null;
+function fileUnits(bytes){
+  if(!Number.isFinite(bytes)||bytes<0)return "—";
+  if(bytes<1024)return Math.floor(bytes)+" B";
+  const units=["KiB","MiB","GiB","TiB"];
+  let size=bytes,index=-1;
+  do{size/=1024;index++}while(size>=1024&&index<units.length-1);
+  return size.toFixed(size<10?1:0)+" "+units[index];
+}
+function transferView(phase,received=0,total=0,note="",queueOnly=$("uploadQueue").checked){
+  localUploadProgress(phase,received,total,note,pendingUpload?.roomTransferId);
+  const stage=TRANSFER_STAGES.includes(phase)?phase:"choose";
+  const index=TRANSFER_STAGES.indexOf(stage);
+  for(const item of ($("transferSteps")?.children||[])){
+    const offset=TRANSFER_STAGES.indexOf(item.dataset.stage);
+    item.classList.toggle("done",offset<index);
+    item.classList.toggle("active",offset===index);
+    if(offset===index)item.setAttribute("aria-current","step");
+    else item.removeAttribute("aria-current");
+  }
+  const valid=Number.isSafeInteger(total)&&total>0&&Number.isSafeInteger(received)&&received>=0&&received<=total;
+  const pct=valid?Math.floor(received*100/total):0;
+  $("uploadProgress").max=valid?total:1;
+  $("uploadProgress").value=valid?received:0;
+  $("transferPercent").textContent=valid?pct+"%":"—";
+  $("transferBytes").textContent=valid?fileUnits(received)+" of "+fileUnits(total):"No file selected";
+  $("transferDestination").textContent=queueOnly?"Up Next":
+    batchCastTargetName?batchCastTargetName+" (requested; playback unconfirmed)":"TV or speaker (pending)";
+  const names={choose:"Choose media",prepare:"Preparing private transfer",transfer:"Sending to the SmoothCast computer",verify:"Checking received media",deliver:"Submitting to shared room"};
+  $("transferStage").textContent=names[stage]+(note?" · "+note:"");
+  if(stage==="transfer"&&valid){
+    const now=performance.now();
+    if(!transferSample||received<transferSample.received||transferSample.total!==total)
+      transferSample={at:now,received,total,rate:0};
+    const elapsed=(now-transferSample.at)/1000,delta=received-transferSample.received;
+    if(elapsed>=0.5&&delta>0){
+      const instant=delta/elapsed;
+      transferSample.rate=transferSample.rate?transferSample.rate*0.65+instant*0.35:instant;
+      transferSample.at=now;transferSample.received=received;
+    }
+    const rate=transferSample.rate;
+    $("transferRate").textContent=rate>0?fileUnits(rate)+"/s":"Measuring speed…";
+    const seconds=rate>0?(total-received)/rate:Infinity;
+    $("transferEta").textContent=received===total?"Bytes received":Number.isFinite(seconds)&&seconds<86400
+      ?"About "+(seconds<60?Math.max(1,Math.ceil(seconds))+" sec":Math.ceil(seconds/60)+" min")+" remaining":"ETA calculating…";
+  }else{
+    if(stage==="choose"||stage==="prepare")transferSample=null;
+    $("transferRate").textContent="—";
+    $("transferEta").textContent=stage==="verify"?"Checking…":stage==="deliver"?"Awaiting result":"—";
+  }
+}
+const MAX_UPLOAD_CHUNK_BYTES=8*1024*1024;
+const MIN_UPLOAD_CHUNK_BYTES=256*1024;
+const DEFAULT_UPLOAD_CHUNK_BYTES=1024*1024;
+const UPLOAD_CHUNK_TARGET_MS=750;
+function uploadDeviceChunkLimit(serverLimit=MAX_UPLOAD_CHUNK_BYTES,deviceMemory){
+  if(!validUploadChunkSize(serverLimit))serverLimit=MAX_UPLOAD_CHUNK_BYTES;
+  const memory=arguments.length>1?deviceMemory:
+    (typeof navigator!=="undefined"?navigator.deviceMemory:undefined);
+  const memoryLimit=Number.isFinite(memory)&&memory>0
+    ?Math.floor(memory*1024*1024):DEFAULT_UPLOAD_CHUNK_BYTES;
+  const limit=Math.min(MAX_UPLOAD_CHUNK_BYTES,serverLimit);
+  return Math.max(Math.min(MIN_UPLOAD_CHUNK_BYTES,limit),Math.min(limit,memoryLimit));
+}
+function initialUploadChunkSize(serverLimit=MAX_UPLOAD_CHUNK_BYTES,preferred=DEFAULT_UPLOAD_CHUNK_BYTES){
+  const limit=uploadDeviceChunkLimit(serverLimit);
+  const minimum=Math.min(MIN_UPLOAD_CHUNK_BYTES,limit);
+  const start=validUploadChunkSize(preferred)?preferred:DEFAULT_UPLOAD_CHUNK_BYTES;
+  return Math.max(minimum,Math.min(limit,start));
+}
+function nextUploadChunkSize(current,bytes,elapsedMs,serverLimit=MAX_UPLOAD_CHUNK_BYTES,deviceMemory){
+  const limit=uploadDeviceChunkLimit(serverLimit,deviceMemory);
+  const minimum=Math.min(MIN_UPLOAD_CHUNK_BYTES,limit);
+  if(!validUploadChunkSize(current)||!Number.isFinite(bytes)||bytes<=0||
+    !Number.isFinite(elapsedMs)||elapsedMs<=0)return Math.max(minimum,
+      Math.min(limit,validUploadChunkSize(current)?current:DEFAULT_UPLOAD_CHUNK_BYTES));
+  const target=Math.round((bytes/elapsedMs*UPLOAD_CHUNK_TARGET_MS)/(64*1024))*64*1024;
+  const lower=Math.max(minimum,Math.floor(current/2));
+  const upper=Math.min(limit,Math.ceil(current*1.5));
+  return Math.max(lower,Math.min(upper,Math.max(minimum,Math.min(limit,target))));
+}
+function validUploadChunkSize(size){
+  return Number.isSafeInteger(size)&&size>0&&size<=MAX_UPLOAD_CHUNK_BYTES;
+}
+function validUploadProgress(value,size){
+  return Number.isSafeInteger(size)&&size>0&&size<=2**40
+    &&Number.isSafeInteger(value)&&value>=0&&value<=size;
+}
+function validSavedUpload(record){
+  return record&&typeof record.id==="string"&&/^[A-Za-z0-9_-]{32}$/.test(record.id)
+    &&typeof record.name==="string"&&record.name.length>0
+    &&validUploadChunkSize(record.chunkSize)
+    &&validUploadProgress(record.received,record.size);
+}
+async function clearPendingUpload(){
+  const id=pendingUpload?.id;
+  pendingUpload=null;
+  if(id)await uploadStorage("readwrite",store=>store.delete(id));
+}
+async function restoreUpload(){
+  if(uploading||!csrf)return;
+  const session=csrf;
+  uploading=true;
+  updateUploadControls();
+  try{
+    const records=await uploadStorage("readonly",store=>store.getAll());
+    // IndexedDB is client-controlled and may contain stale/malformed entries.
+    // Validate *before* sorting; a null entry must never crash room restoration.
+    const candidates=Array.isArray(records)?records.filter(validSavedUpload):[];
+    const started=record=>Number.isSafeInteger(record.started)&&record.started>=0?record.started:0;
+    candidates.sort((a,b)=>started(b)-started(a));
+    for(const record of candidates){
+      if(csrf!==session)return;
+      try{
+        const state=await uploadRequest("GET","/api/uploads/"+record.id);
+        if(csrf!==session)return;
+        if(!validUploadProgress(state.received,record.size)){
+          showError("uploadStatus","Saved upload progress is invalid. Reload to check it again.");
+          return;
+        }
+        const serverLimit=validUploadChunkSize(state.chunk_size)?state.chunk_size:MAX_UPLOAD_CHUNK_BYTES;
+        pendingUpload={...record,chunkSize:initialUploadChunkSize(serverLimit,record.chunkSize),
+          received:state.received,queueOnly:state.queue_only??record.queueOnly,roomTransferId:state.room_transfer_id};
+        setLocalUploads([{name:record.name,size:record.size}]);
+        monitorText("transferFileName",record.name);
+        monitorText("transferDelivery",pendingUpload.queueOnly?"Up Next requested":"Play now requested");
+        transferEvent("Interrupted upload found; choose the original file to resume");
+        $("uploadQueue").checked=pendingUpload.queueOnly;
+        transferView("transfer",state.received,record.size,"Resumable");
+        showError("uploadStatus",`Choose ${record.name} again to resume from ${state.received} bytes.`);
+        return;
+      }catch(error){
+        if(error.status===404){await uploadStorage("readwrite",store=>store.delete(record.id));continue}
+        // Avoid exposing stored filenames until the current cookie has been checked.
+        if(csrf===session&&!stalePage)showError("uploadStatus","Could not check for interrupted uploads. Reload to try again.");
+        return;
+      }
+    }
+  }finally{finishUpload()}
+}
+function updateUploadControls(){
+  const files=batchFiles?batchFiles.slice(batchIndex):Array.from($("videoFile").files);
+  const file=files[0],audio=files.length>0&&files.every(item=>/\.(mp3|aac|m4a|flac|ogg|opus|wav|aiff|aif)$/i.test(item.name));
+  const invalid=files.find(item=>!Number.isSafeInteger(item.size)||item.size<=0||!/\.(mp4|m4v|mkv|mov|avi|webm|ts|mpeg|mpg|wmv|mp3|aac|m4a|flac|ogg|opus|wav|aiff|aif)$/i.test(item.name));
+  const target=typeof shortcutState!=="undefined"?shortcutState?.receiver:null;
+  // Audio is always queued per file, but a mixed selection may still request
+  // playback of video. Never overwrite a locked batch's requested intent.
+  if(audio&&!batchFiles&&!pendingUpload)$("uploadQueue").checked=true;
+  const resumeLabel=pendingUpload&&(pendingUpload.received===pendingUpload.size
+    ?"Retry queue / playback request":`Resume ${pendingUpload.name} (${Math.floor(pendingUpload.received*100/pendingUpload.size)}%)`);
+  const summary=$("uploadSelectionSummary");
+  if(summary){
+    summary.textContent=invalid?("Cannot add "+invalid.name+": "+(invalid.size<=0?"the file is empty.":"choose a supported video or audio file.")+" Select files again; nothing has been sent."):files.length?files.length+" file"+(files.length===1?"":"s")+" selected · "+
+      (typeof fileUnits==="function"?fileUnits(files.reduce((sum,item)=>sum+item.size,0)):"")+
+      (audio||$("uploadQueue").checked?" · Add to Up Next":" · Play video on "+(target||"the selected room receiver (not yet confirmed)")+"; audio joins Up Next")+(files.length===1?" · "+file.name:""):
+      pendingUpload?"Choose the original file to resume.":"No files selected. Choose a video or audio file to begin.";
+  }
+  $("uploadButton").disabled=uploading||!file||!!invalid;
+  $("uploadButton").textContent=resumeLabel||(batchFiles?"Continue upload batch":($("uploadQueue").checked?"Upload and add":"Upload and cast"));
+  $("videoFile").disabled=uploading||!!batchFiles;
+  $("videoFile").multiple=!pendingUpload||!!batchFiles;
+  $("uploadQueue").disabled=uploading||!!batchFiles||!!pendingUpload||!!audio;
+  const destination=$("transferDestination");
+  if(destination&&file&&!uploading&&!pendingUpload&&!batchFiles)destination.textContent=$("uploadQueue").checked||audio?"Up Next":target?target+" (requested)":"TV or speaker (pending)";
+  const pause=$("pauseUpload");if(pause){pause.hidden=!uploading||!pendingUpload;pause.disabled=cancelUpload;}
+  $("cancelUpload").hidden=!pendingUpload&&!batchFiles;
+  $("cancelUpload").disabled=cancelUpload;
+}
+let batchCastTarget=null,batchCastTargetName=null,quickCastIntent=false;
+function chooseQueueUpload(){
+  if(uploading||pendingUpload||batchFiles){
+    showError("uploadStatus","Finish or cancel your existing transfer first.");
+    return false;
+  }
+  quickCastIntent=false;
+  $("uploadQueue").checked=true;
+  updateUploadControls();
+  $("videoFile").focus({preventScroll:true});
+  return true;
+}
+$("quickQueueUpload").addEventListener("click",chooseQueueUpload);
+$("openUploadEntry").addEventListener("click",()=>{if(chooseQueueUpload())$("videoFile").click();});
+function recoverUnstartedCast(error){
+  // A target fence can fail after confirmation but before the first upload
+  // is created. Retain the file input, discard only the obsolete cast intent.
+  if(error.status!==409||error.code==="client_reload_required"||pendingUpload||
+      !batchFiles||batchIndex!==0||batchQueueOnly||!batchCastTarget)return false;
+  batchFiles=null;batchIndex=0;batchAdded=0;batchTotal=0;batchCastTarget=null;batchCastTargetName=null;
+  return true;
+}
+$("uploadCastNow").addEventListener("click",()=>{
+  if(uploading||pendingUpload||batchFiles){location.hash="#uploadCard";showError("uploadStatus","Finish or cancel your existing transfer first.");return}
+  quickCastIntent=true;
+  location.hash="#uploadCard";
+  $("videoFile").click();
+});
+$("videoFile").addEventListener("cancel",()=>{quickCastIntent=false;});
+function resetUploadBatch(){
+  batchCastTarget=null;batchCastTargetName=null;quickCastIntent=false;
+  resetTransferMonitor();
+  pendingUpload=null;
+  batchFiles=null;
+  batchIndex=0;
+  $("videoFile").value="";
+  transferView("choose");
+  showError("uploadStatus","");
+  updateUploadControls();
+}
+function announceBatch(files,from){
+  // Best effort: lets everyone in the room see the whole batch before each file starts.
+  if(!csrf)return;
+  const rest=(files||[]).slice(from).map((f,i)=>({name:f.name,size:f.size,queue:batchQueueOnly||from+i>0}));
+  // Announcements must never replace the live chunk's cancellation handle
+  // or overwrite its diagnostic monitor.
+  const controller=new AbortController();
+  const deadline=setTimeout(()=>controller.abort(),5000);
+  fetch("/api/uploads/announce",{
+    method:"POST",credentials:"same-origin",cache:"no-store",
+    headers:{"X-CSRF-Token":csrf,...clientHeaders,"Content-Type":"application/json"},
+    body:JSON.stringify({files:rest}),signal:controller.signal
+  }).catch(()=>{}).finally(()=>clearTimeout(deadline));
+}
+function finishUpload(){
+  uploading=false;
+  if(!batchFiles&&csrf)announceBatch([],0);
+  cancelUpload=false;
+  if(csrf)updateUploadControls();
+  else{
+    resetUploadBatch();
+    loginButton.disabled=false;
+  }
+}
+async function discardUpload(){
+  if(pendingUpload){
+    try{await uploadRequest("DELETE","/api/uploads/"+pendingUpload.id)}
+    catch(error){if(error.status!==404)throw error}
+    await clearPendingUpload();
+  }
+  batchFiles=null;batchIndex=0;batchAdded=0;batchTotal=0;
+  batchCastTarget=null;batchCastTargetName=null;
+  $("videoFile").value="";
+  transferView("choose");
+  monitorText("transferOperation","Cancelled");
+  monitorText("transferDelivery","Not submitted");
+  transferEvent("Upload cancelled");
+  showError("uploadStatus","Upload cancelled");
+}
+$("uploadButton").addEventListener("click",async()=>{
+  if(uploading)return;
+  updateUploadControls();if($("uploadButton").disabled)return;
+  const selected=Array.from($("videoFile").files);
+  if(!batchFiles&&!selected.length)return;
+  const session=csrf,json={"Content-Type":"application/json"};
+  if(!pendingUpload&&!batchFiles)resetTransferMonitor();
+  uploading=true;
+  cancelUpload=false;
+  pauseRequested=false;
+  updateUploadControls();
+  try{
+    if(!batchFiles){
+      if(pendingUpload&&(selected.length!==1||!await matchesPendingFile(selected[0],pendingUpload))){
+        $("videoFile").value="";
+        showError("uploadStatus",`This file does not match the original. Choose ${pendingUpload.name} to resume.`);
+        return;
+      }
+      if(cancelUpload){await discardUpload();return}
+      if(!session||csrf!==session)return;
+      const queueIntent=pendingUpload?.queueOnly??$("uploadQueue").checked;
+      if(!pendingUpload&&!queueIntent){
+        showError("uploadStatus","Checking the pnode's selected receiver…");
+        const target=await uploadRequest("POST","/api/uploads/target",JSON.stringify({}),json);
+        if(!session||csrf!==session||cancelUpload)return;
+        if(typeof target.receiver!=="string"||!target.receiver||!(/^[0-9a-f]{64}$/.test(target.target_id||"")))
+          throw Error("No reachable casting target. Choose Add to Up Next instead.");
+        if(!window.confirm("Stream this upload via SmoothCast to "+target.receiver+"?"+(target.active?" This replaces current playback.":""))){
+          $("uploadQueue").checked=true;
+          showError("uploadStatus","Not sent. Choose Upload and add to keep it in Up Next.");
+          return;
+        }
+        batchCastTarget=target.target_id;
+        batchCastTargetName=target.receiver;
+      }
+      batchFiles=selected;
+      batchIndex=0;
+      batchAdded=0;
+      batchTotal=selected.length;
+      batchQueueOnly=queueIntent;
+      updateUploadControls();
+      if(selected.length>1)announceBatch(selected,1);
+    }
+    while(batchIndex<batchFiles.length&&!cancelUpload){
+      const file=batchFiles[batchIndex],audio=/\.(mp3|aac|m4a|flac|ogg|opus|wav|aiff|aif)$/i.test(file.name);
+      let queueOnly=pendingUpload?.queueOnly??(audio||batchQueueOnly||batchIndex>0);
+      monitorText("transferFileName",(batchIndex+1)+"/"+batchFiles.length+" · "+file.name);
+      monitorText("transferDelivery",queueOnly?"Up Next requested":"Play now requested");
+      monitorText("transferAck",pendingUpload?fileUnits(pendingUpload.received):"0 B");
+      transferEvent((pendingUpload?"Resuming file ":"Preparing file ")+(batchIndex+1)+" of "+batchFiles.length+" · "+fileUnits(file.size));
+      let state;
+      if(pendingUpload){
+        transferView("prepare",pendingUpload.received,file.size,"Resuming",queueOnly);
+        showError("uploadStatus",`Checking ${file.name}…`);
+        state=await uploadRequest("GET","/api/uploads/"+pendingUpload.id);
+      }else{
+        transferView("prepare",0,file.size,"File "+(batchIndex+1)+" of "+batchFiles.length,queueOnly);
+        showError("uploadStatus",`Preparing ${batchIndex+1}/${batchFiles.length}: ${file.name}…`);
+        state=await uploadRequest("POST","/api/uploads",JSON.stringify({name:file.name,size:file.size,queue:queueOnly,cast_target:queueOnly?null:batchCastTarget,batch_index:batchIndex+1,batch_total:batchFiles.length}),json);
+        const {id,chunk_size:serverLimit}=state;
+        if(typeof id!=="string"||!/^[A-Za-z0-9_-]{32}$/.test(id)||!validUploadChunkSize(serverLimit))
+          throw Error("Upload setup returned invalid transfer parameters. Reload and retry.");
+        if(state.queue_only===true&&!queueOnly){
+          queueOnly=true;
+          transferEvent("Another upload has the Play now lane; this file will join Up Next");
+          monitorText("transferDelivery","Up Next — another upload has priority");
+        }
+        const chunkSize=initialUploadChunkSize(serverLimit);
+        pendingUpload={id,chunkSize,name:file.name,size:file.size,lastModified:file.lastModified,queueOnly,started:Date.now(),received:0,roomTransferId:state.room_transfer_id};
+        updateUploadControls();
+        monitorText("transferOperation","Reading local file fingerprint");
+        const record={...pendingUpload,hashVersion:3,hash:await firstChunkHash(file,chunkSize)};
+        await uploadStorage("readwrite",store=>store.put(record));
+        transferEvent("Host reserved storage; chunk size "+fileUnits(chunkSize));
+      }
+      if(state.queue_only===true){queueOnly=true;pendingUpload.queueOnly=true;}
+      if(state.room_transfer_id)pendingUpload.roomTransferId=state.room_transfer_id;
+      const {id}=pendingUpload,path="/api/uploads/"+id;
+      const serverLimit=validUploadChunkSize(state.chunk_size)?state.chunk_size:MAX_UPLOAD_CHUNK_BYTES;
+      let chunkSize=initialUploadChunkSize(serverLimit,pendingUpload.chunkSize);
+      pendingUpload.chunkSize=chunkSize;
+      if(!validUploadChunkSize(chunkSize)||!validUploadProgress(state.received,file.size))
+        throw Error("Upload progress is invalid. Reload and choose the file again.");
+      casting=!!state.ready_to_cast;
+      if(casting)monitorText("transferDelivery","Early playback requested — not confirmed");
+      transferView("transfer",state.received,file.size,"",queueOnly);
+      pendingUpload.received=state.received;
+      let milestone=Math.floor(state.received*4/file.size);
+      // Early cast: serve the decoder's far-ahead reads (container index near EOF)
+      // straight from this File while the sequential upload continues (#2303).
+      let indexSource=null;
+      const serveIndex=receipt=>{
+        if(indexSource||typeof receipt.index_source!=="string")return;
+        indexSource=new AbortController();
+        runBrowserRangeSource(file,receipt.index_source,indexSource.signal).catch(()=>{});
+        transferEvent("Serving the file index to the decoder while uploading");
+      };
+      try{
+      while(state.received<file.size&&!cancelUpload){
+        const offset=state.received,end=Math.min(offset+chunkSize,file.size),started=performance.now();
+        state=await sendChunk(path,file,offset,end);
+        serveIndex(state);
+        const elapsed=Math.max(1,performance.now()-started);
+        if(!validUploadProgress(state.received,file.size)||state.received!==end)
+          throw Error("The SmoothCast computer reported an unexpected position. Resume to check where the upload got to.");
+        if(state.queue_only===true&&!queueOnly){
+          queueOnly=true;pendingUpload.queueOnly=true;casting=false;
+          const reason=state.queue_reason==="superseded_cast"?"A newer Cast Now request took priority":"Playback lane unavailable";
+          transferEvent(reason+"; continuing this file into Up Next");
+          monitorText("transferDelivery","Up Next — "+reason);
+        }
+        chunkSize=nextUploadChunkSize(chunkSize,end-offset,elapsed,serverLimit);
+        pendingUpload.chunkSize=chunkSize;
+        pendingUpload.received=state.received;
+        transferView("transfer",state.received,file.size,"",queueOnly);
+        if(state.early_cast_pending===true){
+          casting=true;
+          monitorText("transferDelivery","Early playback requested — not confirmed");
+          transferEvent("Early playback scheduled; continuing transfer");
+        }else if((state.ready_to_cast&&state.early_cast_pending===false)||
+                 (casting&&["idle","declined"].includes(state.early_cast_state))){
+          casting=false;
+          monitorText("transferDelivery","Early cast not started yet — continuing the upload");
+          transferEvent("Early playback not started yet; continuing the upload");
+        }
+        const reached=Math.floor(state.received*4/file.size);
+        if(reached>milestone){
+          milestone=reached;
+          transferEvent("Host acknowledged "+Math.floor(state.received*100/file.size)+"% · "+fileUnits(state.received));
+        }
+        const percent=Math.floor(state.received*100/file.size);
+        showError("uploadStatus",(casting?"Early playback requested; ":"")+
+          `${batchIndex+1}/${batchFiles.length} · ${file.name}: ${percent}% received by host`);
+      }
+      }finally{indexSource?.abort()}
+      if(cancelUpload){await discardUpload();break}
+      $("cancelUpload").disabled=true;
+      transferView("verify",file.size,file.size,"",queueOnly);
+      $("pauseUpload").hidden=true;
+      const receipt=await completeUpload(path,queueOnly,json);
+      if(receipt.queue_only===true)queueOnly=true;
+      monitorText("transferOperation","Transfer complete");
+      monitorText("transferDelivery",queueOnly?"Added to Up Next":"Play requested — waiting for the TV or speaker");
+      monitorText("transferAck",fileUnits(file.size));
+      transferEvent(queueOnly?"Host accepted queue addition":"Host accepted playback request; receiver confirmation is separate");
+      transferView("deliver",file.size,file.size,queueOnly?"Queue request accepted":"Playback request submitted",queueOnly);
+      for(const step of $("transferSteps").children){step.classList.add("done");step.classList.remove("active");step.removeAttribute("aria-current");}
+      $("transferStage").textContent=queueOnly?"Added to shared Up Next":"Play requested — waiting for the TV or speaker";
+      $("transferEta").textContent="Complete";
+      retireLocalUpload(batchIndex);
+      await clearPendingUpload();
+      batchIndex++;
+      batchAdded++;
+      showError("uploadStatus",queueOnly?"Added to shared Up Next.":"Play requested; waiting for the TV or speaker to start.");
+      // Do not wait for the entire batch to finish before observing its queue receipt.
+      void refresh();
+    }
+    if(batchFiles&&batchIndex>=batchFiles.length){
+      const count=batchAdded,total=batchTotal;
+      batchFiles=null;batchIndex=0;batchAdded=0;batchTotal=0;
+      $("videoFile").value="";
+      if(total>1)showError("uploadStatus",`${count} of ${total} file requests accepted by the host. See transfer activity for details.`);
+      refresh();
+    }
+  }catch(error){
+    if(!pauseRequested&&!cancelUpload){
+      monitorText("transferOperation","Upload needs attention");
+      transferEvent("Transfer paused by error: "+(error?.message||"Unknown upload failure"));
+    }
+    if(error.status===404){
+      await clearPendingUpload();
+      showError("uploadStatus",error.message+" Select the upload button to start this file again.");
+    }else if(error.status===422||(error.status===413&&!pendingUpload)){
+      retireLocalUpload(batchIndex);
+      await clearPendingUpload();
+      batchIndex++;
+      if(batchFiles&&batchIndex>=batchFiles.length){
+        batchFiles=null;batchIndex=0;batchAdded=0;batchTotal=0;
+        $("videoFile").value="";
+        showError("uploadStatus",`${error.message} Choose another file to continue.`);
+      }else showError("uploadStatus",`${error.message} Skipped this file; select Continue upload batch to add the rest.`);
+    }else if(pauseRequested){
+      monitorText("transferOperation","Paused");
+      transferEvent("Paused; Resume carries on from the last saved point");
+      if(pendingUpload)transferView("transfer",pendingUpload.received,pendingUpload.size,"Paused — Resume available",pendingUpload.queueOnly);
+      showError("uploadStatus","Paused safely. Select Resume to carry on from where it stopped.");
+    }else if(cancelUpload){
+      try{await discardUpload()}catch(cancelError){showError("uploadStatus",cancelError.message)}
+    }else if(recoverUnstartedCast(error)){
+      monitorText("transferDelivery","Destination needs confirmation");
+      transferView("choose");
+      showError("uploadStatus",error.message+" Your files are still selected. Select Upload and cast to confirm again, or Add to Up Next.");
+    }else if(error.status===409&&error.code!=="client_reload_required"&&!pendingUpload&&!batchFiles){
+      showError("uploadStatus",error.message+" Retry when a receiver is available, or select Add to Up Next.");
+    }else {
+      if(pendingUpload){
+        const received=pendingUpload.received,total=pendingUpload.size,complete=received===total;
+        transferView(complete?"verify":"transfer",received,total,complete?"Action not confirmed — retry available":"Paused — resume available",pendingUpload.queueOnly);
+        showError("uploadStatus",error.message+(complete?" Select Retry queue / playback request.":" Select Resume to retry."));
+      }else showError("uploadStatus",error.message+" Select Continue upload batch to retry.");
+    }
+  }
+  finally{finishUpload()}
+});
+$("pauseUpload").addEventListener("click",()=>{
+  if(!uploading||!pendingUpload||cancelUpload)return;
+  // Abort only the current HTTP chunk; the durable server offset remains
+  // authoritative, and Resume performs a fresh status GET before sending.
+  pauseRequested=true;
+  activeUploadController?.abort();
+  $("pauseUpload").disabled=true;
+  showError("uploadStatus","Transfer paused. Select Resume to continue from the saved position.");
+});
+const uploadPanel=$("uploadCard");
+const queuePanel=$("queuePanel");
+function canDropQueueFiles(event){
+  return !uploading&&!pendingUpload&&!batchFiles&&event.dataTransfer?.types?.includes("Files");
+}
+queuePanel?.addEventListener("dragover",event=>{
+  if(uploadPanel.contains(event.target)||!canDropQueueFiles(event))return;
+  event.preventDefault();event.dataTransfer.dropEffect="copy";
+  queuePanel.classList.add("drop-active");
+});
+queuePanel?.addEventListener("dragleave",event=>{
+  if(!queuePanel.contains(event.relatedTarget))queuePanel.classList.remove("drop-active");
+});
+queuePanel?.addEventListener("drop",event=>{
+  queuePanel.classList.remove("drop-active");
+  if(uploadPanel.contains(event.target)||!event.dataTransfer?.files?.length)return;
+  event.preventDefault();
+  if(!canDropQueueFiles(event)){
+    $("queueFeedback").textContent="Finish or cancel your existing transfer before adding more files.";
+    return;
+  }
+  try{
+    quickCastIntent=false;
+    $("uploadQueue").checked=true;
+    $("videoFile").files=event.dataTransfer.files;
+    $("videoFile").dispatchEvent(new Event("change"));
+    $("queueFeedback").textContent="Files selected. Review and choose Upload and add.";
+    uploadPanel.scrollIntoView({block:"nearest"});
+    $("uploadButton").focus({preventScroll:true});
+  }catch(_){$("queueFeedback").textContent="Use Choose files to select media in this browser."}
+});
+uploadPanel.addEventListener("dragover",event=>{
+  if(!canDropQueueFiles(event))return;
+  event.preventDefault();event.dataTransfer.dropEffect="copy";
+  uploadPanel.classList.add("drop-active");
+});
+uploadPanel.addEventListener("dragleave",event=>{
+  if(!uploadPanel.contains(event.relatedTarget))uploadPanel.classList.remove("drop-active");
+});
+uploadPanel.addEventListener("drop",event=>{
+  uploadPanel.classList.remove("drop-active");
+  if(!event.dataTransfer?.files?.length)return;
+  event.preventDefault();
+  if(!canDropQueueFiles(event)){
+    showError("uploadStatus","Finish or cancel your existing transfer before adding files.");
+    return;
+  }
+  try{$("videoFile").files=event.dataTransfer.files;$("videoFile").dispatchEvent(new Event("change"));}
+  catch(_){showError("uploadStatus","This browser cannot accept dropped files. Use Choose files instead.");}
+});
+$("uploadQueue").addEventListener("change",updateUploadControls);
+$("videoFile").addEventListener("change",()=>{
+  const file=$("videoFile").files[0],quick=quickCastIntent;quickCastIntent=false;
+  if(quick&&file){
+    if($("videoFile").files.length!==1||/\.(mp3|aac|m4a|flac|ogg|opus|wav|aiff|aif)$/i.test(file.name)){
+      $("uploadQueue").checked=true;updateUploadControls();
+      showError("uploadStatus","Choose one video for Cast Now. Audio and batches can be added to Up Next.");return;
+    }
+    $("uploadQueue").checked=false;
+  }
+  updateUploadControls();
+  setLocalUploads($("videoFile").files);
+  if(file){
+    if(pendingUpload)transferView("transfer",pendingUpload.received,pendingUpload.size,"Resumable",pendingUpload.queueOnly);
+    else transferView("choose",0,file.size,($("videoFile").files.length>1?$("videoFile").files.length+" files":"Ready"));
+  }
+  if(quick&&file&&!$("uploadButton").disabled)$("uploadButton").click();
+});
+$("cancelUpload").addEventListener("click",async()=>{
+  cancelUpload=true;if(activeUploadController)activeUploadController.abort();$("cancelUpload").disabled=true;showError("uploadStatus","Cancelling upload…");if(uploading)return;
+  uploading=true;updateUploadControls();try{await discardUpload()}catch(error){showError("uploadStatus",error.message)}
+  finally{finishUpload()}
+});
+async function checkUnjoinedBuild(){
+  // A tab may already have lost its session before the update completed.
+  if(csrf||stalePage||document.hidden)return;
+  try{
+    const r=await fetch("/api/config",{credentials:"same-origin",cache:"no-store"});
+    if(r.ok&&!document.hidden)reloadForChangedBuild(await r.json());
+  }catch(_){} // Offline is not evidence of a new build.
+}
+document.addEventListener("visibilitychange",()=>{
+  void syncRemoteWakeLock();
+  if(document.hidden){stopPlayhead();clearTimeout(statusTimer);statusRequest?.abort("superseded");roomEvents.stop();return}
+  statusFailures=0;
+  if(csrf&&!stalePage){paintPlayhead();schedulePlayhead()}
+  if(!csrf)void checkUnjoinedBuild();
+  refresh();
+});
+window.addEventListener("online",()=>{statusFailures=0;refresh()});
+
+const MEDIA={audio:null,bound:false};
+function lockControlsOn(){try{return localStorage.getItem("sc_lockscreen")!=="0"}catch(_){return true}}
+function mediaSupported(){return typeof navigator!=="undefined"&&"mediaSession" in navigator&&typeof MediaMetadata==="function"}
+function bindMediaSession(){
+  if(MEDIA.bound)return;MEDIA.bound=true;
+  const ms=navigator.mediaSession,state=()=>shortcutState||{};
+  const set=(name,fn)=>{try{ms.setActionHandler(name,fn)}catch(_){}};
+  set("play",()=>{if(state().state!=="PLAYING")act("play_pause")});
+  set("pause",()=>{if(state().state==="PLAYING")act("play_pause")});
+  set("nexttrack",()=>act("next"));
+  set("previoustrack",()=>act("previous"));
+  set("seekto",d=>{if(d&&Number.isFinite(d.seekTime))act("seek",Math.max(0,d.seekTime))});
+  set("seekbackward",d=>act("seek",Math.max(0,(Number(state().position)||0)-((d&&d.seekOffset)||10))));
+  set("seekforward",d=>act("seek",(Number(state().position)||0)+((d&&d.seekOffset)||10)));
+}
+function mediaAudio(){
+  if(!MEDIA.audio){const a=new Audio("/silence.wav");a.loop=true;a.volume=0.0001;a.setAttribute("aria-hidden","true");MEDIA.audio=a}
+  return MEDIA.audio;
+}
+function syncMediaSession(s){
+  if(!mediaSupported()||!lockControlsOn()||!s)return;
+  const ms=navigator.mediaSession,playing=s.state==="PLAYING";
+  const active=playing||s.state==="PAUSED"||s.state==="BUFFERING";
+  if(!s.title||!active){
+    ms.playbackState="none";if(MEDIA.audio)MEDIA.audio.pause();return;
+  }
+  bindMediaSession();
+  const a=mediaAudio();
+  if(a.paused){const p=a.play();if(p&&p.catch)p.catch(()=>{})}
+  try{ms.metadata=new MediaMetadata({title:String(s.title),artist:String(s.artist||""),album:s.receiver?"SmoothCast - "+s.receiver:"SmoothCast"})}catch(_){}
+  ms.playbackState=playing?"playing":"paused";
+  const duration=Number(s.duration)||0,position=projectPosition(s,s.snapshot_age_ms,0);
+  const rate=typeof s.rate==="number"&&Number.isFinite(s.rate)&&s.rate>=0.05&&s.rate<=4?s.rate:1;
+  if(duration>0&&Number.isFinite(duration)){try{ms.setPositionState({duration,position:Math.min(Math.max(0,position),duration),playbackRate:rate})}catch(_){}}
+}
+(()=>{
+  const box=$("lockControls");if(!box)return;
+  box.checked=lockControlsOn();
+  box.addEventListener("change",()=>{
+    try{localStorage.setItem("sc_lockscreen",box.checked?"1":"0")}catch(_){}
+    if(!box.checked){if(MEDIA.audio)MEDIA.audio.pause();if(mediaSupported())navigator.mediaSession.playbackState="none"}
+    else syncMediaSession(shortcutState);
+  });
+})();
+
+(()=>{
+  const input=$("findInput"),out=$("findResults"),status=$("findStatus");
+  const empty=$("findEmpty"),reset=$("findReset");
+  if(!input||!out||!status)return;
+  let timer=null,source=null,controller=null,searchGeneration=0;
+  let localHit=false,localReceived=false;
+  const clock=s=>{s=Math.round(Number(s)||0);const h=Math.floor(s/3600),m=Math.floor(s%3600/60);return(h?h+":"+String(m).padStart(2,"0"):m)+":"+String(s%60).padStart(2,"0")};
+  const LABELS={films:"Films",shows:"Shows",artists:"Artists",albums:"Albums",songs:"Songs",other:"Other"};
+  function where(copies){
+    const list=copies||[];if(!list.length)return"Availability unknown";
+    const online=list.filter(c=>c.online),names=c=>c.origin==="local"?"This computer":(c.origin_name||"Another computer");
+    if(!online.length)return names(list[0])+" is offline"+(list[0].last_seen?" - last seen "+new Date(list[0].last_seen*1000).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"}):"");
+    return"On "+online.map(names).join(" - also on ");
+  }
+  function item(it,type){
+    const li=document.createElement("li");li.className="queue-item";
+    const text=document.createElement("div"),title=document.createElement("strong"),meta=document.createElement("div");
+    title.textContent=it.title||it.name||"Untitled";meta.className="muted";
+    if(type==="artists"||type==="albums"){
+      meta.textContent=(it.artist?it.artist+" - ":"")+it.count+" "+(it.count===1?"song":"songs");
+      text.append(title,meta);li.append(text);
+      const go=document.createElement("button");go.className="tiny secondary";go.type="button";go.textContent="Show";
+      go.addEventListener("click",()=>{input.value=(type==="artists"?"artist:":"album:")+JSON.stringify(it.name);input.dispatchEvent(new Event("input"));run()});
+      const a=document.createElement("div");a.className="queue-actions";a.append(go);li.append(a);return li;
+    }
+    if(type==="shows"){
+      meta.textContent=it.count+" episode"+(it.count===1?"":"s");text.append(title,meta);li.append(text);return li;
+    }
+    const bits=[it.year,it.artist,it.album,it.duration?clock(it.duration):""].filter(Boolean);
+    meta.textContent=bits.join(" - ");
+    const where_=document.createElement("div");where_.className="muted find-availability";where_.textContent=where(it.copies);
+    text.append(title,meta,where_);li.append(text);
+    const feedback=document.createElement("p");feedback.className="field-hint";feedback.setAttribute("role","status");text.append(feedback);
+    const add=document.createElement("button");add.className="tiny";add.type="button";add.textContent="Add to Up Next";add.setAttribute("aria-label","Add "+(it.title||it.name||"media")+" to Up Next");
+    if(!(it.copies||[]).some(c=>c.online)){add.disabled=true;add.title="Its computer is offline"}
+    add.addEventListener("click",async()=>{
+      if(add.disabled)return;
+      add.disabled=true;feedback.textContent="Submitting request…";
+      const session=csrf;
+      try{
+        const d=await post("/api/action",{action:"queue_add_key",key:it.id,queue_revision:queueRevision,
+          queue_command_id:"qa"+Date.now().toString(36)+"-"+(++queueCommandSeq).toString(36)});
+        if(csrf!==session)return;
+        // A remote copy may still be transferring. Acknowledgement is not queue confirmation.
+        feedback.textContent=d.message||"Request accepted; check Up Next for confirmation.";
+        add.textContent=d.message==="Added to the queue."?"Added":"Requested";
+        void refresh();
+      }catch(err){if(csrf===session){feedback.textContent=err.message||"Could not add media. Retry.";add.disabled=false;void refresh()}}
+    });
+    const a=document.createElement("div");a.className="queue-actions";a.append(add);li.append(a);return li;
+  }
+  function render(d){
+    out.replaceChildren();let n=0;
+    localReceived=true;localHit=false;
+    for(const g of d.groups||[]){
+      const h=document.createElement("h3");h.textContent=LABELS[g.type]||g.type;
+      const ul=document.createElement("ul");ul.setAttribute("aria-label",h.textContent);ul.className="find-list";
+      for(const it of g.items||[]){
+        if(availableOnly&&g.type!=="artists"&&g.type!=="albums"&&g.type!=="shows"&&!(it.copies||[]).some(c=>c.online))continue;
+        ul.append(item(it,g.type));n++;
+        if(["artists","albums","shows"].includes(g.type)||(it.copies||[]).some(c=>c.online))localHit=true}
+      if(ul.children.length)out.append(h,ul);
+    }
+    const pending=(d.pending_origins||[]).length;
+    status.textContent=n?n+(n===1?" result":" results")+(pending?" - still checking "+pending+(pending===1?" computer":" computers"):""):
+      (pending?"Still checking "+pending+(pending===1?" computer":" computers")+"…":availableOnly?"No currently available matches. Turn off Available now to see offline media.":input.value.trim()?"No shared library matches "+JSON.stringify(input.value.trim())+". Try another title or search YouTube.":"No shared media matches this filter.");
+  }
+  function stop(){searchGeneration++;if(source){source.close();source=null}if(controller){controller.abort();controller=null}}
+  async function run(external=false){
+    clearTimeout(timer);stop();const typed=input.value.trim();
+    const generation=searchGeneration,session=csrf;
+    localHit=false;localReceived=false;
+    const current=()=>generation===searchGeneration&&csrf===session;
+    const complete=()=>{
+      if(external&&current()&&localReceived&&!localHit&&!kind&&!availableOnly&&typed.length>=3&&
+         !/[\w-]+:/.test(typed)&&input.value.trim()===typed)
+        input.dispatchEvent(new Event("sc-local-miss"));
+    };
+    if(!session)return;
+    if(reset)reset.hidden=!kind&&!availableOnly;
+    if(empty)empty.hidden=Boolean(typed||kind);
+    if(!typed&&!kind){out.replaceChildren();status.textContent=availableOnly?"Choose a media type or enter a search term to filter available media.":"";return}
+    const q=(typed+(kind?" kind:"+kind:"")).trim();
+    const url="/api/search"+(typeof EventSource==="function"?"/stream":"")+"?q="+encodeURIComponent(q);
+    out.replaceChildren();status.textContent="Searching shared libraries…";
+    if(typeof EventSource==="function"){
+      const stream=new EventSource(url);source=stream;
+      const accept=e=>{if(!current()||source!==stream)return;try{render(JSON.parse(e.data))}catch(_){status.textContent="Search update could not be read.";stop()}};
+      stream.addEventListener("results",accept);
+      stream.addEventListener("more",accept);
+      stream.addEventListener("done",()=>{if(current()&&source===stream){complete();stop()}});
+      stream.onerror=()=>{if(current()&&source===stream){status.textContent="Search connection interrupted. Change the query or filter to retry.";stop()}};
+      return;
+    }
+    const request=new AbortController();controller=request;
+    try{const r=await fetch(url,{credentials:"same-origin",signal:request.signal});const d=await r.json();if(!current()||request.signal.aborted)return;if(!r.ok)throw Error(d.error||"Search failed");render(d);complete()}
+    catch(err){if(current()&&err.name!=="AbortError")status.textContent=err.message}
+    finally{if(controller===request)controller=null}
+  }
+
+  let kind="",availableOnly=false;
+  for(const chip of document.querySelectorAll("#findChips button")){
+    chip.addEventListener("click",()=>{
+      if(chip.dataset.available){availableOnly=!availableOnly;chip.setAttribute("aria-pressed",String(availableOnly))}
+      else{const on=kind!==chip.dataset.kind;kind=on?chip.dataset.kind:"";
+        for(const other of document.querySelectorAll("#findChips button[data-kind]"))other.setAttribute("aria-pressed",String(other.dataset.kind===kind))}
+      run();
+    });
+  }
+  const lib=$("libraries"),body=$("libBody");
+  const form=$("findForm"),clear=$("findClear"),browseLink=$("findBrowse");
+  if(form)form.addEventListener("submit",event=>{event.preventDefault();input.dispatchEvent(new Event("sc-find-submit"));run(true)});
+  function resetFilters(){kind="";availableOnly=false;for(const chip of document.querySelectorAll("#findChips button"))chip.setAttribute("aria-pressed","false");}
+  if(reset)reset.addEventListener("click",()=>{resetFilters();run()});
+  if(clear)clear.addEventListener("click",()=>{resetFilters();input.value="";input.dispatchEvent(new Event("input"));run();input.focus()});
+  if(browseLink)browseLink.addEventListener("click",()=>{lib.open=true});
+  let libLoaded=false,libraryGeneration=0,libraryBusy=false;
+  const libStatus=$("libStatus"),libRefresh=$("libRefresh");
+  const libraryStatus=message=>{if(libStatus)libStatus.textContent=message};
+  const crumb=(parts)=>{const p=document.createElement("p");p.className="muted";p.textContent=parts.join(" / ");return p};
+  async function getJSON(url){const r=await fetch(url,{credentials:"same-origin"});const d=await r.json();if(!r.ok)throw Error(d.error||"Request failed");return d}
+  function showOrigins(d){
+    body.replaceChildren();
+    if(!(d.origins||[]).some(o=>(o.folders||[]).length)){body.textContent="No computers are sharing a library yet. Add one in SmoothCast, Preferences, Library.";return}
+    for(const o of d.origins){
+      if(!(o.folders||[]).length)continue;
+      const h=document.createElement("h3");h.textContent=o.name+(o.online?"":" (offline)");body.append(h);
+      const ul=document.createElement("ul");ul.className="find-list";
+      for(const f of o.folders){
+        const li=document.createElement("li");li.className="queue-item";
+        const t=document.createElement("div"),s=document.createElement("strong"),m=document.createElement("div");
+        s.textContent=f.label;m.className="muted";m.textContent=f.count+(f.count===1?" item":" items");t.append(s,m);
+        const a=document.createElement("div");a.className="queue-actions";
+        const b=document.createElement("button");b.type="button";b.className="tiny";b.textContent="Browse";
+        b.addEventListener("click",()=>browse(o.id,o.name,f.label,""));a.append(b);li.append(t,a);ul.append(li);
+      }
+      body.append(ul);
+    }
+  }
+  async function browse(origin,name,folder,path,cursor){
+    if(cursor&&libraryBusy)return;
+    const generation=++libraryGeneration,session=csrf;
+    if(!session)return;
+    const current=()=>generation===libraryGeneration&&csrf===session;
+    libraryBusy=true;libraryStatus(cursor?"Loading more media…":"Opening shared folder…");
+    try{
+      const url="/api/libraries/"+encodeURIComponent(origin)+"/"+encodeURIComponent(folder)+"?path="+encodeURIComponent(path)+(cursor?"&cursor="+encodeURIComponent(cursor):"");
+      const d=await getJSON(url);
+      if(!current())return;
+      if(!cursor)body.replaceChildren();
+      else{const old=body.querySelector(".more");if(old)old.remove()}
+      if(!cursor){
+        const back=document.createElement("button");back.type="button";back.className="tiny secondary";
+        back.textContent=path?"Up":"All libraries";
+        back.addEventListener("click",()=>{if(!path)showAll();else browse(origin,name,folder,path.split("/").slice(0,-1).join("/"))});
+        body.append(back,crumb([name,folder,...(path?path.split("/"):[])]));
+      }
+      const ul=document.createElement("ul");ul.className="find-list";
+      for(const dir of d.dirs||[]){
+        const li=document.createElement("li");li.className="queue-item";
+        const t=document.createElement("div"),s=document.createElement("strong"),m=document.createElement("div");
+        s.textContent=dir.name;m.className="muted";m.textContent=dir.count+(dir.count===1?" item":" items");t.append(s,m);
+        const a=document.createElement("div");a.className="queue-actions";
+        const b=document.createElement("button");b.type="button";b.className="tiny secondary";b.textContent="Open";
+        b.addEventListener("click",()=>browse(origin,name,folder,(path?path+"/":"")+dir.name));a.append(b);li.append(t,a);ul.append(li);
+      }
+      for(const it of d.items||[])ul.append(item(it,"songs"));
+      body.append(ul);
+      if(d.next){const more=document.createElement("button");more.type="button";more.className="tiny more";more.textContent="Load more";
+        more.addEventListener("click",()=>browse(origin,name,folder,path,d.next));body.append(more)}
+      libraryStatus(!(d.dirs||[]).length&&!(d.items||[]).length&&!cursor?"No media in this folder.":"");
+    }catch(err){if(current())libraryStatus(err.message||"Could not open this folder.")}
+    finally{if(generation===libraryGeneration)libraryBusy=false}
+  }
+  async function showAll(){
+    const generation=++libraryGeneration,session=csrf;
+    if(!session)return;
+    const current=()=>generation===libraryGeneration&&csrf===session;
+    libraryBusy=true;libraryStatus("Refreshing shared libraries…");
+    try{const d=await getJSON("/api/libraries");if(current()){showOrigins(d);libLoaded=true;libraryStatus("")}}
+    catch(err){if(current()){libLoaded=false;libraryStatus(err.message||"Could not load libraries.")}}
+    finally{if(generation===libraryGeneration)libraryBusy=false}
+  }
+  if(libRefresh)libRefresh.addEventListener("click",showAll);
+  lib.addEventListener("toggle",()=>{if(lib.open&&!libLoaded)showAll()});
+  input.addEventListener("input",()=>{clearTimeout(timer);stop();out.replaceChildren();if(empty)empty.hidden=Boolean(input.value.trim()||kind);status.textContent="";timer=setTimeout(run,120)});
+})();
+(()=>{
+  const input=$("findInput"),search=$("youtubeSearch"),panel=$("youtubeResultsPanel"),
+    status=$("youtubeSearchStatus"),out=$("youtubeResults"),consent=$("youtubeAuthorised");
+  if(!input||!search||!panel||!status||!out||!consent)return;
+  let generation=0,pending=null;
+  function invalidate(){
+    generation++;pending=null;panel.hidden=true;out.replaceChildren();consent.checked=false;
+  }
+  input.addEventListener("input",invalidate);
+  input.addEventListener("sc-find-submit",invalidate);
+  function request(automatic=false){
+    const q=input.value.trim(),session=csrf;
+    if(!session)return;
+    panel.hidden=false;out.replaceChildren();consent.checked=false;
+    const current=++generation;
+    pending=null;
+    if(!q){status.textContent="Type something to search on YouTube.";input.focus();return}
+    if(!(linkCapabilities.youtube_search??linkCapabilities.youtube)){
+      status.textContent=$("youtubeAvailability").textContent;
+      if(automatic)input.dispatchEvent(new Event("sc-youtube-miss"));
+      return;
+    }
+    pending={q,session,current,automatic};
+    status.textContent=youtubeSearchBusy?"Waiting for the previous YouTube search…":"Searching YouTube…";
+    void drain();
+  }
+  async function drain(){
+    if(youtubeSearchBusy||!pending)return;
+    const {q,session,current,automatic}=pending;pending=null;
+    youtubeSearchBusy=true;updateLinkControls();
+    status.textContent="Searching YouTube…";
+    let hit=false;
+    try{
+      const response=await post("/api/search/youtube",{q});
+      if(current!==generation||csrf!==session)return;
+      const results=Array.isArray(response.results)?response.results.slice(0,10):[];
+      for(const result of results){
+        if(!result||typeof result.id!=="string"||!/^[A-Za-z0-9_-]{11}$/.test(result.id))continue;
+        const row=document.createElement("li");row.className="queue-item";
+        const info=document.createElement("div"),title=document.createElement("strong"),meta=document.createElement("div");
+        title.textContent=result.title||"YouTube video";meta.className="muted";
+        meta.textContent=[result.channel,Number.isFinite(result.duration)&&result.duration>0?clock(result.duration):""].filter(Boolean).join(" · ");
+        info.append(title,meta);
+        const actions=document.createElement("div");actions.className="queue-actions";
+        const add=document.createElement("button");add.className="tiny";add.type="button";add.textContent="Add to queue";
+        add.setAttribute("aria-label","Add "+title.textContent+" to Up Next");
+        const request_id="yt-"+Date.now()+"-"+Math.random().toString(36).slice(2);
+        add.addEventListener("click",async()=>{
+          if(add.disabled||current!==generation||csrf!==session)return;
+          if(!linkCapabilities.youtube){status.textContent="No eligible YouTube download worker is currently available.";return}
+          if(linkStorageAvailable===false){status.textContent="Download storage is unavailable. Ask the host to check it and restart the room. Your search results are preserved.";return}
+          if(!consent.checked){status.textContent="Confirm that you are authorised to download this media.";consent.focus();return}
+          add.disabled=true;add.textContent="Submitting…";
+          try{
+            const receipt=await post("/api/link-jobs",{url:"https://www.youtube.com/watch?v="+result.id,request_id,authorised:true});
+            add.textContent="Download requested";
+            if(current===generation&&csrf===session)status.textContent=receipt.message||"Download accepted; follow its progress in Queue.";
+            void refresh();
+          }catch(err){
+            if(current===generation&&csrf===session)status.textContent=err.message;
+            add.disabled=false;add.textContent="Retry add to Up Next";
+          }
+        });
+        actions.append(add);row.append(info,actions);out.append(row);
+      }
+      hit=out.children.length>0;
+      status.textContent=hit?out.children.length+" YouTube results. Choose a video to download.":"No YouTube videos found.";
+    }catch(err){if(current===generation&&csrf===session)status.textContent=err.message||"YouTube search unavailable."}
+    finally{
+      youtubeSearchBusy=false;updateLinkControls();
+      if(automatic&&!hit&&current===generation&&csrf===session&&input.value.trim()===q)
+        input.dispatchEvent(new Event("sc-youtube-miss"));
+      if(pending)void drain();
+    }
+  }
+  search.addEventListener("click",()=>request());
+  input.addEventListener("sc-local-miss",()=>request(true));
+})();
+(()=>{
+  const input=$("findInput"),button=$("magnetSearch"),auto=$("magnetAuto"),panel=$("magnetResultsPanel"),
+    status=$("magnetSearchStatus"),out=$("magnetResults"),consent=$("magnetAuthorised");
+  if(!input||!button||!auto||!panel||!status||!out||!consent)return;
+  let generation=0,busy=false,pending=null,lastAutomatic=null,lastRequested=null;
+  function invalidate(){
+    generation++;pending=null;lastAutomatic=null;lastRequested=null;panel.hidden=true;out.replaceChildren();consent.checked=false;
+  }
+  try{auto.checked=localStorage.getItem("sc_magnet_fallback")!=="0"}catch(_){}
+  function fallback(){
+    if(!auto.checked||!csrf)return;
+    const q=input.value.trim();
+    if(q.length<3||lastRequested===q||lastAutomatic===q)return;
+    lastAutomatic=q;request();
+  }
+  function request(){
+    const q=input.value.trim(),session=csrf;
+    if(!session)return;
+    if(!linkCapabilities.magnet_search){panel.hidden=false;status.textContent=$("magnetAvailability").textContent;return}
+    if(q.length<3){panel.hidden=false;status.textContent="Enter at least three characters.";input.focus();return}
+    lastRequested=q;pending={q,session,generation:++generation};
+    out.replaceChildren();consent.checked=false;panel.hidden=false;
+    status.textContent=busy?"Waiting for the previous search…":"Searching open torrents…";
+    void drain();
+  }
+  async function drain(){
+    if(busy||!pending)return;
+    const job=pending;pending=null;busy=true;
+    const current=()=>job.generation===generation&&csrf===job.session;
+    try{
+      if(!current())return;
+      status.textContent="Searching trusted open-media sources…";
+      const response=await post("/api/search/magnets",{q:job.q});
+      if(!current())return;
+      const results=Array.isArray(response.results)?response.results.slice(0,8):[];
+      const groups={film:[],show:[],music:[],book:[],other:[]};
+      for(const result of results){
+        if(!result||typeof result.id!=="string"||!/^[a-f0-9]{40}$/.test(result.id))continue;
+        const row=document.createElement("li");row.className="queue-item";
+        const info=document.createElement("div"),title=document.createElement("strong"),meta=document.createElement("div");
+        title.textContent=result.title||"Open media";meta.className="muted";
+        const downloads=Number.isSafeInteger(result.downloads)?result.downloads.toLocaleString()+" Archive downloads":"";
+        meta.textContent=[result.source||"Internet Archive",result.creator||"",downloads,(Number.isSafeInteger(result.seeders)&&result.seeders_observed_at?result.seeders+" seeds":"Seeds not measured"),Number.isFinite(result.size)?(result.size/1048576).toFixed(0)+" MiB":""].filter(Boolean).join(" · ");
+        info.append(title,meta);
+        const source=document.createElement("a");
+        if(typeof result.archive_id==="string"&&/^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$/.test(result.archive_id)){
+          source.href="https://archive.org/details/"+encodeURIComponent(result.archive_id);source.target="_blank";source.rel="noopener noreferrer";source.textContent="Check source and licence";info.append(source);
+        }else if(result.source==="WebTorrent · Blender Foundation"){
+          source.href="https://webtorrent.io/free-torrents";source.target="_blank";source.rel="noopener noreferrer";source.textContent="Check source and licence";info.append(source);
+        }
+        const add=document.createElement("button");add.type="button";add.className="tiny";add.textContent="Add to queue";
+        const actions=document.createElement("div");actions.className="queue-actions";actions.append(add);
+        const copy=document.createElement("button");copy.type="button";copy.className="tiny secondary";copy.textContent="Copy magnet";
+        const link=document.createElement("input");link.type="text";link.readOnly=true;link.hidden=true;link.value="magnet:?xt=urn:btih:"+result.id;link.setAttribute("aria-label","Canonical magnet link");
+        copy.addEventListener("click",async()=>{
+          if(!current())return;
+          try{if(!navigator.clipboard)throw Error("Clipboard unavailable");await navigator.clipboard.writeText(link.value);if(current())status.textContent="Magnet copied."}
+          catch(_){if(current()){link.hidden=false;link.focus();link.select();status.textContent="Select and copy the magnet link."}}
+        });
+        actions.append(copy);info.append(link);
+        const request_id="magnet-"+Date.now()+"-"+Math.random().toString(36).slice(2);
+        add.addEventListener("click",async()=>{
+          if(add.disabled||!current())return;
+          if(!linkCapabilities.magnet||linkStorageAvailable===false){status.textContent="No eligible download worker or storage.";return}
+          if(!consent.checked){status.textContent="Confirm you have permission to download this media.";consent.focus();return}
+          add.disabled=true;add.textContent="Submitting…";
+          try{
+            const receipt=await post("/api/link-jobs",{url:"magnet:?xt=urn:btih:"+result.id,request_id,authorised:true});
+            if(current()){add.textContent="Download requested";status.textContent=receipt.message||"Download requested; follow Queue."}
+            void refresh();
+          }catch(err){if(current()){status.textContent=err.message;add.disabled=false;add.textContent="Retry download"}}
+        });
+        row.append(info,actions);(groups[result.kind]||groups.other).push(row);
+      }
+      const heads={film:"Films",show:"TV shows",music:"Music",book:"Books",other:"Other"};
+      for(const kind of Object.keys(groups)){
+        const rows=groups[kind];if(!rows.length)continue;
+        const head=document.createElement("li");head.className="find-group-head";head.setAttribute("role","presentation");head.textContent=heads[kind]+" ("+rows.length+")";
+        out.append(head,...rows);
+      }
+      const shown=out.querySelectorAll(".queue-item").length;
+      status.textContent=shown?shown+" compatible open torrents. Check the licence and "+(linkCapabilities.magnet?"choose a download or copy a magnet.":"copy a magnet; no qualified download worker available."):"No compatible openly licensed torrents found.";
+    }catch(err){if(current())status.textContent=err.message||"Magnet search unavailable."}
+    finally{busy=false;if(pending)void drain()}
+  }
+  input.addEventListener("input",invalidate);
+  input.addEventListener("sc-find-submit",invalidate);
+  input.addEventListener("sc-youtube-miss",fallback);
+  auto.addEventListener("change",()=>{
+    try{localStorage.setItem("sc_magnet_fallback",auto.checked?"1":"0")}catch(_){}
+    if(!auto.checked){invalidate();return}
+    // Re-enabling auto applies to the next explicit Find; never transmit on toggle.
+  });
+  button.addEventListener("click",request);
+})();
+// #591: the Home control is always in the sticky app bar. It returns to the top
+// of the room and moves keyboard/screen-reader focus there; the now-playing pill
+// mirrors the playback card so the current item is visible from any section.
+(()=>{
+  const home=$("homeButton"),top=$("roomTop"),pill=$("barNow"),pillTitle=$("barNowTitle");
+  const title=$("title"),state=$("state"),dash=$("dashboard");
+  if(!home||!top||!pill||!pillTitle||!title||!state||!dash||!home.addEventListener)return;
+  const still=()=>typeof matchMedia==="function"&&matchMedia("(prefers-reduced-motion: reduce)").matches;
+  function syncRoomBlade(navigate=false){
+    const target=$(location.hash.slice(1));
+    const blade=target&&dash.contains(target)&&target.closest("#homePanel,#queuePanel,#findPanel,#mediaPanel,#peoplePanel,#screensPanel,#meshPanel,#advancedPanel");
+    const selected=blade?blade.id:"";
+    const previous=dash.getAttribute("data-room-blade")||"";
+    if(selected)dash.setAttribute("data-room-blade",selected);
+    else dash.removeAttribute("data-room-blade");
+    for(const link of dash.querySelectorAll("nav a")){
+      if(link.getAttribute("href")==="#"+(selected||"homePanel"))link.setAttribute("aria-current","page");
+      else link.removeAttribute("aria-current");
+    }
+    if(navigate&&!dash.hidden&&target&&dash.contains(target)&&(selected||previous)){
+      target.scrollIntoView({block:"start",behavior:"auto"});
+      if((blade===target||["uploadCard","queuePanel","playback"].includes(target.id))&&!target.contains(document.activeElement)){
+        const heading=$(target.id==="queuePanel"?"queueHeading":target.id==="uploadCard"?"uploadHeading":target.id==="playback"?"playbackHeading":selected==="homePanel"?"homeHeading":selected==="findPanel"?"findHeading":selected==="peoplePanel"?"peopleHeading":selected==="screensPanel"?"screensPanelHeading":selected==="meshPanel"?"meshTitle":selected==="advancedPanel"?"roomSettingsHeading":"localLiveHeading");
+        if(heading&&heading.focus)heading.focus({preventScroll:true});
+      }
+    }
+  }
+  window.scBootRoute=()=>{if(location.hash&&!dash.hidden)syncRoomBlade(true)};
+  window.addEventListener("hashchange",()=>syncRoomBlade(true));
+  syncRoomBlade();
+  const goHome=event=>{
+    event.preventDefault();
+    if(location.hash)history.replaceState(null,"",location.pathname+location.search);
+    syncRoomBlade();
+    window.scrollTo({top:0,behavior:still()?"auto":"smooth"});
+    top.focus({preventScroll:true});
+  };
+  home.addEventListener("click",goHome);
+  const logo=$("homeLogo");if(logo&&logo.addEventListener)logo.addEventListener("click",goHome);
+  const idle=new Set(["","Nothing playing","—"]);
+  function syncPill(){
+    const text=(title.textContent||"").trim(),mode=(state.textContent||"").trim();
+    const show=!dash.hidden&&!idle.has(text);
+    if(pill.hidden===show)pill.hidden=!show;
+    if(!show)return;
+    if(pillTitle.textContent!==text)pillTitle.textContent=text;
+    const paused=!/play|buffer/i.test(mode);
+    pill.classList.toggle("paused",paused);
+    const label="Now playing: "+text+(mode&&mode!=="—"?" ("+mode+")":"")+". Go to playback controls";
+    if(pill.getAttribute("aria-label")!==label)pill.setAttribute("aria-label",label);
+  }
+  if(typeof MutationObserver!=="function"){syncPill();return}
+  const watch=new MutationObserver(syncPill);
+  for(const node of [title,state])watch.observe(node,{childList:true,characterData:true,subtree:true});
+  watch.observe(dash,{attributes:true,attributeFilter:["hidden"]});
+  const routeWatch=new MutationObserver(()=>{if(!dash.hidden&&location.hash)syncRoomBlade(!(window.scBootPending&&window.scBootPending()))});
+  routeWatch.observe(dash,{attributes:true,attributeFilter:["hidden"]});
+  syncPill();
+})();
+// Ticket 592: invite QR from the same origin. Handlers are attached before src so
+// a fast or cached load is never missed; on failure the link remains the way in.
+(()=>{
+  const img=$("inviteQr"),fallback=$("inviteQrFallback");
+  if(!img||!fallback||!img.addEventListener)return;
+  img.addEventListener("load",()=>{img.hidden=false;fallback.hidden=true});
+  img.addEventListener("error",()=>{img.hidden=true;img.removeAttribute("src");fallback.hidden=false});
+  img.src="/join-qr.png";
+})();
+// Move, never clone, the invite so the same QR, link and listeners serve both states.
+(function(){
+  const dash=$("dashboard"),invite=$("roomInvite"),slot=$("homeInviteSlot");
+  if(!dash||!invite||!slot||!dash.before||!slot.appendChild)return;
+  function syncInvitePlacement(){
+    if(dash.hidden){if(invite.nextElementSibling!==dash)dash.before(invite)}
+    else if(invite.parentNode!==slot)slot.appendChild(invite);
+  }
+  syncInvitePlacement();
+  if(typeof MutationObserver==="function"){
+    new MutationObserver(syncInvitePlacement).observe(dash,{attributes:true,attributeFilter:["hidden"]});
+  }
+})();
+
+(function(){
+  const btn=document.getElementById("updateBtn"),line=document.getElementById("updateStatus");if(!btn)return;
+  let busy=false,timer=0;
+  function show(d){
+    if(!d||!d.ok){btn.hidden=true;if(line)line.hidden=true;return}
+    const h=d.home;
+    if(line&&h){line.hidden=false;line.dataset.tone=h.tone||"";line.textContent=h.headline+(h.detail?" — "+h.detail:"")}
+    btn.title=d.message||"";
+    if(d.state==="available"&&d.can_start){btn.hidden=false;btn.disabled=busy;btn.textContent=h&&h.restarts?"Update and restart page":"Update"}
+    else if(d.state==="updating"||d.state==="restarting"){btn.hidden=false;btn.disabled=true;btn.textContent=d.state==="updating"?"Updating…":"Restarting…"}
+    else if(d.state==="blocked"&&d.can_start){btn.hidden=false;btn.disabled=true;btn.textContent="Update unavailable"}
+    else btn.hidden=true;
+    const fast=h&&h.busy;if(fast&&!timer)timer=setInterval(load,3000);else if(!fast&&timer){clearInterval(timer);timer=0}
+  }
+  async function load(){
+    if(document.hidden||typeof csrf==="undefined"||!csrf)return;
+    try{const r=await fetch("/api/update",{credentials:"same-origin",cache:"no-store"});show(r.ok?await r.json():null)}catch(_){}
+  }
+  btn.addEventListener("click",async()=>{
+    busy=true;btn.disabled=true;
+    try{
+      let d=await post("/api/update",{});
+      if(d.needs_confirmation){if(!confirm(d.message+" Update anyway?")){busy=false;return load()}d=await post("/api/update",{confirmed:true})}
+      btn.textContent="Restarting…";
+      showError("errorDash",d.message||"Restarting SmoothCast…");
+      void scReloadWhenBack(()=>{busy=false;load()});
+    }catch(e){showError("errorDash",e.message);busy=false;load()}
+  });
+  let last=0;
+  window.updateTick=function(){const n=Date.now();if(n-last<60000)return;last=n;load()};
+})();
+"""

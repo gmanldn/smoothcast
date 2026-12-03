@@ -343,6 +343,7 @@ py-modules = [
     "portal_mesh_panel",
     "portal_network_panel",
     "portal_page_css",
+    "portal_page_js",
     "portal_picture",
     "portal_pool",
     "portal_pool_panel",
