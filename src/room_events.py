@@ -90,6 +90,17 @@ class QueuePort(Protocol):
     def has_command(self, command_id: str) -> bool: ...
 
 
+def _path_list(value) -> tuple:
+    """A command's path list: a real list/tuple (a bare string would be split into characters)."""
+    if not isinstance(value, (list, tuple, set, frozenset)):
+        raise ValueError("expected a list of paths")
+    return tuple(value)
+
+
+def _is_index(value) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
 class QueueStore:
     """Validated commands -> ordered events -> state."""
 
@@ -158,15 +169,17 @@ class QueueStore:
         seq = self.state.revision + 1
         items = self.state.items
         if kind == "add":
-            new = tuple(dict.fromkeys(p for p in args[0] if p not in items))
+            new = tuple(dict.fromkeys(
+                p for p in _path_list(args[0])
+                if isinstance(p, str) and p and p not in items))
             if new:
                 yield Event(seq, "added", new)
         elif kind == "remove":
             index = args[0]
-            if 0 <= index < len(items):
+            if _is_index(index) and 0 <= index < len(items):
                 yield Event(seq, "removed", (index,))
         elif kind == "remove_many":
-            requested = tuple(dict.fromkeys(args[0]))
+            requested = tuple(dict.fromkeys(p for p in _path_list(args[0]) if isinstance(p, str)))
             positions = {path: index for index, path in enumerate(items)}
             indices = sorted(
                 (positions[path] for path in requested if path in positions),
@@ -182,7 +195,7 @@ class QueueStore:
             if replacement != tuple(items):
                 yield Event(seq, "replaced", replacement)
         elif kind == "move_many":
-            selected, direction = set(args[0]), args[1]
+            selected, direction = set(_path_list(args[0])), args[1]
             if not selected or not selected.issubset(items) or direction not in {"earlier", "later"}:
                 return
             ordered = list(items)
@@ -198,7 +211,8 @@ class QueueStore:
                 yield Event(seq, "replaced", tuple(ordered))
         elif kind == "move":
             src, dst = args
-            if 0 <= src < len(items) and 0 <= dst < len(items) and src != dst:
+            if (_is_index(src) and _is_index(dst)
+                    and 0 <= src < len(items) and 0 <= dst < len(items) and src != dst):
                 yield Event(seq, "moved", (src, dst))
         elif kind == "clear":
             if items:

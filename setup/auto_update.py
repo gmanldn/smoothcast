@@ -307,8 +307,16 @@ def _git(*args: str, cwd: Path | None = None, timeout: float = 30.0, run=subproc
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env.update(GIT_TERMINAL_PROMPT="0", GIT_ASKPASS="true", LC_ALL="C")
     cmd, extra = _lower(["git", *(("-C", str(cwd)) if cwd else ()), *args])
-    done = run(cmd, capture_output=True, text=True, timeout=timeout, env=env,
-               stdin=subprocess.DEVNULL, check=True, **extra)
+    try:
+        done = run(cmd, capture_output=True, text=True, timeout=timeout, env=env,
+                   stdin=subprocess.DEVNULL, check=True, **extra)
+    except subprocess.CalledProcessError as exc:
+        # POSIX nice reports a missing executable with status 127. macOS can
+        # also find the Git shim but lack the developer tools it delegates to.
+        if ((cmd[0] != "git" and exc.returncode == 127)
+                or (sys.platform == "darwin" and (exc.stderr or "").startswith("xcode-select:"))):
+            raise FileNotFoundError("Git is unavailable") from exc
+        raise
     return done.stdout.strip()
 
 
@@ -557,6 +565,8 @@ def _sync_cache(stage_root: Path, origin: str, run) -> Path:
             _git("fetch", "--quiet", "--no-tags", origin, "+refs/heads/develop:refs/heads/develop",
                  cwd=cache, timeout=120.0, run=run)
             return cache
+        except FileNotFoundError:
+            raise                          # missing Git does not invalidate the cache
         except (OSError, subprocess.SubprocessError):
             pass                               # damaged cache: rebuild it once below
     shutil.rmtree(cache, ignore_errors=True)

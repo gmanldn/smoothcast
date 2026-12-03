@@ -404,3 +404,97 @@ def test_outbound_queue_delay_is_attributed_to_the_client_and_probe_lanes(rpc, m
     assert delay["client"]["max_ms"] == pytest.approx(400.0)
     assert delay["client_probe"]["max_ms"] == pytest.approx(400.0)
     assert "urgent" not in delay and "routine" not in delay            # inbound lanes are separate
+
+
+def _raw_post(port, content_length, body=b"abcd", *, recv_timeout=6.0):
+    with socket.create_connection(("127.0.0.1", port), timeout=recv_timeout) as sock:
+        sock.sendall(f"POST {mesh_http.PATH} HTTP/1.1\r\nContent-Length: {content_length}\r\n\r\n"
+                     .encode() + body)
+        try:
+            return sock.recv(512)
+        except OSError:
+            return b""
+
+
+@pytest.mark.parametrize("value", ["+4", "1_0", "-1", "4.0", "0x4", "", " ", "4 4"])
+def test_non_canonical_content_length_is_rejected_before_dispatch(rpc, value):
+    transport, loop = rpc
+    seen = []
+    transport.set_handler(lambda source, payload: seen.append(payload) or b"ok")
+    response = _raw_post(transport.port, value)
+    assert response.startswith(b"HTTP/1.1 400 ")
+    assert seen == [] and loop.callbacks == []
+
+
+def test_oversized_content_length_is_413_without_reading_body(rpc):
+    transport, _ = rpc
+    response = _raw_post(transport.port, mesh_http.MAX_RPC_BYTES + 1)
+    assert response.startswith(b"HTTP/1.1 413 ")
+
+
+def test_truncated_body_is_400_without_dispatch(rpc):
+    transport, loop = rpc
+    with socket.create_connection(("127.0.0.1", transport.port), timeout=8) as sock:
+        sock.sendall(f"POST {mesh_http.PATH} HTTP/1.1\r\nContent-Length: 10\r\n\r\nabcd".encode())
+        sock.shutdown(socket.SHUT_WR)  # peer closes mid-body
+        assert sock.recv(512).startswith(b"HTTP/1.1 400 ")
+    assert loop.callbacks == []
+
+
+def test_body_read_error_closes_quietly_instead_of_raising(rpc):
+    transport, loop = rpc
+    handler_cls = transport._server.RequestHandlerClass
+    handler = handler_cls.__new__(handler_cls)
+    handler.client_address = ("127.0.0.1", 1)
+    handler.path = mesh_http.PATH
+    handler.headers = {"Content-Length": "4"}
+
+    class Boom:
+        def read(self, _n):
+            raise TimeoutError("slow sender")
+
+    handler.rfile = Boom()
+    handler.close_connection = False
+    handler.do_POST()
+    assert handler.close_connection is True and loop.callbacks == []
+
+
+def test_peer_vanishing_mid_exchange_logs_no_traceback(rpc, capsys):
+    transport, _ = rpc
+    for exc in (BrokenPipeError(), ConnectionResetError(), TimeoutError()):
+        try:
+            raise exc
+        except OSError:
+            transport._server.handle_error(None, ("127.0.0.1", 1))
+    assert capsys.readouterr().err == ""
+    try:
+        raise RuntimeError("real bug")
+    except RuntimeError:
+        transport._server.handle_error(None, ("127.0.0.1", 1))
+    assert "real bug" in capsys.readouterr().err        # genuine defects stay visible
+
+
+@pytest.mark.parametrize("address", ["127.0.0.1:²", "127.0.0.1:0", "127.0.0.1:65536",
+                                     "127.0.0.1:99999999999", "127.0.0.1:", "127.0.0.1"])
+def test_malformed_or_out_of_range_peer_port_is_unreachable_without_a_worker(rpc, address):
+    transport, loop = rpc
+    results = []
+    transport.request(address, b"ping\n{}", lambda r, e: results.append((r, e)))
+    loop.drain()
+    assert results == [(None, "unreachable")]
+    assert transport._runtime.tasks == {"network": [], "network_probe": []}
+
+
+def test_slow_callback_does_not_leak_outbound_admission(rpc):
+    transport, loop = rpc
+    seen = []
+
+    def explode(reply, error):
+        seen.append(error)
+        raise RuntimeError("callback bug")
+
+    for _ in range(mesh_http.MAX_CLIENT_PENDING + 2):
+        transport.request("999.1.1.1:1", b"x\n{}", explode)
+    with pytest.raises(RuntimeError):
+        loop.drain()
+    assert seen and set(seen) == {"unreachable"}

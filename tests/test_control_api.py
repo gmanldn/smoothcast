@@ -197,6 +197,22 @@ def test_bad_content_length_is_rejected(rig):
     assert status == 400
 
 
+def test_stalled_body_read_times_out_with_a_clean_408(rig, monkeypatch):
+    import socket
+    monkeypatch.setattr(api._Handler, "timeout", 0.2)
+    r = rig()
+    with socket.create_connection(("127.0.0.1", r.port), timeout=5) as sock:
+        sock.sendall(f"POST /v1/pause HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {TOKEN}\r\n"
+                     "Content-Length: 50\r\n\r\n{".encode())  # promised 50 bytes, sent 1
+        raw = b""
+        while chunk := sock.recv(4096):
+            raw += chunk
+    head, _, payload = raw.partition(b"\r\n\r\n")
+    assert head.startswith(b"HTTP/1.1 408"), raw
+    assert json.loads(payload)["ok"] is False
+    assert r.calls == []
+
+
 # --- cast and media roots -----------------------------------------------------
 
 def test_cast_is_refused_when_no_media_root_is_configured(rig, tmp_path):
@@ -389,3 +405,33 @@ def test_unparsable_request_target_is_rejected_cleanly(rig, method):
         status = sock.makefile("rb").readline()
     assert status.split()[1] in (b"404", b"405")
     assert rig.request("GET", "/v1/health")[0] == 200   # server still alive
+
+
+@pytest.mark.parametrize("field", ["file", "subs"])
+def test_lone_surrogate_paths_are_400_not_500(rig, tmp_path, field):
+    (tmp_path / "a.mkv").write_text("x")
+    r = rig(roots=[tmp_path.resolve()])
+    body = {"device": "TV", "file": str(tmp_path / "a.mkv")}
+    body[field] = body.get(field, "") + "\ud800"
+    status, payload, _ = r.request("POST", "/v1/cast", json.dumps(body, ensure_ascii=True).encode())
+    assert status == 400 and payload["error"] == "bad_request"
+    assert r.calls == []
+
+
+@pytest.mark.parametrize("key,value", [("device", "TV\ud800"), ("device", "T\nV"), ("device", "T\x1bV"),
+                                       ("title", "a\rb"), ("offset", "1\x7f")])
+def test_control_and_surrogate_text_fields_are_refused(rig, tmp_path, key, value):
+    (tmp_path / "a.mkv").write_text("x")
+    r = rig(roots=[tmp_path.resolve()])
+    body = {"device": "TV", "file": str(tmp_path / "a.mkv"), key: value}
+    status, _, _ = r.request("POST", "/v1/cast", json.dumps(body).encode())
+    assert status == 400
+    assert r.calls == []
+
+
+@pytest.mark.parametrize("length", ["+5", "1_0", " -1", "5.0", "0x5"])
+def test_content_length_must_be_plain_ascii_digits(rig, length):
+    r = rig()
+    status, _, _ = r.request("POST", "/v1/pause", b'{"device":"TV"}', headers={"Content-Length": length})
+    assert status == 400
+    assert r.calls == []

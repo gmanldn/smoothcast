@@ -72,7 +72,7 @@ def render(profiles, *, max_orbit: int = 6) -> str:
     observations = {}
     for p in items:
         for link in p.links:
-            if link.peer_kind != "node" or link.peer not in pos:
+            if link.peer_kind != "node" or link.peer not in pos or link.peer == p.node_id:
                 continue
             key = tuple(sorted((p.node_id, link.peer)))
             observations.setdefault(key, []).append((p.node_id, link))
@@ -85,7 +85,7 @@ def render(profiles, *, max_orbit: int = 6) -> str:
                    f'stroke="{colour}" stroke-width="2"{dash}/>')
         for i, (source, link) in enumerate(sorted(reports, key=lambda item: item[0])):
             label = f"{names[source]} → {names[link.peer]}: {link.text}"
-            out.append(_t((x1 + x2) / 2, (y1 + y2) / 2 - 4 + i * 12, label, 10))
+            out.append(_t((x1 + x2) / 2, (y1 + y2) / 2 - 4 + i * 12, label, 10, limit=60))
     for p in items:
         x, y, a = pos[p.node_id]
         mine = p.role == "This device"

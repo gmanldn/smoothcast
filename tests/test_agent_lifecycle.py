@@ -886,7 +886,8 @@ def test_start_ship_finish_complete_headless_cycle(monkeypatch, tmp_path, later_
         "--verification", "not run (unverified)"])
     if later_ticket_work:
         assert agent.cmd_finish(finish) == 3
-        assert agent.active_claims(agent.parse_events(comments), agent.utcnow())
+        # ship released its own lease after the merge; a refused finish must not re-take it.
+        assert not agent.active_claims(agent.parse_events(comments), agent.utcnow())
         return
     assert agent.cmd_finish(finish) == 0
     bodies = "\n".join(c["body"] for c in comments)

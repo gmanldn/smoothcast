@@ -560,7 +560,7 @@ def kept_encoder_pids(root: Path, proc: Path = Path("/proc")) -> list[int]:
 def _session_encoder_alive(root: Path, proc: Path = Path("/proc")) -> bool:
     try:
         pid = int(json.loads((root / "session.json").read_text("utf-8")).get("ffmpeg_pid") or 0)
-    except (OSError, ValueError, TypeError, AttributeError):
+    except (OSError, ValueError, TypeError, AttributeError, OverflowError):
         return False
     if pid <= 1 or not pid_probe.alive(pid):
         return False

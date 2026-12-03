@@ -207,5 +207,52 @@ class FfprobeFuzz(unittest.TestCase):
         self.assertGreaterEqual(media.width, 0)
 
 
+
+HUGE_NUMBERS = st.one_of(
+    st.integers(min_value=10**310, max_value=10**500) | st.integers(min_value=-(10**500), max_value=-(10**310)),
+    st.floats(allow_nan=True, allow_infinity=True), st.integers(),
+)
+
+
+class ChapterNumberFuzz(unittest.TestCase):
+    @FUZZ
+    @given(HUGE_NUMBERS, HUGE_NUMBERS, HUGE_NUMBERS)
+    def test_chapters_survive_any_json_number(self, start, end, position):
+        import chapters
+        found = chapters.parse({"chapters": [{"start_time": start, "end_time": end},
+                                             {"start_time": 0, "end_time": 5}]}, duration=100)
+        chapters.current(found, position)
+        chapters.jump(found, position, 1)
+        chapters.jump(found, position, -1)
+        chapters.clock(position)
+        chapters.rows(found, position)
+        chapters.source_to_stream(position, start)
+
+
+class NumericFieldFuzz(unittest.TestCase):
+    """Config/status numbers may be huge ints, NaN, inf or bool (recurring bug class)."""
+
+    @FUZZ
+    @given(HUGE_NUMBERS, HUGE_NUMBERS)
+    def test_device_presets_drop_any_number_without_raising(self, bitrate, volume):
+        import device_presets
+        out = device_presets.clean({"bitrate_kbps": bitrate, "volume": volume})
+        self.assertLessEqual(set(out), {"bitrate_kbps", "volume"})
+
+    @FUZZ
+    @given(HUGE_NUMBERS | st.booleans(), HUGE_NUMBERS | st.booleans())
+    def test_activity_percent_is_none_or_bounded(self, received, size):
+        import activity_feed
+        pct = activity_feed._pct(received, size)
+        self.assertTrue(pct is None or 0 <= pct <= 100)
+
+    @FUZZ
+    @given(st.sampled_from(["seek", "volume"]), JSON_VALUES, JSON_VALUES)
+    def test_receipt_postconditions_never_raise(self, action, arg, observed):
+        import command_receipt
+        key = "position" if action == "seek" else "volume"
+        self.assertIsInstance(command_receipt.satisfied(action, arg, {key: observed}), bool)
+
+
 if __name__ == "__main__":
     unittest.main()

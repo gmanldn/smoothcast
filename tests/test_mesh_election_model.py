@@ -119,3 +119,104 @@ def test_asymmetric_delivery_has_no_conflicting_same_term_majorities(count):
                if election_majority(config, next(
                    r for r in requests if r.term == 1 and r.candidate == candidate), grants)]
     assert len(winners) <= 1, (count, receipts)
+
+
+# --- Cluster scenarios (#1229): partitions, stale candidates, heal, reconfig ---
+
+def _cluster(count):
+    voters = tuple(f"{i:032x}" for i in range(1, count + 1))
+    config = VoterConfig("a" * 32, 1, frozenset(voters))
+    return config, voters, {v: VoteState(config.room_id, config.epoch) for v in voters}
+
+
+def _elect(config, states, logs, candidate, term, reachable):
+    """Candidate asks `reachable` voters; return (won, grants). Mutates states."""
+    request = VoteRequest(config.room_id, config.epoch, term, candidate, *logs[candidate])
+    grants = []
+    for voter in reachable:
+        states[voter], granted = consider_vote(
+            config, states[voter], request, local_voter=voter,
+            authenticated_sender=candidate,
+            local_log_term=logs[voter][0], local_log_index=logs[voter][1])
+        if granted:
+            grants.append((voter, request))
+    return election_majority(config, request, grants), request
+
+
+@pytest.mark.parametrize("count", [3, 5, 20])
+def test_minority_partition_cannot_elect_and_majority_side_can(count):
+    config, voters, states = _cluster(count)
+    logs = {v: (0, 0) for v in voters}
+    minority = voters[: (count - 1) // 2]
+    majority = voters[(count - 1) // 2:]
+    won, _ = _elect(config, states, logs, minority[0], 1, minority)
+    assert not won  # minority stays read-only; no auto-shrink of the voter set
+    won, _ = _elect(config, states, logs, majority[0], 2, majority)
+    assert won
+
+
+@pytest.mark.parametrize("count", [1, 2, 3, 5, 20])
+def test_stale_candidate_loses_even_at_a_higher_term_then_heal_converges(count):
+    config, voters, states = _cluster(count)
+    stale = voters[0]
+    # Everyone but the stale candidate has a committed entry at term 1.
+    logs = {v: (1, 3) for v in voters}
+    logs[stale] = (0, 0)
+    # A voter holding a term-1 entry has necessarily durably seen term 1.
+    states = {v: replace(s, term=1) for v, s in states.items()}
+    won, _ = _elect(config, states, logs, stale, 5, voters)
+    # A single voter is its own (stale) log: it can only win unopposed.
+    assert won == (count == 1)
+    if count > 1:
+        fresh = voters[1]
+        won, _ = _elect(config, states, logs, fresh, 6, voters)
+        assert won  # heal: up-to-date candidate wins at the higher term
+        # Old stale term cannot be replayed to depose it.
+        won, _ = _elect(config, states, logs, stale, 5, voters)
+        assert not won
+
+
+@pytest.mark.parametrize("count", [3, 5, 20])
+def test_one_vote_per_term_survives_restart_and_replay(count):
+    config, voters, states = _cluster(count)
+    logs = {v: (0, 0) for v in voters}
+    a, b = voters[0], voters[1]
+    won_a, req_a = _elect(config, states, logs, a, 1, voters)
+    assert won_a
+    # Voters restart with their durable state and see a rival and a replay.
+    won_b, _ = _elect(config, states, logs, b, 1, voters)
+    assert not won_b
+    again, _ = _elect(config, states, logs, a, 1, voters)
+    assert again  # idempotent replay of the same request is not a new vote
+    assert all(s.voted_for == a for s in states.values())
+
+
+def test_two_voter_config_losing_one_node_stays_read_only_until_fenced_recovery():
+    config, voters, states = _cluster(2)
+    logs = {v: (0, 0) for v in voters}
+    survivor = voters[0]
+    won, _ = _elect(config, states, logs, survivor, 1, [survivor])
+    assert not won
+    # Shrinking the voter set needs authorization from every committed voter.
+    from mesh_roles import begin_transition
+    with pytest.raises(ValueError):
+        begin_transition(config, new_voters=frozenset({survivor}), next_epoch=2,
+                         authorized_by=[survivor])
+
+
+def test_grants_from_another_epoch_never_count_after_membership_change():
+    from mesh_roles import begin_transition, transition_quorum
+    config, voters, states = _cluster(3)
+    logs = {v: (0, 0) for v in voters}
+    won, old_request = _elect(config, states, logs, voters[0], 1, voters)
+    assert won
+    newcomer = "f" * 32
+    transition = begin_transition(config, new_voters=frozenset(voters) | {newcomer},
+                                  next_epoch=2, authorized_by=voters)
+    new_config = VoterConfig(config.room_id, 2, transition.new_voters)
+    stale_grants = [(v, old_request) for v in voters]
+    new_request = replace(old_request, config_epoch=2, term=2)
+    assert not election_majority(new_config, new_request, stale_grants)
+    # Joint consensus: a majority of only the old set is not enough.
+    assert not transition_quorum(transition, voters[:2])
+    assert transition_quorum(transition, voters[:2] + (newcomer, voters[2]))

@@ -137,3 +137,26 @@ def test_active_hls_upload_detects_a_stalled_producer(tmp_path):
     assert result["summary"]["corrupt_bytes"] == 0
     assert result["measurements"]["files_after_cleanup"] == 0
     assert any("active playback stalled" in item for item in result["invariants"])
+
+
+def test_explain_is_read_only_and_redacted(tmp_path):
+    report = tmp_path / "r.json"
+    report.write_text(json.dumps({"machine": "host 192.168.1.5", "runs": [{
+        "scenario": "node-copy", "size_label": "2m",
+        "summary": {"mib_s": 1.0, "retransmitted": 5},
+        "bottleneck_hypothesis": "see 'movie night.mp4' on 10.0.0.2",
+        "invariants": []}]}), encoding="utf-8")
+    out = bench.explain(report)
+    text = json.dumps(out)
+    assert "192.168" not in text and "10.0.0.2" not in text and "movie" not in text
+    assert out["runs"][0]["fallback"] == "retried after injected disconnect"
+
+
+def test_committed_baseline_is_comparable_and_clean():
+    baseline = json.loads((ROOT / "docs" / "mesh-transfer-baseline.json").read_text(encoding="utf-8"))
+    runs = baseline["runs"]
+    assert {run["scenario"] for run in runs} >= set(bench.SCENARIOS)
+    for run in runs:
+        assert bench._baseline_key(run) is not None
+        assert run["invariants"] == []
+        assert run["summary"]["corrupt_bytes"] == 0

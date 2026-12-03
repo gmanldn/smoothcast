@@ -78,3 +78,25 @@ def test_collect_includes_old_pending_prs_separately():
     assert report["pending_ticket_prs"] == 1
     assert report["distinct_tickets_integrated"] == 0
     assert len(calls) == 4
+
+
+def test_pr_opened_after_cutoff_is_ignored_not_fatal():
+    late = pr(20, merged=None, created_at="2026-12-03T07:00:00Z")
+    report = f.summarise([], [], [], [late, pr(21, merged=None)], f.stamp(START), END)
+    assert report["pending_ticket_prs"] == 1
+    assert report["oldest_pending_pr_age_hours"] == 30
+
+
+def test_no_pending_prs_renders_na_not_none():
+    report = f.summarise([], [], [], [], f.stamp(START), END)
+    assert report["oldest_pending_pr_age_hours"] is None
+    assert "n/a" in f.human(report) and "None" not in f.human(report)
+
+
+def test_invalid_rows_and_naive_timestamps_are_rejected():
+    with pytest.raises(ValueError):
+        f.stamp("2026-12-03T00:00:00")
+    with pytest.raises(ValueError, match="invalid GitHub row"):
+        f.pages("issues?x=1", 1, fetch=lambda p: [{"number": True}])
+    with pytest.raises(ValueError, match="invalid GitHub page"):
+        f.pages("issues?x=1", 1, fetch=lambda p: {"message": "rate limited"})

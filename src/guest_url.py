@@ -9,9 +9,13 @@ from __future__ import annotations
 
 import ipaddress
 import re
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import urljoin, urlsplit, urlunsplit
+
+import link_egress
 
 MAX_LEN = 2048
+MAX_REDIRECTS = 5
+MAX_BYTES = link_egress.MAX_TUNNEL_BYTES    # one size bound with the egress tunnel (#702)
 ALLOWED_PORTS = {None, 80, 443, 8000, 8080, 8443}
 _BAD_HOSTS = {"localhost", "metadata", "metadata.google.internal"}
 _BAD_SUFFIX = (".local", ".localdomain", ".internal", ".lan", ".home", ".corp")
@@ -19,7 +23,8 @@ _CTRL = re.compile(r"[\x00-\x20\x7f\\]")
 
 
 def _addr_ok(ip) -> bool:
-    return ip.is_global and not ip.is_multicast
+    # One egress address policy (#702): also rejects NAT64, 6to4, Teredo and mapped wrappers.
+    return link_egress.is_public_address(str(ip))
 
 
 def validate(url: str) -> tuple[str | None, str]:
@@ -73,6 +78,26 @@ def revalidate_resolved(url: str, resolved: list[str]) -> tuple[bool, str]:
         except ValueError:
             return False, "The link resolved to an invalid address."
     return True, ""
+
+
+def redirect_target(current: str, location: str, hops: int, resolved: list[str]) -> tuple[str | None, str]:
+    """Next URL for a redirect hop, or (None, reason). ``hops`` counts redirects already followed.
+
+    Bounded by ``MAX_REDIRECTS``; the target must pass ``validate`` and resolve to public
+    addresses only, and an https link never downgrades to http.
+    """
+    if hops >= MAX_REDIRECTS:
+        return None, "The link redirected too many times."
+    try:
+        target = urljoin(current, str(location).strip())
+    except ValueError:
+        return None, "That link is not valid."
+    if urlsplit(current).scheme == "https" and urlsplit(target).scheme != "https":
+        return None, "The link redirected to an insecure address."
+    ok, why = revalidate_resolved(target, resolved)
+    if not ok:
+        return None, why
+    return validate(target)[0], ""
 
 
 def summary(url: str) -> str:

@@ -410,7 +410,7 @@ class AvController:
             return
         mapping = {0: "high", 1: "balanced", 2: "saver"}
         value = mapping.get(dropdown.get_selected(), "balanced")
-        if value != w.cfg["quality"] or w.cfg.get("quality_auto", True):
+        if value != w.cfg["quality"] or VideoSettings.from_config(w.cfg).quality_auto:
             w.cfg["quality"] = value
             w.cfg["quality_auto"] = False  # Explicit choice wins over the CPU probe.
             save_config(w.cfg)

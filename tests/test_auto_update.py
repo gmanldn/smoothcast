@@ -90,6 +90,22 @@ def test_latest_tip_accepts_only_exact_develop_answer():
     assert A.latest_tip(run=_fake(lambda c: subprocess.TimeoutExpired("git", 1))) is None
 
 
+@pytest.mark.parametrize("shim", [False, True], ids=["nice", "macos-shim"])
+def test_latest_tip_uses_https_when_git_unavailable(monkeypatch, shim):
+    import managed_fetch
+
+    if shim:
+        monkeypatch.setattr(A.sys, "platform", "darwin")
+    monkeypatch.setattr(A, "_lower", lambda cmd: (["nice", "-n", "10", *cmd], {}))
+    monkeypatch.setattr(managed_fetch, "latest_tip", lambda: TIP)
+    stderr = "xcode-select: error: invalid active developer path" if shim else ""
+    status = 1 if shim else 127
+    run = _fake(lambda cmd: subprocess.CalledProcessError(status, cmd, stderr=stderr))
+
+    assert A.latest_tip(run=run) == TIP
+    assert A.latest_tip(origin="https://example.test/other.git", run=run) is None
+
+
 def _runs(**changes):
     run = {"head_sha": TIP, "status": "completed", "conclusion": "success"}
     run.update(changes)
@@ -917,6 +933,26 @@ def test_latest_qualified_tip_does_not_choose_older_or_divergent_release(tmp_pat
     assert A.latest_qualified_tip(tmp_path, installed, tip_fn=lambda: tip,
                                  verdict_fn=lambda sha: sha == older,
                                  fetch=lambda _: payload) == tip
+
+
+def test_latest_qualified_tip_uses_https_history_when_nice_reports_missing_git(tmp_path, monkeypatch):
+    import managed_fetch
+
+    installed, green, pending = "b" * 40, "c" * 40, "d" * 40
+    cache = tmp_path / ".cache.git"
+    cache.mkdir()
+    marker = cache / "HEAD"
+    marker.write_text("ref: refs/heads/develop\n", encoding="utf-8")
+    monkeypatch.setattr(A, "_lower", lambda cmd: (["nice", "-n", "10", *cmd], {}))
+    monkeypatch.setattr(managed_fetch, "recent_history", lambda _: [pending, green, installed])
+    monkeypatch.setattr(managed_fetch, "is_forward", lambda *revs: revs == (installed, green))
+    run = _fake(lambda cmd: subprocess.CalledProcessError(127, cmd))
+
+    assert A.latest_qualified_tip(tmp_path, installed, tip_fn=lambda: pending,
+                                 verdict_fn=lambda sha: sha == green,
+                                 fetch=lambda _: _runs(head_sha=green), run=run) == green
+    assert marker.is_file()
+    assert len(run.calls) == 1
 
 
 def test_stage_can_pin_recent_first_parent_when_develop_advances(tmp_path):

@@ -209,3 +209,35 @@ def test_unauthenticated_upload_is_rejected():
         assert status in (401, 403), f"expected 401/403, got {status}: {body}"
     finally:
         harness.close()
+
+
+def test_concrete_request_paths_resolve_templated_capabilities():
+    """Dispatch passes real paths; a templated route must not fall through to open (#702)."""
+    assert api_spec.required_capability("/api/uploads/abc123/complete", "POST") == "uploads:manage"
+    assert api_spec.required_capability("/api/uploads/abc123", "PUT") == "uploads:manage"
+    assert api_spec.required_capability("/api/screens/s1/poll", "get") == "room:read"
+    assert api_spec.required_capability("/api/media/x", "get") == "media:read"
+    assert api_spec.required_capability("/api/uploads/target", "post") == "uploads:create"
+
+
+def test_every_authenticated_dispatch_route_requires_a_capability():
+    """The runtime route table and the capability table agree: no authed route is open."""
+    import portal_routing
+    sample = {("GET", "/api/libraries/"): "/api/libraries/o/f",
+              ("GET", "/api/browser-source/"): "/api/browser-source/i/poll",
+              ("PUT", "/api/browser-source/"): "/api/browser-source/i/r1",
+              ("POST", "/api/uploads/"): "/api/uploads/id/complete",
+              ("PUT", "/api/uploads/"): "/api/uploads/id",
+              ("DELETE", "/api/uploads/"): "/api/uploads/id",
+              ("GET", "/api/screens/"): "/api/screens/id",
+              ("POST", "/api/screens/"): "/api/screens/id/command",
+              ("DELETE", "/api/screens/"): "/api/screens/id",
+              ("GET", "/api/media/"): "/api/media/id"}
+    open_routes = []
+    for route in portal_routing.ROUTES:
+        if not route.auth:
+            continue
+        path = sample.get((route.method, route.path), route.path)
+        if api_spec.required_capability(path, route.method) is None:
+            open_routes.append((route.method, route.path))
+    assert not open_routes, f"authenticated routes without a capability: {open_routes}"

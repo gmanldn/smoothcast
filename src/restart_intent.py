@@ -9,6 +9,7 @@ permissioned files are ignored (fail closed to the normal stop behaviour).
 from __future__ import annotations
 
 import json
+import math
 import os
 import secrets
 import time
@@ -38,7 +39,9 @@ def _load(root: Path, now: float) -> dict | None:
         return None
     expires, pid = data.get("expires"), data.get("pid")
     if (type(pid) is not int or isinstance(expires, bool) or not isinstance(expires, (int, float))
-            or expires < now or data.get("state") not in ("requested", "granted")):
+            or not math.isfinite(expires)   # JSON NaN/Infinity would otherwise never expire
+            or expires < now or expires - now > GRANTED_TTL + 1.0   # never trust a far-future expiry
+            or data.get("state") not in ("requested", "granted")):
         return None
     return data
 
@@ -81,4 +84,7 @@ def consume(root: Path, *, now: float | None = None) -> bool:
 
 
 def clear(root: Path) -> None:
-    _path(root).unlink(missing_ok=True)
+    try:
+        _path(root).unlink(missing_ok=True)
+    except OSError:
+        pass  # cannot delete: the TTL and pid binding still bound the intent; never crash a close/startup

@@ -696,6 +696,12 @@ class LevelMeter(Gtk.DrawingArea):
         cr.close_path()
 
 
+def _cairo_text(value: object) -> str:
+    """Text cairo can draw: it rejects NUL and lone surrogates (UTF-8 encode)."""
+    text = str(value or "").replace("\x00", "")
+    return text.encode("utf-8", "replace").decode("utf-8")
+
+
 class PreviewScreen(Gtk.DrawingArea):
     """Video preview screen shown above the scrubbing bar.
 
@@ -726,7 +732,7 @@ class PreviewScreen(Gtk.DrawingArea):
     def _draw(self, _widget, cr, width, height) -> None:
         """Render a purposeful film slate rather than an empty grey rectangle."""
         with self._lock:
-            title, info = self._title, self._info
+            title, info = _cairo_text(self._title), _cairo_text(self._info)
         if width <= 0 or height <= 0:
             return
         cr.save()

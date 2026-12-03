@@ -59,7 +59,8 @@ def previous_directory(target: str, *, home: Path | None = None,
         candidate = Path(saved).expanduser()
         if candidate.is_absolute() and (candidate / "setup" / "bootstrap.py").is_file():
             return candidate
-    except (OSError, ValueError):
+    except (OSError, ValueError, RuntimeError):
+        # RuntimeError: expanduser() of a corrupt "~unknownuser" pointer.
         pass
     return None
 
@@ -375,9 +376,14 @@ def remember_directory(target: str, destination: Path, *,
     pointer.parent.mkdir(parents=True, exist_ok=True)
     temporary = pointer.with_name(pointer.name + f".{os.getpid()}.tmp")
     try:
-        temporary.write_text(str(destination.resolve()) + "\n", encoding="utf-8")
-        if os.name != "nt":
-            temporary.chmod(0o600)
+        # Create owner-only from the start; never expose a world-readable window.
+        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+        flags |= getattr(os, "O_BINARY", 0)
+        fd = os.open(temporary, flags, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(str(destination.resolve()) + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
         temporary.replace(pointer)
     finally:
         temporary.unlink(missing_ok=True)

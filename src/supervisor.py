@@ -91,11 +91,15 @@ class Supervisor:
         """Probe running services and restart failed ones whose backoff has elapsed."""
         for name, entry in self._services.items():
             if entry.state == RUNNING:
-                try:
-                    ok = entry.service.healthy()
-                except Exception as exc:  # noqa: BLE001 - a failing health probe means unhealthy
-                    ok = False
-                    entry.last_error = str(exc)[:200]
+                verdict: list[bool] = []
+                finished, error = bounded(
+                    lambda e=entry: verdict.append(bool(e.service.healthy())),
+                    entry.graceful, name=f"probe-{name}")
+                ok = finished and error is None and bool(verdict and verdict[0])
+                if not finished:
+                    entry.last_error = f"health probe timed out after {entry.graceful:g}s"
+                elif error is not None:  # a failing probe means unhealthy
+                    entry.last_error = str(error)[:200]
                 if not ok:
                     # Retire the failed instance before a later restart. Some
                     # services (including PortalService) keep their instance
@@ -126,8 +130,16 @@ class Supervisor:
         return entry.state
 
     def stop_all(self) -> dict[str, str]:
-        for name in list(self._services):
-            self.stop(name)
+        """Stop every service concurrently so total time is the slowest hard
+        deadline, not the sum of them (shutdown budget, #692)."""
+        names = list(self._services)
+        # Workers are daemons; stop() itself is bounded by each entry's hard deadline.
+        workers = [threading.Thread(target=self.stop, args=(n,), daemon=True,
+                                    name=f"stop-all-{n}") for n in names]
+        for w in workers:
+            w.start()
+        for w in workers:
+            w.join()
         return self.states()
 
     def states(self) -> dict[str, str]:

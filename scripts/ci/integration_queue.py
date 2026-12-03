@@ -144,12 +144,35 @@ def gh(*args):
     return run("gh", *args, "--repo", REPO)
 
 
+def _json(text):
+    """Parse gh output; malformed or empty output is a refusal, never a crash."""
+    try:
+        return json.loads(text)
+    except (ValueError, TypeError) as exc:
+        raise Refused("gh returned invalid JSON") from exc
+
+
+def queue_numbers(payload):
+    """Sorted unique positive PR numbers from a gh list payload; junk rows are skipped."""
+    if not isinstance(payload, list):
+        raise Refused("gh returned a non-list PR queue")
+    numbers = {row["number"] for row in payload if isinstance(row, dict)
+               and isinstance(row.get("number"), int)
+               and not isinstance(row.get("number"), bool) and row["number"] > 0}
+    return sorted(numbers)
+
+
 def inspect(number):
-    row = json.loads(gh("pr", "view", str(number), "--json", FIELDS))
+    row = _json(gh("pr", "view", str(number), "--json", FIELDS))
+    if not isinstance(row, dict):
+        raise Refused("gh returned a non-object PR payload")
+    labels = row.get("labels")
+    names = {label.get("name") for label in labels if isinstance(label, dict)} \
+        if isinstance(labels, list) else set()
     if (row.get("number") != number or row.get("state") != "OPEN"
             or row.get("baseRefName") != "develop" or row.get("isCrossRepository") is not False
             or row.get("isDraft") is not False or row.get("autoMergeRequest") is not None
-            or LABEL not in {label.get("name") for label in row.get("labels", [])}
+            or LABEL not in names
             or not BRANCH.fullmatch(row.get("headRefName") or "")):
         raise Refused("PR is not explicitly handed off, or still has independent auto-merge enabled")
     identity(row.get("headRefOid"))
@@ -195,7 +218,7 @@ def required_check_failures(number, candidate):
             timeout=45, check=False)
         if result.returncode not in (0, 1) or result.stderr.strip():
             return []
-        failed = terminal_check_failures(json.loads(result.stdout))
+        failed = terminal_check_failures(_json(result.stdout))
         if failed and inspect(number)["headRefOid"] == candidate:
             return failed
     except (Refused, ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError):
@@ -362,14 +385,13 @@ def exclusive():
 
 
 def sweep(apply, limit, holder=None):
-    rows = json.loads(gh("pr", "list", "--base", "develop", "--state", "open",
-                         "--label", LABEL, "--limit", "100", "--json", "number"))
-    for row in sorted(rows, key=lambda item: item["number"])[:limit]:
+    rows = queue_numbers(_json(gh("pr", "list", "--base", "develop", "--state", "open",
+                                  "--label", LABEL, "--limit", "100", "--json", "number")))
+    for number in rows[:limit]:
         reason = pressure()
         if reason:
             print(f"standing down between tickets: {reason}", flush=True)
             break
-        number = row["number"]
         try:
             if not integrate(number, apply, holder):
                 break  # keep the allocated head stable while required checks run

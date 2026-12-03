@@ -101,3 +101,41 @@ def test_bounded_reports_completion_and_errors():
     assert supervisor.bounded(lambda: None, 1.0) == (True, None)
     finished, error = supervisor.bounded(boom, 1.0)
     assert finished and isinstance(error, OSError)
+
+
+def test_stop_all_hung_services_share_one_deadline():
+    import threading
+    import time
+    from supervisor import Supervisor, STUCK
+
+    class Hung:
+        def start(self): pass
+        def healthy(self): return True
+        def stop(self): threading.Event().wait(5)
+
+    sup = Supervisor()
+    for n in ("a", "b", "c"):
+        sup.add(n, Hung(), hard=0.3)
+        sup.start(n)
+    t0 = time.monotonic()
+    states = sup.stop_all()
+    assert time.monotonic() - t0 < 0.8
+    assert set(states.values()) == {STUCK}
+
+
+def test_hung_health_probe_cannot_hold_the_tick_and_counts_as_unhealthy():
+    class HungProbe(Fake):
+        def healthy(self):
+            self.release.wait(5)
+            return True
+
+    svc = HungProbe()
+    s = sv.Supervisor()
+    s.add("portal", svc, graceful=0.05, hard=0.5)
+    s.start("portal")
+    t0 = time.monotonic()
+    states = s.tick()
+    assert time.monotonic() - t0 < 2
+    assert states["portal"] == sv.FAILED
+    assert svc.stops == 1
+    svc.release.set()

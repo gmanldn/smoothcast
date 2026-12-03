@@ -470,6 +470,10 @@ class DeviceDiscoveryController:
                 w.tracker.clear()
             return
         state = w.session.state if w.session is not None else None
+        stop_context = getattr(w, "_stop_context", None)
+        if (w.session is None and stop_context is not None
+                and stop_context[0] is getattr(w, "_playback_attempt", None)):
+            state = stop_context[1]
         if state is not None:
             if (state.mode == "transcode" and
                     playback_state.hls_session_matches(
@@ -483,7 +487,8 @@ class DeviceDiscoveryController:
                 observation.reset_window(w)
                 w.external = False
                 return
-            if state.mode not in {"transcode", "direct"} and w.session.active():
+            if (state.mode not in {"transcode", "direct"}
+                    and w.session is not None and w.session.active()):
                 observation.reset_window(w)
                 w.external = False
                 return

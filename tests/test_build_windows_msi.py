@@ -67,6 +67,9 @@ class EnvironmentTests(unittest.TestCase):
             msi.ensure_output_dir(ROOT)
         with self.assertRaises(msi.BuildError):
             msi.ensure_output_dir(ROOT / "src")
+        for inside in (msi.PAYLOAD, msi.PAYLOAD / "ffmpeg", msi.BUILD_DIR):
+            with self.subTest(inside=inside), self.assertRaises(msi.BuildError):
+                msi.ensure_output_dir(inside)
         with tempfile.TemporaryDirectory() as folder:
             self.assertEqual(msi.ensure_output_dir(Path(folder)), Path(folder).resolve())
 
@@ -141,6 +144,27 @@ class PayloadTests(unittest.TestCase):
             with mock.patch.object(msi, "PAYLOAD", payload):
                 with self.assertRaisesRegex(msi.BuildError, "incomplete"):
                     msi.stage_media(source)
+
+    def test_media_staging_validates_all_tools_before_copying(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "media"
+            source.mkdir()
+            for name in msi.MEDIA_TOOLS:
+                (source / name).write_bytes(b"MZ")
+            payload = Path(folder) / "payload"
+            payload.mkdir()
+            with mock.patch.object(msi, "PAYLOAD", payload):
+                # Truncated/non-PE input is a BuildError, not a raw traceback.
+                with self.assertRaisesRegex(msi.BuildError, "not a readable"):
+                    msi.stage_media(source)
+                self.assertFalse((payload / "ffmpeg").exists())
+            images = iter([SimpleNamespace(machine=msi.windows_payload.MACHINE_X64)] * 2
+                          + [SimpleNamespace(machine=0x14C)])
+            with mock.patch.object(msi, "PAYLOAD", payload), \
+                    mock.patch.object(msi.windows_payload, "PE", side_effect=lambda _d: next(images)):
+                with self.assertRaisesRegex(msi.BuildError, "must be x64"):
+                    msi.stage_media(source)
+            self.assertFalse((payload / "ffmpeg").exists())
 
 
 class WixTests(unittest.TestCase):

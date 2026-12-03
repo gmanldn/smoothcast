@@ -1,0 +1,74 @@
+"""Integration queue survives malformed gh JSON (Refs #2433). No network, no git."""
+from __future__ import annotations
+
+from pathlib import Path
+import sys
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
+import integration_queue as q
+
+SHA = "a" * 40
+
+
+def _pr(**over):
+    row = {"number": 5, "headRefName": "sc/issue-5-abc", "headRefOid": SHA,
+           "baseRefName": "develop", "isCrossRepository": False, "isDraft": False,
+           "state": "OPEN", "labels": [{"name": q.LABEL}], "autoMergeRequest": None}
+    row.update(over)
+    return row
+
+
+@pytest.mark.parametrize("raw", ["", "not json", "null", "[]", "7", '"s"'])
+def test_inspect_refuses_garbage_payload(monkeypatch, raw):
+    monkeypatch.setattr(q, "gh", lambda *a: raw)
+    with pytest.raises(q.Refused):
+        q.inspect(5)
+
+
+@pytest.mark.parametrize("labels", [None, "x", 3, [None, 7, "s"], [{}], {"name": q.LABEL}])
+def test_inspect_refuses_malformed_labels(monkeypatch, labels):
+    import json
+    monkeypatch.setattr(q, "gh", lambda *a: json.dumps(_pr(labels=labels)))
+    with pytest.raises(q.Refused):
+        q.inspect(5)
+
+
+def test_inspect_accepts_valid_row_with_junk_label_entries(monkeypatch):
+    import json
+    monkeypatch.setattr(q, "gh", lambda *a: json.dumps(_pr(labels=[None, {"name": q.LABEL}])))
+    assert q.inspect(5)["headRefOid"] == SHA
+
+
+def test_queue_numbers_skips_junk_and_sorts_unique():
+    rows = [{"number": 9}, None, "x", {"number": True}, {"number": "4"}, {},
+            {"number": 3}, {"number": 9}, {"number": -2}, {"number": 0}]
+    assert q.queue_numbers(rows) == [3, 9]
+
+
+@pytest.mark.parametrize("payload", [None, {}, "x", 5])
+def test_queue_numbers_refuses_non_list(payload):
+    with pytest.raises(q.Refused):
+        q.queue_numbers(payload)
+
+
+def test_sweep_ignores_junk_rows_and_survives_bad_json(monkeypatch, capsys):
+    monkeypatch.setattr(q, "pressure", lambda: "")
+    seen = []
+    monkeypatch.setattr(q, "integrate", lambda n, apply, holder=None: seen.append(n) or True)
+    monkeypatch.setattr(q, "gh", lambda *a: '[{"number": 8}, null, {"x": 1}, {"number": 2}]')
+    assert q.sweep(False, 10) is True
+    assert seen == [2, 8]
+    monkeypatch.setattr(q, "gh", lambda *a: "garbage")
+    with pytest.raises(q.Refused):
+        q.sweep(False, 10)   # main() reports "queue unavailable" and exits cleanly
+
+
+def test_required_check_failures_swallows_bad_check_json(monkeypatch):
+    import subprocess
+    monkeypatch.setattr(q, "inspect", lambda n: {"headRefOid": SHA})
+    for out in ("", "nope", "null", '{"a":1}', '[null]'):
+        monkeypatch.setattr(subprocess, "run", lambda *a, out=out, **k:
+                            subprocess.CompletedProcess(a, 0, out, ""))
+        assert q.required_check_failures(5, SHA) == []

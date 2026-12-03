@@ -168,3 +168,29 @@ def test_lip_sync_buttons_are_served_with_the_player_scripts():
     for ident in ("audioDelayEarlier", "audioDelayLater", "audioDelayReset"):
         assert ident in html
     assert '"audio_delay"' in html and "can_adjust_audio_delay" in html
+
+
+@pytest.mark.parametrize("bad", ["/\ud800", "/home/\ud800x", "/a\0b", "rel/\ud800", "/" + "a" * 3000])
+def test_hostile_request_paths_refuse_cleanly(home, bad):
+    """Fuzz-style: NUL, lone surrogates, relative and oversized paths never escape as non-FolderError (#702)."""
+    for fn in (hf.resolve_allowed, hf.resolve_playlist_file, hf.resolve_subtitle_file, hf.browse):
+        with pytest.raises(hf.FolderError):
+            fn(bad)
+
+
+def test_traversal_and_symlink_escape_refused(home, tmp_path):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    if os.name != "nt":
+        (home / "Films" / "link").symlink_to(outside)
+        with pytest.raises(hf.FolderError):
+            hf.resolve_allowed(str(home / "Films" / "link"))
+        assert all(e["name"] != "link" for e in hf.browse(str(home / "Films"))["folders"])
+    with pytest.raises(hf.FolderError):
+        hf.resolve_allowed(str(home / "Films" / ".." / ".." / "outside"))
+
+
+def test_storage_choose_rejects_nul_and_surrogate_paths(tmp_path):
+    import storage_folder
+    for bad in ("/tmp/a\0b", "/tmp/\ud800x"):
+        assert not storage_folder.choose(bad, app_root=tmp_path).ok

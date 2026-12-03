@@ -409,7 +409,10 @@ def download_verified_msys2() -> Path:
             # retain or execute a partial/unverified installer payload.
             shutil.rmtree(directory, ignore_errors=True)
             raise
-    except (OSError, ValueError, KeyError, StopIteration) as exc:
+    except (OSError, ValueError, KeyError, StopIteration, IndexError,
+            TypeError, AttributeError) as exc:
+        # Malformed API/checksum payloads (empty checksum, non-object assets)
+        # must surface as a setup failure, not a traceback.
         raise SetupError(f"MSYS2 download/verification failed: {exc}") from exc
 
 
@@ -652,7 +655,9 @@ def ensure_venv(python: Path, env: dict[str, str], *,
         except BaseException:
             # Never delete a pre-existing environment. Only the replacement tree
             # created after the backup (or a brand new install) is disposable.
-            if backup is not None or not original_exists:
+            # A failed VENV.rename(backup) leaves the original in place: only a
+            # backup that actually exists proves VENV is our replacement tree.
+            if (backup is not None and backup.exists()) or not original_exists:
                 try:
                     if VENV.is_symlink():
                         VENV.unlink()
