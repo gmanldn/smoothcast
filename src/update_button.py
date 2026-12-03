@@ -5,6 +5,7 @@ five minutes (one minute while awaiting qualification); a ready candidate is nam
 """
 from __future__ import annotations
 
+import error_log
 import task_runtime
 import time
 
@@ -137,7 +138,7 @@ class UpdateButton:
             Gtk.AlertDialog(message="SmoothCast update", detail=message, buttons=["OK"],
                             cancel_button=0, default_button=0).choose(self._window, None, lambda *_: None)
         except Exception:  # noqa: BLE001 - feedback must never break the click handler
-            pass
+            error_log.log("Update feedback dialog failed", exc_info=True)
 
     def _clicked(self, *_args) -> None:
         runner = getattr(self._window, "update_runner", None)
