@@ -166,6 +166,43 @@ def require_lease(holder):
         raise LeaseLost("integration lease unavailable; stop this sweep")
 
 
+def terminal_check_failures(rows):
+    """Return failures only for a nonempty, entirely terminal required-check set."""
+    if not isinstance(rows, list) or not rows:
+        return []
+    failed = []
+    for row in rows:
+        if not isinstance(row, dict):
+            return []
+        name, bucket = row.get("name"), row.get("bucket")
+        if (not isinstance(name, str) or not name.strip()
+                or bucket not in ("pass", "skipping", "fail", "cancel")):
+            return []
+        if bucket in ("fail", "cancel"):
+            failed.append(" ".join(name.split())[:120])
+    return failed
+
+
+def required_check_failures(number, candidate):
+    """Conservative exact-head observation; never use checks to authorise a merge."""
+    try:
+        if inspect(number)["headRefOid"] != candidate:
+            return []
+        # gh can return 1 for failed checks (or 0 with JSON output).
+        result = subprocess.run(
+            ["gh", "pr", "checks", str(number), "--required", "--json",
+             "name,bucket", "--repo", REPO], capture_output=True, text=True,
+            timeout=45, check=False)
+        if result.returncode not in (0, 1) or result.stderr.strip():
+            return []
+        failed = terminal_check_failures(json.loads(result.stdout))
+        if failed and inspect(number)["headRefOid"] == candidate:
+            return failed
+    except (Refused, ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError):
+        pass
+    return []
+
+
 def integrate(number, apply, holder=None):
     if apply:
         require_lease(holder)
@@ -194,9 +231,18 @@ def integrate(number, apply, holder=None):
     try:
         gh("pr", "merge", str(number), "--merge", "--match-head-commit", candidate)
     except Refused:
-        if ancestor(candidate, refresh()):
+        current_base = refresh()
+        if ancestor(candidate, current_base):
             print(f"PR #{number}: merged (acknowledgement recovered)", flush=True)
             return True
+        if current_base != base:
+            raise Refused("develop advanced during merge; retry on a fresh base")
+        failed = required_check_failures(number, candidate)
+        if failed:
+            # Do not change the failed head or its handoff label. The next
+            # ticket must still qualify independently against current develop.
+            raise Refused("terminal required checks failed; repair or rerun: "
+                          + ", ".join(failed[:5]))
         print(f"PR #{number}: waiting for merge eligibility; retained {candidate[:12]}", flush=True)
         return False
     if not ancestor(candidate, refresh()):
