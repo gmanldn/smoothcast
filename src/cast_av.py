@@ -179,7 +179,7 @@ class AvController:
             return
         value = int(round(float(spin.get_value())))
         value = max(0, min(24, value))
-        if value != w.cfg.get("audio_gain"):
+        if value != settings.AudioSettings.from_config(w.cfg).gain:
             w.cfg["audio_gain"] = float(value)
             save_config(w.cfg)
 
