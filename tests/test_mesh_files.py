@@ -603,3 +603,32 @@ def test_proxy_rejects_encoded_media_before_downstream_headers(
     write.assert_not_called()
     conn.close.assert_called_once()
 
+
+
+@pytest.mark.parametrize("url,host_header", [
+    ("http://127.0.0.1", "127.0.0.1"),
+    ("http://127.0.0.1:8080", "127.0.0.1:8080"),
+    ("http://[::1]:8080", "[::1]:8080"),
+    ("http://[::1]", "[::1]"),
+])
+def test_proxy_host_header_is_well_formed(url, host_header, monkeypatch):
+    seen = {}
+
+    class Connection:
+        def __init__(self, *_a, **_k):
+            pass
+
+        def request(self, _method, _path, headers=None):
+            seen.update(headers)
+
+        def getresponse(self):
+            return object()
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(mesh_files.lan_guard, "is_lan_address", lambda _h: True)
+    proxy = mesh_files.MeshFiles(lambda _k: None, lambda _k: [],
+                                 lambda _k: None, connect=Connection)
+    proxy._open(url, "qh:" + "b" * 32, None, False)
+    assert seen["Host"] == host_header
