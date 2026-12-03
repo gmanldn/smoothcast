@@ -17,9 +17,19 @@ class Chapter:
 def _num(value) -> float | None:
     try:
         number = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):  # float(10**400) overflows
         return None
     return number if math.isfinite(number) and number >= 0 else None
+
+
+def _finite(value: object) -> bool:
+    """A real, finite int/float; huge ints overflow ``math.isfinite`` so are not finite."""
+    if not isinstance(value, (int, float)):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
 
 
 def parse(probe: dict, duration: float | None = None) -> list[Chapter]:
@@ -46,7 +56,7 @@ def parse(probe: dict, duration: float | None = None) -> list[Chapter]:
 
 def current(chapters: list[Chapter], position: float) -> Chapter | None:
     """Chapter containing ``position`` (the last one started), or None before the first."""
-    if not chapters or not isinstance(position, (int, float)) or not math.isfinite(position):
+    if not chapters or not _finite(position):
         return None
     i = bisect.bisect_right([c.start for c in chapters], position) - 1
     return chapters[i] if i >= 0 else None
@@ -55,7 +65,7 @@ def current(chapters: list[Chapter], position: float) -> Chapter | None:
 def jump(chapters: list[Chapter], position: float, direction: int, restart_after: float = 3.0):
     """Start time for next (+1) or previous (-1); previous restarts the current
     chapter when more than ``restart_after`` seconds in. None when there is nowhere to go."""
-    if not chapters:
+    if not chapters or not _finite(position):
         return None
     here = current(chapters, position)
     if direction > 0:
@@ -70,7 +80,7 @@ def jump(chapters: list[Chapter], position: float, direction: int, restart_after
 
 def clock(seconds: float) -> str:
     """``m:ss`` or ``h:mm:ss`` for a chapter start; never raises."""
-    if not isinstance(seconds, (int, float)) or not math.isfinite(seconds) or seconds < 0:
+    if not _finite(seconds) or seconds < 0:
         return "0:00"
     total = int(seconds)
     h, rem = divmod(total, 3600)
@@ -89,6 +99,6 @@ def rows(chapters: list[Chapter], position: float | None = None) -> list[dict]:
 def source_to_stream(chapter_start: float, stream_offset: float = 0.0) -> float:
     """Exact stream time for a chapter when the stream was started at a source offset
     (restart-at-offset seeks): chapter start minus the offset, floored at 0."""
-    if not all(isinstance(v, (int, float)) and math.isfinite(v) for v in (chapter_start, stream_offset)):
+    if not (_finite(chapter_start) and _finite(stream_offset)):
         return 0.0
     return max(0.0, float(chapter_start) - float(stream_offset))

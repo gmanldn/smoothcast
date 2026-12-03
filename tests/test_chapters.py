@@ -45,3 +45,15 @@ def test_rows_show_clock_titles_current_marker_and_offset_mapping():
     assert [x["current"] for x in r] == [False, True]
     assert ch.clock(3725) == "1:02:05" and ch.clock(float("nan")) == "0:00"
     assert ch.source_to_stream(65, 60) == 5 and ch.source_to_stream(10, 60) == 0
+
+
+def test_huge_json_integers_never_raise_overflow():
+    huge = 10 ** 400
+    assert ch.parse({"chapters": [{"start_time": huge, "end_time": huge + 1}]}) == []
+    found = ch.parse({"chapters": [{"start_time": 0, "end_time": 5}]})
+    assert ch.current(found, huge) is None
+    assert ch.jump(found, huge, 1) is None
+    assert ch.jump(found, -huge, -1) is None
+    assert ch.clock(huge) == "0:00"
+    assert ch.source_to_stream(huge, 0) == 0.0
+    assert ch.rows(found, huge)[0]["current"] is False
