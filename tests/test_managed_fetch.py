@@ -112,7 +112,7 @@ def test_tip_and_forward_ancestry_come_from_github():
 def test_installed_updater_works_with_no_git_and_no_checkout(tmp_path, monkeypatch):
     """Tip, stage and forward re-validation succeed with git absent from the machine."""
     net = Net()
-    monkeypatch.setattr(mf.urllib.request, "urlopen", net)
+    monkeypatch.setattr(mf, "default_open", net)
     assert A.latest_tip(run=no_git) == TIP
     monkeypatch.setattr(A.subprocess, "run", no_git)
     stage = A.stage_installed(tmp_path, TIP)
@@ -132,14 +132,14 @@ def test_newest_green_commit_is_chosen_without_git(tmp_path, monkeypatch):
             return io.BytesIO(json.dumps([{"sha": s} for s in history]).encode())
         return io.BytesIO(json.dumps({"status": "ahead"}).encode())
 
-    monkeypatch.setattr(mf.urllib.request, "urlopen", fake)
+    monkeypatch.setattr(mf, "default_open", fake)
     monkeypatch.setattr(A, "_sync_cache", no_git)
     got = A.latest_qualified_tip(tmp_path, OLD, tip_fn=lambda: TIP,
                                  verdict_fn=lambda sha: sha == mid,
                                  fetch=lambda url: {"workflow_runs": [
                                      {"head_sha": mid, "status": "completed", "conclusion": "success"}]})
     assert got == mid
-    monkeypatch.setattr(mf.urllib.request, "urlopen", lambda *a, **k: (_ for _ in ()).throw(OSError("offline")))
+    monkeypatch.setattr(mf, "default_open", lambda *a, **k: (_ for _ in ()).throw(OSError("offline")))
     assert A.latest_qualified_tip(tmp_path, OLD, tip_fn=lambda: TIP, verdict_fn=lambda s: False,
                                   fetch=lambda url: {"workflow_runs": [
                                       {"head_sha": mid, "status": "completed", "conclusion": "success"}]}) == TIP
@@ -202,3 +202,35 @@ def test_corrupt_stage_marker_is_a_fetch_error(tmp_path):
     (final / mf.MARKER).write_bytes(b"\xff\xfe\x00bad")
     with pytest.raises(mf.FetchError):
         mf.verify_stage(final, TIP)
+
+
+def test_official_url_rejects_other_hosts_userinfo_and_schemes():
+    assert mf.official_url("https://api.github.com/repos/x")
+    assert mf.official_url("https://codeload.github.com/o/r/tar.gz/abc")
+    for bad in ("http://api.github.com/x", "https://evil.example/x", "https://api.github.com@evil.example/x",
+                "https://evil.example#@api.github.com/", "https://evil.example?@api.github.com/",
+                "https://api.github.com.evil.example/x", "https://127.0.0.1/x",
+                "https://169.254.169.254/latest/meta-data", "file:///etc/passwd", None, 5):
+        assert not mf.official_url(bad), bad
+
+
+def test_redirect_hops_stay_on_official_hosts():
+    import urllib.error
+    import urllib.request
+    handler = mf._OfficialRedirects()
+    request = urllib.request.Request("https://api.github.com/repos/o/r/tarball/abc")
+    ok = handler.redirect_request(request, None, 302, "Found", {}, "https://codeload.github.com/o/r/tar.gz/abc")
+    assert ok is not None and ok.full_url == "https://codeload.github.com/o/r/tar.gz/abc"
+    for bad in ("http://codeload.github.com/x", "https://evil.example/x", "https://169.254.169.254/",
+                "https://[::1]/", "https://codeload.github.com@evil.example/"):
+        with pytest.raises(urllib.error.URLError):
+            handler.redirect_request(request, None, 302, "Found", {}, bad)
+
+
+def test_default_opener_installs_the_redirect_guard():
+    assert any(isinstance(h, mf._OfficialRedirects) for h in mf._OPENER.handlers)
+
+
+def test_verdict_payload_refuses_non_official_hosts():
+    with pytest.raises(ValueError):
+        A._verdict_payload("https://evil.example/repos/x/actions/runs")
