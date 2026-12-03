@@ -14,7 +14,7 @@ or update another agent's branch. A ticket agent may refresh only its own PR
 branch with `--force-with-lease` after rebasing on `develop`.
 
 ```sh
-python3 scripts/agent.py start
+python3 scripts/agent.py start --worker-slot N  # stable unique slot 1–20
 # cd into the printed private detached worktree; read the task brief
 python3 scripts/agent.py ship --message "fix: concrete result"
 python3 scripts/agent.py finish --done "landed" --next "remaining checks" --verification "not run (unverified)"
@@ -26,7 +26,10 @@ promptly with SHA, checks and next action. Honour live leases; stage named files
 and ship only the ticket branch (exit 5/7: rerun ship here). See
 [workflow](docs/agents/workflow.md) and [coordination](docs/COORDINATION.md);
 close only on demonstrated acceptance (`finish --defer-close` if only tests
-remain; then run `reconcile --close-tested`). `scripts/ticket_digest.py --next` is not claim-aware.
+remain; then run `reconcile --close-tested`). `scripts/ticket_digest.py --next` is not claim-aware. Use `agent.py fleet` for
+one advisory allocation snapshot; do not manually race other slots. Recover
+pending PRs instead of rebuilding, narrow scope, and pick the next ticket
+after a durable handover. Never hold a lease while waiting for optional CI.
 
 ## Version and journal (P0)
 

@@ -167,6 +167,23 @@ def test_ranked_candidates_prefers_recent_shipment_without_per_issue_reads(monke
     assert agent.summarize_history(recent[2:])[0] == 0
 
 
+def test_dispatch_prioritises_sole_prerequisite(monkeypatch):
+    rows = [
+        {"number": n, "title": "[P1] Work", "state": "open",
+         "labels": [{"name": "now"}], "body": body}
+        for n, body in ((100, ""), (101, ""), (102, "Depends on #101"),
+                        (103, "Depends on #101"), (104, "Depends on #100, #101"))
+    ]
+    monkeypatch.setattr(agent, "gh", lambda *args: rows)
+    monkeypatch.setattr(agent, "recent_comments", lambda: [])
+    monkeypatch.setattr(agent, "hot_files", lambda: set())
+    monkeypatch.setattr(agent, "agent_id", lambda: "ours")
+    monkeypatch.setattr(agent, "utcnow", lambda: NOW)
+    ranked, _, _, _, _ = agent.ranked_candidates(agent.build_parser().parse_args(["fleet"]))
+    assert ranked[0][1] == 101
+    assert agent.dependency_pressure(ranked) == {101: 2}
+
+
 def test_ranked_candidates_count_dependencies_in_later_or_icebox(monkeypatch):
     """An open prerequisite cannot vanish because its priority tier differs."""
     ready = {"number": 100, "title": "[P1] Work now", "state": "open",
@@ -1052,7 +1069,7 @@ def test_issue_routes_are_independent_of_product_regression_authority(monkeypatc
 
 def test_start_reuses_ranked_snapshot_after_definite_contention(monkeypatch):
     args = agent.build_parser().parse_args(["start"])
-    candidates = [(100, n, {}, set(), ()) for n in range(1, 7)]
+    candidates = [(100, n, {}, {"src/shared.py"}, ()) for n in range(1, 7)]
     calls = []
     monkeypatch.setattr(agent, "git", lambda *args, **kw: "")
     monkeypatch.setattr(agent, "ranked_candidates",
@@ -1078,7 +1095,7 @@ def test_start_fallback_bounded_and_never_after_uncertain_claim(monkeypatch):
         return 3
     monkeypatch.setattr(agent, "_start_ticket", pick)
     assert agent.cmd_start(agent.build_parser().parse_args(["start"])) == 3
-    assert calls == list(range(1, 21))
+    assert calls == [1, 21]
     calls.clear()
     assert agent.cmd_start(agent.build_parser().parse_args(["start", "5"])) == 3
     assert calls == [5]
@@ -1105,7 +1122,7 @@ def test_worker_slots_prefer_independent_ready_scopes():
     ]
     assert [agent.worker_order(candidates, slot)[0][1]
             for slot in range(1, 5)] == [1, 4, 5, 6]
-    assert [c[1] for c in agent.worker_order(candidates, 2)] == [4, 1, 2, 3, 5, 6]
+    assert [c[1] for c in agent.worker_order(candidates, 2)] == [4, 3]
     assert agent.worker_order(candidates[:3], 4) == candidates[:3]
     assert agent.worker_order([], 4) == []
 
@@ -1126,15 +1143,35 @@ def test_twenty_worker_slots_and_bounded_lookahead():
     assert agent.WORKER_SLOTS == 20
     assert [agent.worker_order(candidates, slot)[0][1]
             for slot in range(1, 21)] == list(range(1, 60, 3))
-    assert agent.worker_order(candidates[:57], 20) == candidates[:57]
-    beyond = candidates[:57] + [candidates[0]] * 3 + [candidates[57]]
-    assert agent.worker_order(beyond, 20) == beyond
+    lanes = agent.worker_lanes(candidates)
+    assert len(lanes) == 20
+    assert {c[1] for lane in lanes for c in lane} == set(range(1, 61))
+    assert sum(len(lane) for lane in lanes) == 60
+    assert agent.worker_order(candidates[:57], 20) == agent.worker_order(candidates[:57], 1)
+    beyond = candidates[:57] + [(100, n, {}, set(), ()) for n in (61, 62, 63)] + [candidates[57]]
+    assert all(c[1] != 58 for lane in agent.worker_lanes(beyond) for c in lane)
     parser = agent.build_parser()
     for slot in range(1, 21):
         assert parser.parse_args(["start", "--worker-slot", str(slot)]).worker_slot == slot
     for slot in (0, 21):
         with pytest.raises(SystemExit):
             parser.parse_args(["start", "--worker-slot", str(slot)])
+
+
+def test_fleet_defers_cross_lane_overlap_and_reports_blockers(monkeypatch, capsys):
+    candidates = [(100, 1, {"title": "A"}, {"src/a.py"}, ()),
+                  (99, 2, {"title": "B"}, {"src/b.py"}, ()),
+                  (98, 3, {"title": "Cross"}, {"src/a.py", "src/b.py"}, ()),
+                  (97, 4, {"title": "Blocked"}, {"src/c.py"}, (1,))]
+    assert [[c[1] for c in lane] for lane in agent.worker_lanes(candidates[:3])] == [[1], [2]]
+    assert agent.dependency_pressure(candidates) == {1: 1}
+    monkeypatch.setattr(agent, "ranked_candidates",
+                        lambda args: (candidates, [(9, "live lease")], [], set(), "ours"))
+    assert agent.cmd_fleet(agent.build_parser().parse_args(["fleet"])) == 0
+    output = capsys.readouterr().out
+    assert "slot 01: #1" in output and "slot 02: #2" in output
+    assert "unlocks 1" in output and "avoid #9" in output and "blocked #4" in output
+    assert "shared lane" in output
 
 
 def test_start_worker_slot_preserves_explicit_ticket_and_custom_scope(monkeypatch):
