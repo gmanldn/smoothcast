@@ -11,6 +11,7 @@ import paths
 import datetime as _dt
 import os
 import pathlib
+import re
 import sys
 import threading
 import traceback
@@ -110,7 +111,10 @@ class ErrorLog:
         if self._disk_size > MAX_LOG_BYTES:
             self._persist()
 
-    def add(self, message: str, *, exc_info: bool | ExceptionDetails = False) -> None:
+    def add(self, message: str, *, exc_info: bool | ExceptionDetails = False,
+            code: str | None = None) -> None:
+        if code:
+            message = f"[code:{code}] {message}"
         stamp = _dt.datetime.now().isoformat(timespec="seconds")
         trace_id = command_trace.current_id()
         if trace_id is not None:
@@ -157,8 +161,27 @@ class ErrorLog:
 LOG = ErrorLog()
 
 
-def log(message: str, *, exc_info: bool | ExceptionDetails = False) -> None:
-    LOG.add(message, exc_info=exc_info)
+def log(message: str, *, exc_info: bool | ExceptionDetails = False,
+        code: str | None = None) -> None:
+    LOG.add(message, exc_info=exc_info, code=code)
+
+
+_CODE_RE = re.compile(r"\[code:([A-Za-z0-9_.-]{1,64})\]")
+UNCODED = "uncoded"
+
+
+def group_by_code(entries: list[str]) -> dict[str, int]:
+    """Count log entries per stable error code (most frequent first).
+
+    Entries logged without ``code=`` fall under ``UNCODED`` so the gap stays
+    visible instead of being grouped by traceback text.
+    """
+    counts: dict[str, int] = {}
+    for entry in entries:
+        match = _CODE_RE.search(entry)
+        key = match.group(1) if match else UNCODED
+        counts[key] = counts.get(key, 0) + 1
+    return dict(sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])))
 
 
 def install_excepthook() -> None:
