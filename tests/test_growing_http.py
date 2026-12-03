@@ -160,3 +160,109 @@ def test_default_reader_survives_eleven_second_upload_pause(tmp_path):
             assert response.read() == DATA[1000:]
     finally:
         srv.close()
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_partial_file_fails_far_ahead_probe_at_once_but_waits_near_frontier(tmp_path, changed):
+    # #2303: a Matroska tail probe on an arriving upload must not hold FFmpeg
+    # for the whole read wait (it outlasted the 15 s no-segments watchdog).
+    import growing_http
+
+    total = growing_http.FAR_AHEAD_BYTES * 2
+    path = tmp_path / "arriving.partial"
+    path.write_bytes(b"x" * 1000)
+    cond = threading.Condition() if changed else None
+    state = {"received": 1000}
+    src = growing_http.PartialFile(path, total, lambda: (state["received"], time.time()),
+                                   changed=cond)
+    started = time.monotonic()
+    with pytest.raises(growing_http.NotYetArrived):
+        src.read(total - 888, 888, wait=5.0, stall=30.0)
+    assert time.monotonic() - started < 0.5
+
+    def arrive():
+        time.sleep(0.3)
+        with path.open("ab") as f:
+            f.write(b"y" * 1000)
+        if cond is None:
+            state["received"] = 2000
+            return
+        with cond:
+            state["received"] = 2000
+            cond.notify_all()
+
+    threading.Thread(target=arrive, daemon=True).start()
+    assert src.read(1500, 100, wait=5.0, stall=30.0) == b"y" * 100
+
+
+def test_partial_file_fetches_far_ahead_index_from_serving_uploader(tmp_path):
+    # #2303: with the uploader serving ranges, the tail index arrives at once
+    # instead of being skipped, so duration and seeking are known from the start.
+    import growing_http
+    from browser_range_transport import RangeSession
+
+    total = growing_http.FAR_AHEAD_BYTES * 2
+    tail = bytes(range(256)) * 4
+    path = tmp_path / "arriving.partial"
+    path.write_bytes(b"h" * 1000)
+    session = RangeSession("a" * 64, total)
+    src = growing_http.PartialFile(path, total, lambda: (1000, time.time()))
+    src.index = session
+    assert not session.serving()            # page not polling yet: fail fast
+    with pytest.raises(growing_http.NotYetArrived):
+        src.read(total - len(tail), len(tail), wait=2.0)
+
+    stop = threading.Event()
+
+    def browser():
+        while not stop.is_set():
+            request = session.poll("a" * 64)
+            if request is None:
+                time.sleep(0.01)
+                continue
+            start = request["offset"] - (total - len(tail))
+            block = (b"\0" * max(0, -start) + tail)[max(0, start):][:request["length"]]
+            session.reply("a" * 64, request["id"], block.rjust(request["length"], b"\0"))
+
+    session.poll("a" * 64)
+    worker = threading.Thread(target=browser, daemon=True)
+    worker.start()
+    try:
+        assert session.serving()
+        started = time.monotonic()
+        assert src.read(total - len(tail), len(tail), wait=2.0) == tail
+        assert time.monotonic() - started < 1.0
+        assert src.read(0, 4, wait=2.0) == b"hhhh"   # arrived bytes still come from disk
+    finally:
+        stop.set()
+        session.close()
+    assert not session.serving()
+
+
+def test_index_read_waits_briefly_for_the_pages_first_poll(tmp_path):
+    # The decoder may probe the tail before the chunk receipt reaches the page.
+    import growing_http
+    from browser_range_transport import RangeSession
+
+    total = growing_http.FAR_AHEAD_BYTES * 2
+    path = tmp_path / "arriving.partial"
+    path.write_bytes(b"h" * 10)
+    session = RangeSession("b" * 64, total)
+    src = growing_http.PartialFile(path, total, lambda: (10, time.time()),
+                                   changed=threading.Condition())
+    src.index = session
+
+    def late_page():
+        time.sleep(0.5)
+        while True:
+            request = session.poll("b" * 64)
+            if request is not None:
+                session.reply("b" * 64, request["id"], b"t" * request["length"])
+                return
+            time.sleep(0.01)
+
+    threading.Thread(target=late_page, daemon=True).start()
+    try:
+        assert src.read(total - 100, 100, wait=5.0) == b"t" * 100
+    finally:
+        session.close()

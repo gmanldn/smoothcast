@@ -1042,6 +1042,20 @@ class UploadManager:
                 self._announced.pop(key, None)
         return len(rows)
 
+    def attach_index(self, owner: str, upload_id: str, index) -> bool:
+        """Let far-ahead decoder reads of an early cast fetch from the uploader (#2303).
+
+        *index* serves exact ranges on demand (``RangeSession``). Only an
+        incomplete upload with a published early source accepts one.
+        """
+        upload = self._get(owner, upload_id)
+        with upload.lock:
+            source = upload.early_source
+            if upload.cancelled or source is None or upload.received >= upload.size:
+                return False
+            source.index = index
+            return True
+
     def mark_early_cast(self, upload_id: str, *, accepted: bool,
                         transient: bool = False) -> None:
         """Record whether the GUI accepted an early-cast request for an upload.
