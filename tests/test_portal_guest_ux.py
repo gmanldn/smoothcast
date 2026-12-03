@@ -1482,15 +1482,8 @@ def test_home_shows_update_status_and_reloads_only_after_the_portal_returns():
     assert "setTimeout(()=>location.reload(),15000)" not in script
     if not shutil.which("node"):
         pytest.skip("Node.js required to run the page script")
-    start = script.index("async function reloadWhenBack(")
-    depth, i = 0, script.index("{", start)
-    while True:
-        depth += script[i] == "{"
-        depth -= script[i] == "}"
-        i += 1
-        if depth == 0:
-            break
-    fn = script[start:i]
+    import portal_update_reload
+    fn = portal_update_reload.SCRIPT
     harness = r"""
 const assert=require("node:assert/strict");
 let busy=true,loads=0,reloads=0,calls=0,script=[];
@@ -1503,11 +1496,11 @@ async function fetch(){const step=script[calls++];if(step==="down")throw new Err
     scenario = r"""
 (async()=>{
   script=["up","up","down","down","up"];
-  await reloadWhenBack();
+  await scReloadWhenBack(()=>{busy=false;load()});
   assert.equal(reloads,1,"reloads once the portal answers again after being down");
   assert.equal(loads,0);
   calls=0;reloads=0;script=Array(30).fill("up");
-  await reloadWhenBack();
+  await scReloadWhenBack(()=>{busy=false;load()});
   assert.equal(reloads,0,"a portal that never went down is not reloaded");
   assert.equal(busy,false);assert.equal(loads,1);
 })().catch(error=>{console.error(error);process.exitCode=1});

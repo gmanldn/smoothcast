@@ -13,8 +13,6 @@ import os
 import pathlib
 import threading
 
-import portal_update_reload
-
 _ROOT = pathlib.Path(__file__).resolve().parent.parent
 _write_lock = threading.Lock()
 
@@ -212,7 +210,7 @@ def diagnostics_response(handler) -> None:
 
 def panel_html() -> str:
     """Host-only buttons for the Settings pane; revealed with the host controls."""
-    return _PANEL.replace("__SC_RELOAD_WHEN_BACK__", portal_update_reload.SCRIPT)
+    return _PANEL
 
 
 _PANEL = r"""<section id="hostMaintenance" class="preference-map" hidden aria-labelledby="hostMaintenanceHeading">
@@ -265,7 +263,6 @@ _PANEL = r"""<section id="hostMaintenance" class="preference-map" hidden aria-la
 <ul id="hostReleaseNotesList"><li class="empty">Loading…</li></ul></details>
 <p id="hostMaintenanceStatus" class="field-hint" role="status" aria-live="polite"></p>
 <script type="text/javascript">
-__SC_RELOAD_WHEN_BACK__
 (()=>{
 const box=document.getElementById("hostMaintenance"),gate=document.getElementById("hostSettingsControls");
 if(!box||!gate)return;

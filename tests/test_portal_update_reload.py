@@ -46,9 +46,12 @@ def test_a_portal_that_never_went_down_is_not_reloaded_and_the_caller_is_told():
 """)
 
 
-def test_settings_panel_uses_the_shared_reload_and_not_a_blind_timer():
-    html = portal_host_maintenance.panel_html()
-    assert "async function scReloadWhenBack(" in html
-    assert "scReloadWhenBack(()=>{void loadUpdate()})" in html
-    assert "location.reload(),15000" not in html
-    assert "__SC_RELOAD_WHEN_BACK__" not in html
+def test_one_shared_definition_serves_the_home_button_and_the_settings_panel():
+    import portal
+    page = portal._HTML
+    assert page.count("async function scReloadWhenBack(") == 1
+    assert "__SC_RELOAD_WHEN_BACK__" not in page and "async function reloadWhenBack" not in page
+    assert "scReloadWhenBack(()=>{busy=false;load()})" in page
+    panel = portal_host_maintenance.panel_html()
+    assert "scReloadWhenBack(()=>{void loadUpdate()})" in panel
+    assert "async function scReloadWhenBack" not in panel and "location.reload(),15000" not in panel
