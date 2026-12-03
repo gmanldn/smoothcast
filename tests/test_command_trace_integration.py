@@ -177,10 +177,22 @@ def test_legacy_queue_request_and_replay_share_one_privacy_safe_trace():
 
 
 def test_legacy_room_actions_inherit_trace_on_host_dispatch():
-    portal_source = (ROOT / "src" / "portal.py").read_text(encoding="utf-8")
-    assert 'command_trace.scope("portal", "queue_vote")' in portal_source
-    assert 'command_trace.scope("portal", action)' in portal_source
-    assert "command_trace.scope(\"portal\", str(action or \"queue\")" in portal_source
+    import portal
+
+    server = portal._PortalHTTPServer(("127.0.0.1", 0), "234567", lambda action, payload: "ok")
+    try:
+        participant = server.room.join("Guest")
+        existing = {row["id"] for row in command_trace.recent()}
+        for index, action in enumerate(("queue_vote", None)):
+            body = {"queue_revision": 0, "queue_command_id": f"legacy-{index}"}
+            if action:
+                body["action"] = action
+            assert server.execute_queue_command(participant.id, body)[0] == 202
+        seen = {(row["source"], row["action"]) for row in command_trace.recent()
+                if row["id"] not in existing}
+        assert ("portal", "queue_vote") in seen and ("portal", "queue") in seen
+    finally:
+        server.server_close()
 
 
 def test_worker_failure_log_carries_original_command_trace_id():
