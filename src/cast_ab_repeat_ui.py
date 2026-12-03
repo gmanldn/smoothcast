@@ -5,7 +5,7 @@ INV-011 read budget; the methods run on the same ``SessionMixin`` instance.
 """
 from __future__ import annotations
 
-from cast_widgets import fmt_time
+from castctl import fmt_time
 
 
 class AbRepeatUiMixin:

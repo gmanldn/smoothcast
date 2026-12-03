@@ -1,7 +1,7 @@
 """Queue search/filter visibility and summary label (#700)."""
 from __future__ import annotations
 
-from cast_widgets import fmt_time
+from castctl import fmt_time
 from queue_component import QueueComponent
 
 

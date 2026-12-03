@@ -29,17 +29,15 @@ SRC = Path(__file__).resolve().parents[1] / "src"
 
 # Shrink-only. Remove a name when its module stops needing GTK at import time.
 GTK_DEPENDENT = frozenset({
-    "av_picture_choice", "av_track_choice", "bookmark_ui", "cast_ab_repeat_ui",
-    "cast_audio_sync", "cast_av", "cast_control", "cast_discovery", "cast_lifecycle",
+    "bookmark_ui", "cast_av", "cast_control", "cast_discovery", "cast_lifecycle",
     "cast_lifecycle_actions", "cast_path", "cast_portal", "cast_portal_host", "cast_queue",
-    "cast_remote_url", "cast_retry_ui", "cast_session", "cast_settings",
-    "cast_subtitle_files", "cast_subtitles", "cast_ui", "cast_ui_timers", "cast_widgets",
-    "find_ui", "join_slate_ui", "library_folders_ui", "mesh_heartbeat_ui", "mesh_ui",
-    "music_import_ui", "network_activity_ui", "panel_ui", "picture_check", "playlist_ui",
-    "preferences_diagnose_ui", "preferences_link_ui", "preferences_picture_ui",
-    "preferences_room_ui", "preferences_tracks_ui", "preferences_ui",
-    "preferences_update_ui", "queue_prewarm_ui", "queue_row_ui", "queue_selection",
-    "queue_visibility", "text_fit", "update_button",
+    "cast_remote_url", "cast_session", "cast_settings", "cast_subtitle_files", "cast_ui",
+    "cast_ui_timers", "cast_widgets", "find_ui", "join_slate_ui", "library_folders_ui",
+    "mesh_heartbeat_ui", "mesh_ui", "music_import_ui", "network_activity_ui", "panel_ui",
+    "picture_check", "playlist_ui", "preferences_diagnose_ui", "preferences_link_ui",
+    "preferences_picture_ui", "preferences_room_ui", "preferences_tracks_ui",
+    "preferences_ui", "preferences_update_ui", "queue_prewarm_ui", "queue_row_ui",
+    "queue_selection", "text_fit", "update_button",
 })
 
 # Grow-only. The headless service path; none of these may need GTK.

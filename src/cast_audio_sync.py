@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import audio_delay
 
-from cast_widgets import save_config
+from config_persistence import save_config
 
 
 class AudioSyncController:
