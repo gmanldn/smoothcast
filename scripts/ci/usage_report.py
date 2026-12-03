@@ -291,6 +291,8 @@ def compare(baseline: dict, candidate: dict) -> dict:
     base_ratio = baseline["tokens_per_completed_ticket"]["value"]
     cand_ratio = candidate["tokens_per_completed_ticket"]["value"]
     ratio_delta = None if base_ratio is None or cand_ratio is None else cand_ratio - base_ratio
+    base_rate = baseline["outcomes"]["completed_tickets_per_million_tokens"]
+    cand_rate = candidate["outcomes"]["completed_tickets_per_million_tokens"]
     return {
         "baseline": _cohort_brief(baseline),
         "candidate": _cohort_brief(candidate),
@@ -301,6 +303,8 @@ def compare(baseline: dict, candidate: dict) -> dict:
             "billed_tokens": candidate["billed_tokens"] - baseline["billed_tokens"],
             "tokens_per_completed_ticket": ratio_delta,
             "tokens_per_completed_ticket_ratio": (cand_ratio / base_ratio) if base_ratio else None,
+            "completed_tickets_per_million_tokens":
+                None if base_rate is None or cand_rate is None else cand_rate - base_rate,
         },
     }
 
@@ -317,6 +321,8 @@ def _human(report: dict) -> str:
     share = outcomes["failed_abandoned_token_share"]
     throughput = "unavailable" if rate is None else f"{rate:.2f}"
     unsuccessful = "unavailable" if share is None else f"{share:.1%}"
+    first_pass = outcomes["first_pass_acceptance_rate"]
+    rework = outcomes["rework_rate"]
     lines = [
         f"cohort {report['cohort']}: {report['attempts']} attempts, {report['issues']} issues, "
         f"{report['completed_tickets']} completed tickets (failed/abandoned attempts included)",
@@ -325,6 +331,8 @@ def _human(report: dict) -> str:
         f"per completed ticket {per_ticket}; completions/million tokens {throughput}; "
         f"failed/abandoned token share {unsuccessful}; multi-attempt issues "
         f"{outcomes['multi_attempt_issues']}",
+        f"first-pass acceptance {'unavailable' if first_pass is None else f'{first_pass:.1%}'}; "
+        f"rework {'unavailable' if rework is None else f'{rework:.1%}'}",
         f"cost {costs}; unavailable {missing}",
     ]
     daily = report["daily"]
