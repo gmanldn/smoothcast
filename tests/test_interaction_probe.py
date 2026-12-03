@@ -57,3 +57,11 @@ def test_require_isolated_refuses_a_real_desktop(monkeypatch):
         probe.require_isolated()
     monkeypatch.setattr(gui_test_safety, "is_isolated_gui_test", lambda env=None: True)
     assert probe.require_isolated() is None
+
+
+def test_write_samples_replaces_atomically_and_leaves_no_temp(tmp_path):
+    path = tmp_path / "samples.json"
+    path.write_text("old")
+    probe.write_samples(path, {"seek": [1.0]})
+    assert json.loads(path.read_text(encoding="utf-8"))["seek"] == [1.0]
+    assert [p.name for p in tmp_path.iterdir()] == ["samples.json"]
