@@ -271,6 +271,7 @@ py-modules = [
     "mesh_ports",
     "mesh_roles",
     "mesh_rpc",
+    "mesh_rpc_timing",
     "mesh_service",
     "mesh_state",
     "mesh_sync",
