@@ -35,6 +35,19 @@ def test_redaction_strips_paths_and_secrets():
     assert "failed" in out
 
 
+def test_redaction_covers_header_values_and_prefixed_secret_keys():
+    for raw, secret in [
+        ("-headers 'Authorization: Bearer abc123def'", "abc123def"),
+        ("Authorization: Basic dXNlcjpwYXNz", "dXNlcjpwYXNz"),
+        ("Cookie: sid=s3cr3t; other=zzz9", "zzz9"),
+        ("Cookie: sid=s3cr3t; other=zzz9", "s3cr3t"),
+        ("GET /x?access_token=qwe789 failed", "qwe789"),
+        ("password: 'two words'", "words"),
+    ]:
+        assert secret not in al.redact(raw), raw
+    assert "ffmpeg exited" in al.redact("ffmpeg exited with code 1")
+
+
 def test_bundle_is_redacted_and_never_raises_on_missing_root(tmp_path):
     a = al.begin(tmp_path, argv=["ffmpeg", "-i", "/home/alice/a.mkv"])
     a.write("ffmpeg.log", "error in /home/alice/a.mkv")
