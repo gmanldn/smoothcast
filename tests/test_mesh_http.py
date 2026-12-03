@@ -240,7 +240,32 @@ def test_close_cancels_pending_probe_work_and_fences_its_callbacks(rpc):
     assert results == []
 
 
+def _lift_peer_caps(monkeypatch):
+    monkeypatch.setattr(mesh_http, "MAX_INBOUND_PER_PEER", mesh_http.MAX_INBOUND_PENDING)
+    monkeypatch.setattr(mesh_http, "MAX_INBOUND_PROBE_PER_PEER", mesh_http.MAX_INBOUND_PROBE_PENDING)
+
+
+def test_one_peer_cannot_take_every_inbound_slot_and_slots_return(rpc, monkeypatch):
+    transport, loop = rpc
+    transport.set_handler(lambda *_a: b"ok")
+    monkeypatch.setattr(mesh_http, "SERVE_TIMEOUT_S", 0)
+    for lane, cap in ((b"sync\n{}", mesh_http.MAX_INBOUND_PER_PEER),
+                      (b"ping\n{}", mesh_http.MAX_INBOUND_PROBE_PER_PEER)):
+        for _ in range(cap):
+            assert transport._call("10.0.0.7", lane) is None
+        with pytest.raises(mesh_http._InboundBusy):
+            transport._call("10.0.0.7", lane)
+        # Another peer still gets admission in the same lane.
+        assert transport._call("10.0.0.8", lane) is None
+    loop.drain()
+    assert transport._peer_pending == {}
+    assert transport._call("10.0.0.7", b"sync\n{}") is None
+    loop.drain()
+    assert transport._peer_pending == {}
+
+
 def test_timed_out_inbound_callbacks_retain_bounded_admission(rpc, monkeypatch):
+    _lift_peer_caps(monkeypatch)  # this test exercises the global lane bound
     transport, loop = rpc
     calls = []
     transport.set_handler(lambda *args: calls.append(args))
@@ -271,6 +296,7 @@ def test_inbound_submission_failure_returns_slot(rpc, monkeypatch):
 
 
 def test_inbound_probe_admission_survives_full_regular_backlog(rpc, monkeypatch):
+    _lift_peer_caps(monkeypatch)  # this test exercises the global lane bound
     transport, loop = rpc
     calls = []
 
@@ -297,6 +323,7 @@ def test_inbound_probe_admission_survives_full_regular_backlog(rpc, monkeypatch)
 
 
 def test_inbound_probe_timeout_backlog_is_independently_bounded(rpc, monkeypatch):
+    _lift_peer_caps(monkeypatch)  # this test exercises the global lane bound
     transport, loop = rpc
     monkeypatch.setattr(mesh_http, "SERVE_TIMEOUT_S", 0)
     for _ in range(mesh_http.MAX_INBOUND_PROBE_PENDING):
