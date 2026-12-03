@@ -589,6 +589,11 @@ class _StatusMirror:
                         chromecast = pychromecast.get_chromecast_from_host(
                             (host, 8009, None, None, None), tries=1,
                             timeout=max(0.5, min(5.0, timeout)), retry_wait=1)
+                        if self._closed:
+                            # close() already drained the registry; a connection
+                            # stored now would never be disconnected.
+                            self._release(chromecast)
+                            return None
                         self._casts[host] = chromecast
                 status = self._observe(cast(Any, chromecast), deadline, reused=reused)
             except Exception as exc:  # noqa: BLE001 - any connection failure drops the cast and reports no status
@@ -657,6 +662,13 @@ class _StatusMirror:
             if value is not None and key not in status:
                 status[key] = value  # type: ignore[literal-required]
         return status
+
+    @staticmethod
+    def _release(chromecast: object) -> None:
+        try:
+            cast(Any, chromecast).disconnect(timeout=1)
+        except Exception as exc:  # noqa: BLE001 - a failed disconnect is logged
+            log_backend_failure(f"receiver disconnect failed: {exc}")
 
     def connected(self, host: str) -> bool:
         """True only while the kept socket is live; stale caches never answer."""

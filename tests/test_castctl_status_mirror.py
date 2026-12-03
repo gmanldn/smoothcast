@@ -229,3 +229,22 @@ def test_cast_confirmation_resets_a_route_that_only_reports_unknown(monkeypatch,
             session._await_receiver("Living Room TV", matcher, timeout=40.0)
         assert "did not report playback state" in str(caught.value)
     assert resets == ["Living Room TV"]
+
+
+def test_connection_opened_while_closing_is_not_kept(monkeypatch):
+    # close() ran while the connection was being created: nothing may be
+    # stored (it would never be disconnected) and the new socket is released.
+    fresh = FakeChromecast()
+    mirror, created = _mirror_with(monkeypatch, fresh)
+    original = sys.modules["pychromecast"].get_chromecast_from_host
+
+    def connect_then_close(host_tuple, **kwargs):
+        cast = original(host_tuple, **kwargs)
+        mirror._closed = True  # what close() sets; it cannot take the held lock here
+        return cast
+
+    sys.modules["pychromecast"].get_chromecast_from_host = connect_then_close
+
+    assert REAL_INFO(mirror, "10.0.0.5", 6.0) is None
+    assert mirror._casts == {}
+    assert fresh.disconnected
