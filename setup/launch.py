@@ -19,7 +19,9 @@ import native_runtime
 
 ROOT = Path(__file__).resolve().parents[1]
 VENV = ROOT / ".venv"
-RUNTIME_CHECK = bootstrap.GUI_CHECK + "; " + bootstrap.CAST_DEPENDENCIES_CHECK
+RUNTIME_CHECK = bootstrap.CAST_DEPENDENCIES_CHECK
+if bootstrap.gtk_required():  # legacy native GUI opt-in
+    RUNTIME_CHECK = bootstrap.GUI_CHECK + "; " + RUNTIME_CHECK
 
 
 def runtime_python() -> Path | None:
