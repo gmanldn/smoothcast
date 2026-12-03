@@ -103,7 +103,7 @@ class PortalHostController:
                     root / "setup", "auto_update", "bootstrap", "checkout_refresh",
                     "install_location", "install_summary", "launch",
                     "managed_activation", "managed_archive", "managed_generations",
-                    "managed_probe", "managed_source", "managed_startup", "native_runtime")
+                    "managed_fetch", "managed_probe", "managed_source", "managed_startup", "native_runtime")
                 import update_installed
                 install_location = update_managed._load_setup_module(root / "setup", "install_location")
                 # A loaded release directory is immutable. The scheduler and
@@ -115,7 +115,7 @@ class PortalHostController:
                     channel=channel,
                     installed_rev=lambda _root: version.RUNNING_REVISION,
                     latest=lambda: auto_update.update_tip(install_root, stage_root, version.RUNNING_REVISION),
-                    stage=auto_update.stage_candidate, busy=busy, intent=intent, quit_app=quit_app,
+                    stage=auto_update.stage_installed, busy=busy, intent=intent, quit_app=quit_app,
                     transaction=lambda: install_location.update_lock(install_root),
                     outcome_path=paths.state_dir() / "last-manual-update.json",
                     preserve=lambda: auto_update.qualified_handoff(install_root),

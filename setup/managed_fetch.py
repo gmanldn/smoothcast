@@ -1,0 +1,151 @@
+"""Fetch an exact develop commit as an HTTPS archive, with no git and no checkout (#1695).
+
+An installed copy updates from the official remote only: it asks GitHub for the develop tip,
+downloads the archive pinned to that full SHA, unpacks it through ``managed_archive`` (bounded,
+fail-closed, nothing executed) and records the build marker the installed readers already use
+(``src/.smoothcast-build``: SHA, then commit date). Stdlib only, so Windows, macOS and Linux
+behave the same and neither ``git`` nor ``wget`` has to exist. Local checkout state is never read.
+
+Trust is the owner rule of 2026-11-28: the exact SHA from the official HTTPS origin. A signature
+GitHub reports as invalid is still refused; unsigned is accepted.
+"""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import tempfile
+import urllib.request
+
+REPO = "gmanldn/smoothcast"
+API = f"https://api.github.com/repos/{REPO}"
+ARCHIVE = f"https://codeload.github.com/{REPO}/tar.gz/{{sha}}"
+HOSTS = ("api.github.com", "codeload.github.com")
+MAX_BYTES = 256 * 1024 * 1024
+MAX_JSON = 1024 * 1024
+MARKER = Path("src") / ".smoothcast-build"
+_SHA = re.compile(r"[0-9a-f]{40}")
+_BAD_SIGNATURE = {"invalid", "malformed_signature"}
+
+
+class FetchError(RuntimeError):
+    """The archive could not be fetched, bounded or verified."""
+
+
+def _open(url: str, opener, accept: str, timeout: float):
+    if not url.startswith("https://") or url.split("/")[2] not in HOSTS:
+        raise FetchError("refusing a URL outside the official hosts")
+    request = urllib.request.Request(url, headers={
+        "Accept": accept, "User-Agent": "smoothcast-updater", "X-GitHub-Api-Version": "2022-11-28"})
+    try:
+        return (opener or urllib.request.urlopen)(request, timeout=timeout)
+    except OSError as exc:
+        raise FetchError(f"{type(exc).__name__} fetching {url.split('/')[2]}") from exc
+
+
+def _json(url: str, opener, timeout: float = 15.0) -> dict:
+    with _open(url, opener, "application/vnd.github+json", timeout) as response:
+        raw = response.read(MAX_JSON + 1)
+    if len(raw) > MAX_JSON:
+        raise FetchError("API answer too large")
+    try:
+        data = json.loads(raw)
+    except ValueError as exc:
+        raise FetchError("API answer was not JSON") from exc
+    if not isinstance(data, dict):
+        raise FetchError("unexpected API answer")
+    return data
+
+
+def latest_tip(opener=None, branch: str = "develop") -> str | None:
+    """Exact tip of ``branch`` or None (offline, rate-limited, odd answer)."""
+    try:
+        sha = _json(f"{API}/commits/{branch}", opener).get("sha")
+    except FetchError:
+        return None
+    return sha if isinstance(sha, str) and _SHA.fullmatch(sha) else None
+
+
+def is_forward(installed: str | None, tip: str, opener=None) -> bool:
+    """``installed`` is an ancestor of (or equal to) ``tip``; unknown installed allowed."""
+    if not installed:
+        return True
+    if not (_SHA.fullmatch(installed) and _SHA.fullmatch(tip)):
+        return False
+    try:
+        return _json(f"{API}/compare/{installed}...{tip}", opener).get("status") in ("ahead", "identical")
+    except FetchError:
+        return False
+
+
+def _commit_date(info: dict) -> str:
+    stamp = (((info.get("commit") or {}).get("committer") or {}).get("date")) or ""
+    match = re.fullmatch(r"(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)Z", stamp)
+    if not match:
+        raise FetchError("commit date missing")
+    year, month, day, hour, minute, second = match.groups()
+    return f"{year}-{month}-{day} {hour}{minute}{second}"
+
+
+def fetch_stage(stage_root: Path, tip: str, opener=None) -> Path:
+    """Download and unpack exactly ``tip`` into ``stage_root/<sha12>``; reuse a verified stage."""
+    import managed_archive
+    import managed_generations
+    if not _SHA.fullmatch(tip or ""):
+        raise FetchError("candidate is not an exact commit")
+    stage_root = Path(stage_root)
+    final = stage_root / tip[:12]
+    if final.exists() or final.is_symlink():
+        verify_stage(final, tip)
+        return final
+    info = _json(f"{API}/commits/{tip}", opener)
+    if info.get("sha") != tip:
+        raise FetchError("GitHub answered for a different commit")
+    if ((info.get("commit") or {}).get("verification") or {}).get("reason") in _BAD_SIGNATURE:
+        raise FetchError("candidate has a bad signature; refusing")
+    date = _commit_date(info)
+    stage_root.mkdir(parents=True, exist_ok=True)
+    scratch = Path(tempfile.mkdtemp(prefix=".fetch-", dir=stage_root))
+    try:
+        archive = scratch / "source.tar.gz"
+        with _open(ARCHIVE.format(sha=tip), opener, "application/octet-stream", 60.0) as response, \
+                open(archive, "wb") as out:
+            total = 0
+            for chunk in iter(lambda: response.read(1 << 20), b""):
+                total += len(chunk)
+                if total > MAX_BYTES:
+                    raise FetchError("archive larger than the allowed size")
+                out.write(chunk)
+        tree = scratch / "tree"
+        try:
+            managed_archive.unpack_archive(archive, tree, strip_prefix=f"smoothcast-{tip}")
+        except managed_generations.StageError as exc:
+            raise FetchError(f"archive refused: {exc}") from exc
+        (tree / MARKER).write_text(f"{tip}\n{date}\n", encoding="utf-8")
+        if final.exists() or final.is_symlink():
+            verify_stage(final, tip)
+        else:
+            os.replace(tree, final)
+    except OSError as exc:
+        raise FetchError(f"staging failed: {type(exc).__name__}") from exc
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+    return final
+
+
+def verify_stage(stage: Path, tip: str) -> None:
+    """A reusable archive stage is a private plain directory whose marker names ``tip``."""
+    stage = Path(stage)
+    marker = stage / MARKER
+    if stage.is_symlink() or not stage.is_dir() or marker.is_symlink() or not marker.is_file():
+        raise FetchError("staged path is not a private archive directory")
+    if marker.read_text(encoding="utf-8").splitlines()[:1] != [tip]:
+        raise FetchError("staged revision does not match pinned candidate")
+
+
+def is_archive_stage(stage: Path) -> bool:
+    """True for a stage this module made (marker present, no ``.git``)."""
+    stage = Path(stage)
+    return not (stage / ".git").exists() and (stage / MARKER).is_file()

@@ -16,7 +16,7 @@ def clean_modules():
     """Drop setup modules (and their bare names) the loader may add to sys.modules."""
     names = ("install_location", "managed_activation", "managed_generations",
              "checkout_refresh", "launch", "managed_probe", "managed_source",
-             "managed_startup", "managed_archive", "install_summary", "bootstrap",
+             "managed_startup", "managed_archive", "managed_fetch", "install_summary", "bootstrap",
              "native_runtime", "auto_update")
     saved = {n: sys.modules.get(n) for n in names}
     yield
