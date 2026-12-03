@@ -12,6 +12,7 @@ import media_tools
 import paths
 
 LOG_NAME = "ffplay.log"
+_LOG_TAIL_BYTES = 8192
 
 
 class LocalPlayback:
@@ -46,6 +47,9 @@ class LocalPlayback:
         file_path = Path(path)
         if not file_path.is_file():
             raise FileNotFoundError(f"no such file: {file_path}")
+        # A relative name such as "-f" or "concat:x" would be parsed by ffplay
+        # as an option or a protocol; an absolute path never can be.
+        file_path = file_path.absolute()
         # Keep ffplay's warnings (e.g. an audio device that failed to open)
         # instead of discarding them, so a silent start can be explained.
         log = None
@@ -86,7 +90,11 @@ class LocalPlayback:
         detail = ""
         if self.log_path is not None:
             try:
-                lines = self.log_path.read_text(encoding="utf-8", errors="replace").strip().splitlines()
+                with open(self.log_path, "rb") as fh:  # bounded: the log can be huge
+                    fh.seek(0, 2)
+                    fh.seek(max(0, fh.tell() - _LOG_TAIL_BYTES))
+                    raw = fh.read()
+                lines = raw.decode("utf-8", errors="replace").strip().splitlines()
                 detail = " | ".join(line.strip() for line in lines[-tail_lines:])
             except OSError:
                 detail = ""
