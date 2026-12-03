@@ -220,6 +220,52 @@ def test_ffprobe_reads_faststart_mp4_without_transferring_full_source(tmp_path, 
             registry.close()
 
 
+def test_ffprobe_finds_tail_index_mp4_without_transferring_full_source(tmp_path, monkeypatch):
+    import shutil
+    import streamer
+    import struct
+    import subprocess
+
+    ffmpeg, ffprobe = shutil.which("ffmpeg"), shutil.which("ffprobe")
+    if not ffmpeg or not ffprobe:
+        pytest.skip("ffmpeg and ffprobe are required")
+    media = tmp_path / "tail-index.mp4"
+    # No +faststart: the moov index is written after the media data.
+    subprocess.run(
+        [ffmpeg, "-v", "error", "-f", "lavfi", "-i", "color=size=64x64:rate=10",
+         "-t", "1", "-c:v", "mpeg4", str(media)],
+        check=True, capture_output=True, timeout=10,
+    )
+    assert media.read_bytes().find(b"moov") > media.read_bytes().find(b"mdat")
+    prefix_size = media.stat().st_size
+    padding = 16 * 1024 * 1024
+    with media.open("ab") as output:
+        output.write(struct.pack(">I4s", padding, b"free"))
+        output.truncate(prefix_size + padding)
+
+    monkeypatch.setattr(streamer.media_tools, "resolve_media_tool", lambda _name: ffprobe)
+    registry = RangeRegistry()
+    session = registry.create(OWNER, media.stat().st_size)
+    with ThreadPoolExecutor(max_workers=1) as pool, media.open("rb") as source:
+        try:
+            probe = pool.submit(streamer.ffprobe_browser, session, "tail-index.mp4")
+            sent = 0
+            while not probe.done():
+                request = session.poll(OWNER)
+                if request is None:
+                    time.sleep(0.005)
+                    continue
+                source.seek(request["offset"])
+                data = source.read(request["length"])
+                assert session.reply(OWNER, request["id"], data)
+                sent += len(data)
+            result = probe.result()
+            assert (result.vcodec, result.width, result.size) == ("mpeg4", 64, session.total)
+            assert 0 < sent < session.total // 10
+        finally:
+            registry.close()
+
+
 def test_browser_probe_rejects_unregistered_url_and_unsupported_container():
     import streamer
 
