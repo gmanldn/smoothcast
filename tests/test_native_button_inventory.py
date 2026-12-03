@@ -16,6 +16,7 @@ import portal
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 BUTTONS = {"Button", "ToggleButton", "CheckButton"}
+BUTTON_HELPER_LABELS = {"_text_button": "label", "_icon_button": "tooltip"}
 # A module that moved to gi_lazy (#961) still builds native buttons, so it stays scanned.
 _GI = re.compile(r"^\s*(?:import gi\b|from gi\b|from gi_lazy\b|import gi_lazy\b)", re.M)
 
@@ -37,6 +38,19 @@ WEB = {
     "Save": 'id="hostDiagnosticsSave"', "Set up": 'id="hostLinkSetup"',
     "Lock room": 'id="roomLockToggle"',
     "Stop TV": 'data-action="stop"', "Update and restart": 'id="hostUpdateApply"',
+    "icon: Back to start (Home)": 'key==="Home")seekBy(0,0)',
+    "icon: Previous in queue (P)": 'data-action="previous"',
+    "icon: Next in queue (N)": 'data-action="next"',
+    "icon: Stop (S)": 'data-action="stop"',
+    "icon: Scan the network for receivers": 'id="hostReceiverScan"',
+    "icon: Clear queue": 'id="clearQueue"',
+    "icon: Move up": 'case "move-earlier":return act("queue_move"',
+    "icon: Move down": 'case "move-later":return act("queue_move"',
+    "icon: Remove": 'case "remove":return act("queue_remove"',
+    "−10": 'id="seekBackTen"',
+    "+10": 'id="seekForwardTen"',
+    "−30": 'back.before(make("seekBackThirty"',
+    "+30": 'forward.after(make("seekForwardThirty"',
 }
 
 EXEMPT = {
@@ -46,9 +60,24 @@ EXEMPT = {
     "Checking update service…": "transient label of the native update button",
 }
 
-# Native buttons with no web control yet.
-KNOWN_GAPS = {
+# Directly labelled native buttons with no web control yet.
+KNOWN_GAPS = {}
+
+# Newly inventoried helper buttons track their feature tickets separately.
+HELPER_GAPS = {
+    "Mark A": "#3060",
+    "Mark B": "#3060",
+    "Clear A–B": "#3060",
+    "icon: Copy stream URL": "#3058",
 }
+
+
+def helper_label(node: ast.Call, parameter: str) -> ast.expr | None:
+    for keyword in node.keywords:
+        if keyword.arg == parameter:
+            return keyword.value
+    position = 0 if parameter == "label" else 1
+    return node.args[position] if len(node.args) > position else None
 
 
 def native_buttons() -> set[str]:
@@ -58,7 +87,15 @@ def native_buttons() -> set[str]:
         if not _GI.search(text):
             continue
         for node in ast.walk(ast.parse(text)):
-            if isinstance(node, ast.Call) and getattr(node.func, "attr", "") in BUTTONS:
+            if not isinstance(node, ast.Call):
+                continue
+            name = getattr(node.func, "attr", "")
+            if name in BUTTON_HELPER_LABELS:
+                label = helper_label(node, BUTTON_HELPER_LABELS[name])
+                assert isinstance(label, ast.Constant) and isinstance(label.value, str), (
+                    f"{path.name}:{node.lineno}: {name} control needs a literal inventory label")
+                labels.add(f"icon: {label.value}" if name == "_icon_button" else label.value)
+            if name in BUTTONS:
                 for keyword in node.keywords:
                     if (keyword.arg == "label" and isinstance(keyword.value, ast.Constant)
                             and isinstance(keyword.value.value, str)):
@@ -67,7 +104,7 @@ def native_buttons() -> set[str]:
 
 
 def test_every_native_button_is_accounted_for():
-    unaccounted = native_buttons() - set(WEB) - set(EXEMPT) - set(KNOWN_GAPS)
+    unaccounted = native_buttons() - set(WEB) - set(EXEMPT) - set(KNOWN_GAPS) - set(HELPER_GAPS)
     assert not unaccounted, ("native buttons with no web control or declared gap: "
                              + ", ".join(sorted(unaccounted)))
 
@@ -82,7 +119,20 @@ def test_mapped_web_controls_are_served():
 
 
 def test_a_closed_gap_is_not_still_listed_as_open():
-    assert not set(KNOWN_GAPS) & set(WEB), "delete closed gaps from KNOWN_GAPS"
+    assert not (KNOWN_GAPS.keys() | HELPER_GAPS.keys()) & WEB.keys(), "delete closed gaps"
+
+
+def test_native_button_helpers_are_scanned(tmp_path, monkeypatch):
+    source = tmp_path / "native.py"
+    source.write_text(
+        'from gi_lazy import Gtk\n'
+        'self._text_button("−10", "Seek back", self.seek)\n'
+        'self._icon_button("up", "Move up", "flat", self.move)\n'
+        'self._icon_button("close", tooltip="Remove", style_class="flat", callback=self.remove)\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setitem(globals(), "SRC", tmp_path)
+    assert native_buttons() == {"−10", "icon: Move up", "icon: Remove"}
 
 
 def test_modules_on_gi_lazy_are_still_scanned():
