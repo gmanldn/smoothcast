@@ -5,6 +5,12 @@ writes go to a temp file in the same directory, are fsynced, then renamed over
 the target, so a crash leaves the old or the new file and never a torn one.
 Reads never raise: a missing, corrupt, non-object or foreign-schema file reads
 as the default, so a bad file can never block start-up.
+
+Exemptions (#701; allowlist in tests/test_store.py): ``install_store`` (SQLite,
+``user_version``), ``exporters`` (user-owned export files via ``replace_bytes``),
+the HLS migration marker, the demo config and media/upload renames. Private JSON
+(room checkpoint etc.) reaches Store via ``cache_privacy.write_private_json_atomic``.
+``set_aside_notice()`` tells the user once at start-up about ``.corrupt``/``.future`` files.
 """
 from __future__ import annotations
 
@@ -32,6 +38,19 @@ def classify_error(exc: OSError) -> str:
 
 
 QUARANTINED: list[str] = []  # names of corrupt records set aside this run (#701)
+FUTURE_SET_ASIDE: list[str] = []  # names of newer-schema records set aside this run (#701)
+
+
+def set_aside_notice() -> str | None:
+    """One user-facing sentence for records set aside this run, or None (#701)."""
+    parts = []
+    if QUARANTINED:
+        parts.append("A damaged settings file was set aside and defaults were used: "
+                     + ", ".join(QUARANTINED[:3]))
+    if FUTURE_SET_ASIDE:
+        parts.append("A file saved by a newer SmoothCast was kept aside (.future) and defaults "
+                     "were used: " + ", ".join(FUTURE_SET_ASIDE[:3]))
+    return " ".join(parts) or None
 
 _PATH_LOCKS: dict[str, threading.RLock] = {}
 _PATH_LOCKS_GUARD = threading.Lock()
@@ -272,6 +291,8 @@ class Store:
     def _set_aside_future(self, found: Any) -> None:
         """Keep a newer-version file as ``.future`` so a later write cannot destroy it."""
         if quarantine(self.path, ".future"):
+            if self.path.name not in FUTURE_SET_ASIDE:
+                FUTURE_SET_ASIDE.append(self.path.name)
             try:
                 import errors
                 errors.record("app.store_future_schema",
