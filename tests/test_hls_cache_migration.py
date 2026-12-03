@@ -118,3 +118,19 @@ def test_copied_files_and_marker_are_owner_only(tmp_path):
     assert mig.migrate(source, target)["status"] == "migrated"
     for path in (target / "movie-abc.m3u8", target / mig.MARKER):
         assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+def test_copy_opens_destinations_in_binary_mode(tmp_path, monkeypatch):
+    # Windows text-mode fds would rewrite 0x0A/0x1A bytes in copied segments (#2400).
+    flags = []
+    real_open = os.open
+    monkeypatch.setattr(os, "O_BINARY", 0x8000, raising=False)
+
+    def spy(path, flag, *args, **kwargs):
+        flags.append(flag)
+        return real_open(path, flag & ~0x8000, *args, **kwargs)
+
+    source, target = tmp_path / "legacy", tmp_path / "target"
+    _seed(source)
+    monkeypatch.setattr(mig.os, "open", spy)
+    mig.migrate(source, target)
+    assert any(f & 0x8000 and f & os.O_EXCL for f in flags)
