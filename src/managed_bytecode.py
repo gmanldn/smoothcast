@@ -18,9 +18,19 @@ Two steps, both only for a process running from ``releases/<commit>``:
 
 ``install`` runs both once at startup. A flat install has no release root, so
 none of this touches a normal checkout.
+
+Every generation shares one prefix (#2352). CPython mirrors each source's
+absolute path under it, so app bytecode stays separate per
+``releases/<commit>`` while stdlib and system-package bytecode, identical for
+every generation, is compiled once instead of on each new build's first
+launch. :func:`prune_stale` later deletes the bytecode of generations that no
+longer exist, plus the per-commit directories of the older layout; it runs off
+the startup path because the first run after an upgrade can remove many files.
 """
 from __future__ import annotations
 
+import os
+import shutil
 import sys
 from pathlib import Path
 
@@ -81,9 +91,25 @@ def prune(release: Path) -> int:
     return removed
 
 
+def _is_commit(name: str) -> bool:
+    return len(name) == _COMMIT_LENGTH and set(name) <= _COMMIT_CHARS
+
+
+def _mirror(prefix: Path, directory: Path) -> Path:
+    """Where ``sys.pycache_prefix`` keeps bytecode for sources in *directory*.
+
+    Mirrors ``importlib``'s ``cache_from_source``: drop a Windows drive, strip
+    the leading separators, join the rest under the prefix.
+    """
+    head = str(directory)
+    if len(head) > 1 and head[1] == ":" and head[0] not in "\\/":
+        head = head[2:]
+    return Path(prefix) / head.lstrip("\\/")
+
+
 def redirect(cache_root: Path, release: Path) -> bool:
-    """Send this process's bytecode to ``<cache_root>/bytecode/<commit>``."""
-    prefix = Path(cache_root) / "bytecode" / Path(release).name
+    """Send this process's bytecode to the shared ``<cache_root>/bytecode``."""
+    prefix = Path(cache_root) / "bytecode"
     try:
         prefix.mkdir(parents=True, exist_ok=True)
         sys.pycache_prefix = str(prefix)
@@ -105,3 +131,40 @@ def install(app_file: str | Path, cache_root: Path) -> bool:
         return False
     prune(release)
     return redirect(cache_root, release)
+
+
+def prune_stale(app_file: str | Path, cache_root: Path) -> int:
+    """Delete bytecode of generations that are gone; returns directories removed.
+
+    Removes ``<prefix>/<mirrored releases>/<commit>`` when ``releases/<commit>``
+    no longer exists, and every legacy ``<prefix>/<commit>`` directory from the
+    per-generation layout. The running generation, every generation still on
+    disk (rollback targets included) and shared system bytecode are kept. Only
+    a staged generation prunes; best-effort, never raises.
+    """
+    release = release_root(app_file)
+    if release is None:
+        return 0
+    prefix = Path(cache_root) / "bytecode"
+    removed = 0
+    try:
+        stale = [entry for entry in prefix.iterdir() if _is_commit(entry.name)]
+    except OSError:
+        stale = []
+    mirrored = _mirror(prefix, release.parent)
+    try:
+        stale += [entry for entry in mirrored.iterdir()
+                  if _is_commit(entry.name) and entry.name != release.name
+                  and not (release.parent / entry.name).is_dir()]
+    except OSError:
+        pass
+    for entry in stale:
+        try:
+            if entry.is_symlink() or not entry.is_dir():
+                continue
+        except OSError:
+            continue
+        shutil.rmtree(entry, ignore_errors=True)
+        if not os.path.lexists(entry):
+            removed += 1
+    return removed
