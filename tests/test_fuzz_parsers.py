@@ -253,6 +253,15 @@ class NumericFieldFuzz(unittest.TestCase):
         key = "position" if action == "seek" else "volume"
         self.assertIsInstance(command_receipt.satisfied(action, arg, {key: observed}), bool)
 
+    @FUZZ
+    @given(HUGE_NUMBERS, HUGE_NUMBERS)
+    def test_bookmark_clean_skips_any_number_without_raising(self, position, created):
+        import bookmarks
+        good = {"fingerprint": "a" * 64, "name": "n", "media": "m", "position": 1, "created": 2}
+        bad = dict(good, position=position, created=created)
+        out = bookmarks.clean([bad, good])
+        self.assertIn(good | {"position": 1.0, "created": 2.0}, out)
+
 
 if __name__ == "__main__":
     unittest.main()
