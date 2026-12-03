@@ -16,11 +16,9 @@ from test_portal import PortalRig
 
 # Routes whose handler resolves identity/existence itself before the generic gate:
 # /api/session answers from the cookie alone (every paired session holds room:read),
-# a browser-source poll 404s an unknown source token, and GET /api/screens/{id} is
-# declared in the table but not served (405). None of them yields data to an
+# and a browser-source poll 404s an unknown source token. Neither yields data to an
 # anonymous caller; they are listed so a new exception must be added deliberately.
-HANDLER_CHECKED = {("/api/session", "get"), ("/api/browser-source/{id}/poll", "get"),
-                   ("/api/screens/{id}", "get")}
+HANDLER_CHECKED = {("/api/session", "get"), ("/api/browser-source/{id}/poll", "get")}
 GATED = sorted((path, method) for (path, method), cap in api_spec.ROUTE_CAPABILITIES.items()
                if cap is not None and (path, method) not in HANDLER_CHECKED)
 ALL_CAPS = {cap for cap in api_spec.ROUTE_CAPABILITIES.values() if cap is not None}
