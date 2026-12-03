@@ -125,6 +125,8 @@ class ErrorLog:
             details = exc_info if isinstance(exc_info, tuple) else sys.exc_info()
             detail = "".join(traceback.format_exception(*details))
             message = f"{message}\n{detail}"
+        # Non-UTF-8 filenames arrive as lone surrogates; never let logging raise.
+        message = message.encode("utf-8", "backslashreplace").decode("utf-8")
         if os.environ.get(FORMAT_ENV, "").strip().lower() == "jsonl":
             entry = log_jsonl.entry(stamp, message, trace_id, bool(exc_info), MAX_ENTRY_BYTES)
         else:
