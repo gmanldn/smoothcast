@@ -304,7 +304,7 @@ def refresh_in_background(fetch, book: Book | None = None) -> bool:
 
     # Bounded, cancellable pool work (ARCH-08): never a raw thread.
     runtime = task_runtime.shared()
-    if runtime.submit("network", runtime.scope(), run) is None:
+    if runtime.submit("network", runtime.scope(deadline=120.0), run) is None:
         _REFRESH_LOCK.release()
         return False
     return True
