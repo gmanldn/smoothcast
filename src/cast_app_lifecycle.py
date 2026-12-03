@@ -19,6 +19,7 @@ import error_log
 import paths
 import store
 import version
+import web_launch
 
 
 def _sample_developer_commands() -> None:
@@ -95,11 +96,40 @@ class AppLifecycleMixin:
         self._launch_window_mode = "show"  # one-shot: a later user launch presents
         if mode == "keep":
             return
+        if mode == "web" and (self.selftest or demo_mode.active()):
+            mode = "show"  # tests and demo never open a browser
+        if mode == "web" and not window.get_visible():
+            self._open_web_ui_when_ready(window)
+            return
         window.present(minimised=(mode == "minimise"))
         if mode == "minimise":
             # A minimised window may never map or paint, and the updater settles
             # a relaunch on this receipt, so do not wait for a first frame.
             self._publish_live_build()
+
+    def _open_web_ui_when_ready(self, window, waited: float = 0.0) -> None:
+        """Web-first launch (#2007): open the browser once the portal is bound.
+
+        The unpresented window still owns receivers and the portal. If the
+        portal does not come up in time, fall back to the native window.
+        """
+        # Nothing paints, so acknowledge the build now (as a minimised launch does).
+        if waited == 0.0:
+            self._publish_live_build()
+        url = web_launch.host_url(getattr(window, "_portal", None))
+        if url is not None:
+            web_launch.open_web_ui(url)
+            return
+        if waited >= web_launch.GIVE_UP_S:
+            error_log.log("Web UI unavailable; showing the native window",
+                          code="app.web_ui_unavailable")
+            window.present()
+            return
+        from gi.repository import GLib
+
+        step = web_launch.POLL_MS / 1000
+        GLib.timeout_add(web_launch.POLL_MS, self._guard_glib(
+            lambda: (self._open_web_ui_when_ready(window, waited + step), False)[1]))
 
     def _publish_live_build(self) -> None:
         """Publish this primary's loaded commit for the updater (idempotent)."""
