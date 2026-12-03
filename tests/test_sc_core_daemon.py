@@ -55,3 +55,67 @@ def test_handler_routes_playback_to_attached_owner_and_status_has_room():
         assert room["playback"]["status"] == "playing" and room["receiver"] == "fake"
     finally:
         core.stop()
+
+
+def _spawn_core(runtime_dir):
+    import os
+    import subprocess
+    from pathlib import Path
+
+    src = Path(daemon.__file__).resolve().parent
+    env = {**os.environ, "XDG_RUNTIME_DIR": str(runtime_dir), "PYTHONPATH": str(src)}
+    env.pop("DISPLAY", None)
+    env.pop("WAYLAND_DISPLAY", None)
+    return subprocess.Popen([sys.executable, str(src / "sc_core_daemon.py")], env=env,
+                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, text=True)
+
+
+def _await_status(path, proc, seconds=20.0):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        assert proc.poll() is None, proc.stderr.read()
+        try:
+            reply = transport.request(path, "status", timeout=1.0)
+            if reply.get("ok"):
+                return reply
+        except OSError:
+            pass
+        time.sleep(0.05)
+    raise AssertionError("core never answered status")
+
+
+def test_process_harness_duplicate_launch_refused_then_crash_leaves_recoverable_stale_socket():
+    import shutil
+    import signal as _signal
+    import tempfile
+
+    tmp_path = tempfile.mkdtemp(prefix="scc", dir="/tmp")  # short: AF_UNIX path limit
+    path = daemon.socket_path({"XDG_RUNTIME_DIR": tmp_path})
+    first = _spawn_core(tmp_path)
+    procs = [first]
+    try:
+        epoch = _await_status(path, first)["result"]["epoch"]
+        second = _spawn_core(tmp_path)
+        procs.append(second)
+        assert second.wait(20) == daemon.ALREADY_RUNNING
+        assert "already running" in second.stderr.read()
+        assert _await_status(path, first)["result"]["epoch"] == epoch  # owner untouched
+
+        first.send_signal(_signal.SIGKILL)  # crash: socket file is left behind
+        first.wait(10)
+        assert path.is_socket()
+        third = _spawn_core(tmp_path)
+        procs.append(third)
+        assert _await_status(path, third)["ok"]
+        third.send_signal(_signal.SIGTERM)
+        assert third.wait(20) == 0
+        assert not path.exists()
+    finally:
+        for proc in procs:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(10)
+            proc.stdout.close()
+            proc.stderr.close()
+        shutil.rmtree(tmp_path, ignore_errors=True)
