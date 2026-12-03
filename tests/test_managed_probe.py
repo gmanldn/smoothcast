@@ -20,6 +20,12 @@ pytestmark = pytest.mark.skipif(
 APP = "src/cast_control.py"
 
 
+@pytest.fixture(autouse=True)
+def _legacy_gtk_required(monkeypatch):
+    """Pre-existing tests exercise the legacy native-GTK opt-in; GTK-free ones delenv."""
+    monkeypatch.setenv("SMOOTHCAST_REQUIRE_GTK", "1")
+
+
 def generation(tmp_path: Path, *, with_venv: bool = False) -> Path:
     gen = tmp_path / "generation"
     (gen / "src").mkdir(parents=True)
@@ -45,7 +51,8 @@ def test_probe_rejects_generation_without_app_entry(tmp_path):
         assert mp.default_probe(gen) is False
 
 
-def test_probe_only_runs_import_only_checks(tmp_path):
+def test_probe_only_runs_import_only_checks(tmp_path, monkeypatch):
+    monkeypatch.setenv("SMOOTHCAST_REQUIRE_GTK", "1")
     calls = []
     gen = generation(tmp_path)
     with mock.patch.object(bootstrap, "check_tools", return_value=[]), \
@@ -131,3 +138,44 @@ def test_install_runtime_locates_the_install_owned_interpreter(tmp_path):
     python.parent.mkdir(parents=True)
     python.write_bytes(b"")
     assert mp.install_runtime(tmp_path) == python
+
+
+def test_probe_passes_without_gtk_when_gtk_optional(tmp_path, monkeypatch):
+    """A GTK-free machine must still pass the update health probe (#350, #961)."""
+    monkeypatch.delenv("SMOOTHCAST_REQUIRE_GTK", raising=False)
+    gen = generation(tmp_path)
+    calls = []
+    def works(_p, code, **_):
+        calls.append(code)
+        return code != bootstrap.GUI_CHECK
+    with mock.patch.object(bootstrap, "check_tools", return_value=[]), \
+         mock.patch.object(bootstrap, "python_ok", return_value=True), \
+         mock.patch.object(bootstrap, "works", side_effect=works):
+        assert mp.default_probe(gen) is True
+    assert bootstrap.GUI_CHECK not in calls
+
+
+def test_probe_still_requires_gtk_for_legacy_native_opt_in(tmp_path, monkeypatch):
+    monkeypatch.setenv("SMOOTHCAST_REQUIRE_GTK", "1")
+    gen = generation(tmp_path)
+    with mock.patch.object(bootstrap, "check_tools", return_value=[]), \
+         mock.patch.object(bootstrap, "python_ok", return_value=True), \
+         mock.patch.object(bootstrap, "works",
+                           side_effect=lambda _p, code, **_: code != bootstrap.GUI_CHECK):
+        assert mp.default_probe(gen) is False
+
+
+def test_linux_core_packages_exclude_gtk_unless_required(monkeypatch):
+    monkeypatch.delenv("SMOOTHCAST_REQUIRE_GTK", raising=False)
+    for manager in bootstrap.LINUX_PACKAGES:
+        assert not any("gi" in p or "gtk" in p or "adw" in p or "libadwaita" in p
+                       or "gobject" in p for p in bootstrap.linux_packages(manager))
+    monkeypatch.setenv("SMOOTHCAST_REQUIRE_GTK", "1")
+    assert bootstrap.linux_packages("apt-get") == bootstrap.LINUX_PACKAGES["apt-get"]
+
+
+def test_pick_runtime_accepts_gtk_free_python(monkeypatch):
+    monkeypatch.delenv("SMOOTHCAST_REQUIRE_GTK", raising=False)
+    with mock.patch.object(bootstrap, "python_ok", return_value=True), \
+         mock.patch.object(bootstrap, "works", return_value=False):
+        assert bootstrap.pick_runtime(["/usr/bin/python3"]) == Path("/usr/bin/python3")

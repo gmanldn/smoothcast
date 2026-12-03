@@ -1,10 +1,4 @@
 {
   "_doc": "Known-red tests (ARCH-12, #700). Entries only shrink; expired entries stop being excused. Fields: owner, ticket, expires (YYYY-MM-DD).",
-  "entries": {
-    "tests/test_portal_guest_ux.py::test_incoming_transfer_updates_reuse_rows_and_remove_only_finished_items": {
-      "owner": "portal/queue area agent (#1244)",
-      "ticket": 1244,
-      "expires": "2026-12-08"
-    }
-  }
+  "entries": {}
 }
