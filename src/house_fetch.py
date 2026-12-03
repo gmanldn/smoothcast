@@ -18,6 +18,7 @@ from urllib.parse import urlsplit
 
 import fingerprint
 import lan_guard
+import store
 
 CHUNK = 1024 * 1024
 TIMEOUT = 10.0
@@ -166,7 +167,10 @@ def fetch(url: str, key: str, dest_dir: Path, *, suffix: str = ".bin",
         raise FetchError("The copied file could not be read.") from exc
     if cancelled():
         raise FetchError("Cancelled.")
-    os.replace(part, final)
+    try:
+        store.promote_file(part, final, keep_source=True)
+    except OSError as exc:
+        raise FetchError("The copied file could not be saved.") from exc
     return final
 
 

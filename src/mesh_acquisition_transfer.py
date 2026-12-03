@@ -28,6 +28,7 @@ import time
 import mesh_acquisition_assignment as core
 import mesh_acquisition_rpc as wire
 import mesh_model
+import store
 import task_runtime
 
 TICKET_SECONDS = 900.0
@@ -227,7 +228,7 @@ def fetch(host: str, port: int, job: str, token: str, destination: Path, *,
                 digest.update(block)
         if digest.hexdigest() != expect_sha:
             raise TransferError("transferred content does not match its hash")
-        os.replace(part, destination)
+        store.promote_file(part, destination)
         return destination
     except TransferError:
         part.unlink(missing_ok=True)
