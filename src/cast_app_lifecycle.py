@@ -216,14 +216,6 @@ class AppLifecycleMixin:
         repo = pathlib.Path(__file__).resolve().parents[1]
         disk = version.read_checkout_version(repo / "src" / "version.py")
         disk_revision = version.read_checkout_revision(repo)
-        # The installed copy can remain unchanged after a pull in its source checkout.
-        source = version.registered_checkout(repo)
-        if source is not None:
-            candidate = version.read_checkout_version(source / "src" / "version.py")
-            candidate_revision = version.read_checkout_revision(source)
-            if (candidate is not None and disk is not None and candidate_revision
-                    and tuple(map(int, candidate.split("."))) > tuple(map(int, disk.split(".")))):
-                disk, disk_revision = candidate, candidate_revision
         stale_version = disk is not None and disk != version.__version__
         stale_revision = (self._run_revision is not None
                           and disk_revision is not None

@@ -136,32 +136,6 @@ def installation_root(app_root: Path) -> Path:
     return app_root.parent.parent if app_root.parent.name == "releases" else app_root
 
 
-def registered_checkout(repo: Path) -> Path | None:
-    """Locate an installer-recorded checkout for read-only update notices."""
-    marker = repo / "src" / ".smoothcast-source"
-    if marker.is_symlink() or not marker.is_file():
-        return None
-    try:
-        with marker.open("rb") as stream:
-            raw = stream.read(16385)
-        if len(raw) > 16384:
-            return None
-        value = json.loads(raw)
-        if not isinstance(value, str) or not Path(value).is_absolute():
-            return None
-        source = Path(value).resolve()
-        root = repo.resolve()
-        if (source == root or source in root.parents or root in source.parents
-                or not (source / ".git").exists()
-                or not (source / "setup" / "bootstrap.py").is_file()
-                or 'name = "smoothcast"' not in
-                (source / "pyproject.toml").read_text(encoding="utf-8")):
-            return None
-        return source
-    except (OSError, ValueError, RuntimeError):
-        return None
-
-
 def read_checkout_commit_date(repo: Path, revision: str | None = None) -> str | None:
     """Read a commit's committer date without Git, network or app mutation."""
     return commit_identity.read_checkout_commit_date(
