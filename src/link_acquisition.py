@@ -984,6 +984,8 @@ class CommandProvider:
             if process.stdout is not None:
                 process.stdout.close()
 
+    supports_frontier = True
+
     def acquire(self, source: Source, directory: Path, stage, progress, cancelled, frontier=None) -> Path:
         if not self.capabilities().get(source.kind):
             raise LinkError(503, guest_messages.LINK_DOWNLOADS_UNAVAILABLE)
@@ -1090,6 +1092,8 @@ class _Job:
     total: int | None = None
     rate: int | None = None
     measured_at: float = 0.0
+    playable: int = 0      # contiguous bytes from the start that are verified (torrents)
+    tail_ready: bool = False
     error: str = ""
     # Verified retained media (#590): byte size and SHA-256 taken before the first
     # queue dispatch. The file is found again by content, never by a stored name.
@@ -1483,6 +1487,13 @@ class LinkJobs:
                 setattr(job, key, value)
             self._revision += 1
 
+    def _frontier(self, job, playable, tail_ready):
+        if type(playable) is not int or not 0 <= playable <= MAX_BYTES or type(tail_ready) is not bool:
+            return
+        with self._lock:
+            if (job.playable, job.tail_ready) != (playable, tail_ready):
+                self._change(job, playable=playable, tail_ready=tail_ready)
+
     def _progress(self, job, received, total):
         if type(received) is not int or not 0 <= received <= MAX_BYTES:
             return
@@ -1538,8 +1549,10 @@ class LinkJobs:
                         directory = self.root / job.id
                     _reserve_cache_capacity(self.root)
                     directory.mkdir(mode=0o700)
+                    extra = ({"frontier": lambda n, tail: self._frontier(job, n, tail)}
+                             if getattr(self.provider, "supports_frontier", False) is True else {})
                     path = self.provider.acquire(job.source, directory, stage,
-                                                 lambda n, total: self._progress(job, n, total), cancelled)
+                                                 lambda n, total: self._progress(job, n, total), cancelled, **extra)
                     path = _safe_media(directory, Path(path))
                     stage("verifying")
                     self._change(job, size=path.stat().st_size, digest=_sha256(path, cancelled))
@@ -1610,6 +1623,7 @@ class LinkJobs:
         with self._lock:
             return [{"id": j.id, "kind": j.source.kind, "title": j.title, "stage": j.stage,
                      "received": j.received, "total": j.total, "rate": j.rate, "error": j.error,
+                     "playable": j.playable, "tail_ready": j.tail_ready,
                      "executor": "room host",
                      "can_cancel": bool(j.owner) and j.owner == owner and j.stage not in TERMINAL | {"queueing"},
                      "can_retry": bool(j.owner) and j.owner == owner and j.stage in {"failed", "cancelled"}}
