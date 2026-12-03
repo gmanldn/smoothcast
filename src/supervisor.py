@@ -67,6 +67,11 @@ class _Entry:
     next_retry: float = 0.0
     last_error: str = ""
     stuck_attempts: int = 0
+    start_timeout: float = 10.0
+    # True while an abandoned start() is still running on its helper thread; a
+    # restart is held back until it finishes and has been stopped (#2815).
+    start_inflight: bool = False
+    late_starts: int = 0
 
 
 @dataclass
@@ -77,17 +82,66 @@ class Supervisor:
     _services: dict = field(default_factory=dict)
 
     def add(self, name: str, service: Service, *, graceful: float = 1.0, hard: float = 3.0,
-            max_restarts: int = 5, stable_after: float = 60.0) -> None:
-        self._services[name] = _Entry(service, graceful, hard, max_restarts, stable_after)
+            max_restarts: int = 5, stable_after: float = 60.0,
+            start_timeout: float = 10.0) -> None:
+        self._services[name] = _Entry(service, graceful, hard, max_restarts, stable_after,
+                                      start_timeout=start_timeout)
 
     def start(self, name: str) -> str:
+        """Start within ``start_timeout`` seconds (<= 0 means unbounded).
+
+        A start that is still running at the deadline is abandoned: the service is
+        marked FAILED (retried with backoff once the straggler is done). Late-start
+        rule: if the abandoned start() later returns normally, the service is stopped
+        through its own ``stop()``, never left running unsupervised.
+        """
         entry = self._services[name]
-        try:
-            entry.service.start()
+        if entry.start_inflight:
+            return entry.state
+        if entry.start_timeout <= 0:
+            try:
+                entry.service.start()
+                entry.state, entry.last_error = RUNNING, ""
+                entry.started_at = self.clock()
+            except Exception as exc:  # noqa: BLE001 - a service failing to start is recorded and must not take the app down
+                self._fail(entry, exc)
+            return entry.state
+        lock = threading.Lock()
+        done = threading.Event()
+        box: dict = {"abandoned": False, "error": None}
+
+        def run() -> None:
+            try:
+                entry.service.start()
+            except Exception as exc:  # noqa: BLE001 - reported to the caller
+                box["error"] = exc
+            with lock:
+                late = box["abandoned"]
+                done.set()
+            if not late:
+                return
+            if box["error"] is None:
+                # Started after we gave up on it: nobody supervises this instance.
+                finished, err = bounded(entry.service.stop, entry.hard, name=f"late-stop-{name}")
+                entry.late_starts += 1
+                entry.last_error = ("start finished late; stopped" if finished and err is None
+                                    else "start finished late; stop failed")
+            entry.start_inflight = False
+
+        entry.start_inflight = True
+        threading.Thread(target=run, name=f"start-{name}", daemon=True).start()
+        done.wait(entry.start_timeout)
+        with lock:
+            if not done.is_set():
+                box["abandoned"] = True
+                self._fail(entry, f"start timed out after {entry.start_timeout:g}s")
+                return entry.state
+        entry.start_inflight = False
+        if box["error"] is not None:
+            self._fail(entry, box["error"])
+        else:
             entry.state, entry.last_error = RUNNING, ""
             entry.started_at = self.clock()
-        except Exception as exc:  # a service failing to start must not take the app down  # noqa: BLE001 - a service failing to start is recorded and must not take the app down
-            self._fail(entry, exc)
         return entry.state
 
     def _fail(self, entry: _Entry, exc: BaseException | str) -> None:
@@ -136,7 +190,7 @@ class Supervisor:
               and self.clock() >= entry.next_retry):
             self._retire(name, entry)
         elif (entry.state == FAILED and entry.restarts < entry.max_restarts
-              and self.clock() >= entry.next_retry):
+              and not entry.start_inflight and self.clock() >= entry.next_retry):
             entry.restarts += 1
             self.start(name)
 
