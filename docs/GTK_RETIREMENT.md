@@ -135,6 +135,12 @@ Status: SHIPPED = on develop; TARGET = not started.
    GTK probing); add `dbus-fast` to packaging. Retire `block_gui_launch.py` and the
    AGENTS.md "never launch the GUI" rule last.
 
+Step 2 progress (GTK-free services, all in `SERVICE_CORE`; no module has left
+`GTK_RUNTIME` yet because the window mixins still hold dialogs):
+- `portal_status_view.build(host, title=...)`: the portal `status` document
+  (was inline in `cast_portal._portal_handle`). Tested through `portal_dispatch`
+  with `gi` blocked in `tests/test_headless_portal_gi_free.py`.
+
 ## Open parity evidence before step 5
 
 - #2094 open items: per-series `language_overrides`, bookmark/speed/sleep UI polish,
