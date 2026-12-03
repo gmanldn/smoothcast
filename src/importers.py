@@ -19,6 +19,7 @@ from collections import defaultdict
 from collections.abc import Iterable
 import csv
 from dataclasses import dataclass, field
+import itertools
 import json
 import os
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -152,9 +153,11 @@ def parse_plex(path: Path) -> list[Record]:
         name = column[key]
         return str(row.get(name) or "").strip() if name else ""
     records: list[Record] = []
-    for row in reader:
-        if len(records) >= MAX_RECORDS:
-            break
+    try:
+        rows = list(itertools.islice(reader, MAX_RECORDS))
+    except csv.Error as exc:  # e.g. a field over the csv size limit
+        raise ImportError_(f"{path} is not a valid Plex CSV: {exc}") from exc
+    for row in rows:
         show = get(row, "show")
         kind = "episode" if show or get(row, "type").lower() == "episode" else "movie"
         count = get(row, "count").lower()
