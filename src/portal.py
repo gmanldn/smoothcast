@@ -3177,18 +3177,29 @@ $("loginForm").addEventListener("submit",async e=>{
   }catch(err){showError("error",err.message);if(window.scBootReady)window.scBootReady()}
   finally{loginButton.disabled=false}
 });
+// A fresh load that lands while an update restarts the portal retries behind the splash
+// (bounded, ~6.5s, inside the 8s splash watchdog) instead of showing the join panel (#2279).
+const SESSION_RESTORE_RETRY_MS=[500,1000,2000,3000];
 (()=>{
   async function restoreSession(){
-    try{
-      const response=await fetch("/api/session",{credentials:"same-origin",cache:"no-store"});
-      const data=await response.json();
+    for(let attempt=0;;attempt++){
+      let response=null,data=null;
+      try{
+        response=await fetch("/api/session",{credentials:"same-origin",cache:"no-store"});
+        if(response.status<500)data=await response.json();
+      }catch(_){if(response&&response.status<500)return false}
+      if(!data){
+        if(attempt>=SESSION_RESTORE_RETRY_MS.length)return false;
+        await new Promise(resolve=>setTimeout(resolve,SESSION_RESTORE_RETRY_MS[attempt]));
+        continue;
+      }
       if(reloadForChangedBuild(data))return true;
       if(!response.ok)return false;
       if(!data.ok||!data.csrf||!data.participant)return false;
       if(!matchingBuild(data))return true;
       enterRoom(data);
       return true;
-    }catch(_){return false}
+    }
   }
   restoreSession().then(restored=>{
     if(restored)return;
