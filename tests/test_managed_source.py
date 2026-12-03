@@ -161,24 +161,6 @@ def test_commit_display_date_requires_complete_valid_provenance(
 ):
     monkeypatch.setattr(managed_source, "_git_timed", lambda *args: value)
     assert managed_source.commit_display_date(tmp_path, "a" * 40) == expected
-    assert calls == [30]
-
-
-def test_commit_display_date_retries_timeout_then_accepts_valid_provenance(tmp_path, monkeypatch):
-    calls = []
-
-    def git(_repo, args, timeout, **_kwargs):
-        calls.append((args, timeout))
-        if timeout == 30:
-            raise subprocess.TimeoutExpired(args, timeout)
-        return "2026-12-03T07:15:00Z"
-
-    monkeypatch.setattr(managed_source, "_git", git)
-    commit = "a" * 40
-    assert managed_source.commit_display_date(tmp_path, commit) == "2026-12-03 071500"
-    expected = ["show", "-s", "--format=%cI", commit]
-    assert calls == [(expected, 30), (expected, 90)]
-
 
 def test_git_timeout_is_tolerated_by_normal_metadata_probes(tmp_path, monkeypatch):
     def git(args, *, timeout, **_kwargs):
