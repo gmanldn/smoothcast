@@ -192,6 +192,11 @@ tail, preserves original source ancestry, generates the next PATCH from the
 current develop tip and validates it. Publication uses the exact old head
 as a force-with-lease fence, then normal PR merge rules. It waits at a
 prepared head while merge eligibility is pending and skips genuine conflicts.
+A refused merge with a definitive terminal failure among required checks
+on the unchanged candidate is reported and preserved; the sweep may process
+the next ticket. Pending, missing, ambiguous or unreadable check status
+retains the current waiting behaviour. No check is waived and the failed PR
+keeps its label and head during that sweep; its next attempt is revalidated.
 There is no direct develop push, admin merge or automatic main promotion.
 
 Once the designated worker and label exist, native agents can submit with

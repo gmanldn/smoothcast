@@ -151,3 +151,60 @@ def test_sweep_rechecks_pressure_between_prs(monkeypatch):
 def test_pressure_without_getloadavg_is_portable(monkeypatch, tmp_path):
     monkeypatch.delattr(q.os, "getloadavg", raising=False)
     assert q.pressure(str(tmp_path / "missing"), disk=lambda p: type("U", (), {"free": 10 * 1024**3})) == ""
+
+@pytest.mark.parametrize("rows,expected", [
+    ([{"name": "lint", "bucket": "fail"}, {"name": "tests", "bucket": "pass"}], ["lint"]),
+    ([{"name": "tests", "bucket": "cancel"}], ["tests"]),
+    ([{"name": "lint", "bucket": "fail"}, {"name": "tests", "bucket": "pending"}], []),
+    ([{"name": "lint", "bucket": "fail"}, {"name": "unknown", "bucket": "other"}], []),
+    ([{"name": "tests", "bucket": "pass"}], []),
+    ([{"name": "tests", "bucket": "skipping"}], []),
+    ([{"bucket": "fail"}], []),
+    ([], []),
+])
+def test_terminal_required_check_classification(rows, expected):
+    assert q.terminal_check_failures(rows) == expected
+
+
+@pytest.mark.parametrize("changed,returncode,stderr,expected", [
+    (False, 0, "", ["lint"]),
+    (False, 1, "", ["lint"]),
+    (True, 0, "", []),
+    (False, 8, "", []),
+    (False, 1, "API error", []),
+])
+def test_required_check_observation_fences_candidate(monkeypatch, changed, returncode, stderr, expected):
+    candidate = "a" * 40
+    heads = iter((candidate, "b" * 40 if changed else candidate))
+    monkeypatch.setattr(q, "inspect", lambda n: {"headRefOid": next(heads)})
+    def run(args, **kwargs):
+        assert "--required" in args and "--json" in args
+        return subprocess.CompletedProcess(args, returncode,
+                                           '[{"name":"lint","bucket":"fail"}]', stderr)
+    monkeypatch.setattr(q.subprocess, "run", run)
+    assert q.required_check_failures(42, candidate) == expected
+
+
+@pytest.mark.parametrize("failed,expected", [(["lint"], [1, 2]), ([], [1])])
+def test_sweep_continues_after_terminal_failure_not_pending(monkeypatch, failed, expected, capsys):
+    base, candidate = "a" * 40, "b" * 40
+    branch = "sc/issue-42-work"
+    seen = []
+    monkeypatch.setattr(q, "pressure", lambda: "")
+    monkeypatch.setattr(q, "lease_acquire", lambda holder: True)
+    monkeypatch.setattr(q, "inspect", lambda n: {"headRefName": branch, "headRefOid": candidate})
+    monkeypatch.setattr(q, "refresh", lambda: base)
+    monkeypatch.setattr(q, "git", lambda *args: candidate)
+    monkeypatch.setattr(q, "prepare", lambda *args: candidate)
+    monkeypatch.setattr(q, "ancestor", lambda *args: False)
+    monkeypatch.setattr(q, "required_check_failures", lambda *args: failed)
+    def gh(*args):
+        if args[:2] == ("pr", "list"):
+            return '[{"number": 1}, {"number": 2}]'
+        assert args[:2] == ("pr", "merge")
+        seen.append(int(args[2]))
+        raise q.Refused("merge denied")
+    monkeypatch.setattr(q, "gh", gh)
+    assert q.sweep(True, 20, "host")
+    assert seen == expected
+    assert ("terminal required checks failed" if failed else "waiting for merge eligibility") in capsys.readouterr().out
