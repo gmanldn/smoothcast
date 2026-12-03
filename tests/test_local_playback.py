@@ -52,6 +52,24 @@ class LocalPlaybackTests(unittest.TestCase):
         self.assertNotEqual(stderr, local_playback.subprocess.DEVNULL)
         self.assertTrue((Path(self._cache.name) / local_playback.LOG_NAME).exists())
 
+    def test_dash_or_protocol_prefixed_names_are_passed_as_absolute_paths(self):
+        for name in ("-f", "concat:a|b", "-i evil"):
+            self.setUp()
+            self._start(name)
+            argv = self._popen_mock.call_args.args[0]
+            self.assertTrue(Path(argv[-1]).is_absolute(), argv)
+            self.assertFalse(argv[-1].startswith("-"))
+            self.tearDown()
+
+    def test_failure_reason_reads_only_a_bounded_log_tail(self):
+        proc = self._start()
+        (Path(self._cache.name) / local_playback.LOG_NAME).write_bytes(
+            b"x" * (5 * 1024 * 1024) + b"\nfinal error\n")
+        proc.poll.return_value = 2
+        reason = self.playback.failure_reason()
+        self.assertIn("final error", reason)
+        self.assertLess(len(reason), 20000)
+
     def test_failure_reason_reports_abnormal_exit_with_log_tail(self):
         proc = self._start()
         self.assertEqual(self.playback.failure_reason(), "")  # still running
@@ -96,12 +114,12 @@ class LocalPlaybackTests(unittest.TestCase):
         args = self._popen_mock.call_args.args[0]
         self.assertEqual(args[0], "/usr/bin/ffplay")
         self.assertIn("-loglevel", args)
-        self.assertIn("movie.mp4", args)
+        self.assertEqual(Path(args[-1]).name, "movie.mp4")
 
     def test_start_accepts_audio_only_queue_item(self):
         self._start("song.flac")
         args = self._popen_mock.call_args.args[0]
-        self.assertEqual(args[-1], "song.flac")
+        self.assertEqual(Path(args[-1]).name, "song.flac")
 
     def test_start_rejects_missing_file(self):
         patcher = mock.patch.object(media_tools.shutil, "which", return_value="/usr/bin/ffplay")

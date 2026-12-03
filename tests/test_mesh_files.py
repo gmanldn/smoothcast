@@ -632,3 +632,13 @@ def test_proxy_host_header_is_well_formed(url, host_header, monkeypatch):
                                  lambda _k: None, connect=Connection)
     proxy._open(url, "qh:" + "b" * 32, None, False)
     assert seen["Host"] == host_header
+
+
+@pytest.mark.parametrize("suffix", ["\n", "?x=1", "/../x", "%00", "\x00", "\ud800", "٣" * 32,
+                                    "A" * 32, "a" * 31, "a" * 33])
+def test_key_from_path_rejects_hostile_keys(suffix):
+    good = "qh:" + "a" * 32
+    assert mesh_files.key_from_path("/mesh/file/" + good) == good
+    hostile = good + suffix if len(suffix) < 5 else "qh:" + suffix
+    assert mesh_files.key_from_path("/mesh/file/" + hostile) is None
+    assert mesh_files.key_from_path("/mesh/other/" + good) is None

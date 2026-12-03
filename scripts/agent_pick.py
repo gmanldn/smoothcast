@@ -97,8 +97,27 @@ def fetch_issues() -> list[dict]:
                          capture_output=True, text=True, check=False)
     if out.returncode:
         raise SystemExit(f"gh issue list failed: {out.stderr.strip()[:200]}")
-    rows = json.loads(out.stdout or "[]")
-    return [{**row, "labels": [label["name"] for label in row.get("labels", [])]} for row in rows]
+    return normalize_issues(out.stdout)
+
+
+def normalize_issues(text: str) -> list[dict]:
+    """Parse ``gh issue list`` JSON defensively: drop rows that are not usable issues."""
+    try:
+        rows = json.loads(text or "[]")
+    except ValueError:
+        raise SystemExit("gh issue list returned invalid JSON") from None
+    if not isinstance(rows, list):
+        raise SystemExit("gh issue list returned an unexpected payload")
+    issues = []
+    for row in rows:
+        number = row.get("number") if isinstance(row, dict) else None
+        if not isinstance(number, int) or isinstance(number, bool):
+            continue
+        labels = [label["name"] for label in row.get("labels") or []
+                  if isinstance(label, dict) and isinstance(label.get("name"), str)]
+        issues.append({**row, "title": str(row.get("title") or ""), "body": str(row.get("body") or ""),
+                       "labels": labels})
+    return issues
 
 
 def recent_landed() -> set[int]:

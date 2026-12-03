@@ -42,3 +42,19 @@ def test_working_directory_does_not_move_user_data(win, tmp_path, monkeypatch):
     before = paths.config_dir()
     monkeypatch.chdir(tmp_path)
     assert paths.config_dir() == before
+
+
+def test_install_state_and_hls_cache_are_outside_install_tree(win, tmp_path):
+    home = tmp_path / "Zoë Müller"
+    for d in (paths.install_state_dir(), paths.hls_cache_dir(home)):
+        assert INSTALL not in (d, *d.parents)
+    assert "Zoë Müller" in paths.install_state_dir().parts
+
+
+def test_default_error_log_lives_in_the_profile_not_the_install_tree(win, monkeypatch):
+    import error_log
+
+    monkeypatch.setattr(error_log.ErrorLog, "_ensure_parent", lambda self: None)
+    path = error_log.ErrorLog()._path
+    assert INSTALL not in (path, *path.parents)
+    assert path.parent == paths.config_dir() and "Zoë Müller" in path.parts

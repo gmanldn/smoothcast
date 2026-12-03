@@ -155,3 +155,28 @@ def test_publisher_accepts_legacy_and_new_snapshots():
     assert ring["snapshots"] == [old, entry]
     assert publisher.valid_snapshot(entry)
     assert not publisher.valid_snapshot(dict(entry, command_timing=dict(command, hostname="private")))
+
+
+def test_read_rejects_hostile_documents(tmp_path):
+    import json as _json
+    import developer_command_telemetry as dct
+    db = tmp_path / "smoothcast.db"
+    (tmp_path / "developer-telemetry.enabled").write_text("")
+    path = tmp_path / dct.NAME
+    sha = "a" * 40
+    now = 1_000_000
+    good = {"_schema": 1, "observed_at": now, "build_sha": sha, "traces": []}
+    hostile = [
+        b"[" * 100000, b"\xff\xfe", b"{", b"NaN", b'{"_schema": true}',
+        _json.dumps({**good, "observed_at": float(now)}).encode(),
+        _json.dumps({**good, "observed_at": True}).encode(),
+        _json.dumps({**good, "observed_at": 10**400}).encode(),
+        _json.dumps({**good, "traces": [None]}).encode(),
+        _json.dumps({**good, "traces": [{"id": ["x"], "started_at": now, "stages": [{"stage": [], "elapsed_ms": 1}]}]}).encode(),
+        b" " * (dct.MAX_BYTES + 1),
+    ]
+    for raw in hostile:
+        path.write_bytes(raw)
+        assert dct.read(db, now) is None, raw[:40]
+    path.write_bytes(_json.dumps(good).encode())
+    assert dct.read(db, now) == {k: v for k, v in good.items() if k != "_schema"}

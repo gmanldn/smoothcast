@@ -332,6 +332,29 @@ def monitor_summary(profile: str, gain_db: float,
     return chain, hint
 
 
+def _finite_speed(speed: float) -> float:
+    """Playback speed bounded like ``atempo_filters`` (NaN means normal speed)."""
+    speed = float(speed)
+    if speed != speed:
+        return 1.0
+    return min(max(0.05, speed), 100.0)
+
+
+def _finite_offset(offset: float, duration: float) -> float:
+    """Seek offset that is finite, >= 0 and (when known) inside the media.
+
+    ``-ss inf``/``nan`` or a receiver seek to infinity must never be emitted,
+    including when the duration is unknown (0).
+    """
+    offset = float(offset)
+    if not math.isfinite(offset):
+        offset = 0.0 if offset != offset or offset < 0 else float("inf")
+    offset = max(0.0, offset)
+    if duration and duration > 0:
+        return min(offset, max(0.0, duration - 1.0))
+    return 0.0 if math.isinf(offset) else offset
+
+
 def atempo_filters(speed: float) -> list:
     """Build one or more ffmpeg ``atempo`` filters for a playback speed.
 
@@ -2249,7 +2272,8 @@ class Session:
         audio_delay_ms = audio_delay.normalize(audio_delay_ms)
         # Detect an unusable source address before spawning encoder/server jobs.
         local_ip = host_ip(device_ip)
-        speed = max(0.05, float(speed))
+        speed = _finite_speed(speed)
+        offset = _finite_offset(offset, media.duration)
         rotation = normalize_rotation(rotation)
         aspect_mode = aspect_override.normalize(aspect_mode)
         cache_privacy.ensure_private_directory(ROOT)
@@ -2862,7 +2886,7 @@ class Session:
         # A previously watched file must resume on the TV, not merely report
         # its old position in the GUI. Fail the direct attempt if the receiver
         # cannot seek, so the caller can recover using an offset transcoder.
-        offset = min(max(0.0, float(offset)), max(0.0, media.duration - 1.0)) if media.duration else max(0.0, float(offset))
+        offset = _finite_offset(offset, media.duration)
         if offset > 0.0:
             ok, message = castctl.seek(device, offset)
             if not ok:

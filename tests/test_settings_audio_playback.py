@@ -89,3 +89,11 @@ def test_window_settings_validate_and_default():
     })
     assert invalid == st.WindowSettings()
     assert st.WindowSettings.from_config({"window_width": True}) == st.WindowSettings()
+
+
+def test_shuffle_seed_falls_back_when_corrupt_and_is_bounded():
+    assert st.PlaybackSettings.from_config({}).shuffle_seed == 1
+    for bad in ("x", None, True, float("nan")):
+        assert st.PlaybackSettings.from_config({"shuffle_seed": bad}).shuffle_seed == 1
+    assert st.PlaybackSettings.from_config({"shuffle_seed": 77}).shuffle_seed == 77
+    assert st.PlaybackSettings.from_config({"shuffle_seed": 10**9}).shuffle_seed == 9999

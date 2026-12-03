@@ -309,7 +309,7 @@ class LifecycleController(LifecycleActionsController):
         if len(w.queue) < 2:
             w.toast("Nothing to shuffle")
             return
-        seed = int(w.cfg.get("shuffle_seed", 1)) % 9999 + 1
+        seed = settings.PlaybackSettings.from_config(w.cfg).shuffle_seed % 9999 + 1
         w.cfg["shuffle_seed"] = seed
         save_config(w.cfg)
         w.queue = playback_state.shuffle_order(w.queue, seed)
