@@ -172,3 +172,26 @@ def test_parse_year_and_title():
     assert media_names.parse_year("2001 A Space Odyssey 1968.mkv") == 1968
     assert media_names.parse_year("noyear.mkv") is None
     assert media_names.clean_title("Movie.Name.2019.1080p.BluRay.x264.mkv") == "Movie Name"
+
+
+@pytest.mark.parametrize("key", ["\ud800", "a\x00b", "x" * 100000, "", b"k", None, 7])
+def test_hostile_keys_resolve_to_none_never_raise(tmp_path, key):
+    idx, _f, lib = make(tmp_path)
+    (lib / "a.mkv").write_bytes(b"x" * 50)
+    idx.scan_all()
+    assert idx.entry(key) is None
+    assert idx.resolve_path(key) is None
+    assert idx.revalidate(key) is None
+
+
+@pytest.mark.parametrize("rel", ["a\x00b", "../outside.mkv", "/etc/passwd", ""])
+def test_hostile_stored_rel_path_is_not_resolved(tmp_path, rel):
+    idx, _f, lib = make(tmp_path)
+    (lib / "a.mkv").write_bytes(b"x" * 50)
+    (tmp_path / "outside.mkv").write_bytes(b"y" * 50)
+    idx.scan_all()
+    key = idx._conn.execute("SELECT content_key FROM entries").fetchone()[0]
+    assert idx.resolve_path(key) == (lib / "a.mkv").resolve()
+    idx._conn.execute("UPDATE entries SET rel_path=? WHERE content_key=?", (rel, key))
+    assert idx.resolve_path(key) is None
+    assert idx.revalidate(key) is None
