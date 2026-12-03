@@ -236,3 +236,15 @@ def test_direct_stop_only_targets_the_confirmed_receiver_media(
     session.stop.assert_called_once_with(
         "TV", send_stop=expected_remote_stop,
     )
+
+
+def test_stop_external_playback_without_session_is_acknowledged():
+    window = make_window(True)
+    window.external = True
+    window.session = None
+    window.stop_stream()
+
+    window.toast.assert_called_once_with(
+        "External playback is not controlled by SmoothCast", error=True)
+    window._refresh_controls.assert_called_once()
+    assert window.jobs == []
