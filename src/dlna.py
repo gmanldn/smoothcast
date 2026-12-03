@@ -14,7 +14,6 @@ from dataclasses import dataclass
 import hashlib
 from http.client import HTTPConnection, HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-import ipaddress
 import logging
 import math
 import os
@@ -34,6 +33,7 @@ import xml.etree.ElementTree as ET
 from xml.sax.saxutils import escape
 
 import command_trace
+import egress
 import errors
 import audio_copy
 import audio_delay
@@ -129,14 +129,12 @@ class Renderer:
 
 
 def _private_host(host: str) -> bool:
-    try:
-        ip = ipaddress.IPv4Address(host)
-    except ipaddress.AddressValueError:
-        return False
-    return ip.is_private and not (
-        ip.is_loopback or ip.is_unspecified or ip.is_link_local
-        or ip.is_multicast or ip.is_reserved
-    )
+    """Renderer hosts are strict RFC 1918 IPv4 literals (shared egress predicate, #2890).
+
+    The previous ``is_private`` test also admitted documentation, benchmark and
+    other special-purpose ranges that are not a home LAN.
+    """
+    return egress.is_rfc1918(host)
 
 
 def _url(url: str, *, expected_host: str = "") -> tuple[str, int, str]:

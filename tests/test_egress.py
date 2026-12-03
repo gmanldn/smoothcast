@@ -167,17 +167,17 @@ UNMIGRATED_REASONS = {
     "mesh_http.py": "peers are numeric LAN literals gated by mesh_model.is_lan_address (shared egress predicate); no names, no redirects followed",
     "mesh_acquisition_transfer.py": "worker endpoint is a numeric LAN literal gated by mesh_model.is_lan_address (shared predicate); no redirects followed",
     "mesh_transport.py": "pinned-certificate native peers; endpoint restricted by egress.is_rfc1918, no redirects",
-    "cast_discovery.py": "not yet audited for #2890; remaining unit tracked on the ticket (no claim of safety made here)",
-    "dlna.py": "not yet audited for #2890; remaining unit tracked on the ticket (no claim of safety made here)",
-    "cli.py": "not yet audited for #2890; remaining unit tracked on the ticket (no claim of safety made here)",
-    "exporters.py": "not yet audited for #2890; remaining unit tracked on the ticket (no claim of safety made here)",
-    "magnet_sources.py": "not yet audited for #2890; remaining unit tracked on the ticket (no claim of safety made here)",
-    "portal.py": "not yet audited for #2890; remaining unit tracked on the ticket (no claim of safety made here)",
-    "network_routes.py": "not yet audited for #2890; remaining unit tracked on the ticket (no claim of safety made here)",
-    "server.py": "not yet audited for #2890; remaining unit tracked on the ticket (no claim of safety made here)",
-    "streamer.py": "not yet audited for #2890; remaining unit tracked on the ticket (no claim of safety made here)",
+    "cast_discovery.py": "mDNS/zeroconf browse only; discovers devices and opens no URL or HTTP connection (audited #2890)",
+    "dlna.py": "renderer URLs must be strict RFC 1918 IPv4 literals (egress.is_rfc1918), http only, no credentials, host pinned to the SSDP sender, http.client follows no redirects",
+    "cli.py": "offline engine checks and local commands; opens no sockets and fetches no URL (audited #2890)",
+    "exporters.py": "parses and writes local playlist files; file: locations are paths, nothing is fetched (audited #2890)",
+    "magnet_sources.py": "static catalogue/tracker settings page; the browser fetches only same-origin settings, the server fetches nothing (audited #2890)",
+    "portal.py": "inbound HTTP server and mDNS advertisement only; urlsplit parses the request path or Origin and makes no outbound connection (audited #2890)",
+    "network_routes.py": "diagnostics: UDP route probe and TCP connect only to a validated RFC 1918 Cast receiver; HLS health urlopen is fixed 127.0.0.1 with a numeric port, no user URL",
+    "server.py": "local HLS file server; inbound only, urlsplit used for path parsing and nothing is fetched (audited #2890)",
+    "streamer.py": "only HTTPConnection is a health probe of the fixed 127.0.0.1 HLS port (int); no user URL",
     "link_acquisition.py": "sandboxed worker with its own link_egress policy (#588)",
-    "mesh_service.py": "not yet audited for #2890; remaining unit tracked on the ticket (no claim of safety made here)",
+    "mesh_service.py": "inbound qualified-worker service on the trusted mesh; opens no outbound URL (audited #2890)",
 }
 MIGRATED = {"house_fetch.py", "mesh_files.py", "mesh_library.py", "lan_guard.py", "mesh_model.py", "link_egress.py"}
 
@@ -191,3 +191,19 @@ def test_every_fetcher_is_migrated_or_documented():
     unknown = openers - MIGRATED - set(UNMIGRATED_REASONS) - {"egress.py"}
     assert not unknown, f"network-opening modules need egress.check_url or a reason: {sorted(unknown)}"
     assert all(len(r) > 20 for r in UNMIGRATED_REASONS.values())
+
+
+def test_dlna_renderer_hosts_are_strict_rfc1918():
+    import dlna
+    for ok in ("10.1.2.3", "172.16.0.9", "192.168.1.20"):
+        assert dlna._url(f"http://{ok}:49152/d.xml", expected_host=ok)[0] == ok
+    for bad in ("127.0.0.1", "169.254.1.10", "100.64.0.1", "198.18.0.1", "192.0.2.5", "8.8.8.8",
+                "239.0.0.1", "0.0.0.0", "peer.local"):
+        with pytest.raises(dlna.DlnaError):
+            dlna._url(f"http://{bad}/d.xml")
+    with pytest.raises(dlna.DlnaError):
+        dlna._url("http://192.168.1.20@10.0.0.1/")
+    with pytest.raises(dlna.DlnaError):
+        dlna._url("https://192.168.1.20/d.xml")
+    with pytest.raises(dlna.DlnaError):
+        dlna._url("http://192.168.1.20/d.xml", expected_host="192.168.1.21")
