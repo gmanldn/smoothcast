@@ -6,6 +6,7 @@ network, TV receivers, user config or a real process.
 from __future__ import annotations
 
 import ast
+import json
 from pathlib import Path
 import sys
 from types import SimpleNamespace
@@ -202,3 +203,20 @@ def test_new_window_repeats_restart_warning_without_spamming_existing_window():
     assert first._installed_version_stale is True
     assert replacement._installed_version_stale is True
     assert "bbbbbbbb" in replacement.update_notice
+
+
+def test_installed_copy_ignores_recorded_checkout_marker(tmp_path):
+    """#3057: a recorded local checkout must never produce an 'Available local' notice."""
+    decoy = tmp_path / "decoy"
+    (decoy / "src").mkdir(parents=True)
+    (decoy / "src" / "version.py").write_text('__version__ = "9.9.9"\n')
+    installed = tmp_path / "installed"
+    (installed / "src").mkdir(parents=True)
+    (installed / "src" / "version.py").write_text(f'__version__ = "{version.__version__}"\n')
+    (installed / "src" / ".smoothcast-source").write_text(json.dumps(str(decoy)))
+    fn = handler()
+    fn.__globals__["__file__"] = str(installed / "src" / "cast_app_lifecycle.py")
+    app = SimpleNamespace(_run_revision=None, _noticed_runtime_key=None)
+    window, messages = fake_window()
+    fn(app, window)
+    assert messages == [] and window.update_notice is None

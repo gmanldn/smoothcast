@@ -728,6 +728,22 @@ def ensure_venv(python: Path, env: dict[str, str], *,
                     ) from restore_error
             raise
 
+def reconcile_managed_reference(root: Path | None = None) -> str:
+    """Retire a stale managed-generation reference so the fresh install runs (#3106)."""
+    import managed_activation
+    root = ROOT if root is None else root
+    try:
+        outcome = managed_activation.reconcile_install(root)
+    except (managed_activation.ActivationError, OSError) as exc:
+        say(f"Managed generation reference not reconciled ({exc}); launch will prefer this install.")
+        return "failed"
+    if outcome == "retired":
+        say("Retired the older managed generation; the next launch runs this install.")
+    elif outcome == "busy":
+        say("An update is switching generations; this install will still take precedence at launch.")
+    return outcome
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Bootstrap SmoothCast from Python 3.10+")
     parser.add_argument("--target", choices=("linux", "macos", "windows"), required=True)
@@ -809,6 +825,7 @@ def main(argv: list[str] | None = None) -> int:
         say(f"Verified Python/{'GTK4/libadwaita/' if gtk_required() else ''}catt/FFmpeg (GTK optional): {isolated}")
         if not args.check:
             initialize_install_state(isolated, env)
+            reconcile_managed_reference()
             say(f"Installed. Launch with: {isolated} {ROOT / 'sc.py'}")
         if args.target == "linux" and not args.check and not args.no_shortcuts and not (ROOT / ".git").exists():
             try:       # best effort: self-update every ~10 min while the node runs (#626)
