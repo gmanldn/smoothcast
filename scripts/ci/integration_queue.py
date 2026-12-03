@@ -190,6 +190,34 @@ def refresh():
     return identity(git("rev-parse", "origin/develop"))
 
 
+def refresh_ticket(branch, head):
+    """Fetch both immutable inputs in one atomic ref transaction.
+
+    Use an isolated ref, not FETCH_HEAD (which contains multiple entries).
+    Never accept a ticket that moved since the authoritative PR observation.
+    """
+    if not BRANCH.fullmatch(branch):
+        raise Refused("not a managed ticket branch")
+    identity(head)
+    ticket_ref = "refs/sc-integration/candidate"
+    git("fetch", "--atomic", "--no-tags", "origin",
+        "+refs/heads/develop:refs/remotes/origin/develop",
+        f"+refs/heads/{branch}:{ticket_ref}")
+    if identity(git("rev-parse", ticket_ref)) != head:
+        raise Refused("ticket head changed during fetch")
+    return identity(git("rev-parse", "origin/develop"))
+
+
+def remote_base():
+    """Read the remote tip without negotiating/downloading Git objects."""
+    rows = git("ls-remote", "--exit-code", "--refs", "origin",
+               "refs/heads/develop").splitlines()
+    fields = rows[0].split() if len(rows) == 1 else []
+    if len(fields) != 2 or fields[1] != "refs/heads/develop":
+        raise Refused("cannot establish remote develop identity")
+    return identity(fields[0])
+
+
 def require_lease(holder):
     if not holder or not lease_acquire(holder):
         raise LeaseLost("integration lease unavailable; stop this sweep")
@@ -237,26 +265,23 @@ def integrate(number, apply, holder=None):
         require_lease(holder)
     row = inspect(number)
     branch, head = row["headRefName"], row["headRefOid"]
-    base = refresh()
-    git("fetch", "--no-tags", "origin", f"refs/heads/{branch}")
-    if git("rev-parse", "FETCH_HEAD") != head:
-        raise Refused("ticket head changed during fetch")
+    base = refresh_ticket(branch, head)
     candidate = prepare(base, head, branch)
     if not apply:
         print(f"PR #{number}: candidate {candidate[:12]} (dry run)", flush=True)
         return True
-    if inspect(number)["headRefOid"] != head:
-        raise Refused("PR head changed before publication; preserve branch")
-    if refresh() != base:
-        raise StaleBase("develop advanced before publication")
     if candidate != head:
+        if inspect(number)["headRefOid"] != head:
+            raise Refused("PR head changed before publication; preserve branch")
+        if remote_base() != base:
+            raise StaleBase("develop advanced before publication")
         # Object preparation and remote inspection may outlive the lease.
         require_lease(holder)
         git("push", f"--force-with-lease=refs/heads/{branch}:{head}",
             "origin", f"{candidate}:refs/heads/{branch}")
     if inspect(number)["headRefOid"] != candidate:
         raise Refused("PR head changed or publication not yet visible; preserve branch")
-    if refresh() != base:
+    if remote_base() != base:
         raise StaleBase("develop advanced before merge")
     # No --auto or --admin: only this lane requests the immediate merge.
     # Pending mandatory checks retain this exact head for the next sweep.

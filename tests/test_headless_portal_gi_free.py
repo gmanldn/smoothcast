@@ -35,6 +35,8 @@ sys.path.insert(0, sys.argv[1])
 
 import portal
 import portal_host_ops
+import portal_library_attach
+import portal_update_runner
 import portal_dispatch  # noqa: F401 - host dispatch used by every portal command
 import portal_host_receivers  # noqa: F401
 import portal_service  # noqa: F401
@@ -110,6 +112,31 @@ else:
 
 target = portal_dispatch.dispatch(owner, "upload_target", {}, scheduler=ImmediateScheduler())
 assert target["receiver"] == "Den TV" and len(target["target_id"]) == 64 and not target["active"]
+
+import pathlib
+import tempfile
+
+with tempfile.TemporaryDirectory() as tmp:
+    root = pathlib.Path(tmp)
+    # An installed tree without setup/ cannot bootstrap: honest "unavailable", never git.
+    runner = portal_update_runner.build_runner({}, root=root, busy=lambda: False,
+                                               quit_app=lambda: None)
+    assert runner.snapshot()["can_update"] is False
+    (root / ".git").mkdir()
+    checkout = portal_update_runner.build_runner({}, root=root, busy=lambda: False,
+                                                 quit_app=lambda: None)
+    assert type(checkout).__name__ == "UpdateRunner", type(checkout)
+
+
+class Srv:
+    library_replication = None
+
+
+handles = portal_library_attach.LibraryHandles()
+srv = Srv()
+portal_library_attach.ensure_indexer({"library_indexer": False}, srv, handles, [],
+                                     busy=lambda: False)
+assert handles.indexer is None and not hasattr(srv, "library_search")
 
 seen = []
 server = portal._PortalHTTPServer(("127.0.0.1", 0), "123456",
