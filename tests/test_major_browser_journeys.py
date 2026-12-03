@@ -359,3 +359,31 @@ def test_searching_for_something_missing_says_so_and_clearing_resets_find():
             ann.assert_clean()
     finally:
         room.close()
+
+
+def test_screens_pane_lists_a_connected_screen_and_returns_to_empty_when_it_leaves():
+    room = Room(TRACKS[:2])
+    shown: list[dict] = []
+    room.server.screens.snapshot = lambda: list(shown)
+    try:
+        with chromium() as browser:
+            ann = Guest(browser, room, "Ann", (1280, 900))
+            ann.open("screensPanel")
+            ann.page.locator("#screensList .empty").wait_for(state="visible")
+            shown.append({"id": "tv1", "name": "Lounge TV", "video": True, "ready": True,
+                          "state": "idle", "item": None, "title": "", "duration": 0,
+                          "position": 0, "mode": "direct", "error": ""})
+            room.app._changed()
+            ann.page.locator("#screensCount").filter(has_text="1 connected").wait_for(timeout=8000)
+            row = ann.page.locator("#screensList li").filter(has_text="Lounge TV")
+            row.wait_for(timeout=8000)
+            assert row.locator("button[aria-label='Stop playback on Lounge TV']").is_disabled()
+            shown.clear()
+            room.app.volume += 1  # a status change is what makes pages refetch the screens
+            room.app._changed()
+            ann.page.locator("#screensList .empty").wait_for(timeout=8000)
+            assert ann.page.locator("#screensCount").inner_text().strip() == ""
+            assert room.app.queue == TRACKS[:2], "browsing Screens must not edit Up Next"
+            ann.assert_clean()
+    finally:
+        room.close()
