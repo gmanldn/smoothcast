@@ -33,7 +33,7 @@ def _headless(args: list[str]) -> bool:
     return (os.environ.get("SMOOTHCAST_TEST_CONTEXT") == "1"
             or "--self-test" in args
             or args in (["--version"], ["-V"])
-            or args[:1] in (["--diagnostics"], ["--link-check"]))
+            or args[:1] in (["--diagnostics"], ["--link-check"], ["--core"]))
 
 
 def _bootstrap(target: str, *, portable: bool = False, in_place: bool = False) -> int:
