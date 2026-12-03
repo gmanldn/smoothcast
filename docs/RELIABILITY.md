@@ -34,6 +34,17 @@ release qualification dashboard (#59): bounded sample count, outcome/protocol/
 mode counts, and medians for confirmed-PLAYING latency and observed stall
 ratio. It contains no per-session rows or receiver/media identifiers.
 
+## Mesh transfer benchmark
+
+`scripts/ci/bench_mesh_transfers.py` runs seeded loopback scenarios (no real
+LAN, receiver or GTK). Verify runs a bounded smoke
+(`--size 64k --drop-first-upload`) on every change to check the fault
+invariants: exact digest, zero corrupt bytes, no leaked slots, files or FDs.
+The manual/weekly `mesh-transfer-perf.yml` workflow uploads a full
+runner-labelled JSON report. Use `--baseline` with `--tolerance` for
+regressions and `--explain REPORT` for a redacted bottleneck summary.
+Physical 1GbE or Wi-Fi 6 runs are optional and unverified until dated.
+
 ## Fake receiver benchmark
 
 Every Verify run measures seven loopback CASTV2 commands from dispatch until
