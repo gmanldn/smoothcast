@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import sqlite3
 import time
+from typing import Any
 
 MAX_ORIGINS = 16
 MAX_ENTRIES_PER_ORIGIN = 200_000
@@ -46,6 +47,13 @@ CREATE TRIGGER IF NOT EXISTS rentries_ad AFTER DELETE ON rentries BEGIN
   INSERT INTO rentries_tri(rentries_tri,rowid,sort_title) VALUES('delete',old.rowid,old.sort_title);
 END;
 """
+
+
+def _text(value: Any) -> Any:
+    """Peers send JSON text that may hold lone surrogates; sqlite cannot bind those."""
+    if isinstance(value, str):
+        return value.encode("utf-8", "replace").decode("utf-8")
+    return value
 
 
 class ReplicaStore:
@@ -106,10 +114,10 @@ class ReplicaStore:
                 if oldest:
                     self.delete_origin(oldest[0])
             self.conn.execute("INSERT INTO origins(origin_id,name,last_seen_at) VALUES(?,?,?)",
-                              (origin_id, name[:80], now))
+                              (origin_id, _text(name)[:80], now))
         else:
             self.conn.execute("UPDATE origins SET name=?, last_seen_at=? WHERE origin_id=?",
-                              (name[:80] or "", now, origin_id))
+                              (_text(name)[:80] or "", now, origin_id))
         self.conn.commit()
 
     def set_state(self, origin_id: str, state: str) -> None:
@@ -145,7 +153,7 @@ class ReplicaStore:
             "SELECT COUNT(*) FROM rentries WHERE origin_id=?", (origin_id,)).fetchone()[0])
 
     def _put(self, origin_id: str, entry: dict) -> None:
-        values = [entry.get(f) for f in FIELDS]
+        values = [_text(entry.get(f)) for f in FIELDS]
         self.conn.execute(
             f"INSERT OR REPLACE INTO rentries(origin_id,{','.join(FIELDS)}) "
             f"VALUES(?,{','.join('?' * len(FIELDS))})", [origin_id, *values])
