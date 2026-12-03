@@ -169,7 +169,7 @@ def state(cfg: dict) -> dict:
 
 
 def _save_library(w, folders) -> None:
-    from cast_widgets import save_config
+    from config_persistence import save_config
     w.cfg["library_folders"] = library_folders.to_config(folders)
     save_config(w.cfg)
     notify = getattr(w, "on_library_folders_changed", None)
@@ -180,7 +180,7 @@ def _save_library(w, folders) -> None:
 def apply(w, payload: dict) -> dict:
     """Run one folder operation on the app owner; returns the new folder state."""
     import storage_folder
-    from cast_widgets import save_config
+    from config_persistence import save_config
     current = getattr(w, "_portal", None)
     key = payload.get("_portal_auth_key")
     if current is None or key is None or not current.server.session_key_is_host(key):
