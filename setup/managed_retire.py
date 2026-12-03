@@ -1,0 +1,123 @@
+"""Retire old managed release generations under conservative keep rules (#2353).
+
+``releases/<commit>`` trees accumulate forever. This module deletes only
+generations that nothing can still need. It is best-effort and fail-closed:
+whenever the live set cannot be proven, nothing is removed.
+
+Always kept: the active ``current`` and ``previous`` generations, both ends of an
+open activation transaction, any live SmoothCast process's generation, anything
+newer than the current generation (staged but not yet activated) and the
+``keep`` most recently modified generations. No activation or startup path
+calls this yet; wiring it after a confirmed activation is a separate slice.
+"""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import re
+import shutil
+import sys
+
+import managed_activation as ma
+
+_COMMIT = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
+DEFAULT_KEEP = 5
+
+
+def _generations(root: Path) -> dict[str, float]:
+    """``{commit: mtime}`` for every well-formed generation directory."""
+    found: dict[str, float] = {}
+    try:
+        entries = list((Path(root) / "releases").iterdir())
+    except OSError:
+        return found
+    for entry in entries:
+        if _COMMIT.match(entry.name) and entry.is_dir() and not entry.is_symlink():
+            try:
+                found[entry.name] = entry.stat().st_mtime
+            except OSError:
+                continue
+    return found
+
+
+def live_generations(root: Path, proc: Path = Path("/proc")) -> set[str] | None:
+    """Generations any running process references; ``None`` when unknowable.
+
+    Reads every readable ``/proc/<pid>/cmdline`` and ``cwd`` for a path under
+    ``releases/<commit>``. Platforms without ``/proc`` return ``None`` so the
+    caller retires nothing instead of guessing.
+    """
+    if not proc.is_dir():
+        return None
+    prefix = str(Path(root) / "releases") + os.sep
+    live: set[str] = set()
+    for entry in proc.iterdir():
+        if not entry.name.isdigit():
+            continue
+        texts = []
+        try:
+            texts.append((entry / "cmdline").read_bytes().replace(b"\0", b" ").decode("utf-8", "replace"))
+            texts.append(os.readlink(entry / "cwd"))
+        except OSError:
+            continue  # exited, or another user's process: it cannot be ours
+        for text in texts:
+            for match in re.finditer(re.escape(prefix) + r"([0-9a-f]{40}|[0-9a-f]{64})\b", text):
+                live.add(match.group(1))
+    return live
+
+
+def retirement_candidates(root: Path, *, live: set[str], keep: int = DEFAULT_KEEP) -> list[str]:
+    """Generations safe to delete, oldest first. Pure given its inputs."""
+    generations = _generations(root)
+    active = ma.read_active(Path(root))
+    protected = set(live)
+    for name in (active["current"], active["previous"]):
+        if name:
+            protected.add(name)
+    journal = ma.pending_transaction(Path(root))
+    if journal is not None:
+        protected.update(str(journal.get(k)) for k in ("to", "from") if journal.get(k))
+    current_time = generations.get(active["current"] or "")
+    if current_time is not None:
+        protected.update(c for c, t in generations.items() if t > current_time)
+    newest = sorted(generations, key=lambda c: (generations[c], c), reverse=True)
+    protected.update(newest[:max(0, keep)])
+    return [c for c in sorted(generations, key=lambda c: (generations[c], c)) if c not in protected]
+
+
+def retire_generations(root: Path, *, keep: int = DEFAULT_KEEP, live: set[str] | None = None,
+                       clock=None) -> list[str]:
+    """Delete eligible generations; returns the commits removed.
+
+    Refuses (returns ``[]``) during an open activation transaction, a live lease
+    or when live processes cannot be determined. Each generation is renamed out
+    of ``releases/`` before it is deleted, so a crash never leaves a half-deleted
+    directory that looks valid.
+    """
+    root = Path(root)
+    import time
+    try:
+        if ma.pending_transaction(root) is not None or ma._lease_live(root, (clock or time.time)()):
+            return []
+    except ma.ActivationError:
+        return []
+    live = live_generations(root) if live is None else live
+    if live is None:
+        return []
+    removed: list[str] = []
+    for commit in retirement_candidates(root, live=live, keep=keep):
+        source = root / "releases" / commit
+        doomed = root / "releases" / f".retired-{commit}"
+        try:
+            os.replace(source, doomed)
+        except OSError:
+            continue
+        shutil.rmtree(doomed, ignore_errors=True)
+        removed.append(commit)
+    return removed
+
+
+if __name__ == "__main__":  # pragma: no cover - manual dry look
+    target = Path(sys.argv[1])
+    found = live_generations(target)
+    print("unknown live set" if found is None else retirement_candidates(target, live=found))
