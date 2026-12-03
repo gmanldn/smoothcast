@@ -173,7 +173,7 @@ let queueRevision=0,queueCommandSeq=0,csrf="session",stalePage=false;
 const window={confirm:()=>true};
 let serverQueue=[],serverRevision=0;const posts=[];
 async function fetch(){return {ok:true,json:async()=>({ok:true,state:{queue:serverQueue,queue_revision:serverRevision}})}}
-async function post(_path,body){posts.push(body);serverQueue=serverQueue.filter(item=>String(item.id)!==body.id);serverRevision++;return {ok:true}}
+async function post(_path,body){posts.push(body);const gone=new Set(body.ids||[body.id]);serverQueue=serverQueue.filter(item=>!gone.has(String(item.id)));serverRevision++;return {ok:true,message:"Removed selected items from Up Next."}}
 function applyStatus(snapshot){renderQueue(snapshot.state.queue,snapshot.state.queue_revision);return true}
 async function refresh(){renderQueue(serverQueue,serverRevision)}
 const calls=[];function act(...args){calls.push(args)}
@@ -240,9 +240,11 @@ for(const row of queue.children){
   queue.listeners.change({target:Object.assign(checkbox,{checked:true})});
 }
 removeSelectedQueueItems().then(()=>{
-  assert.deepEqual(posts.map(item=>item.queue_revision),[0,1],"each removal uses the latest authoritative revision");
+  // Bulk removal is one batch request (ids[]) carrying the revision the user saw.
+  assert.deepEqual(posts.map(item=>item.queue_revision),[0],"one batch removal uses the rendered authoritative revision");
+  assert.deepEqual(posts[0].ids,["one","two"]);
   assert.deepEqual(serverQueue,[]);
-  assert.equal(elements.queueFeedback.textContent,"Removed 2 selected items from Up Next.");
+  assert.equal(elements.queueFeedback.textContent,"Removed selected items from Up Next.");
 }).catch(error=>{console.error(error);process.exitCode=1});
 """
     subprocess.run(["node", "-"], input=harness + script + scenario,
