@@ -8,13 +8,17 @@ stored, so restart keeps policy but drops old guest sessions.
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 
 ROLES = ("viewer", "controller", "host")
 ONLINE_S = 30.0
+MAX_POLICY_BYTES = 4096      # a real policy file is ~50 bytes; anything bigger is hostile or corrupt
 
 
 def age_label(seconds: float) -> str:
+    if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not math.isfinite(seconds):
+        return "never"
     s = max(0, int(seconds))
     if s < 10:
         return "just now"
@@ -27,9 +31,20 @@ def age_label(seconds: float) -> str:
 
 def rows(participants: list[dict], now: float) -> list[dict]:
     out = []
-    for p in participants or []:
+    if not isinstance(participants, (list, tuple)):
+        return []
+    for p in participants:
+        if not isinstance(p, dict):
+            continue                         # malformed persisted entry: drop, never crash the panel
         seen = p.get("last_seen")
-        age = (now - seen) if isinstance(seen, (int, float)) else None
+        age = None
+        if isinstance(seen, (int, float)) and not isinstance(seen, bool):
+            try:
+                a = now - seen
+                if math.isfinite(a) and a >= -ONLINE_S:   # NaN/inf/far-future => never seen
+                    age = float(a)
+            except (TypeError, OverflowError, ValueError):
+                pass
         role = p.get("role") if p.get("role") in ROLES else "viewer"
         out.append({
             "id": str(p.get("id", "")),
@@ -53,18 +68,36 @@ class Policy:
         self.default_role = "viewer"
         self.locked = False
         try:
-            data = json.loads(self.path.read_text("utf-8"))
-            if data.get("default_role") in ROLES[:2]:
-                self.default_role = data["default_role"]
-            self.locked = data.get("locked") is True
-        except (OSError, ValueError, AttributeError):
-            pass
+            with open(self.path, "rb") as fh:
+                raw = fh.read(MAX_POLICY_BYTES + 1)
+        except FileNotFoundError:
+            return                           # first run: documented defaults
+        except OSError:
+            self.locked = True               # present but unreadable: fail closed
+            return
+        try:
+            if len(raw) > MAX_POLICY_BYTES:
+                raise ValueError("policy file too large")
+            data = json.loads(raw.decode("utf-8"))
+            if not isinstance(data, dict):
+                raise ValueError("policy is not an object")
+            role = data.get("default_role")
+            if isinstance(role, str) and role in ROLES[:2]:
+                self.default_role = role
+            # only an explicit boolean false opens the room; anything else stays locked
+            self.locked = data.get("locked") is not False
+        except (ValueError, RecursionError, MemoryError):    # incl. UnicodeDecodeError, deep nesting
+            self.default_role, self.locked = "viewer", True   # corrupt state must not widen access
 
     def set_default_role(self, role: str) -> bool:
-        if role not in ROLES[:2]:           # a new guest can never default to host
+        if not isinstance(role, str) or role not in ROLES[:2]:   # a new guest can never default to host
             return False
-        self.default_role = role
-        self._save()
+        old, self.default_role = self.default_role, role
+        try:
+            self._save()
+        except OSError:
+            self.default_role = old          # do not keep an unpersisted widening in memory
+            raise
         return True
 
     def set_locked(self, locked: bool) -> None:
