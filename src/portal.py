@@ -4191,66 +4191,7 @@ function renderGlanceQueue(items,total){
   if(link.textContent!==text)link.textContent=text;
   if(link.getAttribute("aria-label")!==label)link.setAttribute("aria-label",label);
 }
-let magnetSettingsLoaded=false,magnetSettingsLoading=false,magnetDefaults=null;
-function renderMagnetSettings(data){
-  const policy=data.policy,health=data.health||{};
-  if(data.defaults)magnetDefaults=data.defaults;
-  if(!policy)return;
-  $("magnetSettingArchive").checked=policy.archive;
-  $("magnetSettingWebtorrent").checked=policy.webtorrent;
-  $("magnetSettingDht").checked=policy.dht;
-  $("magnetSettingLimit").value=String(policy.result_limit);
-  $("magnetSettingTrackers").value=policy.trackers.join("\n");
-  if(data.tracker_book){$("magnetSettingHarvested").checked=data.tracker_book.enabled;
-    $("magnetBookStatus").textContent=data.tracker_book.count+" of "+data.tracker_book.capacity+" public trackers kept, refreshed daily from published lists and ranked by uptime and use. The best "+data.tracker_book.active_limit+" are tried in order for new downloads after yours. Each tracker learns your IP and the selected infohash."}
-  renderMagnetHealth(health);
-}
-function renderMagnetHealth(health){
-  for(const [key,id] of [["archive","magnetHealthArchive"],["webtorrent","magnetHealthWebtorrent"]]){
-    const row=health[key];if(!row){$(id).textContent="";continue}
-    const when=row.last_success?new Date(row.last_success*1000).toLocaleString():"Not yet verified";
-    $(id).textContent=row.origin+" · "+(row.ready?"Ready to try":"Cooling down")+" · Last success: "+when;
-  }
-}
-async function loadMagnetSettings(){
-  if(magnetSettingsLoaded||magnetSettingsLoading||!csrf||stalePage)return;
-  magnetSettingsLoading=true;const session=csrf;
-  try{
-    const response=await fetch("/api/settings/magnets",{credentials:"same-origin",cache:"no-store",headers:clientHeaders});
-    const data=await response.json();
-    if(!response.ok||session!==csrf||lastRoom?.can_rename!==true)return;
-    renderMagnetSettings(data);$("magnetSettingsPanel").hidden=false;magnetSettingsLoaded=true;
-  }catch(_){/* host can retry after the next room update */}
-  finally{magnetSettingsLoading=false}
-}
-$("magnetSettingsDefaults").addEventListener("click",()=>{if(magnetDefaults)renderMagnetSettings({policy:magnetDefaults})});
-$("magnetSettingsRefresh").addEventListener("click",async()=>{
-  if(!csrf||stalePage||lastRoom?.can_rename!==true||magnetSettingsLoading)return;
-  const session=csrf,button=$("magnetSettingsRefresh"),status=$("magnetSettingsStatus");
-  button.disabled=true;magnetSettingsLoading=true;
-  try{
-    const response=await fetch("/api/settings/magnets",{credentials:"same-origin",cache:"no-store",headers:clientHeaders});
-    const data=await response.json();
-    if(!response.ok)throw Error(data.error||"Provider health unavailable.");
-    if(session===csrf&&lastRoom?.can_rename===true){renderMagnetHealth(data.health||{});status.textContent="Provider health refreshed. Unsaved settings preserved."}
-  }catch(error){if(session===csrf)status.textContent=error.message||"Could not refresh provider health."}
-  finally{button.disabled=false;magnetSettingsLoading=false}
-});
-$("magnetSettingsForm").addEventListener("submit",async event=>{
-  event.preventDefault();if(!csrf||stalePage||lastRoom?.can_rename!==true)return;
-  const save=$("magnetSettingsSave"),status=$("magnetSettingsStatus"),session=csrf;
-  if(save.disabled)return;
-  save.disabled=true;status.textContent="Saving magnet settings…";
-  const policy={archive:$("magnetSettingArchive").checked,webtorrent:$("magnetSettingWebtorrent").checked,
-    dht:$("magnetSettingDht").checked,result_limit:Number($("magnetSettingLimit").value),
-    trackers:$("magnetSettingTrackers").value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean),
-    use_harvested_trackers:$("magnetSettingHarvested").checked};
-  try{
-    const data=await post("/api/settings/magnets",policy);
-    if(session===csrf&&lastRoom?.can_rename===true){renderMagnetSettings(data);status.textContent="Saved. Applies to new searches and acquisitions on this computer."}
-  }catch(error){if(session===csrf)status.textContent=error.message||"Could not save magnet settings."}
-  finally{save.disabled=false}
-});
+__SC_MAGNET_SCRIPT__
 let hostSettingsLoaded=false,hostSettingsLoading=false;
 function renderHostSettings(values){
   for(const [key,value] of Object.entries(values||{})){
@@ -6264,6 +6205,7 @@ function syncMediaSession(s){
 _HTML = (_HTML.replace("/*TOKENS*/", design_tokens.css() + ui_tokens.web_css())
          .replace("__SC_SETTINGS_CATALOG__", settings_catalog.web_overview_html() + magnet_sources.panel_html()
                   + portal_room_access.panel_html() + portal_host_receivers.panel_html())
+         .replace("__SC_MAGNET_SCRIPT__", magnet_sources.settings_script())
          .replace("__SC_LIVE_POSTER__", portal_live_poster.panel_html())
          .replace("__SC_ROOM_NAV__", ui_tokens.web_room_nav_html())
          .replace("__SC_ROOM_GLANCE__", ui_tokens.web_glance_html())
