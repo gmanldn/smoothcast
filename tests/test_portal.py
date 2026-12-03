@@ -601,6 +601,31 @@ def test_restarted_room_can_publish_recovered_queue_but_rejects_old_cookie(tmp_p
         new_room.close()
 
 
+def test_safe_name_rejects_a_lone_surrogate_with_a_400():
+    import portal_uploads
+
+    with pytest.raises(portal_uploads.UploadError) as caught:
+        portal_uploads._safe_name("\ud800.mp4")
+    assert caught.value.status == 400
+    assert "Rename this file" in str(caught.value)
+
+
+def test_upload_with_a_lone_surrogate_filename_is_a_400_not_a_500(tmp_path):
+    import portal_uploads
+
+    uploads = portal_uploads.UploadManager(tmp_path / "uploads")
+    room = PortalRig(uploads=uploads)
+    try:
+        status, session, cookie = login(room, name="Sam")
+        assert status == 200
+        status, raw, _ = room.request(
+            "POST", "/api/uploads", {"name": "\ud800.mp4", "size": 6},
+            cookie=cookie, csrf=session["csrf"], origin=f"http://{room.host}")
+        assert status == 400, raw
+    finally:
+        room.close()
+
+
 @pytest.mark.parametrize("queue_only", [True, False])
 def test_restarted_portal_rebinds_and_resumes_only_the_durable_upload_prefix(
         tmp_path, monkeypatch, queue_only):
