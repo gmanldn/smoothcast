@@ -20,7 +20,7 @@ UNDECLARED = {"verify_updates"}
 
 BASELINE = {
     "src/bookmark_ui.py": 7,
-    "src/cast_av.py": 9,
+    "src/cast_av.py": 8,
     "src/cast_control.py": 1,
     "src/cast_discovery.py": 8,
     "src/cast_lifecycle.py": 2,
