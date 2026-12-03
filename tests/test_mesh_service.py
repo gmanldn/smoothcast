@@ -148,6 +148,14 @@ def test_diagnostics_are_redacted_and_report_health(pair):
     a, b, _ = pair
     assert wait_for(lambda: len(a.view.nodes) == 2)
     assert a.healthy() and b.healthy()
+
+    def counted():
+        snapshot = a.diagnostics()
+        return (snapshot["bytes"]["sent"] > 0 and snapshot["bytes"]["received"] > 0
+                and snapshot["beacon"]["received"] > 0 and snapshot["replication"]["syncs"] >= 1)
+
+    # Transfer counters trail discovery on a slower host (hosted Windows); wait, then snapshot.
+    assert wait_for(counted, 10.0), a.diagnostics()
     diag = a.diagnostics()
     text = json.dumps(diag)
     assert a.node_id not in text and b.node_id not in text and "alpha" not in text
@@ -155,6 +163,12 @@ def test_diagnostics_are_redacted_and_report_health(pair):
     assert diag["peers"] == 1 and diag["join_latency_s"] is not None
     assert diag["bytes"]["sent"] > 0 and diag["bytes"]["received"] > 0
     assert diag["beacon"]["received"] > 0 and diag["replication"]["syncs"] >= 1
+    # Per-kind handler time (#1230): requests served by either node show up, and carry no ids.
+    assert isinstance(diag["rpc"]["slow_handlers"], int)
+    assert set(diag["rpc"]["queue_delay"]) <= {"urgent", "routine", "client", "client_probe"}
+    assert wait_for(lambda: a.diagnostics()["rpc"]["handlers"] or b.diagnostics()["rpc"]["handlers"], 10.0)
+    served = {**a.diagnostics()["rpc"]["handlers"], **b.diagnostics()["rpc"]["handlers"]}
+    assert all(set(v) == {"count", "p95_ms", "max_ms"} and v["count"] > 0 for v in served.values())
     assert diag["control_timing"]["bucket_upper_ms"] == [10, 50, 100, 250]
     assert sum(diag["control_timing"]["histograms"]["normal_run"]["counts"]) > 0
     assert "smoothcast-mesh" in diag["threads"]

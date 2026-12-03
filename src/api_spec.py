@@ -46,7 +46,7 @@ PATHS: dict[str, dict] = {
     "/api/profile": {"post": _op("Rename yourself in the room", csrf=True, method_body="Profile")},
     "/api/room/rename": {"post": _op("Rename the shared room from its host computer",
                                       csrf=True, method_body="RoomName")},
-    "/api/receivers": {"post": _op("Scan for receivers or add a Google Cast receiver by private IPv4, from the host computer",
+    "/api/receivers": {"post": _op("Scan for receivers, add a Google Cast receiver by private IPv4, check the route to the selected receiver or clear the activity feed, from the host computer",
                                     csrf=True, method_body="HostReceiver")},
     "/api/room/access": {"post": _op("Remove one guest or sign everyone out, from the host computer",
                                       csrf=True, method_body="RoomAccess")},
@@ -267,7 +267,7 @@ SCHEMAS = {
     "RoomName": {"type": "object", "required": ["name"], "properties": {
         "name": {"type": "string", "maxLength": 40}}},
     "HostReceiver": {"type": "object", "required": ["op"], "properties": {
-        "op": {"type": "string", "enum": ["add", "scan"]},
+        "op": {"type": "string", "enum": ["add", "scan", "check", "clear_activity", "check_film"]},
         "address": {"type": "string", "maxLength": 64}}},
     "RoomAccess": {"type": "object", "required": ["op"], "properties": {
         "op": {"type": "string", "enum": ["remove", "sign_out_all"]},

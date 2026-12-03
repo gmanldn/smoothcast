@@ -5,6 +5,7 @@ must commit state=verified only after digest and byte length have been checked.
 """
 from __future__ import annotations
 
+from contextlib import closing
 from dataclasses import dataclass
 import hashlib
 import os
@@ -55,6 +56,12 @@ def _valid(record: MediaRecord) -> None:
         raise ValueError("invalid location key")
 
 
+# Writers queue on BEGIN IMMEDIATE and each commit fsyncs (synchronous=FULL). Concurrent upload
+# completions waited longer than the old 0.25 s on a slow-fsync host and failed with a false
+# "could not save the media catalogue"; five seconds still bounds a genuinely stuck lock (#2142).
+BUSY_TIMEOUT_S = 5.0
+
+
 class MediaCatalogue:
     """One private SQLite catalogue. Creation is explicit, reopen fails closed."""
 
@@ -65,7 +72,7 @@ class MediaCatalogue:
         if self.path.is_symlink():
             raise ValueError("catalogue database must not be a symlink")
         db = sqlite3.connect(self.path.as_uri() + "?mode=rw", uri=True,
-                             isolation_level=None, timeout=0.25)
+                             isolation_level=None, timeout=BUSY_TIMEOUT_S)
         try:
             db.execute("PRAGMA synchronous=FULL")
             if db.execute("PRAGMA user_version").fetchone() != (SCHEMA_VERSION,):
@@ -80,7 +87,7 @@ class MediaCatalogue:
         descriptor = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         os.close(descriptor)
         try:
-            with sqlite3.connect(self.path, isolation_level=None, timeout=0.25) as db:
+            with closing(sqlite3.connect(self.path, isolation_level=None, timeout=BUSY_TIMEOUT_S)) as db:
                 db.execute("PRAGMA synchronous=FULL")
                 db.execute("BEGIN IMMEDIATE")
                 db.execute("""CREATE TABLE media (
@@ -106,7 +113,7 @@ class MediaCatalogue:
 
     def put(self, record: MediaRecord) -> None:
         _valid(record)
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
             old = db.execute(
                 "SELECT digest, byte_length, display_name, state, location_key "
@@ -135,7 +142,7 @@ class MediaCatalogue:
     def get(self, media_id: str) -> MediaRecord | None:
         if _TOKEN.fullmatch(media_id) is None:
             raise ValueError("invalid media id")
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             row = db.execute(
                 "SELECT digest, byte_length, display_name, state, location_key "
                 "FROM media WHERE media_id=?", (media_id,),
@@ -150,7 +157,7 @@ class MediaCatalogue:
         """Return catalogue records in stable order, optionally by lifecycle state."""
         if state is not None and state not in _STATES:
             raise ValueError("invalid media state")
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             if state is None:
                 rows = db.execute(
                     "SELECT media_id, digest, byte_length, display_name, state, location_key "

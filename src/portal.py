@@ -44,6 +44,7 @@ import task_runtime
 import peer_discovery
 import portal_room
 import portal_host_receivers
+import portal_live_poster
 import portal_room_access
 import activity_feed
 import room_activity
@@ -60,6 +61,7 @@ import portal_queue_http
 import portal_browser_ranges
 import portal_preview
 from browser_range_transport import RangeRegistry
+from growing_file import Stalled
 import settings_catalog
 import portal_routing
 import portal_screens_http
@@ -244,6 +246,8 @@ class _PortalHTTPServer(ThreadingHTTPServer):
         self.stopping = threading.Event()
         self._early_cast_slot = threading.BoundedSemaphore(1)
         self.browser_ranges = RangeRegistry()
+        self._upload_indexes: dict[str, str] = {}
+        self._upload_index_lock = threading.Lock()
         self._event_lock = threading.Lock()
         self._event_streams: dict[str, int] = {}
         self.room_events = room_event_replay.RoomEventLedger()
@@ -305,6 +309,39 @@ class _PortalHTTPServer(ThreadingHTTPServer):
         session_id, revision, _owner = self.fence.rotate()
         return portal_commands.CommandReceipt(
             envelope.command_id, session_id, revision, result or "Command received; checking receiver state.")
+
+    def open_upload_index(self, owner: str, upload_id: str, size: int) -> str | None:
+        """Ask the uploading browser to serve far-ahead ranges (container index) on demand.
+
+        Returns the owner-bound source id the page polls, or None when the
+        bounded registry is full or the upload no longer accepts one (#2303).
+        """
+        uploads = self.uploads
+        if uploads is None:
+            return None
+        with self._upload_index_lock:
+            existing = self._upload_indexes.get(upload_id)
+            if existing is not None:
+                return existing
+            try:
+                session = self.browser_ranges.create(self._session_key(owner), int(size))
+            except (Stalled, ValueError):
+                return None
+            try:
+                attached = uploads.attach_index(owner, upload_id, session)
+            except portal_uploads.UploadError:
+                attached = False
+            if not attached:
+                self.browser_ranges.remove(session.id)
+                return None
+            self._upload_indexes[upload_id] = session.id
+            return session.id
+
+    def close_upload_index(self, upload_id: str) -> None:
+        with self._upload_index_lock:
+            source_id = self._upload_indexes.pop(upload_id, None)
+        if source_id is not None:
+            self.browser_ranges.remove(source_id)
 
     def schedule_early_cast(self, owner: str, upload_id: str, result: dict) -> bool:
         """Dispatch a growing source independently of its chunk acknowledgement."""
@@ -1281,7 +1318,9 @@ class _Handler(BaseHTTPRequestHandler):
     def _get_session(self) -> None:
         resumed = self.server.resume_session(self._cookie_token())
         if resumed is None:
-            return self._error(401, "Session expired", build=page_build(), client_schema=CLIENT_SCHEMA)
+            # The stream epoch is new per server run, so a tab can tell a restart from an expiry (#2279).
+            return self._error(401, "Session expired", build=page_build(), client_schema=CLIENT_SCHEMA,
+                               stream_epoch=self.server.room_events.epoch)
         if self._throttle("read"):
             return
         csrf, participant = resumed
@@ -1856,8 +1895,14 @@ class _Handler(BaseHTTPRequestHandler):
                 self._cookie_token() or "", upload_id,
                 self.headers.get("Content-Range", ""), length, self.rfile)
             if result.get("ready_to_cast"):
+                index_id = self.server.open_upload_index(
+                    self._cookie_token() or "", upload_id, result["size"])
+                if index_id is not None:
+                    result["index_source"] = index_id
                 result["early_cast_pending"] = self.server.schedule_early_cast(
                     self._cookie_token() or "", upload_id, result)
+            if result.get("complete"):
+                self.server.close_upload_index(upload_id)
             # The staged path is an internal dispatch detail, never part of
             # the browser's diagnostic or transfer receipt.
             result.pop("cast_path", None)
@@ -1890,6 +1935,7 @@ class _Handler(BaseHTTPRequestHandler):
             return self._error(503, guest_messages.UPLOAD_STORAGE_UNAVAILABLE)
         try:
             self.server.uploads.cancel(self._cookie_token() or "", upload_id)
+            self.server.close_upload_index(upload_id)
             portal_pool.note_finished(self.server, upload_id, complete=False)
             return self._send(200, {"ok": True})
         except portal_uploads.UploadError as exc:
@@ -2204,6 +2250,14 @@ main{max-width:1120px;padding:clamp(12px,3vw,28px)}
 #findPanel .find-list .queue-actions{justify-content:flex-start}
 #findPanel .find-list .queue-actions button{min-height:44px;padding:8px 12px;width:100%}
 #findPanel .find-list .field-hint:empty{display:none}
+#findPanel #youtubeResults,#findPanel #magnetResults{grid-template-columns:1fr;gap:0;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+#findPanel #youtubeResults .queue-item,#findPanel #magnetResults .queue-item{flex-direction:row;align-items:center;justify-content:space-between;gap:12px;border:0;border-radius:0;border-top:1px solid var(--line);padding:8px 12px}
+#findPanel #youtubeResults .queue-item:first-child,#findPanel #magnetResults>:first-child{border-top:0}
+#findPanel #youtubeResults .queue-item>div:first-child,#findPanel #magnetResults .queue-item>div:first-child{min-width:0;flex:1}
+#findPanel #youtubeResults .queue-actions,#findPanel #magnetResults .queue-actions{flex:0 0 auto;flex-wrap:nowrap}
+#findPanel #youtubeResults .queue-actions button,#findPanel #magnetResults .queue-actions button{width:auto;min-height:40px;white-space:nowrap}
+@media(max-width:520px){#findPanel #youtubeResults .queue-item,#findPanel #magnetResults .queue-item{flex-wrap:wrap}#findPanel #youtubeResults .queue-actions,#findPanel #magnetResults .queue-actions{width:100%}}
+#findPanel .find-list .find-group-head{grid-column:1/-1;list-style:none;margin:8px 0 0;font-weight:700;font-size:.9rem;letter-spacing:.02em;color:var(--muted)}
 #findPanel .find-availability{font-weight:650}
 #findPanel #youtubeResultsPanel{box-shadow:none;margin-top:12px}
 #findPanel #libraries{margin-top:16px}
@@ -2475,6 +2529,10 @@ body:has(#dashboard:not([hidden])[data-room-blade]:not([data-room-blade="homePan
 #playback #state{font-size:.85rem;font-weight:700;border-radius:99px;padding:4px 10px;background:color-mix(in srgb,currentColor 9%,transparent)}
 #playback #title.big{font-size:var(--sc-type-hero);font-weight:800;line-height:1.2;overflow-wrap:anywhere}
 #playback #receiver,#playback #nowDetails{font-size:.95rem}
+.update-status{margin:0 0 var(--sc-space-sm);padding:6px 10px;border:1px solid var(--line);border-radius:var(--sc-radius-md);font-size:.9rem}
+.update-status[data-tone=good]{border-color:var(--ok)}
+.update-status[data-tone=warn]{border-color:var(--warn)}
+.update-status[data-tone=bad]{border-color:var(--danger)}
 .glance{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:var(--sc-space-sm);margin:0 0 var(--sc-space-md)}
 .glance-tile{background:var(--card);border:1px solid var(--line);border-radius:var(--sc-radius-md);padding:var(--sc-space-md);min-width:0}
 .glance-label{display:block;color:var(--accent);font-size:.75rem;font-weight:800;letter-spacing:1px;text-transform:uppercase;margin-bottom:4px}
@@ -2795,7 +2853,7 @@ html.sc-boot #scBoot{visibility:visible}
     reveal();
   },8000);
 })();
-</script></head><body><div id="scBoot" hidden role="status" aria-label="Loading SmoothCast">__SC_BOOT_BRAND__<strong>SmoothCast</strong><span>__SC_TAGLINE__</span></div><script id="scBootPaint">if(window.scBootPending&&window.scBootPending())document.getElementById("scBoot").hidden=false;</script><noscript><p style="margin:0;padding:14px 16px;text-align:center;font:16px/1.4 system-ui,sans-serif">SmoothCast needs JavaScript to work. Turn it on in your browser settings, then reload this page.</p></noscript><header class="app-bar" id="appBar"><a class="home-btn" id="homeButton" href="#roomTop" title="Back to the top of the room"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M12 3.2 2.6 11a1 1 0 0 0 1.3 1.5l.8-.7V20a1 1 0 0 0 1 1h4.3v-5.5h4v5.5h4.3a1 1 0 0 0 1-1v-8.2l.8.7a1 1 0 1 0 1.3-1.5z"/></svg><span>Home</span></a><div class="brand"><a class="site-mark" id="homeLogo" href="#roomTop" aria-label="SmoothCast home" title="SmoothCast home">__SC_HEADER_BRAND__</a><div class="brand-text"><h1>SmoothCast</h1><span class="sc-version" id="scVersion" aria-label="Host version __SC_VERSION__">__SC_VERSION__</span></div><!--SC_DEMO--></div><button type="button" class="update-btn" id="updateBtn" hidden></button><a class="bar-now" id="barNow" href="#playback" hidden><span class="bar-dot" aria-hidden="true"></span><span class="bar-now-text"><span class="bar-now-label">Now playing</span> <span id="barNowTitle"></span></span></a></header><main><p class="site-tagline">__SC_TAGLINE__</p><p class="site-intro" id="roomTop" tabindex="-1">Watch, listen and build the queue together, on your own Wi-Fi.</p>
+</script></head><body><div id="scBoot" hidden role="status" aria-label="Loading SmoothCast">__SC_BOOT_BRAND__<strong>SmoothCast</strong><span>__SC_TAGLINE__</span></div><script id="scBootPaint">if(window.scBootPending&&window.scBootPending())document.getElementById("scBoot").hidden=false;</script><noscript><p style="margin:0;padding:14px 16px;text-align:center;font:16px/1.4 system-ui,sans-serif">SmoothCast needs JavaScript to work. Turn it on in your browser settings, then reload this page.</p></noscript><header class="app-bar" id="appBar"><a class="home-btn" id="homeButton" href="#roomTop" title="Back to the top of the room"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M12 3.2 2.6 11a1 1 0 0 0 1.3 1.5l.8-.7V20a1 1 0 0 0 1 1h4.3v-5.5h4v5.5h4.3a1 1 0 0 0 1-1v-8.2l.8.7a1 1 0 1 0 1.3-1.5z"/></svg><span>Home</span></a><div class="brand"><a class="site-mark" id="homeLogo" href="#roomTop" aria-label="SmoothCast home" title="SmoothCast home">__SC_HEADER_BRAND__</a><div class="brand-text"><h1>SmoothCast</h1><span class="sc-version" id="scVersion" aria-label="Host version __SC_VERSION__">__SC_VERSION__</span></div><!--SC_DEMO--></div><button type="button" class="update-btn" id="updateBtn" hidden></button><a class="bar-now" id="barNow" href="#playback" hidden><span class="bar-dot" aria-hidden="true"></span><span class="bar-now-text"><span class="bar-now-label">Now playing</span> <span id="barNowTitle"></span></span></a></header><main><p class="update-status" id="updateStatus" role="status" hidden></p><p class="site-tagline">__SC_TAGLINE__</p><p class="site-intro" id="roomTop" tabindex="-1">Watch, listen and build the queue together, on your own Wi-Fi.</p>
 <div id="updateNotice" role="alert" hidden><strong>SmoothCast was updated</strong><p>Reload to reconnect safely.</p><button id="reloadNow" type="button">Reload page</button></div>
 <section id="login" aria-labelledby="joinTitle"><p class="eyebrow">Welcome to the shared room</p><h2 id="joinTitle">Join the house</h2>
 <p>Use your phone or computer as a remote, add your own music or films, and help choose what's next. No app, account or cloud connection needed.</p>
@@ -2836,6 +2894,7 @@ __SC_ROOM_GLANCE__
 <section id="playback" aria-labelledby="playbackHeading">
 <div class="room-heading"><h2 id="playbackHeading" tabindex="-1">Now Playing</h2><span id="state" class="muted">—</span></div>
 <p id="recoveryBanner" role="status" aria-live="polite" hidden></p><p id="title" class="big">Nothing playing</p><p id="idleHint" class="field-hint">Nothing is playing yet. Choose something under Find something to play.</p><p id="nowDetails" class="muted" hidden></p><p id="receiver">Playing on: —</p>
+<figure id="livePoster" hidden></figure>__SC_LIVE_POSTER__
 <div class="np-timeline">
 <div class="row np-time-labels"><span id="elapsed">0:00</span><span id="duration">—</span></div>
 <progress id="progress" max="1" value="0" aria-label="Playback progress"></progress>
@@ -2984,7 +3043,7 @@ __SC_ROOM_GLANCE__
 <script>
 const PAGE_BUILD="__SC_BUILD__",CLIENT_SCHEMA=Number("__SC_SCHEMA__");
 const SHORTCUTS=typeof __SC_SHORTCUTS__==="undefined"?[]:__SC_SHORTCUTS__,shortcutMap=new Map(SHORTCUTS.map(entry=>[entry.key,entry]));
-let stalePage=false,shortcutState=null;
+let stalePage=false,shortcutState=null,rejoining=false;
 function showUpdateNotice(){
   if(stalePage)return;
   stalePage=true;
@@ -3103,6 +3162,16 @@ function configureOpenJoin(){
   loginButton.textContent="Join";
 }
 if(!PIN_REQUIRED)configureOpenJoin();
+function enterRoom(d){
+  csrf=d.csrf;
+  try{localStorage.setItem("sc_name",d.participant.name)}catch(_){}
+  $("displayName").value=d.participant.name;
+  showJoinedName(d.participant.name);
+  $("login").hidden=true;
+  void syncRemoteWakeLock();
+  void restoreUpload();
+  refresh();
+}
 $("loginForm").addEventListener("submit",async e=>{
   e.preventDefault();
   if(loginButton.disabled)return;
@@ -3111,37 +3180,34 @@ $("loginForm").addEventListener("submit",async e=>{
   try{
     const d=await post("/api/login",{pin:$("pin").value.trim(),name:$("name").value.trim()});
     if(!matchingBuild(d))return;
-    csrf=d.csrf;
     $("pin").value="";
-    try{localStorage.setItem("sc_name",d.participant.name)}catch(_){}
-    $("displayName").value=d.participant.name;
-    showJoinedName(d.participant.name);
-    $("login").hidden=true;
-    void syncRemoteWakeLock();
-    void restoreUpload();
-    refresh();
+    enterRoom(d);
   }catch(err){showError("error",err.message);if(window.scBootReady)window.scBootReady()}
   finally{loginButton.disabled=false}
 });
+// A fresh load that lands while an update restarts the portal retries behind the splash
+// (bounded, ~6.5s, inside the 8s splash watchdog) instead of showing the join panel (#2279).
+const SESSION_RESTORE_RETRY_MS=[500,1000,2000,3000];
 (()=>{
   async function restoreSession(){
-    try{
-      const response=await fetch("/api/session",{credentials:"same-origin",cache:"no-store"});
-      const data=await response.json();
+    for(let attempt=0;;attempt++){
+      let response=null,data=null;
+      try{
+        response=await fetch("/api/session",{credentials:"same-origin",cache:"no-store"});
+        if(response.status<500)data=await response.json();
+      }catch(_){if(response&&response.status<500)return false}
+      if(!data){
+        if(attempt>=SESSION_RESTORE_RETRY_MS.length)return false;
+        await new Promise(resolve=>setTimeout(resolve,SESSION_RESTORE_RETRY_MS[attempt]));
+        continue;
+      }
       if(reloadForChangedBuild(data))return true;
       if(!response.ok)return false;
       if(!data.ok||!data.csrf||!data.participant)return false;
       if(!matchingBuild(data))return true;
-      csrf=data.csrf;
-      try{localStorage.setItem("sc_name",data.participant.name)}catch(_){}
-      $("displayName").value=data.participant.name;
-      showJoinedName(data.participant.name);
-      $("login").hidden=true;
-      void syncRemoteWakeLock();
-      void restoreUpload();
-      refresh();
+      enterRoom(data);
       return true;
-    }catch(_){return false}
+    }
   }
   restoreSession().then(restored=>{
     if(restored)return;
@@ -3150,6 +3216,27 @@ $("loginForm").addEventListener("submit",async e=>{
     else if(window.scBootReady)window.scBootReady();
   });
 })();
+// An update restarts the portal and drops every session. A tab that was already joined to an
+// open room rejoins with its saved name instead of asking again; an expiry or host revoke
+// (same server run) still needs a fresh login (#2279, #317).
+function rejoinName(){
+  let saved="";try{saved=localStorage.getItem("sc_name")||""}catch(_){}
+  return PIN_REQUIRED||!roomSnapshotEpoch||rejoining?"":saved;
+}
+async function rejoinAfterRestart(saved){
+  rejoining=true;
+  const held=csrf;csrf="";
+  try{
+    const probe=await fetch("/api/session",{credentials:"same-origin",cache:"no-store"});
+    const info=await probe.json();
+    if(probe.ok||typeof info.stream_epoch!=="string"||info.stream_epoch===roomSnapshotEpoch){csrf=held;return false}
+    const d=await post("/api/login",{pin:"",name:saved});
+    if(!matchingBuild(d))return true;
+    enterRoom(d);
+    return true;
+  }catch(_){csrf=held;return false}
+  finally{rejoining=false}
+}
 function expireSession(){
   stopPlayhead();playhead=null;
   csrf="";
@@ -3977,6 +4064,7 @@ function applyStatus(d){
   if(!acceptRoomSnapshot(d))return true;
     const s=d.state||{};
     syncScrubPreview(s);
+    window.scLivePoster&&window.scLivePoster.update(s,csrf,clientHeaders);
     // Queue and contribution progress are independent of pending transport commands.
     // Do not discard their SSE snapshots while a control is awaiting acknowledgement.
     renderSharedQueue(s);renderRoomTransfers(s);renderLibraryCopies(s);renderLinkJobs(s);
@@ -4063,7 +4151,7 @@ async function refresh(){
     const r=await fetch("/api/status",{credentials:"same-origin",cache:"no-store",signal:controller.signal});
     const d=await r.json();
     if(controller.signal.aborted)return;
-    if(r.status===401){if(!reloadForChangedBuild(d))expireSession();return}
+    if(r.status===401){if(!reloadForChangedBuild(d)){const saved=rejoinName();if(saved)rejoinAfterRestart(saved).then(ok=>{if(!ok)expireSession()});else expireSession()}return}
     if(r.status===429){const seconds=Math.max(1,Number(r.headers.get("Retry-After"))||1);rateDelayUntil=Date.now()+seconds*1000;throw Error("Room updates are busy. Retrying shortly…")}
     if(!r.ok)throw Error(d.error||"Connection lost");
     if(applyStatus(d)===false)return;
@@ -5425,9 +5513,20 @@ $("uploadButton").addEventListener("click",async()=>{
       transferView("transfer",state.received,file.size,"",queueOnly);
       pendingUpload.received=state.received;
       let milestone=Math.floor(state.received*4/file.size);
+      // Early cast: serve the decoder's far-ahead reads (container index near EOF)
+      // straight from this File while the sequential upload continues (#2303).
+      let indexSource=null;
+      const serveIndex=receipt=>{
+        if(indexSource||typeof receipt.index_source!=="string")return;
+        indexSource=new AbortController();
+        runBrowserRangeSource(file,receipt.index_source,indexSource.signal).catch(()=>{});
+        transferEvent("Serving the file index to the decoder while uploading");
+      };
+      try{
       while(state.received<file.size&&!cancelUpload){
         const offset=state.received,end=Math.min(offset+chunkSize,file.size),started=performance.now();
         state=await sendChunk(path,file,offset,end);
+        serveIndex(state);
         const elapsed=Math.max(1,performance.now()-started);
         if(!validUploadProgress(state.received,file.size)||state.received!==end)
           throw Error("The SmoothCast computer reported an unexpected position. Resume to check where the upload got to.");
@@ -5460,6 +5559,7 @@ $("uploadButton").addEventListener("click",async()=>{
         showError("uploadStatus",(casting?"Early playback requested; ":"")+
           `${batchIndex+1}/${batchFiles.length} · ${file.name}: ${percent}% received by host`);
       }
+      }finally{indexSource?.abort()}
       if(cancelUpload){await discardUpload();break}
       $("cancelUpload").disabled=true;
       transferView("verify",file.size,file.size,"",queueOnly);
@@ -5905,7 +6005,7 @@ function syncMediaSession(s){
         meta.textContent=[result.channel,Number.isFinite(result.duration)&&result.duration>0?clock(result.duration):""].filter(Boolean).join(" · ");
         info.append(title,meta);
         const actions=document.createElement("div");actions.className="queue-actions";
-        const add=document.createElement("button");add.className="tiny";add.type="button";add.textContent="Add to Up Next";
+        const add=document.createElement("button");add.className="tiny";add.type="button";add.textContent="Add to queue";
         add.setAttribute("aria-label","Add "+title.textContent+" to Up Next");
         const request_id="yt-"+Date.now()+"-"+Math.random().toString(36).slice(2);
         add.addEventListener("click",async()=>{
@@ -5974,13 +6074,14 @@ function syncMediaSession(s){
       const response=await post("/api/search/magnets",{q:job.q});
       if(!current())return;
       const results=Array.isArray(response.results)?response.results.slice(0,8):[];
+      const groups={film:[],show:[],music:[],book:[],other:[]};
       for(const result of results){
         if(!result||typeof result.id!=="string"||!/^[a-f0-9]{40}$/.test(result.id))continue;
         const row=document.createElement("li");row.className="queue-item";
         const info=document.createElement("div"),title=document.createElement("strong"),meta=document.createElement("div");
         title.textContent=result.title||"Open media";meta.className="muted";
         const downloads=Number.isSafeInteger(result.downloads)?result.downloads.toLocaleString()+" Archive downloads":"";
-        meta.textContent=[result.source||"Internet Archive",result.creator||"",downloads,"Seed count unverified",Number.isFinite(result.size)?(result.size/1048576).toFixed(0)+" MiB":""].filter(Boolean).join(" · ");
+        meta.textContent=[result.source||"Internet Archive",result.creator||"",downloads,(Number.isSafeInteger(result.seeders)&&result.seeders_observed_at?result.seeders+" seeds":"Seeds not measured"),Number.isFinite(result.size)?(result.size/1048576).toFixed(0)+" MiB":""].filter(Boolean).join(" · ");
         info.append(title,meta);
         const source=document.createElement("a");
         if(typeof result.archive_id==="string"&&/^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$/.test(result.archive_id)){
@@ -5988,7 +6089,7 @@ function syncMediaSession(s){
         }else if(result.source==="WebTorrent · Blender Foundation"){
           source.href="https://webtorrent.io/free-torrents";source.target="_blank";source.rel="noopener noreferrer";source.textContent="Check source and licence";info.append(source);
         }
-        const add=document.createElement("button");add.type="button";add.className="tiny";add.textContent="Download & add";
+        const add=document.createElement("button");add.type="button";add.className="tiny";add.textContent="Add to queue";
         const actions=document.createElement("div");actions.className="queue-actions";actions.append(add);
         const copy=document.createElement("button");copy.type="button";copy.className="tiny secondary";copy.textContent="Copy magnet";
         const link=document.createElement("input");link.type="text";link.readOnly=true;link.hidden=true;link.value="magnet:?xt=urn:btih:"+result.id;link.setAttribute("aria-label","Canonical magnet link");
@@ -6010,9 +6111,16 @@ function syncMediaSession(s){
             void refresh();
           }catch(err){if(current()){status.textContent=err.message;add.disabled=false;add.textContent="Retry download"}}
         });
-        row.append(info,actions);out.append(row);
+        row.append(info,actions);(groups[result.kind]||groups.other).push(row);
       }
-      status.textContent=out.children.length?out.children.length+" compatible open torrents. Check the licence and "+(linkCapabilities.magnet?"choose a download or copy a magnet.":"copy a magnet; no qualified download worker available."):"No compatible openly licensed torrents found.";
+      const heads={film:"Films",show:"TV shows",music:"Music",book:"Books",other:"Other"};
+      for(const kind of Object.keys(groups)){
+        const rows=groups[kind];if(!rows.length)continue;
+        const head=document.createElement("li");head.className="find-group-head";head.setAttribute("role","presentation");head.textContent=heads[kind]+" ("+rows.length+")";
+        out.append(head,...rows);
+      }
+      const shown=out.querySelectorAll(".queue-item").length;
+      status.textContent=shown?shown+" compatible open torrents. Check the licence and "+(linkCapabilities.magnet?"choose a download or copy a magnet.":"copy a magnet; no qualified download worker available."):"No compatible openly licensed torrents found.";
     }catch(err){if(current())status.textContent=err.message||"Magnet search unavailable."}
     finally{busy=false;if(pending)void drain()}
   }
@@ -6109,19 +6217,34 @@ function syncMediaSession(s){
 })();
 
 (function(){
-  const btn=document.getElementById("updateBtn");if(!btn)return;
-  let busy=false;
+  const btn=document.getElementById("updateBtn"),line=document.getElementById("updateStatus");if(!btn)return;
+  let busy=false,timer=0;
   function show(d){
-    if(!d||!d.ok){btn.hidden=true;return}
+    if(!d||!d.ok){btn.hidden=true;if(line)line.hidden=true;return}
+    const h=d.home;
+    if(line&&h){line.hidden=false;line.dataset.tone=h.tone||"";line.textContent=h.headline+(h.detail?" — "+h.detail:"")}
     btn.title=d.message||"";
-    if(d.state==="available"&&d.can_start){btn.hidden=false;btn.disabled=busy;btn.textContent="Update and restart"}
+    if(d.state==="available"&&d.can_start){btn.hidden=false;btn.disabled=busy;btn.textContent=h&&h.restarts?"Update and restart page":"Update"}
     else if(d.state==="updating"||d.state==="restarting"){btn.hidden=false;btn.disabled=true;btn.textContent=d.state==="updating"?"Updating…":"Restarting…"}
     else if(d.state==="blocked"&&d.can_start){btn.hidden=false;btn.disabled=true;btn.textContent="Update unavailable"}
     else btn.hidden=true;
+    const fast=h&&h.busy;if(fast&&!timer)timer=setInterval(load,3000);else if(!fast&&timer){clearInterval(timer);timer=0}
   }
   async function load(){
     if(document.hidden||typeof csrf==="undefined"||!csrf)return;
     try{const r=await fetch("/api/update",{credentials:"same-origin",cache:"no-store"});show(r.ok?await r.json():null)}catch(_){}
+  }
+  // The portal goes away while it restarts. Reload (splash included) only once it has come back,
+  // instead of guessing a delay; give up quietly if it never went down (nothing to restart).
+  async function reloadWhenBack(){
+    let down=false;
+    for(let i=0;i<90;i++){
+      await new Promise(r=>setTimeout(r,1000));
+      try{await fetch("/api/session",{credentials:"same-origin",cache:"no-store"});if(down)return location.reload()}
+      catch(_){down=true}
+      if(!down&&i>=20)break;
+    }
+    busy=false;load();
   }
   btn.addEventListener("click",async()=>{
     busy=true;btn.disabled=true;
@@ -6130,16 +6253,18 @@ function syncMediaSession(s){
       if(d.needs_confirmation){if(!confirm(d.message+" Update anyway?")){busy=false;return load()}d=await post("/api/update",{confirmed:true})}
       btn.textContent="Restarting…";
       showError("errorDash",d.message||"Restarting SmoothCast…");
-      setTimeout(()=>location.reload(),15000);
+      reloadWhenBack();
     }catch(e){showError("errorDash",e.message);busy=false;load()}
   });
   let last=0;
   window.updateTick=function(){const n=Date.now();if(n-last<60000)return;last=n;load()};
 })();
+
 </script></body></html>"""
 _HTML = (_HTML.replace("/*TOKENS*/", design_tokens.css() + ui_tokens.web_css())
          .replace("__SC_SETTINGS_CATALOG__", settings_catalog.web_overview_html() + magnet_sources.panel_html()
                   + portal_room_access.panel_html() + portal_host_receivers.panel_html())
+         .replace("__SC_LIVE_POSTER__", portal_live_poster.panel_html())
          .replace("__SC_ROOM_NAV__", ui_tokens.web_room_nav_html())
          .replace("__SC_ROOM_GLANCE__", ui_tokens.web_glance_html())
          .replace("__SC_TAGLINE__", smoothcast_assets.TAGLINE)

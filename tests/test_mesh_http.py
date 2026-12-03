@@ -365,3 +365,42 @@ def test_completed_ordinary_calls_hold_admission_until_delivery(rpc):
     assert seen[-1] == (None, "busy")
     transport.request("127.0.0.1:8888", b"sync\n{}", lambda *args: seen.append(args))
     assert len(transport._runtime.tasks["network"]) == mesh_http.MAX_CLIENT_PENDING + 1
+
+
+def test_queue_delay_is_attributed_to_the_urgent_and_routine_lanes(rpc, monkeypatch):
+    from types import SimpleNamespace
+    transport, loop = rpc
+    now = [100.0]
+    monkeypatch.setattr(mesh_http, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    monkeypatch.setattr(mesh_http, "SERVE_TIMEOUT_S", 0)
+    transport.set_handler(lambda *args: b"{}")
+    assert transport._call("127.0.0.1", b"sync\n{}") is None   # queued behind the loop
+    assert transport._call("127.0.0.1", b"ping\n{}") is None
+    now[0] += 0.3
+    loop.drain()
+    delay = transport.queue_delay.snapshot()
+    assert delay["routine"]["max_ms"] == pytest.approx(300.0)
+    assert delay["urgent"]["max_ms"] == pytest.approx(300.0)
+    assert transport.queue_delay.slow == 2
+    now[0] += 5
+    assert transport._call("127.0.0.1", b"ping\n{}") is None
+    loop.drain()
+    assert transport.queue_delay.snapshot()["urgent"]["count"] == 2   # waited 0: still counted
+
+
+def test_outbound_queue_delay_is_attributed_to_the_client_and_probe_lanes(rpc, monkeypatch):
+    from types import SimpleNamespace
+    transport, _loop = rpc
+    now = [50.0]
+    monkeypatch.setattr(mesh_http, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    transport.request("127.0.0.1:1", b"sync\n{}", lambda *a: None)     # replication: client lane
+    transport.request("127.0.0.1:1", b"ping\n{}", lambda *a: None)     # membership probe lane
+    now[0] += 0.4
+    for lane in ("network", "network_probe"):
+        work, _future, _scope = transport._runtime.tasks[lane][0]
+        work()                                                         # the worker finally picks it up
+        now[0] += 0.0
+    delay = transport.queue_delay.snapshot()
+    assert delay["client"]["max_ms"] == pytest.approx(400.0)
+    assert delay["client_probe"]["max_ms"] == pytest.approx(400.0)
+    assert "urgent" not in delay and "routine" not in delay            # inbound lanes are separate

@@ -8,6 +8,8 @@ receiver is never switched while SmoothCast owns a cast.
 """
 from __future__ import annotations
 
+import portal_receiver_diagnostics as diagnostics
+
 MAX_TARGETS = 32
 MAX_ADDRESS = 64
 _INVALID_ADDRESS = "Enter a valid private IPv4 address for a Google Cast receiver."
@@ -51,6 +53,8 @@ def apply(w, payload: dict) -> dict:
     if op == "scan":
         w.scan_devices()
         return {"scanning": True}
+    if op in diagnostics.OPS:
+        return diagnostics.run(w, current.server, op)
     if op == "add":
         if _owns_playback(w):
             raise PortalRequestError(409, "Stop this cast before switching receivers.")
@@ -106,11 +110,20 @@ def respond(handler, body: dict) -> None:
     except OSError:
         handler._error(500, "Could not save the receiver.")
         return
-    handler._send(200, {"ok": True, **(result if isinstance(result, dict) else {})})
+    try:
+        result = diagnostics.finish(result if isinstance(result, dict) else {})
+    except PortalRequestError as exc:
+        handler._error(exc.status, str(exc))
+        return
+    except OSError:
+        handler._error(502, "The connection check could not run.")
+        return
+    handler._send(200, {"ok": True, **result})
 
 
 def panel_html() -> str:
-    return _PANEL
+    panel = _PANEL.replace("</form>", diagnostics.BUTTONS + "</form>\n" + diagnostics.DETAIL, 1)
+    return panel.replace("</section>", "<script type=\"text/javascript\">" + diagnostics.SCRIPT + "</script></section>")
 
 
 _PANEL = r"""

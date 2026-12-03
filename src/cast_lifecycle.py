@@ -2,11 +2,6 @@
 """Window lifecycle, actions and screenshots."""
 from __future__ import annotations
 
-import gi
-
-gi.require_version("Gtk", "4.0")
-gi.require_version("Adw", "1")
-
 import os
 import pathlib
 
@@ -24,7 +19,9 @@ import task_runtime
 
 
 from cast_lifecycle_actions import LifecycleActionsController
-from cast_widgets import save_config, flush_config, fmt_time, Async
+from castctl import fmt_time
+from config_persistence import flush_config, save_config
+from ui_async import Async
 
 
 def _record_activity_shutdown() -> None:

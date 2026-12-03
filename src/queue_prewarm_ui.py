@@ -7,7 +7,7 @@ import threading
 import playback_state
 import queue_metadata
 import streamer
-from cast_widgets import Async
+from ui_async import Async
 
 
 class QueuePrewarmController:

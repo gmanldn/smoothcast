@@ -346,6 +346,107 @@ assert.equal(elements.dashboard.hidden,true);
                    check=True, text=True, timeout=30)
 
 
+def test_stale_tab_rejoins_silently_after_a_server_restart_but_not_after_an_expiry():
+    """An update restarts the portal and drops sessions; a joined tab must not ask again (#2279)."""
+    import shutil
+    import subprocess
+    import pytest
+
+    script = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
+
+    def _fn(name, prefix="function"):
+        start = script.index(f"{prefix} {name}(")
+        depth, i = 0, script.index("{", start)
+        while True:
+            depth += script[i] == "{"
+            depth -= script[i] == "}"
+            i += 1
+            if depth == 0:
+                return script[start:i]
+
+    if not shutil.which("node"):
+        pytest.skip("Node.js required to run the page script")
+    harness = r"""
+const assert=require("node:assert/strict");
+let csrf="old",rejoining=false,roomSnapshotEpoch="aaaa",PIN_REQUIRED=false,storage={sc_name:"Gill"};
+const localStorage={getItem:k=>storage[k]??null,setItem:(k,v)=>{storage[k]=v}};
+const elements={};const $=id=>elements[id]||(elements[id]={hidden:true,value:"",textContent:""});
+const entered=[];let probeEpoch="bbbb",probeOk=false,loginBody=null;
+function enterRoom(d){csrf=d.csrf;entered.push(d.participant.name)}
+function matchingBuild(){return true}
+async function post(path,body){loginBody=[path,body];return {csrf:"new",participant:{name:body.name}}}
+async function fetch(){return {ok:probeOk,json:async()=>({stream_epoch:probeEpoch})}}
+"""
+    scenario = r"""
+(async()=>{
+  assert.equal(rejoinName(),"Gill");
+  assert.equal(await rejoinAfterRestart("Gill"),true,"a new server epoch is a restart");
+  assert.deepEqual(entered,["Gill"]);
+  assert.deepEqual(loginBody,["/api/login",{pin:"",name:"Gill"}]);
+  assert.equal(csrf,"new");
+  csrf="old";probeEpoch="aaaa";entered.length=0;
+  assert.equal(await rejoinAfterRestart("Gill"),false,"same epoch is an expiry or revoke: ask again");
+  assert.equal(csrf,"old");assert.deepEqual(entered,[]);
+  probeEpoch="bbbb";PIN_REQUIRED=true;
+  assert.equal(rejoinName(),"","a PIN room never rejoins silently");
+  PIN_REQUIRED=false;storage.sc_name="";
+  assert.equal(rejoinName(),"","no saved name: nothing to rejoin with");
+})().catch(error=>{console.error(error);process.exitCode=1});
+"""
+    subprocess.run(["node", "-"], input=harness + _fn("rejoinName") + _fn("rejoinAfterRestart", "async function") + scenario,
+                   check=True, text=True, timeout=30)
+
+
+
+def test_fresh_load_retries_a_restarting_server_behind_the_splash_then_gives_up():
+    """A load that lands mid-restart retries with bounded backoff before the join panel (#2279)."""
+    import re
+    import shutil
+    import subprocess
+    import pytest
+
+    script = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
+    start = script.index("async function restoreSession(")
+    depth, i = 0, script.index("{", start)
+    while True:
+        depth += script[i] == "{"
+        depth -= script[i] == "}"
+        i += 1
+        if depth == 0:
+            break
+    restore = script[start:i]
+    delays = re.search(r"const SESSION_RESTORE_RETRY_MS=(\[[^\]]*\]);", script).group(1)
+    if not shutil.which("node"):
+        pytest.skip("Node.js required to run the page script")
+    harness = "const SESSION_RESTORE_RETRY_MS=" + delays + ";\n" + r"""
+const assert=require("node:assert/strict");
+let replies=[],calls=0;const waited=[],entered=[];
+function setTimeout(fn,ms){waited.push(ms);fn()}
+function reloadForChangedBuild(){return false}
+function matchingBuild(){return true}
+function enterRoom(d){entered.push(d.participant)}
+async function fetch(){calls++;const r=replies.shift();if(r==="down")throw new TypeError("Failed to fetch");return r}
+const reply=(status,body)=>({status,ok:status>=200&&status<300,json:async()=>body});
+"""
+    scenario = r"""
+(async()=>{
+  replies=["down",reply(502,null),reply(200,{ok:true,csrf:"c",participant:"Gill"})];
+  assert.equal(await restoreSession(),true,"the session survives a restart that ends within the budget");
+  assert.deepEqual(entered,["Gill"]);assert.deepEqual(waited,[500,1000]);
+  calls=0;waited.length=0;replies=[reply(401,{ok:false})];
+  assert.equal(await restoreSession(),false,"a real 401 shows the panel at once");
+  assert.equal(calls,1);assert.deepEqual(waited,[]);
+  calls=0;replies=Array(20).fill("down");
+  assert.equal(await restoreSession(),false,"a server that stays down gives up");
+  assert.equal(calls,5,"bounded: no request storm");
+  assert.ok(waited.reduce((a,b)=>a+b,0)<8000,"stays inside the 8s splash watchdog");
+  calls=0;replies=[{status:200,ok:true,json:async()=>{throw new SyntaxError("bad")}}];
+  assert.equal(await restoreSession(),false,"a non-JSON answer from a live server is not retried");
+  assert.equal(calls,1);
+})().catch(error=>{console.error(error);process.exitCode=1});
+"""
+    subprocess.run(["node", "-"], input=harness + restore + scenario, check=True, text=True, timeout=30)
+
 def test_update_notice_focuses_recovery_action():
     """A stale remote must offer a reachable reload button to keyboard users."""
     text = portal._HTML
@@ -668,8 +769,9 @@ def test_open_join_shows_authoritative_identity_and_change_name_link():
     assert "nameForm" in page.ids and "nameForm" in page.anchors
     assert '<a href="#nameForm">Change my display name</a>' in portal._HTML
     script = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
+    # Login, session resume and the post-restart rejoin all enter through enterRoom (#2279).
     assert 'showJoinedName(d.participant.name);' in script
-    assert 'showJoinedName(data.participant.name);' in script
+    assert script.count("enterRoom(") >= 4
     assert 'feedback.textContent="Display name updated."' in script
     start = script.index("function showJoinedName(value){")
     end = script.index("function configureOpenJoin(){", start)
@@ -1367,3 +1469,47 @@ assert.equal(moves,3);
 """
     subprocess.run(["node", "-"], input=harness + block + checks,
                    check=True, text=True, timeout=30)
+
+
+def test_home_shows_update_status_and_reloads_only_after_the_portal_returns():
+    """The update status is always visible; the page waits for the restart, not a guess (#2285)."""
+    import shutil
+    import subprocess
+    import pytest
+
+    script = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
+    assert 'id="updateStatus"' in portal._HTML
+    assert "setTimeout(()=>location.reload(),15000)" not in script
+    if not shutil.which("node"):
+        pytest.skip("Node.js required to run the page script")
+    start = script.index("async function reloadWhenBack(")
+    depth, i = 0, script.index("{", start)
+    while True:
+        depth += script[i] == "{"
+        depth -= script[i] == "}"
+        i += 1
+        if depth == 0:
+            break
+    fn = script[start:i]
+    harness = r"""
+const assert=require("node:assert/strict");
+let busy=true,loads=0,reloads=0,calls=0,script=[];
+const load=()=>{loads++};
+const location={reload:()=>{reloads++}};
+const realSetTimeout=setTimeout;
+global.setTimeout=(f)=>realSetTimeout(f,0);
+async function fetch(){const step=script[calls++];if(step==="down")throw new Error("refused");return {ok:true}}
+"""
+    scenario = r"""
+(async()=>{
+  script=["up","up","down","down","up"];
+  await reloadWhenBack();
+  assert.equal(reloads,1,"reloads once the portal answers again after being down");
+  assert.equal(loads,0);
+  calls=0;reloads=0;script=Array(30).fill("up");
+  await reloadWhenBack();
+  assert.equal(reloads,0,"a portal that never went down is not reloaded");
+  assert.equal(busy,false);assert.equal(loads,1);
+})().catch(error=>{console.error(error);process.exitCode=1});
+"""
+    subprocess.run(["node", "-"], input=harness + fn + scenario, check=True, text=True, timeout=30)

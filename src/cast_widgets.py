@@ -8,7 +8,6 @@ gi.require_version("Adw", "1")
 
 
 from gi.repository import GLib, Gtk
-import pathlib
 import paths
 import threading
 import castctl
@@ -22,15 +21,18 @@ import audio_monitor
 import ui_theme
 from smoothcast_assets import APP_ID as APP_ID, APP_NAME as APP_NAME, ICON_NAME as ICON_NAME
 import error_log
-import async_jobs
 import task_runtime
+import ui_async
 from ui_dispatcher import CoalescingDispatcher
 
 _UI_DISPATCHER = CoalescingDispatcher(GLib.idle_add)
 task_runtime.configure(_UI_DISPATCHER)
+ui_async.configure(_UI_DISPATCHER)
 
 
-CONFIG_DIR = pathlib.Path(GLib.get_user_config_dir()) / paths.APP_DIR
+# One GTK-free owner for the profile directory (#2007): GLib's answer matched this on every
+# platform we ship, and the headless service must not need GLib to find it.
+CONFIG_DIR = paths.config_dir()
 CONFIG_FILE = CONFIG_DIR / "config.json"
 ROOM_CHECKPOINT_FILE = CONFIG_DIR / "room-checkpoint.json"
 
@@ -52,37 +54,8 @@ def fmt_time(seconds: float | None) -> str:
     return castctl.fmt_time(seconds)
 
 
-class Async:
-    """GTK-facing adapter for bounded, domain-specific background work."""
-
-    _domains: async_jobs.WorkDomains | None = None
-    _lock = threading.Lock()
-
-    @classmethod
-    def run(cls, work, done=None, failed=None, *, domain="background", valid=None):
-        # The singleton is lazy: importing widgets or running a GUI smoke test
-        # neither starts network I/O nor creates background threads.
-        with cls._lock:
-            if cls._domains is None:
-                cls._domains = async_jobs.WorkDomains(
-                    _UI_DISPATCHER, on_error=error_log.log,
-                )
-            domains = cls._domains
-        return domains.submit(
-            work, done=done, failed=failed, domain=domain, valid=valid,
-        )
-
-    @classmethod
-    def shutdown(cls):
-        """Cancel pending jobs and runtime tasks, then suppress late GTK callbacks."""
-        with cls._lock:
-            domains = cls._domains
-        if domains is not None:
-            domains.shutdown()
-        runtime = task_runtime.shared()
-        if not runtime.shutdown(budget=0.75):
-            error_log.log("Task runtime did not stop within its shutdown budget", exc_info=False)
-        _UI_DISPATCHER.shutdown()
+# Shared with GTK-free modules; the desktop owner is the GLib main loop (#2007).
+Async = ui_async.Async
 
 
 class SeekBar(Gtk.DrawingArea):

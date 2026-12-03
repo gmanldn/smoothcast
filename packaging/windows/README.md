@@ -57,6 +57,8 @@ in #535 records results.
   playback stops that playback. The MSI authors no custom action that could ask
   first. Deferring to a reboot instead (`MSIRESTARTMANAGERCONTROL=Disable`) was
   not chosen because the install would then not finish in one pass.
+  Owner decision, 3 Dec 2026: a bounce is acceptable, because the mesh keeps the
+  rest of the network up while this node restarts; the one-pass behaviour stays.
 - **Uninstall** removes only application files, the Start Menu shortcut and the
   product registration. Uninstalling twice reports that the product is not
   installed instead of failing partway.
@@ -78,6 +80,12 @@ in #535 records results.
   exact MSI on a hosted Windows worker over a damaged unregistered copy, through
   a default repair (`/fomus`) after damage, through uninstall with files the app
   created, and against a refused `ALLUSERS=1` install.
+- **Standard users:** CI installs, runs and uninstalls the MSI as a non-administrator
+  whose account name is non-ASCII (`msi_standard_user.py`). It sets the Windows Installer
+  `DisableMSI` policy to 0 first, because the hosted Windows Server image ships 1
+  ("managed apps only"), which rejects unmanaged MSIs with error 1625. Windows 10/11 default
+  to 0; a Server install or a locked-down machine with `DisableMSI=1` will refuse a
+  standard user. UNVERIFIED on physical Windows client hardware.
 
 The build script is the only supported builder; it never signs or publishes.
 The Windows lifecycle job reads the manifest from the checksummed frozen

@@ -285,6 +285,52 @@ def test_confirmed_switch_is_recorded_from_the_activation_ready_path(tmp_path, m
     assert state["last_successful_activation_at"]
 
 
+def _starts(target):
+    return install_store.activity_summary(path=target)["by_type"].get("application_start", 0)
+
+
+def test_only_the_launch_records_application_start(tmp_path):
+    """Store setup for later callers must not add a start row (#2351)."""
+    target = tmp_path / "install.sqlite3"
+    install_store.initialize(target)
+    install_store.initialize(target, record_start=False)
+    install_store.initialize(target, record_start=False)
+    assert _starts(target) == 1
+    install_store.initialize(target)                  # a genuine second launch
+    assert _starts(target) == 2
+
+
+def test_record_start_false_still_creates_and_migrates_the_store(tmp_path):
+    target = tmp_path / "fresh" / "install.sqlite3"
+    facts = install_store.initialize(target, record_start=False)
+    assert facts["install_id"]
+    assert _user_version(target) == install_store.SCHEMA_VERSION
+    assert _starts(target) == 0
+
+
+def test_activation_in_a_launched_process_keeps_one_start_per_stop(tmp_path, monkeypatch):
+    """Launch, confirm two activations, stop: one start and one stop (#2351)."""
+    import cast_app_lifecycle
+    import version
+
+    target = tmp_path / "install.sqlite3"
+    monkeypatch.setattr(install_store, "database_path", lambda *_a, **_k: target)
+    monkeypatch.setattr(install_store, "start_activity_recorder", lambda **_k: None)
+    monkeypatch.setattr(version, "RUNNING_REVISION", "e" * 40)
+    _immediate_runtime(monkeypatch)
+
+    install_store.initialize()                        # process launch
+    host = type("Host", (cast_app_lifecycle.AppLifecycleMixin,), {})()
+    host._record_activation_success("e" * 40)
+    host._record_activation_success("f" * 40)
+    install_store.note_shutdown()
+
+    by_type = install_store.activity_summary(path=target)["by_type"]
+    assert by_type["application_start"] == 1
+    assert by_type["application_stop"] == 1
+    assert install_store.installed_state(target)["installed_revision"] == "f" * 40
+
+
 def test_activation_record_failure_never_blocks_publication(tmp_path, monkeypatch):
     import cast_app_lifecycle
     import version

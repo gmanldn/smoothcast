@@ -105,3 +105,43 @@ def test_demo_target_survives_config_normalisation(tmp_path, monkeypatch):
     monkeypatch.setenv(demo_mode.TARGET_ENV, "10.0.0.5\n8009\nLAN TV")
     with pytest.raises(demo_mode.DemoModeError):
         demo_mode.demo_target()
+
+
+def _child_function_source(name: str) -> str:
+    tree = ast.parse((ROOT / "scripts" / "gui_checks_child.py").read_text(encoding="utf-8"))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef) and node.name == name:
+            return ast.unparse(node)
+    raise AssertionError(f"{name} not found")
+
+
+def test_child_deadline_watchdog_hard_exits_without_its_runner():
+    """A child whose runner was killed must not idle forever under systemd (#2336)."""
+    program = ("import os, threading, time\n" + _child_function_source("start_deadline_watchdog")
+               + "\nassert start_deadline_watchdog({}) is None"
+               + "\nassert start_deadline_watchdog({'SMOOTHCAST_GUI_CHECK_DEADLINE': 'junk'}) is None"
+               + "\nstart_deadline_watchdog({'SMOOTHCAST_GUI_CHECK_DEADLINE': '0.2'})\ntime.sleep(30)\n")
+    result = subprocess.run([sys.executable, "-I", "-c", program], timeout=15, capture_output=True, text=True)
+    assert result.returncode == 124, result.stderr
+
+
+def test_child_always_quits_even_when_reporting_to_a_dead_runner_fails():
+    source = _child_function_source("_selftest_quit")
+    tree = ast.parse(source)
+    tries = [node for node in ast.walk(tree) if isinstance(node, ast.Try)]
+    assert any("self.quit()" in ast.unparse(stmt) for node in tries for stmt in node.finalbody)
+    assert "SMOOTHCAST_GUI_CHECK_DEADLINE" in _child_function_source("start_deadline_watchdog")
+    assert gui_checks.CHILD_DEADLINE_ENV == "SMOOTHCAST_GUI_CHECK_DEADLINE"
+
+
+def test_runner_kills_the_whole_child_session_on_any_exit():
+    process = subprocess.Popen(["sh", "-c", "sleep 60 & sleep 60"], start_new_session=True)
+    gui_checks._kill_group_if_running(process)
+    assert process.poll() is not None
+    try:
+        os.killpg(process.pid, 0)
+        group_alive = True
+    except ProcessLookupError:
+        group_alive = False
+    assert not group_alive
+    gui_checks._kill_group_if_running(process)  # already gone: harmless

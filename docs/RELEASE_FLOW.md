@@ -165,12 +165,23 @@ python3 scripts/ci/integration_queue.py
 python3 scripts/ci/integration_queue.py --apply --watch
 ```
 
-The default is a dry run (creates only local, unreferenced Git objects). One
-designated process polls the queue every five seconds, processes bounded
-batches oldest first and locks the common Git directory so overlapping
-workers in the same clone cannot allocate concurrently. The OS releases the
-lock on exit. Do not run independent coordinators on different clones or
-hosts; global safety still depends on strict server-side freshness checks.
+The default is a dry run (creates only local, unreferenced Git objects). The
+worker processes bounded batches oldest first and locks the common Git directory
+so overlapping workers in one clone cannot allocate concurrently.
+
+Any machine may run the coordinator (#2313). `--apply` first takes a short
+cross-machine lease, a commit on `refs/sc-integration/lease` replaced with a
+compare-and-swap push (`--force-with-lease` against the exact previous value),
+so exactly one machine writes while the others stay on standby. The holder renews
+the lease every sweep (120 s TTL), releases it on exit and a crashed holder is
+replaced once the TTL lapses. Run it wherever you are working; global safety
+still depends on strict server-side freshness checks.
+
+The worker is resource-aware: it runs at `nice 10`, skips a sweep (and backs off)
+while available memory is under 768 MiB, load per CPU is above 1.5 or the temp
+disk has under 1 GiB free, and polls every 5 s only while PRs are queued,
+backing off to 60 s with jitter when idle. It only moves Git objects and calls
+`gh`; it never runs candidate code.
 The worker never checks out or executes candidate code. It merges source
 trees using Git objects, drops only an exactly verified generated allocation
 tail, preserves original source ancestry, generates the next PATCH from the

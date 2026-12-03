@@ -7,15 +7,11 @@ from __future__ import annotations
 
 import time
 
-import gi
-
-gi.require_version("Gtk", "4.0")
-from gi.repository import Gtk, Pango
-
+from config_persistence import save_config
+from gi_lazy import Gtk, Pango  # desktop-only namespaces, loaded on first use (#961)
 import loudness
-import settings
-from cast_widgets import save_config
 import music_autogain
+import settings
 
 
 class SettingsCardController:

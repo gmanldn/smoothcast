@@ -1038,10 +1038,14 @@ def test_early_cast_rate_excludes_browser_preparation(tmp_path):
             return data
 
     try:
-        receipt = uploads.append(
-            "owner", created["id"], f"bytes 0-{size - 1}/{total}",
-            size, TimedSource(b"x" * size))
-        assert receipt["ready_to_cast"]
+        # The floor spans several browser-sized chunks (#2303); readiness comes on the last.
+        step = portal_uploads.CHUNK_SIZE
+        for start in range(0, size, step):
+            length = min(step, size - start)
+            receipt = uploads.append(
+                "owner", created["id"], f"bytes {start}-{start + length - 1}/{total}",
+                length, TimedSource(b"x" * length))
+            assert receipt["ready_to_cast"] == (start + length == size)
         assert receipt["received"] == size < total
     finally:
         uploads.close()

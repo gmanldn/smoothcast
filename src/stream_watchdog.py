@@ -223,6 +223,15 @@ def show_recovery(window) -> None:
     label.set_visible(bool(v["show"]))
 
 
+def _evidence(outcome: str, encoder_s, receiver_s, buffer_ahead, receiver_age, state) -> str:
+    """One line of the numbers behind a restart so causes are read, not inferred (#769)."""
+    def num(value) -> str:
+        return f"{value:.1f}s" if type(value) in (int, float) and math.isfinite(value) else "n/a"
+    return (f"cause={outcome} receiver_state={state or 'n/a'} encoder_out={num(encoder_s)} "
+            f"receiver_pos={num(receiver_s)} buffer_ahead={num(buffer_ahead)} "
+            f"receiver_age={num(receiver_age)}")
+
+
 def recover_window(window, snapshot: progress_model.Progress, position: float | None) -> None:
     """Apply pure health verdicts to the current GTK window without blocking."""
     session = window.session
@@ -269,7 +278,9 @@ def recover_window(window, snapshot: progress_model.Progress, position: float | 
         reason = ("FFmpeg stopped advancing" if outcome == "encoder_stalled"
                   else "the receiver stopped consuming HLS media")
         window.toast("Playback stalled; attempting one safe restart", error=True)
-        window._console(f"Watchdog: {reason}; restarting owned HLS stream once")
+        evidence = _evidence(outcome, snapshot.out_time, info.get("current_time") if info else None,
+                             buffer_ahead, receiver_age, window.device_state)
+        window._console(f"Watchdog: {reason}; restarting owned HLS stream once ({evidence})")
         target = max(0.0, position if position is not None else state.offset)
         window._restart_at(session, target)
     elif outcome == "recovery_exhausted":

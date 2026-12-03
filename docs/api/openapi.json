@@ -46,7 +46,10 @@
           "op": {
             "enum": [
               "add",
-              "scan"
+              "scan",
+              "check",
+              "clear_activity",
+              "check_film"
             ],
             "type": "string"
           }
@@ -1357,7 +1360,7 @@
             "csrf": []
           }
         ],
-        "summary": "Scan for receivers or add a Google Cast receiver by private IPv4, from the host computer",
+        "summary": "Scan for receivers, add a Google Cast receiver by private IPv4, check the route to the selected receiver or clear the activity feed, from the host computer",
         "tags": [
           "room"
         ]

@@ -877,9 +877,30 @@ def worker_order(candidates: list, slot: int) -> list:
     return [preferred, *(c for c in candidates if c[1] != preferred[1])]
 
 
+def create_issue(title: str, labels: str = "P1") -> int:
+    """File an ad-hoc task issue (#2341) and return its number; SystemExit on failure."""
+    title = " ".join(title.split())
+    if not title:
+        raise SystemExit("start --new needs a non-empty title")
+    body = "Ad-hoc owner-directed task created by `agent.py start --new`. Scope and acceptance are in the first comment."
+    cmd = ["issue", "create", "--title", title, "--body", body]
+    for label in filter(None, (part.strip() for part in labels.split(","))):
+        cmd += ["--label", label]
+    result = gh_cli(*cmd)
+    match = re.search(r"/issues/(\d+)\s*$", (result.stdout or "").strip())
+    if result.returncode or not match:
+        raise SystemExit(f"could not create the issue: {(result.stderr or result.stdout).strip()[:200]}")
+    print(f"created issue #{match.group(1)}")
+    return int(match.group(1))
+
+
 def cmd_start(a: argparse.Namespace) -> int:
     """Pick or resume a ticket with a fresh private checkout and durable context."""
     git("fetch", "-q", "origin", "develop")
+    if getattr(a, "new", ""):
+        if a.number is not None:
+            raise SystemExit("start --new creates its own issue; do not also give a number")
+        a.number = create_issue(a.new, getattr(a, "new_label", "P1"))
     if a.number is None:
         ranked, _, _, _, _ = ranked_candidates(a)
         if not ranked:
@@ -929,6 +950,14 @@ def _start_ticket(a: argparse.Namespace, number: int) -> int:
         a.retry_selection = True
         return 3
     chosen_files = a.files or ",".join(sorted(predicted_files(issue.get("body") or "")))
+    try:
+        overlap = related_work(number, issue)
+    except OSError:
+        overlap = []
+    if overlap:
+        print(f"possible related work for #{number} (check before building; not a block):")
+        for line in overlap:
+            print("  - " + line)
     # Do not inherit the shared checkout's identity: repeated starts are
     # independent agents even when the same automation account launches them.
     previous = os.environ.get("SC_AGENT")
@@ -1287,8 +1316,25 @@ def cmd_heartbeat(a: argparse.Namespace) -> int:
     return 1
 
 
-def release(number: int, note: str) -> None:
-    me = agent_id()
+def local_agent_ids() -> set[str]:
+    """Every agent identity created on this machine's checkout (one per ticket worktree)."""
+    ids: set[str] = set()
+    common = subprocess.run(["git", "rev-parse", "--git-common-dir"], cwd=ROOT, capture_output=True, text=True)
+    if common.returncode:
+        return ids
+    base = (ROOT / common.stdout.strip()).resolve()
+    for path in [base / "sc-agent-id", *base.glob("worktrees/*/sc-agent-id")]:
+        try:
+            value = path.read_text(encoding="utf-8").strip()
+        except OSError:
+            continue
+        if value:
+            ids.add(value)
+    return ids
+
+
+def release(number: int, note: str, as_agent: str | None = None) -> None:
+    me = as_agent or agent_id()
     posted = gh("-X", "POST", f"repos/{ISSUE_REPO}/issues/{number}/comments", "-f",
                 f"body=Released: {me}. {note}\n<!-- sc-release v1 agent={me} -->")
     if not isinstance(posted, dict) or not isinstance(posted.get("id"), int):
@@ -1309,10 +1355,63 @@ def release(number: int, note: str) -> None:
                             "-f", f"assignees[]={me_login['login']}"], capture_output=True)
 
 
+def local_holders(number: int, me: str) -> list[str]:
+    """Live claim holders on *number* that this machine owns: the caller and sibling worktrees.
+
+    Agent identity is per ticket worktree, so `release` run from another worktree used to
+    post a release for the wrong id and free nothing. A claim whose id is not stored on this
+    machine is never touched.
+    """
+    comments = issue_comments(number)
+    if not isinstance(comments, list):
+        return []
+    held = {c["agent"] for c in active_claims(parse_events(comments), utcnow()) if c["issue"] == number}
+    local = local_agent_ids() | {me}
+    return sorted(held & local)
+
+
 def cmd_release(a: argparse.Namespace) -> int:
-    release(a.number, a.note)
-    print(f"released #{a.number}")
+    me = agent_id()
+    holders = local_holders(a.number, me)
+    for holder in holders or [me]:
+        release(a.number, a.note, as_agent=holder)
+    names = ", ".join(holders) if holders else f"{me} (no live local claim found)"
+    print(f"released #{a.number}: {names}")
     return 0
+
+
+def related_work(number: int, issue: dict, runner=None) -> list[str]:
+    """Open PRs and recent develop commits that already mention this ticket or its title words.
+
+    Advisory and bounded: it prints before a claim so duplicate work is noticed, and never
+    blocks. *runner* is the stubbable gh seam.
+    """
+    runner = runner or gh_cli
+    lines: list[str] = []
+    prs = runner("pr", "list", "--repo", ISSUE_REPO, "--state", "open", "--search", f"#{number}",
+                 "--limit", "5", "--json", "number,title")
+    try:
+        for row in json.loads(prs.stdout or "[]")[:5]:
+            lines.append(f"open PR #{row['number']}: {str(row['title'])[:90]}")
+    except (ValueError, KeyError, TypeError, AttributeError):
+        pass
+    log = subprocess.run(["git", "log", "origin/develop", "--since=3 days ago", "--oneline",
+                          f"--grep=#{number}\\b", "-n", "5"], cwd=ROOT, capture_output=True, text=True)
+    lines += [f"recent develop commit: {row[:100]}" for row in log.stdout.splitlines()[:5]]
+    words = [w for w in re.findall(r"[A-Za-z]{5,}", str(issue.get("title") or "")) if w.lower() not in _STOP][:3]
+    if words:
+        found = runner("issue", "list", "--repo", ISSUE_REPO, "--state", "open", "--search", " ".join(words),
+                       "--limit", "6", "--json", "number,title")
+        try:
+            for row in json.loads(found.stdout or "[]"):
+                if row["number"] != number:
+                    lines.append(f"similar open issue #{row['number']}: {str(row['title'])[:90]}")
+        except (ValueError, KeyError, TypeError, AttributeError):
+            pass
+    return lines[:8]
+
+
+_STOP = {"magnet", "should", "which", "their", "about", "every", "other", "after", "before", "with"}
 
 
 DOC_FILES = {"AGENTS.md", "CONTRIBUTING.md", "README.md", "CLAUDE.md"}
@@ -2713,6 +2812,9 @@ def cmd_finish(a: argparse.Namespace) -> int:
 _AWAIT_TESTS = re.compile(
     r"(?m)^<!-- sc-await-tests v1 issue=(\d+) sha=([0-9a-f]{40}) "
     r"acceptance=([0-9a-f]{64}) -->$")
+_TESTED_NOTICE = re.compile(r"(?m)^<!-- sc-tested v1 issue=\d+ sha=[0-9a-f]{40} -->$")
+QUALIFY_WORKFLOW = "qualify-test.yml"
+QUALIFY_PROMOTE_JOB = "Promote test or record red"
 
 
 def acceptance_digest(issue: dict) -> str:
@@ -2727,6 +2829,11 @@ def deferred_candidate(number: int, comments: list[dict]):
         body = str(comment.get("body") or "")
         if _MARK.search(body) and body.startswith(("Claim:", "Released:")):
             continue
+        # The qualification's "Tested:" notice (promote_test.py mark) is CI
+        # bookkeeping, not a change to acceptance; only the owner token posts it.
+        if (body.startswith("Tested: ") and _TESTED_NOTICE.search(body)
+                and comment.get("author_association") == "OWNER"):
+            continue
         match = _AWAIT_TESTS.search(body)
         if (match and int(match[1]) == number
                 and comment.get("author_association") == "OWNER"
@@ -2738,7 +2845,47 @@ def deferred_candidate(number: int, comments: list[dict]):
 
 
 def regression_run(sha: str) -> str | None:
-    """Read the public full regression gate; focused private runs do not qualify."""
+    """Read the public full regression gate; focused private runs do not qualify.
+
+    The singleton qualification that promotes ``test`` is checked first: a
+    PATCH-class per-push gate can pass with every suite skipped and no JUnit.
+    Either way the caller still verifies the named JUnit cases.
+    """
+    return qualification_run(sha) or _gate_run(sha)
+
+
+def qualification_run(sha: str) -> str | None:
+    """A qualify-test run at ``sha`` in which every lane really ran and passed.
+
+    A superseded or already-promoted head also ends "success" with its lanes
+    skipped, so the run conclusion alone proves nothing: require the promote
+    job and every regression suite job to have succeeded.
+    """
+    payload = gh(f"repos/{REPO}/actions/workflows/{QUALIFY_WORKFLOW}/runs"
+                 f"?head_sha={sha}&branch=develop&status=success&per_page=20")
+    runs = payload.get("workflow_runs") if isinstance(payload, dict) else None
+    for run in sorted((r for r in runs or [] if isinstance(r, dict) and type(r.get("id")) is int),
+                      key=lambda r: r["id"], reverse=True):
+        if (run.get("head_sha") != sha or run.get("head_branch") != "develop"
+                or run.get("event") not in ("push", "workflow_dispatch")
+                or run.get("status") != "completed" or run.get("conclusion") != "success"):
+            continue
+        jobs = gh(f"repos/{REPO}/actions/runs/{run['id']}/jobs?per_page=100")
+        rows = jobs.get("jobs") if isinstance(jobs, dict) else None
+        if not isinstance(rows, list) or len(rows) >= 100:
+            continue
+        results = {str(j.get("name")): j.get("conclusion") for j in rows if isinstance(j, dict)}
+        suites = [result for name, result in results.items()
+                  if name.startswith("Regressions / Regression suite")]
+        if (results.get(QUALIFY_PROMOTE_JOB) == "success" and len(suites) >= 3
+                and all(result == "success" for result in suites)
+                and not any(result in ("failure", "cancelled", "timed_out")
+                            for result in results.values())):
+            return f"https://github.com/{REPO}/actions/runs/{run['id']}"
+    return None
+
+
+def _gate_run(sha: str) -> str | None:
     payload = gh(f"repos/{REPO}/actions/workflows/develop-regressions.yml/runs"
                  f"?head_sha={sha}&branch=develop&event=push&per_page=50")
     runs = payload.get("workflow_runs") if isinstance(payload, dict) else None
@@ -2783,7 +2930,17 @@ def _ancestor(older: str, newer: str) -> bool:
 
 
 def cmd_reconcile(a: argparse.Namespace) -> int:
-    """Bounded lazy review; closing requires a separate explicit test attestation."""
+    """Bounded lazy review; closing requires exact-run JUnit evidence.
+
+    ``--close`` closes one named issue with a human attestation. ``--close-tested``
+    closes every finished candidate in the sweep (a deferred-close receipt whose
+    source, acceptance and lease still hold) whose named tests passed on every
+    platform in the green run; the verification is that JUnit evidence.
+    """
+    close_tested = getattr(a, "close_tested", False)
+    if close_tested and a.close:
+        print("use either --close (one attested issue) or --close-tested (sweep), not both")
+        return 2
     if a.close and (len(a.numbers) != 1 or not a.verification.strip()
                     or any(word in a.verification.lower() for word in ("unverified", "not run", "pending"))):
         print("reconcile --close requires exactly one issue and actual --verification results")
@@ -2814,6 +2971,13 @@ def cmd_reconcile(a: argparse.Namespace) -> int:
         # A busy trunk advances faster than CI. A green ancestor is valid
         # for closure only if it includes the latest implementation of that
         # ticket. Never use this as a deployment verdict for a newer head.
+        # test only ever names a fully qualified develop commit: try it first.
+        git("fetch", "-q", "origin", "test", check=False)
+        promoted = git("rev-parse", "--verify", "-q", "origin/test", check=False).strip()
+        if (_SHA40.fullmatch(promoted) and _ancestor(promoted, "origin/develop")
+                and (url := qualification_run(promoted))):
+            tested, run = promoted, url
+    if not run and not a.tested_sha:
         payload = gh(f"repos/{REPO}/actions/workflows/develop-regressions.yml/runs"
                      "?branch=develop&event=push&status=success&per_page=10")
         recent = payload.get("workflow_runs") if isinstance(payload, dict) else None
@@ -2826,6 +2990,7 @@ def cmd_reconcile(a: argparse.Namespace) -> int:
                 break
     reports = None
     report_error = None
+    closed: list[int] = []
     batch = numbers[:max(1, min(a.limit, 30))]
     latest_refs = None
     if run and not a.close and len(batch) > 1:
@@ -2848,7 +3013,7 @@ def cmd_reconcile(a: argparse.Namespace) -> int:
                         if line.startswith("Required tests: "))
         print(f"Required tests: {required}")
         evidence = ""
-        if a.close or getattr(a, "check_tests", False):
+        if a.close or close_tested or getattr(a, "check_tests", False):
             try:
                 if report_error:
                     raise closure_evidence.EvidenceError(report_error)
@@ -2863,28 +3028,41 @@ def cmd_reconcile(a: argparse.Namespace) -> int:
                 print(f"#{number}: WAIT — {exc}")
                 continue
             print(f"#{number}: JUnit verified — {evidence}")
-        if not a.close:
+        if not (a.close or close_tested):
             continue
+        verification = (a.verification.strip() if a.close else
+                        f"Finished ticket; required tests passed in the green run's exact-SHA JUnit: {evidence}")
         # Reuse the normal claim protocol before changing an issue. No source
         # files are owned or modified during reconciliation.
         if cmd_claim(argparse.Namespace(number=number, files=",", ttl=30)):
-            return 3
+            if a.close:
+                return 3
+            print(f"#{number}: SKIP — could not claim for closure")
+            continue
         try:
             git("fetch", "-q", "origin", "develop")
             if _closure_ready(number, tested, own_claim=True) != ready or regression_run(tested) != run:
-                print("closure evidence changed; retry review")
-                return 3
+                print(f"#{number}: closure evidence changed; retry review")
+                if a.close:
+                    return 3
+                continue
             marker = f"<!-- sc-close v1 issue={number} sha={source} -->"
             posted = gh("-X", "POST", f"repos/{ISSUE_REPO}/issues/{number}/comments", "-f",
                         f"body=Deferred acceptance reviewed at {tested}.\n"
-                        f"Verification: {a.verification.strip()}\n"
+                        f"Verification: {verification}\n"
                         f"JUnit: {evidence}\nCI: {run}\n{marker}")
             if not isinstance(posted, dict) or type(posted.get("id")) is not int:
                 raise td.DigestError("GitHub did not confirm closure evidence")
             close_issue(number)
+            closed.append(number)
             print(f"closed #{number} with reviewed exact-SHA test evidence")
         finally:
             release(number, "deferred closure review complete.")
+        if a.close:
+            return 0
+    if close_tested:
+        print(f"closed {len(closed)} finished and tested ticket(s)"
+              + (": " + " ".join(f"#{n}" for n in closed) if closed else ""))
         return 0
     return 3 if a.close else 0
 
@@ -3068,6 +3246,9 @@ def build_parser() -> argparse.ArgumentParser:
     start = sub.add_parser("start", help="claim ticket, prepare private worktree and scoped context")
     start.add_argument("number", nargs="?", type=int, help="explicit issue or pick highest unclaimed")
     start.add_argument("--files", default="", help="comma-separated anticipated source paths")
+    start.add_argument("--new", metavar="TITLE", default="",
+                       help="create an issue with this title, then claim it (no auto-pickup of another ticket)")
+    start.add_argument("--new-label", default="P1", help="comma-separated labels for --new")
     start.add_argument("--ttl", type=int, default=90, help="short-lived lease minutes")
     start.add_argument("--fresh", action="store_true",
                        help="fork a new worktree even when an unmerged one can be resumed")
@@ -3147,6 +3328,8 @@ def build_parser() -> argparse.ArgumentParser:
                            help="download exact-run JUnit once and check named cases for the sweep")
     reconcile.add_argument("--close", action="store_true", help="close one reviewed candidate after evidence")
     reconcile.add_argument("--verification", default="", help="actual required test results, including skips")
+    reconcile.add_argument("--close-tested", action="store_true",
+                           help="close every finished candidate whose required tests passed in the green run")
     reconcile.set_defaults(fn=cmd_reconcile)
     prune = sub.add_parser("prune", help="remove merged, clean agent worktrees; keep unmerged, dirty or leased ones")
     prune.add_argument("--dry-run", action="store_true",

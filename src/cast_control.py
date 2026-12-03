@@ -927,8 +927,18 @@ def main() -> int:
         except Exception as exc:  # noqa: BLE001 - the optional install database must never delay playback
             print(f"Install state database unavailable: {exc}", file=sys.stderr)
 
+    # Bytecode of retired generations is derived cache: drop it off the
+    # startup path (the first run after an upgrade may delete many files).
+    def prune_stale_bytecode(_scope) -> None:
+        try:
+            import managed_bytecode
+            managed_bytecode.prune_stale(__file__, paths.cache_dir())
+        except Exception as exc:  # noqa: BLE001 - a derived cache never blocks startup
+            print(f"Bytecode cache cleanup skipped: {type(exc).__name__}", file=sys.stderr)
+
     runtime = task_runtime.shared()
     runtime.submit("disk", runtime.scope(), initialize_install_store)
+    runtime.submit("disk", runtime.scope(), prune_stale_bytecode)
 
     # GTK startup is never delayed by a network-based git pull.
     # The first visible window schedules a non-blocking update check.

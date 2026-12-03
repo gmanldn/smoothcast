@@ -19,6 +19,17 @@ _RANGE = re.compile(r"bytes=(\d{1,15})-(\d{0,15})\Z")
 CHUNK = 1024 * 1024
 READ_WAIT_SECONDS = 20.0
 MAX_READERS = 8
+# A sequential upload cannot deliver bytes this far past its frontier within
+# one read wait. Container probes (Matroska Tags/Cues near EOF) land here. When
+# the uploading browser serves ranges on demand (``PartialFile.index``), those
+# blocks are fetched from it directly so the demuxer gets its index, duration
+# and seek table at once; otherwise the read fails immediately so the demuxer
+# continues without the tail instead of stalling past the watchdog (#2303).
+FAR_AHEAD_BYTES = 64 * 1024 * 1024
+
+
+class NotYetArrived(Stalled):
+    """The requested offset is far beyond the sequential upload frontier."""
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -174,6 +185,9 @@ class PartialFile:
         self._progress, self._cancelled = progress, cancelled
         self._changed = changed
         self._clock = clock or time.time
+        # Optional on-demand range server for far-ahead reads: has ``serving()``
+        # and ``read(pos, n, *, wait, stall)`` (browser_range_transport.RangeSession).
+        self.index = None
 
     def read(self, pos: int, n: int, *, wait: float = 10.0, stall: float = 30.0) -> bytes:
         import time
@@ -189,6 +203,8 @@ class PartialFile:
                 if pos < received:
                     n = min(n, received - pos)
                     break
+                if pos - received > FAR_AHEAD_BYTES:
+                    break  # decided below, outside the producer's lock
                 remaining = min(deadline - time.monotonic(), stall - (self._clock() - last))
                 if remaining <= 0:
                     raise Stalled()
@@ -206,13 +222,28 @@ class PartialFile:
                 if pos < received:
                     n = min(n, received - pos)
                     break
+                if pos - received > FAR_AHEAD_BYTES:
+                    break  # decided below, outside the producer's lock
                 remaining = min(deadline - time.monotonic(), stall - (self._clock() - last))
                 if remaining <= 0:
                     raise Stalled()
                 self._changed.wait(remaining)
+        if pos >= received:
+            # Far ahead of the frontier: ask the uploader for exactly this block,
+            # or refuse at once so the demuxer continues without it.
+            if not self._index_serving():
+                raise NotYetArrived()
+            return self.index.read(pos, n, wait=wait, stall=stall)
         with open(self.path, "rb") as f:
             f.seek(pos)
             return f.read(n)
+
+    def _index_serving(self) -> bool:
+        index = self.index
+        try:
+            return index is not None and bool(index.serving())
+        except Exception:  # noqa: BLE001 - a broken side channel only disables the fast path
+            return False
 
     def complete(self) -> bool:
         """Whether the producer has published every byte of this source."""

@@ -9,14 +9,65 @@ and it supplies its own disposable Xvfb session and credentials.
 """
 from __future__ import annotations
 
+import atexit
 import os
+import shutil
 import tempfile
 
 os.environ["SMOOTHCAST_TEST_CONTEXT"] = "1"
 # Never read or write a developer's real home: settings (hls_port, cache_cap_mb),
 # the cache dir (session.json, server.log) and the error log all live under HOME.
 # Set before any test imports modules that compute paths from Path.home().
-_HOME = tempfile.mkdtemp(prefix="smoothcast-test-home-")
+
+
+def _scratch_base() -> str:
+    """The temp dir, or a disk-backed one when /tmp is a nearly full tmpfs (< 2 GiB free)."""
+    base = tempfile.gettempdir()
+    try:
+        if shutil.disk_usage(base).free >= 2 * 1024**3:
+            return base
+        alt = os.path.join(os.path.expanduser("~"), ".cache", "smoothcast-test-scratch")
+        os.makedirs(alt, mode=0o700, exist_ok=True)
+        return alt if shutil.disk_usage(alt).free > shutil.disk_usage(base).free else base
+    except OSError:
+        return base
+
+
+def _prune_stale_scratch(max_age_seconds: int = 3600) -> None:
+    """Delete this user's abandoned test scratch dirs so /tmp (often a small tmpfs) cannot fill.
+
+    Upload tests refuse to run below a free-space floor, so leaked homes turned into
+    spurious 507 failures. Only our own prefixes, our own uid, real directories (never
+    symlinks) and anything idle for an hour, so a concurrent run is left alone.
+    """
+    import time
+    cutoff = time.time() - max_age_seconds
+    for root in {tempfile.gettempdir(), _scratch_base()}:
+        _prune_dir(root, cutoff)
+
+
+def _prune_dir(root: str, cutoff: float) -> None:
+    try:
+        names = os.listdir(root)
+    except OSError:
+        return
+    for name in names:
+        if not name.startswith(("smoothcast-test-home-", "smoothcast-test-config-")):
+            continue
+        path = os.path.join(root, name)
+        try:
+            info = os.lstat(path)
+            if (not os.path.isdir(path) or os.path.islink(path) or info.st_mtime > cutoff
+                    or (hasattr(os, "getuid") and info.st_uid != os.getuid())):
+                continue
+            shutil.rmtree(path, ignore_errors=True)
+        except OSError:
+            continue
+
+
+if not os.environ.get("PYTEST_XDIST_WORKER"):
+    _prune_stale_scratch()
+_HOME = tempfile.mkdtemp(prefix="smoothcast-test-home-", dir=_scratch_base())
 # Opt-in browser smoke tests need the developer's installed Playwright browsers,
 # which live under the real HOME; point at them (read-only) before HOME is swapped.
 if "PLAYWRIGHT_BROWSERS_PATH" not in os.environ:
@@ -30,6 +81,7 @@ if "PLAYWRIGHT_BROWSERS_PATH" not in os.environ:
     if os.path.isdir(_real_pw):
         os.environ["PLAYWRIGHT_BROWSERS_PATH"] = _real_pw
 os.environ["HOME"] = _HOME
+atexit.register(shutil.rmtree, _HOME, ignore_errors=True)  # never leak a home per run
 # Windows Path.home() and paths.py do not use HOME.
 if os.name == "nt":
     os.environ["USERPROFILE"] = _HOME

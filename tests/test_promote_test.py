@@ -158,3 +158,88 @@ def test_job_token_is_read_only_and_main_is_never_touched():
     source = (ROOT / "scripts/ci/promote_test.py").read_text(encoding="utf-8")
     assert '"force": False' in source and "refs/heads/main" not in source
     assert "gh pr merge" not in text and "promote_release.py" not in text
+
+
+def test_covered_tickets_use_full_number_boundaries():
+    messages = ("fix: x (Refs #215 #1987)\n\nRefs #12, see PR #2185.\n"
+                "#3 at start\nnot an issue: a#7 &#39; #0 #12345678 x#9\n")
+    assert pt.covered_tickets(messages) == [3, 12, 215, 1987, 2185]
+    assert pt.covered_tickets("") == []
+
+
+def test_tested_comment_is_inert_to_the_lease_parser_and_claims_no_acceptance():
+    sha, previous = "1" * 40, "2" * 40
+    body = pt.tested_comment(issue=42, sha=sha, previous=previous, version="v2.5.9", run_url="RUN")
+    assert body.startswith("Tested: ")
+    assert "claim" not in body.lower()
+    assert body.rstrip().endswith(pt.tested_marker(42, sha))
+    assert sha[:12] in body and previous[:12] in body and "RUN" in body
+    assert "stays open" in body and "not asserted" in body
+
+
+def test_mark_comments_once_on_open_tickets_and_skips_prs_closed_and_marked(monkeypatch, capsys):
+    sha, previous = "1" * 40, "2" * 40
+    issues = {5: {"state": "open"}, 6: {"state": "closed"}, 7: {"state": "open", "pull_request": {}},
+              8: {"state": "open"}, 9: None, 10: {"state": "open"}}
+    already = {8: [{"body": pt.tested_marker(8, sha)}]}
+    posted = []
+
+    def git(*args):
+        if args[0] == "show":
+            return "MAJOR = 2\nMINOR = 5\nPATCH = 9\n"
+        assert args == ("log", "--no-merges", "--format=%B", f"{previous}..{sha}")
+        return "a (Refs #5 #6)\nb (Refs #7 #8 #9)\nc (Refs #10)\n"
+
+    def api(path, method="GET", payload=None, ok_missing=False):
+        number = int(path.split("/issues/")[1].split("/")[0].split("?")[0])
+        if method == "POST":
+            if number == 10:
+                raise pt.PromoteError("boom")
+            posted.append(number)
+            return {}
+        if "/comments" in path:
+            return already.get(number, [])
+        return issues[number]
+
+    monkeypatch.setattr(pt, "git", git)
+    monkeypatch.setattr(pt, "api", api)
+    monkeypatch.setattr(pt, "is_ancestor", lambda old, new: (old, new) == (previous, sha))
+    code = pt.main(["mark", "--from", previous, "--sha", sha, "--run-url", "RUN"])
+    out = capsys.readouterr().out
+    assert posted == [5]
+    assert code == 1  # #10 failed to post: reported, and the workflow downgrades it to a warning
+    assert "marked 1 ticket(s)" in out and "#5" in out and "could not mark #10" in out
+    assert "skipped 4" in out
+
+
+def test_mark_refuses_unrelated_ranges_and_bounds_each_run(monkeypatch, capsys):
+    sha, previous = "1" * 40, "2" * 40
+    monkeypatch.setattr(pt, "is_ancestor", lambda old, new: False)
+    assert pt.main(["mark", "--from", previous, "--sha", sha, "--run-url", "u"]) == 1
+    assert pt.main(["mark", "--from", "abc", "--sha", sha, "--run-url", "u"]) == 1
+    monkeypatch.setattr(pt, "is_ancestor", lambda old, new: True)
+    assert pt.main(["mark", "--from", sha, "--sha", sha, "--run-url", "u"]) == pt.NOTHING
+    monkeypatch.setattr(pt, "git", lambda *a: "MAJOR = 1\nMINOR = 0\nPATCH = 0\n"
+                        if a[0] == "show" else "x (Refs #1 #2 #3)")
+    posted = []
+    monkeypatch.setattr(pt, "api", lambda path, method="GET", payload=None, ok_missing=False:
+                        posted.append(path) if method == "POST" else
+                        ([] if "/comments" in path else {"state": "open"}))
+    assert pt.main(["mark", "--from", previous, "--sha", sha, "--run-url", "u", "--limit", "2"]) == 0
+    assert len(posted) == 2
+    assert "1 ticket(s) over the 2-per-run limit" in capsys.readouterr().out
+
+
+def test_green_runs_mark_covered_tickets_with_the_owner_token_and_never_turn_red():
+    text = workflow("qualify-test.yml")
+    plan = text.split("\n  plan:\n", 1)[1].split("\n  regressions:\n", 1)[0]
+    assert "previous_test: ${{ steps.plan.outputs.previous_test }}" in plan
+    mark = text.split("\n  mark:\n", 1)[1]
+    assert "needs: [plan, regressions, verify, promote]" in mark
+    assert ("needs.regressions.result == 'success' && needs.verify.result == 'success' &&\n"
+            "      needs.promote.result == 'success'") in mark
+    assert "always()" not in mark
+    assert "GH_TOKEN: ${{ secrets.SC_PATCH_TOKEN }}\n" in mark
+    assert '--from "$PREVIOUS_TEST" --sha "$GITHUB_SHA"' in mark
+    assert "persist-credentials: false" in mark
+    assert "::warning::some covered tickets were not marked" in mark

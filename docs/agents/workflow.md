@@ -59,6 +59,9 @@ At the start/end of an engineering cycle, spend one bounded pass reviewing the
 queue instead of repeatedly checking every job:
 
 ```sh
+# Close every finished ticket (a --defer-close receipt whose source, acceptance
+# and lease still hold) whose required tests passed in the green run.
+python3 scripts/agent.py reconcile --close-tested
 python3 scripts/agent.py reconcile --limit 10 --check-tests
 python3 scripts/agent.py reconcile 123 --tested-sha FULL_TESTED_SHA
 # Review the checklist; --close also verifies every named JUnit case.
@@ -66,7 +69,8 @@ python3 scripts/agent.py reconcile 123 --tested-sha FULL_TESTED_SHA --close \
   --verification "tests/test_feature.py::test_case passed; relevant JUnit reviewed"
 ```
 
-The default sweep checks current develop or a recent verified ancestor.
+The default sweep checks current develop, then the `test` tip (always a fully
+qualified commit from `qualify-test.yml`), then a recent verified ancestor.
 Reconciliation checks the exact run's Linux, macOS and Windows JUnit files once
 per sweep with `--check-tests` (mandatory with `--close`). Required selectors
 are whitespace-separated pytest paths/node IDs; quote parameterised IDs if

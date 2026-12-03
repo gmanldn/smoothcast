@@ -230,11 +230,16 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def initialize(path: Path | None = None) -> dict[str, str]:
+def initialize(path: Path | None = None, *, record_start: bool = True) -> dict[str, str]:
     """Create/migrate atomically and refresh safe install facts.
 
     The install UUID and first-seen value are created once and survive upgrades.
     A failed migration rolls back and is raised to the caller.
+
+    ``record_start`` appends the ``application_start`` activity row. Only the
+    process launch passes True; later callers in the same process (such as the
+    update-activation record) only need the store ready, and a second start row
+    would make starts outnumber stops and hide real unclean exits (#2351).
     """
     _refuse_privileged_default_store(path)
     target = Path(path) if path is not None else database_path()
@@ -304,13 +309,14 @@ def initialize(path: Path | None = None) -> dict[str, str]:
                                (facts["install_id"], first_installed_at,
                                 facts["install_kind"]))
             connection.execute("PRAGMA user_version=2")
-        connection.execute(
-            "INSERT INTO activity(occurred_at, event_type, details_json) VALUES (?, ?, ?)",
-            (time.time(), "application_start", json.dumps({
-                "app_version": version.__version__,
-                "build_commit": version.RUNNING_REVISION or "unknown",
-            }, separators=(",", ":"))),
-        )
+        if record_start:
+            connection.execute(
+                "INSERT INTO activity(occurred_at, event_type, details_json) VALUES (?, ?, ?)",
+                (time.time(), "application_start", json.dumps({
+                    "app_version": version.__version__,
+                    "build_commit": version.RUNNING_REVISION or "unknown",
+                }, separators=(",", ":"))),
+            )
         connection.execute(
             "DELETE FROM activity WHERE id NOT IN "
             "(SELECT id FROM activity ORDER BY occurred_at DESC, id DESC LIMIT ?)",

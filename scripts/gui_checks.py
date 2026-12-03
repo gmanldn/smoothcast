@@ -29,6 +29,17 @@ import test_gui_isolated as isolation  # noqa: E402  (shared isolation helpers)
 
 MAX_SECONDS = 40
 DEMO_SECONDS = 120  # generates media, casts to the loopback fake receiver and stops it
+CHILD_DEADLINE_ENV = "SMOOTHCAST_GUI_CHECK_DEADLINE"
+CHILD_DEADLINE_GRACE = 15  # the child's own hard stop, a little after the runner's
+
+
+def _kill_group_if_running(process: subprocess.Popen) -> None:
+    """Kill the child's whole session (xvfb-run, Xvfb, the check) on any runner exit (#2336)."""
+    if process.poll() is None:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(process.pid, signal.SIGKILL)
+        with contextlib.suppress(Exception):
+            process.wait(timeout=5)
 JOURNEY_WIRE = ("LOAD", "PAUSE", "SEEK", "STOP")  # receiver-side commands the journey is judged on
 # scenario -> contents of the seeded config.json (None: no config file at all)
 SCENARIOS: dict[str, str | None] = {
@@ -135,8 +146,12 @@ def run_scenario(name: str) -> tuple[int, list[tuple[str, str, bool, str]]]:
             command = [shutil.which("xvfb-run") or "xvfb-run", "-a", "-s",
                        "-screen 0 1280x800x24 -nolisten tcp",
                        sys.executable, str(ROOT / "scripts" / "gui_checks_child.py"), name]
+            # The child runs in its own session, so it must also bound itself: if this
+            # runner is killed outright, nothing else would ever stop it (#2336).
+            env[CHILD_DEADLINE_ENV] = str(limit + CHILD_DEADLINE_GRACE)
             process = subprocess.Popen(command, cwd=ROOT, env=env, stdout=subprocess.PIPE,
                                        stderr=subprocess.PIPE, text=True, start_new_session=True)
+            stack.callback(_kill_group_if_running, process)
             try:
                 out, err = process.communicate(timeout=limit)
             except subprocess.TimeoutExpired:

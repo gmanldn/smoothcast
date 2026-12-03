@@ -1,7 +1,7 @@
 """Desktop host controls for the shared room: eject a guest, end all access."""
 from __future__ import annotations
 
-from gi.repository import Adw, Gtk
+from gi_lazy import Adw, Gtk  # desktop dialogs only, loaded on first use (#2007)
 
 import error_log
 import latency_stats
@@ -11,7 +11,7 @@ import settings
 import shutdown_plan
 import peer_discovery_ui
 import portal_uploads
-from cast_widgets import Async
+from ui_async import Async
 
 
 class PortalHostController:
@@ -90,6 +90,10 @@ class PortalHostController:
         import update_managed
         intent = (lambda: restart_intent.write(paths.cache_dir(), os.getpid()),
                   lambda: restart_intent.clear(paths.cache_dir()))
+        frozen = update_action.frozen_runner(channel)
+        if frozen is not None:               # MSI build: a newer installer, never git (#533)
+            server.update_runner = w.update_runner = frozen
+            return
         if not (root / ".git").exists():     # installed copy: stage from GitHub, install on click (#138)
             # Load the updater's setup/ modules by path instead of mutating
             # sys.path (#690). The deps are auto_update's transitive sibling

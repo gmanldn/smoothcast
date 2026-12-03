@@ -449,8 +449,10 @@ class PortalQueueController:
         active = getattr(w, "now_playing", None)
         session = getattr(w, "session", None)
         playing = getattr(session, "state", None) is not None or getattr(w, "external", False)
-        if playing and active in paths:
-            raise PortalRequestError(409, "Deselect the currently playing item before editing")
+        # Removing only drops the item from Up Next; playback is unchanged, so
+        # only a move of the playing item is refused (#2333).
+        if playing and active in paths and operation != "queue_remove":
+            raise PortalRequestError(409, "Deselect the currently playing item before moving")
         selected = getattr(w, "selected_index", None)
         selected_path = w.queue[selected] if selected is not None and 0 <= selected < len(w.queue) else None
         args: tuple

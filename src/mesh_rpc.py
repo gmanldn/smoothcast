@@ -14,9 +14,11 @@ from collections.abc import Callable
 import json
 import math
 import re
+import time
 from typing import Any
 
 from mesh_ports import Clock, Transport
+from mesh_rpc_timing import HandlerTimes
 
 MAX_RPC_BYTES = 128 * 1024
 # Stable transport error: the request was refused before dispatch and may be
@@ -88,14 +90,19 @@ class RpcRouter:
         self.errors = 0
         self.denied = 0
         self.rate_limited = 0
+        self.timing = HandlerTimes()
         transport.set_request_handler(self._dispatch)
 
     def register(self, kind: str, handler: Handler, *, protected: bool = False) -> None:
         if not _KIND.fullmatch(kind):
             raise ValueError("invalid rpc kind")
         self._handlers[kind] = handler
+        self.timing.track(kind)
         if protected:
             self._protected.add(kind)
+
+    def _now(self) -> float:
+        return self._clock.monotonic() if self._clock else time.monotonic()
 
     def _allow_rate(self, source: str) -> bool:
         if self._clock is None:
@@ -155,7 +162,11 @@ class RpcRouter:
                     and not self._authorize(source, kind)):
                 self.denied += 1
                 return None
-            reply = handler(source, _decode_object(tail))
+            body, begun = _decode_object(tail), self._now()
+            try:
+                reply = handler(source, body)
+            finally:
+                self.timing.note(kind, self._now() - begun)
             if reply is None:
                 return None
             return _encode_object(reply)

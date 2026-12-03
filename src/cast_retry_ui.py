@@ -10,7 +10,7 @@ from __future__ import annotations
 import pathlib
 
 import retry_component
-from cast_widgets import fmt_time
+from castctl import fmt_time
 
 
 class RetryController:

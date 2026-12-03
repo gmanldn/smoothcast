@@ -7,20 +7,16 @@ session. The queue-port helpers it submits through stay on ``QueueController``
 and are reached through the window, so this module owns no queue state.
 """
 from __future__ import annotations
+from gi_lazy import Gtk  # desktop-only namespaces, loaded on first use
 
-import gi
-
-gi.require_version("Gtk", "4.0")
-gi.require_version("Adw", "1")
-
-from gi.repository import Gtk
 import pathlib
 
 import playback_state
 import queue_metadata
 import streamer
 
-from cast_widgets import Async, fmt_time
+from castctl import fmt_time
+from ui_async import Async
 
 
 class QueueSelectionController:
