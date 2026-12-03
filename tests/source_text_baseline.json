@@ -61,8 +61,6 @@
   "test_playlist_control.py",
   "test_portal.py",
   "test_portal_activity.py",
-  "test_portal_upload_fingerprint.py",
-  "test_portal_upload_retry.py",
   "test_precast_preview.py",
   "test_preferences_behaviour.py",
   "test_preflight.py",
