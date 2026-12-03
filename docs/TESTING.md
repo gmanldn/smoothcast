@@ -146,3 +146,44 @@ enabled its failure fails the exact-SHA verdict. Public customers do not need
 private infrastructure to build, test or use SmoothCast. Private reviewed
 native verification may provide early feedback but cannot qualify a public
 deployment; the hosted Linux, macOS and Windows verdict remains authoritative.
+
+## Per-feature test notes
+
+**Explicit network diagnosis (P0 SC-007):** `smoothcast --network-check
+<private receiver IPv4>` is a local, GTK-free troubleshooting command; route and
+Cast-port probes run only after the user invokes it.
+`tests/test_network_routes.py` injects fake UDP sockets, TCP connections, OS route
+outputs and HLS responses; running pytest never sends LAN packets. A successful
+loopback check is never receiver-side inbound reachability, and VPN/firewall
+causation needs a second host. Keep printed private IPs out of support bundles.
+
+**Installed-artifact integrity (P1 SC-097):** `installed-artifact` builds a wheel
+from the sdist and installs it non-editably in a fresh venv;
+`scripts/ci/verify_installed_artifact.py` checks `smoothcast`, `sc`,
+`smoothcast-gui` (version only), canonical metadata and HLS helper imports
+outside the checkout with `PYTHONPATH` and display/session addresses cleared.
+Packaging compatibility is not native GTK, FFmpeg or receiver playback.
+
+**P0 early Cast preparation safety (#13):** reject missing subtitles or an
+undiscovered DLNA renderer without clearing the original session, playback clock
+or audio monitor. `tests/test_cast_preflight_preservation.py` injects GUI
+handler dependencies without GTK/TV commands. Retry, alternate encoding and
+physical receiver tests remain separate.
+
+**Film screenshot ownership (#140):** select the active receiver/decoder/preview
+clock only when its source matches the loaded film. The GTK-free
+`src/screenshot.py` guard rejects foreign casts, unknown timestamps, and
+unpreviewed queue rows before scheduling FFmpeg; test with
+`tests/test_film_screenshot_selection.py`; real-device frame checks are separate.
+
+**P0 cross-platform process ownership (#237):** mock process birth time, user
+and argv with `tests/test_process_identity_portable.py`; never signal a real PID
+in routine tests. Legacy sessions without birth evidence cannot reattach
+unverified helper PIDs. Real Windows/macOS runtime checks remain separate.
+
+**Cache privacy (#233):** `src/cache_privacy.py` creates or restricts the
+SmoothCast cache to mode 0700 on POSIX and atomically replaces session JSON via
+an exclusive mode-0600 file; do not bypass it when persisting private media
+paths, and preserve existing data if write/fsync/replace fails.
+`tests/test_cache_privacy.py` uses temporary directories and simulated failures
+only; the symlink and foreign-user guards never touch real user files.

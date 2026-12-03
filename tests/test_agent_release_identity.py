@@ -73,3 +73,21 @@ def test_related_work_survives_garbage_from_gh(monkeypatch):
     bad = lambda *a: SimpleNamespace(stdout="not json")  # noqa: E731
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: SimpleNamespace(stdout="", returncode=1))
     assert agent.related_work(1, {"title": "Whatever words here"}, runner=bad) == []
+
+
+def test_coordinator_live_only_while_the_lease_is_unexpired(monkeypatch):
+    import json as _json
+    monkeypatch.setattr(agent.agent_network, "remote_command", lambda *a, **k: SimpleNamespace(returncode=0))
+    real = subprocess.run
+    body = {"v": _json.dumps({"holder": "h", "expires": 2000})}
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: SimpleNamespace(stdout=body["v"], returncode=0)
+                        if a and a[0][:2] == ["git", "show"] else real(*a, **k))
+    assert agent.coordinator_live(now=1000) is True
+    assert agent.coordinator_live(now=2000) is False          # expired
+    body["v"] = "not json"
+    assert agent.coordinator_live(now=1000) is False           # malformed lease: classic path
+
+
+def test_no_lease_ref_means_classic_shipping(monkeypatch):
+    monkeypatch.setattr(agent.agent_network, "remote_command", lambda *a, **k: SimpleNamespace(returncode=128))
+    assert agent.coordinator_live(now=1) is False
