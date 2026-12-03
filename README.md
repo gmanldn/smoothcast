@@ -2,7 +2,7 @@
 
 **Media Engineered Beautifully - Automatically**
 
-A modern GTK4/libadwaita Chromecast companion with live compressor metering, dialogue auto-fix, and zero flicker.
+A Chromecast and DLNA media companion with live compressor metering, dialogue auto-fix, and zero flicker. The web room is the primary interface and is being brought to full parity (#2007, #2094, #2156); the GTK4/libadwaita desktop window is optional and legacy-bound, and still ships today as the host app that starts the web room.
 
 ## Why SmoothCast
 
@@ -509,6 +509,8 @@ The **window title** always shows the version of the **running** SmoothCast proc
 CI includes `tests/test_version_integrity.py` to check the canonical source, CLI output, UI wiring and documentation; do not maintain a second hardcoded "Current: X.Y.Z" version elsewhere.
 
 ## Safe, opt-in update checks
+
+**Installed copies update from the web only.** An installed SmoothCast pulls its next build from the official GitHub `develop` branch (pinned HTTPS archive of an exact, regression-qualified commit) and never reads your development checkout or its `develop` folder (#1695). A running window is never restarted automatically; press Update. Automatic installation is currently Linux-only; Windows and macOS activation is not yet proven. The paragraphs below describe the older opt-in discovery check for source checkouts. Details: [update architecture](docs/UPDATE_ARCHITECTURE.md).
 
 By default **SmoothCast makes no Git update request at startup**. Under **Preferences → Appearance → Updates**, select **Develop** (default) or **Main** for read-only candidate discovery and optionally enable **Check for releases on startup**, effective on the next launch. It performs a bounded Git metadata fetch **after** the first window appears, only from an eligible clean source checkout. Dirty worktrees, frozen apps and installed non-Git releases are never changed. No automatic installer, switch or restart is enabled yet. If an eligible newer semantic release is found, the application displays its candidate version and the running version **without installing it**. It never modifies loaded application files, calls `git pull`, or restarts a cast.
 
