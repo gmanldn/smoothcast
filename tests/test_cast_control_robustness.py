@@ -14,7 +14,10 @@ from gi.repository import GLib  # noqa: E402
 
 
 def _handler_class():
-    import ast, os, pathlib, textwrap
+    import ast
+    import os
+    import pathlib
+    import textwrap
     import start_minimised
     root = Path(__file__).resolve().parents[1]
     source = (root / "src" / "cast_control.py").read_text("utf-8")
