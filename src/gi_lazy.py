@@ -35,6 +35,20 @@ class _Namespace:
     def __getattr__(self, attribute: str):
         return getattr(self._load(), attribute)
 
+    # Assignment reaches the real namespace, exactly as it did when callers held the
+    # gi.repository module itself (for example a test patching GLib.timeout_add).
+    def __setattr__(self, attribute: str, value) -> None:
+        if attribute in _Namespace.__slots__:
+            object.__setattr__(self, attribute, value)
+        else:
+            setattr(self._load(), attribute, value)
+
+    def __delattr__(self, attribute: str) -> None:
+        if attribute in _Namespace.__slots__:
+            object.__delattr__(self, attribute)
+        else:
+            delattr(self._load(), attribute)
+
     def __repr__(self) -> str:
         return f"<gi_lazy {self._name}>"
 

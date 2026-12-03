@@ -10,8 +10,8 @@ import donate
 import settings
 import shortcut_map
 import version
-from cast_widgets import APP_NAME, ICON_NAME
-from gi.repository import Adw, Gtk
+from gi_lazy import Adw, Gtk  # desktop dialogs only, loaded on first use (#2007)
+from smoothcast_assets import APP_NAME, ICON_NAME
 
 
 def desktop_shortcuts() -> list[tuple[str, str]]:

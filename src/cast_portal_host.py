@@ -1,7 +1,7 @@
 """Desktop host controls for the shared room: eject a guest, end all access."""
 from __future__ import annotations
 
-from gi.repository import Adw, Gtk
+from gi_lazy import Adw, Gtk  # desktop dialogs only, loaded on first use (#2007)
 
 import error_log
 import latency_stats
@@ -11,7 +11,7 @@ import settings
 import shutdown_plan
 import peer_discovery_ui
 import portal_uploads
-from cast_widgets import Async
+from ui_async import Async
 
 
 class PortalHostController:

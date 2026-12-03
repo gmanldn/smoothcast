@@ -29,8 +29,7 @@ SRC = Path(__file__).resolve().parents[1] / "src"
 
 # Shrink-only. Remove a name when its module stops needing GTK at import time.
 GTK_DEPENDENT = frozenset({
-    "bookmark_ui", "cast_av", "cast_control", "cast_lifecycle", "cast_lifecycle_actions",
-    "cast_portal_host", "cast_session", "cast_settings", "cast_ui", "cast_ui_timers",
+    "bookmark_ui", "cast_av", "cast_control", "cast_settings", "cast_ui",
     "cast_widgets", "find_ui", "library_folders_ui", "mesh_heartbeat_ui", "mesh_ui",
     "music_import_ui", "network_activity_ui", "panel_ui", "picture_check", "playlist_ui",
     "preferences_diagnose_ui", "preferences_link_ui", "preferences_picture_ui",
@@ -115,8 +114,9 @@ def test_service_core_never_needs_gtk_statically():
 # Desktop controllers whose logic now imports without GTK, so their tests can run on
 # GitHub-hosted runners that have no PyGObject (#961). Their dialog and widget calls
 # go through gi_lazy, which loads GTK only on first use. Grow-only.
-GI_FREE_CONTROLLERS = ("cast_discovery", "cast_queue", "cast_remote_url", "gi_lazy",
-                       "queue_selection")
+GI_FREE_CONTROLLERS = ("cast_discovery", "cast_lifecycle", "cast_lifecycle_actions",
+                       "cast_portal_host", "cast_queue", "cast_remote_url", "cast_session",
+                       "cast_ui_timers", "gi_lazy", "queue_selection")
 
 
 def _import_with_gi_blocked(names) -> subprocess.CompletedProcess:
@@ -198,3 +198,18 @@ def test_gi_lazy_resolves_the_real_namespace():
 
     assert gi_lazy.GLib.idle_add is GLib.idle_add
     assert gi_lazy.Gtk.INVALID_LIST_POSITION == 0xFFFFFFFF
+
+
+def test_gi_lazy_patches_reach_the_real_namespace(monkeypatch):
+    import pytest
+
+    pytest.importorskip("gi")
+    sys.path.insert(0, str(SRC))
+    import gi_lazy
+    from gi.repository import GLib
+
+    marker = object()
+    monkeypatch.setattr(gi_lazy.GLib, "timeout_add", marker)
+    assert GLib.timeout_add is marker and gi_lazy.GLib.timeout_add is marker
+    monkeypatch.undo()
+    assert GLib.timeout_add is not marker
