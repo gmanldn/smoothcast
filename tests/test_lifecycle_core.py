@@ -32,10 +32,10 @@ def make_host(*, mode="transcode", keep=False, starting=False, session=True):
     return host
 
 
-def run(host, confirm, **kw):
+def run(host, confirm, reason="close", **kw):
     ports = core.ShutdownPorts(confirm=confirm, **kw)
     with mock.patch.object(core.app_supervisor, "shutdown"):
-        return core.shutdown(host, ports)
+        return core.shutdown(host, ports, reason=reason)
 
 
 def test_headless_close_never_stops_a_live_cast_and_tears_nothing_down():
@@ -153,3 +153,30 @@ def test_flush_stale_state_resets_engine_fields():
 def test_imports_without_gi():
     code = ("import sys; sys.modules['gi']=None; sys.path.insert(0, %r); import lifecycle_core" % str(SRC))
     assert subprocess.run([sys.executable, "-I", "-c", code], check=False).returncode == 0
+
+
+def test_signal_shutdown_cleanly_stops_live_cast_without_asking():
+    for keep in (False, True):
+        asked = []
+        host = make_host(keep=keep)
+        session = host.session
+        assert run(host, lambda p: asked.append(p) or False, reason="signal") is False
+        assert not asked and host.stopped.wait(2)
+        session.stop.assert_called_once_with("TV")
+        assert host.session is None and host.finished == 1
+
+
+def test_signal_shutdown_honours_granted_bounce_handoff():
+    host = make_host()
+    session = host.session
+    run(host, core.deny_confirm, reason="signal", bounce_granted=lambda: True)
+    session.stop.assert_not_called()
+    assert host.finished == 1
+
+
+def test_user_close_after_failed_handoff_grant_never_silently_stops():
+    host = make_host()
+    session = host.session
+    run(host, core.deny_confirm, bounce_pending=lambda: True, bounce_granted=lambda: False)
+    session.stop.assert_not_called()
+    assert host.session is session
