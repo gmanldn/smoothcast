@@ -92,3 +92,38 @@ def test_rows_survive_malformed_participants():
     assert by["6"]["role"] == "viewer" and len(by["6"]["name"]) == 40 and by["6"]["online"]
     assert pp.rows("garbage", 1) == [] and pp.rows(None, 1) == []
     assert pp.age_label(float("nan")) == "never" and pp.age_label("1") == "never"
+
+
+def _policy(tmp_path, body):
+    f = tmp_path / "p.json"
+    f.write_text(body)
+    return pp.Policy(f)
+
+
+def test_admit_guest_refuses_locked_room_without_registering(tmp_path):
+    calls = []
+    for body in ('{"default_role":"viewer","locked":true}', "{nope"):
+        with pytest.raises(pp.GuestRefused) as e:
+            pp.admit_guest(_policy(tmp_path, body), calls.append)
+        assert e.value.status == 403 and e.value.code == "room.locked" and "unlock" in e.value.message
+    assert calls == []
+
+
+def test_admit_guest_none_policy_and_bad_role_refuse(tmp_path):
+    calls = []
+    with pytest.raises(pp.GuestRefused):
+        pp.admit_guest(None, calls.append)
+
+    class Odd:
+        def role_for_new_guest(self):
+            return "host"
+    with pytest.raises(pp.GuestRefused):
+        pp.admit_guest(Odd(), calls.append)
+    assert calls == []
+
+
+def test_admit_guest_registers_once_with_role(tmp_path):
+    calls = []
+    out = pp.admit_guest(_policy(tmp_path, '{"default_role":"controller","locked":false}'),
+                         lambda r: calls.append(r) or "ok")
+    assert out == "ok" and calls == ["controller"]
