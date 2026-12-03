@@ -3,7 +3,7 @@
 GTK-free and clock-injected. A service is any object with ``start()``, ``healthy()``
 and ``stop()``. ``stop`` runs on a helper thread so a hung service can never hold
 the caller past ``hard_stop``; the service is then abandoned and reported ``stuck``.
-Wiring the portal in is a later slice; mesh uses ``mesh_supervised.MeshSupervised``.
+The app-level instance lives in ``app_supervisor``; mesh uses ``mesh_supervised.MeshSupervised``.
 """
 from __future__ import annotations
 
@@ -96,6 +96,20 @@ class Supervisor:
             start_timeout: float = 10.0) -> None:
         self._services[name] = _Entry(service, graceful, hard, max_restarts, stable_after,
                                       start_timeout=start_timeout)
+
+    def adopt(self, name: str, service: Service, **limits) -> None:
+        """Register an already-running service as RUNNING without calling ``start()``.
+
+        Lets the supervisor monitor (tick) and later stop a service whose owner
+        started it; replaces any previous entry of the same name (#2901).
+        """
+        self.add(name, service, **limits)
+        entry = self._services[name]
+        entry.state, entry.started_at = RUNNING, self.clock()
+
+    def forget(self, name: str) -> None:
+        """Drop a service its owner stopped deliberately so it is not probed or restarted."""
+        self._services.pop(name, None)
 
     def start(self, name: str) -> str:
         """Start within ``start_timeout`` seconds (<= 0 means unbounded).
