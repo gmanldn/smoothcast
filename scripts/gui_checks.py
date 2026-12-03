@@ -251,9 +251,38 @@ def failed_receiver_smoke_checks(root: Path, name: str = "failed-receiver-smoke"
     ]
 
 
+def queue_smoke_checks(root: Path, name: str = "queue-smoke") -> list[tuple[str, str, bool, str]]:
+    """Headless three-file queue order, reorder, remove and clear; no GUI, display or receiver."""
+    sys.path.insert(0, str(ROOT / "src"))
+    from queue_component import QueueComponent
+    root.mkdir(parents=True, exist_ok=True)
+    clips = []
+    for stem in ("a-red", "b-green", "c-blue"):
+        clip = root / f"{stem}.mp4"
+        clip.write_bytes(stem.encode())
+        clips.append(str(clip))
+    queue = QueueComponent()
+    added = queue.add([*clips, clips[0]])  # a duplicate in the same call is ignored
+    names = lambda: [Path(p).name for p in queue.paths]  # noqa: E731
+    selected = queue.move(0, 2, 0)  # the playing head moves last; selection follows its path
+    order = names()
+    reorder = order == ["b-green.mp4", "c-blue.mp4", "a-red.mp4"] and selected == 2
+    removed, selected = queue.remove(0, selected)  # drop a waiting item before the selection
+    kept = removed == clips[1] and selected == 1 and queue.paths[selected] == clips[0]
+    queue.clear()
+    return [
+        (name, "three distinct clips enter the queue once, in order", added == clips and len(set(added)) == 3,
+         f"added={[Path(p).name for p in added]}"),
+        (name, "reorder keeps exact order and the selection follows its clip", reorder, f"order={order}"),
+        (name, "removing a waiting clip keeps the current clip selected", kept, f"removed={removed} sel={selected}"),
+        (name, "clear leaves an empty queue", queue.paths == [], f"queue={queue.paths}"),
+    ]
+
+
 # Scenarios that need no Xvfb/GTK: run in-process against temp dirs (#1987).
 HEADLESS = {"subtitle-smoke": subtitle_smoke_checks, "upload-recovery-smoke": upload_recovery_smoke_checks,
-            "failed-receiver-smoke": failed_receiver_smoke_checks}
+            "failed-receiver-smoke": failed_receiver_smoke_checks,
+            "queue-smoke": queue_smoke_checks}
 
 
 def run_scenario(name: str) -> tuple[int, list[tuple[str, str, bool, str]]]:
