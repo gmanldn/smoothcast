@@ -1,10 +1,22 @@
 """Dispatch cold-start checks through the installed remote updater (#1695)."""
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
+import time
+
+# Boot budget (#3003): the cold-start update check may delay a launch by at most
+# this long. Expiry never kills the updater (its stage/switch steps are
+# transactional and a large download must be able to finish); it is left running
+# detached, exactly like the timer-driven updater, and the installed build starts.
+DEFAULT_BUDGET_S = 20.0
+BUDGET_ENV = "SMOOTHCAST_BOOT_UPDATE_BUDGET_S"
+STATUS_NAME = "boot-update-status.json"
+MAX_REASON_CHARS = 200
 
 # Launcher-injected state that must never reach the installed updater. The
 # invoking checkout contributes its import path (`PYTHONPATH`/`PYTHONHOME`/
@@ -30,8 +42,56 @@ def _installed_env(setup: Path, source: Path) -> dict:
     return env
 
 
+def budget_seconds(environ=None) -> float:
+    """Boot budget in seconds: ``DEFAULT_BUDGET_S`` unless a sane 1..600 s override is set."""
+    raw = (os.environ if environ is None else environ).get(BUDGET_ENV)
+    try:
+        value = float(raw) if raw else DEFAULT_BUDGET_S
+    except ValueError:
+        return DEFAULT_BUDGET_S
+    return value if 1.0 <= value <= 600.0 else DEFAULT_BUDGET_S
+
+
+def status_path() -> Path | None:
+    try:
+        import paths
+        return paths.cache_dir() / STATUS_NAME
+    except Exception:  # noqa: BLE001 - status is advisory and must never block a launch
+        return None
+
+
+def record_status(state: str, reason: str = "") -> None:
+    """Best-effort, atomic, size-bounded record of the last boot check for the UI."""
+    path = status_path()
+    if path is None:
+        return
+    payload = {"state": state, "reason": " ".join(str(reason).split())[:MAX_REASON_CHARS],
+               "at": int(time.time())}
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd, name = tempfile.mkstemp(prefix=".boot-status-", dir=path.parent)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                json.dump(payload, handle)
+            os.replace(name, path)
+        except BaseException:
+            try:
+                os.unlink(name)
+            except OSError:
+                pass
+            raise
+    except (OSError, ValueError):
+        pass
+
+
+def _spawn(argv: list, env: dict):
+    """Start the installed updater in its own session so it can outlive a budget expiry."""
+    return subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, start_new_session=True)
+
+
 def _keep_current(reason: str) -> int:
     """Fail safe: report why no update ran, point at the fix, keep the running build."""
+    record_status("kept", reason)
     print(f"SmoothCast: {reason}; keeping the installed build. Update later from the "
           "official release (rerun the SmoothCast installer or `sc.py --update`); "
           "no local checkout is used.", file=sys.stderr, flush=True)
@@ -63,12 +123,18 @@ def refresh(installed: Path, target: str, running) -> int:
 
     env = _installed_env(setup, source)
     try:
-        result = subprocess.run(
-            [str(python), str(updater), "--run", "--installed", str(installed)],
-            env=env, stdin=subprocess.DEVNULL, timeout=1800, check=False,
-        )
+        proc = _spawn([str(python), str(updater), "--run", "--installed", str(installed)], env)
+    except (OSError, subprocess.SubprocessError, ValueError) as exc:
+        return _keep_current(f"remote update check unavailable ({type(exc).__name__})")
+    budget = budget_seconds()
+    try:
+        returncode = proc.wait(timeout=budget)
+    except subprocess.TimeoutExpired:
+        return _keep_current(f"update check still running after {budget:g} s; it continues in "
+                             "the background")
     except (OSError, subprocess.SubprocessError) as exc:
         return _keep_current(f"remote update check unavailable ({type(exc).__name__})")
-    if result.returncode:
-        return _keep_current(f"remote updater exited {result.returncode}")
+    if returncode:
+        return _keep_current(f"remote updater exited {returncode}")
+    record_status("ok")
     return 0
