@@ -59,18 +59,18 @@ _PANEL = r"""
 #netMachines .nm-d{width:10px;height:10px;border-radius:50%;background:var(--ok)}
 #netMachines .nm-d.out{background:transparent;border:2px dashed var(--dim)}#netMachines .nm-d.idle{background:var(--dim)}
 #netMachines .nm-n{font-weight:650;overflow-wrap:anywhere}
-#netMachines .nm-b{font-size:.68rem;font-weight:650;border:var(--hair);border-radius:999px;padding:1px 8px;margin-left:6px;color:var(--muted);white-space:nowrap}
+#netMachines .nm-b{font-size:.68rem;font-weight:650;border:var(--hair);border-radius:var(--sc-radius-pill);padding:1px 8px;margin-left:6px;color:var(--muted);white-space:nowrap}
 #netMachines .nm-s{grid-column:3;grid-row:1;font-size:.78rem;color:var(--muted);text-align:right}
 #netMachines .nm-x{grid-column:2/4;font-size:.8rem;color:var(--muted);overflow-wrap:anywhere}
 #netMachines a{color:var(--accent);font-weight:650}
 #netFacts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:8px 0 0}
-#netFacts div{padding:10px 12px;border:var(--hair);border-radius:12px;background:var(--card);min-width:0}
+#netFacts div{padding:10px 12px;border:var(--hair);border-radius:var(--sc-radius-sm);background:var(--card);min-width:0}
 #netFacts dt{font-size:.68rem;font-weight:750;letter-spacing:.07em;text-transform:uppercase;color:var(--dim)}
 #netFacts dd{margin:3px 0 0;font-size:1.02rem;font-weight:700;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 #netFacts dd small{display:block;font-size:.74rem;font-weight:500;color:var(--muted)}
 #netVerdict{margin:10px 0 0;color:var(--text);font-weight:600}
-#netSignalBar{height:6px;margin-top:6px;border-radius:999px;background:var(--line);overflow:hidden}
-#netSignalBar i{display:block;height:100%;width:0;border-radius:999px;background:var(--accent)}
+#netSignalBar{height:6px;margin-top:6px;border-radius:var(--sc-radius-pill);background:var(--line);overflow:hidden}
+#netSignalBar i{display:block;height:100%;width:0;border-radius:var(--sc-radius-pill);background:var(--accent)}
 #meshPanel #meshDiagram{display:none}
 /* The machine list above carries every discovered computer and its room link. */
 #meshPanel section[aria-labelledby="peerHeading"]{display:none}

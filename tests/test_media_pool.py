@@ -238,3 +238,10 @@ def test_media_pool_panel_radii_use_shared_web_tokens():
     html = portal_pool_panel.panel_html()
     assert "999px" not in html and "border-radius:14px" not in html
     assert "var(--sc-radius-pill)" in html and "var(--sc-radius-md)" in html
+
+
+def test_network_panel_radii_use_shared_web_tokens():
+    import portal_network_panel
+    css = portal_network_panel.panel_html()
+    assert "var(--sc-radius-pill)" in css and "var(--sc-radius-sm)" in css
+    assert "border-radius:999px" not in css and "border-radius:12px" not in css
