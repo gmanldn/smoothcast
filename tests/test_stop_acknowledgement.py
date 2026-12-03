@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 import dlna
+import playback_state
 import reliability_metrics
 import streamer
 from gui_source import main_window_methods
@@ -65,7 +66,11 @@ def test_dlna_session_stop_reports_soap_result(monkeypatch, failure, expected):
 
 
 def make_window(stop_result):
-    source = textwrap.indent(textwrap.dedent(main_window_methods()["stop_stream"]), "    ")
+    methods = main_window_methods()
+    source = "\n".join(
+        textwrap.indent(textwrap.dedent(methods[name]), "    ")
+        for name in ("stop_stream", "_detect_external")
+    )
     jobs = []
     namespace = {
         "Async": SimpleNamespace(
@@ -73,13 +78,7 @@ def make_window(stop_result):
                 jobs.append((work, done, failed)),
         ),
         "idle_slate": SimpleNamespace(arm=lambda _w: None),
-        "playback_state": SimpleNamespace(
-            hls_session_matches=lambda *_args: True,
-            direct_session_matches=lambda info, title: bool(
-                isinstance(info, dict) and info.get("title") == title
-                and info.get("player_state") in {"PLAYING", "PAUSED"}
-            ),
-        ),
+        "playback_state": playback_state,
         "castctl": SimpleNamespace(info=mock.Mock(), stop=mock.Mock(return_value=(True, ""))),
         "dlna": SimpleNamespace(stop=mock.Mock()),
         "save_config": mock.Mock(),
@@ -95,6 +94,7 @@ def make_window(stop_result):
     window.busy = False
     window._dlna_cancel = None
     window._preview_path = None
+    window._join_slate_showing = lambda _info: False
     window.external = False
     window.device_state = "PLAYING"
     window.session = SimpleNamespace(
@@ -236,6 +236,35 @@ def test_direct_stop_only_targets_the_confirmed_receiver_media(
     session.stop.assert_called_once_with(
         "TV", send_stop=expected_remote_stop,
     )
+
+
+@pytest.mark.parametrize("mode", ["direct", "transcode"])
+@pytest.mark.parametrize("replacement", [False, True])
+def test_receiver_update_during_stop_preserves_only_owned_playback(mode, replacement):
+    window = make_window(not replacement)
+    session = window.session
+    owned_url = "http://smoothcast/movie.m3u8"
+    session.state = SimpleNamespace(
+        mode=mode, title="Film", stream_url=owned_url, direct_content_id=owned_url,
+    )
+    session._smoothcast_direct_content_id = owned_url
+    owned_status = {"content_id": owned_url, "player_state": "PLAYING", "title": "Film"}
+
+    def ownership_probe(*_args, **_kwargs):
+        content_id = "https://other-app/movie.mp4" if replacement else owned_url
+        window.device_info = {**owned_status, "content_id": content_id}
+        window._detect_external()
+        return owned_status
+
+    window.testing["castctl"].info.side_effect = ownership_probe
+    window.stop_stream()
+    work, done, _failed = window.jobs.pop()
+    done(work())
+
+    session.stop.assert_called_once_with("TV", send_stop=not replacement)
+    assert window.external is replacement
+    assert not window.busy
+    assert window._stop_context is None
 
 
 def test_stop_external_playback_without_session_is_acknowledged():
