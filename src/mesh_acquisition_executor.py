@@ -129,7 +129,8 @@ class RemoteExecutor:
 
     def ticket(self, job: str, gen: int) -> dict | None:
         """One-job download ticket for the host, only for the current verified result."""
-        result = self.results.get(job)
+        with self._lock:
+            result = self.results.get(job)
         if self.server is None or result is None or result[0] != gen:
             return None
         _, path, _digest, size = result
@@ -226,18 +227,22 @@ class RemoteExecutor:
             digest = links._sha256(path, cancelled)
             if cancelled():
                 raise links.LinkError(409, guest_messages.DOWNLOAD_CANCELLED)
-            self.results[job] = (gen, path, digest, path.stat().st_size)
-            self.finished_at[job] = self._clock()
+            size = path.stat().st_size
+            with self._lock:
+                self.results[job] = (gen, path, digest, size)
+                self.finished_at[job] = self._clock()
             self._notify(sender, wire.build("finished", job=job, gen=gen, content=digest), final=True)
         except Exception as exc:  # noqa: BLE001
-            self.results.pop(job, None)
+            with self._lock:
+                self.results.pop(job, None)
             shutil.rmtree(directory, ignore_errors=True)
             if not cancelled() and not (isinstance(exc, links.LinkError) and exc.status == 409):
                 self._notify(sender, wire.build("failed", job=job, gen=gen), final=True)
         finally:
             if cancelled():
                 shutil.rmtree(directory, ignore_errors=True)
-                self.results.pop(job, None)
+                with self._lock:
+                    self.results.pop(job, None)
             if self.worker is not None:
                 self.worker.guard.done(job, gen)
             with self._lock:

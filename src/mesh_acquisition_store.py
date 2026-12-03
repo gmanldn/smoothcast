@@ -37,10 +37,16 @@ class LedgerStore:
         self._hook = hook
 
     def save(self, ledger: AssignmentLedger) -> None:
-        data = json.dumps(ledger.snapshot(), sort_keys=True).encode("utf-8")
+        try:
+            data = json.dumps(ledger.snapshot(), sort_keys=True, allow_nan=False).encode("utf-8")
+        except (TypeError, ValueError, RecursionError) as exc:
+            raise LedgerError("ledger cannot be serialised") from exc
         if len(data) > MAX_BYTES:
             raise LedgerError("ledger is too large to persist")
-        self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        try:
+            self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        except OSError as exc:
+            raise LedgerError(f"cannot persist ledger: {exc.strerror or exc}") from exc
         tmp = self.directory / f".{NAME}.{secrets.token_hex(6)}.tmp"
         flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
         flags |= getattr(os, "O_BINARY", 0)
@@ -89,9 +95,14 @@ class LedgerStore:
             raise LedgerError("ledger file is oversized")
         try:
             data = json.loads(raw)
-        except (ValueError, UnicodeDecodeError):
+        except (ValueError, UnicodeDecodeError, RecursionError):  # deep nesting overflows the parser
             raise LedgerError("ledger file is corrupt") from None
-        return AssignmentLedger.restore(data, **kwargs)
+        try:
+            return AssignmentLedger.restore(data, **kwargs)
+        except LedgerError:
+            raise
+        except (TypeError, ValueError, KeyError, AttributeError, RecursionError, OverflowError):
+            raise LedgerError("ledger file is corrupt") from None
 
     def load_or_quarantine(self, **kwargs) -> tuple[AssignmentLedger, str | None]:
         """Explicit recovery: keep a damaged file for inspection, start empty."""
