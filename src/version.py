@@ -17,8 +17,8 @@ import commit_identity
 
 MAJOR = 2
 MINOR = 5
-PATCH = 639
-BUILD_ALLOCATION = "1b2a0d509532b4a50bed1fd7663671bac723f95f"
+PATCH = 640
+BUILD_ALLOCATION = "10924ac3b14c7e24f2e49bb3369b9498fe6cd50d"
 
 __version__ = f"{MAJOR}.{MINOR}.{PATCH}"
 
