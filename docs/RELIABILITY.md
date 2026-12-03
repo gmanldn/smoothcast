@@ -314,3 +314,12 @@ does not qualify a public deployment. Reuse existing benchmark/telemetry
 paths rather than introduce duplicate instrumentation. Acceptance of #206
 still requires the existing checklist and a matching-run baseline; these
 targets alone do not close it.
+
+## Regression gate (#206)
+
+`benchmark.gate_regression(samples, baseline, tolerance, higher_is_better=...)`
+compares the median of N runs with a baseline inside a noise tolerance (default
+10%). Empty or invalid samples, a non-positive baseline or a bad tolerance fail
+closed. The committed baseline is `docs/reliability-baseline-ubuntu-24.04.json`
+(`median_playing_ms`, lower is better); `tests/test_benchmark.py` loads it and
+exercises the gate. Only compare runs from the same profile (runner, Python).
