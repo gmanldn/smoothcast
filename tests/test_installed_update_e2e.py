@@ -245,10 +245,6 @@ def test_2_download_stages_exact_archive_without_git(world):
     assert_decoy_untouched()
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "#580/#1695: prepare_generation shells out to git (commit_display_date/export_manifest) on an "
-    "archive stage that has no .git, so installed auto-update cannot stage a new generation "
-    "('could not prepare the managed generation')"))
 def test_3_stage_generation_from_downloaded_archive(world):
     stage = auto_update.stage_installed(world.stage_root, TIP2)
     logs: list[str] = []
@@ -257,10 +253,6 @@ def test_3_stage_generation_from_downloaded_archive(world):
     assert managed_activation.read_active(world.root)["current"] == TIP1   # preparing never switches
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "#580: an archive stage carries src/.smoothcast-build written by managed_fetch; exporting the "
-    "stage tree as the generation manifest collides with the reserved build marker "
-    "(stage_local_snapshot refuses it), independent of the git issue in test_3"))
 def test_3b_downloaded_stage_tree_is_stageable_as_generation(world):
     stage = auto_update.stage_installed(world.stage_root, TIP2)
     files = {p.relative_to(stage).as_posix(): p.read_bytes() for p in stage.rglob("*") if p.is_file()}
@@ -313,10 +305,6 @@ def test_5b_rolled_back_tip_is_not_retried(world):
     assert not world.stage_root.exists()                 # nothing was even downloaded again
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "#580/#1695/#2368: full installed cycle (web check -> archive stage -> generation -> qualify -> "
-    "activate) cannot reach 'start' because prepare_generation needs git on an archive stage; "
-    "run_once reports 'wait' and the stale 'New generation could not be prepared' state"))
 def test_6_full_cycle_check_to_activate(world):
     world.web.green.add(TIP2)
     logs: list[str] = []
