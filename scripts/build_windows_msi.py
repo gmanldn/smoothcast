@@ -42,7 +42,7 @@ WIX_MAJOR = 6
 WIX_PIN = "6.0.2"
 MEDIA_TOOLS = ("ffmpeg.exe", "ffprobe.exe", "ffplay.exe")
 PROTECTED_OUTPUTS = (ROOT / "src", ROOT / "scripts", ROOT / "packaging",
-                     ROOT / "tests", ROOT / ".github")
+                     ROOT / "tests", ROOT / ".github", PAYLOAD, BUILD_DIR)
 WIX_NS = wix_payload.WIX_NS
 
 
@@ -173,12 +173,18 @@ def stage_media(media_dir: Path | None) -> list[str]:
     missing = [name for name in MEDIA_TOOLS if not (source / name).is_file()]
     if missing:
         raise BuildError(f"approved media sidecars are incomplete: {', '.join(missing)}")
+    # Validate every sidecar before touching the payload so a bad third tool
+    # cannot leave a half-staged ffmpeg directory behind.
+    for name in MEDIA_TOOLS:
+        try:
+            image = windows_payload.PE((source / name).read_bytes())
+        except (OSError, ValueError, struct.error) as exc:
+            raise BuildError(f"{name}: not a readable Windows executable: {exc}") from None
+        if image.machine != windows_payload.MACHINE_X64:
+            raise BuildError(f"{name}: media sidecars must be x64")
     target = PAYLOAD / "ffmpeg"
     target.mkdir(parents=True, exist_ok=True)
     for name in MEDIA_TOOLS:
-        image = windows_payload.PE((source / name).read_bytes())
-        if image.machine != windows_payload.MACHINE_X64:
-            raise BuildError(f"{name}: media sidecars must be x64")
         shutil.copy2(source / name, target / name)
     return [f"ffmpeg/{name}" for name in MEDIA_TOOLS]
 
