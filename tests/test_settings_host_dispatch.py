@@ -360,3 +360,13 @@ def test_language_overrides_are_a_writable_web_control():
             settings_catalog.validate_host_setting(key, bad)
     assert settings_catalog.host_setting_values({key: "junk"})[key] == ""
     assert 'id="hostSetting-language_overrides" type="text"' in settings_catalog.host_controls_html()
+
+
+def test_hls_port_is_a_bounded_writable_web_control():
+    key = "hls_port"
+    assert settings_catalog.validate_host_setting(key, 8767) == (key, 8767)
+    for bad in (80, 1023, 65536, "x", True):
+        with pytest.raises(settings_catalog.HostSettingError):
+            settings_catalog.validate_host_setting(key, bad)
+    assert settings_catalog.host_setting_values({})[key] == 8767
+    assert f'id="hostSetting-{key}"' in settings_catalog.host_controls_html()
