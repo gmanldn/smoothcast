@@ -22,6 +22,7 @@ import library_folders
 import media_names
 import search_engine
 import media_tools
+import paths
 import task_runtime
 
 VIDEO_EXT = {".mkv", ".mp4", ".mov", ".avi", ".webm", ".m4v", ".ts", ".mpeg", ".mpg", ".wmv"}
@@ -32,7 +33,7 @@ MISSING_GRACE_SECONDS = 24 * 3600
 CHANGELOG_KEEP_ROWS = 100_000
 CHANGELOG_KEEP_SECONDS = 7 * 24 * 3600
 SCHEMA = 1
-DEFAULT_DB = Path(os.environ.get("XDG_CACHE_HOME") or (Path.home() / ".cache")) / "smoothcast" / "library_v2.sqlite3"
+DEFAULT_DB = paths.legacy_cache_dir() / "library_v2.sqlite3"
 
 ENTRY_COLUMNS = ("content_key", "folder_id", "rel_path", "kind", "title", "sort_title", "year",
                  "show", "season", "episode", "artist", "album_artist", "album", "disc", "track",

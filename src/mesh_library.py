@@ -9,7 +9,6 @@ from __future__ import annotations
 import zlib
 from http.client import HTTPConnection
 import json
-import os
 from pathlib import Path
 import threading
 import time
@@ -22,6 +21,7 @@ import lan_budget
 import library_browse
 import lan_guard
 import mesh_files
+import paths
 import replica_manager
 import replica_store
 import search_engine
@@ -279,8 +279,7 @@ class MeshLibrary:
 
     @property
     def cache_dir(self) -> Path:
-        base = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
-        return Path(base) / "smoothcast" / "house"
+        return paths.legacy_cache_dir() / "house"
 
     def remote_sources(self, key: str) -> list[dict]:
         """Every online peer that holds ``key``, best first (for failover)."""

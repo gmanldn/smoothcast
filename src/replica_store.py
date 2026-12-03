@@ -11,13 +11,15 @@ import sqlite3
 import time
 from typing import Any
 
+import paths
+
 MAX_ORIGINS = 16
 MAX_ENTRIES_PER_ORIGIN = 200_000
 MAX_DB_BYTES = 150 * 1024 * 1024
 FIELDS = ("content_key", "kind", "title", "sort_title", "year", "show", "season", "episode",
           "artist", "album_artist", "album", "disc", "track", "genre", "duration",
           "width", "height", "langs", "size", "folder_label", "rel_path")
-DEFAULT_DB = Path(os.environ.get("XDG_CACHE_HOME") or (Path.home() / ".cache")) / "smoothcast" / "replicas.sqlite3"
+DEFAULT_DB = paths.legacy_cache_dir() / "replicas.sqlite3"
 
 SCHEMA = f"""
 CREATE TABLE IF NOT EXISTS origins (

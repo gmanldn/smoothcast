@@ -18,11 +18,12 @@ import sys
 import tempfile
 import uuid
 import media_tools
+import paths
 
 EXTENSIONS = frozenset({".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v", ".ts", ".mpeg", ".mpg", ".wmv"})
 CHUNK = 1024 * 1024
 MAX_PROBE_BYTES = 256 * 1024
-DEFAULT_DB = Path(os.environ.get("XDG_CACHE_HOME") or (Path.home() / ".cache")) / "smoothcast" / "library.sqlite3"
+DEFAULT_DB = paths.legacy_cache_dir() / "library.sqlite3"
 
 
 class IndexError(RuntimeError):
