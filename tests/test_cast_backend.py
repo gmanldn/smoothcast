@@ -139,7 +139,7 @@ def test_queue_status_uses_push_events_without_receiver_polling():
     backend.subscribe.side_effect = subscribe
     namespace = {
         "castctl": castctl,
-        "GLib": SimpleNamespace(idle_add=lambda callback, *args: callback(*args)),
+        "owner_loop": SimpleNamespace(idle_add=lambda callback, *args: callback(*args)),
         "Async": SimpleNamespace(run=mock.Mock()),
         "dlna": SimpleNamespace(info=mock.Mock()),
     }
@@ -218,7 +218,7 @@ def test_named_cast_and_status_share_verified_private_ip_route():
 
 def test_missing_dlna_receiver_does_not_fall_through_to_google_cast():
     namespace = {
-        "castctl": castctl, "GLib": SimpleNamespace(idle_add=mock.Mock()),
+        "castctl": castctl, "owner_loop": SimpleNamespace(idle_add=mock.Mock()),
         "Async": SimpleNamespace(run=mock.Mock()),
     }
     source = main_window_methods()["_poll_device"]
