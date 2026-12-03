@@ -17,8 +17,6 @@ ALLOWED = {
     # 1 = the HLS cache-directory publish: an atomic directory rename (staging
     #     dir -> cache dir); store.Store writes files, not directory moves (#818).
     "hls_cache_migration.py": 1,
-    "house_fetch.py": 1,
-    "mesh_acquisition_transfer.py": 1,
     # 1 = the finished-upload rename (a file move, not state). The queue-upload
     # checkpoint now goes through store.replace_bytes (#701).
     "portal_uploads.py": 1,

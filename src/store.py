@@ -63,8 +63,61 @@ def _replace(src: Path | str, dst: Path | str) -> None:
             delay = min(delay * 2, 0.1)
 
 
+def _fsync_dir(directory: Path) -> None:
+    """Best-effort directory fsync so a completed rename survives power loss (POSIX)."""
+    if os.name == "nt":
+        return
+    try:
+        fd = os.open(directory, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
+def promote_file(src: Path | str, dst: Path | str, *, durable: bool = True,
+                 mode: int | None = None, keep_source: bool = False) -> Path:
+    """Atomically promote an already-written file *src* to *dst* (#2819).
+
+    For large or streamed artifacts (``.part`` downloads) that cannot go through
+    ``replace_bytes``. *src* must sit in the same directory as *dst* so the rename
+    is atomic. The data is fsynced when *durable*, *mode* (if given) is applied
+    before the rename, the rename retries a transient Windows sharing violation,
+    and the directory is fsynced afterwards. On failure the source is removed
+    unless *keep_source* (resumable partials); the original error is re-raised.
+    """
+    source, target = Path(src), Path(dst)
+    if os.path.abspath(source.parent) != os.path.abspath(target.parent):
+        raise ValueError("promote_file needs src and dst in the same directory")
+    try:
+        if durable:
+            fd = os.open(source, os.O_RDWR | getattr(os, "O_BINARY", 0))
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+        if mode is not None:
+            os.chmod(source, mode)
+        _replace(source, target)
+    except BaseException:  # noqa: BLE001 - clean up the partial, then re-raise unchanged
+        if not keep_source:
+            try:
+                os.unlink(source)
+            except OSError:
+                pass
+        raise
+    if durable:
+        _fsync_dir(target.parent)
+    return target
+
+
 def replace_bytes(path: Path | str, payload: bytes, *, durable: bool = True,
-                  before_replace: Callable[[], None] | None = None) -> None:
+                  before_replace: Callable[[], None] | None = None,
+                  mode: int | None = None) -> None:
     """Atomically replace *path* with exact *payload* bytes, owner-only (#2163).
 
     For records that cannot use ``Store`` framing (exact bytes, compact ASCII
@@ -73,7 +126,9 @@ def replace_bytes(path: Path | str, payload: bytes, *, durable: bool = True,
     over the target. Raises ``OSError`` and leaves no temp file on failure.
     Directory durability stays with the caller, which owns its ordering.
     *before_replace* runs after the data is durable and before the rename (a
-    crash-injection point); if it raises, the temp file is removed.
+    crash-injection point); if it raises, the temp file is removed. *mode*, when
+    given, is applied to the temp file before the rename (never a window where the
+    target exists with the wrong permissions).
     """
     target = Path(path)
     fd, name = tempfile.mkstemp(prefix=f".{target.name}-", suffix=".tmp", dir=target.parent)
@@ -90,6 +145,8 @@ def replace_bytes(path: Path | str, payload: bytes, *, durable: bool = True,
                 os.fsync(fd)
         finally:
             os.close(fd)
+        if mode is not None:
+            os.chmod(name, mode)
         if before_replace is not None:
             before_replace()
         _replace(name, target)
