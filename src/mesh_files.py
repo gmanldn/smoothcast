@@ -78,7 +78,10 @@ class MeshFiles:
         if not lan_guard.is_lan_address(host):
             raise OSError("peer is not on the home LAN")
         conn = self._connect(host, parts.port or 80, timeout=TIMEOUT)
-        headers = {"Host": f"{host}:{parts.port}", HOP_HEADER: "1"}
+        authority = f"[{host}]" if ":" in host else host
+        if parts.port:
+            authority = f"{authority}:{parts.port}"
+        headers = {"Host": authority, HOP_HEADER: "1"}
         if range_header:
             headers["Range"] = range_header
         try:
