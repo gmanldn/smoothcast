@@ -224,8 +224,8 @@ HOST_CONTROLS: dict[str, HostControl] = {
         "group": "Shared room",
         "title": "Look up external video duration",
         "description": "Sends the exact public YouTube video ID to the isolated metadata worker. "
-                       "Off by default; never sends local filenames or private URLs.",
-        "kind": "boolean", "default": False,
+                       "On by default; disable to avoid sending public video IDs. Never sends private URLs or file paths.",
+        "kind": "boolean", "default": True,
         "apply_timing": "Applies to the next external video.",
     },
     "external_title_duration_lookup": {
@@ -233,8 +233,8 @@ HOST_CONTROLS: dict[str, HostControl] = {
         "title": "Estimate external film and episode duration",
         "description": "When duration is missing, sends the receiver's recognised title and year "
                        "or season/episode to Apple iTunes or TVmaze (tvmaze.com/api). "
-                       "Off by default; no private URLs or paths. Results are estimates.",
-        "kind": "boolean", "default": False,
+                       "On by default; disable to keep recognised titles off external metadata services. No private URLs or paths. Results are estimates.",
+        "kind": "boolean", "default": True,
         "apply_timing": "Applies to the next external video.",
     },
     "burn_subs": {
@@ -618,7 +618,7 @@ ADVANCED_SETTING_REASONS = {
     "music_autogain": "Enable if consecutive songs have noticeably different loudness.",
     "language_overrides": "Use when one series needs different languages from your general preferences.",
     "burn_subs": "Enable if a television cannot display the separate text track.",
-    "external_title_duration_lookup": "Enable if external films have unknown lengths and you accept sending recognised titles to metadata services.",
+    "external_title_duration_lookup": "Disable if you prefer not to share recognised viewing titles with metadata services; local estimates still work.",
     "portal_port": "Keep 0 for automatic selection; set a fixed high port only for a planned network configuration.",
     "hls_port": "Change only to avoid a port conflict or satisfy a local firewall configuration.",
     "cache_cap_mb": "Raise for large conversions when disk space permits; lower to reserve space for other applications.",

@@ -1,4 +1,4 @@
-"""Read-only external duration lookup; exact public IDs and explicit owner opt-in.
+"""Read-only external duration lookup; exact public IDs and owner-configurable policy.
 
 The observation epoch is independent of the receiver control/ownership fence.
 A late provider completion can only supply a duration for the current observed
@@ -6,9 +6,15 @@ identity. Provider I/O runs in the caller's existing bounded background worker.
 """
 from __future__ import annotations
 
+from config_defaults import DEFAULTS
 from external_duration import DurationResolver
-from playback_state import (ExternalDuration, external_display_duration, external_title_identity,
+from playback_state import (MAX_EXTERNAL_RUNTIME, ExternalDuration, external_display_duration, external_title_identity,
                             external_title_query, external_video_identity)
+
+
+def _valid_duration(seconds):
+    """Reject invalid provider values so they cannot suppress a later fallback."""
+    return type(seconds) in (int, float) and 0 < seconds <= MAX_EXTERNAL_RUNTIME
 
 
 class Observation:
@@ -34,16 +40,16 @@ class Observation:
             except (OSError, ValueError, TimeoutError):
                 pass  # provider failure must not prevent the next qualified stage
         local = getattr(self.provider, "library_duration", None)
-        if seconds is None and query and callable(local) and not cancelled():
+        if not _valid_duration(seconds) and query and callable(local) and not cancelled():
             try:
                 seconds = local(query, cancelled)  # local library: no third party, no consent
             except (OSError, ValueError, TimeoutError):
                 pass
-        if seconds is None and query and network and not cancelled():
+        if not _valid_duration(seconds) and query and network and not cancelled():
             lookup = getattr(self.provider, "title_duration", None)
             if callable(lookup):
                 seconds = lookup(query, cancelled)
-        if seconds is None or cancelled():
+        if not _valid_duration(seconds) or cancelled():
             return None
         return ExternalDuration(identity, generation, seconds)
 
@@ -110,8 +116,8 @@ def _provider(window, base):
 def observe_window(window, info, *, submit):
     """Called on the control owner only; never contact a provider synchronously."""
     cfg = getattr(window, "cfg", {})
-    enabled = cfg.get(LOOKUP_KEY) is True
-    title_enabled = cfg.get(TITLE_LOOKUP_KEY) is True
+    enabled = cfg.get(LOOKUP_KEY, DEFAULTS[LOOKUP_KEY]) is True
+    title_enabled = cfg.get(TITLE_LOOKUP_KEY, DEFAULTS[TITLE_LOOKUP_KEY]) is True
     base = _base_provider(window)
     local = callable(getattr(getattr(window, "_library_indexer", None), "search_rows", None))
     if not ((enabled and callable(getattr(base, "youtube_duration", None)))
@@ -139,10 +145,10 @@ def refresh_window(window):
             or observer.provider is not provider or provider.base is not _base_provider(window)):
         return
     info = window.device_info
-    enabled = window.cfg.get(LOOKUP_KEY) is True
+    enabled = window.cfg.get(LOOKUP_KEY, DEFAULTS[LOOKUP_KEY]) is True
     metadata, generation = observer.observe(
         info, window._device(), enabled=enabled,
-        title_enabled=window.cfg.get(TITLE_LOOKUP_KEY) is True, request=False)
+        title_enabled=window.cfg.get(TITLE_LOOKUP_KEY, DEFAULTS[TITLE_LOOKUP_KEY]) is True, request=False)
     total, provenance = external_display_duration(info, metadata, generation=generation)
     position = clock.value()
     if provenance in {"provider", "estimate"} and position is not None and position > total:
