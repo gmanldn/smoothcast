@@ -31,13 +31,12 @@ SRC = Path(__file__).resolve().parents[1] / "src"
 GTK_DEPENDENT = frozenset({
     "bookmark_ui", "cast_av", "cast_control", "cast_discovery", "cast_lifecycle",
     "cast_lifecycle_actions", "cast_path", "cast_portal", "cast_portal_host", "cast_queue",
-    "cast_remote_url", "cast_session", "cast_settings", "cast_subtitle_files", "cast_ui",
-    "cast_ui_timers", "cast_widgets", "find_ui", "join_slate_ui", "library_folders_ui",
-    "mesh_heartbeat_ui", "mesh_ui", "music_import_ui", "network_activity_ui", "panel_ui",
-    "picture_check", "playlist_ui", "preferences_diagnose_ui", "preferences_link_ui",
-    "preferences_picture_ui", "preferences_room_ui", "preferences_tracks_ui",
-    "preferences_ui", "preferences_update_ui", "queue_prewarm_ui", "queue_row_ui",
-    "queue_selection", "text_fit", "update_button",
+    "cast_remote_url", "cast_session", "cast_settings", "cast_ui", "cast_ui_timers",
+    "cast_widgets", "find_ui", "library_folders_ui", "mesh_heartbeat_ui", "mesh_ui",
+    "music_import_ui", "network_activity_ui", "panel_ui", "picture_check", "playlist_ui",
+    "preferences_diagnose_ui", "preferences_link_ui", "preferences_picture_ui",
+    "preferences_room_ui", "preferences_tracks_ui", "preferences_ui",
+    "preferences_update_ui", "queue_row_ui", "queue_selection", "text_fit", "update_button",
 })
 
 # Grow-only. The headless service path; none of these may need GTK.
@@ -46,7 +45,7 @@ SERVICE_CORE = (
     "library_index", "link_acquisition", "local_api", "local_playback", "media_catalogue",
     "mesh_service", "playback_state", "portal", "portal_commands", "portal_dispatch",
     "portal_uploads", "room_service", "sc_core", "server", "settings", "store", "streamer",
-    "update_installed",
+    "ui_async", "update_installed",
 )
 
 
@@ -132,3 +131,17 @@ def test_service_core_imports_with_gi_blocked():
     result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
                             timeout=120, env=env, cwd=SRC.parent)
     assert result.returncode == 0, result.stderr[-2000:]
+
+
+def test_ui_async_runs_on_an_injected_owner_without_gtk(monkeypatch):
+    sys.path.insert(0, str(SRC))
+    import ui_async
+
+    monkeypatch.setattr(ui_async, "_dispatcher", None)
+    monkeypatch.setattr(ui_async.Async, "_domains", None)
+    try:
+        ui_async.Async.run(lambda: 1)
+    except RuntimeError as exc:
+        assert "not configured" in str(exc)
+    else:
+        raise AssertionError("unconfigured ui_async must refuse work")
