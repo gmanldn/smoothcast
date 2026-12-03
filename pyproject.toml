@@ -122,6 +122,7 @@ py-modules = [
     "config_control",
     "config_defaults",
     "config_persistence",
+    "config_read",
     "control_api",
     "control_lease",
     "core_liveness",
