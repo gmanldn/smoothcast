@@ -45,6 +45,11 @@ owner-controlled.
    the current coordinator to resume delivery after winning the lease. `finish`
    also refreshes a stale pending PATCH through `ship`. A blocked retry keeps
    the original worktree and PR; never use `--fresh` to escape a version conflict.
+   Open same-repository `sc/issue-N-*` PRs to develop are excluded from automatic
+   coding, including `--include-skipped`. Fleet reports pending delivery; recover
+   on the original host with explicit `start N` (unique matching clean managed
+   worktree) or the serial integration lane. The PR feed is rechecked under the
+   lease before any new checkout; missing or ambiguous ownership stops work.
 5. Once the PR is merged, record the handover with `agent.py finish`. Close an
    issue only with demonstrated acceptance evidence; a merged PR alone is not
    acceptance. Keep real-device checks in #208.

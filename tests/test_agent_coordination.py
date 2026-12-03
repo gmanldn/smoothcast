@@ -154,7 +154,7 @@ def test_ranked_candidates_prefers_recent_shipment_without_per_issue_reads(monke
         comment(2, 101, 4, f"Progress: same commit\n<!-- sc-finish v1 issue=101 sha={sha} -->"),
         comment(3, 102, 2, "Progress: not shipped"),
     ]
-    monkeypatch.setattr(agent, "gh", lambda *args: rows)
+    monkeypatch.setattr(agent, "gh", lambda *args: [] if "/pulls?" in args[0] else rows)
     monkeypatch.setattr(agent, "recent_comments", lambda: recent)
     monkeypatch.setattr(agent, "hot_files", lambda: set())
     monkeypatch.setattr(agent, "agent_id", lambda: "ours")
@@ -174,7 +174,7 @@ def test_dispatch_prioritises_sole_prerequisite(monkeypatch):
         for n, body in ((100, ""), (101, ""), (102, "Depends on #101"),
                         (103, "Depends on #101"), (104, "Depends on #100, #101"))
     ]
-    monkeypatch.setattr(agent, "gh", lambda *args: rows)
+    monkeypatch.setattr(agent, "gh", lambda *args: [] if "/pulls?" in args[0] else rows)
     monkeypatch.setattr(agent, "recent_comments", lambda: [])
     monkeypatch.setattr(agent, "hot_files", lambda: set())
     monkeypatch.setattr(agent, "agent_id", lambda: "ours")
@@ -190,7 +190,7 @@ def test_ranked_candidates_count_dependencies_in_later_or_icebox(monkeypatch):
              "labels": [{"name": "now"}], "body": "Depends on #900"}
     prerequisite = {"number": 900, "title": "[P3] Waiting", "state": "open",
                     "labels": [{"name": "icebox"}], "body": ""}
-    monkeypatch.setattr(agent, "gh", lambda *args: [ready, prerequisite])
+    monkeypatch.setattr(agent, "gh", lambda *args: [] if "/pulls?" in args[0] else [ready, prerequisite])
     monkeypatch.setattr(agent, "recent_comments", lambda: [])
     monkeypatch.setattr(agent, "hot_files", lambda: set())
     monkeypatch.setattr(agent, "agent_id", lambda: "ours")
@@ -200,6 +200,51 @@ def test_ranked_candidates_count_dependencies_in_later_or_icebox(monkeypatch):
     assert not skipped
     assert len(ranked) == 1
     assert ranked[0][1] == 100 and ranked[0][4] == (900,)
+
+
+def _ticket_pr(n, branch, repo=agent.REPO, base="develop"):
+    return {"number": n, "head": {"ref": branch, "repo": {"full_name": repo}},
+            "base": {"ref": base}}
+
+
+def test_pending_pr_snapshot_paginates_and_uses_branch_identity(monkeypatch):
+    import pytest
+
+    first = [_ticket_pr(n, "unrelated") for n in range(1, 101)]
+    last = [_ticket_pr(101, "sc/issue-42-a"), _ticket_pr(102, "sc/issue-42-b"),
+            _ticket_pr(103, "sc/issue-42-fork", "other/smoothcast"),
+            _ticket_pr(104, "sc/issue-44-main", base="main"),
+            _ticket_pr(105, "sc/issue-420-real")]
+    calls = []
+    def pages(path):
+        calls.append(path)
+        return first if path.endswith("page=1") else last
+    monkeypatch.setattr(agent, "gh", pages)
+    assert agent.open_ticket_prs() == {42: [(101, "sc/issue-42-a"), (102, "sc/issue-42-b")],
+                                       420: [(105, "sc/issue-420-real")]}
+    assert len(calls) == 2
+    with pytest.raises(agent.td.DigestError, match="pagination bound"):
+        agent.open_ticket_prs(max_pages=1)
+    monkeypatch.setattr(agent, "gh", lambda *args: [{"number": 1}])
+    with pytest.raises(agent.td.DigestError, match="identity"):
+        agent.open_ticket_prs()
+
+
+def test_dispatch_excludes_pending_pr_even_with_include_skipped(monkeypatch):
+    rows = [{"number": n, "title": "[P0] Work", "state": "open",
+             "labels": [{"name": "now"}], "body": ""}
+            for n in (42, 43)]
+    monkeypatch.setattr(agent, "gh", lambda path:
+                        [_ticket_pr(100, "sc/issue-42-pending")] if "/pulls?" in path else rows)
+    monkeypatch.setattr(agent, "recent_comments", lambda: [])
+    monkeypatch.setattr(agent, "hot_files", lambda: set())
+    monkeypatch.setattr(agent, "agent_id", lambda: "ours")
+    monkeypatch.setattr(agent, "utcnow", lambda: NOW)
+    for flags in ([], ["--include-skipped"]):
+        args = agent.build_parser().parse_args(["fleet", *flags])
+        ranked, skipped, _, _, _ = agent.ranked_candidates(args)
+        assert [c[1] for c in ranked] == [43]
+        assert skipped[0][0] == 42 and "pending PR #100" in skipped[0][1]
 
 
 def test_open_issue_snapshot_paginates_and_refuses_incomplete_data(monkeypatch):
@@ -979,7 +1024,7 @@ def test_verification_queue_excluded_from_automatic_implementation(monkeypatch):
     ]
     recent[-1]["author_association"] = "NONE"
     rows[5]["body"] = "Depends on #100"
-    monkeypatch.setattr(agent, "gh", lambda *args: rows)
+    monkeypatch.setattr(agent, "gh", lambda *args: [] if "/pulls?" in args[0] else rows)
     monkeypatch.setattr(agent, "recent_comments", lambda: recent)
     monkeypatch.setattr(agent, "hot_files", lambda: set())
     monkeypatch.setattr(agent, "agent_id", lambda: "ours")

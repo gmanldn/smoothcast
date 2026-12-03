@@ -37,6 +37,12 @@ def _scope_expansion_never_reaches_github(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_remote_pending_prs(monkeypatch):
+    """Lifecycle tests fake the remote PR feed unless exercising that guard."""
+    monkeypatch.setattr(agent, "open_ticket_prs", lambda: {})
+
+
+@pytest.fixture(autouse=True)
 def _clones_act_as_private_worktrees(request, monkeypatch):
     """Push-race tests model agents as plain clones; only the #688 test checks the guard."""
     if "primary_checkout" not in request.node.name:
@@ -197,6 +203,23 @@ def test_start_rolls_back_lease_if_worktree_creation_fails(monkeypatch, tmp_path
     assert released == [584]
 
 
+@pytest.mark.parametrize("fresh", [False, True])
+def test_start_defers_remote_pr_before_creating_duplicate_worktree(monkeypatch, tmp_path, fresh):
+    _, first, _ = seed_git(tmp_path)
+    monkeypatch.setattr(agent, "ROOT", first)
+    monkeypatch.setattr(agent, "cmd_claim", lambda args: 0)
+    monkeypatch.setattr(agent, "load_issue", lambda n: {
+        "title": "Remote pending", "body": "Edit src/cli.py", "state": "open"})
+    monkeypatch.setattr(agent, "related_work", lambda *args: [])
+    monkeypatch.setattr(agent, "open_ticket_prs", lambda: {584: [(90, "sc/issue-584-other")]})
+    released = []
+    monkeypatch.setattr(agent, "release", lambda n, note: released.append((n, note)))
+    args = agent.build_parser().parse_args(["start", "584"] + (["--fresh"] if fresh else []))
+    assert agent.cmd_start(args) == 3 and args.retry_selection
+    assert released[0][0] == 584 and "#90" in released[0][1]
+    assert not list((tmp_path / "worktrees").glob("smoothcast-issue-584-*"))
+
+
 def test_start_creates_distinct_agent_ids_and_scoped_briefs(monkeypatch, tmp_path):
     _, first, _ = seed_git(tmp_path)
     monkeypatch.setattr(agent, "ROOT", first)
@@ -261,6 +284,23 @@ def test_start_resumes_an_existing_unmerged_worktree(monkeypatch, tmp_path):
     assert agent.cmd_start(agent.build_parser().parse_args(["start", "584"])) == 0
     assert sorted(p.name for p in pool.glob("smoothcast-issue-584-*")) == ["smoothcast-issue-584-resume1"]
     assert (existing / "carry.txt").exists()  # unpushed work is preserved, not forked
+
+
+def test_start_can_resume_the_unique_matching_local_pr(monkeypatch, tmp_path):
+    _, first, _ = seed_git(tmp_path)
+    monkeypatch.setattr(agent, "ROOT", first)
+    monkeypatch.setattr(agent, "cmd_claim", lambda args: 0)
+    monkeypatch.setattr(agent, "load_issue", lambda n: {
+        "title": "Local pending", "body": "Edit src/cli.py", "state": "open"})
+    monkeypatch.setattr(agent, "related_work", lambda *args: [])
+    monkeypatch.setattr(agent, "gh", lambda *args: [])
+    pool = tmp_path / "worktrees"
+    pool.mkdir()
+    existing = _ticket_worktree_with_unpushed_work(first, pool, "resume1")
+    branch = run(existing, "branch", "--show-current")
+    monkeypatch.setattr(agent, "open_ticket_prs", lambda: {584: [(90, branch)]})
+    assert agent.cmd_start(agent.build_parser().parse_args(["start", "584"])) == 0
+    assert list(pool.glob("smoothcast-issue-584-*")) == [existing]
 
 
 def test_start_fresh_flag_forks_a_new_worktree(monkeypatch, tmp_path):
