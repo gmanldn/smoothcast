@@ -13,6 +13,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import managed_activation as ma
 import managed_generations as mg
 import managed_startup as ms
+import paths  # noqa: F401  (real modules cached before the fake root is on sys.path)
+import version  # noqa: F401
 
 pytestmark = pytest.mark.skipif(
     not hasattr(os, "O_NOFOLLOW"), reason="No race-safe staging primitive")
