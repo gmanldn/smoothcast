@@ -142,3 +142,11 @@ def test_verify_updates_is_a_strict_opt_in_boolean():
     for bad in ("true", 1, None, [True]):
         assert st.UpdateSettings.from_config({"verify_updates": bad}).verify_updates is False
     assert st.UpdateSettings.from_config({"verify_updates": True}).verify_updates is True
+
+
+def test_positions_keep_only_finite_numeric_entries():
+    assert st.HistorySettings.from_config({}).positions == {}
+    for bad in (None, [], "x", 5):
+        assert st.HistorySettings.from_config({"positions": bad}).positions == {}
+    raw = {"/a": 12, "/b": 1.5, "/c": True, "/d": "9", "/e": float("nan"), "/f": float("inf"), 7: 3}
+    assert st.HistorySettings.from_config({"positions": raw}).positions == {"/a": 12.0, "/b": 1.5}

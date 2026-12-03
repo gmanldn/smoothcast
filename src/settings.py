@@ -266,18 +266,30 @@ class WindowSettings:
                    height=_dimension(cfg, "window_height", 760))
 
 
+def _positions(value: object) -> dict[str, float]:
+    """Keep only path -> finite seconds entries; anything else is dropped."""
+    if not isinstance(value, dict):
+        return {}
+    return {name: float(seconds) for name, seconds in value.items()
+            if isinstance(name, str) and not isinstance(seconds, bool)
+            and isinstance(seconds, (int, float)) and math.isfinite(seconds)}
+
+
 @dataclass(frozen=True)
 class HistorySettings:
     """Raw bookmark and watch-history lists; bookmarks/watch_history validate entries."""
 
     bookmarks: list = field(default_factory=list)
     watch_history: list = field(default_factory=list)
+    positions: dict[str, float] = field(default_factory=dict)  # path -> resume seconds
 
     @classmethod
     def from_config(cls, cfg: dict) -> "HistorySettings":
         marks, history = cfg.get("bookmarks"), cfg.get("watch_history")
+        saved = cfg.get("positions")
         return cls(bookmarks=marks if isinstance(marks, list) else [],
-                   watch_history=history if isinstance(history, list) else [])
+                   watch_history=history if isinstance(history, list) else [],
+                   positions=_positions(saved))
 
 
 @dataclass(frozen=True)
