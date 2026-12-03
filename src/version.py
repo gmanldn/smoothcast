@@ -32,7 +32,7 @@ def parse_version_text(source: str) -> str | None:
     """Extract a semantic version from untrusted source without executing code."""
     try:
         tree = ast.parse(source)
-    except (SyntaxError, UnicodeError, ValueError, TypeError):
+    except (SyntaxError, UnicodeError, ValueError, TypeError, RecursionError, MemoryError):
         return None
     parts: dict[str, int] = {}
     names = {"MAJOR", "MINOR", "PATCH"}
