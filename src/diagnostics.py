@@ -236,11 +236,11 @@ def collect(*, error_log=None, activity=None, config=None, home=None, server_log
     import startup_timeline
     import receiver_memory
 
-    home_value = str(home) if home is not None else str(Path.home())
-    config_home = (Path(home_value) / ".config" if home is not None else
-                   Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config"))
+    home_value = str(home) if home is not None else str(paths.home())
+    config_root = (Path(home_value) / ".config" / paths.APP_DIR if home is not None
+                   else paths.config_dir())
     learning_path = (Path(receiver_learning) if receiver_learning is not None else
-                     config_home / paths.APP_DIR / receiver_memory.STATE_NAME)
+                     config_root / receiver_memory.STATE_NAME)
     error_lines = _tail(error_log, MAX_ERROR_LINES)
     payload: dict = {
         "smoothcast": {"version": __version__, "label": label()},

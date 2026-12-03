@@ -12,10 +12,7 @@ SRC = pathlib.Path(__file__).resolve().parents[1] / "src"
 PATTERN = re.compile(r"Path\.home\(\)|cast-control")
 BASELINE = {
     "src/cast_lifecycle.py": 1,
-    "src/castctl.py": 4,
     "src/demo_session.py": 1,
-    "src/diagnostics.py": 2,
-    "src/link_sandbox_probe.py": 1,
     "src/server.py": 0,
     "src/smoothcast_assets/__init__.py": 1,
     "src/streamer.py": 1,
@@ -69,3 +66,15 @@ def test_cache_db_locations_unchanged(tmp_path):
     res = subprocess.run([sys.executable, "-c", code, str(SRC), str(tmp_path)],
                          env=env, capture_output=True, text=True, timeout=60)
     assert res.returncode == 0, res.stderr
+
+
+def test_diagnostics_learning_path_location_unchanged(tmp_path, monkeypatch):
+    """diagnostics keeps reading receiver learning from the pre-#701 location."""
+    import sys
+    sys.path.insert(0, str(SRC))
+    import paths
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    if sys.platform != "win32":
+        assert paths.config_dir() == tmp_path / "xdg" / "cast-control"
+    assert paths.config_dir(tmp_path / "h") .name == "cast-control"
+    assert paths.home() == pathlib.Path.home()
