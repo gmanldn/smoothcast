@@ -283,6 +283,11 @@ jobs:
         if: always()
         shell: pwsh
         run: py -3 scripts/ci/msi_standard_user.py --candidate-dir candidate --report dist/windows-msi-standard-user-results.json
+      # No firewall rule, service, task or autostart entry, before or after (#533).
+      - name: Prove the MSI adds and leaves no system hook (headless)
+        if: always()
+        shell: pwsh
+        run: py -3 scripts/ci/msi_footprint.py --candidate-dir candidate --report dist/windows-msi-footprint-results.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -292,6 +297,8 @@ jobs:
             dist/msi-adverse-logs/
             dist/windows-msi-standard-user-results.json
             dist/msi-standard-user-logs/
+            dist/windows-msi-footprint-results.json
+            dist/msi-footprint-logs/
           if-no-files-found: warn
 
   windows-msi-upgrade:
