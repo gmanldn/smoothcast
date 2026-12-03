@@ -449,8 +449,7 @@ class CastControlApp(AppLifecycleMixin, jank_ui.JankMonitorMixin,
             shutdown_plan.begin_ledger()  # previous exit clean? (#465)
         GLib.set_prgname(APP_ID)
         Gtk.Window.set_default_icon_name(ICON_NAME)
-        # The icon must resolve from a built wheel, never depend on an
-        # adjacent Git checkout's data/ directory.
+        # Icon resolves from a built wheel, not a checkout's data/.
         _icon = smoothcast_assets.icon_path()
         try:
             if _icon.is_file():
@@ -460,8 +459,7 @@ class CastControlApp(AppLifecycleMixin, jank_ui.JankMonitorMixin,
         except Exception:  # noqa: BLE001 - an icon-theme failure only loses the icon
             pass
         error_log.install_excepthook()
-        # Preserve the private error log hooks, then schedule civil desktop
-        # failures on the GTK main context. Never touch widgets from workers.
+        # Desktop failures go to the GTK main context, never from workers.
         self._failure_bridge = desktop_failure_notice.DesktopFailureBridge(
             schedule=GLib.idle_add, present=self._present_unexpected_failure,
             alive=self._failure_notice_available, log_glib=_log_glib_failure,
@@ -963,10 +961,7 @@ def main() -> int:
     runtime.submit("disk", runtime.scope(deadline=300.0), _initialize_install_store)
     runtime.submit("disk", runtime.scope(deadline=300.0), prune_stale_bytecode)
 
-    # GTK startup is never delayed by a network-based git pull.
     # The first visible window schedules a non-blocking update check.
-    # GTK/GApplication handles single-instance D-Bus activation: launching
-    # from the dock again presents the existing window rather than exiting.
 
     app = CastControlApp(selftest=selftest)
     try:
