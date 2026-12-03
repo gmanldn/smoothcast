@@ -4,6 +4,7 @@ New code must take locations from ``paths.py``. Existing offenders are listed
 with their current counts; the count may only go down. When you migrate a file,
 lower or delete its entry.
 """
+import os
 import pathlib
 import re
 
@@ -15,8 +16,6 @@ BASELINE = {
     "src/demo_session.py": 1,
     "src/diagnostics.py": 2,
     "src/link_sandbox_probe.py": 1,
-    "src/portal_uploads.py": 1,
-    "src/preferences_update_ui.py": 1,
     "src/server.py": 0,
     "src/smoothcast_assets/__init__.py": 1,
     "src/streamer.py": 1,
@@ -46,13 +45,27 @@ def test_baseline_has_no_stale_entries():
     assert not stale, f"lower these BASELINE entries: {stale}"
 
 
-def test_cache_db_locations_unchanged(tmp_path, monkeypatch):
-    """Migrated cache DB defaults keep their pre-#701 on-disk location."""
-    import importlib
+def test_cache_db_locations_unchanged(tmp_path):
+    """Migrated cache DB defaults keep their pre-#701 on-disk location.
+
+    Runs in a subprocess so no module in this process is reloaded and
+    ``DEFAULT_DB`` can never leak a temporary directory into later tests.
+    """
+    import subprocess
     import sys
-    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
-    monkeypatch.syspath_prepend(str(SRC))
-    for name, leaf in (("library_index", "library.sqlite3"), ("library_index_v2", "library_v2.sqlite3"),
-                       ("replica_store", "replicas.sqlite3")):
-        mod = importlib.reload(importlib.import_module(name)) if name in sys.modules else importlib.import_module(name)
-        assert mod.DEFAULT_DB == tmp_path / "smoothcast" / leaf
+    code = (
+        "import importlib, sys\n"
+        "sys.path.insert(0, sys.argv[1])\n"
+        "from pathlib import Path\n"
+        "base = Path(sys.argv[2])\n"
+        "for name, leaf in (('library_index', 'library.sqlite3'),\n"
+        "                   ('library_index_v2', 'library_v2.sqlite3'),\n"
+        "                   ('replica_store', 'replicas.sqlite3')):\n"
+        "    mod = importlib.import_module(name)\n"
+        "    assert mod.DEFAULT_DB == base / 'smoothcast' / leaf, (name, mod.DEFAULT_DB)\n"
+    )
+    env = {k: v for k, v in os.environ.items() if k != "XDG_CACHE_HOME"}
+    env["XDG_CACHE_HOME"] = str(tmp_path)
+    res = subprocess.run([sys.executable, "-c", code, str(SRC), str(tmp_path)],
+                         env=env, capture_output=True, text=True, timeout=60)
+    assert res.returncode == 0, res.stderr
