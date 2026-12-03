@@ -9,6 +9,7 @@ to run without GTK, a display or a prepared virtual environment.
 from __future__ import annotations
 
 import paths
+import store
 
 import command_trace
 import jank_watchdog
@@ -22,7 +23,6 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 import time
 import media_tools
 
@@ -236,20 +236,7 @@ def write_bundle(destination, payload: dict, *, max_bytes: int = MAX_BUNDLE_BYTE
         raise DiagnosticError(f"Diagnostic bundle exceeds the {max_bytes}-byte limit")
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
-        handle = tempfile.NamedTemporaryFile(
-            mode="wb", prefix=".smoothcast-diag-", suffix=".tmp",
-            dir=target.parent, delete=False,
-        )
-        temporary = Path(handle.name)
-        try:
-            with handle:
-                handle.write(encoded)
-                handle.flush()
-                os.fsync(handle.fileno())
-            os.chmod(temporary, 0o600)
-            os.replace(temporary, target)
-        finally:
-            temporary.unlink(missing_ok=True)
+        store.replace_bytes(target, encoded)
     except OSError as exc:
         raise DiagnosticError(f"Could not write diagnostic bundle: {exc}") from exc
     return target
