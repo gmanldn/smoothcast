@@ -24,7 +24,7 @@ from typing import Any
 
 import local_api
 import task_runtime
-from local_api_guard import AlreadyRunning, _acquire_lock, peer_uid
+from local_api_guard import AlreadyRunning, _acquire_lock, peer_uid  # noqa: F401 - AlreadyRunning re-exported
 
 Handler = Callable[[str, dict], Any]
 READ_TIMEOUT = 5.0
