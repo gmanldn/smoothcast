@@ -116,6 +116,6 @@ def test_recovery_changes_reach_the_activity_console():
 
 def test_web_page_has_activity_log_and_payload_feeds_it():
     import portal
-    html = open(portal.__file__).read()
+    html = open(portal.__file__).read() + open(portal.__file__.replace("portal.py", "portal_page_js.py")).read()
     assert 'id="activityLog"' in html and "s.activity" in html
     assert 'state["activity"] = feed.snapshot()' in html

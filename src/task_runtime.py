@@ -33,6 +33,11 @@ class Scope:
         self._cancel.set()
 
     @property
+    def revoked(self) -> bool:
+        """Explicit cancel or shutdown only; an expired deadline still delivers its result."""
+        return self._cancel.is_set()
+
+    @property
     def cancelled(self) -> bool:
         return self._cancel.is_set() or (self._deadline is not None and self._clock() >= self._deadline)
 
@@ -94,9 +99,9 @@ class Runtime:
                 result = fn(scope)
             except BaseException as exc:  # noqa: BLE001 - delivered to the owner, never lost
                 error = exc
-            if on_done is not None and not scope.cancelled and not self._closed:
+            if on_done is not None and not scope.revoked and not self._closed:
                 def deliver():
-                    if not scope.cancelled and not self._closed:
+                    if not scope.revoked and not self._closed:
                         try:
                             on_done(result, error)
                         except Exception as exc:  # noqa: BLE001 - callback failures stay with the runtime owner
@@ -206,7 +211,8 @@ class Runtime:
         try:
             import error_log
 
-            error_log.log(f"Task runtime shutdown budget missed: {detail}", exc_info=False)
+            error_log.log(f"Task runtime shutdown budget missed: {detail}", exc_info=False,
+                          code="runtime.shutdown_budget_missed")
         except Exception:  # noqa: BLE001 - logging must never change shutdown behaviour
             pass
 

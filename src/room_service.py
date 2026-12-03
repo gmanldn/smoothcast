@@ -321,7 +321,7 @@ class RoomService:
             # The shared desktop queue stores host paths; snapshots expose
             # only stable opaque IDs so a later adapter cannot leak them.
             if self._queue_backend is not None:
-                queue_items = [{"item": hashlib.sha256(item.encode("utf-8")).hexdigest()[:12],
+                queue_items = [{"item": hashlib.sha256(item.encode("utf-8", "surrogatepass")).hexdigest()[:12],
                                 "title": ""}
                                for item in queue.items]
             else:

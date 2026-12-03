@@ -112,7 +112,7 @@ class AcquisitionActivity:
             return False
 
     def _answer(self, source, body):
-        if self._closed:
+        if self._closed or not isinstance(body, dict):
             return None
         own = self.own()
         if body.get("target") != own.node_id or body.get("target_boot") != own.boot_id:

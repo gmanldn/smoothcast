@@ -30,21 +30,36 @@ def _installed_env(setup: Path, source: Path) -> dict:
     return env
 
 
+def _keep_current(reason: str) -> int:
+    """Fail safe: report why no update ran, point at the fix, keep the running build."""
+    print(f"SmoothCast: {reason}; keeping the installed build. Update later from the "
+          "official release (rerun the SmoothCast installer or `sc.py --update`); "
+          "no local checkout is used.", file=sys.stderr, flush=True)
+    return 0
+
+
 def refresh(installed: Path, target: str, running) -> int:
     """Run the installed updater; never let the invoking checkout source an update."""
     os.environ.pop("SMOOTHCAST_LAUNCH_SOURCE", None)
-    if (target != "linux" or not Path("/proc/self/cmdline").is_file() or running()):
+    if target != "linux" or not Path("/proc/self/cmdline").is_file():
         return 0
-    installed = Path(installed).resolve()
+    try:
+        if running():
+            return 0
+        installed = Path(installed).resolve()
+    except (OSError, RuntimeError, ValueError, TypeError) as exc:
+        return _keep_current(f"update precheck failed ({type(exc).__name__})")
     setup, source = installed / "setup", installed / "src"
     updater = setup / "auto_update.py"
     python = next((path for path in (installed / ".venv/bin/python",
                                      installed / ".venv/bin/python3")
                    if path.is_file()), None)
-    if updater.is_symlink() or not updater.is_file() or python is None:
-        print("SmoothCast: installed remote updater unavailable; loading installed build.",
-              file=sys.stderr, flush=True)
-        return 0
+    try:
+        unavailable = updater.is_symlink() or not updater.is_file() or python is None
+    except (OSError, ValueError):
+        unavailable = True
+    if unavailable:
+        return _keep_current("installed remote updater unavailable")
 
     env = _installed_env(setup, source)
     try:
@@ -53,10 +68,7 @@ def refresh(installed: Path, target: str, running) -> int:
             env=env, stdin=subprocess.DEVNULL, timeout=1800, check=False,
         )
     except (OSError, subprocess.SubprocessError) as exc:
-        print(f"SmoothCast: remote update check unavailable ({type(exc).__name__}); "
-              "loading installed build.", file=sys.stderr, flush=True)
-        return 0
+        return _keep_current(f"remote update check unavailable ({type(exc).__name__})")
     if result.returncode:
-        print(f"SmoothCast: remote updater exited {result.returncode}; loading installed build.",
-              file=sys.stderr, flush=True)
+        return _keep_current(f"remote updater exited {result.returncode}")
     return 0

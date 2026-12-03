@@ -7,12 +7,41 @@ host does not see them here); guests get titles hidden. The host can clear every
 from __future__ import annotations
 
 import json
+import math
 import store
 import time as _time
 from pathlib import Path
 
 MIN_WATCHED_S, MAX_EVENTS, MAX_AGE_S, PAGE = 60, 20_000, 2 * 365 * 86400, 50
 HIDDEN_TITLE = "Something"
+MAX_FILE_BYTES = 16 * 1024 * 1024        # a hostile or runaway file is refused, never slurped whole
+MAX_SEQ = 2 ** 53
+
+
+def _num(value, *, low: float = 0.0):
+    """A finite real number >= low, or None (bool, NaN and Infinity are not valid here)."""
+    if type(value) not in (int, float) or not math.isfinite(value) or value < low:
+        return None
+    return value
+
+
+def _clean_event(e) -> dict | None:
+    """One persisted event reduced to the exact shape this module writes, or None to drop it."""
+    if not isinstance(e, dict):
+        return None
+    seq, ts, watched = e.get("seq"), _num(e.get("ts")), _num(e.get("watched_seconds"))
+    if type(seq) is not int or not 0 < seq <= MAX_SEQ or ts is None or watched is None:
+        return None
+    owners = e.get("private_to", [])
+    resident = e.get("resident")
+    text = [e.get(k, "") for k in ("room_id", "room", "content_key", "title")]
+    # A malformed privacy list must fail closed (drop the event), never become 'visible to all'.
+    if (not isinstance(owners, list) or len(owners) > 20 or not all(type(o) is str for o in owners)
+            or not all(type(t) is str for t in text) or not (resident is None or type(resident) is str)):
+        return None
+    return {"seq": seq, "ts": ts, "room_id": text[0][:64], "room": text[1][:60], "private_to": owners,
+            "content_key": text[2][:128], "title": text[3][:200],
+            "resident": resident[:64] if resident else resident, "watched_seconds": int(watched)}
 
 
 class History:
@@ -21,12 +50,25 @@ class History:
         self.events: list[dict] = []
         self.seq = 0
         if self.path:
-            try:
-                d = json.loads(self.path.read_text("utf-8"))
-                self.events = [e for e in d.get("events", []) if isinstance(e, dict) and isinstance(e.get("seq"), int) and e.get("watched_seconds") is not None]
-                self.seq = max([e["seq"] for e in self.events] + [int(d.get("seq", 0))])
-            except (OSError, ValueError, AttributeError):
-                pass
+            self._load()
+
+    def _load(self) -> None:
+        """Best-effort restore; any unreadable, oversized or hostile file starts an empty history."""
+        try:
+            with self.path.open("rb") as stream:
+                raw = stream.read(MAX_FILE_BYTES + 1)
+            if len(raw) > MAX_FILE_BYTES:
+                return
+            d = json.loads(raw.decode("utf-8"))
+            rows = d["events"]
+            if not isinstance(rows, list):
+                return
+            events = [c for c in map(_clean_event, rows[-MAX_EVENTS:]) if c is not None]
+            top = d.get("seq", 0)
+            self.events = events
+            self.seq = max([e["seq"] for e in events] + [top if type(top) is int and 0 <= top <= MAX_SEQ else 0])
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError, OverflowError):
+            self.events, self.seq = [], 0
 
     def start(self, room: dict, item: dict, resident: str | None = None) -> int:
         self.seq += 1

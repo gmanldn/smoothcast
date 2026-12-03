@@ -197,3 +197,32 @@ def test_unreachable_worker_or_wrong_generation_gives_no_ticket(tmp_path):
         assert th.collect("job-unknown01") == "not_ready"
     finally:
         srv.close()
+
+
+@pytest.mark.parametrize("field,value", [("token", "café" * 6), ("token", "short"),
+                                         ("token", "a b" * 8), ("size", 0), ("size", -5),
+                                         ("size", 1 << 50)])
+def test_hostile_ticket_reply_is_unavailable_and_never_fetched(tmp_path, field, value):
+    fetched = []
+    srv, ledger, host, ex, th, offers, delivered = rig(
+        tmp_path, fetcher=lambda *a, **k: fetched.append(a))
+    try:
+        job, _, _ = host.submit("job-00000001", "youtube", VIDEO, offers, 10, 0.0)
+        ex.join()
+        real = host._send
+        def tampered(node, msg):
+            reply = dict(real(node, msg))
+            if msg.get("t") == "ticket":
+                reply[field] = value
+            return reply
+        host._send = tampered
+        assert th.collect(job) == "unavailable" and fetched == [] and delivered == []
+    finally:
+        srv.close()
+
+
+def test_fetch_survives_non_ascii_token_without_raising_value_error(server, tmp_path):
+    with pytest.raises(transfer.TransferError):
+        transfer.fetch("127.0.0.1", server.port, "job-00000001", "té" * 10, tmp_path / "out.mp4",
+                       expect_size=10, expect_sha="0" * 64, attempts=1)
+    assert not list(tmp_path.glob("*.part"))

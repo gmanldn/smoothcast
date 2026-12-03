@@ -163,7 +163,7 @@ class BumpTests(unittest.TestCase):
             self.assertIn("PATCH = 10", path.read_text())
 
     def test_bumped_real_file_round_trips_through_the_release_tooling(self):
-        text, version = bv.bump((ROOT / "src" / "version.py").read_text("utf-8"))
+        text, version = bv.bump(ROOT.joinpath("src", "version.py").read_text("utf-8"))
         self.assertEqual("v" + version, pr.label(pr.parse_version(text)))
 
 

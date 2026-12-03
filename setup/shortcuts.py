@@ -15,6 +15,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import xml.parsers.expat
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -51,7 +52,9 @@ def install_macos(*, home: Path | None = None) -> Path:
         try:
             with (destination / "Contents" / "Info.plist").open("rb") as fh:
                 existing = plistlib.load(fh)
-        except (OSError, plistlib.InvalidFileException, ValueError):
+        except (OSError, plistlib.InvalidFileException, ValueError,
+                xml.parsers.expat.ExpatError, OverflowError, RecursionError):
+            # Malformed XML plists raise ExpatError, which is not a ValueError.
             raise ValueError(
                 f"Refusing to replace unrecognized application bundle: {destination}"
             ) from None
@@ -178,6 +181,8 @@ def write_windows_icon(source: Path, destination: Path) -> None:
     png = source.read_bytes()
     if not png.startswith(b"\x89PNG\r\n\x1a\n") or png[12:16] != b"IHDR":
         raise ValueError("SmoothCast icon must be a PNG image")
+    if len(png) < 24:
+        raise ValueError("SmoothCast icon PNG header is truncated")
     width, height = struct.unpack(">II", png[16:24])
     if not (1 <= width <= 256 and 1 <= height <= 256):
         raise ValueError("SmoothCast icon must be 1–256 pixels for ICO conversion")
@@ -194,7 +199,12 @@ def write_windows_icon(source: Path, destination: Path) -> None:
 
 
 def install_windows(*, appdata: Path | None = None) -> Path:
-    roaming = appdata if appdata is not None else Path(os.environ["APPDATA"])
+    if appdata is None:
+        configured = os.environ.get("APPDATA", "")
+        if not configured.strip() or "\0" in configured:
+            raise ValueError("APPDATA is not set; cannot create the Start Menu shortcut")
+        appdata = Path(configured)
+    roaming = appdata
     menu = roaming / "Microsoft" / "Windows" / "Start Menu" / "Programs"
     menu.mkdir(parents=True, exist_ok=True)
     shortcut = menu / "SmoothCast.lnk"

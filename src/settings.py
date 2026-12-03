@@ -57,13 +57,15 @@ class UpdateSettings:
     channel: str = "develop"
     check_releases: bool = False   # opt-in; legacy auto_update is ignored (#138)
     verify_release: bool = True    # a non-boolean value never weakens verification
+    verify_updates: bool = False   # opt-in git-channel verification of the update runner
 
     @classmethod
     def from_config(cls, cfg: dict) -> "UpdateSettings":
         channel = cfg.get("update_channel")
         return cls(channel=channel if channel in UPDATE_CHANNELS else "develop",
                    check_releases=cfg.get("check_release_updates") is True,
-                   verify_release=cfg.get("release_check_verify") is not False)
+                   verify_release=cfg.get("release_check_verify") is not False,
+                   verify_updates=cfg.get("verify_updates") is True)
 
 
 @dataclass(frozen=True)
@@ -134,13 +136,17 @@ class PlaybackSettings:
     sleep_deadline: float = 0.0    # 0 = unarmed; wall-clock expiry (#268)
     loop: bool = False
     loop_all: bool = False
+    shuffle_seed: int = 1          # 1..9999; advances on every queue shuffle
+    auto_shutdown: bool = False    # close the app once playback is cleaned up
 
     @classmethod
     def from_config(cls, cfg: dict) -> "PlaybackSettings":
         return cls(speed=_number(cfg, "playback_speed", 1.0, 0.25, 4.0),
                    sleep_fade_seconds=int(_number(cfg, "sleep_fade_seconds", 30, 0, 600)),
                    sleep_deadline=_deadline(cfg, "sleep_timer_deadline"),
-                   loop=_flag(cfg, "loop", False), loop_all=_flag(cfg, "loop_all", False))
+                   loop=_flag(cfg, "loop", False), loop_all=_flag(cfg, "loop_all", False),
+                   shuffle_seed=int(_number(cfg, "shuffle_seed", 1, 1, 9999)),
+                   auto_shutdown=_flag(cfg, "auto_shutdown", False))
 
 
 def _track_map(value: object) -> dict[str, int]:
@@ -208,6 +214,7 @@ class TargetSettings:
     last_used: tuple[tuple[str, float], ...] = ()
     favourites: tuple[str, ...] = ()
     cast_targets: tuple[str, ...] = ()
+    device_uuid: str = ""
 
     @classmethod
     def from_config(cls, cfg: dict) -> "TargetSettings":
@@ -228,7 +235,8 @@ class TargetSettings:
         return cls(device=device if isinstance(device, str) else "",
                    last_used=tuple(sorted(valid_recent, key=lambda pair: pair[1], reverse=True)[:32]),
                    favourites=_strings(cfg, "device_favourites", limit=16),
-                   cast_targets=_strings(cfg, "cast_targets", limit=32))
+                   cast_targets=_strings(cfg, "cast_targets", limit=32),
+                   device_uuid=cfg.get("device_uuid") if isinstance(cfg.get("device_uuid"), str) else "")
 
 
 def _dimension(cfg: dict, key: str, default: int) -> int:
@@ -258,6 +266,42 @@ class WindowSettings:
                    height=_dimension(cfg, "window_height", 760))
 
 
+def _positions(value: object) -> dict[str, float]:
+    """Keep only path -> finite seconds entries; anything else is dropped."""
+    if not isinstance(value, dict):
+        return {}
+    return {name: float(seconds) for name, seconds in value.items()
+            if isinstance(name, str) and not isinstance(seconds, bool)
+            and isinstance(seconds, (int, float)) and math.isfinite(seconds)}
+
+
+@dataclass(frozen=True)
+class HistorySettings:
+    """Raw bookmark and watch-history lists; bookmarks/watch_history validate entries."""
+
+    bookmarks: list = field(default_factory=list)
+    watch_history: list = field(default_factory=list)
+    positions: dict[str, float] = field(default_factory=dict)  # path -> resume seconds
+
+    @classmethod
+    def from_config(cls, cfg: dict) -> "HistorySettings":
+        marks, history = cfg.get("bookmarks"), cfg.get("watch_history")
+        saved = cfg.get("positions")
+        return cls(bookmarks=marks if isinstance(marks, list) else [],
+                   watch_history=history if isinstance(history, list) else [],
+                   positions=_positions(saved))
+
+
+@dataclass(frozen=True)
+class CaptureSettings:
+    screenshot_dir: str = ""       # last frame-capture folder; "" means Pictures
+
+    @classmethod
+    def from_config(cls, cfg: dict) -> "CaptureSettings":
+        raw = cfg.get("screenshot_dir")
+        return cls(screenshot_dir=raw.strip() if isinstance(raw, str) else "")
+
+
 @dataclass(frozen=True)
 class Settings:
     update: UpdateSettings
@@ -270,6 +314,8 @@ class Settings:
     notifications: NotificationsSettings = NotificationsSettings()
     tracks: TrackSettings = TrackSettings()
     window: WindowSettings = WindowSettings()
+    history: HistorySettings = HistorySettings()
+    capture: CaptureSettings = CaptureSettings()
 
     @classmethod
     def from_config(cls, cfg: object) -> "Settings":
@@ -280,4 +326,6 @@ class Settings:
                    room=RoomSettings.from_config(data), targets=TargetSettings.from_config(data),
                    notifications=NotificationsSettings.from_config(data),
                    tracks=TrackSettings.from_config(data),
-                   window=WindowSettings.from_config(data))
+                   window=WindowSettings.from_config(data),
+                   history=HistorySettings.from_config(data),
+                   capture=CaptureSettings.from_config(data))

@@ -48,7 +48,7 @@ class JoinSlateController:
         try:
             self._join_slate_step(info)
         except Exception:  # an optional extra must never disturb playback  # noqa: BLE001 - an optional extra must never disturb playback; logged
-            error_log.log("Join slate check failed", exc_info=True)
+            error_log.log("Join slate check failed", exc_info=True, code="ui.join_slate_failed")
 
     def _join_slate_step(self, info) -> None:
         enabled = bool(self.w.cfg.get("idle_join_slate", False))

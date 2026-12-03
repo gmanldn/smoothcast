@@ -69,6 +69,7 @@ class RoomPreferencesMixin:
             title="Buffering & upload storage",
             subtitle="Where the room keeps guest uploads and progressive-cast buffers.",
         )
+        self.storage_row.set_use_markup(False)  # shows a user-chosen path
         choose = Gtk.Button(label="Choose folder…")
         choose.set_valign(Gtk.Align.CENTER)
         choose.connect("clicked", lambda _button: self._choose_storage_folder())

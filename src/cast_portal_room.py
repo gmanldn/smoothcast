@@ -12,6 +12,7 @@ import hashlib
 from portal_errors import PortalRequestError
 import portal_commands
 import portal_join
+from settings import RoomSettings, TargetSettings
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -119,9 +120,10 @@ class PortalRoomController:
         """Rename the existing room without restarting its services."""
         w = self.w
         from portal_room import clean_room_name
+        from settings import RoomSettings
 
         name = clean_room_name(value)
-        if w.cfg.get("room_name") != name:
+        if RoomSettings.from_config(w.cfg).name != name:
             w.cfg["room_name"] = name
             self.save(w.cfg)
             w._publish_portal_status()
@@ -133,7 +135,7 @@ class PortalRoomController:
         from portal_room import clean_room_name
 
         label = getattr(w, "portal_room_name_label", None)
-        name = clean_room_name(w.cfg.get("room_name"))
+        name = clean_room_name(RoomSettings.from_config(w.cfg).name)
         if label is not None and label.get_text() != name:
             label.set_text(name)
         snapshot = getattr(w, "_portal_status", None)
@@ -142,7 +144,7 @@ class PortalRoomController:
         current = getattr(w, "_portal", None)
         room = getattr(getattr(current, "server", None), "room", None)
         if room is not None:
-            room.set_name(w.cfg.get("room_name"))
+            room.set_name(RoomSettings.from_config(w.cfg).name)
         try:
             state = w._portal_handle("status", {})
         except Exception as exc:  # noqa: BLE001 - a failed status publish is logged to the console
@@ -200,12 +202,13 @@ class PortalRoomController:
         host = w._device_host(receiver)
         # A unique discovery route is enough to offer confirmation while the
         # first playback poll runs. A manual IP has no discovery proof.
-        manual = receiver in w.cfg.get("cast_targets", ())
+        targets = TargetSettings.from_config(w.cfg)
+        manual = receiver in targets.cast_targets
         if (not receiver or not host or w.device_state == "OFFLINE"
                 or (manual and not w.device_info)):
             raise PortalRequestError(409, "No reachable room receiver. Ask the host to select a TV or speaker.")
         # Target confirmation is read-only and remains available during
         # preparation of another stream. Actual cast commands still check busy.
-        identity = "\\0".join((receiver, host, str(w.cfg.get("device_uuid") or "")))
+        identity = "\\0".join((receiver, host, targets.device_uuid))
         return {"receiver": receiver, "target_id": hashlib.sha256(identity.encode()).hexdigest(),
                 "active": bool(w.session is not None or w.external or w.busy)}

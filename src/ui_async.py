@@ -28,6 +28,10 @@ def _owner():
     return _dispatcher
 
 
+def _log_job_error(message, *, exc_info=False):
+    error_log.log(message, exc_info=exc_info, code="runtime.background_job_failed")
+
+
 class Async:
     """Owner-facing adapter for bounded, domain-specific background work."""
 
@@ -41,7 +45,7 @@ class Async:
         with cls._lock:
             if cls._domains is None:
                 cls._domains = async_jobs.WorkDomains(
-                    _owner(), on_error=error_log.log,
+                    _owner(), on_error=_log_job_error,
                 )
             domains = cls._domains
         return domains.submit(
@@ -57,6 +61,7 @@ class Async:
             domains.shutdown()
         runtime = task_runtime.shared()
         if not runtime.shutdown(budget=0.75):
-            error_log.log("Task runtime did not stop within its shutdown budget", exc_info=False)
+            error_log.log("Task runtime did not stop within its shutdown budget", exc_info=False,
+                          code="runtime.shutdown_budget_missed")
         if _dispatcher is not None:
             _dispatcher.shutdown()

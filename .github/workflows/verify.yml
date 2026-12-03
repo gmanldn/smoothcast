@@ -105,6 +105,8 @@ jobs:
           python -m unittest discover -s tests -p test_agent_context.py
           # Use conftest's isolated HOME, src path and headless GTK policy.
           python -m pytest -q -rs tests/test_agent_token_efficiency.py
+      - name: Smoke mesh transfer fault invariants (bounded, loopback)
+        run: python scripts/ci/bench_mesh_transfers.py --size 64k --drop-first-upload
       - name: Lint user-facing UX copy
         run: python scripts/ci/ux_copy_lint.py
       - name: Enforce safety invariant evidence links

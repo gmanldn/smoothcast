@@ -1,0 +1,177 @@
+"""Host-wide process budget helper (#2566)."""
+from __future__ import annotations
+
+import multiprocessing
+import os
+from pathlib import Path
+import sys
+import time
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
+import process_budget as pb  # noqa: E402
+
+posix = pytest.mark.skipif(os.name != "posix", reason="process groups are POSIX here")
+
+
+def test_default_slots_bounds():
+    assert pb.default_slots(available_mib=100, cpus=64) == 1
+    assert pb.default_slots(available_mib=10**6, cpus=64) == pb.MAX_SLOTS
+    assert pb.default_slots(available_mib=10**6, cpus=1) == 1
+    assert pb.default_slots(available_mib=2400, cpus=64) == 4
+
+
+def test_memory_and_cpu_pressure_shrink_the_pool_but_never_below_one():
+    assert pb.default_slots(available_mib=0, cpus=64) == 1
+    assert pb.default_slots(available_mib=-5, cpus=64) == 1
+    assert pb.default_slots(available_mib=pb.WORKER_MIB * 3 - 1, cpus=64) == 2
+    assert pb.default_slots(available_mib=pb.WORKER_MIB * 3, cpus=64) == 3
+    assert pb.default_slots(available_mib=10**6, cpus=3) == 1   # CPU pressure alone also caps
+
+
+def test_meminfo_is_read_and_unreadable_meminfo_falls_back_to_cpus(monkeypatch):
+    import builtins
+    real_open = builtins.open
+
+    def fake_open(path, *args, **kwargs):
+        if path == "/proc/meminfo":
+            import io
+            return io.StringIO("MemTotal: 99999999 kB\nMemAvailable: %d kB\n" % (pb.WORKER_MIB * 1024 * 2))
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "open", fake_open)
+    assert pb.default_slots(cpus=64) == 2
+
+    def broken_open(path, *args, **kwargs):
+        if path == "/proc/meminfo":
+            raise OSError("no /proc")
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "open", broken_open)
+    assert pb.default_slots(cpus=8) == 4
+
+
+def test_permits_are_exclusive_and_bounded_wait(tmp_path):
+    first = pb.acquire(1, 0, tmp_path)
+    started = time.monotonic()
+    with pytest.raises(pb.BudgetWaitExceeded):
+        pb.acquire(1, 0.3, tmp_path)
+    assert 0.25 <= time.monotonic() - started < 3
+    first.release()
+    pb.acquire(1, 0, tmp_path).release()
+
+
+def test_pool_hands_out_distinct_slots(tmp_path):
+    permits = [pb.acquire(3, 0, tmp_path) for _ in range(3)]
+    assert sorted(p.index for p in permits) == [0, 1, 2]
+    with pytest.raises(pb.BudgetWaitExceeded):
+        pb.acquire(3, 0, tmp_path)
+    for permit in permits:
+        permit.release()
+
+
+def _hold(root, ready):
+    held = pb.acquire(1, 0, Path(root))  # noqa: F841 - keep the lock open
+    ready.set()
+    time.sleep(60)
+
+
+@posix
+def test_crashed_holder_frees_permit(tmp_path):
+    ctx = multiprocessing.get_context("fork")
+    ready = ctx.Event()
+    proc = ctx.Process(target=_hold, args=(str(tmp_path), ready))
+    proc.start()
+    try:
+        assert ready.wait(10)
+        with pytest.raises(pb.BudgetWaitExceeded):
+            pb.acquire(1, 0, tmp_path)
+    finally:
+        proc.kill()
+        proc.join()
+    pb.acquire(1, 2, tmp_path).release()
+
+
+def test_run_bounded_ok_and_failed(tmp_path):
+    ok = pb.run_bounded([sys.executable, "-c", "print('hi')"], timeout=20, slots=1, root=tmp_path)
+    assert (ok.status, ok.returncode, ok.output.strip()) == ("ok", 0, "hi")
+    bad = pb.run_bounded([sys.executable, "-c", "raise SystemExit(3)"], timeout=20, slots=1, root=tmp_path)
+    assert (bad.status, bad.returncode) == ("failed", 3)
+    pb.acquire(1, 0, tmp_path).release()  # permit released after each run
+
+
+def test_budget_wait_is_reported_not_skipped(tmp_path):
+    with pb.acquire(1, 0, tmp_path):
+        result = pb.run_bounded([sys.executable, "-c", "pass"], timeout=5, wait=0.2,
+                                slots=1, root=tmp_path)
+    assert result.status == "budget-wait" and result.returncode is None
+
+
+@posix
+def test_timeout_kills_descendants(tmp_path):
+    marker = tmp_path / "child.pid"
+    code = ("import subprocess,sys,time;"
+            "p=subprocess.Popen([sys.executable,'-c','import time;time.sleep(60)']);"
+            f"open({str(marker)!r},'w').write(str(p.pid));time.sleep(60)")
+    result = pb.run_bounded([sys.executable, "-c", code], timeout=5, slots=1, root=tmp_path)
+    assert result.status == "timeout"
+    pid = int(marker.read_text())
+    for _ in range(50):
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            break
+        # a zombie reparented to init disappears shortly after the kill
+        time.sleep(0.1)
+    else:
+        pytest.fail("descendant survived the timeout")
+    pb.acquire(1, 0, tmp_path).release()
+
+
+@posix
+def test_cli_exit_codes(tmp_path, monkeypatch):
+    monkeypatch.setenv("SMOOTHCAST_PROCESS_BUDGET_DIR", str(tmp_path))
+    assert pb.main(["--slots", "1", "--", sys.executable, "-c", "raise SystemExit(0)"]) == 0
+    assert pb.main(["--slots", "1", "--timeout", "1", "--", sys.executable, "-c",
+                    "import time;time.sleep(30)"]) == 124
+
+
+def test_forty_workers_never_exceed_slots_and_none_starve(tmp_path):
+    import threading
+
+    slots, workers = 4, 40
+    lock, state = threading.Lock(), {"now": 0, "peak": 0, "done": 0}
+    errors: list[BaseException] = []
+
+    def work():
+        try:
+            with pb.acquire(slots, 60, tmp_path):
+                with lock:
+                    state["now"] += 1
+                    state["peak"] = max(state["peak"], state["now"])
+                time.sleep(0.01)
+                with lock:
+                    state["now"] -= 1
+                    state["done"] += 1
+        except BaseException as exc:  # noqa: BLE001 - surfaced below
+            errors.append(exc)
+
+    threads = [threading.Thread(target=work) for _ in range(workers)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(90)
+    assert not errors
+    assert state["done"] == workers
+    assert 1 <= state["peak"] <= slots
+
+
+def test_cancelled_waiter_leaves_pool_usable(tmp_path):
+    held = pb.acquire(1, 0, tmp_path)
+    with pytest.raises(pb.BudgetWaitExceeded):
+        pb.acquire(1, 0.1, tmp_path)  # a waiter that gives up must not leak a lock
+    held.release()
+    again = pb.acquire(1, 0, tmp_path)
+    assert again.index == 0
+    again.release()

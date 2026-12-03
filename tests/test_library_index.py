@@ -355,3 +355,24 @@ def test_symlink_database_is_refused(tmp_path):
     with pytest.raises(index.IndexError, match="symbolic link"):
         index.scan(root, link)
     assert private.read_bytes() == b"do not overwrite"
+
+
+def test_non_utf8_filename_is_indexed_and_scan_stays_complete(tmp_path):
+    """A surrogateescape name must not make the scan incomplete or skip pruning."""
+    import os
+    root, db = tmp_path / "media", tmp_path / "index.sqlite3"
+    root.mkdir()
+    (root / "gone.mkv").write_bytes(b"old")
+    (root / "ok.mkv").write_bytes(b"fine")
+    first = index.scan(root, db)
+    assert first["complete"] and first["files_seen"] == 2
+    (root / "gone.mkv").unlink()
+    try:
+        (root / os.fsdecode(b"bad-\xff.mkv")).write_bytes(b"odd")
+    except OSError:
+        pytest.skip("filesystem rejects non-UTF-8 names")
+    result = index.scan(root, db)
+    assert result["errors"] == 0 and result["complete"] is True
+    assert result["files_seen"] == 2 and result["removed"] == 1
+    again = index.scan(root, db)
+    assert again["reused"] == 2 and again["hashed"] == 0

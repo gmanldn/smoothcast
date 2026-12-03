@@ -194,9 +194,20 @@ class RemoteAcquisition:
             raise links.LinkError(503, guest_messages.LINK_DOWNLOADS_UNAVAILABLE)
         job_id = secrets.token_hex(12)  # 24 hex: also a valid telemetry row id
         with self._lock:
-            _, selection, outcome = host.submit(
-                job_id, source.kind, source.identity, self.offers(source.kind), 0, self._clock())
-            self.store.save(ledger)
+            try:
+                _, selection, outcome = host.submit(
+                    job_id, source.kind, source.identity, self.offers(source.kind), 0, self._clock())
+            except core.LedgerError as exc:  # e.g. too many active jobs: a refusal, not a crash
+                raise links.LinkError(503, guest_messages.LINK_DOWNLOADS_UNAVAILABLE) from exc
+            try:
+                self.store.save(ledger)
+            except core.LedgerError as exc:  # never run a download the ledger cannot remember
+                if outcome != "duplicate":
+                    try:
+                        ledger.cancel(job_id)
+                    except core.LedgerError:
+                        pass
+                raise links.LinkError(503, guest_messages.LINK_DOWNLOADS_UNAVAILABLE) from exc
         if outcome != "accepted":
             if outcome != "duplicate":
                 with self._lock:  # never leave an unassigned job that blocks the next attempt

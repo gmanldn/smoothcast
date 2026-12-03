@@ -135,7 +135,8 @@ def _component(raw: bytes) -> str:
         raise LinkError(422, "Torrent contains an unsupported filename.") from None
     if (not name or name in {".", ".."} or len(raw) > 180
             or name.rstrip(" .") != name or any(ord(c) < 32 or c in '/\\:*?"<>|' for c in name)
-            or name.split(".")[0].upper() in {
+            or any(unicodedata.category(c).startswith("C") for c in name)
+            or name.split(".")[0].rstrip(" ").upper() in {
                 "CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)),
                 *(f"LPT{i}" for i in range(1, 10))}):
         raise LinkError(422, "Torrent contains an unsafe filename.")
@@ -246,7 +247,7 @@ def inspect_torrent(data: bytes, identity: str) -> TorrentMedia:
                     or type(size) is not int or size < 0):
                 raise ValueError("file metadata")
             relative = Path(*prefix, *(_component(part) for part in parts))
-            key = str(relative).casefold()
+            key = unicodedata.normalize("NFC", str(relative)).casefold()
             if key in seen:
                 raise ValueError("duplicate filename")
             seen.add(key)
@@ -277,7 +278,13 @@ def _tree_bytes(root: Path) -> int:
         for name in dirs + files:
             count += 1
             path = Path(directory) / name
-            info = path.lstat()
+            try:
+                info = path.lstat()
+            except FileNotFoundError:
+                # A worker renames or removes temp/control files while it runs.
+                if count > MAX_FILES * 2:
+                    raise LinkError(422, "That download contains unsafe or too many files, so it was stopped.") from None
+                continue
             if count > MAX_FILES * 2 or stat.S_ISLNK(info.st_mode):
                 raise LinkError(422, "That download contains unsafe or too many files, so it was stopped.")
             if stat.S_ISREG(info.st_mode):
@@ -929,9 +936,12 @@ class CommandProvider:
                     bt = re.search(rb"\[#\w+ ([0-9]+)B/([0-9]+)B", line)
                     match = yt or bt
                     if match:
-                        done = int(match[1])
-                        total = int(match[2]) if match[2].isdigit() else None
-                        progress(done, total)
+                        try:
+                            done = int(match[1])
+                            total = int(match[2]) if match[2].isdigit() else None
+                            progress(done, total)
+                        except Exception:  # noqa: BLE001 - keep draining or the worker blocks on a full pipe
+                            continue
             except (OSError, ValueError):
                 return
 
@@ -977,7 +987,10 @@ class CommandProvider:
                         process.kill()
                 except OSError:
                     pass
-                process.wait(timeout=5)
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    pass
             reader_scope.cancel()
             if reader is not None:
                 reader.join(timeout=1)

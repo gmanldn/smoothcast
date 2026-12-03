@@ -738,3 +738,96 @@ def test_commit_mark_hardlink_is_refused_without_mutation(tmp_path):
         room_journal.open_store(path)
     assert path.read_bytes() == before
     assert mark.read_bytes() == alias.read_bytes() == watermark
+
+
+def _raw_record(fields):
+    import zlib
+    payload = json.dumps(fields, sort_keys=True, separators=(",", ":")).encode()
+    return b"%08x %s\n" % (zlib.crc32(payload), payload)
+
+
+def _seed(path, count):
+    journal = room_journal.RoomJournal(path)
+    for event in _events(count):
+        assert journal.append(event, f"k{event.seq}")
+    return path.read_bytes()
+
+
+@pytest.mark.parametrize("fields", [
+    {"seq": 2, "kind": "bogus", "item": "x", "title": "", "index": -1, "key": "k2"},
+    {"seq": 2, "kind": "add", "item": "", "title": "", "index": -1, "key": "k2"},
+    {"seq": 2, "kind": "remove", "item": "", "title": "", "index": -1, "key": "k2"},
+    {"seq": 2, "kind": "add", "item": "z", "title": "", "index": -1, "key": "k1"},  # reused key
+])
+def test_checksummed_but_uncommittable_record_fails_closed(tmp_path, fields):
+    path = tmp_path / "journal.log"
+    raw = _seed(path, 1)
+    path.write_bytes(raw + _raw_record(fields))
+    journal = room_journal.RoomJournal(path)
+    assert journal.recover() == _events(1)
+    assert journal.recovery_error == "journal_record_corrupt"
+    assert path.read_bytes() == raw + _raw_record(fields)  # evidence preserved
+    assert not journal.append(room_store.Event(2, room_store.ADD, "n", "", -1), "n")
+
+
+def test_clear_record_needs_no_item(tmp_path):
+    path = tmp_path / "journal.log"
+    raw = _seed(path, 1)
+    path.write_bytes(raw + _raw_record(
+        {"seq": 2, "kind": "clear", "item": "", "title": "", "index": -1, "key": "c"}))
+    assert len(room_journal.RoomJournal(path).recover()) == 2
+
+
+def test_every_truncation_recovers_a_prefix_and_is_idempotent(tmp_path):
+    raw = _seed(tmp_path / "src.log", 4)
+    for cut in range(len(raw) + 1):
+        path = tmp_path / f"t{cut}.log"
+        path.write_bytes(raw[:cut])
+        first = room_journal.RoomJournal(path).recover()
+        assert first == _events(4)[:len(first)]
+        assert not path.with_name(path.name + ".corrupt").exists()
+        assert room_journal.RoomJournal(path).recover() == first  # repair is idempotent
+        if cut:
+            assert path.read_bytes() == raw[:len(path.read_bytes())]
+
+
+def test_every_single_byte_flip_never_yields_altered_history(tmp_path):
+    raw = _seed(tmp_path / "src.log", 4)
+    mark = (tmp_path / "src.log.commit").read_bytes()
+    for pos in range(len(raw)):
+        path = tmp_path / f"f{pos}.log"
+        flipped = bytearray(raw)
+        flipped[pos] ^= 0x01
+        path.write_bytes(bytes(flipped))
+        path.with_name(path.name + ".commit").write_bytes(mark)
+        recovered = room_journal.RoomJournal(path).recover()
+        assert recovered == _events(4)[:len(recovered)]
+        assert len(recovered) < 4 or bytes(flipped) == raw
+
+
+def test_open_store_replay_is_idempotent(tmp_path):
+    path = tmp_path / "journal.log"
+    _seed(path, 3)
+    one = room_journal.open_store(path)
+    two = room_journal.open_store(path)
+    assert one.queue == two.queue and one.revision == two.revision == 3
+
+
+def test_torn_header_of_first_append_is_repaired_not_quarantined(tmp_path):
+    path = tmp_path / "journal.log"
+    path.write_bytes(room_journal._HEADER[:10])
+    journal = room_journal.RoomJournal(path)
+    assert journal.recover() == []
+    assert journal.recovery_error is None
+    assert path.read_bytes() == b""
+    assert not path.with_name("journal.log.corrupt").exists()
+    assert journal.append(_events(1)[0], "k1")
+
+
+def test_torn_header_with_commit_mark_fails_closed(tmp_path):
+    path = tmp_path / "journal.log"
+    _seed(path, 1)
+    path.write_bytes(room_journal._HEADER[:10])
+    journal = room_journal.RoomJournal(path)
+    assert journal.recover() == []
+    assert journal.recovery_error is not None

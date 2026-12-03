@@ -72,6 +72,24 @@ def test_release_marker_ends_only_that_agents_claim():
     assert [c["agent"] for c in live] == ["a2"]
 
 
+def test_untrusted_commenters_cannot_forge_claims_or_releases():
+    """Public issues accept comments from anyone; only writers arbitrate leases."""
+    real = dict(marker_comment(1, 10, 20, "a1", ["src/x.py"]), author_association="OWNER")
+    forged_release = dict(comment(3, 10, 5, "Released\n<!-- sc-release v1 agent=a1 -->"),
+                          author_association="NONE")
+    assert [c["agent"] for c in claims(real, forged_release)] == ["a1"]
+    forged_claim = dict(marker_comment(4, 11, 2, "evil", ["src/y.py"], ttl=agent.TTL_MAX),
+                        author_association="FIRST_TIME_CONTRIBUTOR")
+    assert claims(forged_claim) == []
+    legacy = dict(comment(5, 12, 2, "Claim: taking this"), author_association="CONTRIBUTOR")
+    assert claims(legacy) == []
+    for assoc in ("OWNER", "MEMBER", "COLLABORATOR", "owner"):
+        ok = dict(marker_comment(6, 13, 2, "w", ["src/z.py"]), author_association=assoc)
+        assert [c["agent"] for c in claims(ok)] == ["w"]
+    assert agent.trusted_author({"author_association": None}) is True
+    assert agent.trusted_author({"author_association": ""}) is False
+
+
 def test_legacy_free_text_claims_and_releases_are_understood():
     text = "Claim: Claude on develop. Scope: `src/portal.py` and tests."
     live = claims(comment(1, 7, 10, text))
@@ -1312,3 +1330,19 @@ def test_automatic_claim_withdraws_when_verification_receipt_appears(monkeypatch
     assert args.retry_selection
     assert calls == [("-X", "DELETE", f"repos/{agent.ISSUE_REPO}/issues/comments/10")]
 
+
+
+def test_malformed_timestamps_never_crash_claim_scan():
+    good = {"id": 9, "issue": 5, "created_at": "2026-01-01T00:00:00Z",
+            "updated_at": "2026-01-01T00:00:00Z", "body": "<!-- sc-claim v1 agent=a ttl=30 files=src/x.py -->"}
+    bad = [
+        {"id": 1, "issue": 5, "body": "<!-- sc-claim v1 agent=b ttl=30 -->"},  # no created_at
+        {"id": 2, "issue": 5, "created_at": "garbage", "body": "<!-- sc-release v1 agent=a -->"},
+        {"id": 3, "issue": 5, "created_at": None, "body": "**Claim** x"},
+        {"id": 4, "issue_url": "x/notanumber", "created_at": "2026-01-01T00:00:00Z", "body": "hi"},
+    ]
+    events = agent.parse_events(bad + [good])
+    assert [e["id"] for e in events] == [9]
+    # A claim with a valid created_at but a malformed updated_at falls back to created_at.
+    odd = dict(good, id=10, updated_at="nope", body="<!-- sc-claim v1 agent=c ttl=30 -->")
+    assert [e["id"] for e in agent.parse_events([odd])] == [10]

@@ -28,12 +28,14 @@ import time
 import mesh_acquisition_assignment as core
 import mesh_acquisition_rpc as wire
 import mesh_model
+import store
 import task_runtime
 
 TICKET_SECONDS = 900.0
 MAX_CONCURRENT = 2
 CHUNK = 1 << 20
 _PATH = re.compile(r"/acq/([A-Za-z0-9_-]{8,64})/([A-Za-z0-9_-]{16,64})\Z")
+_TOKEN = re.compile(r"[A-Za-z0-9_-]{16,64}\Z")
 _RANGE = re.compile(r"bytes=(\d{1,19})-\Z")
 MEDIA_EXTENSIONS = frozenset({
     ".mp4", ".m4v", ".mkv", ".webm", ".mov", ".avi", ".ts",
@@ -214,7 +216,7 @@ def fetch(host: str, port: int, job: str, token: str, destination: Path, *,
                 if have == expect_size:
                     break
                 last = TransferError("transfer ended early")
-            except (OSError, http.client.HTTPException) as exc:
+            except (OSError, http.client.HTTPException, ValueError) as exc:  # incl. non-ASCII URL
                 last = exc
             finally:
                 conn.close()
@@ -226,7 +228,7 @@ def fetch(host: str, port: int, job: str, token: str, destination: Path, *,
                 digest.update(block)
         if digest.hexdigest() != expect_sha:
             raise TransferError("transferred content does not match its hash")
-        os.replace(part, destination)
+        store.promote_file(part, destination)
         return destination
     except TransferError:
         part.unlink(missing_ok=True)
@@ -263,7 +265,8 @@ class TransferHost:
         port, token, size, ext = (reply.get(k) if isinstance(reply, dict) else None
                                   for k in ("port", "token", "size", "ext"))
         if (not isinstance(reply, dict) or not reply.get("ok") or type(port) is not int
-                or not isinstance(token, str) or type(size) is not int
+                or not isinstance(token, str) or not _TOKEN.fullmatch(token)
+                or type(size) is not int or not 0 < size <= core.MAX_BYTES
                 or ext not in MEDIA_EXTENSIONS):
             return "unavailable"
         try:

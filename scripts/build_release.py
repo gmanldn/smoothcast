@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import importlib.metadata
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -26,7 +27,10 @@ def check_environment() -> None:
         raise BuildError("Python 3.10+ is required")
     try:
         version = importlib.metadata.version("pyinstaller")
-        if tuple(int(x) for x in version.split(".")[:2]) < (6, 21):
+        match = re.match(r"(\d+)\.(\d+)", version)
+        if match is None:
+            raise BuildError(f"Cannot parse the installed PyInstaller version {version!r}; 6.21+ is required")
+        if (int(match.group(1)), int(match.group(2))) < (6, 21):
             raise BuildError("PyInstaller 6.21+ is required")
     except importlib.metadata.PackageNotFoundError as exc:
         raise BuildError("Install the packaging extra: python -m pip install -e '.[packaging]'") from exc

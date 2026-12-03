@@ -14,6 +14,7 @@ class DiagnosePreferencesMixin:
     def _build_diagnose_row(self, group) -> None:
         self.diagnose_row = Adw.ActionRow(title="Save diagnostics bundle")
         self.diagnose_row.set_subtitle_lines(0)
+        self.diagnose_row.set_use_markup(False)  # shows OS error text
         self.diagnose_row.set_subtitle(
             "Writes recent cast attempts and timings to your home folder with media paths and "
             "tokens removed. Nothing is sent anywhere.")

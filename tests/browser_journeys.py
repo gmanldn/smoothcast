@@ -18,6 +18,7 @@ import shutil
 import tempfile
 import threading
 import time
+from types import SimpleNamespace
 from typing import Callable, Iterator
 
 import portal
@@ -68,6 +69,10 @@ class RoomHost(PortalQueueMixin):
         del self.queue[index]
         self._changed()
         return True
+
+    def _enqueue(self, paths: list[str]) -> None:
+        self.queue.extend(path for path in paths if path not in self.queue)
+        self._changed()
 
     def clear_queue(self, expected_revision: int | None = None):
         self.queue = [path for path in self.queue if path == self.now_playing]
@@ -172,6 +177,7 @@ class Room(PortalRig):
                                                uploads=uploads, clock=time.monotonic,
                                                fence=self.app.fence)
         self.server.pin_required = False
+        self.app._portal = SimpleNamespace(server=self.server)  # the mixin resolves upload paths through it
         self.server.status_peek = self.app.peek
         self.port = self.server.server_address[1]
         self.origin = f"http://{self.host}"
@@ -185,13 +191,17 @@ class Room(PortalRig):
         shutil.rmtree(self.scratch, ignore_errors=True)
 
 
-def wait_until(predicate: Callable[[], bool], what: str, timeout: float = 8.0) -> None:
-    """Poll host-side state; never sleep a fixed time and hope."""
+def wait_until(predicate: Callable[[], bool], what: str, timeout: float = 8.0, pump=None) -> None:
+    """Poll host-side state; never sleep a fixed time and hope.
+
+    ``pump`` is a page whose routed requests must keep flowing while we wait: sync
+    Playwright only services them inside a Playwright call, so a bare sleep would stall them.
+    """
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if predicate():
             return
-        time.sleep(0.05)
+        pump.wait_for_timeout(50) if pump is not None else time.sleep(0.05)
     raise AssertionError(f"timed out after {timeout}s waiting for {what}")
 
 
@@ -208,19 +218,17 @@ class Guest:
         self.page = page = self.context.new_page()
         page.on("pageerror", lambda error: self.errors.append(f"pageerror: {error}"))
         page.on("response", self._record_failure)
-        page.route("**/*", self._only_room)
+        page.route(lambda url: not url.startswith(room.origin + "/"), self._only_room)
         page.goto(room.origin + "/", wait_until="domcontentloaded")
         page.locator("#name").fill(name)
         page.locator("#loginForm button").click()
         page.locator("#playbackHeading").wait_for(state="attached")
 
     def _only_room(self, route) -> None:
-        url = route.request.url
-        if url.startswith(self.room.origin + "/"):
-            route.continue_()
-        else:
-            self.blocked.append(url)
-            route.abort()
+        # Only foreign URLs are routed: sync Playwright services a routed room request
+        # only inside a Playwright call, which stalled uploads and host-state polling.
+        self.blocked.append(route.request.url)
+        route.abort()
 
     def _record_failure(self, response) -> None:
         # The page hides many failed fetches; a journey must not pass over them.

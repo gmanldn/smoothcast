@@ -95,3 +95,76 @@ def test_group_by_day_and_room():
     hh.stop(hh.start(LOUNGE, FILM), 100)
     g = h.group_by_day_room(hh.listing("sam", "resident")["events"])
     assert [d["day"] for d in g] == ["2023-11-15", "2023-11-14"] and [r["room"] for r in g[1]["rooms"]] == ["Lounge", "Kids"] and len(g[1]["rooms"][0]["events"]) == 2
+
+
+# --- hostile / corrupt persisted file (#433) -------------------------------------------------
+import pytest
+
+GOOD = {"seq": 3, "ts": 1_700_000_000.0, "room_id": "lounge", "room": "Lounge", "private_to": [],
+        "content_key": "qh:film-1", "title": "Film One", "resident": None, "watched_seconds": 90}
+
+
+def _load(tmp_path, payload):
+    path = tmp_path / "h.json"
+    path.write_bytes(payload if isinstance(payload, bytes) else json.dumps(payload).encode())
+    return mk(path)[0]
+
+
+@pytest.mark.parametrize("payload", [
+    b"", b"not json", b"[]", b"null", b'{"events": 5}', b'{"events": {"a": 1}}', b'{"events": null}',
+    b'{"seq": Infinity, "events": []}', b'{"events": [{"seq": NaN}]}', b"[" * 100_000 + b"]" * 100_000,
+    b'{"events": ' + b"[" * 100_000 + b"]" * 100_000 + b"}", b"\xff\xfe\x00bad", b'{"seq": 1e999, "events": []}',
+])
+def test_corrupt_file_starts_empty_without_raising(tmp_path, payload):
+    hh = _load(tmp_path, payload)
+    assert hh.events == [] and hh.seq == 0
+    assert hh.stop(hh.start(LOUNGE, FILM), 120)          # and it stays fully usable
+    assert hh.listing("any", "host")["events"][0]["title"] == "Film One"
+
+
+def test_malformed_events_are_dropped_and_cannot_crash_later_calls(tmp_path):
+    bad = [{"seq": 4}, {**GOOD, "seq": True}, {**GOOD, "seq": -1}, {**GOOD, "seq": 10 ** 30},
+           {**GOOD, "ts": "x"}, {**GOOD, "ts": float("inf")}, {**GOOD, "ts": None},
+           {**GOOD, "watched_seconds": float("nan")}, {**GOOD, "watched_seconds": -5},
+           {**GOOD, "title": ["x"]}, {**GOOD, "room": 7}, {**GOOD, "resident": 3}, "str", 5, None]
+    hh = _load(tmp_path, {"version": 1, "seq": 3, "events": bad + [GOOD]})
+    assert [e["seq"] for e in hh.events] == [3]
+    hh.start(LOUNGE, FILM)                               # prune/listing used to KeyError on missing fields
+    assert [e["seq"] for e in hh.listing("x", "host")["events"]] == [3]
+    assert hh.seq == 4
+
+
+def test_malformed_privacy_list_fails_closed(tmp_path):
+    hh = _load(tmp_path, {"seq": 5, "events": [{**GOOD, "seq": 1, "private_to": "sam"},
+                                                {**GOOD, "seq": 2, "private_to": ["sam", 7]},
+                                                {**GOOD, "seq": 3, "private_to": ["sam"]}]})
+    assert [e["seq"] for e in hh.events] == [3]
+    assert hh.listing("guest-x", "viewer")["events"] == []
+    assert len(hh.listing("sam", "viewer")["events"]) == 1
+
+
+def test_bad_top_level_seq_is_ignored_but_never_reused(tmp_path):
+    for top in (float("nan"), "9", -4, True, 10 ** 40, None):
+        hh = _load(tmp_path, b'{"seq": %s, "events": [%s]}' % (
+            json.dumps(top if top == top else "NaN").encode(), json.dumps(GOOD).encode()))
+        assert hh.seq == 3 and hh.start(LOUNGE, FILM) == 4
+
+
+def test_oversized_file_is_refused_not_loaded(tmp_path, monkeypatch):
+    monkeypatch.setattr(h, "MAX_FILE_BYTES", 200)
+    hh = _load(tmp_path, {"seq": 3, "events": [GOOD] * 5})
+    assert hh.events == []
+
+
+def test_load_caps_event_count(tmp_path, monkeypatch):
+    monkeypatch.setattr(h, "MAX_EVENTS", 3)
+    rows = [{**GOOD, "seq": i} for i in range(1, 11)]
+    hh = _load(tmp_path, {"seq": 10, "events": rows})
+    assert [e["seq"] for e in hh.events] == [8, 9, 10] and hh.seq == 10
+
+
+def test_roundtrip_keeps_valid_history(tmp_path):
+    hh, t = mk(tmp_path / "h.json")
+    hh.stop(hh.start(KIDS, FILM, "sam"), 300)
+    again = mk(tmp_path / "h.json")[0]
+    assert again.events == hh.events and again.seq == 1

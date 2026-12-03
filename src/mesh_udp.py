@@ -16,6 +16,7 @@ from bisect import bisect_left
 from collections import deque
 from collections.abc import Callable
 import heapq
+import ipaddress
 import itertools
 import math
 import selectors
@@ -36,6 +37,10 @@ GROUP = "239.255.83.67"
 READ_SIZE = 1024                   # larger than MAX_DATAGRAM so oversize is detectable
 MAX_TIMERS_PER_TURN = 64
 ROUTINE_SLICE_S = 0.005
+MAX_READ_PER_TURN = 64
+# One source may be dispatched at most a quarter of a read turn; its excess is drained and
+# dropped so a flooding peer cannot monopolise the loop or starve other peers (#1230).
+MAX_READ_PER_PEER = MAX_READ_PER_TURN // 4
 MAX_URGENT_PENDING = 16
 MAX_URGENT_PER_TURN = 8
 HEALTH_STALL_S = 5.0
@@ -339,6 +344,14 @@ def _split(address: str, default_port: int) -> tuple[str, int]:
     return host, int(port) if port else default_port
 
 
+def _is_ip_literal(host: str) -> bool:
+    try:
+        ipaddress.IPv4Address(host)
+    except ValueError:
+        return False
+    return True
+
+
 class UdpTransport:
     """Datagram transport on one private IPv4 interface.
 
@@ -362,6 +375,7 @@ class UdpTransport:
         self.send_errors = 0
         self.sent_bytes = 0
         self.recv_bytes = 0
+        self.fair_drops = 0
         self.closed = False
         self._unicast = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self._group_sock: socket.socket | None = None
@@ -422,8 +436,13 @@ class UdpTransport:
             return
         if self._multicast:
             self._send(payload, (self._group, self._port))
-        for peer in self.stand_in_peers:
-            self._send(payload, _split(peer, self._port))
+        for peer in list(self.stand_in_peers):
+            try:
+                target = _split(peer, self._port)
+            except ValueError:
+                self.send_errors += 1                # a bad entry must not stop the fan-out
+                continue
+            self._send(payload, target)
 
     def send_unicast(self, address: str, payload: bytes) -> None:
         if self.closed:
@@ -444,6 +463,11 @@ class UdpTransport:
         self._loop.call_later(0.0, lambda: callback(None, "unsupported"))
 
     def _send(self, payload: bytes, target: tuple[str, int]) -> None:
+        # Numeric hosts only: sendto() on a name would run blocking DNS on the
+        # control-plane loop thread (#1230).
+        if not _is_ip_literal(target[0]) or not 0 < target[1] < 65536:
+            self.send_errors += 1
+            return
         try:
             self._unicast.sendto(payload, target)
             self.sent_bytes += len(payload)
@@ -452,7 +476,8 @@ class UdpTransport:
 
     def _read(self, sock: socket.socket, multicast: bool) -> None:
         deadline = time.monotonic() + ROUTINE_SLICE_S
-        for index in range(64):                     # bound count and wall time
+        per_peer: dict[str, int] = {}
+        for index in range(MAX_READ_PER_TURN):      # bound count and wall time
             if self.closed or (index and time.monotonic() >= deadline):
                 return
             try:
@@ -462,6 +487,11 @@ class UdpTransport:
             except OSError:
                 return
             self.recv_bytes += len(data)
+            seen = per_peer.get(source, 0) + 1
+            per_peer[source] = seen
+            if seen > MAX_READ_PER_PEER:
+                self.fair_drops += 1
+                continue
             handler = self._datagram_handler
             if handler is not None:
                 handler(Datagram(source, data, multicast))

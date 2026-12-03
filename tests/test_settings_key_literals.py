@@ -15,22 +15,22 @@ from pathlib import Path
 SRC = Path(__file__).resolve().parents[1] / "src"
 SETTINGS = SRC / "settings.py"
 KEY = re.compile(r"""\bcfg\.get\(\s*["']([A-Za-z0-9_]+)["']""")
-# Legacy key intentionally ignored for consent (#138); it has no schema default.
+# Opt-in legacy key with no schema default (#138); only settings.UpdateSettings reads it.
 UNDECLARED = {"verify_updates"}
 
 BASELINE = {
-    "src/bookmark_ui.py": 7,
-    "src/cast_av.py": 9,
-    "src/cast_control.py": 1,
-    "src/cast_discovery.py": 8,
-    "src/cast_lifecycle.py": 2,
+    "src/bookmark_ui.py": 0,
+    "src/cast_av.py": 4,
+    "src/cast_control.py": 0,
+    "src/cast_discovery.py": 1,
+    "src/cast_lifecycle.py": 0,
     "src/cast_path.py": 3,
     "src/cast_portal.py": 1,
-    "src/cast_portal_host.py": 1,
-    "src/cast_portal_room.py": 5,
+    "src/cast_portal_host.py": 0,
+    "src/cast_portal_room.py": 0,
     "src/cast_retry_ui.py": 4,
-    "src/cast_session.py": 4,
-    "src/cast_session_controls.py": 1,
+    "src/cast_session.py": 2,
+    "src/cast_session_controls.py": 0,
     "src/cast_settings.py": 2,
     "src/cast_subtitle_files.py": 4,
     "src/cast_ui_timers.py": 0,
@@ -44,11 +44,11 @@ BASELINE = {
     "src/preferences_ui.py": 4,
     "src/preferences_update_ui.py": 3,
     "src/queue_prewarm_ui.py": 3,
-    "src/queue_selection.py": 1,  # moved from cast_queue.py (#1992)
+    "src/queue_selection.py": 0,  # moved from cast_queue.py (#1992)
     "src/streamer.py": 0,
     "src/update_facts.py": 1,
     "src/video_settings.py": 1,
-    "src/watch_history.py": 2,
+    "src/watch_history.py": 1,
 }
 
 
@@ -110,7 +110,7 @@ def test_baseline_only_shrinks():
 
 
 def test_settings_groups_only_read_declared_defaults():
-    unknown = sorted(set(_code_literal_keys(SETTINGS)) - _defaults())
+    unknown = sorted(set(_code_literal_keys(SETTINGS)) - _defaults() - UNDECLARED)
     assert not unknown, f"settings.py reads undeclared defaults: {unknown}"
 
 
@@ -124,3 +124,11 @@ def test_every_config_read_has_a_declared_schema_key():
     assert set(unknown) <= UNDECLARED, (
         "add these keys to cast_widgets.DEFAULTS or read them through a settings "
         f"group: {sorted(set(unknown) - UNDECLARED)}")
+
+def test_target_settings_device_uuid_and_cast_targets_are_validated():
+    sys.path.insert(0, str(SRC))
+    from settings import TargetSettings
+    ok = TargetSettings.from_config({"device_uuid": "abc", "cast_targets": ["10.0.0.2", 5, ""]})
+    assert (ok.device_uuid, ok.cast_targets) == ("abc", ("10.0.0.2",))
+    bad = TargetSettings.from_config({"device_uuid": 7, "cast_targets": "x"})
+    assert (bad.device_uuid, bad.cast_targets) == ("", ())

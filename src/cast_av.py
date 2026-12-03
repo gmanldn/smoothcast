@@ -179,7 +179,7 @@ class AvController:
             return
         value = int(round(float(spin.get_value())))
         value = max(0, min(24, value))
-        if value != w.cfg.get("audio_gain"):
+        if value != settings.AudioSettings.from_config(w.cfg).gain:
             w.cfg["audio_gain"] = float(value)
             save_config(w.cfg)
 
@@ -253,8 +253,8 @@ class AvController:
             picker.set_model(Gtk.StringList.new(
                 ["Auto (file default)"] + [t.label for t in tracks]
             ))
-            saved = w.cfg.get("audio_track_by_file") or {}
-            requested = saved.get(str(media.path), -1) if media is not None and isinstance(saved, dict) else -1
+            saved = settings.TrackSettings.from_config(w.cfg).audio_by_file
+            requested = saved.get(str(media.path), -1) if media is not None else -1
             selected = next(
                 (i + 1 for i, track in enumerate(tracks) if track.index == requested), 0
             )
@@ -299,8 +299,8 @@ class AvController:
         try:
             labels = ["Preferred embedded track"] + [track.label for track in text_tracks]
             w.embedded_dropdown.set_model(Gtk.StringList.new(labels))
-            saved = w.cfg.get("subtitle_track_by_file") or {}
-            selected = saved.get(str(media.path), -1) if isinstance(saved, dict) else -1
+            saved = settings.TrackSettings.from_config(w.cfg).subtitle_by_file
+            selected = saved.get(str(media.path), -1)
             position = next((n + 1 for n, track in enumerate(text_tracks)
                              if track.index == selected), 0)
             w.embedded_dropdown.set_selected(position)
@@ -388,8 +388,8 @@ class AvController:
             path = w.cfg["subs_path"]
             return f"Using {pathlib.Path(path).name}" if path else "No subtitle file picked yet"
         if mode == "embedded" and w.media is not None:
-            saved = w.cfg.get("subtitle_track_by_file") or {}
-            selected = saved.get(str(w.media.path), -1) if isinstance(saved, dict) else -1
+            saved = settings.TrackSettings.from_config(w.cfg).subtitle_by_file
+            selected = saved.get(str(w.media.path), -1)
             chosen = streamer.preferred_embedded_subtitle(w.media, selected)
             return f"Embedded: {chosen.label}" if chosen else "No supported embedded text track; choose a .srt file"
         if w.now_playing:
@@ -410,7 +410,7 @@ class AvController:
             return
         mapping = {0: "high", 1: "balanced", 2: "saver"}
         value = mapping.get(dropdown.get_selected(), "balanced")
-        if value != w.cfg["quality"] or w.cfg.get("quality_auto", True):
+        if value != w.cfg["quality"] or VideoSettings.from_config(w.cfg).quality_auto:
             w.cfg["quality"] = value
             w.cfg["quality_auto"] = False  # Explicit choice wins over the CPU probe.
             save_config(w.cfg)

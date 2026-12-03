@@ -7,6 +7,7 @@ Served at ``GET /api/openapi.json`` and mirrored in ``docs/api/openapi.json``.
 from __future__ import annotations
 
 import json
+import re
 import settings_catalog
 
 API_VERSION = "1.9"  # bumped only when the HTTP contract changes
@@ -57,6 +58,8 @@ PATHS: dict[str, dict] = {
     "/api/settings/magnets": {
         "get": _op("Read host magnet discovery policy and provider health", tag="settings"),
         "post": _op("Save host magnet discovery policy", csrf=True, method_body="MagnetSettings", tag="settings")},
+    "/api/import": {"post": _op("Dry-run or apply a Jellyfin, Plex or Kodi watched-state export (host only)",
+                                 csrf=True, method_body="StateImport", tag="settings")},
     "/api/status": {"get": _op("Playback, queue, room presence, receiver state and link acquisitions")},
     "/api/preview": {"post": {
         **_op("Request a lazy source-video still by opaque preview identifier", csrf=True,
@@ -76,7 +79,7 @@ PATHS: dict[str, dict] = {
     "/api/action": {"post": _op(
         "Transport and queue commands (play_pause, stop, seek, volume, next, previous, "
         "queue_play, queue_remove, queue_move, queue_next, queue_clear, queue_vote, "
-        "queue_add_key)", csrf=True, method_body="Action")},
+        "queue_add_key, play_key)", csrf=True, method_body="Action")},
     "/api/search": {"get": _op("Search every shared library in the house", params=[
         _p("q", required=True, desc="Query; filters kind: year: artist: album:"),
         _p("limit"), _p("cursor")], tag="search")},
@@ -118,7 +121,7 @@ PATHS: dict[str, dict] = {
                                 tag="mesh")},
     "/api/export": {"get": _op("Download queue, history, rooms and preferences as plain files (host only, no secrets)", tag="settings")},
     "/api/update": {"get": _op("One-click update availability (host only)"),
-                    "post": _op("Start the one-click update (host only)", csrf=True)},
+                    "post": _op("Start the one-click update, or stash a dirty checkout and update (host only)", csrf=True)},
     "/api/browser-source/{id}/poll": {"get": _op(
         "Poll the decoder range requested from this browser source", params=[_p("id", "path")], tag="uploads")},
     "/api/browser-source/{id}/{request}": {"put": _op(
@@ -126,6 +129,9 @@ PATHS: dict[str, dict] = {
         csrf=True, tag="uploads")},
     "/api/uploads": {"post": _op("Start a resumable upload", csrf=True, method_body="UploadStart",
                                  tag="uploads")},
+    "/api/uploads/target": {"post": _op("Pick the receiver an upload will cast to", csrf=True, tag="uploads")},
+    "/api/uploads/announce": {"post": _op("Announce a browser file batch before its bytes upload",
+                                          csrf=True, method_body="UploadAnnounce", tag="uploads")},
     "/api/uploads/{id}": {
         "put": _op("Send one chunk (Content-Range)", params=[_p("id", "path")], csrf=True, tag="uploads"),
         "delete": _op("Cancel an upload", params=[_p("id", "path")], csrf=True, tag="uploads")},
@@ -221,6 +227,7 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str | None] = {
     ("/api/receivers", "post"): "room:host",
     ("/api/settings", "get"): "room:host",
     ("/api/settings", "post"): "room:host",
+    ("/api/import", "post"): "room:host",
     ("/api/settings/magnets", "get"): "room:host",
     ("/api/settings/magnets", "post"): "room:host",
     ("/api/action", "post"): "room:write",
@@ -234,6 +241,8 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str | None] = {
     ("/api/browser-source/{id}/poll", "get"): "uploads:manage",
     ("/api/browser-source/{id}/{request}", "put"): "uploads:manage",
     ("/api/uploads", "post"): "uploads:create",
+    ("/api/uploads/target", "post"): "uploads:create",
+    ("/api/uploads/announce", "post"): "uploads:create",
     ("/api/uploads/{id}", "put"): "uploads:manage",
     ("/api/uploads/{id}", "delete"): "uploads:manage",
     ("/api/uploads/{id}/complete", "post"): "uploads:manage",
@@ -246,20 +255,41 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str | None] = {
 }
 
 
+def _template_pattern(path: str) -> re.Pattern:
+    return re.compile("^" + re.sub(r"\\\{[^}]+\\\}", "[^/]+", re.escape(path)) + "$")
+
+
+_TEMPLATES = tuple((_template_pattern(path), method, cap)
+                   for (path, method), cap in ROUTE_CAPABILITIES.items() if "{" in path)
+
+
 def required_capability(path: str, method: str) -> str | None:
     """The capability a caller must hold to invoke ``method`` on ``path``.
 
     ``None`` means the route is open to anyone who reaches the LAN listener
     (no session, no capability). State-changing routes additionally require the
-    session cookie and CSRF token already declared in ``PATHS``.
+    session cookie and CSRF token already declared in ``PATHS``. Concrete request
+    paths (``/api/uploads/abc/complete``) resolve through the ``{param}``
+    templates so a parameterised route cannot silently fall through to open.
     """
-    return ROUTE_CAPABILITIES.get((path, method.lower()))
+    method = method.lower()
+    exact = ROUTE_CAPABILITIES.get((path, method))
+    if exact is not None or (path, method) in ROUTE_CAPABILITIES:
+        return exact
+    for pattern, tmpl_method, cap in _TEMPLATES:
+        if tmpl_method == method and pattern.match(path):
+            return cap
+    return None
 
 
 SCHEMAS = {
     "Error": {"type": "object", "properties": {"ok": {"const": False}, "error": {"type": "string"}}},
     "Login": {"type": "object", "properties": {
         "name": {"type": "string", "maxLength": 40}, "pin": {"type": "string", "pattern": "^[0-9]{6}$"}}},
+    "UploadAnnounce": {"type": "object", "required": ["files"], "properties": {
+        "files": {"type": "array", "items": {"type": "object", "properties": {
+            "name": {"type": "string"}, "size": {"type": "integer", "minimum": 0},
+            "queue": {"type": "boolean"}}}}}},
     "Profile": {"type": "object", "required": ["name"], "properties": {"name": {"type": "string"}}},
     "Preview": {"type": "object", "required": ["preview_id", "position"],
                 "additionalProperties": False, "properties": {
@@ -272,9 +302,14 @@ SCHEMAS = {
         "op": {"type": "string", "enum": ["add", "scan", "check", "clear_activity", "check_film"]},
         "address": {"type": "string", "maxLength": 64}}},
     "RoomAccess": {"type": "object", "required": ["op"], "properties": {
-        "op": {"type": "string", "enum": ["remove", "sign_out_all"]},
+        "op": {"type": "string", "enum": ["remove", "sign_out_all", "lock", "unlock", "status"]},
         "participant_id": {"type": "string", "maxLength": 64},
         "confirmed": {"type": "boolean"}}},
+    "StateImport": {"type": "object", "additionalProperties": False,
+        "required": ["source", "data"], "properties": {
+            "source": {"type": "string", "enum": ["jellyfin", "plex", "kodi"]},
+            "data": {"type": "string", "description": "base64 of the export file"},
+            "apply": {"type": "boolean", "description": "false (default) is a dry run"}}},
     "HostSetting": {"type": "object", "required": ["key", "value"], "properties": {
         "key": {"type": "string", "enum": sorted(settings_catalog.HOST_CONTROLS)},
         "value": {}}},

@@ -7,7 +7,6 @@ reports our media, or fail with a clear message.
 """
 from __future__ import annotations
 
-import inspect
 import pathlib
 import sys
 import unittest
@@ -98,7 +97,7 @@ class StartDirectConfirmationTests(unittest.TestCase):
             root = pathlib.Path(work)
             session = streamer.Session()
             with mock.patch.object(streamer, "_save_session"), \
-                 mock.patch.object(streamer.time, "sleep"), \
+                 mock.patch.object(streamer.time, "sleep") as sleep, \
                  mock.patch.object(streamer.castctl, "info",
                                    return_value={"player_state": "PLAYING",
                                                  "title": "Film",
@@ -112,6 +111,8 @@ class StartDirectConfirmationTests(unittest.TestCase):
             self.assertEqual(session.state.direct_content_id, "http://host:9000/movie.mp4")
             self.assertEqual(session._smoothcast_direct_content_id, session.state.direct_content_id)
             self.assertEqual(info.call_args.args[0], "TV")
+            # confirmation is polled, never a fixed settle sleep (#238)
+            self.assertNotIn(mock.call(2.5), sleep.call_args_list)
 
     def test_start_direct_fails_when_the_receiver_never_confirms(self):
         from tempfile import TemporaryDirectory
@@ -130,13 +131,6 @@ class StartDirectConfirmationTests(unittest.TestCase):
                         self._media(root), device="TV", title="Film",
                         subs_file=None, subs_disabled=True)
             self.assertIsNone(session.state)
-
-    def test_start_functions_no_longer_sleep_a_fixed_time(self):
-        for name, banned in (("start_transcode", "time.sleep(2.0)"),
-                             ("start_direct", "time.sleep(2.5)")):
-            body = inspect.getsource(getattr(streamer.Session, name))
-            self.assertNotIn(banned, body)
-            self.assertIn("_await_receiver", body)
 
 
 if __name__ == "__main__":

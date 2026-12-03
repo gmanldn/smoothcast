@@ -311,3 +311,10 @@ def test_failed_canary_creation_closes_prepared_listeners(tmp_path, monkeypatch)
     assert set(result.checks.values()) == {"not_run"}
     loop.close.assert_called_once_with()
     loop6.close.assert_called_once_with()
+
+
+def test_launcher_emitting_invalid_utf8_never_crashes_or_qualifies(tmp_path):
+    launcher = script(tmp_path, r"""printf '\377\376garbage\n'
+printf '%s\n' 'QUALIFY {"ran":true}'""")
+    result = probe.qualify(launcher, lan_ip=None)
+    assert not result.verified and set(result.checks.values()) == {"not_run"}

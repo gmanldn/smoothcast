@@ -151,3 +151,25 @@ def test_negative_offset_and_superseded_writer_cannot_advance(tmp_path):
         g.append(b"d", 3, "id")
     assert g.mark == 3
     assert open(g.path, "rb").read() == b"abc"
+
+
+def test_negative_read_position_is_refused(tmp_path):
+    g = G.Growing(str(tmp_path / "g"), 10, "id")
+    g.append(b"x" * 5, 0, "id")
+    with pytest.raises(ValueError):
+        g.read(-1, 4, wait=0.01)
+
+
+def test_shrunken_backing_file_is_not_reported_as_eof(tmp_path):
+    p = tmp_path / "g"
+    g = G.Growing(str(p), 10, "id")
+    g.append(b"x" * 10, 0, "id")
+    p.write_bytes(b"")
+    with pytest.raises(G.Superseded):
+        g.read(0, 4, wait=0.01)
+
+
+def test_mp4_gate_rejects_malformed_or_open_ended_moov():
+    ftyp = struct.pack(">I4s", 8, b"ftyp")
+    assert G.mp4_early_ready(ftyp + struct.pack(">I4s", 4, b"moov") + b"\0" * 20, 999) == "finish_first"
+    assert G.mp4_early_ready(ftyp + struct.pack(">I4s", 0, b"moov") + b"\0" * 20, 999) == "finish_first"

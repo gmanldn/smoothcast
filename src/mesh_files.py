@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Callable
 from urllib.parse import urlsplit
 
-import lan_guard
+import egress
 from mesh_file_wire import (_CONTENT_RANGE, _matches_request, _valid_resume as _valid_resume,
                             drop_range_for_if_range, identity_body, parse_wire_uint, pump_stream,
                             valid_unsatisfied_range)
@@ -75,8 +75,8 @@ class MeshFiles:
     def _open(self, url: str, key: str, range_header: str | None, head: bool):
         parts = urlsplit(url)
         host = parts.hostname or ""
-        if not lan_guard.is_lan_address(host):
-            raise OSError("peer is not on the home LAN")
+        egress.check_url(url, schemes=("http",), allow_lan=True, allow_loopback=True,
+                         allow_public=False)  # EgressDenied is an OSError: not on the home LAN
         conn = self._connect(host, parts.port or 80, timeout=TIMEOUT)
         authority = f"[{host}]" if ":" in host else host
         if parts.port:
@@ -96,7 +96,7 @@ class MeshFiles:
         range_header = handler.headers.get("Range")
         try:
             conn, reply = self._open(url, key, range_header, head)
-        except (OSError, HTTPException):
+        except (OSError, HTTPException, ValueError):  # ValueError: malformed peer URL (port, IPv6)
             return False
         try:
             if reply.status not in (200, 206):

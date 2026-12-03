@@ -16,6 +16,7 @@ import stat
 
 import settings
 from portal_errors import PortalRequestError
+from play_from_search import UNAVAILABLE as UNAVAILABLE_COPY
 import portal_uploads
 from queue_component import QueueComponent
 import queue_metadata
@@ -26,7 +27,7 @@ import media_source
 @lru_cache(maxsize=2048)
 def portal_queue_id(path: str) -> str:
     """Stable opaque queue identity for web clients; paths never leave the host."""
-    return hashlib.sha256(str(path).encode("utf-8")).hexdigest()[:12]
+    return hashlib.sha256(str(path).encode("utf-8", "surrogatepass")).hexdigest()[:12]
 
 
 def _fetch_message(error: object, title: str) -> str:
@@ -215,7 +216,7 @@ class PortalQueueController:
 
     def _portal_run_async(self, work, done, failed) -> None:
         w = self.w
-        from cast_widgets import Async
+        from ui_async import Async
         Async.run(work, done=done, failed=failed, domain="media",
                   valid=lambda: not getattr(w, "_closing", False))
 
@@ -413,6 +414,25 @@ class PortalQueueController:
             if str(path) not in w.queue:
                 raise PortalRequestError(503, "The room could not accept this media. Retry shortly.")
             return "Added to the queue."
+        if operation == "play_key":
+            # Play a library search result now (#414): enqueue the validated
+            # local path, then start that exact item. Remote-only results are
+            # not playable yet; they must never be reported as started.
+            if "queue_revision" in payload:
+                w._portal_check_queue_revision(payload)
+            try:
+                path = w._portal_library_path(payload.get("key"))
+            except PortalRequestError:
+                raise PortalRequestError(409, UNAVAILABLE_COPY) from None
+            if w.busy:
+                raise PortalRequestError(409, "SmoothCast is finishing another command")
+            w._portal_enqueue_contributed(str(path), w._portal_contributor(payload), "library")
+            if str(path) not in w.queue:
+                raise PortalRequestError(503, "The room could not accept this media. Retry shortly.")
+            reason = w._cast_path(pathlib.Path(str(path)), 0.0)
+            if reason is not None:
+                raise PortalRequestError(409, reason)
+            return "Playback requested; waiting for the room receiver."
         if operation == "queue_play":
             index = w._portal_queue_index(payload.get("id"))
             if w.busy:
@@ -498,7 +518,7 @@ class PortalQueueController:
     def install(cls, window) -> "PortalQueueController":
         """Bind every queue method onto ``window`` and return the controller."""
         def submit(*args, **kwargs):
-            from cast_widgets import Async
+            from ui_async import Async
             return Async.run(*args, **kwargs)
 
         controller = cls(window, metadata_submit=submit)

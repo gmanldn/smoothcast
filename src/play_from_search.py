@@ -72,6 +72,31 @@ class Resolver:
         return {"ok": False, "error": UNAVAILABLE, "tried": tried}
 
 
+def plan_remote(resolver: Resolver, item: MeshItem, probe, url_for) -> dict:
+    """Pick a remote origin for ``item``: revalidate best-first, fail over, return a proxy URL (#414).
+
+    ``url_for(origin_id, key) -> str | None`` builds the range-proxy URL (None: origin has no usable
+    address, treated as gone so the next origin is tried). Local copies are not planned here: -> {ok:False}
+    only when every online remote origin failed. Result carries ``url`` but never a filesystem path.
+    """
+    remote = MeshItem(item.content_key, item.title, item.duration, [o for o in item.origins if not o.get("local")])
+    urls: dict[str, str] = {}
+
+    def checked(origin_id: str, key: str):
+        url = url_for(origin_id, key)
+        if not isinstance(url, str) or not url.startswith(("http://", "https://")):
+            return 404, {}
+        status, body = probe(origin_id, key)
+        if status == 200:
+            urls[origin_id] = url
+        return status, body
+
+    res = resolver.resolve(remote, checked)
+    if res["ok"]:
+        res["url"] = urls[res["origin"]]
+    return res
+
+
 class Commands:
     """Idempotent, revision-checked enqueue by key."""
 

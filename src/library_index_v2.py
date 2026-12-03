@@ -22,6 +22,7 @@ import library_folders
 import media_names
 import search_engine
 import media_tools
+import paths
 import task_runtime
 
 VIDEO_EXT = {".mkv", ".mp4", ".mov", ".avi", ".webm", ".m4v", ".ts", ".mpeg", ".mpg", ".wmv"}
@@ -32,7 +33,7 @@ MISSING_GRACE_SECONDS = 24 * 3600
 CHANGELOG_KEEP_ROWS = 100_000
 CHANGELOG_KEEP_SECONDS = 7 * 24 * 3600
 SCHEMA = 1
-DEFAULT_DB = Path(os.environ.get("XDG_CACHE_HOME") or (Path.home() / ".cache")) / "smoothcast" / "library_v2.sqlite3"
+DEFAULT_DB = paths.legacy_cache_dir() / "library_v2.sqlite3"
 
 ENTRY_COLUMNS = ("content_key", "folder_id", "rel_path", "kind", "title", "sort_title", "year",
                  "show", "season", "episode", "artist", "album_artist", "album", "disc", "track",
@@ -215,12 +216,12 @@ class LibraryIndexer:
         folder = next((f for f in self._folders if entry and f.id == entry["folder_id"]), None)
         if entry is None or folder is None or not folder.shared:
             return None
-        root = Path(os.path.realpath(folder.path))
-        path = Path(os.path.realpath(root / entry["rel_path"]))
         try:
+            root = Path(os.path.realpath(folder.path))
+            path = Path(os.path.realpath(root / entry["rel_path"]))
             path.relative_to(root)
             info = path.stat()
-        except (OSError, ValueError):
+        except (OSError, ValueError, TypeError):    # NUL bytes / non-text rel_path
             return None
         import stat as _stat
         return path if _stat.S_ISREG(info.st_mode) and os.access(path, os.R_OK) else None
@@ -252,6 +253,12 @@ class LibraryIndexer:
 
     # -- reads for replication / search ----------------------------------
     def entry(self, key: str) -> dict | None:
+        if not isinstance(key, str):
+            return None
+        try:
+            key.encode("utf-8")          # lone surrogates cannot be bound by sqlite
+        except UnicodeEncodeError:
+            return None
         with self._lock:
             row = self._conn.execute(
                 f"SELECT {','.join(ENTRY_COLUMNS)} FROM entries WHERE content_key=?", (key,)).fetchone()
@@ -380,6 +387,11 @@ class LibraryIndexer:
         for rel, info in found:
             if self._stop.is_set():
                 return result
+            try:
+                rel.encode("utf-8")
+            except UnicodeEncodeError:  # non-UTF-8 filename: sqlite cannot store it
+                result["skipped"] += 1
+                continue
             seen.add(rel)
             old = known.get(rel)
             if old and old[:3] == (info.st_size, info.st_mtime_ns, str(info.st_ino)):

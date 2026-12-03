@@ -6,9 +6,11 @@ or restarts; the network check runs off the GTK thread via ``update_facts``.
 from __future__ import annotations
 
 import os
+import paths
 from pathlib import Path
 import sys
 
+from config_persistence import save_config
 from gi_lazy import Adw, GLib, Gtk  # desktop-only namespaces, loaded on first use (#961)
 
 _ROOT = Path(__file__).resolve().parent.parent
@@ -50,7 +52,7 @@ class UpdatePreferencesMixin:
         if not sys.platform.startswith("linux"):
             return False
         try:
-            unit_root = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+            unit_root = Path(os.environ.get("XDG_CONFIG_HOME") or paths.home() / ".config")
             unit_dir = unit_root / "systemd" / "user"
             timer = unit_dir / "smoothcast-update.timer"
             enabled = unit_dir / "timers.target.wants" / timer.name
@@ -66,7 +68,6 @@ class UpdatePreferencesMixin:
             self.auto_stage_row.set_active(False)
             return
         cfg["auto_update_installed"] = bool(enabled)
-        from cast_widgets import save_config
         save_config(cfg)
 
     def _sync_auto_staging(self, cfg: dict) -> None:

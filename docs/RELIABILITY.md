@@ -34,6 +34,19 @@ release qualification dashboard (#59): bounded sample count, outcome/protocol/
 mode counts, and medians for confirmed-PLAYING latency and observed stall
 ratio. It contains no per-session rows or receiver/media identifiers.
 
+## Mesh transfer benchmark
+
+`scripts/ci/bench_mesh_transfers.py` runs seeded loopback scenarios (no real
+LAN, receiver or GTK). Verify runs a bounded smoke
+(`--size 64k --drop-first-upload`) on every change to check the fault
+invariants: exact digest, zero corrupt bytes, no leaked slots, files or FDs.
+The manual/weekly `mesh-transfer-perf.yml` workflow uploads a full
+runner-labelled JSON report. Use `--baseline` with `--tolerance` for
+regressions and `--explain REPORT` for a redacted bottleneck summary.
+`docs/mesh-transfer-baseline.json` is a dev-machine reference for
+`--baseline` (2m, 1 ms RTT, 100 Mbit/s cap); it is not a CI gate.
+Physical 1GbE or Wi-Fi 6 runs are optional and unverified until dated.
+
 ## Fake receiver benchmark
 
 Every Verify run measures seven loopback CASTV2 commands from dispatch until
@@ -301,3 +314,12 @@ does not qualify a public deployment. Reuse existing benchmark/telemetry
 paths rather than introduce duplicate instrumentation. Acceptance of #206
 still requires the existing checklist and a matching-run baseline; these
 targets alone do not close it.
+
+## Regression gate (#206)
+
+`benchmark.gate_regression(samples, baseline, tolerance, higher_is_better=...)`
+compares the median of N runs with a baseline inside a noise tolerance (default
+10%). Empty or invalid samples, a non-positive baseline or a bad tolerance fail
+closed. The committed baseline is `docs/reliability-baseline-ubuntu-24.04.json`
+(`median_playing_ms`, lower is better); `tests/test_benchmark.py` loads it and
+exercises the gate. Only compare runs from the same profile (runner, Python).

@@ -42,9 +42,13 @@ def validate_lock(lock) -> dict:
         raise StageError("lock sha256 must be 64 lowercase hex")
     if not isinstance(lock["size"], int) or isinstance(lock["size"], bool) or not 0 < lock["size"] <= MAX_ARCHIVE:
         raise StageError("lock size out of range")
-    if sorted(lock["tools"]) != sorted(TOOLS):
+    tools = lock["tools"]
+    if not isinstance(tools, (list, tuple)) or not all(isinstance(t, str) for t in tools) or sorted(tools) != sorted(TOOLS):
         raise StageError("lock must list exactly ffmpeg.exe, ffprobe.exe and ffplay.exe")
-    for d in lock.get("dlls", []):
+    dlls = lock.get("dlls", [])
+    if not isinstance(dlls, (list, tuple)):
+        raise StageError("lock dlls must be a list")
+    for d in dlls:
         if not (isinstance(d, str) and _NAME.match(d) and d.lower().endswith(".dll")):
             raise StageError(f"bad dll name: {d!r}")
     return lock

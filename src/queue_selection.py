@@ -13,6 +13,7 @@ import pathlib
 
 import playback_state
 import queue_metadata
+import settings
 import streamer
 
 from castctl import fmt_time
@@ -65,7 +66,7 @@ class QueueSelectionController:
             if getattr(w, "_thumbnail_render_key", None):
                 w._refresh_thumbnail_strip(0.0, visible=False)
             w._preview_position = playback_state.start_offset(
-                None, (w.cfg.get("positions") or {}).get(path),
+                None, settings.HistorySettings.from_config(w.cfg).positions.get(path),
             )
             w.preview_picture.set_visible(False)
             w.preview.set_video(queue_metadata.media_title(path, display_name=display), "Reading media duration…")

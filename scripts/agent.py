@@ -110,20 +110,45 @@ def proportional_ttl(files: set[str], requested: int | None = None) -> int:
     return 30 if count <= 1 else 45 if count <= 3 else 60
 
 
+TRUSTED_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
+
+
+def trusted_author(comment: dict) -> bool:
+    """Only repository writers may arbitrate leases on the public issue tracker.
+
+    Anyone can comment on a public issue, so an unprivileged account could
+    otherwise forge a claim marker (denying the fleet a ticket for up to the
+    maximum lease) or a release marker (stealing a live lease). GitHub always
+    sets author_association on REST comments; synthetic comments that omit it
+    keep the historical behaviour.
+    """
+    assoc = comment.get("author_association")
+    return assoc is None or str(assoc).upper() in TRUSTED_ASSOCIATIONS
+
+
 def parse_events(comments: list[dict]) -> list[dict]:
     """Claim/release events, structured and legacy, oldest first."""
     events = []
     for c in comments:
+        if not trusted_author(c):
+            continue
         body = c.get("body") or ""
-        issue = c.get("issue") or int((c.get("issue_url") or "0").rsplit("/", 1)[-1] or 0)
-        created = parse_time(c["created_at"])
+        # One malformed comment must not crash every agent's claim scan.
+        try:
+            issue = c.get("issue") or int((c.get("issue_url") or "0").rsplit("/", 1)[-1] or 0)
+            created = parse_time(c["created_at"])
+        except (KeyError, TypeError, ValueError, AttributeError):
+            continue
         marker = _MARK.search(body)
         if marker:
             fields = dict(p.split("=", 1) for p in marker.group(2).split() if "=" in p)
             # GitHub's created/updated timestamps are the lease clock.
             # A client's beat field is informative only: trusting it lets a
             # badly skewed clock create a near-permanent lock.
-            updated = parse_time(c.get("updated_at") or c["created_at"])
+            try:
+                updated = parse_time(c.get("updated_at") or c["created_at"])
+            except (TypeError, ValueError, AttributeError):
+                updated = created
             at = max(created, updated)
             events.append({"kind": marker.group(1), "issue": issue, "agent": fields.get("agent", "?"),
                            "at": at,

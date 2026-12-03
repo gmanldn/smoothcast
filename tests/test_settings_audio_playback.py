@@ -89,3 +89,57 @@ def test_window_settings_validate_and_default():
     })
     assert invalid == st.WindowSettings()
     assert st.WindowSettings.from_config({"window_width": True}) == st.WindowSettings()
+
+
+def test_shuffle_seed_falls_back_when_corrupt_and_is_bounded():
+    assert st.PlaybackSettings.from_config({}).shuffle_seed == 1
+    for bad in ("x", None, True, float("nan")):
+        assert st.PlaybackSettings.from_config({"shuffle_seed": bad}).shuffle_seed == 1
+    assert st.PlaybackSettings.from_config({"shuffle_seed": 77}).shuffle_seed == 77
+    assert st.PlaybackSettings.from_config({"shuffle_seed": 10**9}).shuffle_seed == 9999
+
+
+def test_history_group_accepts_only_lists():
+    assert st.Settings.from_config({"bookmarks": "x", "watch_history": 3}).history == st.HistorySettings()
+    got = st.HistorySettings.from_config({"bookmarks": [{"a": 1}], "watch_history": []})
+    assert got.bookmarks == [{"a": 1}] and got.watch_history == []
+
+
+def test_gain_writeback_compares_against_the_validated_gain():
+    # A corrupt stored gain must not suppress or crash the write-back (#693).
+    assert st.AudioSettings.from_config({"audio_gain": "loud"}).gain == 6.0
+
+
+def test_capture_settings_validate_screenshot_dir():
+    assert st.Settings.from_config({}).capture.screenshot_dir == ""
+    for bad in (None, 5, ["/x"], True):
+        assert st.CaptureSettings.from_config({"screenshot_dir": bad}).screenshot_dir == ""
+    assert st.CaptureSettings.from_config({"screenshot_dir": " /shots "}).screenshot_dir == "/shots"
+
+
+def test_auto_shutdown_is_a_strict_boolean():
+    assert st.Settings.from_config({}).playback.auto_shutdown is False
+    for bad in ("false", 1, None, [True]):
+        assert st.PlaybackSettings.from_config({"auto_shutdown": bad}).auto_shutdown is False
+    assert st.PlaybackSettings.from_config({"auto_shutdown": True}).auto_shutdown is True
+
+
+def test_favourites_menu_and_open_action_share_the_filtered_list():
+    # Corrupt entries must not shift menu indexes against _open_favourite (#693).
+    cfg = {"favourites": ["/a.mkv", 7, None, "/b.mkv"]}
+    assert st.RoomSettings.from_config(cfg).media_favourites == ("/a.mkv", "/b.mkv")
+
+
+def test_verify_updates_is_a_strict_opt_in_boolean():
+    assert st.UpdateSettings.from_config({}).verify_updates is False
+    for bad in ("true", 1, None, [True]):
+        assert st.UpdateSettings.from_config({"verify_updates": bad}).verify_updates is False
+    assert st.UpdateSettings.from_config({"verify_updates": True}).verify_updates is True
+
+
+def test_positions_keep_only_finite_numeric_entries():
+    assert st.HistorySettings.from_config({}).positions == {}
+    for bad in (None, [], "x", 5):
+        assert st.HistorySettings.from_config({"positions": bad}).positions == {}
+    raw = {"/a": 12, "/b": 1.5, "/c": True, "/d": "9", "/e": float("nan"), "/f": float("inf"), 7: 3}
+    assert st.HistorySettings.from_config({"positions": raw}).positions == {"/a": 12.0, "/b": 1.5}

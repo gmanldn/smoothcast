@@ -68,6 +68,13 @@ class CollectTests(unittest.TestCase):
         self.assertNotIn("10.0.0.", blob)
         self.assertIn("[ip]", blob)  # addresses were masked, not left raw
 
+    def test_groups_error_log_entries_by_code(self):
+        lines = ["2026-01-02T03:04:05  [code:E_A] boom", "Traceback (most recent call last):",
+                 "2026-01-02T03:04:06  [code:E_A] again", "2026-01-02T03:04:07  plain"]
+        with mock.patch.object(diagnostics, "tool_version", return_value=""):
+            payload = diagnostics.collect(error_log=lines)
+        self.assertEqual(payload["error_groups"], {"E_A": 2, "uncoded": 1})
+
     def test_reports_missing_error_log_without_failing(self):
         with mock.patch.object(diagnostics, "tool_version", return_value=""):
             payload = diagnostics.collect(error_log=Path("/does/not/exist/errors.log"))
@@ -145,3 +152,51 @@ def test_redact_masks_ipv6_addresses_but_not_clock_times():
         assert leaked not in out
     assert "12:30:45" in out and "error::" in out
     assert out.count("[ip]") == 4
+
+
+def test_redact_masks_url_credentials_and_bearer_tokens():
+    text = diagnostics.redact(
+        "GET https://user:hunter2@example.test/a?token=abc123&x=1 Authorization: Bearer abcdef123456 "
+        "password=swordfish api_key: k9")
+    for leaked in ("hunter2", "abc123", "abcdef123456", "swordfish", "k9"):
+        assert leaked not in text
+    assert "x=1" in text
+
+
+def test_redact_bounds_huge_input_without_leaking_cut_word():
+    text = diagnostics.redact("word " * 200000 + "token=secretvalue")
+    assert len(text) <= diagnostics.MAX_STRING + 1
+    assert "secretvalue" not in text
+    assert diagnostics.redact("a" * (diagnostics.MAX_REDACT_INPUT * 3)).endswith("…")
+
+
+def test_redact_config_survives_cycles_depth_and_odd_types():
+    loop: dict = {"name": "x"}
+    loop["self"] = loop
+    nested: object = "leaf"
+    for _ in range(5000):
+        nested = [nested]
+    result = diagnostics.redact_config(
+        {"loop": loop, "deep": nested, ("a", "b"): 1, "obj": object(), "n": float("nan")})
+    assert result["loop"]["self"] == "[truncated]"
+    json.dumps(result)
+
+
+def test_redact_config_bounds_items_and_redacts_keys():
+    config = {f"k{i}": i for i in range(diagnostics.MAX_CONFIG_ITEMS + 50)}
+    config["/home/bob/Movies/secret-film.mkv"] = 1
+    config["x" * 5000] = 1
+    result = diagnostics.redact_config(config, home="/home/bob")
+    assert len(result) <= diagnostics.MAX_CONFIG_ITEMS + 1
+    assert all(len(key) <= diagnostics.MAX_STRING + 1 for key in result)
+    assert "/home/bob" not in json.dumps(result)
+    assert len(diagnostics.redact_config(list(range(10_000)))) == diagnostics.MAX_CONFIG_ITEMS + 1
+
+
+def test_tail_bounds_unbounded_iterables_and_survives_bad_sources():
+    def endless():
+        for index in range(1_000_000):
+            yield "line %d" % index
+    assert diagnostics._tail(endless(), 3) == ["line 999997", "line 999998", "line 999999"]
+    assert diagnostics._tail(12345, 5) == []
+    assert diagnostics._tail(["", "  ", "a"], 5) == ["a"]

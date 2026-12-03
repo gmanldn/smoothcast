@@ -45,13 +45,15 @@ def test_overdue_shutdown_is_named_in_the_error_log(monkeypatch):
     logged: list[str] = []
     import error_log
 
-    monkeypatch.setattr(error_log, "log", lambda message, **_kwargs: logged.append(message))
+    codes: list[str | None] = []
+    monkeypatch.setattr(error_log, "log", lambda message, **kw: (logged.append(message), codes.append(kw.get("code"))))
     release = threading.Event()
     rt = tr.Runtime()
     try:
         rt.submit("cpu", rt.scope(), lambda _scope: release.wait(5))
         time.sleep(0.15)
         assert rt.shutdown(budget=0.05) is False
+        assert codes == ["runtime.shutdown_budget_missed"]
         assert any("Task runtime shutdown budget missed" in line and "pool:cpu" in line
                    for line in logged), logged
     finally:
@@ -218,6 +220,50 @@ def test_cancelled_scope_skips_pending_work_and_swallows_callbacks():
     gate = threading.Event()
     rt.submit("cpu", scope, lambda s: gate.wait(2))
     queued = rt.submit("cpu", scope, lambda s: "late", lambda r, e: got.append(r))
+    scope.cancel()
+    gate.set()
+    queued.result(2)
+    assert got == []
+    rt.shutdown()
+
+
+def test_queued_task_past_deadline_delivers_cancelled_once():
+    now = [0.0]
+    got = []
+    rt = tr.Runtime(limits={"cpu": 1})
+    scope = tr.Scope(deadline=1.0, clock=lambda: now[0])
+    gate = threading.Event()
+    rt.submit("cpu", scope, lambda s: gate.wait(2))
+    queued = rt.submit("cpu", scope, lambda s: "late", lambda r, e: got.append((r, e)))
+    now[0] = 2.0
+    gate.set()
+    queued.result(2)
+    assert len(got) == 1 and got[0][0] is None and isinstance(got[0][1], tr.Cancelled)
+    rt.shutdown()
+
+
+def test_running_task_past_deadline_still_delivers_its_result_once():
+    now = [0.0]
+    got = []
+    rt = tr.Runtime(limits={"cpu": 1})
+    scope = tr.Scope(deadline=1.0, clock=lambda: now[0])
+
+    def work(s):
+        now[0] = 2.0
+        return "done"
+
+    rt.submit("cpu", scope, work, lambda r, e: got.append((r, e))).result(2)
+    assert got == [("done", None)]
+    rt.shutdown()
+
+
+def test_explicit_cancel_stays_silent_even_with_a_deadline():
+    got = []
+    rt = tr.Runtime(limits={"cpu": 1})
+    scope = tr.Scope(deadline=60.0)
+    gate = threading.Event()
+    rt.submit("cpu", scope, lambda s: gate.wait(2))
+    queued = rt.submit("cpu", scope, lambda s: "late", lambda r, e: got.append((r, e)))
     scope.cancel()
     gate.set()
     queued.result(2)
@@ -450,3 +496,45 @@ def test_zero_budget_shutdown_ignores_completed_futures():
     assert future is not None
     future.result(2)
     assert rt.shutdown(budget=0.0)
+
+
+def test_shutdown_under_load_cancels_every_scope_within_budget():
+    """Window close: many running + queued tasks across scopes all end inside the budget."""
+    baseline = {t.ident for t in threading.enumerate()}
+    rt = tr.Runtime(limits={"network": 2, "disk": 2})
+    started, delivered, ran = threading.Event(), [], []
+    lock = threading.Lock()
+
+    def cooperative(scope):
+        with lock:
+            ran.append(1)
+        started.set()
+        while not scope.wait(0.05):  # wakes at once on cancel
+            pass
+        raise tr.Cancelled()
+
+    scopes = [rt.scope(deadline=30) for _ in range(10)]
+    futures = [rt.submit(cls, scope, cooperative, lambda r, e: delivered.append((r, e)))
+               for scope in scopes for cls in ("network", "disk") for _ in range(10)]
+    daemon_scope = rt.scope()
+    rt.spawn_daemon("loop", daemon_scope, lambda s: [None for _ in iter(lambda: s.wait(0.05), True)])
+    assert all(f is not None for f in futures)
+    assert started.wait(1)
+
+    t0 = time.monotonic()
+    assert rt.shutdown(budget=1.0)
+    assert time.monotonic() - t0 < 1.0
+    assert rt.last_shutdown_overdue == ()
+    assert all(s.cancelled for s in scopes) and daemon_scope.cancelled
+    assert all(f.done() for f in futures)
+    assert len(ran) <= 4  # queued work never started
+    assert rt.submit("network", rt.scope(), cooperative) is None
+    assert delivered == []  # nothing reaches the closed window
+
+    end = time.monotonic() + 1.0
+    while time.monotonic() < end and any(
+            t.ident not in baseline and t.is_alive() and t.name.startswith("sc-")
+            for t in threading.enumerate()):
+        time.sleep(0.01)
+    assert not [t.name for t in threading.enumerate()
+                if t.ident not in baseline and t.is_alive() and t.name.startswith("sc-")]

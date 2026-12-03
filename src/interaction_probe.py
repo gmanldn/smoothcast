@@ -11,6 +11,7 @@ import time
 from typing import Callable, Mapping
 
 import gui_test_safety
+import store
 
 SCHEMA = 1
 QUEUE_ITEMS = 1000
@@ -54,8 +55,8 @@ def write_samples(path: str | Path, samples: Mapping[str, list[float]], *,
     payload: dict[str, object] = {"schema": SCHEMA,
                                   "load": describe_load(**(load or {}))}
     payload.update({str(name): list(values) for name, values in samples.items()})
-    destination.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n",
-                           encoding="utf-8")
+    text = json.dumps(payload, indent=2, sort_keys=True) + "\n"
+    store.replace_bytes(destination, text.encode("utf-8"))   # atomic (#701)
     return destination
 
 

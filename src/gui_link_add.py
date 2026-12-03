@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Callable
 
 import link_acquisition
+from gi_lazy import Adw, Gtk  # desktop-only namespaces, loaded on first use
 
 # Fixed opaque owner key for the local GUI; same shape as a portal session key.
 GUI_OWNER = hashlib.sha256(b"smoothcast-gui-link-owner").hexdigest()
@@ -157,7 +158,6 @@ def _prefill(entry, clipboard, result) -> None:
 
 def show_dialog(window) -> None:
     """Ask for one YouTube link (prefilled from the clipboard) and add it."""
-    from gi.repository import Adw, Gtk
     dialog = Adw.AlertDialog.new(
         "Add from YouTube",
         "Paste a YouTube video link. It is downloaded and checked, then added to "

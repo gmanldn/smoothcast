@@ -22,8 +22,8 @@ def route(handler, method: str, path: str) -> bool:
                                        "/api/mesh/heartbeat",
                                        "/api/mesh/profiles", "/api/mesh/diagram.svg"}:
         return False
-    if not handler._authenticated():
-        handler._error(401, "Enter the PIN shown in SmoothCast")
+    # Central policy (#702): session plus the route's declared mesh:read capability.
+    if not handler._authorized(path, "GET"):
         return True
     feed = getattr(handler.server, "mesh_feed", None)
     if feed is None:

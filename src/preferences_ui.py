@@ -126,6 +126,7 @@ class PreferencesWindow(PicturePreferencesMixin, TrackPreferencesMixin, UpdatePr
             title="External subtitle file",
             subtitle="Select an .srt, .vtt, .ttml, .ass or .ssa file without changing the film.",
         )
+        self.subtitle_file.set_use_markup(False)  # shows a picked file's name
         pick = Gtk.Button(label="Choose…")
         pick.set_valign(Gtk.Align.CENTER)
         pick.connect("clicked", lambda _button: self._choose_subtitle_file())

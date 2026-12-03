@@ -55,6 +55,7 @@ def test_mutating_routes_always_require_csrf_unless_public():
 # "none"; "debt" ones accept JSON or bytes today but the spec does not describe it yet.
 NO_BODY_DECLARED = {
     "POST /api/update": "none",
+    "POST /api/uploads/target": "none",
     "PUT /api/uploads/{id}": "none",            # raw chunk bytes, Content-Range header
     "DELETE /api/uploads/{id}": "none",
     "PUT /api/browser-source/{id}/{request}": "none",  # exact binary range, no JSON body
@@ -89,7 +90,7 @@ def test_every_mutating_route_declares_its_body_contract():
             problems[f"{route.method} {route.path}"] = "missing body schema"
             continue
         for path, ops in api_spec.PATHS.items():
-            if pr.match(route.method, _probe(path), (route,)) is not route:
+            if pr.match(route.method, _probe(path)) is not route:
                 continue
             op = ops.get(route.method.lower())
             if op is None:

@@ -14,6 +14,7 @@ import os
 from position_tracker import PositionTracker
 import pathlib
 import settings
+from video_settings import VideoSettings
 import sys
 import threading
 import task_runtime
@@ -56,7 +57,7 @@ from queue_component import QueueComponent
 from music_import_ui import MusicImportController
 from playlist_ui import PlaylistController
 from queue_prewarm_ui import QueuePrewarmController
-from queue_row_ui import QueueRowController
+from queue_row_ui import QueueItem, QueueRowController
 from cast_retry_ui import RetryController
 from cast_session import SessionMixin
 from cast_av import AvController
@@ -87,7 +88,7 @@ class MainWindow(UiMixin, SessionMixin, Adw.ApplicationWindow):
         self._retry = RetryController(self)
         self._portal_queue = PortalQueueController.install(self)
         self._lifecycle = LifecycleController.install(self)
-        self._queue_ctl = QueueController.install(self)
+        self._queue_ctl = QueueController.install(self, QueueItem)
         self._av = AvController.install(self)
         self._playlist_ctl = PlaylistController.install(self)
         self._queue_rows = QueueRowController.install(self)
@@ -141,6 +142,8 @@ class MainWindow(UiMixin, SessionMixin, Adw.ApplicationWindow):
         self._ensure_mesh_library = self._portal_host._ensure_mesh_library
         self.on_library_folders_changed = self._portal_host.on_library_folders_changed
         self._portal_revoke_selected = self._portal_host._portal_revoke_selected
+        self._portal_toggle_lock = self._portal_host._portal_toggle_lock
+        self._sync_room_lock = self._portal_host._sync_room_lock
         self._portal_confirm_end_access = self._portal_host._portal_confirm_end_access
         self._portal_end_guest_access = self._portal_host._portal_end_guest_access
         self._sync_portal_guest_roster = self._portal_host._sync_portal_guest_roster
@@ -637,8 +640,10 @@ class CastControlApp(AppLifecycleMixin, jank_ui.JankMonitorMixin,
 
         def recover(scope: task_runtime.Scope) -> None:
             try:
-                keep_streaming = (bool(load_config().get("keep_streaming", True))
-                                  or restart_intent.consume(paths.cache_dir()))
+                # Consume first: the one-use intent must be spent even when the
+                # preference already keeps streams, or it lingers for a later restart.
+                bounced = restart_intent.consume(paths.cache_dir())
+                keep_streaming = bool(load_config().get("keep_streaming", True)) or bounced
                 self._startup_report = startup_cleanup.cleanup_before_window(
                     keep_streaming=keep_streaming,
                 )
@@ -690,10 +695,8 @@ class CastControlApp(AppLifecycleMixin, jank_ui.JankMonitorMixin,
         startup_timeline.mark_idle()
         self._start_jank_monitor()
         self._run_interaction_benchmark()
-        import store
-        if store.QUARANTINED:  # say so once instead of silently resetting a setting
-            window.toast("A damaged settings file was set aside and defaults were used: "
-                         + ", ".join(store.QUARANTINED[:3]), error=True)
+        import store_notice
+        store_notice.announce(window)  # once, not a silent reset
         GLib.idle_add(self._guard_glib(self._start_optional_services), window,
                       priority=GLib.PRIORITY_LOW)
         return False
@@ -712,7 +715,7 @@ class CastControlApp(AppLifecycleMixin, jank_ui.JankMonitorMixin,
         sc_core.start(window)
         # Benchmark FFmpeg only after first paint, off GTK and at low priority.
         import low_end_policy
-        low_end_policy.schedule_probe(enabled=bool(window.cfg.get("quality_auto", True)))
+        low_end_policy.schedule_probe(enabled=VideoSettings.from_config(window.cfg).quality_auto)
         self._mpris = mpris.start(window)
         if self._mpris is not None:
             window._sync_ui_timers()
@@ -869,9 +872,16 @@ class CastControlApp(AppLifecycleMixin, jank_ui.JankMonitorMixin,
                 index += 1
                 continue
             if argument.startswith("file://"):
-                path = GLib.filename_from_uri(argument)[0]
-                if path:
-                    paths.append(path)
+                # A malformed or non-local URI must not abort the whole command
+                # line (activation, action and valid neighbours would be lost).
+                try:
+                    converted = GLib.filename_from_uri(argument)
+                except (GLib.Error, ValueError):
+                    converted = None
+                host = getattr(converted, "hostname", None)
+                remote = isinstance(host, str) and host not in ("", "localhost")
+                if converted is not None and converted[0] and not remote:
+                    paths.append(converted[0])
             elif argument and not argument.startswith("-"):
                 try:
                     candidate = pathlib.Path(argument).expanduser()

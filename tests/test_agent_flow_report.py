@@ -29,3 +29,27 @@ def test_empty_and_malformed_rows_do_not_crash_and_render_text():
     s = report.summarize([{"headRefName": None, "files": None}, {}])
     assert s["merge_seconds"]["median"] is None
     assert "merged PRs" in report.render(s)
+
+
+def test_non_dict_rows_non_string_paths_and_naive_timestamps_do_not_crash():
+    rows = [None, 5, "x", {"headRefName": 7, "files": [{"path": None}, {"path": 3}, "bad"],
+                           "createdAt": "2026-12-03T00:00:00", "mergedAt": "2026-12-03T00:01:00Z"},
+            {"createdAt": 5, "mergedAt": None}]
+    s = report.summarize(rows)
+    assert s["prs"] == 2 and s["hot_files"] == [("3", 1)]
+    assert s["merge_seconds"]["median"] is None
+
+
+def test_fetch_exits_cleanly_on_invalid_or_non_list_json(monkeypatch):
+    import subprocess
+    import pytest
+
+    def fake(out):
+        return lambda *a, **k: subprocess.CompletedProcess(a, 0, stdout=out, stderr="")
+    for bad in ("{oops", '{"a": 1}'):
+        monkeypatch.setattr(report.subprocess, "run", fake(bad))
+        with pytest.raises(SystemExit) as info:
+            report.fetch(5)
+        assert "gh pr list" in str(info.value)
+    monkeypatch.setattr(report.subprocess, "run", fake(""))
+    assert report.fetch(5) == []

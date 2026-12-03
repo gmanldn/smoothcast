@@ -42,6 +42,14 @@ def roots() -> list[Path]:
     return found
 
 
+def _real(requested: str, message: str) -> Path:
+    """realpath() that turns unencodable names (lone surrogates) into a refusal, not a 500."""
+    try:
+        return Path(os.path.realpath(requested))
+    except (OSError, ValueError):
+        raise FolderError(message) from None
+
+
 def _inside(child: Path, parent: Path) -> bool:
     try:
         child.relative_to(parent)
@@ -56,7 +64,7 @@ def resolve_allowed(requested: object) -> Path:
         raise FolderError("Choose a folder from the list.")
     if not os.path.isabs(requested):
         raise FolderError("Choose a folder from the list.")
-    real = Path(os.path.realpath(requested))
+    real = _real(requested, "Choose a folder from the list.")
     if not real.is_dir() or not any(_inside(real, root) for root in roots()):
         raise FolderError("That folder is outside the places SmoothCast can browse.")
     return real
@@ -75,7 +83,7 @@ def resolve_playlist_file(requested: object) -> Path:
     if not isinstance(requested, str) or not requested or len(requested) > MAX_PATH or "\0" in requested \
             or not os.path.isabs(requested):
         raise FolderError("Choose a playlist from the list.")
-    real = Path(os.path.realpath(requested))
+    real = _real(requested, "Choose an existing .m3u or .m3u8 playlist.")
     if real.suffix.lower() not in PLAYLIST_EXTS or not real.is_file() \
             or not any(_inside(real, root) for root in roots()):
         raise FolderError("Choose an existing .m3u or .m3u8 playlist.")
@@ -88,7 +96,7 @@ def resolve_subtitle_file(requested: object) -> Path:
     if not isinstance(requested, str) or not requested or len(requested) > MAX_PATH or "\0" in requested \
             or not os.path.isabs(requested):
         raise FolderError("Choose a subtitle file from the list.")
-    real = Path(os.path.realpath(requested))
+    real = _real(requested, "Choose an existing .srt, .vtt, .ttml, .ass or .ssa file.")
     if real.suffix.lower() not in streamer.SUBTITLE_EXTS or not real.is_file() \
             or not any(_inside(real, root) for root in roots()):
         raise FolderError("Choose an existing .srt, .vtt, .ttml, .ass or .ssa file.")
@@ -161,7 +169,7 @@ def state(cfg: dict) -> dict:
 
 
 def _save_library(w, folders) -> None:
-    from cast_widgets import save_config
+    from config_persistence import save_config
     w.cfg["library_folders"] = library_folders.to_config(folders)
     save_config(w.cfg)
     notify = getattr(w, "on_library_folders_changed", None)
@@ -172,7 +180,7 @@ def _save_library(w, folders) -> None:
 def apply(w, payload: dict) -> dict:
     """Run one folder operation on the app owner; returns the new folder state."""
     import storage_folder
-    from cast_widgets import save_config
+    from config_persistence import save_config
     current = getattr(w, "_portal", None)
     key = payload.get("_portal_auth_key")
     if current is None or key is None or not current.server.session_key_is_host(key):

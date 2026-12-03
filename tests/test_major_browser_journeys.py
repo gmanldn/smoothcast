@@ -6,6 +6,10 @@ them through ``scripts/ci/major_browser_smoke.py``; it fails closed on skips.
 """
 from __future__ import annotations
 
+import pathlib
+from types import SimpleNamespace
+from unittest import mock
+
 import pytest
 
 from browser_journeys import OPT_IN, SKIP_REASON, Guest, Room, chromium, wait_until
@@ -113,17 +117,17 @@ def test_clear_up_next_keeps_current_playback_and_every_guest_converges():
                 guest.open("queuePanel")
                 guest.page.locator("#queue .queue-item").nth(3).wait_for()
             ann.page.get_by_role("button", name="Play track0.mp3 now").click()
-            wait_until(lambda: room.host.now_playing == TRACKS[0], "the host to start track0")
+            wait_until(lambda: room.app.now_playing == TRACKS[0], "the host to start track0")
 
             clear = ann.page.locator("#clearQueue")
             wait_until(clear.is_enabled, "Clear Up Next to enable")
             clear.click()
-            wait_until(lambda: room.host.queue == [TRACKS[0]], "the host to drop waiting items")
+            wait_until(lambda: room.app.queue == [TRACKS[0]], "the host to drop waiting items")
             for guest in (ann, ben):
                 guest.page.wait_for_function("() => !document.querySelector('#queue')"
                                              ".textContent.includes('track1.mp3')", timeout=8000)
                 assert set(_titles(guest.page)) <= {"track0.mp3"}, _titles(guest.page)
-            assert room.host.now_playing == TRACKS[0] and room.host.state == "PLAYING", \
+            assert room.app.now_playing == TRACKS[0] and room.app.state == "PLAYING", \
                 "clearing Up Next must not stop current playback"
             ann.assert_clean()
             ben.assert_clean()
@@ -168,19 +172,45 @@ def test_volume_change_reaches_the_host_and_every_guest_shows_it():
             ben = Guest(browser, room, "Ben", (390, 844))
             ann.open("queuePanel")
             ann.page.get_by_role("button", name="Play track0.mp3 now").click()
-            wait_until(lambda: room.app.now_playing == TRACKS[0], "the host to start track0")
+            wait_until(lambda: room.app.now_playing == TRACKS[0], "the host to start track0", pump=ann.page)
             for guest in (ann, ben):
                 guest.open("homePanel")
-                wait_until(guest.page.locator("#volume").is_enabled, "volume to enable")
+                wait_until(guest.page.locator("#volume").is_enabled, "volume to enable", pump=ann.page)
 
             ann.page.locator("#volume").evaluate(
                 "(el) => { el.value = '73'; el.dispatchEvent(new Event('input', {bubbles: true}));"
                 " el.dispatchEvent(new Event('change', {bubbles: true})); }")
-            wait_until(lambda: room.app.volume == 73, "the host to store volume 73")
+            wait_until(lambda: room.app.volume == 73, "the host to store volume 73", pump=ann.page)
             for guest in (ann, ben):
                 guest.page.locator("#volumeText").filter(has_text="73%").wait_for(timeout=8000)
             assert room.app.now_playing == TRACKS[0] and room.app.state == "PLAYING", \
                 "volume must not interrupt playback"
+            ann.assert_clean()
+            ben.assert_clean()
+    finally:
+        room.close()
+
+
+def test_renaming_yourself_in_settings_shows_the_new_name_to_other_guests():
+    room = Room(TRACKS[:1])
+    try:
+        with chromium() as browser:
+            ann = Guest(browser, room, "Ann", (1280, 900))
+            ben = Guest(browser, room, "Ben", (390, 844))
+            ben.open("peoplePanel")
+            ben.page.locator("#people").filter(has_text="Ann").wait_for(timeout=8000)
+
+            ann.open("advancedPanel")
+            ann.page.locator("#displayName").fill("Annabel")
+            ann.page.locator("#saveDisplayName").click()
+            ann.page.locator("#profileStatus").filter(has_text="Display name updated").wait_for(timeout=8000)
+            ben.page.locator("#people").filter(has_text="Annabel").wait_for(timeout=8000)
+
+            ann.page.reload(wait_until="domcontentloaded")
+            ann.page.locator("#playbackHeading").wait_for(state="attached")
+            ann.open("advancedPanel")
+            wait_until(lambda: ann.page.locator("#displayName").input_value() == "Annabel",
+                       "the renamed profile to survive a reload")
             ann.assert_clean()
             ben.assert_clean()
     finally:
@@ -238,5 +268,34 @@ def test_every_pane_fits_the_viewport_and_names_its_controls(width):
                     problems.append(f"{panel}: {unnamed} visible unnamed button(s)")
             assert not problems, problems
             guest.assert_clean()
+    finally:
+        room.close()
+
+
+def test_guest_upload_to_up_next_reaches_the_host_and_every_guest():
+    room = Room(TRACKS[:1])
+    audio = SimpleNamespace(has_video=False, audio_streams=[object()], is_audio_only=True, duration=1.0)
+    song = pathlib.Path(room.scratch) / "guest-song.mp3"
+    song.write_bytes(b"abcdef" * 100)
+    try:
+        with chromium() as browser, mock.patch("streamer.ffprobe", return_value=audio):
+            ann = Guest(browser, room, "Ann", (1280, 900))
+            ben = Guest(browser, room, "Ben", (390, 844))
+            ben.open("queuePanel")
+            ann.page.locator("#quickQueueUpload").click()
+            ann.page.locator("#uploadCard").wait_for(state="visible")
+            ann.page.locator("#videoFile").set_input_files(str(song))
+            upload = ann.page.locator("#uploadButton")
+            wait_until(upload.is_enabled, "Upload and add to enable", pump=ann.page)
+            upload.click()
+            wait_until(lambda: len(room.app.queue) == 2,
+                       "the host to receive the upload in Up Next", timeout=20.0, pump=ann.page)
+            assert room.app.queue[0] == TRACKS[0] and room.app.now_playing is None, \
+                "a queue upload must append and must not start playback"
+            ann.open("queuePanel")
+            for guest in (ann, ben):
+                guest.page.locator("#queue").filter(has_text="guest-song.mp3").wait_for(timeout=10000)
+            ann.assert_clean()
+            ben.assert_clean()
     finally:
         room.close()

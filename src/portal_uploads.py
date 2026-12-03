@@ -26,6 +26,7 @@ import early_cast_policy
 import growing_http
 import media_catalogue
 import room_checkpoint
+import store
 
 # Larger HTTP chunks amortise request and sync costs while 64 KiB reads keep RAM bounded.
 # Coalesced durable checkpoint: fsync every N bytes or T seconds instead of per chunk.
@@ -256,7 +257,7 @@ class UploadError(ValueError):
 
 
 def default_upload_root() -> Path:
-    cache = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
+    cache = os.environ.get("XDG_CACHE_HOME") or str(paths.home() / ".cache")
     default = Path(cache) / paths.APP_DIR / "portal-uploads"
     # Resolve the choice when a new UploadManager is created. Existing
     # managers keep their root, so in-flight uploads and growing-file readers
@@ -270,7 +271,11 @@ def _safe_name(value: object) -> tuple[str, str, bool]:
     if not isinstance(value, str):
         raise UploadError(400, "Choose an audio or video file to upload")
     name = unicodedata.normalize("NFC", value.strip()).replace("\\", "/").rsplit("/", 1)[-1]
-    if (not name or len(name.encode("utf-8")) > 240
+    try:
+        too_long = len(name.encode("utf-8")) > 240
+    except UnicodeEncodeError:  # lone surrogate (JSON \ud800 escape)
+        too_long = True
+    if (not name or too_long
             or any(ord(char) < 32 or ord(char) == 127 for char in name)):
         raise UploadError(400, "Rename this file and try uploading it again.")
     suffix = Path(name).suffix.lower()
@@ -542,8 +547,12 @@ class UploadManager:
             os.close(fd)
 
     def _remove_metadata(self, upload_id: str) -> None:
-        for path in (self._metadata_path(upload_id),
-                     self.root / f".{upload_id}.upload.tmp"):
+        paths_ = [self._metadata_path(upload_id), self.root / f".{upload_id}.upload.tmp"]
+        try:
+            paths_.extend(self.root.glob(f".{upload_id}{_UPLOAD_META_SUFFIX}-*.tmp"))
+        except OSError:
+            pass
+        for path in paths_:
             try:
                 path.unlink(missing_ok=True)
             except OSError:
@@ -567,29 +576,14 @@ class UploadManager:
             "batch_total": upload.batch_total,
         }
         raw = json.dumps(metadata, separators=(",", ":"), ensure_ascii=True).encode("ascii")
-        temp = self.root / f".{upload.upload_id}.upload.tmp"
-        target = self._metadata_path(upload.upload_id)
-        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0) | _O_BINARY
-        fd = os.open(temp, flags, 0o600)
-        try:
-            if hasattr(os, "fchmod"):
-                os.fchmod(fd, 0o600)
-            view = memoryview(raw)
-            while view:
-                written = os.write(fd, view)
-                if written <= 0:
-                    raise OSError("short write while storing upload checkpoint")
-                view = view[written:]
-            os.fsync(fd)
-        finally:
-            os.close(fd)
-        os.replace(temp, target)
+        store.replace_bytes(self._metadata_path(upload.upload_id), raw)
         self._sync_directory()
 
     def _recover_uploads(self) -> None:
         """Recover uploads at their durable checkpoint without replaying playback intent."""
         try:
-            for temp in self.root.glob(".*.upload.tmp"):
+            for temp in (*self.root.glob(".*.upload.tmp"),
+                         *self.root.glob(f".*{_UPLOAD_META_SUFFIX}-*.tmp")):
                 if temp.is_symlink() or temp.is_file():
                     temp.unlink(missing_ok=True)
             metadata_paths = tuple(self.root.glob(f"*{_UPLOAD_META_SUFFIX}"))

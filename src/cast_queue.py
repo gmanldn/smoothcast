@@ -31,8 +31,9 @@ ROOM_CHECKPOINT_FILE = paths.config_dir() / "room-checkpoint.json"
 class QueueController:
     """Composition replacement for QueueMixin (#691); all state stays on the window."""
 
-    def __init__(self, window) -> None:
+    def __init__(self, window, item_factory=None) -> None:
         self.w = window
+        self._item_factory = item_factory  # GTK row model class, injected by the UI layer (#690)
 
     def _submit_queue(self, kind: str, *args, expected_revision: int | None = None):
         """Use the room facade when installed; retain the GTK-free fallback for isolated hosts."""
@@ -225,7 +226,7 @@ class QueueController:
 
 
     def _rebuild_queue(self) -> None:
-        from queue_row_ui import QueueItem  # GTK row widget: desktop-only (#2007)
+        QueueItem = self._item_factory
         w = self.w
         invalidate_status = getattr(w, "_portal_invalidate_queue_status", None)
         if callable(invalidate_status):
@@ -447,9 +448,9 @@ class QueueController:
 
 
     @classmethod
-    def install(cls, window) -> "QueueController":
+    def install(cls, window, item_factory=None) -> "QueueController":
         """Bind every method onto ``window`` and return the controller."""
-        controller = cls(window)
+        controller = cls(window, item_factory)
         for name in QUEUE_CONTROLLER_METHODS:
             setattr(window, name, getattr(controller, name))
         QueueSelectionController.install(window)

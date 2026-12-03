@@ -52,3 +52,18 @@ def test_fitting_wrapping_ellipsized_and_hidden_labels_are_not_flagged():
         label("wraps", 500, 60, wrap=True), label("ellipsizes", 500, 60, ellipsize=3),
         label("hidden", 500, 60, mapped=False))
     assert selftest_hold.clipped_labels(window, FakeGtk) == []
+
+
+def test_marker_write_leaves_no_temp_and_failure_keeps_old_file(tmp_path, monkeypatch):
+    import pytest
+    marker = str(tmp_path / "run.scale")
+    selftest_hold._write_marker(marker, '{"a": 1}')
+    assert [p.name for p in tmp_path.iterdir()] == ["run.scale"]
+
+    def boom(*_a, **_k):
+        raise OSError("disk full")
+    monkeypatch.setattr(selftest_hold.store, "_replace", boom)
+    with pytest.raises(OSError):
+        selftest_hold._write_marker(marker, '{"a": 2}')
+    assert (tmp_path / "run.scale").read_text() == '{"a": 1}'
+    assert [p.name for p in tmp_path.iterdir()] == ["run.scale"]

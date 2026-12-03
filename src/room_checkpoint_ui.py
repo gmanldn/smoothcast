@@ -1,15 +1,13 @@
 """Automatic recovery of a shared-room queue checkpoint."""
 from __future__ import annotations
 
+import paths
 import room_checkpoint
 
 
 def _default_checkpoint():
-    # Preserve the GUI's existing platform-specific location. Only the real
-    # GUI path needs cast_widgets; injected paths must work without PyGObject.
-    from cast_widgets import ROOM_CHECKPOINT_FILE
-
-    return ROOM_CHECKPOINT_FILE
+    # Same profile directory as cast_widgets.ROOM_CHECKPOINT_FILE, without PyGObject (#690).
+    return paths.config_dir() / "room-checkpoint.json"
 
 
 def _checkpoint_path(window):

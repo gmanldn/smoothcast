@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import paths
 import argparse
+import re
 import hmac
 import ipaddress
 import json
@@ -62,13 +63,14 @@ MIN_TOKEN_LENGTH = 16
 MAX_BODY = 64 * 1024
 REQUEST_TIMEOUT = 10.0
 MAX_FIELD = 4096
+_BAD_TEXT = re.compile(r"[\x00-\x1f\x7f]")  # NUL and other control characters
 _MODES = ("auto", "direct", "transcode")
 _QUALITIES = ("high", "balanced", "saver")
 _AUDIO = ("original", "dialogue", "night")
 _HTTP_FOR_EXIT = {cli_control.EXIT_USAGE: 400, cli_control.EXIT_UNREACHABLE: 503,
                   cli_control.EXIT_MEDIA: 422, cli_control.EXIT_FAILED: 502}
 _ERROR_NAMES = {400: "bad_request", 401: "unauthorized", 403: "forbidden",
-                404: "not_found", 405: "method_not_allowed", 413: "too_large",
+                404: "not_found", 408: "timeout", 405: "method_not_allowed", 413: "too_large",
                 422: "media", 502: "failed", 503: "unreachable", 500: "internal"}
 
 
@@ -158,8 +160,12 @@ def _text(body: dict, key: str, *, required: bool = False, max_len: int = MAX_FI
         if required:
             raise RequestError(400, f"missing field: {key}")
         return ""
-    if len(text) > max_len or "\x00" in text:
+    if len(text) > max_len or _BAD_TEXT.search(text):
         raise RequestError(400, f"invalid field: {key}")
+    try:
+        text.encode("utf-8")  # a lone surrogate would crash path/OS calls downstream (500)
+    except UnicodeEncodeError as exc:
+        raise RequestError(400, f"invalid field: {key}") from exc
     return text
 
 
@@ -264,15 +270,18 @@ class _Handler(BaseHTTPRequestHandler):
             supplied.strip().encode(), self.server.token.encode())
 
     def _body(self) -> dict:
-        try:
-            length = int(self.headers.get("Content-Length") or 0)
-        except ValueError as exc:
-            raise RequestError(400, "bad Content-Length") from exc
-        if length < 0:
+        raw_length = (self.headers.get("Content-Length") or "0").strip()
+        if not (raw_length.isascii() and raw_length.isdigit()):  # int() would accept "+5", "1_0", unicode digits
             raise RequestError(400, "bad Content-Length")
+        length = int(raw_length)
         if length > MAX_BODY:
             raise RequestError(413, f"body larger than {MAX_BODY} bytes")
-        raw = self.rfile.read(length) if length else b"{}"
+        try:
+            raw = self.rfile.read(length) if length else b"{}"
+        except TimeoutError as exc:  # slow/stalled client: clean 408, not a crashed handler
+            raise RequestError(408, "timed out reading request body") from exc
+        except OSError as exc:  # connection reset mid-body
+            raise RequestError(400, "could not read request body") from exc
         try:
             body = json.loads(raw.decode("utf-8") or "{}")
         except (ValueError, UnicodeDecodeError) as exc:

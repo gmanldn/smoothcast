@@ -24,13 +24,13 @@ FADE_MS = 450
 
 CSS = """
 #livePoster{position:relative;margin:10px 0 12px;aspect-ratio:16/9;width:100%;max-width:640px;
-border-radius:14px;overflow:hidden;background:#0b111a;box-shadow:0 8px 28px rgba(0,0,0,.28)}
+border-radius:var(--sc-radius-md);overflow:hidden;background:#0b111a;box-shadow:0 8px 28px rgba(0,0,0,.28)}
 #livePoster[hidden]{display:none}
 #livePoster canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;opacity:0;
 transition:opacity __FADE__ms ease}
 #livePoster canvas.on{opacity:1}
 #livePoster figcaption{position:absolute;left:10px;bottom:10px;display:flex;gap:6px;align-items:center;
-padding:3px 9px;border-radius:999px;background:rgba(8,12,18,.62);color:#eef3fa;font-size:.78rem;
+padding:3px 9px;border-radius:var(--sc-radius-pill);background:rgba(8,12,18,.62);color:#eef3fa;font-size:.78rem;
 font-variant-numeric:tabular-nums;backdrop-filter:blur(6px)}
 #livePoster figcaption::before{content:"";width:7px;height:7px;border-radius:50%;background:#e5484d}
 #livePoster[data-paused] figcaption::before{background:#9aa6b2}

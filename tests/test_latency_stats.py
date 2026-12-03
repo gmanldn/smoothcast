@@ -95,3 +95,35 @@ def test_record_shutdown_folds_in_shared_samples(tmp_path):
     assert L.record_shutdown({"total_ms": 5, "steps": []}, tmp_path)
     saved = L.load(tmp_path).snapshot()["metrics"]["portal.request"]
     assert sum(saved) >= before + 1
+
+
+def test_portal_request_latency_excludes_keepalive_idle_gap(monkeypatch):
+    import http.client
+    import threading
+    import time
+    from http.server import ThreadingHTTPServer
+
+    from src import portal
+
+    stats = L.Stats()
+    monkeypatch.setattr(portal.latency_stats, "_SHARED", stats)
+
+    class H(portal._Handler):
+        def do_GET(self):  # noqa: N802
+            self._send(200, {"ok": True})
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        c = http.client.HTTPConnection("127.0.0.1", srv.server_port, timeout=5)
+        for _ in range(2):
+            c.request("GET", "/x")
+            c.getresponse().read()
+            time.sleep(0.4)
+        c.close()
+        time.sleep(0.2)
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    assert stats.summary()["portal.request"]["count"] == 2
+    assert stats.percentile("portal.request", 99) < 250.0

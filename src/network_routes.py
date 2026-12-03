@@ -45,6 +45,9 @@ _VPN_INTERFACE = re.compile(
 _VIRTUAL_INTERFACE = re.compile(r"^(?:docker|br-|veth|virbr|vmnet|vboxnet|lo\b|vEthernet|cni|flannel|podman)", re.I)
 
 
+_LOOPBACK_INTERFACE = re.compile(r"^(?:lo\d*|loopback\b.*)$", re.I)
+
+
 def score_interfaces(names: list[str], route_iface: str | None = None) -> list[tuple[str, int]]:
     """Rank interface names best-first for LAN casting (#210). Pure.
 
@@ -54,7 +57,7 @@ def score_interfaces(names: list[str], route_iface: str | None = None) -> list[t
     def score(name: str) -> int:
         if route_iface and name == route_iface:
             return 100
-        if name.lower() == "lo" or name.lower().startswith("lo"):
+        if _LOOPBACK_INTERFACE.match(name):
             return 0
         if _VIRTUAL_INTERFACE.match(name):
             return 5
@@ -134,9 +137,13 @@ def receiver_url_host(value: str) -> str | None:
 def receiver_url(host: str, port: int, path: str = "") -> str | None:
     """``http://host:port/path`` for a receiver, IPv6-safe; None if unpublishable."""
     url_host = receiver_url_host(host)
-    if url_host is None or not 0 < int(port) < 65536:
+    try:
+        port_number = int(port)
+    except (TypeError, ValueError, OverflowError):
         return None
-    return f"http://{url_host}:{int(port)}/{path.lstrip('/')}"
+    if url_host is None or isinstance(port, bool) or not 0 < port_number < 65536:
+        return None
+    return f"http://{url_host}:{port_number}/{path.lstrip('/')}"
 
 
 def route_source(
@@ -172,6 +179,23 @@ def route_source6(
     return host.strip("[]"), None
 
 
+def route_source_for(
+    receiver: str, *, socket_factory=socket.socket,
+) -> tuple[str | None, str | None]:
+    """Source address from the real route, picking the family of *receiver* (#210).
+
+    IPv6 literals use the IPv6 route (global/ULA only); anything else uses IPv4.
+    """
+    text = str(receiver or "").strip().strip("[]")
+    try:
+        is_v6 = ipaddress.ip_address(text.split("%", 1)[0]).version == 6
+    except ValueError:
+        is_v6 = False
+    if is_v6:
+        return route_source6(text, socket_factory=socket_factory)
+    return route_source(receiver, socket_factory=socket_factory)
+
+
 def interface_name(
     receiver: str, source: str | None, *,
     os_name: str, run=subprocess.run,
@@ -184,10 +208,16 @@ def interface_name(
     elif os_name == "Darwin":
         command = ["route", "-n", "get", receiver]
     elif os_name == "Windows":
-        if _valid_source(source) != source:
-            return None  # never embed anything but a validated IPv4 literal
+        family = "IPv4"
+        literal = _valid_source(source)
+        if literal is None:
+            host = receiver_url_host(source)  # global/ULA IPv6 only (#210)
+            literal = host.strip("[]") if host and host.startswith("[") else None
+            family = "IPv6"
+        if literal != source:
+            return None  # never embed anything but a validated IP literal
         command = ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
-                   f"(Get-NetIPAddress -AddressFamily IPv4 -IPAddress '{source}').InterfaceAlias"]
+                   f"(Get-NetIPAddress -AddressFamily {family} -IPAddress '{source}').InterfaceAlias"]
     else:
         return None
     try:

@@ -34,7 +34,7 @@ def headless_screen_command(monkeypatch):
                              room=SimpleNamespace(record=mock.Mock()), status_snapshot=None)
     portal_screens_http.attach(server)
     screen = server.screens.register("owner", "participant", "TV", CAPS)
-    handler = SimpleNamespace(server=server, _authenticated=lambda *, csrf: csrf,
+    handler = SimpleNamespace(server=server, _authorized=lambda path, method, *, csrf=False: True,
                               _cookie_token=lambda: "paired", _body=lambda: {
                                   "action": "play", "item": "item999", "follow": True},
                               _send=mock.Mock(), _error=mock.Mock())

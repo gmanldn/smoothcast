@@ -197,7 +197,7 @@ def qualify(launcher: str, *, lan_ip: str | None = "auto", timeout: float = 30.0
         except OSError:
             loop6 = None  # no host IPv6 loopback: nothing to reach, count as denied
         private = _Listener(lan, lifetime=lifetime) if lan else None
-        candidate = Path.home() / f".smoothcast-qualify-{secrets.token_hex(6)}"
+        candidate = paths.home() / f".smoothcast-qualify-{secrets.token_hex(6)}"
         # Reserve a fresh owner-only file; never overwrite a pre-existing path.
         fd = os.open(candidate, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         canary = candidate
@@ -211,7 +211,8 @@ def qualify(launcher: str, *, lan_ip: str | None = "auto", timeout: float = 30.0
                 started = True
                 done = subprocess.run([str(path), python, "-c", _PROBE, json.dumps(spec)],
                                       cwd=staging, stdin=subprocess.DEVNULL, capture_output=True,
-                                      text=True, timeout=timeout, env={"PATH": os.environ.get("PATH", "")})
+                                      text=True, encoding="utf-8", errors="replace",
+                                      timeout=timeout, env={"PATH": os.environ.get("PATH", "")})
             except subprocess.TimeoutExpired:
                 return Qualification(False, {n: "not_run" for n in CHECKS}, "probe timed out")
             except OSError as exc:

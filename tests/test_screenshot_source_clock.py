@@ -9,6 +9,7 @@ import unittest
 
 from gui_source import main_window_methods
 import screenshot as screenshot_module
+import settings
 
 
 FILM = str(Path("/fixtures/film.mkv"))
@@ -33,7 +34,7 @@ class CaptureClockTests(unittest.TestCase):
             capture_frame=lambda source, position, output, *, video_stream_index:
                 invocations.append((str(source), position, video_stream_index)) or Path("saved.png")
         )
-        namespace = {"Async": FakeAsync, "pathlib": pathlib, "screenshot": SimpleNamespace(
+        namespace = {"Async": FakeAsync, "pathlib": pathlib, "settings": settings, "screenshot": SimpleNamespace(
             capture_frame=screenshot.capture_frame,
             owned_frame_time=screenshot_module.owned_frame_time,
             FramePositionError=screenshot_module.FramePositionError,

@@ -68,7 +68,7 @@ def resolve_public(host: str, port: int, resolver: Callable = socket.getaddrinfo
         raise EgressDenied("port not allowed")
     try:
         answers = resolver(host, port, type=socket.SOCK_STREAM)
-    except OSError as exc:
+    except (OSError, ValueError) as exc:  # ValueError covers UnicodeError (empty/oversize label)
         raise EgressDenied("name did not resolve") from exc
     out = []
     for family, _kind, _proto, _canon, sockaddr in answers:

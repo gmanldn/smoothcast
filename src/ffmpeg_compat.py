@@ -62,7 +62,8 @@ def _persist(key: tuple, version: tuple[int, int]) -> None:
     except (OSError, TypeError, ValueError) as exc:
         # The cache is an optimisation; the probe stays authoritative.
         import error_log
-        error_log.log(f"FFmpeg version cache not saved: {type(exc).__name__}")
+        error_log.log(f"FFmpeg version cache not saved: {type(exc).__name__}",
+                      code="ffmpeg.version_cache_unsaved")
 
 
 class FFmpegVersionError(UserFacingError):

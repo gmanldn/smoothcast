@@ -47,8 +47,37 @@ class Snapshot:
     revision: int
 
 
+def _is_int(value) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _validate(queue: list[tuple[str, str]], event: Event) -> None:
+    """Reject an event the store could never have committed, before any mutation."""
+    if not isinstance(event, Event):
+        raise ValueError("not a room event")
+    if not _is_int(event.seq) or event.seq < 1:
+        raise ValueError(f"event seq {event.seq!r} is invalid")
+    if event.kind not in (ADD, REMOVE, MOVE, CLEAR):
+        raise ValueError(f"unknown event kind {event.kind!r}")
+    if not isinstance(event.title, str) or not _is_int(event.index):
+        raise ValueError(f"event {event.seq} has a malformed title or index")
+    if event.kind == CLEAR:
+        return
+    if not isinstance(event.item, str) or not event.item:
+        raise ValueError(f"event {event.seq} needs a non-empty item id")
+    present = any(e[0] == event.item for e in queue)
+    if event.kind == ADD and present:
+        raise ValueError(f"event {event.seq} adds duplicate item")
+    if event.kind != ADD and not present:
+        raise ValueError(f"event {event.seq} targets an unknown item")
+
+
 def apply(queue: list[tuple[str, str]], event: Event) -> list[tuple[str, str]]:
-    """Pure transition; replay is a fold of this over the event log."""
+    """Pure transition; replay is a fold of this over the event log.
+
+    Atomic: a malformed event raises ``ValueError`` and the input is untouched.
+    """
+    _validate(queue, event)
     q = list(queue)
     if event.kind == ADD:
         entry = (event.item, event.title)
@@ -56,11 +85,10 @@ def apply(queue: list[tuple[str, str]], event: Event) -> list[tuple[str, str]]:
     elif event.kind == REMOVE:
         q = [e for e in q if e[0] != event.item]
     elif event.kind == MOVE:
-        entry = next((e for e in q if e[0] == event.item), None)
-        if entry is not None:
-            q.remove(entry)
-            q.insert(max(0, min(event.index, len(q))), entry)
-    elif event.kind == CLEAR:
+        entry = next(e for e in q if e[0] == event.item)
+        q.remove(entry)
+        q.insert(max(0, min(event.index, len(q))), entry)
+    else:
         q = []
     return q
 
@@ -147,11 +175,21 @@ class Replica:
     queue: list[tuple[str, str]] = field(default_factory=list)
 
     def ingest(self, events: list[Event]) -> bool:
-        for event in sorted(events, key=lambda e: e.seq):
-            if event.seq <= self.revision:
+        """Fold new events atomically; a gap or a malformed event changes nothing."""
+        try:
+            ordered = sorted(events, key=lambda e: e.seq)
+        except (AttributeError, TypeError):
+            return False
+        queue, revision = self.queue, self.revision
+        for event in ordered:
+            if event.seq <= revision:
                 continue
-            if event.seq != self.revision + 1:
+            if event.seq != revision + 1:
                 return False
-            self.queue = apply(self.queue, event)
-            self.revision = event.seq
+            try:
+                queue = apply(queue, event)
+            except ValueError:
+                return False
+            revision = event.seq
+        self.queue, self.revision = queue, revision
         return True

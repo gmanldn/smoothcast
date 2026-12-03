@@ -117,3 +117,23 @@ def test_describe_switches_labels_both_rows_and_tolerates_no_room(monkeypatch):
     assert "Missing: yt-dlp" in switches["portal_link_youtube"].text
     assert "aria2c" in switches["portal_link_magnet"].text
     assert switches["portal_link_magnet"].text.endswith("Changes apply after a room restart.")
+
+
+def test_rows_survive_malformed_readiness_and_platform():
+    import link_diagnostics
+    for readiness in (None, [], "x", {"youtube": None, "magnet": 5},
+                      {"youtube": {"missing": "yt-dlp"}, "magnet": {"missing": [None, 3, ["x"], {}, "aria2c", "aria2c"]}}):
+        for running in (None, [], "x", {"youtube": True}):
+            for platform in (None, 7, "", "linux", "plan9"):
+                out = link_diagnostics.rows(readiness, running=running, platform=platform)
+                assert [row["kind"] for row in out] == ["youtube", "magnet"]
+                assert all(isinstance(step, str) for row in out for step in row["repair"])
+    out = link_diagnostics.rows({"youtube": {"missing": "yt-dlp"}}, platform="linux")
+    assert out[0]["summary"] == "Missing: yt-dlp."
+
+
+def test_rows_bound_missing_names():
+    import link_diagnostics
+    out = link_diagnostics.rows({"youtube": {"missing": ["n" * 5000] * 3 + [f"t{i}" for i in range(100)]}}, platform="linux")
+    assert len(out[0]["repair"]) <= link_diagnostics._MAX_MISSING
+    assert len(out[0]["summary"]) < 1000

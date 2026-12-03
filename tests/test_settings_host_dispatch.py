@@ -344,3 +344,19 @@ def test_language_preferences_are_writable_web_controls():
     assert settings_catalog.host_setting_values({key: ["eng", 7]})[key] == []
     html = settings_catalog.host_controls_html()
     assert 'id="hostSetting-preferred_audio_languages" type="text"' in html
+
+
+def test_language_overrides_are_a_writable_web_control():
+    key = "language_overrides"
+    _key, parsed = settings_catalog.validate_host_setting(
+        key, "Some Show: audio=fr, en; subs=en | other: subtitles=Japanese")
+    assert parsed == {"some show": {"audio": ["fra", "eng"], "subtitles": ["eng"]},
+                      "other": {"subtitles": ["jpn"]}}
+    assert settings_catalog.validate_host_setting(key, "") == (key, {})
+    text = settings_catalog.host_setting_values({key: parsed})[key]
+    assert settings_catalog.validate_host_setting(key, text) == (key, parsed)
+    for bad in ("no colon", "show: audio", "show: audio=", "show: volume=en", 5, "x" * 9000):
+        with pytest.raises(settings_catalog.HostSettingError):
+            settings_catalog.validate_host_setting(key, bad)
+    assert settings_catalog.host_setting_values({key: "junk"})[key] == ""
+    assert 'id="hostSetting-language_overrides" type="text"' in settings_catalog.host_controls_html()

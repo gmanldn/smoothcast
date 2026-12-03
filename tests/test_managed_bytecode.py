@@ -145,3 +145,10 @@ def test_prune_stale_is_a_noop_for_a_flat_install_and_a_missing_cache(release, t
     assert mb.prune_stale(flat / "cast_control.py", tmp_path / "cache") == 0
     assert legacy.exists()
     assert mb.prune_stale(release / "src" / "cast_control.py", tmp_path / "absent") == 0
+
+
+def test_release_root_tolerates_unresolvable_paths(tmp_path):
+    loop = tmp_path / "loop"
+    loop.symlink_to(loop)
+    assert mb.release_root(loop / "src" / "cast_control.py") is None
+    assert mb.release_root("bad\x00path") is None

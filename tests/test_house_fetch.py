@@ -360,3 +360,30 @@ def test_copy_reads_can_be_paced_by_a_shared_credit_bucket(origin):
     assert clock.sleeps                          # a bulk copy waited for credit
     assert max(clock.sleeps) <= 0.02
 
+
+
+@pytest.mark.parametrize("url", ["https://127.0.0.1:9/", "ftp://127.0.0.1:9/", "http://u@127.0.0.1:9/",
+                                 "http://169.254.169.254/", "http://8.8.8.8/", "http://peer.local/",
+                                 "http://127.0.0.1:0/"])
+def test_fetch_refuses_non_lan_or_malformed_peer_urls(tmp_path, url):
+    with pytest.raises(hf.FetchError, match="home network"):
+        hf.fetch(url, "qh:" + "1" * 32, tmp_path / "c", min_free=0)
+
+
+def test_fetch_host_header_has_the_real_port_without_explicit_port(tmp_path):
+    seen = {}
+
+    class Conn:
+        def __init__(self, host, port, timeout=0):
+            seen["port"] = port
+
+        def request(self, method, path, headers=None):
+            seen["host"] = headers["Host"]
+            raise OSError("stop")
+
+        def close(self):
+            pass
+
+    with pytest.raises(hf.FetchError):
+        hf.fetch("http://192.168.1.5/", "qh:" + "1" * 32, tmp_path / "c", connect=Conn, min_free=0)
+    assert seen == {"port": 80, "host": "192.168.1.5:80"}

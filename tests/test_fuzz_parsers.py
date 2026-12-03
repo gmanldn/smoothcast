@@ -229,5 +229,39 @@ class ChapterNumberFuzz(unittest.TestCase):
         chapters.source_to_stream(position, start)
 
 
+class NumericFieldFuzz(unittest.TestCase):
+    """Config/status numbers may be huge ints, NaN, inf or bool (recurring bug class)."""
+
+    @FUZZ
+    @given(HUGE_NUMBERS, HUGE_NUMBERS)
+    def test_device_presets_drop_any_number_without_raising(self, bitrate, volume):
+        import device_presets
+        out = device_presets.clean({"bitrate_kbps": bitrate, "volume": volume})
+        self.assertLessEqual(set(out), {"bitrate_kbps", "volume"})
+
+    @FUZZ
+    @given(HUGE_NUMBERS | st.booleans(), HUGE_NUMBERS | st.booleans())
+    def test_activity_percent_is_none_or_bounded(self, received, size):
+        import activity_feed
+        pct = activity_feed._pct(received, size)
+        self.assertTrue(pct is None or 0 <= pct <= 100)
+
+    @FUZZ
+    @given(st.sampled_from(["seek", "volume"]), JSON_VALUES, JSON_VALUES)
+    def test_receipt_postconditions_never_raise(self, action, arg, observed):
+        import command_receipt
+        key = "position" if action == "seek" else "volume"
+        self.assertIsInstance(command_receipt.satisfied(action, arg, {key: observed}), bool)
+
+    @FUZZ
+    @given(HUGE_NUMBERS, HUGE_NUMBERS)
+    def test_bookmark_clean_skips_any_number_without_raising(self, position, created):
+        import bookmarks
+        good = {"fingerprint": "a" * 64, "name": "n", "media": "m", "position": 1, "created": 2}
+        bad = dict(good, position=position, created=created)
+        out = bookmarks.clean([bad, good])
+        self.assertIn(good | {"position": 1.0, "created": 2.0}, out)
+
+
 if __name__ == "__main__":
     unittest.main()

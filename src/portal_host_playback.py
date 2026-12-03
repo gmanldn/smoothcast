@@ -121,7 +121,7 @@ def apply(w, payload: dict) -> dict:
 
 
 def _save(w) -> None:
-    from cast_widgets import save_config
+    from config_persistence import save_config
     save_config(w.cfg)
     button = getattr(w, "menu_button", None)
     if button is not None:
@@ -147,7 +147,7 @@ def _bookmark_change(w, op: str, payload: dict) -> None:
             raise PlaybackChoiceError("Enter a bookmark name and use a valid playback position.")
         try:
             w.cfg["bookmarks"] = bookmarks.add(_value(w.cfg, "bookmarks"), digest, name,
-                                               pathlib.Path(path).name, float(position), time.time())
+                                               pathlib.Path(path).name, position, time.time())  # bookmarks validates; float() overflows on huge ints
         except ValueError as exc:
             raise PlaybackChoiceError("Enter a bookmark name and use a valid playback position.") from exc
         _save(w)
@@ -180,6 +180,8 @@ def _save_playlist(w, folder: object, name: object) -> str:
         raise PlaybackChoiceError(f"{name} already exists there; choose another name.")
     try:
         playlist_control.save_playlist(target, list(w.queue))
+    except playlist_control.PlaylistError as exc:
+        raise PlaybackChoiceError(str(exc)) from exc
     except OSError as exc:
         raise PlaybackChoiceError(f"Could not save the playlist ({exc.strerror or 'denied'}).") from exc
     return name

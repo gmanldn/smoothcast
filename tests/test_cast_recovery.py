@@ -114,6 +114,7 @@ def test_timeout_rejection_and_uncertain_acknowledgement_are_distinguished():
     (None, None, 0.0), (-5, None, 0.0), (float("nan"), 100, 0.0), (float("inf"), 100, 0.0),
     ("12", 100, 0.0), (True, 100, 0.0), (50, 100, 50.0), (500, 100, 100.0), (500, None, 500.0),
     (500, float("nan"), 500.0), (500, -1, 500.0), (0, 100, 0.0),
+    (10**400, 100, 0.0), (-10**400, 100, 0.0), (500, 10**400, 500.0), (500, float("inf"), 500.0),
 ])
 def test_position_is_always_safe(position, duration, expected):
     assert cr.safe_position(position, duration) == expected

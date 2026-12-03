@@ -222,10 +222,19 @@ def election_majority(config: VoterConfig, request: VoteRequest,
             or request.term < 1 or request.last_log_term > request.term
             or not isinstance(request.candidate, str) or request.candidate not in config.voters):
         return False
-    voters = {voter for voter, granted in persisted_grants
-              if voter in config.voters and granted == request
-              and all(type(n) is int for n in (granted.config_epoch, granted.term,
-                                                granted.last_log_term, granted.last_log_index))}
+    voters: set[str] = set()
+    for entry in persisted_grants:
+        # A malformed entry is evidence of nothing: ignore it (never counted)
+        # rather than letting it abort the election tally.
+        if type(entry) is not tuple or len(entry) != 2:
+            continue
+        voter, granted = entry
+        if (isinstance(voter, str) and voter in config.voters
+                and type(granted) is VoteRequest and granted == request
+                and all(type(n) is int for n in (
+                    granted.config_epoch, granted.term,
+                    granted.last_log_term, granted.last_log_index))):
+            voters.add(voter)
     return len(voters) > len(config.voters) // 2
 
 

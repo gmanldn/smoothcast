@@ -252,6 +252,30 @@ Developers can rerun the isolated check after installing `build`, `wheel`,
 and a current `setuptools`: `python3 scripts/ci/verify_installed_artifact.py`.
 No graphical application is opened.
 
+## Install-state database: route inventory (#821)
+
+The per-install SQLite store (`src/install_store.py`, database
+`install-state.sqlite3`) is created by `install_store.initialize()` under the
+owning user's identity, never by a privileged installer process. This table
+records what the code does **today**; it is an inventory, not acceptance.
+
+| Route | Payload | Initialization boundary today | Install-time hook |
+|---|---|---|---|
+| Linux source setup (`setup/linuxsetup.sh`) | `.venv` plus checkout, host Python `sqlite3` | First application launch (off the GTK thread, `cast_control._initialize_install_store`) | none; planned headless call after setup succeeds |
+| macOS source setup (`setup/macsetup.sh`) | `.venv` plus checkout, Homebrew Python `sqlite3` | First application launch | none; planned headless call after setup succeeds |
+| Windows source setup (`setup/winsetup.bat`) | MSYS2 UCRT64 Python `sqlite3` | First application launch | none; planned headless call after setup succeeds |
+| Managed refresh / update (`setup/managed_activation.py`) | Release generation under `releases/` | Activation success records the build via `record_successful_activation` | existing activation journal; rollback must keep the restored build recorded |
+| Frozen payload (`packaging/SmoothCast.spec`, DMG, MSI, Flatpak) | PyInstaller bundle with `sqlite3` and `_sqlite3` collected | First launch of the owning user (DMG drag-copy, Flatpak and machine-wide MSI cannot run user code at install) | none; first launch is the documented exception |
+
+Open work, not yet done: pinned SQLite amalgamation with checksum and
+statically linked binding, ELF/Mach-O/PE dependency inspection of each
+artifact, install-time hooks for the source routes, and upgrade, repair,
+rollback and uninstall fixtures. Until then the frozen payloads use the
+stdlib `sqlite3` that PyInstaller collects, which is **UNVERIFIED** as
+statically linked. Ordinary removal preserves the per-user state directory;
+`smoothcast` activity clearing (`install_store.clear_activity`) is the existing
+user-facing purge.
+
 ## What this does **not** establish yet
 
 The dependency bootstrap, smoke checks and OS shortcut creation are automated,

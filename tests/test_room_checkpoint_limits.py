@@ -1,4 +1,6 @@
 """Headless regressions for damaged and oversized room checkpoints."""
+import json
+import os
 import sys
 
 import pytest
@@ -52,3 +54,38 @@ def test_writer_consumes_at_most_limit_plus_one(tmp_path, monkeypatch):
 
     with pytest.raises(ValueError, match="checkpoint limit"):
         rc.write_checkpoint(tmp_path / "room.json", items())
+
+
+def test_every_truncated_checkpoint_is_reported_not_partially_restored(tmp_path):
+    media = tmp_path / "a.mp3"
+    media.write_bytes(b"x")
+    path = tmp_path / "room.json"
+    rc.write_checkpoint(path, [str(media)])
+    raw = path.read_bytes()
+    cut = tmp_path / "cut.json"
+    for size in range(len(raw) - 1):  # the final byte is only a trailing newline/brace slack
+        cut.write_bytes(raw[:size])
+        result = rc.load_checkpoint(cut)
+        assert result.items == () or result.error is None and size >= len(raw.rstrip())
+
+
+def test_malformed_display_names_are_ignored(tmp_path):
+    media = tmp_path / "a.mp3"
+    media.write_bytes(b"x")
+    path = tmp_path / "room.json"
+    path.write_text(json.dumps({"schema_version": 1, "items": [str(media)],
+                                "display_names": {str(media): ["not", "text"]}}))
+    result = rc.load_checkpoint(path)
+    assert result.items == (str(media),) and result.display_names == ()
+
+
+def test_failed_atomic_replace_keeps_previous_checkpoint(tmp_path, monkeypatch):
+    path = tmp_path / "room.json"
+    rc.write_checkpoint(path, [])
+    old = path.read_bytes()
+    monkeypatch.setattr(os, "replace", lambda *a, **k: (_ for _ in ()).throw(OSError("boom")))
+    with pytest.raises(OSError):
+        rc.write_checkpoint(path, [str(tmp_path / "b.mp3")])
+    monkeypatch.undo()
+    assert path.read_bytes() == old
+    assert rc.load_checkpoint(path).error is None

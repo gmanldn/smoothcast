@@ -84,6 +84,7 @@
               "house_pin_enabled",
               "idle_join_slate",
               "keep_streaming",
+              "language_overrides",
               "loop",
               "loop_all",
               "music_autogain",
@@ -288,7 +289,10 @@
           "op": {
             "enum": [
               "remove",
-              "sign_out_all"
+              "sign_out_all",
+              "lock",
+              "unlock",
+              "status"
             ],
             "type": "string"
           },
@@ -311,6 +315,58 @@
         },
         "required": [
           "name"
+        ],
+        "type": "object"
+      },
+      "StateImport": {
+        "additionalProperties": false,
+        "properties": {
+          "apply": {
+            "description": "false (default) is a dry run",
+            "type": "boolean"
+          },
+          "data": {
+            "description": "base64 of the export file",
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "jellyfin",
+              "plex",
+              "kodi"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "data"
+        ],
+        "type": "object"
+      },
+      "UploadAnnounce": {
+        "properties": {
+          "files": {
+            "items": {
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "queue": {
+                  "type": "boolean"
+                },
+                "size": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "files"
         ],
         "type": "object"
       },
@@ -433,7 +489,7 @@
             "csrf": []
           }
         ],
-        "summary": "Transport and queue commands (play_pause, stop, seek, volume, next, previous, queue_play, queue_remove, queue_move, queue_next, queue_clear, queue_vote, queue_add_key)",
+        "summary": "Transport and queue commands (play_pause, stop, seek, volume, next, previous, queue_play, queue_remove, queue_move, queue_next, queue_clear, queue_vote, queue_add_key, play_key)",
         "tags": [
           "room"
         ]
@@ -621,6 +677,50 @@
           }
         ],
         "summary": "Download queue, history, rooms and preferences as plain files (host only, no secrets)",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/api/import": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StateImport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "csrf": []
+          }
+        ],
+        "summary": "Dry-run or apply a Jellyfin, Plex or Kodi watched-state export (host only)",
         "tags": [
           "settings"
         ]
@@ -2218,7 +2318,7 @@
             "csrf": []
           }
         ],
-        "summary": "Start the one-click update (host only)",
+        "summary": "Start the one-click update, or stash a dirty checkout and update (host only)",
         "tags": [
           "room"
         ]
@@ -2263,6 +2363,84 @@
           }
         ],
         "summary": "Start a resumable upload",
+        "tags": [
+          "uploads"
+        ]
+      }
+    },
+    "/api/uploads/announce": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UploadAnnounce"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "csrf": []
+          }
+        ],
+        "summary": "Announce a browser file batch before its bytes upload",
+        "tags": [
+          "uploads"
+        ]
+      }
+    },
+    "/api/uploads/target": {
+      "post": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "csrf": []
+          }
+        ],
+        "summary": "Pick the receiver an upload will cast to",
         "tags": [
           "uploads"
         ]

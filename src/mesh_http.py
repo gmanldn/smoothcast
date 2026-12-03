@@ -14,6 +14,7 @@ from collections.abc import Callable
 from concurrent.futures import Future
 import http.client
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import sys
 import threading
 import time
 
@@ -28,6 +29,10 @@ SERVE_TIMEOUT_S = 3.0
 MAX_CONCURRENT = 16
 MAX_INBOUND_PENDING = 8
 MAX_INBOUND_PROBE_PENDING = 4
+# One peer may hold at most half of each inbound lane, so a slow or hostile peer cannot
+# consume the admission every other peer needs (#1230).
+MAX_INBOUND_PER_PEER = MAX_INBOUND_PENDING // 2
+MAX_INBOUND_PROBE_PER_PEER = MAX_INBOUND_PROBE_PENDING // 2
 CLIENT_WORKERS = 4
 MAX_CLIENT_PENDING = 2 * CLIENT_WORKERS
 PROBE_WORKERS = 2
@@ -63,6 +68,12 @@ class _Server(ThreadingHTTPServer):
             self._connection_slots.release()
             raise
 
+    def handle_error(self, request, client_address):
+        """Peers that vanish mid-exchange are routine on a LAN: no stderr traceback."""
+        if isinstance(sys.exc_info()[1], OSError):
+            return
+        super().handle_error(request, client_address)
+
     def _reject_busy(self, request) -> None:
         """Tell an unadmitted client to retry, without starting a worker."""
         try:
@@ -91,6 +102,8 @@ class HttpRpc:
         # when its HTTP waiter has already timed out.
         self._inbound_slots = threading.BoundedSemaphore(MAX_INBOUND_PENDING)
         self._inbound_probe_slots = threading.BoundedSemaphore(MAX_INBOUND_PROBE_PENDING)
+        self._peer_lock = threading.Lock()
+        self._peer_pending: dict[tuple[bool, str], int] = {}
         self._client_slots = threading.BoundedSemaphore(MAX_CLIENT_PENDING)
         self._probe_slots = threading.BoundedSemaphore(MAX_PROBE_PENDING)
         self._client_lock = threading.Lock()
@@ -129,13 +142,18 @@ class HttpRpc:
                 source = self.client_address[0]
                 if self.path != PATH or not mesh_model.is_lan_address(source):
                     return self._reply(403)
-                try:
-                    length = int(self.headers.get("Content-Length", ""))
-                except ValueError:
+                raw_length = (self.headers.get("Content-Length") or "").strip()
+                # Strict ASCII digits: int() would also take "+4", "1_0" or a signed value.
+                if not (raw_length.isascii() and raw_length.isdigit()):
                     return self._reply(400)
-                if not 0 <= length <= MAX_RPC_BYTES:
+                length = int(raw_length)
+                if length > MAX_RPC_BYTES:
                     return self._reply(413)
-                payload = self.rfile.read(length)
+                try:
+                    payload = self.rfile.read(length)
+                except OSError:  # slow or reset sender: drop quietly, no traceback
+                    self.close_connection = True
+                    return None
                 if len(payload) != length:
                     return self._reply(400)
                 try:
@@ -174,9 +192,25 @@ class HttpRpc:
         # only selects a bounded lane, never grants permission.
         probe = payload.startswith(_PROBE_PREFIXES)
         slots = self._inbound_probe_slots if probe else self._inbound_slots
-        if not slots.acquire(blocking=False):
-            raise _InboundBusy()
+        peer_key = (probe, source)
+        cap = MAX_INBOUND_PROBE_PER_PEER if probe else MAX_INBOUND_PER_PEER
+        with self._peer_lock:
+            if self._peer_pending.get(peer_key, 0) >= cap:
+                raise _InboundBusy()
+            if not slots.acquire(blocking=False):
+                raise _InboundBusy()
+            self._peer_pending[peer_key] = self._peer_pending.get(peer_key, 0) + 1
         done = threading.Event()
+
+        def release_slot() -> None:
+            with self._peer_lock:
+                left = self._peer_pending.get(peer_key, 0) - 1
+                if left > 0:
+                    self._peer_pending[peer_key] = left
+                else:
+                    self._peer_pending.pop(peer_key, None)
+            slots.release()
+
         box: list[bytes | None] = []
         queued_at = time.monotonic()
         deadline = queued_at + SERVE_TIMEOUT_S
@@ -194,7 +228,7 @@ class HttpRpc:
             except Exception:  # noqa: BLE001 - handler failure becomes an empty reply
                 box.append(None)
             finally:
-                slots.release()
+                release_slot()
                 done.set()
 
         try:
@@ -204,7 +238,7 @@ class HttpRpc:
             else:
                 self._loop.call_soon_threadsafe(run)
         except Exception:  # noqa: BLE001 - release inbound capacity, then preserve the scheduling failure
-            slots.release()
+            release_slot()
             raise
         if not done.wait(max(0.0, deadline - time.monotonic())):
             return None
@@ -246,7 +280,8 @@ class HttpRpc:
                 callback: Callable[[bytes | None, str | None], None],
                 timeout: float = 3.0) -> None:
         host, _, port = address.partition(":")
-        if not port.isdigit() or not mesh_model.is_lan_address(host):
+        if (not (port.isascii() and port.isdigit()) or not 0 < int(port) < 65536
+                or not mesh_model.is_lan_address(host)):
             self._post_result(callback, None, "unreachable")
             return
         # ThreadPoolExecutor caps running tasks, not its pending queue.

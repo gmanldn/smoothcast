@@ -53,7 +53,7 @@ def log_stall(stall: jank_watchdog.Stall) -> None:
     """
     where = " <- ".join(stall.stack[:8]) or "stack unavailable"
     try:
-        error_log.log(f"Main-loop stall {stall.lag_ms:.0f} ms: {where}")
+        error_log.log(f"Main-loop stall {stall.lag_ms:.0f} ms: {where}", code="ui.main_loop_stall")
     except Exception:  # noqa: BLE001 - logging must never break the monitor it reports on
         pass
     stall_diagnostics.dump(tag=f"main-loop stall {stall.lag_ms:.0f} ms")

@@ -271,3 +271,13 @@ def test_search_worker_scope_cancels_queued_expiry_and_releases_owner(monkeypatc
     p.wb._search_answer(peer, {"t": "search_cancel", "id": third})
     runtime.finish_next()
     assert third_job["done"].is_set()
+
+
+@pytest.mark.parametrize("kind", [[], {}, ["offer"], {"a": 1}, 7, None, True, 1.5])
+def test_non_text_message_type_is_refused_without_raising(kind):
+    """An unhashable ``t`` must not blow up the ``in frozenset`` test (#588)."""
+    p = pair()
+    body = {"hello": p.hb.hello.wire(), "node": HOST, "boot": BOOT_H,
+            "target": WORK, "target_boot": BOOT_W, "msg": {"v": 1, "t": kind}}
+    assert p.net.nodes[WORK](ADDR[HOST], body) is None
+    assert p.started == []

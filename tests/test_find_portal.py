@@ -121,6 +121,31 @@ def test_queue_add_key_over_http_validates_key_and_requires_session():
         harness.close()
 
 
+def test_play_key_over_http_validates_key_and_routes_through_the_receipt():
+    harness = RoomHarness(count=1)
+    try:
+        key = "qh:" + "a" * 32
+        body = {"action": "play_key", "key": key}
+        status, _, _ = harness.request("POST", "/api/action", body)
+        assert status in (401, 403)
+        guest = harness.login("Alice")
+        for bad in ("../etc/passwd", "qh:short", 5, None, "qh:" + "G" * 32):
+            status, _, _ = guest.action({"action": "play_key", "key": bad})
+            assert status == 400, bad
+        for missing in ({}, {"queue_revision": 0}, {"queue_command_id": "kq-play-1"}):
+            status, _, _ = guest.action({**body, **missing})
+            assert status == 400, missing
+        command = {**body, "queue_revision": 0, "queue_command_id": "kq-play-1"}
+        status, reply, _ = guest.action(command)
+        assert status == 202
+        assert harness.calls[-1][0] == "play_key" and harness.calls[-1][1]["key"] == key
+        status, replay, _ = guest.action(command)
+        assert status == 202 and replay == reply
+        assert [action for action, _ in harness.calls].count("play_key") == 1
+    finally:
+        harness.close()
+
+
 def test_add_button_is_enabled_for_any_online_copy_and_disabled_when_all_are_offline():
     html = page()
     assert 'if(!(it.copies||[]).some(c=>c.online)){add.disabled=true;add.title="Its computer is offline"}' in html
@@ -258,3 +283,19 @@ def test_magnets_are_copyable_without_acquisition_worker():
     assert 'navigator.clipboard.writeText(link.value)' in html
     assert "no qualified download worker available" in html
     assert 'link.select()' in html
+
+
+def test_find_play_button_sends_play_key_and_shows_server_message():
+    html = page()
+    assert 'play.textContent="Play"' in html
+    assert 'action:"play_key",key:it.id' in html
+    assert 'feedback.textContent=err.message||"Could not play media. Retry."' in html
+    assert 'a.append(play,add)' in html
+    assert 'if(!(it.copies||[]).some(c=>c.online)){play.disabled=true' in html
+
+
+def test_activity_describes_and_classifies_play_key():
+    html = page()
+    assert 'play_key:"played"+q+" from search"' in html
+    # Not a queue_ action, so the Playback filter (not Queue) matches it.
+    assert 'a.startsWith("queue_")' in html

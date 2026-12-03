@@ -23,6 +23,8 @@ _INSTALL = {
               "aria2c": "run 'winget install aria2.aria2'",
               "ffprobe": "run 'winget install Gyan.FFmpeg' (it provides ffprobe)"},
 }
+_MAX_MISSING = 8
+_MAX_NAME = 80
 _PLATFORM = "supported platform (Linux, macOS or Windows)"
 _PLATFORM_HELP = "link acquisition is not qualified on this operating system; use Linux, macOS or Windows"
 _LAUNCHER_HELP = "run 'smoothcast --link-check --setup' to install and attack-test the bundled bubblewrap launcher (needs the 'bubblewrap' package); it covers YouTube only, because BitTorrent peers cannot be filtered through it, so magnets also need your own torrent-capable launcher in SMOOTHCAST_LINK_SANDBOX that passes 'smoothcast --link-check --qualify'"
@@ -36,7 +38,7 @@ def _launcher_help(system: str) -> str:
 
 
 def _platform(name: str | None) -> str:
-    name = name or sys.platform
+    name = name if isinstance(name, str) and name else sys.platform
     if name.startswith(("win", "cygwin")):
         return "win32"
     if name.startswith("darwin"):
@@ -49,10 +51,23 @@ def _platform(name: str | None) -> str:
 def rows(readiness: dict, *, running: dict | None = None, platform: str | None = None) -> list[dict]:
     """One row per provider; ``running`` is the live room's ``LinkJobs.capabilities()``."""
     system = _platform(platform)
+    running = running if isinstance(running, dict) else None
     out = []
     for kind in ("youtube", "magnet"):
-        info = readiness.get(kind, {})
-        missing = list(info.get("missing", ()))
+        info = readiness.get(kind) if isinstance(readiness, dict) else None
+        info = info if isinstance(info, dict) else {}
+        raw_missing = info.get("missing", ())
+        if isinstance(raw_missing, str):
+            raw_missing = (raw_missing,)
+        elif not isinstance(raw_missing, (list, tuple, set, frozenset)):
+            raw_missing = ()
+        # Names come from readiness facts: keep them short plain strings only.
+        missing = []
+        for name in list(raw_missing)[:_MAX_MISSING]:
+            if isinstance(name, str) and name.strip():
+                name = " ".join(name.split())[:_MAX_NAME]
+                if name not in missing:
+                    missing.append(name)
         if system == "unsupported" and _PLATFORM not in missing:
             missing.append(_PLATFORM)
         enabled = bool(info.get("enabled_by_owner"))
