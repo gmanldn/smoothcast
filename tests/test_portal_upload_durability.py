@@ -349,3 +349,20 @@ def test_coalesced_checkpoint_cuts_fsyncs_with_identical_bytes(tmp_path, monkeyp
         print(f"\n[568 bench] per-chunk: {base_syncs} fsyncs {base_wall:.2f}s wall "
               f"{base_cpu:.2f}s cpu; coalesced: {fast_syncs} fsyncs {fast_wall:.2f}s wall "
               f"{fast_cpu:.2f}s cpu")
+
+
+def test_duplicate_and_overlapping_chunks_are_rejected_without_changing_bytes(upload):
+    manager, _ = upload
+    upload_id = manager.create("owner", "film.mkv", 8)["id"]
+    first = manager.append("owner", upload_id, "bytes 0-3/8", 4, BytesIO(b"abcd"))
+    for rng, body in (("bytes 0-3/8", b"WXYZ"),      # duplicate replay
+                      ("bytes 2-5/8", b"ZZZZ"),      # overlap
+                      ("bytes 6-7/8", b"QQ")):       # gap
+        with pytest.raises(portal_uploads.UploadError) as err:
+            manager.append("owner", upload_id, rng, len(body), BytesIO(body))
+        assert err.value.status == 409
+    final = manager.append("owner", upload_id, "bytes 4-7/8", 4, BytesIO(b"efgh"))
+    assert (first["received"], final["received"], final["complete"]) == (4, 8, True)
+    assert final["committed"] <= final["received"]  # volatile until finalize
+    done = manager.finalize("owner", upload_id)
+    assert done[0].read_bytes() == b"abcdefgh"
