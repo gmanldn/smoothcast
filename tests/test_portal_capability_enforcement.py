@@ -75,3 +75,54 @@ def test_mesh_routes_enforce_the_declared_mesh_read_capability(rig, path, monkey
 def test_mesh_routes_still_refuse_anonymous_callers(rig, path):
     status, _body, _ = rig.request("GET", path)
     assert status == 401
+
+
+SCREEN_UPDATE_ROUTES = [
+    ("GET", "/api/screens", "room:read"),
+    ("GET", "/api/screens/abcdef01/poll", "room:read"),
+    ("POST", "/api/screens", "room:write"),
+    ("POST", "/api/screens/abcdef01/command", "room:write"),
+    ("POST", "/api/screens/abcdef01/report", "room:write"),
+    ("DELETE", "/api/screens/abcdef01", "room:write"),
+    ("GET", "/api/media/item1", "media:read"),
+    ("GET", "/api/update", "room:read"),
+    ("POST", "/api/update", "room:write"),
+]
+
+
+def test_screens_and_update_declare_the_capabilities_under_test():
+    for method, path, cap in SCREEN_UPDATE_ROUTES:
+        assert api_spec.required_capability(path, method) == cap, (method, path)
+
+
+@pytest.mark.parametrize("method,path,cap", SCREEN_UPDATE_ROUTES)
+def test_screens_and_update_enforce_their_declared_capability(rig, monkeypatch, method, path, cap):
+    token, csrf, _ = rig.server.create_session("Guest", is_host=False)
+    monkeypatch.setattr(type(rig.server), "participant_capabilities",
+                        lambda self, pid, *, host=False: {"room:read", "room:write", "media:read"} - {cap})
+    rig.calls.clear()
+    status, body, _ = rig.request(method, path, {} if method == "POST" else None,
+                                  cookie=f"{_cookie_name(rig)}={token}",
+                                  csrf=csrf if method != "GET" else None,
+                                  origin=f"http://{rig.host}")
+    assert status == 403, (method, path, status, body[:120])
+    assert json.loads(body).get("code") == "portal.missing_capability"
+    assert rig.calls == []
+
+
+@pytest.mark.parametrize("method,path,cap", SCREEN_UPDATE_ROUTES)
+def test_screens_and_update_refuse_anonymous_callers(rig, method, path, cap):
+    status, _body, _ = rig.request(method, path, {} if method == "POST" else None,
+                                   origin=f"http://{rig.host}")
+    assert status in (401, 403)
+
+
+@pytest.mark.parametrize("method,path,cap", SCREEN_UPDATE_ROUTES)
+def test_screens_and_update_admit_a_fully_capable_session(rig, method, path, cap):
+    token, csrf, _ = rig.server.create_session("Host", is_host=True)
+    status, body, _ = rig.request(method, path, {} if method == "POST" else None,
+                                  cookie=f"{_cookie_name(rig)}={token}",
+                                  csrf=csrf if method != "GET" else None,
+                                  origin=f"http://{rig.host}")
+    code = json.loads(body).get("code") if body[:1] == b"{" else None
+    assert code != "portal.missing_capability", (method, path, status)
