@@ -54,3 +54,43 @@ def test_dead_encoder_is_unhealthy_and_restarted_after_backoff():
     assert sup.tick() == {"encoder": supervisor.RUNNING}
     assert owner.proc is not first
     sup.stop("encoder")
+
+
+import os
+import signal
+import time
+
+import pytest
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="PDEATHSIG is Linux-only")
+def test_sigkilled_supervisor_does_not_orphan_its_child(tmp_path):
+    pidfile = tmp_path / "child.pid"
+    code = (
+        "import subprocess, sys, time\n"
+        "from encoder_supervised import die_with_parent\n"
+        "c = subprocess.Popen(['sleep', '60'], preexec_fn=die_with_parent)\n"
+        f"open({str(pidfile)!r}, 'w').write(str(c.pid))\n"
+        "time.sleep(60)\n")
+    src = os.path.dirname(os.path.abspath(__import__("encoder_supervised").__file__))
+    sup = subprocess.Popen([sys.executable, "-c", code], env={**os.environ, "PYTHONPATH": src})
+    try:
+        deadline = time.time() + 10
+        while not (pidfile.exists() and pidfile.read_text()) and time.time() < deadline:
+            time.sleep(0.05)
+        child = int(pidfile.read_text())
+        os.kill(sup.pid, signal.SIGKILL)
+        sup.wait(timeout=5)
+        deadline = time.time() + 5
+        while time.time() < deadline:
+            try:
+                state = open(f"/proc/{child}/stat").read().rsplit(")", 1)[1].split()[0]
+            except FileNotFoundError:
+                state = "gone"
+            if state in ("gone", "Z"):
+                break
+            time.sleep(0.05)
+        assert state in ("gone", "Z"), "child survived its SIGKILLed supervisor"
+    finally:
+        if sup.poll() is None:
+            sup.kill()

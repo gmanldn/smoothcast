@@ -8,8 +8,25 @@ is reaped (terminate, then kill) so no orphan ffmpeg survives a supervised stop.
 """
 from __future__ import annotations
 
+import ctypes
+import signal
 import subprocess
+import sys
 from typing import Any, Callable
+
+
+def die_with_parent() -> None:
+    """``preexec_fn`` for the encoder child: SIGKILL it if its parent dies (Linux).
+
+    A SIGKILLed supervisor cannot run stop(), so the kernel reaps the child
+    instead. No-op where prctl(PR_SET_PDEATHSIG) is unavailable.
+    """
+    if not sys.platform.startswith("linux"):
+        return
+    try:
+        ctypes.CDLL(None, use_errno=True).prctl(1, int(signal.SIGKILL), 0, 0, 0)
+    except (OSError, AttributeError):
+        pass
 
 
 class EncoderSupervised:
