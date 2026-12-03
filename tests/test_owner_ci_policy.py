@@ -86,12 +86,20 @@ class OwnerCIPolicyTests(unittest.TestCase):
         self.assertNotIn("smoothcast-ci]", lane)
         self.assertIn("cache: pip", hosted)
         self.assertIn("cache-dependency-path: pyproject.toml", hosted)
-        self.assertIn("if: runner.os != 'Linux'", hosted)
         self.assertIn("--durations=25 -n auto", hosted)
         self.assertIn("github.ref == 'refs/heads/develop'", lane)
         self.assertIn("nice -n 15 python -m pytest", lane)
         self.assertIn("--durations=25 -n 2", lane)
         self.assertNotIn("-n auto", lane)
+
+    def test_portable_regression_lane_uses_actions_python_without_gtk(self):
+        text = workflow("develop-regressions.yml")
+        portable = text.split("\n  portable:\n", 1)[1].split("\n  selfhosted:\n", 1)[0]
+        python_setup = portable.split("actions/setup-python@", 1)[1].split("      - ", 1)[0]
+        self.assertNotIn("if:", python_setup)
+        self.assertIn("python-version: '3.13'", python_setup)
+        self.assertNotIn("install_gtk_import_deps.py", portable)
+        self.assertNotIn("--system-site-packages", portable)
 
     def test_fast_public_checks_cache_dependencies_and_ignore_prose_only(self):
         portal = workflow("portal-security.yml")

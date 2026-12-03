@@ -134,9 +134,10 @@ import in its own step, so a machine without GTK can never silently report GTK t
 
 ## Optional isolated public GTK lane
 
-Hosted Linux provisions native GTK. The optional extra full GTK lane is disabled
-by default. Enable it only with a dedicated, disposable, isolated public CI
-worker carrying the `smoothcast-public-isolated` label. Never register a
+The required hosted regression suite uses Python 3.13 without PyGObject on
+Linux, macOS and Windows. The optional full GTK lane is disabled by default.
+Enable it only with a dedicated, disposable, isolated public CI worker carrying
+the `smoothcast-public-isolated` label. Never register a
 private development runner with this public repository, or share its host
 account, credentials, home directory or caches. Event filters alone are not
 a security boundary.
