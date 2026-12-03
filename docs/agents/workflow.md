@@ -17,6 +17,9 @@ owner-controlled.
    disjoint; excess slots idle instead of sharing another lane. One unknown-scope
    discovery lane may be assigned if capacity remains; establish a concrete scope
    before editing. `agent.py fleet` previews all 40 slots once.
+   The open-issue ranking inputs share a 10-second single-flight snapshot in
+   the Git common directory; refresh contention waits at most 20 seconds.
+   Claims, pending PRs and shipment fences remain live, never cached.
    This is advisory: live claims plus an explicit issue or `--files` win.
    `start --files a,b` without an issue number claims the best-ranked ready
    ticket whose predicted files intersect `a,b`; if none does it claims nothing,
