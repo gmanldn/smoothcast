@@ -392,6 +392,28 @@ HOST_CONTROLS: dict[str, HostControl] = {
         "kind": "boolean", "default": False,
         "apply_timing": "Applies to the next scheduled update.",
     },
+    "lower_ffmpeg_priority": {
+        "group": "Picture and delivery",
+        "title": "Run FFmpeg at lower priority",
+        "description": "On by default. Keeps the computer responsive while converting video.",
+        "kind": "boolean", "web_only": True, "default": True,
+        "apply_timing": "Applies to the next encoder start.",
+    },
+    "cache_cap_mb": {
+        "group": "Picture and delivery",
+        "title": "Conversion scratch limit (MB)",
+        "description": "Largest scratch space one DLNA conversion may use. 0 means unlimited.",
+        "kind": "number", "web_only": True, "default": 8192,
+        "min": 0.0, "max": 1000000.0, "step": 256.0, "integer": True,
+        "apply_timing": "Applies to the next conversion.",
+    },
+    "jank_watchdog": {
+        "group": "Playback alerts",
+        "title": "Log interface stalls",
+        "description": "Off by default. Records when the main loop stalls, for diagnostics bundles.",
+        "kind": "boolean", "web_only": True, "default": False,
+        "apply_timing": "Applies on the next launch.",
+    },
 }
 
 # Desktop Preferences that cannot cross the browser boundary because they name a
