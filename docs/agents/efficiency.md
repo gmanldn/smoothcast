@@ -97,26 +97,11 @@ ledger or qualification evidence; reopen history and repeated slices do not
 establish duplicate work. Pair with the usage report below.
 
 `python3 scripts/ci/usage_report.py --input usage.jsonl [--cohort A]
-[--baseline B] [--json]`
-aggregates explicitly supplied redacted JSONL usage records offline (full
-schema in the script docstring). `input_tokens` is the provider-billed input
-total including any cache categories; cache and reasoning fields are
-informational subsets, never added again (no double counting).
-Missing values report as unavailable (`null` with a count), never zero;
-invalid records exit 2 with the line number. KPI: total billed tokens across
-**all** attempts / unique `completed` tickets; failed and abandoned attempts
-stay in spend. Outcomes also report `first_pass_acceptance_rate` (issues with
-exactly one attempt, completed) and `rework_rate` (issues with several
-attempts) over supplied issues; both are `null` with no records.
-A/B protocol: pair issues of similar acceptance size, same model and
-verification gates; report sample size, median, distribution and costs per
-currency. Initial targets (not claims): -50% billed tokens/ticket, -65%
-initial context, -80% repeated reads, -75% redundant output.
-
-A smaller file or quieter log does not prove an equal token reduction. **Do
-not** add logging proxies, persistent token collectors, new app dependencies,
-user credential routing or background telemetry. Keep desktop tests headless per
-[testing](testing.md).
+[--baseline B] [--json]` aggregates supplied redacted JSONL usage records
+offline (schema in its docstring): billed tokens across **all** attempts per
+unique `completed` ticket, missing values reported as unavailable, never zero.
+Details and the A/B protocol:
+[COORDINATION](../COORDINATION.md#usage-report-details).
 
 ## Why the root file stays small
 
