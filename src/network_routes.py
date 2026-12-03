@@ -208,10 +208,16 @@ def interface_name(
     elif os_name == "Darwin":
         command = ["route", "-n", "get", receiver]
     elif os_name == "Windows":
-        if _valid_source(source) != source:
-            return None  # never embed anything but a validated IPv4 literal
+        family = "IPv4"
+        literal = _valid_source(source)
+        if literal is None:
+            host = receiver_url_host(source)  # global/ULA IPv6 only (#210)
+            literal = host.strip("[]") if host and host.startswith("[") else None
+            family = "IPv6"
+        if literal != source:
+            return None  # never embed anything but a validated IP literal
         command = ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
-                   f"(Get-NetIPAddress -AddressFamily IPv4 -IPAddress '{source}').InterfaceAlias"]
+                   f"(Get-NetIPAddress -AddressFamily {family} -IPAddress '{source}').InterfaceAlias"]
     else:
         return None
     try:
