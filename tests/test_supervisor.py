@@ -300,7 +300,11 @@ def test_hung_start_is_bounded_and_late_start_is_stopped():
     fake.gate.set()  # the abandoned start now completes
     assert fake.stopped.wait(2)
     assert fake.running is False and fake.stops == 1
-    assert s._services["portal"].late_starts == 1
+    entry = s._services["portal"]
+    deadline = time.monotonic() + 2
+    while entry.start_inflight and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert entry.late_starts == 1
 
 
 def test_no_second_start_while_abandoned_start_in_flight():
