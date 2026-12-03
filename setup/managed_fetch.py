@@ -30,15 +30,20 @@ _SHA = re.compile(r"[0-9a-f]{40}")
 _BAD_SIGNATURE = {"invalid", "malformed_signature"}
 
 
+_CACHE: dict[str, tuple[str, bytes]] = {}   # url -> (etag, body); a 304 answer is free of the API limit
+_CACHE_MAX = 32
+
+
 class FetchError(RuntimeError):
     """The archive could not be fetched, bounded or verified."""
 
 
-def _open(url: str, opener, accept: str, timeout: float):
+def _open(url: str, opener, accept: str, timeout: float, etag: str = ""):
     if not url.startswith("https://") or url.split("/")[2] not in HOSTS:
         raise FetchError("refusing a URL outside the official hosts")
     request = urllib.request.Request(url, headers={
-        "Accept": accept, "User-Agent": "smoothcast-updater", "X-GitHub-Api-Version": "2022-11-28"})
+        "Accept": accept, "User-Agent": "smoothcast-updater", "X-GitHub-Api-Version": "2022-11-28",
+        **({"If-None-Match": etag} if etag else {})})
     try:
         return (opener or urllib.request.urlopen)(request, timeout=timeout)
     except OSError as exc:
@@ -46,10 +51,26 @@ def _open(url: str, opener, accept: str, timeout: float):
 
 
 def _json(url: str, opener, timeout: float = 15.0):
-    with _open(url, opener, "application/vnd.github+json", timeout) as response:
+    cached = _CACHE.get(url)
+    try:
+        response = _open(url, opener, "application/vnd.github+json", timeout, cached[0] if cached else "")
+    except FetchError as exc:
+        if cached and getattr(exc.__cause__, "code", None) == 304:
+            raw = cached[1]
+            return _decode(raw)
+        raise
+    with response:
         raw = response.read(MAX_JSON + 1)
+        etag = (getattr(response, "headers", None) or {}).get("ETag") or ""
     if len(raw) > MAX_JSON:
         raise FetchError("API answer too large")
+    data = _decode(raw)
+    if etag and len(_CACHE) < _CACHE_MAX:
+        _CACHE[url] = (etag, raw)
+    return data
+
+
+def _decode(raw: bytes):
     try:
         data = json.loads(raw)
     except ValueError as exc:
