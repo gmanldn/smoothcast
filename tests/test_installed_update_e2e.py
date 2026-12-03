@@ -19,7 +19,6 @@ import stat
 import subprocess
 import sys
 import tarfile
-import urllib.request
 from pathlib import Path
 
 import pytest
@@ -204,7 +203,7 @@ def _stage_generation(root: Path, sha: str, files: dict[str, bytes], tmp: Path) 
 @pytest.fixture
 def world(tmp_path, monkeypatch, decoy):
     web = FakeWeb()
-    monkeypatch.setattr(urllib.request, "urlopen", web)       # the only network door
+    monkeypatch.setattr(managed_fetch, "default_open", web)    # the only network door
     monkeypatch.setattr(managed_probe, "default_probe", lambda *a, **k: True)  # no GTK/ffmpeg
     root = tmp_path / "installed"
     root.mkdir(mode=0o700)
