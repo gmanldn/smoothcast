@@ -159,6 +159,44 @@ def subtitle_smoke_checks(root: Path, name: str = "subtitle-smoke") -> list[tupl
     ]
 
 
+def upload_recovery_smoke_checks(root: Path, name: str = "upload-recovery-smoke") -> list[tuple[str, str, bool, str]]:
+    """Headless interrupted-upload restart recovery; fake disk, no GUI, display or receiver."""
+    sys.path.insert(0, str(ROOT / "src"))
+    from io import BytesIO
+    from types import SimpleNamespace
+    import portal_uploads
+    root.mkdir(parents=True, exist_ok=True)
+    disk = lambda _path: SimpleNamespace(free=10 * 1024**3)  # noqa: E731 - fake free space
+    owner = "o" * 43
+    saved = portal_uploads.CHECKPOINT_BYTES
+    portal_uploads.CHECKPOINT_BYTES = 3  # make the first chunk durable
+    try:
+        first = portal_uploads.UploadManager(root / "uploads", disk_usage=disk)
+        upload_id = first.create(owner, "resume.mkv", 6, queue_only=True)["id"]
+        first.append(owner, upload_id, "bytes 0-2/6", 3, BytesIO(b"abc"))
+        del first  # process loss: no close(), no clean shutdown
+        second = portal_uploads.UploadManager(root / "uploads", disk_usage=disk)
+    finally:
+        portal_uploads.CHECKPOINT_BYTES = saved
+    try:
+        state = second.status(owner, upload_id)
+    except portal_uploads.UploadError as exc:
+        return [(name, "interrupted upload survives restart at its committed offset", False, str(exc))]
+    resumed = state["committed"] == 3 and not state["complete"]
+    try:
+        second.append(owner, upload_id, "bytes 5-5/6", 1, BytesIO(b"f"))
+        skipped = "accepted a skipped offset"
+    except portal_uploads.UploadError as exc:
+        skipped = "" if exc.status == 409 else f"status {exc.status}"
+    finally:
+        second.close()
+    return [
+        (name, "interrupted upload survives restart at its committed offset, not complete", resumed,
+         f"committed={state['committed']} complete={state['complete']}"),
+        (name, "resumed upload refuses a skipped byte offset", not skipped, skipped),
+    ]
+
+
 def run_scenario(name: str) -> tuple[int, list[tuple[str, str, bool, str]]]:
     scratch = Path(tempfile.mkdtemp(prefix="smoothcast-guicheck-"))
     demo = name in ("demo-journey", "demo-journey-keys", "demo-failed-receiver")
