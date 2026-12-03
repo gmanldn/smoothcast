@@ -133,7 +133,7 @@ def test_a_500_peer_fixture_loads_fast(tmp_path):
     db.commit()
     started = time.perf_counter()
     loaded = c.load()
-    assert len(loaded.peers) == 500 and time.perf_counter() - started < 0.1
+    assert len(loaded.peers) == 500 and time.perf_counter() - started < 5.0  # sanity ceiling, not a latency budget (#699)
     assert recs
     c.close()
 

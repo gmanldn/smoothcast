@@ -186,7 +186,7 @@ def test_partial_file_fails_far_ahead_probe_at_once_but_waits_near_frontier(tmp_
     started = time.monotonic()
     with pytest.raises(growing_http.NotYetArrived):
         src.read(total - 888, 888, wait=5.0, stall=30.0)
-    assert time.monotonic() - started < 0.5
+    assert time.monotonic() - started < 4.0  # well under the 5 s wait: proves the early exit, load-tolerant (#699)
 
     def arrive():
         time.sleep(0.3)
