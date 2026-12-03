@@ -1129,6 +1129,7 @@ def create_issue(title: str, labels: str = "P1") -> int:
 def cmd_start(a: argparse.Namespace) -> int:
     """Pick or resume a ticket with a fresh private checkout and durable context."""
     git("fetch", "-q", "origin", "develop")
+    sync_owner_quietly()
     if getattr(a, "new", ""):
         if a.number is not None:
             raise SystemExit("start --new creates its own issue; do not also give a number")
@@ -1243,7 +1244,7 @@ def _start_ticket(a: argparse.Namespace, number: int) -> int:
         else:
             target = worktree_pool() / f"smoothcast-issue-{number}-{uuid.uuid4().hex[:8]}"
             branch = f"sc/issue-{number}-{uuid.uuid4().hex[:10]}"
-            run = subprocess.run(["git", "worktree", "add", "-b", branch, str(target), "origin/develop"],
+            run = subprocess.run(["git", "worktree", "add", "--no-track", "-b", branch, str(target), "origin/develop"],
                                  cwd=ROOT, capture_output=True, text=True)
             if run.returncode:
                 raise RuntimeError((run.stderr or run.stdout).strip()[:500])
@@ -2584,6 +2585,7 @@ def cmd_ship(a: argparse.Namespace) -> int:
     if refusal := primary_checkout_refusal():
         print(refusal)
         return 2
+    sync_owner_quietly()
     task = private_task()
     if task is not None and git("branch", "--show-current").strip() != task.get("branch"):
         print("refusing to ship: switch to this ticket's private branch/worktree")
@@ -2976,6 +2978,7 @@ def cmd_done(a: argparse.Namespace) -> int:
 
 def cmd_finish(a: argparse.Namespace) -> int:
     """Durable, retry-safe ticket handover; closure only with explicit evidence."""
+    sync_owner_quietly()
     task = private_task()
     # 'finish' is an ownership-sensitive lifecycle operation. Standalone
     # historical evidence is still supported via the explicit 'done' command.
@@ -3494,6 +3497,84 @@ def sync_owner_checkout(owner: Path, remote_ref: str = "origin/develop") -> str:
     return "owner develop fast-forwarded" if not done.returncode else "owner develop fast-forward failed; left alone"
 
 
+def sync_owner_quietly(*, verbose: bool = False) -> str:
+    """Best-effort ``sync_owner_checkout`` of the owner's develop (#2961).
+
+    Uses the already fetched ``origin/develop`` (callers fetch first) and keeps
+    every guard of ``sync_owner_checkout``. Never raises and never changes a
+    lifecycle result. Set ``SMOOTHCAST_NO_OWNER_SYNC=1`` to disable.
+    """
+    if os.environ.get("SMOOTHCAST_NO_OWNER_SYNC"):
+        return "owner sync disabled"
+    try:
+        owner = owner_checkout()
+        if owner is None:
+            return "no owner checkout found"
+        note = sync_owner_checkout(owner)
+    except (OSError, subprocess.SubprocessError, SystemExit) as exc:
+        return f"owner checkout sync skipped ({type(exc).__name__})"
+    if verbose or note == "owner develop fast-forwarded":
+        print(f"note: {note}")
+    return note
+
+
+def cmd_sync(_a: argparse.Namespace) -> int:
+    """Fetch origin/develop and fast-forward the owner's clean develop."""
+    git("fetch", "-q", "origin", "develop")
+    print(sync_owner_quietly(verbose=True))
+    return 0
+
+
+TIDY_PROTECTED = ("develop", "main", "release/", "backup", "owner-wip")
+
+
+def cmd_tidy(a: argparse.Namespace) -> int:
+    """Dry-run by default: unset origin/develop upstreams and drop merged ticket branches.
+
+    Touches only local ``sc/issue-*`` branches. A branch is deleted only when its
+    tip is an ancestor of ``origin/develop`` and it is checked out in no worktree.
+    """
+    apply = bool(getattr(a, "apply", False))
+    git("fetch", "-q", "origin", "develop", check=False)
+    remote = "origin/develop"
+    if subprocess.run(["git", "rev-parse", "--verify", "-q", remote], cwd=ROOT,
+                      capture_output=True).returncode:
+        print("origin/develop is unavailable; nothing to tidy")
+        return 2
+    checked_out = set()
+    for block in git("worktree", "list", "--porcelain").split("\n\n"):
+        for line in block.splitlines():
+            if line.startswith("branch refs/heads/"):
+                checked_out.add(line.split("refs/heads/", 1)[1])
+    rows = git("for-each-ref", "--format=%(refname:short)\t%(objectname)\t%(upstream:short)",
+               "refs/heads/sc/issue-*").splitlines()
+    unset: list[str] = []
+    delete: list[str] = []
+    for row in rows:
+        name, tip, upstream = (row.split("\t") + ["", ""])[:3]
+        if not name.startswith("sc/issue-") or name.startswith(TIDY_PROTECTED):
+            continue
+        merged = subprocess.run(["git", "merge-base", "--is-ancestor", tip, remote],
+                                cwd=ROOT, capture_output=True).returncode == 0
+        if merged and name not in checked_out:
+            delete.append(name)
+        elif upstream == remote:
+            unset.append(name)
+    verb = ("", "") if apply else ("would ", "")
+    for name in delete:
+        if apply:
+            subprocess.run(["git", "branch", "-D", "--", name], cwd=ROOT, capture_output=True, text=True)
+        print(f"{verb[0]}delete merged branch {name}")
+    for name in unset:
+        if apply:
+            subprocess.run(["git", "branch", "--unset-upstream", name], cwd=ROOT,
+                           capture_output=True, text=True)
+        print(f"{verb[0]}unset upstream {remote} on {name}")
+    print(f"tidy {'applied' if apply else 'dry-run'}: {len(delete)} merged branch(es) to delete, "
+          f"{len(unset)} upstream(s) to unset" + ("" if apply else "; rerun with --apply"))
+    return 0
+
+
 def reclaim_issue_worktrees(number: int) -> None:
     """Best-effort reclaim of one ticket's merged duplicate worktrees.
 
@@ -3857,6 +3938,10 @@ def build_parser() -> argparse.ArgumentParser:
     reconcile.add_argument("--close-tested", action="store_true",
                            help="close every finished candidate whose required tests passed in the green run")
     reconcile.set_defaults(fn=cmd_reconcile)
+    sub.add_parser("sync", help="fast-forward the owner's clean develop to origin/develop").set_defaults(fn=cmd_sync)
+    tidy = sub.add_parser("tidy", help="unset origin/develop upstreams on ticket branches; drop merged ones")
+    tidy.add_argument("--apply", action="store_true", help="make the changes (default is a dry run)")
+    tidy.set_defaults(fn=cmd_tidy)
     prune = sub.add_parser("prune", help="remove merged, clean agent worktrees; keep unmerged, dirty or leased ones")
     prune.add_argument("--dry-run", action="store_true",
                        help="report what would be reclaimed without removing anything")
