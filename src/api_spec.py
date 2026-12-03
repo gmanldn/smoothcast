@@ -116,6 +116,7 @@ PATHS: dict[str, dict] = {
                     csrf=True, method_body="PoolAction", tag="search")},
     "/api/network": {"get": _op("This computer's measured LAN link and discovered SmoothCast computers",
                                 tag="mesh")},
+    "/api/export": {"get": _op("Download queue, history, rooms and preferences as plain files (host only, no secrets)", tag="settings")},
     "/api/update": {"get": _op("One-click update availability (host only)"),
                     "post": _op("Start the one-click update (host only)", csrf=True)},
     "/api/browser-source/{id}/poll": {"get": _op(
@@ -205,6 +206,7 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str | None] = {
     ("/api/mesh/heartbeat", "get"): "mesh:read",
     ("/api/mesh/profiles", "get"): "mesh:read",
     ("/api/mesh/diagram.svg", "get"): "mesh:read",
+    ("/api/export", "get"): "room:host",
     ("/api/update", "get"): "room:read",
     ("/api/pool", "get"): "room:read",
     ("/api/network", "get"): "mesh:read",
