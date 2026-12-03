@@ -132,6 +132,11 @@ def _payload(action: str, value: object) -> dict:
         if not 0 <= position <= 24 * 60 * 60:
             raise CommandError(400, guest_messages.SEEK_OUT_OF_RANGE)
         return {"value": float(position)}
+    if action == "recover":
+        token = value.get("token")
+        if type(token) is not int or not 0 < token < 2**31:
+            raise CommandError(400, "Recovery token is invalid")
+        return {"token": token}
     if action == "volume":
         level = value.get("value")
         if isinstance(level, bool) or not isinstance(level, int) or not 0 <= level <= 100:
@@ -666,6 +671,11 @@ def run_mutation(controller: object, fence: CommandFence,
         else:
             message = (f"Audio timing {audio_delay.label(saved)} requested; the dashboard "
                        "will refresh with receiver state.")
+    elif action == "recover":
+        refused = controller._retry.web_recover(envelope.payload["token"])
+        if refused:
+            raise CommandError(409, refused, revision=revision)
+        message = "Recovery started; the dashboard will refresh with receiver state."
     elif action == "music_autogain":
         message = controller._portal_apply_music_autogain(envelope.payload["value"])
     else:

@@ -1048,7 +1048,7 @@ class _Handler(BaseHTTPRequestHandler):
             "preview_id", "can_preview",
             "can_delay_subtitles", "can_toggle_subtitles",
             "length_label", "media_size", "media_details", "media_kind",
-            "preparing", "cast_feedback", "library_copies",
+            "preparing", "cast_feedback", "cast_recovery", "library_copies",
             "can_stop", "can_play_pause", "audio_tracks", "selected_audio_track",
             "can_select_audio_track", "subtitle_tracks", "selected_subtitle_track",
             "can_select_subtitle_track", "picture", "picture_bounds",
