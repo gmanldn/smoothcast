@@ -46,7 +46,7 @@ GTK_RUNTIME = GTK_DEPENDENT | frozenset({
     "cast_settings", "cast_subtitle_files", "cli", "error_banner_ui", "gui_link_add",
     "idle_chrome", "interaction_benchmark", "jank_ui", "library_folders_ui", "mesh_heartbeat_ui",
     "mesh_ui", "mpris", "music_import_ui", "network_activity_ui", "peer_discovery_ui",
-    "picture_check", "playlist_ui", "portal_dispatch", "portal_upload_recovery",
+    "picture_check", "playlist_ui",
     "preferences_diagnose_ui", "preferences_link_ui", "preferences_picture_ui",
     "preferences_room_ui", "preferences_tracks_ui", "preferences_update_ui", "queue_selection",
     "selftest_hold", "text_fit", "update_button",
