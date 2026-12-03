@@ -111,12 +111,18 @@ def safe_position(position: float | None, duration: float | None = None) -> floa
     """Resume point: finite, non-negative, never past the end."""
     if isinstance(position, bool) or not isinstance(position, (int, float)):
         return 0.0
-    value = float(position)
+    try:
+        value = float(position)   # huge ints overflow here; treat like inf
+    except OverflowError:
+        return 0.0
     if not math.isfinite(value) or value < 0:
         return 0.0
-    if isinstance(duration, (int, float)) and not isinstance(duration, bool) \
-            and math.isfinite(duration) and duration > 0:
-        value = min(value, float(duration))
+    try:
+        if isinstance(duration, (int, float)) and not isinstance(duration, bool) \
+                and math.isfinite(duration) and duration > 0:
+            value = min(value, float(duration))
+    except OverflowError:  # unbounded duration: no end to clamp to
+        pass
     return value
 
 
