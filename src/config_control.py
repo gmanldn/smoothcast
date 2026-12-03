@@ -14,12 +14,12 @@ import math
 import os
 from pathlib import Path
 import shutil
-import tempfile
 import threading
 import time
 from collections.abc import Callable, Iterator
 import aspect_override
 import picture_adjustments
+import store
 import task_runtime
 
 import audio_delay
@@ -308,52 +308,16 @@ def _fsync_directory(path: Path) -> None:
         os.close(fd)
 
 
-def _replace_with_retry(src: Path, dst: Path) -> None:
-    """``os.replace`` that rides out a concurrent reader on Windows.
-
-    Windows refuses to replace a file another process has open without
-    FILE_SHARE_DELETE and raises PermissionError (WinError 5/32). Readers hold
-    the config only for microseconds, so a short bounded retry makes the
-    atomic swap succeed. POSIX never needs it, so it fails on the first try.
-    """
-    delay = 0.01
-    deadline = time.monotonic() + 10
-    while True:
-        try:
-            os.replace(src, dst)
-            return
-        except PermissionError:
-            if os.name != "nt" or time.monotonic() >= deadline:
-                raise
-            time.sleep(delay)
-            delay = min(delay * 2, 0.1)
-
-
 def _atomic_write(path: Path, cfg: dict) -> None:
-    # Deliberate Store exemption: config save merges only locally changed keys
-    # under its sidecar lock, protects unreadable/newer-schema files, and
-    # fsyncs the directory after replacement. Store does not yet provide that
-    # complete transaction contract.
+    # Deliberate Store framing exemption: config save merges only locally
+    # changed keys under its sidecar lock and protects unreadable/newer-schema
+    # files. The byte-level write is the shared store.replace_bytes (same-dir
+    # exclusive 0600 temp, fsync, Windows-safe rename); the directory fsync
+    # that orders the rename stays here.
     """Durably replace a config without sharing a temporary pathname."""
-    fd, tmp_name = tempfile.mkstemp(
-        prefix=f".{path.name}.", suffix=".tmp", dir=path.parent,
-    )
-    tmp = Path(tmp_name)
-    try:
-        if os.name != "nt":
-            os.fchmod(fd, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
-            json.dump(cfg, handle, indent=1, ensure_ascii=False, allow_nan=False)
-            handle.write("\n")
-            handle.flush()
-            os.fsync(handle.fileno())
-        _replace_with_retry(tmp, path)
-        _fsync_directory(path.parent)
-    finally:
-        try:
-            tmp.unlink()
-        except FileNotFoundError:
-            pass
+    payload = json.dumps(cfg, indent=1, ensure_ascii=False, allow_nan=False) + "\n"
+    store.replace_bytes(path, payload.encode("utf-8"))
+    _fsync_directory(path.parent)
 
 
 def _as_current_config(raw: dict | None, defaults: dict) -> dict:

@@ -188,3 +188,29 @@ def test_acquisition_defaults_migrate_legacy_flags_and_keep_new_admin_overrides(
     explicit = config_control.sanitise_config(
         {**old, "acquisition_defaults_applied": True}, defaults)
     assert all(explicit[k] is False for k in keys)
+
+
+def test_atomic_write_is_owner_only_durable_and_leaves_no_temp(tmp_path, monkeypatch):
+    target = tmp_path / "config.json"
+    target.write_text("{}", encoding="utf-8")
+    synced = []
+    monkeypatch.setattr(config_control, "_fsync_directory", lambda p: synced.append(p))
+    config_control._atomic_write(target, {"name": "café", "n": 1})
+    raw = target.read_bytes()
+    assert raw.endswith(b"\n") and b"\r" not in raw
+    assert json.loads(raw.decode("utf-8")) == {"name": "café", "n": 1}
+    assert "café".encode("utf-8") in raw  # ensure_ascii stays off
+    if config_control.os.name != "nt":
+        assert target.stat().st_mode & 0o777 == 0o600
+    assert synced == [tmp_path]
+    assert [p.name for p in tmp_path.iterdir()] == ["config.json"]
+
+
+def test_atomic_write_failure_keeps_old_config_and_leaves_no_temp(tmp_path):
+    import pytest
+    target = tmp_path / "config.json"
+    target.write_text('{"keep": true}', encoding="utf-8")
+    with pytest.raises(ValueError):
+        config_control._atomic_write(target, {"bad": float("nan")})
+    assert json.loads(target.read_text(encoding="utf-8")) == {"keep": True}
+    assert [p.name for p in tmp_path.iterdir()] == ["config.json"]
