@@ -67,6 +67,11 @@ def load_report(path: Path) -> list[tuple[str, str, str]]:
     cases = []
     for case in root.iter("testcase"):
         cls, name = case.get("classname"), case.get("name")
+        if name and not cls:
+            # A module-level skip or collection error is reported with no classname; keep
+            # it under its module so a required module that was skipped still fails the
+            # check, instead of rejecting the whole report.
+            cls, name = name, "<module>"
         if not cls or not name:
             raise EvidenceError("JUnit testcase has no identity")
         outcome = "passed"
