@@ -42,6 +42,8 @@ ISSUE_REPO = REPO
 TTL_MIN, TTL_MAX = 30, 180
 LEGACY_TTL = 45
 HOT_MINUTES = 45
+WORKER_SLOTS = 20
+WORKER_LOOKAHEAD = 3 * WORKER_SLOTS
 SKIP_LABELS = {"epic", "icebox", "needs-human", "needs-split"}
 TIER_SCORE = {"now": 300, "next": 200, "later": 100}
 PRIORITY_SCORE = {"P0": 150, "P1": 50, "P2": 20, "P3": 0}
@@ -861,9 +863,9 @@ def resumable_worktree(number: int, remote: str) -> tuple[Path, str] | None:
 
 
 def worker_order(candidates: list, slot: int) -> list:
-    """Prefer distinct scoped tickets for four explicitly numbered workers.
+    """Prefer distinct scoped tickets for explicitly numbered workers.
 
-    Only examine the top twelve ready candidates. Unknown scope cannot prove
+    Only examine a bounded window of ready candidates. Unknown scope cannot prove
     independence. The result is advisory; ordinary live lease checks still
     arbitrate all claims, including different worker snapshots.
     """
@@ -871,13 +873,13 @@ def worker_order(candidates: list, slot: int) -> list:
         return candidates
     independent = []
     used: set[str] = set()
-    for candidate in candidates[:12]:
+    for candidate in candidates[:WORKER_LOOKAHEAD]:
         files = lease_paths(candidate[3])
         if not files or files & used:
             continue
         independent.append(candidate)
         used.update(files)
-        if len(independent) == 4:
+        if len(independent) == WORKER_SLOTS:
             break
     if len(independent) < slot:
         return candidates
@@ -926,7 +928,7 @@ def cmd_start(a: argparse.Namespace) -> int:
         # Never fall through after an uncertain claim or with a custom scope.
         if not a.files:
             available = worker_order(available, getattr(a, "worker_slot", 1))
-        for candidate in available[:1 if a.files else 4]:
+        for candidate in available[:1 if a.files else WORKER_SLOTS]:
             a.retry_selection = False
             code = _start_ticket(a, candidate[1])
             if code != 3 or not a.retry_selection:
@@ -3348,8 +3350,8 @@ def build_parser() -> argparse.ArgumentParser:
     start.add_argument("--fresh", action="store_true",
                        help="fork a new worktree even when an unmerged one can be resumed")
     start.add_argument("--lane", default="", help="limit automatically chosen tickets to a subsystem")
-    start.add_argument("--worker-slot", type=int, choices=range(1, 5), default=1,
-                       help="prefer an independent ready ticket for worker 1–4")
+    start.add_argument("--worker-slot", type=int, choices=range(1, WORKER_SLOTS + 1), default=1,
+                       help=f"prefer an independent ready ticket for worker 1–{WORKER_SLOTS}")
     start.add_argument("--later", action="store_true")
     start.add_argument("--include-skipped", action="store_true")
     start.add_argument("--limit", type=int, default=1)

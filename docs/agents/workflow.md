@@ -11,9 +11,11 @@ owner-controlled.
 1. `python3 scripts/agent.py start [ISSUE]` claims the highest-ranked ready
    ticket: it creates a ticket branch and private worktree from the latest
    `origin/develop`, writes a scoped brief and records the lease. Never run
-   ticket implementation from the owner checkout. Four concurrent CLI workers
-   pass different `start --worker-slot 1`..`4` to prefer independent scopes;
-   that is advisory, and live claims plus an explicit issue or `--files` win.
+   ticket implementation from the owner checkout. Up to twenty concurrent CLI
+   workers pass different `start --worker-slot 1`..`20` to prefer independent
+   scopes within the top 60 ready candidates. This is advisory: live claims
+   plus an explicit issue or `--files` win. A definite contention may retry
+   up to 20 candidates from the same snapshot; uncertain claims stop.
 2. Keep the change small, stage **named files** and commit via
    `python3 scripts/agent.py ship --message "fix: concrete outcome (Refs #N)"`.
    **Lazy, risk-weighted CI**: skip optional checks that delay a coherent slice
