@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 import local_api
+import task_runtime
 
 Handler = Callable[[str, dict], Any]
 READ_TIMEOUT = 5.0
@@ -87,6 +88,7 @@ class LocalApiServer:
         self._sock: socket.socket | None = None
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
+        self._scope = task_runtime.shared().scope()
 
     def start(self) -> "LocalApiServer":
         parent = self.path.parent
@@ -106,12 +108,14 @@ class LocalApiServer:
             raise
         sock.settimeout(0.2)
         self._sock = sock
-        self._thread = threading.Thread(target=self._serve, name="local-api", daemon=True)
-        self._thread.start()
+        self._scope = task_runtime.shared().scope()
+        self._thread = task_runtime.shared().spawn_daemon(
+            "local-api", self._scope, lambda _scope: self._serve(), thread_name="local-api")
         return self
 
     def close(self) -> None:
         self._stop.set()
+        self._scope.cancel()
         if self._thread is not None:
             self._thread.join(timeout=2)
         if self._sock is not None:
@@ -134,7 +138,10 @@ class LocalApiServer:
                 # Transient (EMFILE, ENOBUFS, ECONNABORTED): keep serving (#2411).
                 self._stop.wait(0.1)
                 continue
-            threading.Thread(target=self._client, args=(conn,), daemon=True).start()
+            if task_runtime.shared().spawn_daemon(
+                    "local-api-client", self._scope, lambda _scope, c=conn: self._client(c),
+                    thread_name="local-api-client") is None:
+                conn.close()
 
     def _client(self, conn: socket.socket) -> None:
         with conn:
