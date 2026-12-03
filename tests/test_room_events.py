@@ -212,3 +212,47 @@ def test_remove_many_and_move_many_reject_bare_string_and_ignore_non_paths():
     assert store.snapshot().items == ("a", "b", "c")
     assert store.submit("rm3", "remove_many", [None, "b"])
     assert store.snapshot().items == ("a", "c")
+
+
+def _state(*items):
+    from room_events import QueueState
+    return QueueState(list(items), 0)
+
+
+@pytest.mark.parametrize("kind,data", [
+    ("removed", (-1,)), ("removed", (9,)), ("removed", (0, 9)), ("removed", (0, 0)),
+    ("removed", ()), ("removed", (True,)), ("moved", (0, 9)), ("moved", (0, -1)),
+    ("moved", (-1, 0)), ("moved", (0,)), ("added", "xy"), ("added", ("",)),
+    ("added", ()), ("replaced", "xy"), ("replaced", (1, 2)), ("cleared", (1,)),
+    ("bogus", ()),
+])
+def test_replay_rejects_malformed_journal_events_atomically(kind, data):
+    from room_events import Event, apply
+    state = _state("a", "b", "c")
+    with pytest.raises(ValueError):
+        apply(state, Event(1, kind, data))
+    assert state.items == ["a", "b", "c"] and state.revision == 0
+
+
+def test_replay_rejects_gap_duplicate_and_restart_sequence_numbers():
+    from room_events import Event
+    for events in ([Event(2, "cleared", ())],
+                   [Event(1, "added", ("a",)), Event(1, "added", ("b",))],
+                   [Event(1, "added", ("a",)), Event(3, "cleared", ())]):
+        with pytest.raises(ValueError):
+            replay(events)
+
+
+def test_restore_from_corrupt_journal_raises_instead_of_building_a_bad_store():
+    from room_events import Event
+    with pytest.raises(ValueError):
+        QueueStore.restore([Event(1, "added", ("a",)), Event(2, "removed", (5,))])
+
+
+@pytest.mark.parametrize("args", [(), (1,)])
+def test_missing_command_arguments_are_value_errors_and_not_remembered(args):
+    store = QueueStore(["a", "b"])
+    with pytest.raises(ValueError):
+        store.submit("c", "move_many" if args else "remove")
+    assert not store.has_command("c") and store.state.items == ["a", "b"]
+    assert store.state.revision == 1
