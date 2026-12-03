@@ -1376,3 +1376,26 @@ def test_exact_youtube_duration_uses_only_canonical_video_metadata(monkeypatch):
     assert provider.youtube_duration("abcdefghijk", lambda: False) == 90
     assert provider.youtube_duration("abcdefghijk", lambda: False) is None
     assert provider.youtube_duration("abcdefghijk", lambda: False) is None
+
+
+@pytest.mark.parametrize("component", [
+    b"a\x7fb.mp4", b"a\xc2\x85b.mp4", b"a\xe2\x80\xaeb.mp4", b"a\xe2\x80\x8bb.mp4",
+    b"\xef\xbb\xbfa.mp4", b"\xed\xa0\x80.mp4", b"\xff\xfe.mp4", b"CON .mp4", b"x" * 181 + b".mp4"])
+def test_torrent_component_rejects_hostile_names(component):
+    raw, digest, _ = _torrent(_info([{b"length": 8, b"path": [component]}]))
+    with pytest.raises(acquisition.LinkError):
+        acquisition.inspect_torrent(raw, digest)
+
+
+def test_torrent_rejects_unicode_equivalent_duplicate_names():
+    composed, decomposed = "café.mp4".encode(), "café.mp4".encode()
+    raw, digest, _ = _torrent(_info([{b"length": 8, b"path": [composed]},
+                                     {b"length": 8, b"path": [decomposed]}]))
+    with pytest.raises(acquisition.LinkError):
+        acquisition.inspect_torrent(raw, digest)
+
+
+def test_safe_media_rejects_nul_and_surrogate_paths(tmp_path):
+    for name in ("x\x00.mp4", "\ud800.mp4"):
+        with pytest.raises(acquisition.LinkError):
+            acquisition._safe_media(tmp_path, tmp_path / name)
