@@ -99,7 +99,7 @@ main{max-width:1120px;padding:clamp(12px,3vw,28px)}
 #findPanel #youtubeResults .queue-actions,#findPanel #magnetResults .queue-actions{flex:0 0 auto;flex-wrap:nowrap}
 #findPanel #youtubeResults .queue-actions button,#findPanel #magnetResults .queue-actions button{width:auto;min-height:40px;white-space:nowrap}
 @media(max-width:520px){#findPanel #youtubeResults .queue-item,#findPanel #magnetResults .queue-item{flex-wrap:wrap}#findPanel #youtubeResults .queue-actions,#findPanel #magnetResults .queue-actions{width:100%}}
-#findPanel .find-list .find-group-head{grid-column:1/-1;list-style:none;margin:var(--sc-space-sm) 0 0;font-weight:700;font-size:.9rem;letter-spacing:.02em;color:var(--muted)}
+#findPanel .find-list .find-group{grid-column:1/-1;list-style:none}#findPanel .find-list .find-group .find-list{display:grid;gap:var(--sc-space-sm);padding:0;margin:0}#findPanel .find-list .find-group-head{cursor:pointer;min-height:40px;display:flex;align-items:center;margin:var(--sc-space-sm) 0 0;font-weight:700;font-size:.9rem;letter-spacing:.02em;color:var(--muted)}
 #findPanel .find-availability{font-weight:650}
 #findPanel #youtubeResultsPanel{box-shadow:none;margin-top:var(--sc-space-md)}
 #findPanel #libraries{margin-top:var(--sc-space-lg)}

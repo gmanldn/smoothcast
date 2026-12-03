@@ -36,3 +36,10 @@ def test_search_results_use_compact_single_column_rows():
     html = portal._HTML
     assert "#findPanel #youtubeResults,#findPanel #magnetResults{grid-template-columns:1fr" in html
     assert 'add.textContent="Add to queue"' in html
+
+
+def test_groups_are_collapsible_details_with_persistent_state_and_seed_order():
+    html = portal._HTML
+    assert 'createElement("details")' in html and 'createElement("summary")' in html
+    assert "groupOpen" in html  # collapse state survives re-renders
+    assert "const seedRank=" in html  # fresh observed seeds first, unknown after
