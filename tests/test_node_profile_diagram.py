@@ -253,3 +253,11 @@ def test_long_link_label_is_clipped_with_full_title():
     ns = "{http://www.w3.org/2000/svg}"
     assert not [t.text for t in root.iter(ns + "text") if t.text and len(t.text) > 61]
     assert any(reason in (t.text or "") for t in root.iter(ns + "title"))
+
+
+def test_self_link_draws_no_zero_length_edge():
+    from mesh_diagram import render
+    from node_profile import Link, NodeProfile
+    a = NodeProfile("a", "A", "This device", "1", "linux", (), (), "", (), (), (), (Link("a", "node", True, "ok"),), "h")
+    root = ET.fromstring(render([a]))
+    assert not list(root.iter("{http://www.w3.org/2000/svg}line"))
