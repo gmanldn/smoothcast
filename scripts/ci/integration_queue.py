@@ -38,6 +38,10 @@ class Refused(RuntimeError):
     pass
 
 
+class StaleBase(Refused):
+    """A confirmed develop advance: safe to re-fetch and allocate again."""
+
+
 class LeaseLost(Refused):
     """Stop the entire sweep when coordinator ownership is uncertain."""
 
@@ -239,15 +243,19 @@ def integrate(number, apply, holder=None):
     if not apply:
         print(f"PR #{number}: candidate {candidate[:12]} (dry run)", flush=True)
         return True
-    if inspect(number)["headRefOid"] != head or refresh() != base:
-        raise Refused("PR/base changed before publication; retry next sweep")
+    if inspect(number)["headRefOid"] != head:
+        raise Refused("PR head changed before publication; preserve branch")
+    if refresh() != base:
+        raise StaleBase("develop advanced before publication")
     if candidate != head:
         # Object preparation and remote inspection may outlive the lease.
         require_lease(holder)
         git("push", f"--force-with-lease=refs/heads/{branch}:{head}",
             "origin", f"{candidate}:refs/heads/{branch}")
-    if inspect(number)["headRefOid"] != candidate or refresh() != base:
-        raise Refused("PR/base changed before merge; retry next sweep")
+    if inspect(number)["headRefOid"] != candidate:
+        raise Refused("PR head changed or publication not yet visible; preserve branch")
+    if refresh() != base:
+        raise StaleBase("develop advanced before merge")
     # No --auto or --admin: only this lane requests the immediate merge.
     # Pending mandatory checks retain this exact head for the next sweep.
     require_lease(holder)
@@ -259,7 +267,7 @@ def integrate(number, apply, holder=None):
             print(f"PR #{number}: merged (acknowledgement recovered)", flush=True)
             return True
         if current_base != base:
-            raise Refused("develop advanced during merge; retry on a fresh base")
+            raise StaleBase("develop advanced during merge")
         failed = required_check_failures(number, candidate)
         if failed:
             # Do not change the failed head or its handoff label. The next
@@ -384,6 +392,19 @@ def exclusive():
         yield  # OS releases lock on exit, including process crash.
 
 
+def integrate_with_retry(number, apply, holder=None):
+    """Retry only a confirmed base advance; never retry uncertain head or lease."""
+    for attempt in range(3):
+        try:
+            return integrate(number, apply, holder)
+        except StaleBase:
+            if not apply or attempt == 2 or pressure():
+                raise
+            print(f"PR #{number}: develop advanced; refreshing source and PATCH "
+                  f"(retry {attempt + 1}/2)", flush=True)
+    raise AssertionError("unreachable")
+
+
 def sweep(apply, limit, holder=None):
     rows = queue_numbers(_json(gh("pr", "list", "--base", "develop", "--state", "open",
                                   "--label", LABEL, "--limit", "100", "--json", "number")))
@@ -393,7 +414,7 @@ def sweep(apply, limit, holder=None):
             print(f"standing down between tickets: {reason}", flush=True)
             break
         try:
-            if not integrate(number, apply, holder):
+            if not integrate_with_retry(number, apply, holder):
                 break  # keep the allocated head stable while required checks run
         except LeaseLost:
             raise  # do not continue publishing other PRs after losing ownership
