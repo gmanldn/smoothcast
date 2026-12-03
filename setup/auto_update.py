@@ -764,13 +764,18 @@ def transfers_busy(roots, *, now: float | None = None, quiet_s: float = QUIET_S)
 
 def decide_flip(*, installed: bool, enabled: bool, running_commit: str | None, staged_commit: str | None,
                 primaries: int, playback: bool, handoff_ok: bool,
-                transfers: bool | None, qualified: bool = False) -> tuple[str, str]:
-    """Pure gate: (action, message). Actions: none | wait | start. Unknown facts fail closed.
+                transfers: bool | None, qualified: bool = False, restart_scope: object = None,
+                scope_against: str | None = None, pending_transaction: bool = False,
+                install_lock_held: bool = False) -> tuple[str, str]:
+    """Pure gate: (action, message). Actions: none | wait | start | settle. Unknown facts fail closed.
+
+    ``settle`` (#1976) activates a qualified candidate whose restart scope is exactly ``"none"`` against
+    the build that is running now, without any process action; it needs no primaries/playback facts.
+    Anything missing, malformed or contradictory falls through to the pre-existing decision unchanged.
 
     ``flip`` (automatic handoff of a running GUI) is no longer returned (#2438);
     ``run_once`` keeps handling it for the manual path and older callers.
     """
-    # The staged restart_scope is informational only until #1976; it never affects this decision.
     if not installed:
         return "none", "Not an installed build; it updates through its checkout."
     if not enabled:
@@ -783,6 +788,9 @@ def decide_flip(*, installed: bool, enabled: bool, running_commit: str | None, s
         return "wait", "Update staged; exact-SHA regression verdict is not green yet."
     if transfers is not False:
         return "wait", "Update staged; waiting for uploads or mesh transfers to finish."
+    if (restart_scope == "none" and running_commit and scope_against == running_commit
+            and pending_transaction is False and install_lock_held is False):
+        return "settle", f"Applying {staged_commit[:12]}; no restart is needed."
     if primaries == 0:
         return ("wait", "Update staged; playback state is unknown.") if playback else (
             "start", f"Installing {staged_commit[:12]}; nothing is running.")
