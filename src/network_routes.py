@@ -45,6 +45,9 @@ _VPN_INTERFACE = re.compile(
 _VIRTUAL_INTERFACE = re.compile(r"^(?:docker|br-|veth|virbr|vmnet|vboxnet|lo\b|vEthernet|cni|flannel|podman)", re.I)
 
 
+_LOOPBACK_INTERFACE = re.compile(r"^(?:lo\d*|loopback\b.*)$", re.I)
+
+
 def score_interfaces(names: list[str], route_iface: str | None = None) -> list[tuple[str, int]]:
     """Rank interface names best-first for LAN casting (#210). Pure.
 
@@ -54,7 +57,7 @@ def score_interfaces(names: list[str], route_iface: str | None = None) -> list[t
     def score(name: str) -> int:
         if route_iface and name == route_iface:
             return 100
-        if name.lower() == "lo" or name.lower().startswith("lo"):
+        if _LOOPBACK_INTERFACE.match(name):
             return 0
         if _VIRTUAL_INTERFACE.match(name):
             return 5
@@ -134,9 +137,13 @@ def receiver_url_host(value: str) -> str | None:
 def receiver_url(host: str, port: int, path: str = "") -> str | None:
     """``http://host:port/path`` for a receiver, IPv6-safe; None if unpublishable."""
     url_host = receiver_url_host(host)
-    if url_host is None or not 0 < int(port) < 65536:
+    try:
+        port_number = int(port)
+    except (TypeError, ValueError, OverflowError):
         return None
-    return f"http://{url_host}:{int(port)}/{path.lstrip('/')}"
+    if url_host is None or isinstance(port, bool) or not 0 < port_number < 65536:
+        return None
+    return f"http://{url_host}:{port_number}/{path.lstrip('/')}"
 
 
 def route_source(
