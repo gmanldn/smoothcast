@@ -63,7 +63,8 @@ def _replace(src: Path | str, dst: Path | str) -> None:
             delay = min(delay * 2, 0.1)
 
 
-def replace_bytes(path: Path | str, payload: bytes, *, durable: bool = True) -> None:
+def replace_bytes(path: Path | str, payload: bytes, *, durable: bool = True,
+                  before_replace: Callable[[], None] | None = None) -> None:
     """Atomically replace *path* with exact *payload* bytes, owner-only (#2163).
 
     For records that cannot use ``Store`` framing (exact bytes, compact ASCII
@@ -71,6 +72,8 @@ def replace_bytes(path: Path | str, payload: bytes, *, durable: bool = True) -> 
     byte is written (short writes retried), fsynced when *durable*, then renamed
     over the target. Raises ``OSError`` and leaves no temp file on failure.
     Directory durability stays with the caller, which owns its ordering.
+    *before_replace* runs after the data is durable and before the rename (a
+    crash-injection point); if it raises, the temp file is removed.
     """
     target = Path(path)
     fd, name = tempfile.mkstemp(prefix=f".{target.name}-", suffix=".tmp", dir=target.parent)
@@ -87,6 +90,8 @@ def replace_bytes(path: Path | str, payload: bytes, *, durable: bool = True) -> 
                 os.fsync(fd)
         finally:
             os.close(fd)
+        if before_replace is not None:
+            before_replace()
         _replace(name, target)
     except BaseException:  # noqa: BLE001 - remove the temp file, then re-raise unchanged
         try:
