@@ -74,6 +74,8 @@ class _Entry:
     last_error: str = ""
     stuck_attempts: int = 0
     tick_inflight: bool = False
+    stop_requested: bool = False
+    stop_generation: int = 0
     start_timeout: float = 10.0
     # True while an abandoned start() is still running on its helper thread; a
     # restart is held back until it finishes and has been stopped (#2815).
@@ -113,6 +115,10 @@ class Supervisor:
         self._services.pop(name, None)
 
     def start(self, name: str) -> str:
+        """Start the named service within its configured deadline."""
+        return self._start(name, self._services[name])
+
+    def _start(self, name: str, entry: _Entry, *, generation: int | None = None) -> str:
         """Start within ``start_timeout`` seconds (<= 0 means unbounded).
 
         A start that is still running at the deadline is abandoned: the service is
@@ -120,9 +126,11 @@ class Supervisor:
         rule: if the abandoned start() later returns normally, the service is stopped
         through its own ``stop()``, never left running unsupervised.
         """
-        entry = self._services[name]
-        if entry.start_inflight:
+        if entry.start_inflight or (entry.stop_requested and entry.state != STOPPED):
             return entry.state
+        if generation is not None and generation != entry.stop_generation:
+            return entry.state
+        entry.stop_requested = False
         if entry.start_timeout <= 0:
             try:
                 entry.service.start()
@@ -181,14 +189,18 @@ class Supervisor:
         entry.state, entry.last_error = FAILED, str(exc)[:200]
         entry.next_retry = self.clock() + min(self.backoff_cap, self.backoff_base * 2 ** entry.restarts)
 
-    def _retire(self, name: str, entry: _Entry) -> None:
+    def _retire(self, name: str, entry: _Entry, generation: int) -> None:
         """Stop an unhealthy/stuck instance; FAILED (retryable) on success, STUCK otherwise.
 
         STUCK is retried with backoff up to ``max_restarts`` times so a service whose
         stop() was merely slow can recover; a service that never stops stays STUCK
         (never started a second time) with ``stuck_attempts`` showing the retries.
         """
+        if generation != entry.stop_generation:
+            return
         finished, error = bounded(entry.service.stop, entry.hard, name=f"stop-unhealthy-{name}")
+        if generation != entry.stop_generation:
+            return
         if not finished or error is not None:
             entry.state = STUCK
             detail = (f"stop timed out after {entry.hard:g}s" if not finished
@@ -202,11 +214,16 @@ class Supervisor:
         self._fail(entry, entry.last_error or "health probe failed")
 
     def _tick_one(self, name: str, entry: _Entry) -> None:
+        generation = entry.stop_generation
+        if entry.stop_requested:
+            return
         if entry.state == RUNNING:
             verdict: list[bool] = []
             finished, error = bounded(
                 lambda e=entry: verdict.append(bool(e.service.healthy())),
                 entry.graceful, name=f"probe-{name}")
+            if generation != entry.stop_generation:
+                return
             ok = finished and error is None and bool(verdict and verdict[0])
             if not finished:
                 entry.last_error = f"health probe timed out after {entry.graceful:g}s"
@@ -218,14 +235,14 @@ class Supervisor:
                 entry.restarts = 0
             if not ok:
                 # Retire the failed instance before a later restart (see _retire).
-                self._retire(name, entry)
+                self._retire(name, entry, generation)
         elif (entry.state == STUCK and entry.stuck_attempts <= entry.max_restarts
               and self.clock() >= entry.next_retry):
-            self._retire(name, entry)
+            self._retire(name, entry, generation)
         elif (entry.state == FAILED and entry.restarts < entry.max_restarts
               and not entry.start_inflight and self.clock() >= entry.next_retry):
             entry.restarts += 1
-            self.start(name)
+            self._start(name, entry, generation=generation)
 
     def tick(self) -> dict[str, str]:
         """Probe running services and restart failed ones whose backoff has elapsed.
@@ -271,14 +288,19 @@ class Supervisor:
         return self.states()
 
     def stop(self, name: str) -> str:
-        """Stop within ``hard`` seconds; a service still stopping after that is abandoned."""
+        """Stop within ``hard`` seconds and report incomplete shutdown as STUCK."""
         entry = self._services[name]
+        entry.stop_requested = True
+        entry.stop_generation += 1
         finished, error = bounded(entry.service.stop, entry.hard, name=f"stop-{name}")
-        if error is not None:
-            entry.last_error = str(error)[:200]
-        entry.state = STOPPED if finished else STUCK
-        if finished:
+        if finished and error is None:
+            entry.state = STOPPED
             entry.stuck_attempts = 0
+            entry.last_error = ""
+        else:
+            entry.state = STUCK
+            entry.last_error = (str(error)[:200] if error is not None
+                                else f"stop timed out after {entry.hard:g}s")
         return entry.state
 
     def stop_all(self) -> dict[str, str]:

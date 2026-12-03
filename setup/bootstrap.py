@@ -604,7 +604,8 @@ def initialize_install_state(python: Path | str, env: dict[str, str] | None = No
     try:
         result = subprocess.run([str(python), "-c", INSTALL_STATE_INIT, str(ROOT / "src")],
                                 env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-                                text=True, timeout=60, check=False)
+                                text=True, encoding="utf-8", errors="replace",
+                                timeout=60, check=False)
     except (OSError, subprocess.SubprocessError) as exc:
         say(f"Install state not initialized ({exc}); first launch will create it.")
         return False

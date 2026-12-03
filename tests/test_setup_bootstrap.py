@@ -150,7 +150,8 @@ class SetupContractTests(unittest.TestCase):
         self.assertNotIn("\n) {\n", source)
         self.assertIn("& $python $entry @Forward", source)
         batch = (ROOT / "SmoothCast.bat").read_text(encoding="utf-8")
-        self.assertIn("-Launch %*", batch)
+        # Web-first (#2156) inserts the optional %SC_WEB% flag before the forwards.
+        self.assertIn("-Launch %SC_WEB% %*", batch)
         self.assertIn('set "SC_EXIT=%errorlevel%"', batch)
         self.assertIn("exit /b %SC_EXIT%", batch)
         self.assertIn("pause", batch)

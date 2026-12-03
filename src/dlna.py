@@ -39,6 +39,7 @@ import audio_copy
 import audio_delay
 import audio_downmix
 import cache_policy
+import store
 import paths
 import process_priority
 import video_policy
@@ -988,7 +989,8 @@ def prepared_or_build(media, *, suffix: str, scratch_dir: Path, muxer: str,
     if not _is_complete_entry(built):
         raise DlnaError("DLNA preparation produced no output")
     try:
-        os.replace(built, cached)
+        # Cache entry, not state: no fsync, and a failed publish keeps the build (#2819).
+        store.promote_file(built, cached, durable=False, keep_source=True)
         result = cached
     except OSError:
         result = built

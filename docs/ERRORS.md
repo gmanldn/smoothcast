@@ -321,6 +321,15 @@ Codes are never translated. See [UX copy](UX_COPY.md) for the voice.
   1. No action is needed.
   2. Restart SmoothCast if the services still look stale.
 
+<a id="errors-runtime-supervisor"></a>
+## `runtime.supervisor`
+
+- Severity: info; retryable: yes
+- Message: SmoothCast could not register a background service for supervision. The service itself keeps running.
+- Try:
+  1. No action is needed.
+  2. Use Copy diagnostics and include it in a bug report if it keeps happening.
+
 <a id="errors-runtime-shutdown-slow"></a>
 ## `runtime.shutdown_slow`
 

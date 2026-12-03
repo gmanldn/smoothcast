@@ -179,6 +179,18 @@ UNMIGRATED_REASONS = {
     "link_acquisition.py": "sandboxed worker with its own link_egress policy (#588)",
     "mesh_service.py": "inbound qualified-worker service on the trusted mesh; opens no outbound URL (audited #2890)",
 }
+# Fetch families the opener regex cannot see (no urlopen/HTTPConnection in the module) and the
+# updater under setup/, which has its own official-host allow-list. Every file must exist.
+FAMILY_REASONS = {
+    "src/art_source.py": "artwork: derives local image sources only; it never opens a URL or socket (audited #2890)",
+    "src/update_release_notes.py": "release notes: parses the local CHANGELOG.md, never the network (audited #2890)",
+    "src/mesh_file_wire.py": "only imports http.client.HTTPResponse for parsing a peer reply; the connection is opened by egress-gated mesh_files/mesh_library (audited #2890)",
+    "src/tracker_book.py": "tracker lists are fetched by an injected fetch() through the qualified link egress launcher (link_egress public-only proxy, hops re-checked per connection)",
+    "src/link_egress.py": "link acquisition: public-only CONNECT proxy resolves the name itself, requires every answer public, connects to the checked IP and re-checks each new connection including redirect hops; egress.py reuses its is_public_address",
+    "setup/managed_fetch.py": "updater: https and the two official GitHub hosts only (official_url), every redirect hop re-checked by _OfficialRedirects (#2890)",
+    "setup/bootstrap.py": "one-shot developer/installer bootstrap, not a user-directed runtime fetcher: fixed Homebrew URL verified against a pinned SHA-256, and fixed msys2 release URLs from the GitHub API checked against the published .sha256 (no user-supplied URL; audited #2890)",
+    "setup/auto_update.py": "updater verdict fetch: routed through managed_fetch.default_open, official hosts only (#2890)",
+}
 MIGRATED = {"house_fetch.py", "mesh_files.py", "mesh_library.py", "lan_guard.py", "mesh_model.py", "link_egress.py"}
 
 
@@ -207,3 +219,17 @@ def test_dlna_renderer_hosts_are_strict_rfc1918():
         dlna._url("https://192.168.1.20/d.xml")
     with pytest.raises(dlna.DlnaError):
         dlna._url("http://192.168.1.20/d.xml", expected_host="192.168.1.21")
+
+
+def test_family_reasons_point_at_real_files_and_updater_is_guarded():
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent
+    for rel, reason in FAMILY_REASONS.items():
+        assert (root / rel).is_file(), rel
+        assert len(reason) > 20
+    for rel in ("setup/managed_fetch.py", "setup/auto_update.py"):
+        text = (root / rel).read_text(encoding="utf-8")
+        assert "urllib.request.urlopen(" not in text, f"{rel} must use the guarded opener"
+    setup_openers = {p.name for p in (root / "setup").glob("*.py")
+                     if "urlopen(" in p.read_text(encoding="utf-8")} - {"bootstrap.py"}
+    assert not setup_openers, f"setup modules opening URLs need the official-host guard: {sorted(setup_openers)}"

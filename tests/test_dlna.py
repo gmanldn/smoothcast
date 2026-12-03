@@ -1000,6 +1000,13 @@ class DlnaPreparedReuseTests(unittest.TestCase):
     def published(self):
         return [p for p in self.cache.iterdir() if ".staging" not in p.name]
 
+    def test_failed_publish_keeps_the_built_file(self):
+        with mock.patch.object(dlna.store, "_replace", side_effect=OSError("denied")):
+            result = self.build()
+        self.assertTrue(Path(result).is_file())
+        self.assertEqual(Path(result).read_bytes(), b"prepared output")
+        self.assertEqual(self.published(), [])
+
     def test_replay_reuses_a_completed_preparation(self):
         first = self.build()
         second = self.build()

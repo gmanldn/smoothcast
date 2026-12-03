@@ -93,3 +93,12 @@ def test_replace_bytes_mode_applied_and_failure_leaves_no_temp(tmp_path):
         store.replace_bytes(target, b"other", mode=0o755, before_replace=boom)
     assert target.read_bytes() == b"#!/bin/sh\n"
     assert [p.name for p in tmp_path.iterdir()] == ["launcher"]
+
+
+def test_promote_keep_source_leaves_partial_on_failure(tmp_path, monkeypatch):
+    src, dst = tmp_path / "a.part", tmp_path / "a"
+    src.write_bytes(b"x")
+    monkeypatch.setattr(store, "_replace", lambda *_a, **_k: (_ for _ in ()).throw(OSError("no")))
+    with pytest.raises(OSError):
+        store.promote_file(src, dst, durable=False, keep_source=True)
+    assert src.read_bytes() == b"x" and not dst.exists()
