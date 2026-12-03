@@ -7,19 +7,16 @@ import threading
 from typing import Callable, Protocol
 
 import command_trace
+import owner_loop
 from portal_errors import PortalRequestError
 
-# Tests and headless portal readers can import the dispatcher without GTK.
-# The test harness may inject a fake here; real GTK is loaded only for writes.
+# Tests may inject a fake GLib here. Otherwise the owner's installed loop
+# (GLib on the desktop, OwnerLoop headless) schedules writes: no GTK import.
 GLib = None
 
 
 def _glib():
-    global GLib
-    if GLib is None:
-        from gi.repository import GLib as gtk_glib
-        GLib = gtk_glib
-    return GLib
+    return GLib if GLib is not None else owner_loop
 
 
 class OwnerScheduler(Protocol):

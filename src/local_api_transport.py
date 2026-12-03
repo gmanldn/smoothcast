@@ -17,7 +17,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from src import local_api
+import local_api
 
 Handler = Callable[[str, dict], Any]
 READ_TIMEOUT = 5.0
@@ -54,7 +54,7 @@ def handle_line(raw: bytes, handler: Handler) -> dict:
     """Validate one request line and dispatch it; never raises."""
     try:
         message = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError):
+    except (UnicodeDecodeError, ValueError, RecursionError):
         return local_api.error("bad_request", "Request must be UTF-8 JSON.")
     parsed = local_api.parse_request(message)
     if isinstance(parsed, dict):
@@ -64,6 +64,16 @@ def handle_line(raw: bytes, handler: Handler) -> dict:
         return local_api.ok(handler(command, args), request_id)
     except Exception:  # noqa: BLE001 - a handler fault must not kill the daemon
         return local_api.error("internal_error", "Command failed.", request_id)
+
+
+def _encode(reply: dict) -> bytes:
+    """Serialise a reply; an unencodable handler result becomes internal_error (#2412)."""
+    try:
+        text = json.dumps(reply, separators=(",", ":"))
+    except (TypeError, ValueError, RecursionError):
+        text = json.dumps(local_api.error("internal_error", "Command failed.", reply.get("id")),
+                          separators=(",", ":"))
+    return text.encode("utf-8") + b"\n"
 
 
 class LocalApiServer:
@@ -119,7 +129,11 @@ class LocalApiServer:
             except socket.timeout:
                 continue
             except OSError:
-                return
+                if self._stop.is_set():
+                    return
+                # Transient (EMFILE, ENOBUFS, ECONNABORTED): keep serving (#2411).
+                self._stop.wait(0.1)
+                continue
             threading.Thread(target=self._client, args=(conn,), daemon=True).start()
 
     def _client(self, conn: socket.socket) -> None:
@@ -131,7 +145,7 @@ class LocalApiServer:
                 raw = _read_line(conn)
                 reply = (local_api.error("bad_request", "Request too large or incomplete.")
                          if raw is None else handle_line(raw, self._handler))
-                conn.sendall(json.dumps(reply, separators=(",", ":")).encode("utf-8") + b"\n")
+                conn.sendall(_encode(reply))
             except OSError:
                 return
 

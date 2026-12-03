@@ -118,6 +118,13 @@ _SRC_DIR = str(Path(__file__).resolve().parents[1] / "src")
 if _SRC_DIR not in sys.path:
     sys.path.insert(0, _SRC_DIR)
 
+# Every run, not only ``agent.py ship``, yields CPU/I-O to the owner's desktop and
+# live casts (#2396). xdist workers inherit it; opt out with SMOOTHCAST_TEST_PRIORITY=normal.
+if not os.environ.get("PYTEST_XDIST_WORKER") and os.environ.get(
+        "SMOOTHCAST_TEST_PRIORITY", "").strip().lower() != "normal":
+    import process_priority as _process_priority
+    _process_priority.yield_current_process()
+
 # Only this module exercises the real FFmpeg version probe (#242).
 _REAL_FFMPEG_PROBE_MODULES = {"test_ffmpeg_version_guard", "test_streamer_startup_window"}
 

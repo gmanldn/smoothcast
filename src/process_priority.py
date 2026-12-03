@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -17,6 +18,8 @@ from pathlib import Path
 SETTING = "lower_ffmpeg_priority"
 NICE_VALUE = 10  # POSIX: noticeably lower than the default 0, not idle-starved.
 BELOW_NORMAL_PRIORITY_CLASS = 0x00004000  # Windows process creation flag.
+TEST_NICE_VALUE = 19  # test runs share the owner's desktop: lowest CPU priority (#2396)
+TEST_PRIORITY_ENV = "SMOOTHCAST_TEST_PRIORITY"  # "normal" keeps the inherited priority
 
 
 def config_path() -> Path:
@@ -57,4 +60,30 @@ def lower(proc: subprocess.Popen, is_enabled: bool | None = None, *,
         setpriority(os.PRIO_PROCESS, pid, NICE_VALUE)
     except (OSError, ValueError):
         return False
+    return True
+
+
+def yield_current_process(nice: int = TEST_NICE_VALUE, *, idle_io: bool = True,
+                          platform: str | None = None, run=subprocess.run) -> bool:
+    """Lower this process to *nice* (and idle I/O on Linux); never raises (#2396).
+
+    Children inherit both, so call it before starting threads or workers: Linux
+    nice is per-thread. Only ever lowers priority; a no-op on Windows.
+    """
+    platform = platform or sys.platform
+    if platform.startswith("win") or not hasattr(os, "nice"):
+        return False
+    try:
+        current = os.getpriority(os.PRIO_PROCESS, 0)
+        if current < nice:
+            os.nice(nice - current)
+    except (OSError, ValueError):
+        return False
+    ionice = shutil.which("ionice") if idle_io and platform.startswith("linux") else None
+    if ionice:
+        try:
+            run([ionice, "-c", "3", "-p", str(os.getpid())], check=False, timeout=5,
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except (OSError, subprocess.SubprocessError):
+            pass  # CPU demotion already applied; idle I/O is best effort
     return True

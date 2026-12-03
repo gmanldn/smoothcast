@@ -17,6 +17,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import paths
+import task_runtime
 from store import Store
 
 MAX_BOOK = 100            # trackers kept at all times
@@ -294,16 +295,16 @@ def refresh_in_background(fetch, book: Book | None = None) -> bool:
     if not book.due() or not _REFRESH_LOCK.acquire(blocking=False):
         return False
 
-    def run():
+    def run(_scope) -> None:
         try:
             if book.due():
                 refresh(fetch, book)
         finally:
             _REFRESH_LOCK.release()
 
-    try:
-        threading.Thread(target=run, name="tracker-refresh", daemon=True).start()
-    except RuntimeError:
+    # Bounded, cancellable pool work (ARCH-08): never a raw thread.
+    runtime = task_runtime.shared()
+    if runtime.submit("network", runtime.scope(), run) is None:
         _REFRESH_LOCK.release()
         return False
     return True

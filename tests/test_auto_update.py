@@ -1505,7 +1505,10 @@ def test_prepare_generation_does_not_switch_active_reference(tmp_path, monkeypat
     repo, tip = _candidate_repo(tmp_path)
     installed, _runtime = _managed_install(tmp_path)
     _green_probe(monkeypatch)
+    warmed = []
+    monkeypatch.setattr(A, "warm_bytecode", lambda root, sha, **_k: warmed.append((root, sha)))
     assert A.prepare_generation(installed, repo, tip)
+    assert warmed == [(installed, tip)]                   # new generation is precompiled (#2426)
     assert (installed / "releases" / tip / "stage-manifest.json").is_file()
     assert not (installed / "active.json").exists()
     assert A.prepare_generation(installed, repo, tip)
@@ -1998,3 +2001,68 @@ def test_notifying_helper_refuses_unisolated_successor(tmp_path, monkeypatch):
                         lambda *a, **kw: pytest.fail("unisolated successor"))
     with pytest.raises(OSError, match="cannot isolate successor"):
         A.relaunch(tmp_path)
+
+
+# -- warm first launch: precompile a prepared generation (#2426) --------------
+
+def _release_with_runtime(tmp_path, *, runtime=True):
+    installed = tmp_path / "install"
+    tip = "e" * 40
+    src = installed / "releases" / tip / "src"
+    src.mkdir(parents=True)
+    (src / "cast_control.py").write_text("VALUE = 1\n", encoding="utf-8")
+    if runtime:
+        python = installed / ".venv" / "bin" / "python"
+        python.parent.mkdir(parents=True)
+        python.symlink_to(sys.executable)
+    return installed, tip, src
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX priority and session flags")
+def test_warm_bytecode_spawns_a_detached_low_priority_compile_into_the_shared_prefix(tmp_path):
+    installed, tip, src = _release_with_runtime(tmp_path)
+    calls = []
+    assert A.warm_bytecode(installed, tip, cache_root=tmp_path / "cache",
+                           spawn=lambda cmd, **kw: calls.append((cmd, kw)))
+    (cmd, options), = calls
+    assert cmd[-4:] == ["-m", "compileall", "-q", str(src.resolve())]
+    assert f"pycache_prefix={tmp_path / 'cache' / 'bytecode'}" in cmd
+    assert str(installed / ".venv" / "bin" / "python") in cmd
+    if A.shutil.which("nice"):
+        assert cmd[:3] == ["nice", "-n", "19"]
+    assert options["start_new_session"] is True and options["stdout"] == subprocess.DEVNULL
+
+
+def test_warm_bytecode_skips_without_a_runtime_and_never_raises(tmp_path):
+    installed, tip, _src = _release_with_runtime(tmp_path, runtime=False)
+    calls = []
+    assert not A.warm_bytecode(installed, tip, cache_root=tmp_path / "cache",
+                               spawn=lambda *a, **k: calls.append(a))
+    assert calls == []
+    installed, tip, _src = _release_with_runtime(tmp_path / "other")
+
+    def refuse(*_a, **_k):
+        raise OSError("no fork")
+    assert not A.warm_bytecode(installed, tip, cache_root=tmp_path / "cache", spawn=refuse)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX priority and session flags")
+def test_warm_bytecode_matches_what_the_launched_app_reads(tmp_path):
+    """End to end: the compiled file is where the app's pycache_prefix looks; release stays clean."""
+    import importlib.util
+    installed, tip, src = _release_with_runtime(tmp_path)
+    cache = tmp_path / "cache"
+
+    def run_and_wait(cmd, **kw):
+        kw.pop("start_new_session", None)
+        subprocess.run(cmd, check=True, timeout=120, **kw)
+    assert A.warm_bytecode(installed, tip, cache_root=cache, spawn=run_and_wait)
+    prefix = str(cache / "bytecode")
+    saved = sys.pycache_prefix
+    try:
+        sys.pycache_prefix = prefix
+        expected = Path(importlib.util.cache_from_source(str((src / "cast_control.py").resolve())))
+    finally:
+        sys.pycache_prefix = saved
+    assert expected.is_file()
+    assert not list((installed / "releases" / tip).rglob("__pycache__"))

@@ -62,6 +62,43 @@ class LaunchTests(unittest.TestCase):
         self.assertFalse(pp.lower(mock.Mock(pid=None), True, platform="linux"))
 
 
+@unittest.skipUnless(hasattr(os, "nice"), "POSIX only")
+class YieldCurrentProcessTests(unittest.TestCase):
+    """#2396: every pytest run lowers itself; only ever lowers, never raises."""
+
+    def test_lowers_to_target_and_requests_idle_io_on_linux(self):
+        run = mock.Mock()
+        with mock.patch("os.getpriority", return_value=0), mock.patch("os.nice") as nice, \
+                mock.patch("shutil.which", return_value="/usr/bin/ionice"):
+            self.assertTrue(pp.yield_current_process(platform="linux", run=run))
+        nice.assert_called_once_with(pp.TEST_NICE_VALUE)
+        self.assertEqual(run.call_args.args[0][:3], ["/usr/bin/ionice", "-c", "3"])
+
+    def test_never_raises_priority_and_skips_io_off_linux(self):
+        run = mock.Mock()
+        with mock.patch("os.getpriority", return_value=19), mock.patch("os.nice") as nice:
+            self.assertTrue(pp.yield_current_process(platform="darwin", run=run))
+        nice.assert_not_called()
+        run.assert_not_called()
+
+    def test_failures_are_swallowed_and_windows_is_untouched(self):
+        with mock.patch("os.getpriority", side_effect=PermissionError):
+            self.assertFalse(pp.yield_current_process(platform="linux", run=mock.Mock()))
+        run = mock.Mock(side_effect=OSError)
+        with mock.patch("os.getpriority", return_value=0), mock.patch("os.nice"), \
+                mock.patch("shutil.which", return_value="/usr/bin/ionice"):
+            self.assertTrue(pp.yield_current_process(platform="linux", run=run))
+        with mock.patch("os.nice") as nice:
+            self.assertFalse(pp.yield_current_process(platform="win32"))
+        nice.assert_not_called()
+
+    def test_conftest_applies_it_outside_xdist_workers_with_an_opt_out(self):
+        text = (ROOT / "tests" / "conftest.py").read_text(encoding="utf-8")
+        self.assertIn("yield_current_process()", text)
+        self.assertIn("PYTEST_XDIST_WORKER", text)
+        self.assertIn(pp.TEST_PRIORITY_ENV, text)
+
+
 class WiringTests(unittest.TestCase):
     def test_setting_default_and_validation(self):
         import config_control

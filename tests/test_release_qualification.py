@@ -147,3 +147,61 @@ def test_report_output_does_not_overwrite_manifest(tmp_path, capsys):
     assert qualification.main(["--manifest", str(path), "--release", "1.2.3", "--output", str(path)]) == 2
     assert path.read_text() == original
     assert "must not overwrite" in capsys.readouterr().err
+
+
+def _all_gates(*, journeys=None):
+    data = manifest()
+    release = add_release(data)
+    release["checks"] = {k: passing(k) for k, v in qualification.CHECKS.items() if v[2]}
+    if journeys is not None:
+        release["checks"]["browser-journeys"] = journeys
+    return data
+
+
+def _journeys_pass(commit=SHA, notes=None):
+    return {"status": "pass", "evidence": URL, "checked_at": DATE, "commit": commit,
+            "notes": notes if notes is not None else
+            f"major-browser-smoke: PASS sha={commit} version=v1.2.3: 40 of 40 journeys passed"}
+
+
+def test_browser_journeys_are_optional_unless_the_release_raises_major():
+    state = qualification.summary(_all_gates(), "1.2.3", major_transition=False)
+    assert state["ready"] is True and state["required"]["browser-journeys"] is False
+
+
+def test_a_major_release_needs_a_clean_browser_journey_pass_for_its_commit():
+    blocked = qualification.summary(_all_gates(), "1.2.3", major_transition=True)
+    assert blocked["ready"] is False and blocked["pending_required"] == 1
+    assert "| Web | Real-browser journeys (major_browser_smoke.py) | Yes | PENDING |" in \
+        qualification.markdown(blocked)
+    stale = qualification.summary(_all_gates(journeys=_journeys_pass(commit=OTHER_SHA)), "1.2.3",
+                                  major_transition=True)
+    assert stale["ready"] is False and stale["statuses"]["browser-journeys"] == "stale"
+    ready = qualification.summary(_all_gates(journeys=_journeys_pass()), "1.2.3", major_transition=True)
+    assert ready["ready"] is True
+
+
+@pytest.mark.parametrize("notes", [
+    "", "journeys looked fine",
+    f"major-browser-smoke: UNQUALIFIED sha={SHA} version=v1.2.3: 40 of 40 journeys passed",
+    f"major-browser-smoke: PASS sha={OTHER_SHA} version=v1.2.3",
+])
+def test_browser_journey_pass_must_quote_the_runners_clean_pass_line(notes):
+    with pytest.raises(qualification.QualificationError, match="major-browser-smoke: PASS"):
+        qualification.summary(_all_gates(journeys=_journeys_pass(notes=notes)), "1.2.3",
+                              major_transition=True)
+
+
+def test_major_transition_compares_against_main_and_fails_safe(monkeypatch):
+    class Done:
+        stdout = "MAJOR = 2\nMINOR = 5\nPATCH = 1\n"
+
+    monkeypatch.setattr(qualification.subprocess, "run", lambda *a, **k: Done())
+    assert qualification.major_transition("3.0.7") is True
+    assert qualification.major_transition("2.6.0") is False
+
+    def boom(*a, **k):
+        raise OSError("no git")
+
+    monkeypatch.setattr(qualification.subprocess, "run", boom)
+    assert qualification.major_transition("2.6.0") is True

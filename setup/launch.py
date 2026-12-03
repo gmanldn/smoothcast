@@ -619,6 +619,9 @@ def main(argv: list[str] | None = None, *, prechecked: bool = False) -> int:
         return subprocess.call(
             [sys.executable, str(ROOT / "src" / "diagnostics.py"), *args[1:]],
         )
+    if args[:1] == ["--core"]:
+        # Windowless GTK-free sc-core daemon (#1232): no display, no second receiver owner.
+        return subprocess.call([sys.executable, str(ROOT / "src" / "sc_core_daemon.py"), *args[1:]])
     # Native desktop shortcuts and direct launcher calls are not GUI test
     # harnesses. Refuse before starting another GTK process.
     if "--self-test" in args or os.environ.get("SMOOTHCAST_TEST_CONTEXT") == "1":
