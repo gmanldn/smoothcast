@@ -1,0 +1,54 @@
+"""The update controls reload when the restarted portal answers, not after a guess (#2285)."""
+from __future__ import annotations
+
+import shutil
+import subprocess
+
+import pytest
+
+import portal_host_maintenance
+import portal_update_reload
+
+HARNESS = r"""
+const assert=require("node:assert/strict");
+let reloads=0,calls=0,steps=[];
+const location={reload:()=>{reloads++}};
+const realSetTimeout=setTimeout;
+global.setTimeout=(f)=>realSetTimeout(f,0);
+async function fetch(){const step=steps[calls++];if(step==="down")throw new Error("refused");return {ok:true}}
+"""
+
+
+def _run(scenario: str) -> None:
+    if not shutil.which("node"):
+        pytest.skip("Node.js required to run the page script")
+    subprocess.run(["node", "-"], input=HARNESS + portal_update_reload.SCRIPT + scenario,
+                   check=True, text=True, timeout=60)
+
+
+def test_reloads_once_the_portal_comes_back_after_going_down():
+    _run(r"""
+(async()=>{
+  steps=["up","down","down","up"];let gaveUp=0;
+  await scReloadWhenBack(()=>{gaveUp++});
+  assert.equal(reloads,1);assert.equal(gaveUp,0);
+})().catch(e=>{console.error(e);process.exitCode=1});
+""")
+
+
+def test_a_portal_that_never_went_down_is_not_reloaded_and_the_caller_is_told():
+    _run(r"""
+(async()=>{
+  steps=Array(40).fill("up");let gaveUp=0;
+  await scReloadWhenBack(()=>{gaveUp++});
+  assert.equal(reloads,0);assert.equal(gaveUp,1);
+})().catch(e=>{console.error(e);process.exitCode=1});
+""")
+
+
+def test_settings_panel_uses_the_shared_reload_and_not_a_blind_timer():
+    html = portal_host_maintenance.panel_html()
+    assert "async function scReloadWhenBack(" in html
+    assert "scReloadWhenBack(()=>{void loadUpdate()})" in html
+    assert "location.reload(),15000" not in html
+    assert "__SC_RELOAD_WHEN_BACK__" not in html

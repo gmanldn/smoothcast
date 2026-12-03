@@ -13,6 +13,8 @@ import os
 import pathlib
 import threading
 
+import portal_update_reload
+
 _ROOT = pathlib.Path(__file__).resolve().parent.parent
 _write_lock = threading.Lock()
 
@@ -210,7 +212,7 @@ def diagnostics_response(handler) -> None:
 
 def panel_html() -> str:
     """Host-only buttons for the Settings pane; revealed with the host controls."""
-    return _PANEL
+    return _PANEL.replace("__SC_RELOAD_WHEN_BACK__", portal_update_reload.SCRIPT)
 
 
 _PANEL = r"""<section id="hostMaintenance" class="preference-map" hidden aria-labelledby="hostMaintenanceHeading">
@@ -263,6 +265,7 @@ _PANEL = r"""<section id="hostMaintenance" class="preference-map" hidden aria-la
 <ul id="hostReleaseNotesList"><li class="empty">Loading…</li></ul></details>
 <p id="hostMaintenanceStatus" class="field-hint" role="status" aria-live="polite"></p>
 <script type="text/javascript">
+__SC_RELOAD_WHEN_BACK__
 (()=>{
 const box=document.getElementById("hostMaintenance"),gate=document.getElementById("hostSettingsControls");
 if(!box||!gate)return;
@@ -300,7 +303,7 @@ upApply.addEventListener("click",async()=>{
   try{
     let d=await post("/api/update",{});
     if(d.needs_confirmation){if(!confirm(d.message+" Update anyway?")){return}d=await post("/api/update",{confirmed:true})}
-    upStatus.textContent=d.message||"Restarting SmoothCast…";setTimeout(()=>location.reload(),15000);
+    upStatus.textContent=d.message||"Restarting SmoothCast…";void scReloadWhenBack(()=>{void loadUpdate()});
   }catch(error){upStatus.textContent=error.message||"Could not update."}
   finally{upApply.disabled=false}
 });
