@@ -67,3 +67,35 @@ def test_blocked_reads_as_something_to_fix_not_as_unavailable():
     block = pus.home_status({"state": "blocked", "message": "This checkout has local changes."}, can_start=True)
     assert block["headline"] == "Updates need attention" and block["tone"] == "warn"
     assert block["detail"] == "This checkout has local changes." and block["action"] is None
+
+
+def test_install_status_reports_staged_restart_and_settings(tmp_path, monkeypatch):
+    import update_facts
+    real = update_facts.facts_for_preferences
+    stage = tmp_path / "s"
+    commit = "a" * 40
+    (stage / commit[:12]).mkdir(parents=True)
+    (stage / "staged.json").write_text(
+        '{"commit": "%s", "qualified": true, "restart_scope": {"scope": "core"}}' % commit)
+    monkeypatch.setattr(update_facts, "facts_for_preferences",
+                        lambda cfg, **kw: real(cfg, stage_root=stage, **kw))
+    out = pus.install_status({"update_channel": "develop", "check_release_updates": True}, tmp_path)
+    assert out["available"] and out["settings"]["check_release_updates"] is True
+    assert out["state"] in ("ready", "unconfirmed") and out["headline"]
+    if out["state"] == "ready":
+        assert out["restart_needed"] is True and "not yet running" in out["headline"]
+
+
+def test_install_status_degrades_on_bad_input_and_defaults_settings():
+    out = pus.install_status(None, "/nonexistent-root")
+    assert out["settings"] == {"channel": "develop", "check_release_updates": False,
+                               "channels": ["develop", "main"]}
+    out = pus.install_status({"update_channel": "evil"}, "/nonexistent-root")
+    assert out["settings"]["channel"] == "develop"
+
+
+def test_install_status_never_raises_when_facts_fail(monkeypatch):
+    import update_facts
+    monkeypatch.setattr(update_facts, "facts_for_preferences",
+                        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
+    assert pus.install_status({}, "/x")["available"] is False
