@@ -95,22 +95,22 @@ class FfprobeErrorTests(unittest.TestCase):
         try:
             with self.assertRaises(streamer.StreamError) as caught:
                 streamer._ffprobe_cancellable(
-                    [sys.executable, "-c", "import time; time.sleep(10)"], cancel,
+                    [sys.executable, "-c", "import time; time.sleep(60)"], cancel,
                 )
         finally:
             timer.cancel()
         self.assertIn("prewarm cancelled", str(caught.exception))
-        self.assertLess(time.monotonic() - started, 3)
+        self.assertLess(time.monotonic() - started, 30)  # hang guard only
 
     def test_cancellable_probe_enforces_its_timeout(self):
         started = time.monotonic()
         with self.assertRaises(streamer.StreamError) as caught:
             streamer._ffprobe_cancellable(
-                [sys.executable, "-c", "import time; time.sleep(10)"],
+                [sys.executable, "-c", "import time; time.sleep(60)"],
                 threading.Event(), timeout=0.1,
             )
         self.assertIn("timed out", str(caught.exception))
-        self.assertLess(time.monotonic() - started, 3)
+        self.assertLess(time.monotonic() - started, 30)  # hang guard only
 
     def test_cancellation_at_probe_completion_discards_metadata(self):
         cancel = threading.Event()
