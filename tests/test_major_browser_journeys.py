@@ -102,6 +102,35 @@ def test_two_guests_edit_up_next_and_both_converge_on_the_host_order():
         room.close()
 
 
+def test_clear_up_next_keeps_current_playback_and_every_guest_converges():
+    room = Room(TRACKS[:4])
+    try:
+        with chromium() as browser:
+            ann = Guest(browser, room, "Ann", (1280, 900))
+            ben = Guest(browser, room, "Ben", (390, 844))
+            for guest in (ann, ben):
+                guest.page.on("dialog", lambda dialog: dialog.accept())
+                guest.open("queuePanel")
+                guest.page.locator("#queue .queue-item").nth(3).wait_for()
+            ann.page.get_by_role("button", name="Play track0.mp3 now").click()
+            wait_until(lambda: room.host.now_playing == TRACKS[0], "the host to start track0")
+
+            clear = ann.page.locator("#clearQueue")
+            wait_until(clear.is_enabled, "Clear Up Next to enable")
+            clear.click()
+            wait_until(lambda: room.host.queue == [TRACKS[0]], "the host to drop waiting items")
+            for guest in (ann, ben):
+                guest.page.wait_for_function("() => !document.querySelector('#queue')"
+                                             ".textContent.includes('track1.mp3')", timeout=8000)
+                assert set(_titles(guest.page)) <= {"track0.mp3"}, _titles(guest.page)
+            assert room.host.now_playing == TRACKS[0] and room.host.state == "PLAYING", \
+                "clearing Up Next must not stop current playback"
+            ann.assert_clean()
+            ben.assert_clean()
+    finally:
+        room.close()
+
+
 def test_host_setting_saves_to_the_host_and_survives_a_reload():
     room = Room(TRACKS[:1])
     try:
