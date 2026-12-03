@@ -11,7 +11,6 @@ effect (no migration, no backups) so conversion code can call it cheaply.
 """
 from __future__ import annotations
 
-import json
 import os
 import stat
 from pathlib import Path
@@ -175,11 +174,9 @@ def config_path() -> Path:
 
 def configured_cap_mb(path: Path | None = None) -> int:
     """The user's cap in MB, falling back to the default on any problem."""
-    try:
-        raw = json.loads((path or config_path()).read_text(encoding="utf-8"))
-        cap = valid_cap_mb(raw.get("cache_cap_mb")) if isinstance(raw, dict) else None
-    except (OSError, ValueError, RuntimeError):
-        cap = None
+    import config_read
+    raw = config_read.read_config(path or config_path())
+    cap = valid_cap_mb(raw.get("cache_cap_mb")) if isinstance(raw, dict) else None
     return DEFAULT_CAP_MB if cap is None else cap
 
 
