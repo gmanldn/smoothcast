@@ -2801,9 +2801,9 @@ function syncMediaSession(s){
     localHit=false;localReceived=false;
     const current=()=>generation===searchGeneration&&csrf===session;
     const complete=()=>{
-      if(external&&current()&&localReceived&&!localHit&&!kind&&!availableOnly&&typed.length>=3&&
+      if(external&&current()&&localReceived&&!kind&&!availableOnly&&typed.length>=3&&
          !/[\w-]+:/.test(typed)&&input.value.trim()===typed)
-        input.dispatchEvent(new Event("sc-local-miss"));
+        input.dispatchEvent(new Event(localHit?"sc-local-hit":"sc-local-miss"));
     };
     if(!session)return;
     if(reset)reset.hidden=!kind&&!availableOnly;
@@ -3085,6 +3085,7 @@ function syncMediaSession(s){
   input.addEventListener("input",invalidate);
   input.addEventListener("sc-find-submit",invalidate);
   input.addEventListener("sc-youtube-miss",fallback);
+  input.addEventListener("sc-local-hit",fallback);
   auto.addEventListener("change",()=>{
     try{localStorage.setItem("sc_magnet_fallback",auto.checked?"1":"0")}catch(_){}
     if(!auto.checked){invalidate();return}
