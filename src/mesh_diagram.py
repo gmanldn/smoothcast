@@ -89,7 +89,11 @@ def render(profiles, *, max_orbit: int = 6) -> str:
     for p in items:
         x, y, a = pos[p.node_id]
         mine = p.role == "This device"
-        out.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="26" fill="{COLOURS["self" if mine else "node"]}"/>')
+        nature = "; ".join(part for part in (
+            p.name, p.role, p.platform, f"version {p.version}" if p.version else "",
+            f"up {p.uptime}" if p.uptime else "", ", ".join(p.addresses), p.ports) if part)
+        out.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="26" fill="{COLOURS["self" if mine else "node"]}">'
+                   f'<title>{escape(nature)}</title></circle>')
         out.append(_t(x, y + 4, p.role if p.role != "Node" else "Node", 10, weight="700").replace(
             f'fill="{COLOURS["text"]}"', 'fill="#fff"'))
         out.append(_t(x, y + 42, p.name, 12, weight="700", limit=24))

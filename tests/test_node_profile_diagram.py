@@ -261,3 +261,12 @@ def test_self_link_draws_no_zero_length_edge():
     a = NodeProfile("a", "A", "This device", "1", "linux", (), (), "", (), (), (), (Link("a", "node", True, "ok"),), "h")
     root = ET.fromstring(render([a]))
     assert not list(root.iter("{http://www.w3.org/2000/svg}line"))
+
+
+def test_node_circle_title_carries_platform_version_and_addresses():
+    r = rec("a" * 32, "Lounge <PC>", addresses=("192.168.1.5",), mesh_port=7001, room_port=8080)
+    svg = mesh_diagram.render([node_profile.profile(r, local_id=r.node_id)])
+    root = ET.fromstring(svg)
+    title = root.find("{*}circle/{*}title").text
+    assert "This device" in title and "version 2.2.10" in title and "192.168.1.5" in title
+    assert "mesh 7001, room 8080" in title and "Lounge <PC>" in title
