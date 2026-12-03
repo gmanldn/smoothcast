@@ -319,7 +319,8 @@ def test_lone_surrogate_message_is_logged_not_raised(tmp_path, monkeypatch, fmt)
 
 def test_persist_goes_through_store_replace_bytes_and_leaves_no_tmp(tmp_path):
     from unittest import mock
-    import error_log, store
+    import error_log
+    import store
     logger = error_log.ErrorLog(tmp_path / "errors.log")
     logger.add("one")
     with mock.patch.object(store, "replace_bytes", wraps=store.replace_bytes) as rb:

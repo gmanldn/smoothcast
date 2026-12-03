@@ -11,7 +11,6 @@ import store
 from contextlib import contextmanager
 from dataclasses import dataclass
 import json
-import os
 from pathlib import Path
 import tempfile
 from typing import Iterator
