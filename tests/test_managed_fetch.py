@@ -267,5 +267,5 @@ def test_archive_staging_prunes_old_stages(tmp_path, monkeypatch):
         os.utime(old, (1000 + index, 1000 + index))
     monkeypatch.setattr(mf, "fetch_stage", lambda root, tip: (Path(root) / tip[:12]).mkdir() or Path(root) / tip[:12])
     stage = A.stage_installed(tmp_path, TIP)
-    names = sorted(p.name for p in tmp_path.iterdir())
+    names = sorted(p.name for p in tmp_path.iterdir() if p.is_dir())
     assert stage.name in names and len(names) == A.KEEP_STAGED

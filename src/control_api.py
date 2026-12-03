@@ -54,6 +54,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 import cli_control
+import store
 import command_trace
 import version
 
@@ -128,9 +129,10 @@ def load_token(path: Path | None = None, *, create: bool = False) -> str:
         if not create:
             raise ControlApiError(f"no token: run 'smoothcast --control-api token' (expected {token_path})")
         token_path.parent.mkdir(parents=True, exist_ok=True)
-        fd = os.open(token_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "w") as handle:
-            handle.write(secrets.token_urlsafe(32) + "\n")
+        try:
+            store.create_exclusive(token_path, (secrets.token_urlsafe(32) + "\n").encode("ascii"))
+        except FileExistsError:
+            pass  # another creator won the race; read its token below
     if os.name == "posix" and token_path.stat().st_mode & 0o077:
         raise ControlApiError(f"{token_path} must not be readable by others (chmod 600)")
     token = token_path.read_text(encoding="utf-8").strip()
