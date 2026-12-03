@@ -106,8 +106,13 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
         self._refresh_controls()
         device = self._device()
         session = self.session
-        self.session = None
         attempt = self._playback_attempt
+        state = session.state if session is not None else None
+        # Preserve the detached stream's identity for receiver observations
+        # until Stop finishes. A replacement still invalidates this attempt.
+        stop_context = (attempt, state)
+        self._stop_context = stop_context
+        self.session = None
 
         renderer = self._dlna_renderer(device)
 
@@ -122,7 +127,6 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
                 return False
             if session is not None:
                 send_stop = True
-                state = session.state
                 if state is not None and state.mode == "transcode":
                     # Verify receiver ownership off the GTK thread before Stop.
                     try:
@@ -161,6 +165,8 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
             return bool(ok)
 
         def done(sent_remote_stop):
+            if self._stop_context is stop_context:
+                self._stop_context = None
             if not current():
                 if not sent_remote_stop and not self._closing:
                     self.toast(
@@ -188,6 +194,8 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
             self._poll_device()
 
         def failed(message):
+            if self._stop_context is stop_context:
+                self._stop_context = None
             if not current():
                 if not self._closing:
                     self.toast(f"Stop of previous playback failed: {message}", error=True)
