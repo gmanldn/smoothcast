@@ -248,11 +248,11 @@ def test_commit_date_malformed_value_is_still_refused(monkeypatch, tmp_path):
     assert managed_source.commit_display_date(tmp_path, "a" * 40) is None
 
 
-def test_prepare_generation_reports_busy_not_unverifiable(monkeypatch, tmp_path):
+def test_prepare_generation_surfaces_busy_text(monkeypatch, tmp_path):
     import auto_update
 
     def busy(*a, **k):
-        raise managed_source.SourceBusy("machine busy")
+        raise managed_source.SourceBusy("machine busy: retry later")
     monkeypatch.setattr(managed_source, "commit_display_date", busy)
     logs = []
     assert auto_update.prepare_generation(tmp_path, tmp_path, "a" * 40, log=logs.append) is False
