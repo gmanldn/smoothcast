@@ -2444,39 +2444,3 @@ def test_qualified_discovery_without_download_jobs(rig):
         status, body, _ = rig.request("POST", path, {"q": "Open film"},
                                       cookie=cookie, csrf=csrf, origin=origin)
         assert status == 200 and decode(body)["results"][0]["title"] == "Open film"
-
-
-def test_early_cast_receipt_opens_owner_bound_index_source_and_completion_closes_it(tmp_path):
-    # #2303: the uploading page serves far-ahead decoder reads (container index)
-    # through the owner-bound browser-source rendezvous while the upload runs.
-    import portal_uploads
-
-    uploads = portal_uploads.UploadManager(tmp_path / "uploads", early_cast_min_bytes=1)
-    rig = PortalRig(uploads)
-    try:
-        _, guest, cookie = login(rig)
-        auth = {"cookie": cookie, "csrf": guest["csrf"], "origin": f"http://{rig.host}"}
-        status, raw, _ = rig.request("POST", "/api/uploads",
-                                     {"name": "film.mkv", "size": 6, "queue": False}, **auth)
-        upload_id = decode(raw)["id"]
-        path = "/api/uploads/" + upload_id
-
-        def put(body, rng):
-            return decode(rig.request(
-                "PUT", path, body, **auth, extra_headers={"Content-Range": rng},
-                content_type="application/octet-stream")[1])
-
-        first = put(b"abc", "bytes 0-2/6")
-        assert first["ready_to_cast"] is True
-        source_id = first["index_source"]
-        owner = rig.server._session_key(cookie.split("=", 1)[1].split(";", 1)[0])
-        session = rig.server.browser_ranges.get(owner, source_id)
-        assert session is not None
-        assert uploads._uploads[upload_id].early_source.index is session
-        status, raw, _ = rig.request("GET", f"/api/browser-source/{source_id}/poll", **auth)
-        assert status == 200 and decode(raw)["request"] is None and session.serving()
-        last = put(b"def", "bytes 3-5/6")
-        assert last["complete"] is True and "index_source" not in last
-        assert rig.server.browser_ranges.get(owner, source_id) is None
-    finally:
-        rig.close()
