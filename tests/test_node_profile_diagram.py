@@ -228,3 +228,16 @@ def test_long_legend_line_is_clipped_but_full_text_kept_in_title():
     assert long in svg                      # full name preserved in <title>
     assert "T" * 101 not in svg.split("<title>")[0].split("Host → receiver: ")[-1]
     assert "…" in svg
+
+
+def test_long_node_name_and_orbit_label_are_clipped_with_full_title():
+    from mesh_diagram import render
+    from node_profile import NodeProfile
+    name, target = "N" * 80, "R" * 80
+    p = NodeProfile("n1", name, "This device", "1", "linux", (), (), "", (target,), (), (), (), "h")
+    root = ET.fromstring(render([p]))
+    ns = "{http://www.w3.org/2000/svg}"
+    shown = [t.text for t in root.iter(ns + "text")]
+    assert name not in shown and target not in shown
+    titles = [t.text for t in root.iter(ns + "title")]
+    assert name in titles and target in titles

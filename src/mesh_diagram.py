@@ -15,9 +15,15 @@ COLOURS = {"ok": "#2e9d5b", "bad": "#d33f49", "node": "#3b6fd4", "self": "#7a4fd
            "target": "#c98a1b", "client": "#6b7685", "text": "#1d232b"}
 
 
-def _t(x: float, y: float, text: str, size: int = 11, anchor: str = "middle", weight: str = "400") -> str:
+def _t(x: float, y: float, text: str, size: int = 11, anchor: str = "middle", weight: str = "400",
+       limit: int = 0) -> str:
+    """Text element; with *limit* long text is clipped and the full text kept in an SVG <title>."""
+    full = ""
+    if limit:
+        text, full = _fit(text, limit)
+    title = f"<title>{escape(full)}</title>" if full else ""
     return (f'<text x="{x:.1f}" y="{y:.1f}" font-size="{size}" text-anchor="{anchor}" '
-            f'font-weight="{weight}" fill="{COLOURS["text"]}">{escape(text)}</text>')
+            f'font-weight="{weight}" fill="{COLOURS["text"]}">{escape(text)}{title}</text>')
 
 
 def _fit(text: str, limit: int) -> tuple[str, str]:
@@ -86,14 +92,14 @@ def render(profiles, *, max_orbit: int = 6) -> str:
         out.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="26" fill="{COLOURS["self" if mine else "node"]}"/>')
         out.append(_t(x, y + 4, p.role if p.role != "Node" else "Node", 10, weight="700").replace(
             f'fill="{COLOURS["text"]}"', 'fill="#fff"'))
-        out.append(_t(x, y + 42, p.name, 12, weight="700"))
+        out.append(_t(x, y + 42, p.name, 12, weight="700", limit=24))
         sat = [("target", t) for t in p.targets] + [("client", c) for c in p.clients]
         for j, (kind, label) in enumerate(sat[:max_orbit]):
             b = a + (j - (min(len(sat), max_orbit) - 1) / 2) * 0.5
             sx, sy = x + 62 * math.cos(b), y + 62 * math.sin(b)
             out.append(f'<line x1="{x:.1f}" y1="{y:.1f}" x2="{sx:.1f}" y2="{sy:.1f}" stroke="{COLOURS[kind]}" '
                        f'stroke-width="1"/><circle cx="{sx:.1f}" cy="{sy:.1f}" r="6" fill="{COLOURS[kind]}"/>')
-            out.append(_t(sx, sy + 17, label.split(" (")[0], 9))
+            out.append(_t(sx, sy + 17, label.split(" (")[0], 9, limit=18))
         if len(sat) > max_orbit:
             out.append(_t(x, y + 56, f"+{len(sat) - max_orbit} more", 9))
     if attachments:
