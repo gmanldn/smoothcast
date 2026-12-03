@@ -34,14 +34,18 @@ class Net:
     def __init__(self, archive=None, reason="valid", sha=TIP, status="ahead"):
         self.urls, self.archive = [], make_archive() if archive is None else archive
         self.reason, self.sha, self.status = reason, sha, status
+        self.history = None   # newest-first SHAs the commit list serves; None = derived from status
 
     def __call__(self, request, timeout=0):
         url = request.full_url
         self.urls.append(url)
         if url.startswith("https://codeload.github.com/"):
             body = self.archive
-        elif "/compare/" in url:
-            body = json.dumps({"status": self.status}).encode()
+        elif "&page=" in url:
+            page = int(url.rsplit("&page=", 1)[1])
+            history = self.history if self.history is not None else (
+                [TIP, "c" * 40] + ([OLD] if self.status in ("ahead", "identical") else []))
+            body = json.dumps([{"sha": sha} for sha in history[(page - 1) * 100:page * 100]]).encode()
         else:
             body = json.dumps({"sha": self.sha, "commit": {
                 "committer": {"date": "2026-12-03T10:20:30Z"},
@@ -130,6 +134,9 @@ def test_newest_green_commit_is_chosen_without_git(tmp_path, monkeypatch):
         url = request.full_url
         if "/commits?sha=develop" in url:
             return io.BytesIO(json.dumps([{"sha": s} for s in history]).encode())
+        if "&page=" in url:   # ancestry walk from the candidate named in the URL
+            start = history.index(url.split("sha=")[1].split("&")[0])
+            return io.BytesIO(json.dumps([{"sha": s} for s in history[start:]]).encode())
         return io.BytesIO(json.dumps({"status": "ahead"}).encode())
 
     monkeypatch.setattr(mf, "default_open", fake)
@@ -236,22 +243,63 @@ def test_verdict_payload_refuses_non_official_hosts():
         A._verdict_payload("https://evil.example/repos/x/actions/runs")
 
 
-def test_is_forward_accepts_a_compare_answer_over_a_mebibyte(tmp_path):
-    """#2985: an install hundreds of commits behind gets a >1 MiB compare answer."""
-    seen = []
-
-    def big(request, timeout=0):
-        seen.append(request.full_url)
-        return io.BytesIO(json.dumps({"status": "ahead", "files": ["x" * 100] * 20000}).encode())
-
-    assert mf.MAX_JSON < len(json.dumps({"files": ["x" * 100] * 20000}))
-    assert mf.is_forward(OLD, TIP, big) is True
-    assert "per_page=1" in seen[0]
+def _history_net(count, installed_at=None):
+    """A develop of ``count`` commits (newest first, TIP first); OLD sits at ``installed_at``."""
+    net = Net()
+    net.history = [TIP] + [f"{i:040x}" for i in range(1, count)]
+    if installed_at is not None:
+        net.history[installed_at] = OLD
+    return net
 
 
-def test_is_forward_still_fails_closed_on_an_absurd_compare_answer():
-    huge = io.BytesIO(b'{"status":"ahead","pad":"' + b"x" * (mf.MAX_COMPARE_JSON + 10) + b'"}')
+def test_is_forward_walks_a_1400_commit_gap_in_small_bounded_pages():
+    """#2985/#3003: no single large compare answer; 15 pages of <=100 commits each."""
+    net = _history_net(1500, installed_at=1400)
+    assert mf.is_forward(OLD, TIP, net) is True
+    assert len(net.urls) == 15 and all("/compare/" not in u for u in net.urls)
+    assert all("per_page=100" in u for u in net.urls)
+
+
+def test_is_forward_stops_as_soon_as_the_installed_commit_is_found():
+    net = _history_net(500, installed_at=3)
+    assert mf.is_forward(OLD, TIP, net) is True and len(net.urls) == 1
+
+
+def test_is_forward_refuses_a_commit_that_is_not_an_ancestor():
+    net = _history_net(250)
+    assert mf.is_forward(OLD, TIP, net) is False and len(net.urls) == 3   # history ended
+
+
+def test_is_forward_gives_up_after_the_page_budget_instead_of_walking_forever():
+    net = _history_net(5000)
+    assert mf.is_forward(OLD, TIP, net, max_pages=4) is False and len(net.urls) == 4
+
+
+def test_is_forward_gives_up_after_the_time_budget():
+    ticks = iter(range(0, 1000, 20))
+    net = _history_net(5000)
+    assert mf.is_forward(OLD, TIP, net, budget_s=30, clock=lambda: next(ticks)) is False
+    assert len(net.urls) <= 3
+
+
+def test_is_forward_rejects_an_oversized_page_and_malformed_pages():
+    huge = io.BytesIO(b'[{"sha":"' + b"x" * (mf.MAX_PAGE_JSON + 10) + b'"}]')
     assert mf.is_forward(OLD, TIP, lambda *_a, **_k: huge) is False
+    for body in (b"{}", b"[1]", b"[]", b'[{"sha":"short"}]', json.dumps([{"sha": OLD}]).encode(),
+                 json.dumps([{"sha": TIP}] + [{"sha": OLD}] * 100).encode()):
+        assert mf.is_forward(OLD, TIP, lambda *_a, _b=body, **_k: io.BytesIO(_b)) is False, body
+
+
+def test_is_forward_offline_fails_closed():
+    def offline(*_a, **_k):
+        raise OSError("offline")
+    assert mf.is_forward(OLD, TIP, offline) is False
+
+
+def test_ancestry_pages_are_not_kept_in_the_etag_cache():
+    mf._CACHE.clear()
+    mf.is_forward(OLD, TIP, _history_net(120, installed_at=110))
+    assert not any("&page=" in url for url in mf._CACHE)
 
 
 def test_other_api_answers_keep_the_one_mebibyte_cap():
