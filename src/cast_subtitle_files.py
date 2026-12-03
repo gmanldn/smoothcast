@@ -27,12 +27,11 @@ class SubtitleFileController:
         self._caption_hover_position: float | None = None
 
     def subs_file_chosen(self, dialog, result) -> None:
-        import gi
-        gi.require_version("Gtk", "4.0")
-        from gi.repository import GLib
         try:
             gfile = dialog.open_finish(result)
-        except GLib.Error:
+        except Exception as exc:  # noqa: BLE001 - only the toolkit's dismissed/cancelled error is expected
+            if not type(exc).__module__.startswith("gi."):
+                raise
             self._sync_subtitle_selection()
             return
         if not self._select_subtitle_file(gfile):
