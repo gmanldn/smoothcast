@@ -2580,6 +2580,122 @@ def resume_queued_shipment(task: dict) -> int:
         return 7
 
 
+GENERATED_METADATA = ("src/version.py", "CHANGELOG.md")
+
+
+def _git_rc(*args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True)
+
+
+def remote_branch_tip(branch: str) -> tuple[str, str]:
+    """('ok', sha) / ('absent', '') / ('error', '') from ``git ls-remote`` (#2988)."""
+    probe = _git_rc("ls-remote", "--exit-code", "origin", f"refs/heads/{branch}")
+    if probe.returncode == 2:
+        return "absent", ""
+    if probe.returncode:
+        return "error", ""
+    words = probe.stdout.split()
+    return ("ok", words[0]) if words else ("error", "")
+
+
+def merge_origin_develop(issue: int) -> tuple[bool, list[str]]:
+    """Bring HEAD up to date with origin/develop by MERGE, never rebase or reset (#2988).
+
+    A pushed ticket branch may then only grow by fast-forward. Generated release
+    metadata (src/version.py, CHANGELOG.md) always resolves to develop's content
+    so the final PATCH allocator starts from the canonical base. Any other
+    conflict aborts the merge and leaves the branch untouched.
+    """
+    if _git_rc("merge-base", "--is-ancestor", "origin/develop", "HEAD").returncode == 0:
+        return True, []
+    _git_rc("merge", "--no-commit", "--no-ff", "origin/develop")
+    unmerged = [f for f in _git_rc("diff", "--name-only", "--diff-filter=U").stdout.split() if f]
+    other = [f for f in unmerged if f not in GENERATED_METADATA]
+    if other or _git_rc("rev-parse", "-q", "--verify", "MERGE_HEAD").returncode:
+        _git_rc("merge", "--abort")
+        return False, other
+    for path in GENERATED_METADATA:
+        if _git_rc("cat-file", "-e", f"origin/develop:{path}").returncode == 0:
+            _git_rc("checkout", "origin/develop", "--", path)
+    done = _git_rc("commit", "--no-edit", "-m", f"Merge origin/develop into ticket branch (Refs #{issue})")
+    if done.returncode:
+        _git_rc("merge", "--abort")
+        return False, ["(merge commit failed: " + (done.stderr or done.stdout).strip()[:160] + ")"]
+    return True, []
+
+
+def merge_conflict_help(conflicted: list[str]) -> str:
+    return "\n".join([
+        f"MERGE CONFLICT with origin/develop in {', '.join(conflicted) or '?'}; merge aborted, "
+        "your branch is untouched (ship never rebases or resets).",
+        "To resolve: git merge origin/develop ; edit ; git add <file> ; git commit ; rerun 'agent.py ship'.",
+        "Re-read the upstream text first; keep other agents' wording and re-apply only your change."])
+
+
+def adopt_remote_branch(branch: str, remote_sha: str, issue: int) -> int | None:
+    """Reconcile an existing remote ticket branch with HEAD without rewriting anything (#2988).
+
+    Returns None to continue shipping, or an exit code. A remote tip that is an
+    ancestor of HEAD is normal; one that descends from HEAD is adopted by
+    fast-forward; a true divergence is reported with the non-force recovery.
+    """
+    if _git_rc("fetch", "-q", "origin", branch).returncode:
+        print("cannot fetch this ticket's existing PR branch; preserving worktree")
+        return 5
+    if _git_rc("merge-base", "--is-ancestor", remote_sha, "HEAD").returncode == 0:
+        return None
+    if _git_rc("merge-base", "--is-ancestor", "HEAD", remote_sha).returncode == 0:
+        ff = _git_rc("merge", "--ff-only", remote_sha)
+        if ff.returncode:
+            print(f"cannot fast-forward to the pushed ticket branch: {(ff.stderr or ff.stdout).strip()[:200]}")
+            return 5
+        print(f"adopted remote ticket branch tip {remote_sha[:12]} (fast-forward); continuing")
+        return None
+    print("remote ticket branch has commits absent from this worktree; refusing overwrite")
+    _benign, report = remote_divergence_report(branch, remote_sha, remote_only_commits(remote_sha), issue)
+    print("\n".join(report))
+    print(f"  non-force recovery: python3 scripts/agent.py recover {issue}  "
+          "(merges the remote tip into this branch), then rerun 'agent.py ship'")
+    return 5
+
+
+def cmd_recover(a: argparse.Namespace) -> int:
+    """Non-force recovery of a diverged pushed ticket branch: merge the remote tip in (#2988)."""
+    task = private_task()
+    if task is None or task.get("issue") != a.number:
+        print(f"run recover from issue #{a.number}'s private worktree")
+        return 2
+    branch = task.get("branch")
+    if not isinstance(branch, str) or not branch.startswith(f"sc/issue-{a.number}-"):
+        print("ticket worktree has no safe issue branch")
+        return 2
+    if git("status", "--porcelain", "--untracked-files=no").strip():
+        print("tracked files are uncommitted: commit them first (stage by name).")
+        return 2
+    state, remote_sha = remote_branch_tip(branch)
+    if state != "ok":
+        print("remote ticket branch is absent or unreadable; nothing to recover")
+        return 0 if state == "absent" else 5
+    if _git_rc("fetch", "-q", "origin", branch).returncode:
+        print("cannot fetch the remote ticket branch; preserving worktree")
+        return 5
+    if _git_rc("merge-base", "--is-ancestor", remote_sha, "HEAD").returncode == 0:
+        print("local branch already contains the remote tip; nothing to recover")
+        return 0
+    if _git_rc("merge-base", "--is-ancestor", "HEAD", remote_sha).returncode == 0:
+        merged = _git_rc("merge", "--ff-only", remote_sha)
+    else:
+        merged = _git_rc("merge", "--no-edit", "-m",
+                         f"Merge remote ticket branch {branch} (Refs #{a.number})", remote_sha)
+    if merged.returncode:
+        _git_rc("merge", "--abort")
+        print("recovery merge conflicted and was aborted; resolve by hand "
+              f"(git merge {remote_sha[:12]}), never force-push")
+        return 4
+    print(f"merged remote tip {remote_sha[:12]} into {branch}; rerun 'agent.py ship'")
+    return 0
+
+
 def cmd_ship(a: argparse.Namespace) -> int:
     if refusal := primary_checkout_refusal():
         print(refusal)
@@ -2659,24 +2775,14 @@ def cmd_ship(a: argparse.Namespace) -> int:
             return 5
         remote_branch_sha = remote_branch.stdout.split()[0] if remote_branch.stdout.split() else ""
         if remote_branch.returncode == 0:
-            fetched = subprocess.run(["git", "fetch", "-q", "origin", branch], cwd=ROOT,
-                                     capture_output=True, text=True)
-            if fetched.returncode:
-                print("cannot fetch this ticket's existing PR branch; preserving worktree")
-                return 5
-            if subprocess.run(["git", "merge-base", "--is-ancestor", remote_branch_sha, "HEAD"],
-                              cwd=ROOT, capture_output=True).returncode:
-                print("remote ticket branch has commits absent from this worktree; refusing overwrite")
-                _benign, report = remote_divergence_report(
-                    branch, remote_branch_sha, remote_only_commits(remote_branch_sha), task["issue"])
-                print("\n".join(report))
-                return 5
-        # Check the existing remote branch against the original local history
-        # BEFORE dropping obsolete generated commits. The exact remote SHA
-        # remains the force-with-lease fence for publishing our rewritten branch.
-        # A contested push may have left our own unpublished version commit.
-        # Remove ONLY that verified generated commit before rebasing the code.
-        if task is not None:
+            outcome = adopt_remote_branch(branch, remote_branch_sha, task["issue"])
+            if outcome is not None:
+                return outcome
+        # A contested push may have left our own *unpublished* version commit.
+        # Remove ONLY that verified generated commit; a commit already on the
+        # remote ticket branch is published and is never dropped.
+        published_head = bool(remote_branch_sha) and git("rev-parse", "HEAD").strip() == remote_branch_sha
+        if task is not None and not published_head:
             try:
                 changelog.recover(ROOT, remote_before)
                 ship_patch.recover_private_patch(ROOT, remote_before)
@@ -2684,12 +2790,9 @@ def cmd_ship(a: argparse.Namespace) -> int:
                 print(f"GENERATED METADATA RECOVERY REFUSED: {exc}")
                 return 6
         before = git("rev-parse", "HEAD").strip()
-        r = subprocess.run(["git", "-c", "rebase.autoStash=false", "rebase", "origin/develop"],
-                           cwd=ROOT, capture_output=True, text=True)
-        if r.returncode:
-            conflicted = git("diff", "--name-only", "--diff-filter=U", check=False).split()
-            git("rebase", "--abort", check=False)
-            print(conflict_help(conflicted, []))
+        merged_ok, conflicted = merge_origin_develop(task["issue"])
+        if not merged_ok:
+            print(merge_conflict_help(conflicted))
             return 4
         changed = [f for f in git("diff", "--name-only", "origin/develop...HEAD").split() if f]
         if not changed:
@@ -2703,7 +2806,7 @@ def cmd_ship(a: argparse.Namespace) -> int:
         if "CHANGELOG.md" in changed:
             print("RELEASE METADATA REFUSED: regenerate the journal outside ticket PRs.")
             return 6
-        if "src/version.py" in changed:
+        if "src/version.py" in changed and not published_head:
             print("RELEASE METADATA REFUSED: final PATCH is allocated by ship, not source edits.")
             return 6
         rebased = git("rev-parse", "HEAD").strip() != before
@@ -2787,11 +2890,14 @@ def cmd_ship(a: argparse.Namespace) -> int:
             if not queue_journal(task, receipt):
                 return 7
             return resume_queued_shipment(task)
-        try:
-            sha = ship_patch.assign_shipment_patch(ROOT, remote_before)
-        except ship_patch.PatchAllocationError as exc:
-            print(f"PATCH ALLOCATION REFUSED: {exc}; source work preserved")
-            return 6
+        if published_head and not rebased and ship_patch.is_generated_head(ROOT):
+            sha = git("rev-parse", "HEAD").strip()  # adopted pushed PATCH commit: reuse it
+        else:
+            try:
+                sha = ship_patch.assign_shipment_patch(ROOT, remote_before)
+            except ship_patch.PatchAllocationError as exc:
+                print(f"PATCH ALLOCATION REFUSED: {exc}; source work preserved")
+                return 6
         verification = shipment_verification(a.skip_checks, checks_run, unverified_checks)
         receipt = {"sha": sha, "files": changed,
                    "verification": verification, "next": a.next}
@@ -2822,6 +2928,10 @@ def cmd_ship(a: argparse.Namespace) -> int:
                 print(agent_network.failure_guidance("fetch", fetch))
                 return 5
             remote_now = git("rev-parse", f"refs/remotes/origin/{branch}", check=False).strip()
+            if remote_now != sha:
+                state, tip = remote_branch_tip(branch)  # re-verify before declaring failure
+                if state == "ok" and tip == sha:
+                    remote_now = sha
             if remote_now != sha:
                 print("ticket branch push is unconfirmed; worktree preserved")
                 print(agent_network.failure_guidance("push", push))
@@ -3827,6 +3937,9 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--skip-checks", action="store_true",
                    help="publish the ticket branch without optional checks (UNVERIFIED)")
     s.set_defaults(fn=cmd_ship)
+    rec = sub.add_parser("recover", help="non-force recovery: merge the pushed remote ticket branch into this worktree")
+    rec.add_argument("number", type=int)
+    rec.set_defaults(fn=cmd_recover)
     d = sub.add_parser("done")
     d.add_argument("number", type=int)
     d.add_argument("--why", required=True)
