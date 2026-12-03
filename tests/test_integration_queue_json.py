@@ -66,7 +66,7 @@ def test_sweep_ignores_junk_rows_and_survives_bad_json(monkeypatch, capsys):
 
 
 def test_required_check_failures_swallows_bad_check_json(monkeypatch):
-    import json, subprocess
+    import subprocess
     monkeypatch.setattr(q, "inspect", lambda n: {"headRefOid": SHA})
     for out in ("", "nope", "null", '{"a":1}', '[null]'):
         monkeypatch.setattr(subprocess, "run", lambda *a, out=out, **k:
