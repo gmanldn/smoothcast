@@ -16,6 +16,7 @@ import threading
 import time
 
 import frozen_runtime
+import paths
 import task_runtime
 from typing import Any, Callable, Protocol, cast, runtime_checkable
 
@@ -44,15 +45,15 @@ def _find_catt() -> str:
         return found
     # 2. pipx / user-local (Unix)
     for candidate in (
-        pathlib.Path.home() / ".local" / "bin" / "catt",
-        pathlib.Path.home() / ".local" / "share" / "pipx" / "venvs" / "catt" / "bin" / "catt",
+        paths.home() / ".local" / "bin" / "catt",
+        paths.home() / ".local" / "share" / "pipx" / "venvs" / "catt" / "bin" / "catt",
     ):
         if candidate.is_file():
             return str(candidate)
     # 3. Windows user-local (Scripts directory)
     for candidate in (
-        pathlib.Path.home() / "AppData" / "Local" / "pipx" / "venvs" / "catt" / "Scripts" / "catt.exe",
-        pathlib.Path.home() / "AppData" / "Local" / "pipx" / "venvs" / "catt" / "Scripts" / "catt",
+        paths.home() / "AppData" / "Local" / "pipx" / "venvs" / "catt" / "Scripts" / "catt.exe",
+        paths.home() / "AppData" / "Local" / "pipx" / "venvs" / "catt" / "Scripts" / "catt",
     ):
         if candidate.is_file():
             return str(candidate)
