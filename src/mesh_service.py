@@ -26,6 +26,7 @@ import threading
 import time
 from typing import Any
 
+import error_log
 import mesh_beacon as mb
 import mesh_acquisition_activity
 import mesh_acquisition_bridge
@@ -295,7 +296,7 @@ class MeshService:
                 if item.probe is not None:
                     result = mv.connect_probe(*item.probe)
             except Exception:  # noqa: BLE001 - a failed probe reports no result
-                pass
+                error_log.log_throttled("Mesh probe failed", "Mesh probe failed", code="network.mesh_cleanup_failed")
             if not scope.cancelled and self._loop is loop:
                 def deliver() -> None:
                     if not scope.cancelled and self._loop is loop and self.state == "running":
@@ -447,13 +448,13 @@ class MeshService:
                 try:
                     obj.close()
                 except Exception:  # noqa: BLE001 - teardown closes everything best-effort
-                    pass
+                    error_log.log("Mesh teardown close failed", exc_info=True, code="network.mesh_cleanup_failed")
         udp = getattr(self, "_udp", None)
         if udp is not None:
             try:
                 udp.close()
             except Exception:  # noqa: BLE001 - teardown closes everything best-effort
-                pass
+                error_log.log("Mesh teardown close failed", exc_info=True, code="network.mesh_cleanup_failed")
         writer, self._cache_writer = self._cache_writer, None
         if writer is not None:
             if not writer.stop():
@@ -464,7 +465,7 @@ class MeshService:
             try:
                 self.cache.close()
             except Exception:  # noqa: BLE001 - teardown closes everything best-effort
-                pass
+                error_log.log("Mesh teardown close failed", exc_info=True, code="network.mesh_cleanup_failed")
         self.cache = None
         beat = getattr(self, "heartbeat", None)
         if beat is not None:
@@ -501,7 +502,7 @@ class MeshService:
             try:
                 self.config.on_error(exc)
             except Exception:  # noqa: BLE001 - an error callback must not raise
-                pass
+                error_log.log_throttled("Mesh error callback raised", "Mesh error callback raised", code="network.mesh_cleanup_failed")
 
     def _on_beacon(self, event: mb.BeaconEvent) -> None:
         if isinstance(event, mb.PeerSeen) and self.first_peer_after is None:

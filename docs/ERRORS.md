@@ -204,6 +204,33 @@ Codes are never translated. See [UX copy](UX_COPY.md) for the voice.
   1. No action is needed.
   2. Use Copy diagnostics and include it in a bug report if it keeps happening.
 
+<a id="errors-cast-backend-cleanup-failed"></a>
+## `cast.backend_cleanup_failed`
+
+- Severity: info; retryable: yes
+- Message: SmoothCast could not finish tidying up a Cast connection. Playback is not affected.
+- Try:
+  1. No action is needed.
+  2. Use Copy diagnostics and include it in a bug report if it keeps happening.
+
+<a id="errors-portal-dispatch-cleanup-failed"></a>
+## `portal.dispatch_cleanup_failed`
+
+- Severity: info; retryable: yes
+- Message: SmoothCast could not finish a browser-control step. The command result is not affected.
+- Try:
+  1. No action is needed.
+  2. Use Copy diagnostics and include it in a bug report if it keeps happening.
+
+<a id="errors-network-mesh-cleanup-failed"></a>
+## `network.mesh_cleanup_failed`
+
+- Severity: info; retryable: yes
+- Message: SmoothCast could not finish a step in the mesh service. Other devices are not affected.
+- Try:
+  1. No action is needed.
+  2. Use Copy diagnostics and include it in a bug report if it keeps happening.
+
 <a id="errors-discovery-cleanup-failed"></a>
 ## `discovery.cleanup_failed`
 

@@ -6,6 +6,7 @@ from concurrent.futures import Future
 import threading
 from typing import Callable, Protocol
 
+import error_log
 import command_trace
 import owner_loop
 from portal_errors import PortalRequestError
@@ -140,7 +141,7 @@ def dispatch(w, operation: str, payload: dict, *,
             try:
                 w._publish_portal_status()
             except Exception:  # noqa: BLE001 - status publish is best-effort
-                pass
+                error_log.log_throttled("Portal status publish after a command failed", "Portal status publish after a command failed", code="portal.dispatch_cleanup_failed")
         return False
 
     run = command_trace.propagate(run) or run
@@ -151,7 +152,7 @@ def dispatch(w, operation: str, payload: dict, *,
         try:
             owner.source_remove(source_id)
         except Exception:  # noqa: BLE001 - removing an already-gone source is harmless
-            pass
+            error_log.log_throttled("Removing a timed-out portal command source failed", "Removing a timed-out portal command source failed", code="portal.dispatch_cleanup_failed")
         raise PortalRequestError(503, "SmoothCast did not respond in time")
     if result and isinstance(result[0], Exception):
         raise result[0]
