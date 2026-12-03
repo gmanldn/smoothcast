@@ -48,6 +48,19 @@ def registration_root(*, installer_target: bool = False) -> Path:
     return candidate.resolve()
 
 
+def _web_arguments(root: Path) -> list[str]:
+    """Web-first launcher flag when ``root`` supports it (setup/web_first.py)."""
+    import importlib.util
+    module_path = ROOT / "setup" / "web_first.py"
+    try:
+        spec = importlib.util.spec_from_file_location("sc_web_first", module_path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module.web_arguments(root)
+    except (AttributeError, ImportError, OSError):
+        return []
+
+
 def exec_argument(path: Path) -> str:
     """Quote an absolute Exec argument per the Desktop Entry specification."""
     value = str(path.resolve())
@@ -59,6 +72,10 @@ def exec_argument(path: Path) -> str:
 def desktop_entry(launcher: Path, *, legacy: bool = False) -> bytes:
     """Build a desktop entry whose Exec is the selected absolute launcher."""
     exec_value = exec_argument(launcher)
+    # Web-first (#2156): start the service and open the browser, not a GTK window.
+    web = _web_arguments(launcher.resolve().parent)
+    if web:
+        exec_value += " " + " ".join(web)
     try_exec = f"TryExec={launcher.resolve()}\n"
     path_line = f"Path={launcher.resolve().parent}\n"
     body = (
