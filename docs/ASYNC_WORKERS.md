@@ -14,6 +14,7 @@ call shape remains supported; unspecified work uses `background`.
 | `status` | 2 | 6 | Poll a receiver or verify an existing session |
 | `discovery` | 1 | 2 | mDNS/SSDP receiver discovery |
 | `transport` | 2 | 8 | Play, pause, seek, stop, explicit URL handoff |
+| `cast_start` | 1 | 2 | Interactive receiver handoff |
 | `media` | 2 | 4 | FFprobe, FFmpeg preparation and HLS restarts |
 | `background` | 2 | 8 | General low-frequency actions, reports |
 
