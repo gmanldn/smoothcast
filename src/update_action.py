@@ -10,6 +10,7 @@ from __future__ import annotations
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 CHANNELS = ("develop", "main")
@@ -23,6 +24,15 @@ def _git(repo: Path, args: list[str], timeout: int = 30) -> str | None:
         return None
     return done.stdout.strip() if done.returncode == 0 else None
 
+
+# A transient state that outlives its work (an exception, a dead worker, a quit that never
+# happened) would disable every later click for good. These bounds turn it into "failed".
+STATE_DEADLINES = {"checking": 180.0, "updating": 420.0, "restarting": 120.0}
+STALE_MESSAGES = {
+    "checking": "The update check did not finish. Check again.",
+    "updating": "The update did not finish. Nothing was lost; check again.",
+    "restarting": "SmoothCast did not restart after updating. Please reopen it.",
+}
 
 MSI_UPDATE_MESSAGE = "This installed copy updates by installing a newer SmoothCast installer."
 
@@ -106,15 +116,24 @@ class UpdateRunner:
         self._lock = threading.Lock()
         self.state, self.message, self.behind = "idle", "Not checked yet.", 0
         self.target_version: str | None = None
+        self._since = time.monotonic()
 
     def snapshot(self) -> dict:
         with self._lock:
             return self.snapshot_unlocked()
 
+    def _expire_locked(self) -> None:
+        """Turn a transient state that outlived its deadline into "failed" (caller holds the lock)."""
+        limit = STATE_DEADLINES.get(self.state)
+        if limit is not None and time.monotonic() - getattr(self, "_since", 0.0) > limit:
+            self.message = STALE_MESSAGES[self.state]
+            self.state, self.target_version, self._since = "failed", None, time.monotonic()
+
     def _set(self, state: str, message: str, behind: int | None = None,
              target_version: str | None = None) -> None:
         with self._lock:
             self.state, self.message = state, message
+            self._since = time.monotonic()
             self.target_version = target_version
             if behind is not None:
                 self.behind = behind
@@ -137,7 +156,15 @@ class UpdateRunner:
         return None
 
     def check(self) -> dict:
+        try:
+            return self._check()
+        except Exception:  # noqa: BLE001 - never leave "checking" behind: it disables every later click
+            self._set("failed", "The update check hit an unexpected error. Check again.")
+            return self.snapshot()
+
+    def _check(self) -> dict:
         with self._lock:
+            self._expire_locked()
             if self.state in ("updating", "restarting"):
                 return self.snapshot_unlocked()
             if self.state == "checking":
@@ -145,6 +172,7 @@ class UpdateRunner:
             # Claim the check before releasing the lock. Otherwise two GTK/web
             # callers can both pass the guard and issue overlapping fetches.
             self.state, self.message, self.behind = "checking", "Checking for updates…", 0
+            self._since = time.monotonic()
             self.target_version = None
         blocked = self._eligible()
         if blocked:
@@ -178,12 +206,21 @@ class UpdateRunner:
         return self.snapshot()
 
     def snapshot_unlocked(self) -> dict:
+        self._expire_locked()
         return {"state": self.state, "message": self.message, "behind": self.behind,
                 "channel": self.channel, "can_update": self.state == "available",
                 "target_version": self.target_version, "candidate_label": None}
 
     def apply(self, *, confirmed: bool = False) -> dict:
+        try:
+            return self._apply(confirmed)
+        except Exception:  # noqa: BLE001 - never leave "updating"/"restarting" behind
+            self._set("failed", "The update hit an unexpected error. Nothing was lost; check again.")
+            return {"ok": False, "message": self.message}
+
+    def _apply(self, confirmed: bool) -> dict:
         with self._lock:
+            self._expire_locked()
             if self.state != "available":
                 return {"ok": False, "message": "No update is ready. Check for updates first."}
             keep = False
@@ -198,6 +235,7 @@ class UpdateRunner:
                     return {"ok": False, "needs_confirmation": True,
                             "message": "Something is playing. Updating restarts SmoothCast and interrupts it."}
             self.state, self.message = "updating", "Installing the update…"
+            self._since = time.monotonic()
         if self.verify:
             import update_control
             head = self._git(self.repo, ["rev-parse", f"origin/{self.channel}"])
