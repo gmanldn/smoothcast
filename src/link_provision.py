@@ -13,7 +13,8 @@ from pathlib import Path
 import shlex
 import shutil
 import sys
-import tempfile
+
+import store
 
 _SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "link_sandbox_bwrap.py"
 
@@ -65,6 +66,8 @@ def unsupported_reason() -> str:
                 "launcher (set SMOOTHCAST_LINK_SANDBOX) that passes 'smoothcast --link-check --qualify'")
     if not shutil.which("bwrap"):
         return "install bubblewrap (package 'bubblewrap'), then run 'smoothcast --link-check --setup'"
+    if not sys.executable:
+        return "cannot determine the Python interpreter path for the launcher"
     if not _SCRIPT.is_file():
         return "scripts/link_sandbox_bwrap.py is missing from this installation; reinstall SmoothCast"
     return ""
@@ -76,23 +79,17 @@ def install() -> tuple[bool, str]:
     if reason:
         return False, reason
     path = wrapper_path()
-    tmp = None
     try:
         # Preserve the qualification receipt across unchanged room restarts.
         body = _wrapper_body()
         path.parent.mkdir(parents=True, exist_ok=True)
         if _matches(path, body):
             return True, str(path)
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", newline="\n", dir=path.parent,
-                                         prefix=".link-sandbox-", delete=False) as handle:
-            tmp = Path(handle.name)
-            handle.write(body)
-        tmp.chmod(0o700)
-        os.replace(tmp, path)
+        store.replace_bytes(path, body.encode("utf-8"))
+        # Owner-only and executable. Until this lands the file fails the X_OK check in
+        # _matches, so a crash here can never advertise a half-provisioned launcher.
+        path.chmod(0o700)
     except (OSError, UnicodeError) as exc:
         return False, f"could not write launcher: {exc}"
-    finally:
-        if tmp is not None:
-            tmp.unlink(missing_ok=True)
     return True, str(path)
 

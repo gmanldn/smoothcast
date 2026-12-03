@@ -21,7 +21,6 @@ ALLOWED = {
     #     dir -> cache dir); store.Store writes files, not directory moves (#818).
     "hls_cache_migration.py": 1,
     "house_fetch.py": 1,
-    "link_provision.py": 1,
     "mesh_acquisition_store.py": 1,
     "mesh_acquisition_transfer.py": 1,
     # 1 = the finished-upload rename (a file move, not state). 1 = the queue-upload
