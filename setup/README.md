@@ -261,9 +261,9 @@ records what the code does **today**; it is an inventory, not acceptance.
 
 | Route | Payload | Initialization boundary today | Install-time hook |
 |---|---|---|---|
-| Linux source setup (`setup/linuxsetup.sh`) | `.venv` plus checkout, host Python `sqlite3` | First application launch (off the GTK thread, `cast_control._initialize_install_store`) | none; planned headless call after setup succeeds |
-| macOS source setup (`setup/macsetup.sh`) | `.venv` plus checkout, Homebrew Python `sqlite3` | First application launch | none; planned headless call after setup succeeds |
-| Windows source setup (`setup/winsetup.bat`) | MSYS2 UCRT64 Python `sqlite3` | First application launch | none; planned headless call after setup succeeds |
+| Linux source setup (`setup/linuxsetup.sh`) | `.venv` plus checkout, host Python `sqlite3` | First application launch (off the GTK thread, `cast_control._initialize_install_store`) | `bootstrap.initialize_install_state` after setup succeeds (best effort, warns only) |
+| macOS source setup (`setup/macsetup.sh`) | `.venv` plus checkout, Homebrew Python `sqlite3` | First application launch | `bootstrap.initialize_install_state` after setup succeeds (best effort, warns only) |
+| Windows source setup (`setup/winsetup.bat`) | MSYS2 UCRT64 Python `sqlite3` | First application launch | `bootstrap.initialize_install_state` after setup succeeds (best effort, warns only) |
 | Managed refresh / update (`setup/managed_activation.py`) | Release generation under `releases/` | Activation success records the build via `record_successful_activation` | existing activation journal; rollback must keep the restored build recorded |
 | Frozen payload (`packaging/SmoothCast.spec`, DMG, MSI, Flatpak) | PyInstaller bundle with `sqlite3` and `_sqlite3` collected | First launch of the owning user (DMG drag-copy, Flatpak and machine-wide MSI cannot run user code at install) | none; first launch is the documented exception |
 
