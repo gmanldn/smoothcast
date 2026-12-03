@@ -18,7 +18,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from threading import Thread
+from threading import Event, Thread
 import time
 import urllib.request
 from urllib.parse import urlsplit
@@ -129,8 +129,10 @@ def _baseline_key(run: dict) -> tuple | None:
         fields += ("player_buffer_s", "inject_player_stall_ms")
     if any(field not in configuration for field in fields):
         return None
+    extra = ((configuration.get("inject_slow_producer_ms", 0.0),)
+             if run.get("scenario") == "active-hls-upload" else ())
     return (run.get("scenario"), run["size_bytes"],
-            *(configuration[field] for field in fields))
+            *(configuration[field] for field in fields), *extra)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -298,12 +300,15 @@ def _disk_backed_upload(data_path: Path) -> dict:
 
 
 def _active_hls_upload(data_path: Path, clients: int, seed: int, *,
-                       player_buffer_s: float, inject_player_stall_ms: float) -> dict:
+                       player_buffer_s: float, inject_player_stall_ms: float,
+                       inject_slow_producer_ms: float = 0.0) -> dict:
     """Exercise the production HLS file server while uploads use UploadManager.
 
     The player is a deterministic segment consumer with an explicit buffer
     model, not a decoder or receiver. ``inject_player_stall_ms`` delays segment
     requests to prove the stall counter detects an exhausted buffer.
+    ``inject_slow_producer_ms`` publishes each segment that long after the
+    previous one, so the player waits on a stalled producer (404 until ready).
     """
     import portal_uploads
     import server as hls_server
@@ -337,9 +342,18 @@ def _active_hls_upload(data_path: Path, clients: int, seed: int, *,
             token = hashlib.sha256(f"{seed}:active-hls".encode()).hexdigest()[:32]
             playlist = ["#EXTM3U", "#EXT-X-VERSION:3", "#EXT-X-TARGETDURATION:1",
                         "#EXT-X-MEDIA-SEQUENCE:0"]
-            for index in range(HLS_SEGMENT_COUNT):
-                name = f"segment-{token}-{index:05d}.ts"
-                (hls_root / name).write_bytes(segment_payload)
+            segment_names = [f"segment-{token}-{index:05d}.ts"
+                             for index in range(HLS_SEGMENT_COUNT)]
+            producer_stop = Event()
+
+            def produce() -> None:
+                for index, name in enumerate(segment_names):
+                    if inject_slow_producer_ms and index and producer_stop.wait(
+                            inject_slow_producer_ms / 1000):
+                        return
+                    (hls_root / name).write_bytes(segment_payload)
+
+            for name in segment_names:
                 playlist.extend((f"#EXTINF:{HLS_SEGMENT_SECONDS:.1f},", name))
             playlist.append("#EXT-X-ENDLIST")
             (hls_root / f"movie-{token}.m3u8").write_text("\n".join(playlist) + "\n",
@@ -351,6 +365,8 @@ def _active_hls_upload(data_path: Path, clients: int, seed: int, *,
                 queue_only=True)["id"]) for index in range(uploaders)]
             with mock.patch.object(hls_server, "record_segment", lambda *_args: None), \
                     mock.patch.object(hls_server, "_note_media_request", lambda: None):
+                producer = Thread(target=produce, daemon=True)
+                producer.start()
                 instance = hls_server.ThreadingHTTPServer(("127.0.0.1", 0), hls_server.H)
                 serve_thread = Thread(target=instance.serve_forever, daemon=True)
                 serve_thread.start()
@@ -386,9 +402,18 @@ def _active_hls_upload(data_path: Path, clients: int, seed: int, *,
                         if inject_player_stall_ms:
                             time.sleep(inject_player_stall_ms / 1000)
                         operation = time.perf_counter()
-                        with urllib.request.urlopen(base_url + "/" + path.lstrip("/"),
-                                                   timeout=15) as response:
-                            payload = response.read()
+                        while True:
+                            try:
+                                with urllib.request.urlopen(
+                                        base_url + "/" + path.lstrip("/"),
+                                        timeout=15) as response:
+                                    payload = response.read()
+                                break
+                            except urllib.error.HTTPError as error:
+                                if (error.code != 404 or not inject_slow_producer_ms
+                                        or time.perf_counter() - operation > 30):
+                                    raise
+                                time.sleep(.005)
                         segment_finished = time.perf_counter()
                         latency = segment_finished - operation
                         segment_latencies.append(latency * 1000)
@@ -410,6 +435,7 @@ def _active_hls_upload(data_path: Path, clients: int, seed: int, *,
                         delivered.append(size)
                         upload_latencies.extend(samples)
         finally:
+            producer_stop.set()
             if instance is not None:
                 instance.shutdown()
                 instance.server_close()
@@ -455,6 +481,7 @@ def _active_hls_upload(data_path: Path, clients: int, seed: int, *,
                              "simulated_stall_seconds": round(stall_seconds, 6),
                              "simulated_buffer_seconds": player_buffer_s,
                              "injected_player_stall_ms": inject_player_stall_ms,
+                             "injected_slow_producer_ms": inject_slow_producer_ms,
                              "files_after_cleanup": upload_cleanup},
             "measurement_limits": [
                 "uses the production HLS HTTP handler and UploadManager on loopback",
@@ -646,7 +673,8 @@ def _download(url: str, destination: Path, *, range_header: str | None = None) -
 def run_scenario(name: str, data_path: Path, clients: int, rtt_ms: float,
                  bandwidth_mbps: float, drop_first: bool, work_dir: Path,
                  seed: int, *, player_buffer_s: float = 2.0,
-                 inject_player_stall_ms: float = 0.0) -> dict:
+                 inject_player_stall_ms: float = 0.0,
+                 inject_slow_producer_ms: float = 0.0) -> dict:
     if name == "production-encoder":
         return _production_encoder(work_dir, seed)
     size = data_path.stat().st_size
@@ -655,7 +683,8 @@ def run_scenario(name: str, data_path: Path, clients: int, rtt_ms: float,
     if name == "active-hls-upload":
         return _active_hls_upload(data_path, clients, seed,
                                   player_buffer_s=player_buffer_s,
-                                  inject_player_stall_ms=inject_player_stall_ms)
+                                  inject_player_stall_ms=inject_player_stall_ms,
+                                  inject_slow_producer_ms=inject_slow_producer_ms)
     work_dir.mkdir(parents=True, exist_ok=True)
     origin, origin_thread, origin_url = server(
         rtt_ms, bandwidth_mbps, work_dir / "origin.bin", int(drop_first))
@@ -774,6 +803,8 @@ def main() -> int:
                         help="simulated active-HLS receiver buffer (default: 2 seconds)")
     parser.add_argument("--inject-player-stall-ms", type=float, default=0.0,
                         help="delay each active-HLS segment request to test stall detection")
+    parser.add_argument("--inject-slow-producer-ms", type=float, default=0.0,
+                        help="publish each active-HLS segment this long after the previous one")
     parser.add_argument("--baseline", type=Path, help="compare against prior JSON report")
     parser.add_argument("--tolerance", type=float, default=.25)
     parser.add_argument("--output", type=Path)
@@ -785,8 +816,10 @@ def main() -> int:
         parser.error("bandwidth must be nonnegative and tolerance in [0, 1)")
     if (not math.isfinite(args.player_buffer_s) or args.player_buffer_s <= 0
             or not math.isfinite(args.inject_player_stall_ms)
-            or not 0 <= args.inject_player_stall_ms <= 60_000):
-        parser.error("player buffer must be positive and injected stall must be in 0..60000 ms")
+            or not 0 <= args.inject_player_stall_ms <= 60_000
+            or not math.isfinite(args.inject_slow_producer_ms)
+            or not 0 <= args.inject_slow_producer_ms <= 60_000):
+        parser.error("player buffer must be positive and injected delays must be in 0..60000 ms")
     scenarios = SCENARIOS if args.scenario == "all" else (args.scenario,)
     sizes = ({"production": 0} if scenarios == ("production-encoder",) else
              SIZES if args.size == "all" else {args.size: SIZES[args.size]})
@@ -796,7 +829,8 @@ def main() -> int:
                      "bandwidth_mbps": args.bandwidth_mbps,
                      "drop_first_upload": args.drop_first_upload,
                      "player_buffer_s": args.player_buffer_s,
-                     "inject_player_stall_ms": args.inject_player_stall_ms}
+                     "inject_player_stall_ms": args.inject_player_stall_ms,
+                     "inject_slow_producer_ms": args.inject_slow_producer_ms}
     with tempfile.TemporaryDirectory(prefix="smoothcast-mesh-bench-") as directory:
         root = Path(directory)
         for size_name, size in sizes.items():
@@ -812,6 +846,7 @@ def main() -> int:
                     root / f"{size_name}-{scenario}", args.seed,
                     player_buffer_s=args.player_buffer_s,
                     inject_player_stall_ms=args.inject_player_stall_ms,
+                    inject_slow_producer_ms=args.inject_slow_producer_ms,
                 )
                 run["size_label"] = ("synthetic-source" if scenario == "production-encoder"
                                      else size_name)

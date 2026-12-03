@@ -122,3 +122,18 @@ def test_production_encoder_is_an_opt_in_scenario(tmp_path, monkeypatch):
     assert "production-encoder" in bench.OPTIONAL_SCENARIOS
     assert result == {"scenario": "production-encoder"}
     assert observed == [(tmp_path / "production", 42)]
+
+
+def test_active_hls_upload_detects_a_stalled_producer(tmp_path):
+    source = tmp_path / "seeded.bin"
+    bench.generate_payload(source, 64 * 1024, 575)
+    result = bench.run_scenario(
+        "active-hls-upload", source, 1, 0, 0, False, tmp_path / "work", 575,
+        player_buffer_s=0.01, inject_slow_producer_ms=40)
+
+    assert result["summary"]["stalls"] > 0
+    assert result["measurements"]["injected_slow_producer_ms"] == 40
+    assert result["measurements"]["segments_read"] == bench.HLS_SEGMENT_COUNT
+    assert result["summary"]["corrupt_bytes"] == 0
+    assert result["measurements"]["files_after_cleanup"] == 0
+    assert any("active playback stalled" in item for item in result["invariants"])
