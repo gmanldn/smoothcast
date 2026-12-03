@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import ast
-from graphlib import TopologicalSorter
+from graphlib import CycleError, TopologicalSorter
 
 from test_core_purity import SRC, _imports
 
@@ -44,3 +44,16 @@ def test_doctor_runtime_imports_are_one_way():
     for check in ("doctor_firewall", "doctor_ssdp", "doctor_storage", "doctor_vpn"):
         assert "doctor" not in graph[check]
     list(TopologicalSorter(graph).static_order())
+
+
+def test_source_runtime_imports_including_lazy_ones_are_acyclic():
+    # The import-time test above ignores imports inside function bodies, which is
+    # where the historic ffmpeg_compat/media_tools and cast_mesh/mesh_ui cycles
+    # hid. Every src module is now acyclic even counting lazy imports; keep it so
+    # (#690).
+    modules = {path.stem: path for path in sorted(SRC.glob("*.py"))}
+    graph = {name: sorted(_runtime_imports(path) - {name}) for name, path in modules.items()}
+    try:
+        list(TopologicalSorter(graph).static_order())
+    except CycleError as exc:
+        raise AssertionError(f"runtime import cycle: {exc.args[1]}") from exc
