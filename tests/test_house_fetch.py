@@ -5,6 +5,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import os
 from pathlib import Path
 import sys
+import socket
 import threading
 
 import pytest
@@ -131,6 +132,9 @@ class Flaky(BaseHTTPRequestHandler):
             Flaky.drops -= 1
             self.wfile.write(body[:900_000])
             self.wfile.flush()
+            # close() alone leaves the makefile() refs open, so the client would
+            # wait out its whole 10 s socket timeout; shutdown drops it at once.
+            self.connection.shutdown(socket.SHUT_RDWR)
             self.connection.close()
             return
         self.wfile.write(body)

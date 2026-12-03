@@ -146,16 +146,24 @@ def test_stalled_readers_are_bounded_and_release_capacity(monkeypatch, tmp_path)
         srv.close()
 
 
-def test_default_reader_survives_eleven_second_upload_pause(tmp_path):
+def test_default_reader_wait_outlasts_a_ten_second_upload_pause():
+    # The default read wait/stall must exceed the longest tolerated uploader
+    # pause; the behaviour is covered at 1:20 scale below without real sleeping.
+    import growing_http
+    assert growing_http.READ_WAIT_SECONDS > 11
+    assert GrowingServer().stall > 11
+
+
+def test_reader_survives_an_upload_pause_shorter_than_its_wait(tmp_path):
     g = Growing(str(tmp_path / "paused.partial"), len(DATA), "id")
     g.append(DATA[:1000], 0, "id")
-    srv = GrowingServer()
+    srv = GrowingServer(wait=2.0, stall=3.0)
     url = srv.add(g)
     srv.start()
     try:
         with _get(url) as response:
             assert response.read(1000) == DATA[:1000]
-            time.sleep(11)
+            time.sleep(0.6)
             g.append(DATA[1000:], 1000, "id")
             assert response.read() == DATA[1000:]
     finally:
