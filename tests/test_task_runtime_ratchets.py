@@ -57,6 +57,15 @@ def test_raw_idle_add_does_not_grow():
     assert not fixed, f"lower these entries: {fixed}"
 
 
-def test_music_import_progress_is_throttled():
-    text = (SRC / "music_import.py").read_text(encoding="utf-8")
-    assert "visited % PROGRESS_INTERVAL == 0" in text
+def test_music_import_progress_is_throttled(tmp_path):
+    import sys
+    sys.path.insert(0, str(SRC))
+    import music_import
+
+    total = music_import.PROGRESS_INTERVAL * 4
+    for n in range(total):
+        (tmp_path / f"{n}.mp3").write_bytes(b"")
+    calls = []
+    result = music_import.discover([tmp_path], progress=calls.append)
+    assert result.visited >= total
+    assert 0 < len(calls) <= result.visited // music_import.PROGRESS_INTERVAL + 2
