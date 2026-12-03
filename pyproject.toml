@@ -357,6 +357,7 @@ py-modules = [
     "portal_receiver_diagnostics",
     "portal_room",
     "portal_room_access",
+    "portal_room_lock",
     "portal_routing",
     "portal_screen_page",
     "portal_screens",
