@@ -202,7 +202,7 @@ def test_updatefacts_field_defaults_to_none():
 def test_decide_flip_is_unaffected_by_scope_recording():
     good = dict(installed=True, enabled=True, running_commit=RUNNING, staged_commit=CANDIDATE,
                 primaries=1, playback=False, handoff_ok=False, transfers=False, qualified=True)
-    assert A.decide_flip(**good)[0] == "flip"
+    assert A.decide_flip(**good)[0] == "wait"   # #2438: a running GUI waits for the user
 
 
 def test_run_once_action_is_independent_of_scope_recording(tmp_path):

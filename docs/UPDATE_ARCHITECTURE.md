@@ -18,6 +18,16 @@ end-to-end playback evidence remain unverified. Owner P0: #579; related #138
 (update UI), #540 (stale GUI), #350 (source installations), #533 (Windows MSI),
 #426 (playback handoff). Reviewed 28 November 2026.
 
+## Who restarts a running GUI (owner ruling, 3 December 2026, #1973/#2438)
+
+The automatic cycle never bounces a running GUI. It checks, stages and
+qualifies as before, and installs directly only when no SmoothCast is running.
+With SmoothCast open, `decide_flip` returns `wait` ("press Update") and the
+staged build waits for the user's Update press, which uses the manual
+`UpdateRunner.apply` path (including its playback-preserving bounce). Services
+inside the process restart themselves; that does not load changed code, so a
+code update takes effect at that user-initiated restart (or the next launch).
+
 ## Regression qualification (P0, 28 November 2026)
 
 A new trusted stage rejects incomplete or invalid committer date/time before
