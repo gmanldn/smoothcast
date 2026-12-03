@@ -4216,7 +4216,7 @@ function renderHostSettings(values){
   for(const [key,value] of Object.entries(values||{})){
     const input=$("hostSetting-"+key);if(!input)continue;
     if(input.type==="checkbox")input.checked=value===true;
-    else input.value=Array.isArray(value)?value.join(", "):String(value);
+    else input.value=String(value);
     input.disabled=false;
     if(!input.dataset.bound){input.dataset.bound="1";input.addEventListener("change",()=>saveHostSetting(key,input))}
   }
