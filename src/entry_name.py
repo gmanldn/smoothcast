@@ -12,6 +12,7 @@ import socket
 import threading
 from typing import Callable
 
+import error_log
 import lan_guard
 
 SERVICE_TYPE = "_http._tcp.local."
@@ -86,7 +87,8 @@ class EntryName:
         try:
             zeroconf.close()                                # type: ignore[attr-defined]
         except Exception:  # noqa: BLE001 - best-effort close of a registration that failed
-            pass
+            error_log.log("Entry name zeroconf close failed", exc_info=True,
+                          code="discovery.cleanup_failed")
 
     def _release(self) -> None:
         zeroconf, info = self._zc, self._info
@@ -98,8 +100,10 @@ class EntryName:
             if info is not None:
                 zeroconf.unregister_service(info)           # type: ignore[attr-defined]
         except Exception:  # noqa: BLE001 - best-effort unregister during shutdown
-            pass
+            error_log.log("Entry name unregister failed", exc_info=True,
+                          code="discovery.cleanup_failed")
         try:
             zeroconf.close()                                # type: ignore[attr-defined]
         except Exception:  # noqa: BLE001 - best-effort close during shutdown
-            pass
+            error_log.log("Entry name zeroconf close failed", exc_info=True,
+                          code="discovery.cleanup_failed")

@@ -195,6 +195,24 @@ Codes are never translated. See [UX copy](UX_COPY.md) for the voice.
   1. No action is needed.
   2. Use Copy diagnostics and include it in a bug report if it keeps happening.
 
+<a id="errors-ui-timer-tick-failed"></a>
+## `ui.timer_tick_failed`
+
+- Severity: info; retryable: yes
+- Message: A background refresh in the SmoothCast window failed. Playback is not affected.
+- Try:
+  1. No action is needed.
+  2. Use Copy diagnostics and include it in a bug report if it keeps happening.
+
+<a id="errors-discovery-cleanup-failed"></a>
+## `discovery.cleanup_failed`
+
+- Severity: info; retryable: yes
+- Message: SmoothCast could not tidy up a network name or discovery service. Playback is not affected.
+- Try:
+  1. No action is needed.
+  2. Restart SmoothCast if other devices still see a stale name.
+
 <a id="errors-runtime-shutdown-budget-missed"></a>
 ## `runtime.shutdown_budget_missed`
 
