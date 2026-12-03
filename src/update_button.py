@@ -5,6 +5,7 @@ five minutes (one minute while awaiting qualification); a ready candidate is nam
 """
 from __future__ import annotations
 
+import error_log
 import task_runtime
 import time
 
@@ -12,6 +13,10 @@ from gi_lazy import Gtk  # desktop-only namespace, loaded on first use (#961)
 
 CHECK_EVERY_S = 300.0
 WAITING_CHECK_EVERY_S = 60.0
+# A task whose completion never arrives (runtime shut down, scope revoked, hung worker) must not
+# leave the button disabled for ever. The runner bounds its own states; this bounds the UI wait.
+CHECK_DEADLINE_S = 200.0
+APPLY_DEADLINE_S = 450.0
 UPDATE_TOOLTIP = "Check for a verified upgrade, review it, then install and restart."
 
 
@@ -68,6 +73,8 @@ class UpdateButton:
         self._window = window
         self._last = float("-inf")
         self._pending = False
+        self._task_deadline = None
+        self._epoch = 0
         self._next_text: str | None = None
         self.button = Gtk.Button(label="Checking update service…", visible=True, sensitive=False)
         self.button.add_css_class("suggested-action")
@@ -89,6 +96,8 @@ class UpdateButton:
                                             getattr(self, "_next_text", None),
                                             snap.get("candidate_label"))
         now = time.monotonic()
+        if self._pending and self._task_expired(now):
+            self._abandon_task("The update did not respond in time. Click to try again.")
         if self._pending:
             self.button.set_sensitive(False)
             return
@@ -111,18 +120,48 @@ class UpdateButton:
                 tooltip = f"{tooltip} Target version: {_display_version(target_version)}"
             self.button.set_tooltip_text(tooltip)
 
+    def _task_expired(self, now: float) -> bool:
+        deadline = getattr(self, "_task_deadline", None)
+        return deadline is not None and now > deadline
+
+    def _abandon_task(self, message: str) -> None:
+        """Forget a task whose completion never came; a late completion is ignored."""
+        self._epoch = getattr(self, "_epoch", 0) + 1
+        self._task_deadline = None
+        self._pending = False
+        self._notify(message)
+
+    def _notify(self, message: str) -> None:
+        """Visible feedback for a click: tooltip plus a one-button dialog (never silent)."""
+        try:
+            self.button.set_tooltip_text(message)
+            Gtk.AlertDialog(message="SmoothCast update", detail=message, buttons=["OK"],
+                            cancel_button=0, default_button=0).choose(self._window, None, lambda *_: None)
+        except Exception:  # noqa: BLE001 - feedback must never break the click handler
+            error_log.log("Update feedback dialog failed", exc_info=True)
+
     def _clicked(self, *_args) -> None:
         runner = getattr(self._window, "update_runner", None)
-        if runner is None or self._pending:
+        if runner is None:
+            self._notify("The update service has not started yet. Try again shortly.")
             return
-        state = runner.snapshot()["state"]
+        if self._pending and self._task_expired(time.monotonic()):
+            self._abandon_task("The previous update step did not respond. Click again to retry.")
+            self.refresh()
+            return
+        if self._pending:
+            self._notify("An update step is still in progress. Please wait a moment.")
+            return
+        snap = runner.snapshot()
+        state = snap["state"]
         if state in ("checking", "updating", "restarting"):
+            self._notify(snap.get("message") or "An update is already in progress.")
             return
         self.button.set_sensitive(False)
         if state == "available":
             self._confirm_update(runner)
             return
-        self._start_check(runner)
+        self._start_check(runner, manual=True)
 
     def _confirm_update(self, runner) -> None:
         snap = runner.snapshot()
@@ -151,45 +190,59 @@ class UpdateButton:
 
         dialog.choose(self._window, None, answered)
 
-    def _start_check(self, runner) -> None:
+    def _start_check(self, runner, manual: bool = False) -> None:
         self._pending = True
         self._last = time.monotonic()
+        self._epoch = epoch = getattr(self, "_epoch", 0) + 1
+        self._task_deadline = self._last + CHECK_DEADLINE_S
         self.button.set_label("Checking…")
         self.button.set_sensitive(False)
         rt = task_runtime.shared()
 
         def complete(_result, error):
-            self._check_done(error)
+            if epoch == self._epoch:
+                self._check_done(error, manual)
 
         # The runner owns bounded I/O; an expiring task scope could suppress
         # completion after staging took longer than the UI's former deadline.
         if rt.submit("network", rt.scope(), lambda _s: runner.check(), complete) is None:
-            self._check_done(True)
+            self._check_done(True, manual)
 
-    def _check_done(self, error) -> bool:
+    def _check_done(self, error, manual: bool = False) -> bool:
         # A slow staging operation must not immediately trigger another check.
         self._last = time.monotonic()
         self._pending = False
+        self._task_deadline = None
         self.refresh()
         if error:
             self.button.set_tooltip_text("Update check failed. Please retry.")
+        if manual:
+            runner = getattr(self._window, "update_runner", None)
+            snap = runner.snapshot() if runner is not None else {}
+            if error:
+                self._notify("Update check failed. Please retry.")
+            elif snap.get("state") != "available":  # an available upgrade is shown on the button itself
+                self._notify(snap.get("message") or "The update check finished.")
         return False
 
     def _apply(self, runner, confirmed: bool) -> None:
         self._pending = True
         self._last = time.monotonic()
+        self._epoch = epoch = getattr(self, "_epoch", 0) + 1
+        self._task_deadline = self._last + APPLY_DEADLINE_S
         self.button.set_label("Updating…")
         self.button.set_sensitive(False)
         rt = task_runtime.shared()
         failed = {"ok": False, "message": "The update failed."}
         if rt.submit("network", rt.scope(), lambda _s: runner.apply(confirmed=confirmed),
-                     lambda result, error: self._done(
+                     lambda result, error: epoch == self._epoch and self._done(
                          failed if error or result is None else result)) is None:
             self._done(failed)
 
     def _done(self, result: dict) -> bool:
         runner = self._window.update_runner
         if result.get("needs_confirmation"):
+            self._task_deadline = None  # waiting on the person, not on a task
             self.button.set_label("Confirm restart…")
             dialog = Gtk.AlertDialog(message="Restart to finish the upgrade?", detail=result["message"],
                                      buttons=["Cancel", "Upgrade & Restart"], cancel_button=0,
@@ -209,7 +262,8 @@ class UpdateButton:
             dialog.choose(self._window, None, answered)
         else:
             self._pending = False
+            self._task_deadline = None
             self.refresh()
             if not result.get("ok"):
-                self.button.set_tooltip_text(result.get("message", "The update failed."))
+                self._notify(result.get("message", "The update failed."))
         return False
