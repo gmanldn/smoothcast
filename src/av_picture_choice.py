@@ -6,7 +6,7 @@ logic against the window; the caller owns the GTK thread.
 from __future__ import annotations
 
 import picture_adjustments
-from cast_widgets import save_config
+from config_persistence import save_config
 
 
 def apply_picture_choice(w, key: str, value) -> bool:

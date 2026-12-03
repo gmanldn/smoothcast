@@ -5,7 +5,7 @@ budget. GTK-free logic against the window; the caller owns the GTK thread.
 """
 from __future__ import annotations
 
-from cast_widgets import save_config
+from config_persistence import save_config
 from settings import TrackSettings
 
 
