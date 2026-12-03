@@ -1,0 +1,382 @@
+{
+ "baseline_note": "Dev-machine reference (2m, rtt 1 ms, 100 Mbit/s cap, --drop-first-upload). Compare only on comparable hardware; not a CI gate.",
+ "harness": {
+  "payload": "seeded temporary file",
+  "payload_io_block_bytes": 65536,
+  "production_path": "UploadManager for disk-backed-upload and active-hls-upload; server.H for active-hls-upload; streamer.Session.start_transcode for production-encoder",
+  "synthetic_http_storage": "temporary files"
+ },
+ "machine": "Linux-6.12.118+deb13-amd64-x86_64-with-glibc2.41",
+ "python": "3.13.5",
+ "runs": [
+  {
+   "bottleneck_hypothesis": "No single bottleneck stands out.",
+   "configuration": {
+    "bandwidth_mbps": 100.0,
+    "clients": 4,
+    "drop_first_upload": true,
+    "inject_player_stall_ms": 0.0,
+    "inject_slow_producer_ms": 0.0,
+    "player_buffer_s": 2.0,
+    "rtt_ms": 1.0,
+    "seed": 573
+   },
+   "invariants": [],
+   "measurement_limits": [
+    "latency samples are full transfer-operation durations, not per-chunk timings",
+    "playable_s and active-playback stalls require a real player",
+    "fsync count requires a disk-backed production-path run",
+    "file-descriptor leak delta is unavailable in this synthetic transport"
+   ],
+   "scenario": "browser-upload-node",
+   "size_bytes": 2097152,
+   "size_label": "2m",
+   "summary": {
+    "corrupt_bytes": 0,
+    "cpu_pct": 25.696285413043846,
+    "fairness": 1.0,
+    "fsyncs": null,
+    "leaked_fds": null,
+    "link_fraction": null,
+    "mib_s": 9.225,
+    "operation_ms": {
+     "p50": 7.214057999590295,
+     "p95": 195.41548699999112,
+     "p99": 195.41548699999112
+    },
+    "playable_s": null,
+    "retransmitted": 2097152,
+    "rss_mb": 32.08203125,
+    "stalls": null,
+    "ttfb_s": 0.026414112000566092
+   }
+  },
+  {
+   "bottleneck_hypothesis": "CPU: the machine is saturated; transcoding or hashing is the limit.",
+   "configuration": {
+    "bandwidth_mbps": 100.0,
+    "clients": 4,
+    "drop_first_upload": true,
+    "inject_player_stall_ms": 0.0,
+    "inject_slow_producer_ms": 0.0,
+    "player_buffer_s": 2.0,
+    "rtt_ms": 1.0,
+    "seed": 573
+   },
+   "invariants": [],
+   "measurement_limits": [
+    "latency samples are full transfer-operation durations, not per-chunk timings",
+    "playable_s and active-playback stalls require a real player",
+    "fsync count requires a disk-backed production-path run",
+    "file-descriptor leak delta is unavailable in this synthetic transport"
+   ],
+   "scenario": "node-copy",
+   "size_bytes": 2097152,
+   "size_label": "2m",
+   "summary": {
+    "corrupt_bytes": 0,
+    "cpu_pct": 100.00901710184415,
+    "fairness": 1.0,
+    "fsyncs": null,
+    "leaked_fds": null,
+    "link_fraction": null,
+    "mib_s": 129.277,
+    "operation_ms": {
+     "p50": 1.062665998688317,
+     "p95": 1.062665998688317,
+     "p99": 1.062665998688317
+    },
+    "playable_s": null,
+    "retransmitted": 0,
+    "rss_mb": 32.08203125,
+    "stalls": null,
+    "ttfb_s": null
+   }
+  },
+  {
+   "bottleneck_hypothesis": "CPU: the machine is saturated; transcoding or hashing is the limit.",
+   "configuration": {
+    "bandwidth_mbps": 100.0,
+    "clients": 4,
+    "drop_first_upload": true,
+    "inject_player_stall_ms": 0.0,
+    "inject_slow_producer_ms": 0.0,
+    "player_buffer_s": 2.0,
+    "rtt_ms": 1.0,
+    "seed": 573
+   },
+   "invariants": [],
+   "measurement_limits": [
+    "latency samples are full transfer-operation durations, not per-chunk timings",
+    "playable_s and active-playback stalls require a real player",
+    "fsync count requires a disk-backed production-path run",
+    "file-descriptor leak delta is unavailable in this synthetic transport"
+   ],
+   "scenario": "node-range-receiver",
+   "size_bytes": 2097152,
+   "size_label": "2m",
+   "summary": {
+    "corrupt_bytes": 0,
+    "cpu_pct": 93.40295465823259,
+    "fairness": 1.0,
+    "fsyncs": null,
+    "leaked_fds": null,
+    "link_fraction": 0.637,
+    "mib_s": 7.593,
+    "operation_ms": {
+     "p50": 2.234221999970032,
+     "p95": 7.303135000256589,
+     "p99": 7.303135000256589
+    },
+    "playable_s": null,
+    "retransmitted": 2097152,
+    "rss_mb": 32.33203125,
+    "stalls": null,
+    "ttfb_s": 0.003353156998855411
+   }
+  },
+  {
+   "bottleneck_hypothesis": "Network: the link is nearly full.",
+   "configuration": {
+    "bandwidth_mbps": 100.0,
+    "clients": 4,
+    "drop_first_upload": true,
+    "inject_player_stall_ms": 0.0,
+    "inject_slow_producer_ms": 0.0,
+    "player_buffer_s": 2.0,
+    "rtt_ms": 1.0,
+    "seed": 573
+   },
+   "invariants": [],
+   "measurement_limits": [
+    "latency samples are full transfer-operation durations, not per-chunk timings",
+    "playable_s and active-playback stalls require a real player",
+    "fsync count requires a disk-backed production-path run",
+    "file-descriptor leak delta is unavailable in this synthetic transport"
+   ],
+   "scenario": "relay-browser",
+   "size_bytes": 2097152,
+   "size_label": "2m",
+   "summary": {
+    "corrupt_bytes": 0,
+    "cpu_pct": 15.678888103691598,
+    "fairness": 1.0,
+    "fsyncs": null,
+    "leaked_fds": null,
+    "link_fraction": 0.876,
+    "mib_s": 10.439,
+    "operation_ms": {
+     "p50": 6.294867000178783,
+     "p95": 172.909549999531,
+     "p99": 172.909549999531
+    },
+    "playable_s": null,
+    "retransmitted": 2097152,
+    "rss_mb": 32.45703125,
+    "stalls": null,
+    "ttfb_s": 0.002460159999827738
+   }
+  },
+  {
+   "bottleneck_hypothesis": "No single bottleneck stands out.",
+   "configuration": {
+    "bandwidth_mbps": 100.0,
+    "clients": 4,
+    "drop_first_upload": true,
+    "inject_player_stall_ms": 0.0,
+    "inject_slow_producer_ms": 0.0,
+    "player_buffer_s": 2.0,
+    "rtt_ms": 1.0,
+    "seed": 573
+   },
+   "invariants": [],
+   "measurement_limits": [
+    "latency samples are full transfer-operation durations, not per-chunk timings",
+    "playable_s and active-playback stalls require a real player",
+    "fsync count requires a disk-backed production-path run",
+    "file-descriptor leak delta is unavailable in this synthetic transport"
+   ],
+   "scenario": "progressive-playing",
+   "size_bytes": 2097152,
+   "size_label": "2m",
+   "summary": {
+    "corrupt_bytes": 0,
+    "cpu_pct": 39.26040038537755,
+    "fairness": 1.0,
+    "fsyncs": null,
+    "leaked_fds": null,
+    "link_fraction": 0.7,
+    "mib_s": 33.398,
+    "operation_ms": {
+     "p50": 171.37386300055368,
+     "p95": 175.16897600035009,
+     "p99": 175.16897600035009
+    },
+    "playable_s": null,
+    "retransmitted": 2097152,
+    "rss_mb": 33.08203125,
+    "stalls": null,
+    "ttfb_s": 0.0031666859995311825
+   }
+  },
+  {
+   "bottleneck_hypothesis": "No single bottleneck stands out.",
+   "configuration": {
+    "bandwidth_mbps": 100.0,
+    "clients": 4,
+    "drop_first_upload": true,
+    "inject_player_stall_ms": 0.0,
+    "inject_slow_producer_ms": 0.0,
+    "player_buffer_s": 2.0,
+    "rtt_ms": 1.0,
+    "seed": 573
+   },
+   "invariants": [],
+   "measurement_limits": [
+    "latency samples are full transfer-operation durations, not per-chunk timings",
+    "playable_s and active-playback stalls require a real player",
+    "fsync count requires a disk-backed production-path run",
+    "file-descriptor leak delta is unavailable in this synthetic transport"
+   ],
+   "scenario": "guests-playing",
+   "size_bytes": 2097152,
+   "size_label": "2m",
+   "summary": {
+    "corrupt_bytes": 0,
+    "cpu_pct": 40.4325482089589,
+    "fairness": 1.0,
+    "fsyncs": null,
+    "leaked_fds": null,
+    "link_fraction": 0.502,
+    "mib_s": 23.951,
+    "operation_ms": {
+     "p50": 190.4320209996513,
+     "p95": 196.6846520008403,
+     "p99": 196.6846520008403
+    },
+    "playable_s": null,
+    "retransmitted": 2097152,
+    "rss_mb": 33.20703125,
+    "stalls": null,
+    "ttfb_s": 0.002989606000483036
+   }
+  },
+  {
+   "bottleneck_hypothesis": "CPU: the machine is saturated; transcoding or hashing is the limit.",
+   "configuration": {
+    "bandwidth_mbps": 100.0,
+    "clients": 4,
+    "drop_first_upload": true,
+    "inject_player_stall_ms": 0.0,
+    "inject_slow_producer_ms": 0.0,
+    "player_buffer_s": 2.0,
+    "rtt_ms": 1.0,
+    "seed": 573
+   },
+   "invariants": [],
+   "measurements": {
+    "descriptor_delta": 0,
+    "durable_bytes": 0,
+    "files_after_cleanup": 0,
+    "fsync_ms_p95": 0.004562998583423905,
+    "fsync_samples": 2
+   },
+   "scenario": "disk-backed-upload",
+   "size_bytes": 2097152,
+   "size_label": "2m",
+   "summary": {
+    "corrupt_bytes": 0,
+    "cpu_pct": 92.81841885672877,
+    "fairness": 1.0,
+    "fsyncs": 2,
+    "leaked_fds": 0,
+    "link_fraction": null,
+    "mib_s": 92.082,
+    "operation_ms": {
+     "p50": 1.7136730002675904,
+     "p95": 1.7136730002675904,
+     "p99": 1.7136730002675904
+    },
+    "playable_s": null,
+    "retransmitted": 0,
+    "rss_mb": 38.46484375,
+    "stalls": null,
+    "ttfb_s": 0.003575991000616341
+   }
+  },
+  {
+   "bottleneck_hypothesis": "No single bottleneck stands out.",
+   "configuration": {
+    "bandwidth_mbps": 100.0,
+    "clients": 4,
+    "drop_first_upload": true,
+    "inject_player_stall_ms": 0.0,
+    "inject_slow_producer_ms": 0.0,
+    "player_buffer_s": 2.0,
+    "rtt_ms": 1.0,
+    "seed": 573
+   },
+   "invariants": [],
+   "measurement_limits": [
+    "uses the production HLS HTTP handler and UploadManager on loopback",
+    "playback uses a simulated segment buffer; no decoder or receiver ran",
+    "time to first segment and prebuffer are not receiver-confirmed playability",
+    "CPU, RSS and storage contention are local-runner measurements"
+   ],
+   "measurements": {
+    "files_after_cleanup": 0,
+    "injected_player_stall_ms": 0.0,
+    "injected_slow_producer_ms": 0.0,
+    "segment_bytes": 524288,
+    "segment_request_ms": {
+     "p50": 1.762607998898602,
+     "p95": 7.243344000016805,
+     "p99": 7.243344000016805
+    },
+    "segments_read": 8,
+    "simulated_buffer_seconds": 2.0,
+    "simulated_stall_seconds": 0.0,
+    "time_to_first_segment_s": 0.015951774001223384,
+    "two_segment_prebuffer_s": 0.02347033100159024,
+    "upload_bytes_per_client": [
+     2097152,
+     2097152,
+     2097152
+    ],
+    "upload_clients": 3,
+    "upload_operation_ms": {
+     "p50": 6.316242999673705,
+     "p95": 7.033834001049399,
+     "p99": 7.033834001049399
+    }
+   },
+   "scenario": "active-hls-upload",
+   "size_bytes": 2097152,
+   "size_label": "2m",
+   "summary": {
+    "corrupt_bytes": 0,
+    "cpu_pct": 14.341437712782943,
+    "fairness": 1.0,
+    "fsyncs": null,
+    "leaked_fds": 0,
+    "link_fraction": null,
+    "mib_s": 11.18,
+    "operation_ms": {
+     "p50": 1.8608449991006637,
+     "p95": 7.243344000016805,
+     "p99": 7.243344000016805
+    },
+    "playable_s": null,
+    "retransmitted": 0,
+    "rss_mb": 38.7421875,
+    "stalls": 0,
+    "ttfb_s": 0.015951774001223384
+   }
+  }
+ ],
+ "schema": 2,
+ "seed": 573,
+ "size_bytes": {
+  "2m": 2097152
+ }
+}

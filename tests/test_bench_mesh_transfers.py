@@ -150,3 +150,13 @@ def test_explain_is_read_only_and_redacted(tmp_path):
     text = json.dumps(out)
     assert "192.168" not in text and "10.0.0.2" not in text and "movie" not in text
     assert out["runs"][0]["fallback"] == "retried after injected disconnect"
+
+
+def test_committed_baseline_is_comparable_and_clean():
+    baseline = json.loads((ROOT / "docs" / "mesh-transfer-baseline.json").read_text(encoding="utf-8"))
+    runs = baseline["runs"]
+    assert {run["scenario"] for run in runs} >= set(bench.SCENARIOS)
+    for run in runs:
+        assert bench._baseline_key(run) is not None
+        assert run["invariants"] == []
+        assert run["summary"]["corrupt_bytes"] == 0
