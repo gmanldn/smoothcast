@@ -51,3 +51,19 @@ def test_garbage_snapshots_degrade_to_unknown_instead_of_raising():
     for bad in (None, "x", 3, {}, {"state": "exploded"}, {"state": ["x"]}):
         block = pus.home_status(bad, can_start=True)
         assert block["state"] == "idle" and block["action"] == "check"
+
+
+def test_a_detail_that_repeats_the_headline_is_dropped():
+    same = pus.home_status({"state": "current", "message": "SmoothCast is up to date."}, can_start=True)
+    assert same["headline"] == "SmoothCast is up to date" and same["detail"] == ""
+    ready = pus.home_status({"state": "available", "candidate_label": "2.5.200",
+                             "message": "Update 2.5.200 is ready"}, can_start=True)
+    assert ready["headline"] == "Update 2.5.200 is ready" and ready["detail"] == ""
+    other = pus.home_status({"state": "current", "message": "Checked 2 minutes ago."}, can_start=True)
+    assert other["detail"] == "Checked 2 minutes ago."
+
+
+def test_blocked_reads_as_something_to_fix_not_as_unavailable():
+    block = pus.home_status({"state": "blocked", "message": "This checkout has local changes."}, can_start=True)
+    assert block["headline"] == "Updates need attention" and block["tone"] == "warn"
+    assert block["detail"] == "This checkout has local changes." and block["action"] is None

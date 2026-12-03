@@ -16,13 +16,18 @@ _STATES = {
     "updating": ("Installing the update…", "busy", None),
     "restarting": ("Restarting. This page reconnects by itself.", "busy", None),
     "failed": ("Update did not finish", "warn", "check"),
-    "blocked": ("Updates are unavailable here", "warn", None),
+    "blocked": ("Updates need attention", "warn", None),
 }
 _ACTION_LABELS = {"check": "Check for updates"}
 
 
 def _clean(value: object, limit: int = 240) -> str:
     return " ".join(value.split())[:limit] if isinstance(value, str) else ""
+
+
+def _same_words(a: str, b: str) -> bool:
+    fold = lambda text: text.lower().rstrip(". …")  # noqa: E731 - tiny local normaliser
+    return bool(a) and fold(a) == fold(b)
 
 
 def home_status(snapshot: object, *, can_start: bool) -> dict:
@@ -42,7 +47,10 @@ def home_status(snapshot: object, *, can_start: bool) -> dict:
         action_label = _ACTION_LABELS.get(action or "", "")
     if not can_start:
         action, action_label = None, ""
-    return {"state": state, "headline": headline, "detail": _clean(snap.get("message")),
+    detail = _clean(snap.get("message"))
+    if _same_words(detail, headline):
+        detail = ""  # never say the same thing twice in one line
+    return {"state": state, "headline": headline, "detail": detail,
             "tone": tone, "action": action, "action_label": action_label,
             "restarts": bool(restarts and state in ("available", "updating", "restarting")),
             "busy": tone == "busy"}
