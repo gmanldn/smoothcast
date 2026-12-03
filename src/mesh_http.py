@@ -14,6 +14,7 @@ from collections.abc import Callable
 from concurrent.futures import Future
 import http.client
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import sys
 import threading
 import time
 
@@ -62,6 +63,12 @@ class _Server(ThreadingHTTPServer):
         except BaseException:  # noqa: BLE001 - return admission on thread-start failure
             self._connection_slots.release()
             raise
+
+    def handle_error(self, request, client_address):
+        """Peers that vanish mid-exchange are routine on a LAN: no stderr traceback."""
+        if isinstance(sys.exc_info()[1], OSError):
+            return
+        super().handle_error(request, client_address)
 
     def _reject_busy(self, request) -> None:
         """Tell an unadmitted client to retry, without starting a worker."""
@@ -251,7 +258,8 @@ class HttpRpc:
                 callback: Callable[[bytes | None, str | None], None],
                 timeout: float = 3.0) -> None:
         host, _, port = address.partition(":")
-        if not port.isdigit() or not mesh_model.is_lan_address(host):
+        if (not (port.isascii() and port.isdigit()) or not 0 < int(port) < 65536
+                or not mesh_model.is_lan_address(host)):
             self._post_result(callback, None, "unreachable")
             return
         # ThreadPoolExecutor caps running tasks, not its pending queue.
