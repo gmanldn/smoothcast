@@ -146,3 +146,48 @@ def test_mesh_fetchers_refuse_non_lan_peers():
         fetcher.set_peers([{"id": "p", "url": url}])
         with pytest.raises(OSError):
             fetcher("p", "/mesh/library", {})
+
+
+def test_rfc1918_predicate_is_strict_and_native_peer_uses_it():
+    from mesh_transport import PeerEndpoint
+    for ok in ("10.0.0.1", "172.16.5.5", "172.31.255.255", "192.168.1.10"):
+        assert egress.is_rfc1918(ok)
+        assert PeerEndpoint(ok, 8888).address == ok
+    for bad in ("127.0.0.1", "169.254.2.3", "172.32.0.1", "100.64.0.1", "8.8.8.8", "::1", "::ffff:10.0.0.1",
+                "10.0.0.1%eth0", "peer.local", "", None, 5):
+        assert not egress.is_rfc1918(bad), bad
+        with pytest.raises(ValueError):
+            PeerEndpoint(bad, 8888)
+
+
+# Every user-directed fetcher in src/ and its egress status (#2890 acceptance). Keep in sync:
+# the test below fails if a new network-opening module appears without an entry here.
+UNMIGRATED_REASONS = {
+    "house_cli.py": "operator-typed target of their own SmoothCast server (name or localhost); no remote content is fetched on a third party's behalf",
+    "mesh_http.py": "peers are numeric LAN literals gated by mesh_model.is_lan_address (shared egress predicate); no names, no redirects followed",
+    "mesh_acquisition_transfer.py": "worker endpoint is a numeric LAN literal gated by mesh_model.is_lan_address (shared predicate); no redirects followed",
+    "mesh_transport.py": "pinned-certificate native peers; endpoint restricted by egress.is_rfc1918, no redirects",
+    "cast_discovery.py": "not yet audited for #2890; remaining unit tracked on the ticket (no claim of safety made here)",
+    "dlna.py": "not yet audited for #2890; remaining unit tracked on the ticket (no claim of safety made here)",
+    "cli.py": "not yet audited for #2890; remaining unit tracked on the ticket (no claim of safety made here)",
+    "exporters.py": "not yet audited for #2890; remaining unit tracked on the ticket (no claim of safety made here)",
+    "magnet_sources.py": "not yet audited for #2890; remaining unit tracked on the ticket (no claim of safety made here)",
+    "portal.py": "not yet audited for #2890; remaining unit tracked on the ticket (no claim of safety made here)",
+    "network_routes.py": "not yet audited for #2890; remaining unit tracked on the ticket (no claim of safety made here)",
+    "server.py": "not yet audited for #2890; remaining unit tracked on the ticket (no claim of safety made here)",
+    "streamer.py": "not yet audited for #2890; remaining unit tracked on the ticket (no claim of safety made here)",
+    "link_acquisition.py": "sandboxed worker with its own link_egress policy (#588)",
+    "mesh_service.py": "not yet audited for #2890; remaining unit tracked on the ticket (no claim of safety made here)",
+}
+MIGRATED = {"house_fetch.py", "mesh_files.py", "mesh_library.py", "lan_guard.py", "mesh_model.py", "link_egress.py"}
+
+
+def test_every_fetcher_is_migrated_or_documented():
+    import re
+    from pathlib import Path
+    src = Path(__file__).resolve().parent.parent / "src"
+    pattern = re.compile(r"urlopen\(|HTTPS?Connection\(|urllib\.request|requests\.(get|post)")
+    openers = {p.name for p in src.glob("*.py") if pattern.search(p.read_text(encoding="utf-8"))}
+    unknown = openers - MIGRATED - set(UNMIGRATED_REASONS) - {"egress.py"}
+    assert not unknown, f"network-opening modules need egress.check_url or a reason: {sorted(unknown)}"
+    assert all(len(r) > 20 for r in UNMIGRATED_REASONS.values())

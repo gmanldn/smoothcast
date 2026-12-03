@@ -77,6 +77,20 @@ def is_lan_address(value: object, *, ipv6: bool = True) -> bool:
     return bool(ip.is_loopback or ip.is_link_local or ip.is_private)
 
 
+_RFC1918 = tuple(ipaddress.ip_network(b) for b in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
+
+
+def is_rfc1918(value: object) -> bool:
+    """Strict dotted-IPv4 RFC 1918 literal (no loopback, link-local, IPv6 or names); the native-peer rule."""
+    if not isinstance(value, str):
+        return False
+    try:
+        ip = ipaddress.IPv4Address(value)
+    except ValueError:
+        return False
+    return any(ip in net for net in _RFC1918)
+
+
 def _address_ok(text: str, allow_lan: bool, allow_loopback: bool, allow_public: bool) -> bool:
     ip = _unwrap(text)
     if ip is None or is_wrapper_or_metadata(ip):
