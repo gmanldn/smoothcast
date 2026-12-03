@@ -246,6 +246,11 @@ def test_cast_options_are_validated_and_defaulted(rig, tmp_path):
     for field, value in (("mode", "x"), ("quality", "ultra"), ("audio", 3), ("title", "t" * 300), ("offset", "9" * 50)):
         status, _, _ = r.request("POST", "/v1/cast", {"device": "TV", "file": str(movie), field: value})
         assert status == 400, field
+    for value in ("false", "true", 0, 1, []):
+        status, _, _ = r.request("POST", "/v1/cast", {"device": "TV", "file": str(movie), "no_subs": value})
+        assert status == 400, value
+    assert r.request("POST", "/v1/cast", {"device": "TV", "file": str(movie), "no_subs": True})[0] == 200
+    assert r.calls[-1][1].no_subs is True
     sub = tmp_path.parent / "elsewhere.srt"
     sub.write_text("1")
     status, _, _ = r.request("POST", "/v1/cast", {"device": "TV", "file": str(movie), "subs": str(sub)})
