@@ -1045,11 +1045,21 @@ def cmd_start(a: argparse.Namespace) -> int:
         # Several workers may rank the same ticket before any lease is visible.
         # Reuse this one snapshot for a bounded fallback on definite contention.
         # Never fall through after an uncertain claim or with a custom scope.
-        if not a.files:
+        if a.files:
+            # The scope names what this agent will edit: take only a ticket
+            # whose predicted files overlap it, never an arbitrary top-ranked one.
+            wanted = {f.strip() for f in a.files.split(",") if f.strip()}
+            available = [c for c in available if c[3] & wanted]
+            if not available:
+                print(f"no ready ticket predicts files {', '.join(sorted(wanted))}; nothing claimed.\n"
+                      f'  create one for this scope: agent.py start --new "title" --files {a.files}\n'
+                      "  or pick an explicit issue: agent.py start N --files ...")
+                return 3
+        else:
             slot = getattr(a, "worker_slot", 1)
             available = worker_order(available, slot)
             print(f"slot {slot:02} dispatch: " + ", ".join(f"#{c[1]}" for c in available[:5]))
-        for candidate in available[:1 if a.files else WORKER_SLOTS]:
+        for candidate in available[:WORKER_SLOTS]:
             a.retry_selection = False
             code = _start_ticket(a, candidate[1])
             if code != 3 or not a.retry_selection:

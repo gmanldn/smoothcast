@@ -1145,6 +1145,9 @@ def test_start_fallback_bounded_and_never_after_uncertain_claim(monkeypatch):
     assert agent.cmd_start(agent.build_parser().parse_args(["start", "5"])) == 3
     assert calls == [5]
     calls.clear()
+    scoped = [(100, 1, {}, {"src/x.py"}, ())] + candidates[1:]
+    monkeypatch.setattr(agent, "ranked_candidates",
+                        lambda args: (scoped, [], [], set(), "ours"))
     assert agent.cmd_start(agent.build_parser().parse_args(
         ["start", "--files", "src/x.py"])) == 3
     assert calls == [1]
@@ -1221,6 +1224,7 @@ def test_fleet_defers_cross_lane_overlap_and_reports_blockers(monkeypatch, capsy
 
 def test_start_worker_slot_preserves_explicit_ticket_and_custom_scope(monkeypatch):
     candidates = [(100, n, {}, {f"src/{n}.py"}, ()) for n in range(1, 21)]
+    candidates[0] = (100, 1, {}, {"src/1.py", "src/x.py"}, ())
     monkeypatch.setattr(agent, "git", lambda *args, **kw: "")
     monkeypatch.setattr(agent, "ranked_candidates",
                         lambda args: (candidates, [], [], set(), "ours"))
