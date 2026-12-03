@@ -23,14 +23,12 @@ import socket
 import threading
 import time
 from typing import Callable
-from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import actions
 import api_spec
 import lan_guard
 import latency_stats
-import mesh_files
-import library_replication
 import portal_commands
 from portal_errors import PortalError as PortalError, PortalRequestError as PortalRequestError
 import command_trace
@@ -54,7 +52,7 @@ import activity_feed
 import room_activity
 import room_event_replay
 import portal_screen_page
-import portal_media
+import portal_library_http
 import portal_mesh_http
 import portal_update_http
 import portal_pwa
@@ -905,19 +903,6 @@ class _Handler(BaseHTTPRequestHandler):
             not origin or self.server.origin_allowed(origin, host)
         )
 
-    def _mesh_library(self, path: str) -> None:
-        """Replication pages for peers (docs/MESH_SEARCH.md section 2, #410)."""
-        handler = getattr(self.server, "library_replication", None)
-        if handler is None:
-            return self._error(404, "Library sharing is not enabled")
-        params = {k: v[0] for k, v in parse_qs(urlsplit(self.path).query).items()}
-        status, payload, extra = handler.handle(path, params, self.client_address[0])
-        if status >= 400:
-            return self._send(status, {"ok": False, **payload}, extra_headers=extra)
-        body, headers = library_replication.encode(
-            payload, "gzip" in self.headers.get("Accept-Encoding", ""))
-        return self._send(status, body, extra_headers={**extra, **headers})
-
     def _nodes_page(self) -> None:
         """Fallback entry page: live SmoothCast computers, for networks without mDNS."""
         import html
@@ -936,50 +921,6 @@ class _Handler(BaseHTTPRequestHandler):
                 .replace("__SC_VERSION__", version.identity_label())
                 .replace("<!--SC_DEMO-->", _demo_badge()))
         return self._send(200, body.encode("utf-8"), content_type="text/html; charset=utf-8")
-
-    def _mesh_file(self, path: str, *, head: bool) -> None:
-        """Ranged media bytes by content key, served locally or proxied (#422)."""
-        files = getattr(self.server, "mesh_files", None)
-        key = mesh_files.key_from_path(path)
-        if files is None or key is None:
-            return self._error(404, "That media is not available right now")
-
-        def write_headers(status: int, headers: dict) -> None:
-            self.send_response(status)
-            for name, value in headers.items():
-                self.send_header(name, value)
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("X-Content-Type-Options", "nosniff")
-            self.end_headers()
-
-        try:
-            files.serve(self, key, head=head, write_headers=write_headers)
-        except portal_media.MediaError as exc:
-            return self._exception_error(exc)
-        self.close_connection = True
-
-    def _libraries(self) -> None:
-        """Libraries on the network: nodes and their shared folders, browsable by path (#413)."""
-        if not self._authorized(self.path, "GET"):
-            return
-        browser = getattr(self.server, "library_browser", None)
-        if browser is None:
-            return self._send(200, {"origins": []})
-        parts = urlsplit(self.path)
-        rest = parts.path[len("/api/libraries"):].strip("/")
-        if not rest:
-            return self._send(200, browser.libraries())
-        origin, _, folder = rest.partition("/")
-        query = parse_qs(parts.query)
-        try:
-            result = browser.browse(unquote(origin), unquote(folder),
-                                    (query.get("path") or [""])[0],
-                                    (query.get("cursor") or [None])[0])
-        except ValueError:
-            return self._error(400, "That folder path is not valid.")
-        if result is None:
-            return self._error(404, "That library isn't available right now.")
-        return self._send(200, result)
 
     def _room_payload(self, participant_id: str, *, host: bool = False) -> dict:
         """The authenticated status document shared by /api/status and /api/events."""
@@ -1419,11 +1360,11 @@ class _Handler(BaseHTTPRequestHandler):
 
     _ROUTED_GET = {
         "export_bundle": lambda self, path: self._get_export(),
-        "libraries": lambda self, path: self._libraries(),
+        "libraries": lambda self, path: portal_library_http.libraries(self),
         "search_stream": lambda self, path: self._search_stream(),
         "search": lambda self, path: self._search(),
-        "mesh_library": lambda self, path: self._mesh_library(path),
-        "mesh_file": lambda self, path: self._mesh_file(path, head=False),
+        "mesh_library": lambda self, path: portal_library_http.mesh_library(self, path),
+        "mesh_file": lambda self, path: portal_library_http.mesh_file(self, path, head=False),
         "session": lambda self, path: self._get_session(),
         "settings": lambda self, path: self._get_host_settings(),
         "magnet_settings": lambda self, path: self._get_magnet_settings(),
@@ -2001,7 +1942,7 @@ class _Handler(BaseHTTPRequestHandler):
         if not self._safe_origin(required=False):
             return self._error(400, "Invalid host")
         if self._path().startswith("/mesh/file/"):
-            return self._mesh_file(self._path(), head=True)
+            return portal_library_http.mesh_file(self, self._path(), head=True)
         if not portal_screens_http.route(self, "HEAD", self._path()):
             self._not_allowed()
 

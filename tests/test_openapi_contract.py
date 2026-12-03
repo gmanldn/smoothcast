@@ -12,7 +12,7 @@ from test_room_conformance import RoomHarness
 
 ROOT = Path(__file__).resolve().parents[1]
 # Route literals live wherever the portal split put them (#689).
-SOURCES = ("portal.py", "portal_routing.py", "portal_screens_http.py", "portal_mesh_http.py",
+SOURCES = ("portal.py", "portal_routing.py", "portal_screens_http.py", "portal_mesh_http.py", "portal_library_http.py",
            "library_replication.py")
 
 
