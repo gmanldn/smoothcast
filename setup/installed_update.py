@@ -84,6 +84,24 @@ def record_status(state: str, reason: str = "") -> None:
         pass
 
 
+def _self_repair(installed: Path, python: Path | None, env: dict) -> str | None:
+    """Replace a stale or broken installed updater from the verified staged tree; never raises."""
+    if python is None:
+        return None
+    try:
+        import paths
+        import updater_repair
+
+        reason = updater_repair.repair(installed, paths.cache_dir() / updater_repair.STAGED_DIR,
+                                       python, env)
+    except Exception as exc:  # noqa: BLE001 - repair is best effort and must never block a launch
+        reason = f"installed updater repair unavailable ({type(exc).__name__})"
+    if reason:
+        print(f"SmoothCast: {reason}", file=sys.stderr, flush=True)
+        record_status("repaired" if "repaired from" in reason else "kept", reason)
+    return reason
+
+
 def _spawn(argv: list, env: dict):
     """Start the installed updater in its own session so it can outlive a budget expiry."""
     return subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, start_new_session=True)
@@ -114,6 +132,8 @@ def refresh(installed: Path, target: str, running) -> int:
     python = next((path for path in (installed / ".venv/bin/python",
                                      installed / ".venv/bin/python3")
                    if path.is_file()), None)
+    env = _installed_env(setup, source)
+    repaired = _self_repair(installed, python, env)
     try:
         unavailable = updater.is_symlink() or not updater.is_file() or python is None
     except (OSError, ValueError):
@@ -121,7 +141,6 @@ def refresh(installed: Path, target: str, running) -> int:
     if unavailable:
         return _keep_current("installed remote updater unavailable")
 
-    env = _installed_env(setup, source)
     try:
         proc = _spawn([str(python), str(updater), "--run", "--installed", str(installed)], env)
     except (OSError, subprocess.SubprocessError, ValueError) as exc:
