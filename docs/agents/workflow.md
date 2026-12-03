@@ -20,6 +20,10 @@ owner-controlled.
    bounded bonus to sole remaining prerequisites. Run `agent.py fleet` once
    for all 20 recommendations, fallback queues, excluded and blocked tickets.
    This is advisory: live claims plus an explicit issue or `--files` win.
+   `start --files a,b` without an issue number claims the best-ranked ready
+   ticket whose predicted files intersect `a,b`; if none does it claims nothing,
+   prints `start --new "title" --files a,b` and exits 3. It never takes an
+   unrelated ticket and relabels it with your scope.
    A definite contention retries only its assigned lane (at most 20 attempts);
    exhausted lanes refresh start, uncertain claims stop.
 2. Keep the change small, stage **named files** and commit via
