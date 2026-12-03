@@ -158,7 +158,7 @@ def test_staged_candidate_marker_carries_the_commit_time(tmp_path, checkout):
 def test_commit_display_date_requires_complete_valid_provenance(
     tmp_path, monkeypatch, value, expected
 ):
-    monkeypatch.setattr(managed_source, "_git", lambda *args: value)
+    monkeypatch.setattr(managed_source, "_git_timed", lambda *args: value)
     assert managed_source.commit_display_date(tmp_path, "a" * 40) == expected
 
 
@@ -216,3 +216,44 @@ def test_git_environment_disables_interactive_prompts(monkeypatch):
     assert "GIT_CONFIG_KEY_0" not in env
     assert "GIT_CONFIG_VALUE_0" not in env
 
+
+
+def _timeout_then(monkeypatch, outcomes):
+    seen = []
+
+    def fake(repo, args, timeout):
+        seen.append(timeout)
+        out = outcomes.pop(0)
+        if out == "timeout":
+            raise managed_source.GitTimeout("slow")
+        return out
+    monkeypatch.setattr(managed_source, "_git_timed", fake)
+    return seen
+
+
+def test_commit_date_retries_timeouts_with_longer_budgets(monkeypatch, tmp_path):
+    seen = _timeout_then(monkeypatch, ["timeout", "timeout", "2026-01-02T03:04:05Z"])
+    assert managed_source.commit_display_date(tmp_path, "a" * 40) == "2026-01-02 030405"
+    assert seen == [30, 90, 180]
+
+
+def test_commit_date_persistent_timeout_is_busy_not_provenance(monkeypatch, tmp_path):
+    _timeout_then(monkeypatch, ["timeout"] * 3)
+    with pytest.raises(managed_source.SourceBusy):
+        managed_source.commit_display_date(tmp_path, "a" * 40)
+
+
+def test_commit_date_malformed_value_is_still_refused(monkeypatch, tmp_path):
+    _timeout_then(monkeypatch, ["yesterday"])
+    assert managed_source.commit_display_date(tmp_path, "a" * 40) is None
+
+
+def test_prepare_generation_surfaces_busy_text(monkeypatch, tmp_path):
+    import auto_update
+
+    def busy(*a, **k):
+        raise managed_source.SourceBusy("machine busy: retry later")
+    monkeypatch.setattr(managed_source, "commit_display_date", busy)
+    logs = []
+    assert auto_update.prepare_generation(tmp_path, tmp_path, "a" * 40, log=logs.append) is False
+    assert "machine busy" in logs[0] and "could not be verified" not in logs[0]
