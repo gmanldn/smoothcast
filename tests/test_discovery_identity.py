@@ -20,6 +20,7 @@ import castctl
 import cast_targets
 import dlna
 import errors
+from settings import TargetSettings
 from async_jobs import UserFacingError
 
 
@@ -108,10 +109,12 @@ def window(name="Old TV", uuid="uuid-a"):
             INVALID_LIST_POSITION=2 ** 32 - 1,
         ),
         "GLib": SimpleNamespace(source_remove=lambda _: None),
+        "owner_loop": SimpleNamespace(source_remove=lambda _: None, idle_add=lambda fn, *a: fn(*a)),
         "castctl": castctl,
         "cast_targets": cast_targets,
         "dlna": dlna,
         "errors": errors,
+        "TargetSettings": TargetSettings,
         "UserFacingError": UserFacingError,
         "Async": SimpleNamespace(run=capture_work),
         "task_runtime": SimpleNamespace(shared=Runtime),
