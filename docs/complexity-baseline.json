@@ -151,7 +151,7 @@
   "house_cli.py": 159,
   "house_fetch.py": 188,
   "house_health.py": 116,
-  "house_history.py": 88,
+  "house_history.py": 130,
   "house_library.py": 94,
   "house_rules.py": 87,
   "hover_coalescer.py": 57,
@@ -466,6 +466,6 @@
   "win_console.py": 36,
   "zoom_pan.py": 78
  },
- "src_lines": 92939,
+ "src_lines": 92981,
  "src_modules": 463
 }
