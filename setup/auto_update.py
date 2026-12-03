@@ -45,13 +45,37 @@ class StageError(RuntimeError):
     pass
 
 
-def _stage_state(stage_root: Path) -> dict:
+MAX_JSON_BYTES = 1024 * 1024
+
+
+def _read_json_object(path: Path) -> dict | None:
+    """A small local JSON object, or None for anything hostile or unreadable.
+
+    Only an ordinary file is used (a FIFO or device would block or never end;
+    a symlink to a regular file, as dotfile managers create, is fine),
+    at most ``MAX_JSON_BYTES`` are read, and bad UTF-8, bad syntax or nesting deep
+    enough to raise ``RecursionError`` all read as "absent" instead of aborting a
+    timer cycle that has not yet reached its own error handling.
+    """
     import json
+    import stat as stat_module
     try:
-        value = json.loads((Path(stage_root) / "staged.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return value if isinstance(value, dict) else {}
+        flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)
+        fd = os.open(path, flags)
+        with os.fdopen(fd, "rb") as handle:
+            if not stat_module.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                return None
+            raw = handle.read(MAX_JSON_BYTES + 1)
+        if len(raw) > MAX_JSON_BYTES:
+            return None
+        value = json.loads(raw.decode("utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def _stage_state(stage_root: Path) -> dict:
+    return _read_json_object(Path(stage_root) / "staged.json") or {}
 
 
 def _write_stage_state(stage_root: Path, state: dict) -> None:
@@ -767,28 +791,26 @@ UNIT = "smoothcast-update"
 
 
 def setting_enabled(installed: Path) -> bool:
-    import json
     try:
         import paths
-        cfg = json.loads((paths.config_dir() / "config.json").read_text(encoding="utf-8"))
-        return (isinstance(cfg, dict) and cfg.get(SETTING) is True
-                and cfg.get("update_channel", "develop") == "develop")
+        cfg = _read_json_object(paths.config_dir() / "config.json")
     except (OSError, ValueError, ImportError):
         return False
+    return (cfg is not None and cfg.get(SETTING) is True
+            and cfg.get("update_channel", "develop") == "develop")
 
 
 def setting_requires_ci(installed: Path) -> bool:
     """Honor a local override only for an enabled, consented develop installation."""
-    import json
     if not setting_enabled(installed):
         return True
     try:
         import paths
-        cfg = json.loads((paths.config_dir() / CI_POLICY_FILE).read_text(encoding="utf-8"))
-        value = cfg.get(CI_POLICY_SETTING, True) if isinstance(cfg, dict) else True
-        return value if type(value) is bool else True
+        cfg = _read_json_object(paths.config_dir() / CI_POLICY_FILE)
     except (OSError, ValueError, ImportError):
         return True
+    value = cfg.get(CI_POLICY_SETTING, True) if cfg is not None else True
+    return value if type(value) is bool else True
 
 
 def update_tip(installed: Path, stage_root: Path, running: str | None) -> str | None:
@@ -920,7 +942,7 @@ def validate_staged(stage: Path, tip: str, installed_rev: str | None, *, run=sub
         before = revision_version(Path(stage), installed_rev, run=run)
         after = revision_version(Path(stage), tip, run=run)
         return before is not None and after is not None and after >= before
-    except (StageError, OSError, subprocess.SubprocessError):
+    except (StageError, OSError, ValueError, RecursionError, subprocess.SubprocessError):
         return False
 
 

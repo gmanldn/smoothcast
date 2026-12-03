@@ -2115,3 +2115,60 @@ def test_warm_bytecode_matches_what_the_launched_app_reads(tmp_path):
         sys.pycache_prefix = saved
     assert expected.is_file()
     assert not list((installed / "releases" / tip).rglob("__pycache__"))
+
+
+# ---- hostile local state must read as absent, never abort a cycle (#580) ----------------------
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX special files")
+@pytest.mark.parametrize("payload", [
+    b"\xff\xfe not utf-8", b"[" * 200000 + b"]" * 200000, b"x" * (A.MAX_JSON_BYTES + 1),
+    b"[1, 2]", b"NaN",
+])
+def test_hostile_stage_state_reads_as_empty(tmp_path, payload):
+    (tmp_path / "staged.json").write_bytes(payload)
+    assert A._stage_state(tmp_path) == {}
+    A.record_verdict(tmp_path, TIP, True)         # must not raise either
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX special files")
+def test_stage_state_ignores_special_files_and_reads_symlinked_regular_files(tmp_path):
+    os.symlink("/dev/zero", tmp_path / "staged.json")
+    assert A._stage_state(tmp_path) == {}
+    (tmp_path / "staged.json").unlink()
+    os.mkfifo(tmp_path / "staged.json")
+    assert A._stage_state(tmp_path) == {}         # a FIFO must not block the cycle
+    (tmp_path / "staged.json").unlink()
+    real = tmp_path / "real.json"
+    real.write_text('{"commit": "abc"}', encoding="utf-8")
+    os.symlink(real, tmp_path / "staged.json")
+    assert A._stage_state(tmp_path) == {"commit": "abc"}
+
+
+@pytest.mark.skipif(os.name == "nt", reason="managed-generation updater is a POSIX/systemd flow")
+@pytest.mark.parametrize("payload", [b"\xff\xfe", b"[" * 200000 + b"]" * 200000,
+                                     b" " * (A.MAX_JSON_BYTES + 1)])
+def test_hostile_config_files_fail_closed_without_raising(tmp_path, monkeypatch, payload):
+    config_root = tmp_path / "config"
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(config_root))
+    folder = config_root / "cast-control"
+    folder.mkdir(parents=True)
+    (folder / "config.json").write_bytes(payload)
+    assert A.setting_enabled(tmp_path / "app") is False
+    assert A.setting_requires_ci(tmp_path / "app") is True
+    (folder / "config.json").write_text('{"auto_update_installed": true}', encoding="utf-8")
+    (folder / A.CI_POLICY_FILE).write_bytes(payload)
+    assert A.setting_enabled(tmp_path / "app") is True
+    assert A.setting_requires_ci(tmp_path / "app") is True     # bad policy never relaxes CI
+    (folder / A.CI_POLICY_FILE).write_text('{"require_hosted_ci": false}', encoding="utf-8")
+    assert A.setting_requires_ci(tmp_path / "app") is False
+
+
+def test_validate_staged_refuses_undecodable_archive_version(tmp_path, monkeypatch):
+    installed = "b" * 40
+    monkeypatch.setattr(A, "_verify_stage", lambda *a, **k: None)
+    monkeypatch.setattr(A, "is_forward", lambda *a, **k: True)
+    import managed_fetch
+    monkeypatch.setattr(managed_fetch, "is_archive_stage", lambda stage: True)
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "version.py").write_bytes(b"MAJOR = \xff\xfe\n")
+    assert A.validate_staged(tmp_path, TIP, installed) is False
