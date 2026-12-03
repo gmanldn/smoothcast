@@ -125,3 +125,13 @@ def test_auto_shutdown_is_a_strict_boolean():
     for bad in ("false", 1, None, [True]):
         assert st.PlaybackSettings.from_config({"auto_shutdown": bad}).auto_shutdown is False
     assert st.PlaybackSettings.from_config({"auto_shutdown": True}).auto_shutdown is True
+
+
+def test_favourites_menu_and_open_action_share_the_filtered_list():
+    # Corrupt entries must not shift menu indexes against _open_favourite (#693).
+    import pathlib
+    cfg = {"favourites": ["/a.mkv", 7, None, "/b.mkv"]}
+    assert st.RoomSettings.from_config(cfg).media_favourites == ("/a.mkv", "/b.mkv")
+    src = (pathlib.Path(__file__).resolve().parents[1] / "src" / "cast_ui.py").read_text(encoding="utf-8")
+    assert 'self.cfg["favourites"][:16]' not in src
+    assert 'if self.cfg["favourites"]:' not in src
