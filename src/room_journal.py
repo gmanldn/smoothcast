@@ -448,6 +448,33 @@ class RoomJournal:
             self.recovery_error = "journal_repair_failed"
             self._write_uncertain = True
 
+    def quarantine_tail(self, records: list[tuple[room_store.Event, str]], keep: int) -> Path | None:
+        """Keep ``records[:keep]`` live; preserve the whole original aside (#2817).
+
+        The original journal (and its commit mark) move to a fresh
+        ``.tail-quarantine`` name via the shared store helper, then the valid
+        prefix is rewritten with a matching mark. Returns the quarantine path,
+        or ``None`` when the original could not be moved (nothing changed).
+        """
+        with self._lock, self._file_lock._advisory_lock():
+            suffix, n = ".tail-quarantine", 0
+            while self.path.with_name(self.path.name + suffix).exists():
+                n += 1
+                suffix = f".tail-quarantine.{n}"
+            if not store.quarantine(self.path, suffix):
+                return None
+            store.quarantine(self._commit_path(), suffix)
+            try:
+                if keep:
+                    data = _HEADER + b"".join(encode(e, k) for e, k in records[:keep])
+                    store.replace_bytes(self.path, data, durable=True)
+                    self._write_commit(records[keep - 1][0].seq, len(data))
+                self._sync_parent()
+            except OSError:
+                self.recovery_error = "journal_quarantine_failed"
+                self._write_uncertain = True
+            return self.path.with_name(self.path.name + suffix)
+
     def _quarantine(self) -> None:
         try:
             self.path.replace(self.path.with_name(self.path.name + ".corrupt"))
@@ -463,10 +490,30 @@ def open_store(path) -> room_store.RoomStore:
     if journal.recovery_error is not None:
         raise JournalRecoveryError(journal.recovery_error)
     events = [event for event, _key in records]
-    try:  # a checksummed prefix that cannot replay must fail closed, not poison every read
-        room_store.replay(events)
-    except ValueError as exc:
-        raise JournalRecoveryError("journal_invalid_event") from exc
-    store = room_store.RoomStore(events=events, journal=journal)
-    store.restore_keys(records)
-    return store
+    notice = None
+    keep = _replayable_prefix(events)
+    if keep < len(events):
+        # Owner decision (#2817): keep the replayable prefix, preserve the bad
+        # tail aside and start with a visible notice. Repaired once; later
+        # starts replay cleanly and never re-quarantine.
+        moved = journal.quarantine_tail(records, keep)
+        if moved is None or journal.recovery_error is not None:
+            raise JournalRecoveryError(journal.recovery_error or "journal_invalid_event")
+        dropped = len(events) - keep
+        notice = (f"Room history had {dropped} unreadable trailing event(s); kept "
+                  f"{keep} and saved the original as {moved.name}.")
+        records, events = records[:keep], events[:keep]
+    room = room_store.RoomStore(events=events, journal=journal)
+    room.restore_keys(records)
+    room.recovery_notice = notice
+    return room
+
+
+def _replayable_prefix(events: list[room_store.Event]) -> int:
+    queue: list[tuple[str, str]] = []
+    for index, event in enumerate(events):
+        try:
+            queue = room_store.apply(queue, event)
+        except ValueError:
+            return index
+    return len(events)

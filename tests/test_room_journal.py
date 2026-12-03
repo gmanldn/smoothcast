@@ -831,3 +831,40 @@ def test_torn_header_with_commit_mark_fails_closed(tmp_path):
     journal = room_journal.RoomJournal(path)
     assert journal.recover() == []
     assert journal.recovery_error is not None
+
+
+def _journal_with_duplicate_add(path):
+    journal = room_journal.RoomJournal(path)
+    events = [room_store.Event(1, room_store.ADD, "a", "A", -1),
+              room_store.Event(2, room_store.ADD, "b", "B", -1),
+              room_store.Event(3, room_store.ADD, "a", "A again", -1),
+              room_store.Event(4, room_store.ADD, "c", "C", -1)]
+    for event in events:
+        assert journal.append(event, f"k{event.seq}")
+    return events
+
+
+def test_unreplayable_tail_is_quarantined_and_prefix_kept(tmp_path):
+    path = tmp_path / "journal.log"
+    _journal_with_duplicate_add(path)
+    original = path.read_bytes()
+    opened = room_journal.open_store(path)
+    assert [e.seq for e in opened.events] == [1, 2]
+    assert opened.recovery_notice and "2 unreadable" in opened.recovery_notice
+    assert (tmp_path / "journal.log.tail-quarantine").read_bytes() == original
+    # the repaired journal accepts new commits and survives restart
+    assert opened.submit(room_store.Command(room_store.ADD, "k9", "z", "Z")).ok
+    assert [e.seq for e in room_journal.open_store(path).events] == [1, 2, 3]
+
+
+def test_repeated_starts_do_not_requarantine(tmp_path):
+    path = tmp_path / "journal.log"
+    _journal_with_duplicate_add(path)
+    room_journal.open_store(path)
+    repaired = path.read_bytes()
+    for _ in range(3):
+        again = room_journal.open_store(path)
+        assert again.recovery_notice is None and again.revision == 2
+    assert path.read_bytes() == repaired
+    assert [p.name for p in tmp_path.glob("*.tail-quarantine*")
+            if not p.name.startswith("journal.log.commit")] == ["journal.log.tail-quarantine"]

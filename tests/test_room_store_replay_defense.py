@@ -67,13 +67,14 @@ def test_replica_ignores_already_seen_events():
     assert replica.queue == [("a", "A")]
 
 
-def test_open_store_fails_closed_on_an_unreplayable_journal(tmp_path):
+def test_open_store_quarantines_an_unreplayable_tail_and_keeps_the_prefix(tmp_path):
     path = tmp_path / "room.journal"
     journal = room_journal.RoomJournal(path)
     assert journal.append(ev(1, ADD, "a", "A"), "k1")
     assert journal.append(ev(2, ADD, "a", "A"), "k2")  # duplicate item, valid checksum
-    with pytest.raises(room_journal.JournalRecoveryError):
-        room_journal.open_store(path)
+    opened = room_journal.open_store(path)  # #2817: keep prefix, quarantine tail, notify
+    assert opened.queue == [("a", "A")] and opened.recovery_notice
+    assert (tmp_path / "room.journal.tail-quarantine").exists()
 
 
 def test_open_store_recovers_a_valid_journal(tmp_path):
