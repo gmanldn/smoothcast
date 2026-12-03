@@ -983,6 +983,43 @@ def installation_primaries(installed: Path) -> list[int]:
     return sorted(found)
 
 
+def warm_bytecode(installed: Path, tip: str, *, cache_root: Path | None = None,
+                  spawn=subprocess.Popen) -> bool:
+    """Precompile a generation's ``src`` into the shared bytecode prefix, detached (#2426).
+
+    The app runs releases with ``sys.pycache_prefix=<cache>/bytecode`` (#2352),
+    which mirrors each source's resolved path, so compiling the resolved
+    ``releases/<tip>/src`` with the install's own runtime yields exactly the
+    files its first launch would otherwise compile. Nothing is written into the
+    release (#1883). Lowest priority and never awaited, so preparation,
+    activation and relaunch never wait for it; any failure is ignored.
+    """
+    import managed_probe
+    try:
+        runtime = managed_probe.install_runtime(Path(installed))
+        source = (Path(installed) / "releases" / tip / "src").resolve()
+        if runtime is None or not source.is_dir():
+            return False
+        if cache_root is None:
+            import paths
+            cache_root = paths.cache_dir()
+        prefix = Path(cache_root) / "bytecode"
+        prefix.mkdir(parents=True, exist_ok=True)
+        cmd = [str(runtime), "-I", "-X", f"pycache_prefix={prefix}",
+               "-m", "compileall", "-q", str(source)]
+        if os.name == "nt":
+            options = {"creationflags": 0x00000040 | 0x00000008 | 0x00000200}   # idle, detached, own group
+        else:
+            wrap = [t for t in (["nice", "-n", "19"], ["ionice", "-c", "3"]) if shutil.which(t[0])]
+            cmd = [*(part for tool in wrap for part in tool), *cmd]
+            options = {"start_new_session": True}
+        spawn(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+              stderr=subprocess.DEVNULL, close_fds=True, **options)
+        return True
+    except Exception:  # noqa: BLE001 - a warm cache is an optimisation; never fail an update for it
+        return False
+
+
 def prepare_generation(installed: Path, stage: Path, tip: str, *, log=print) -> bool:
     """Export the immutable release without changing the active reference."""
     import managed_activation
@@ -1003,6 +1040,7 @@ def prepare_generation(installed: Path, stage: Path, tip: str, *, log=print) -> 
                 managed_source.require_free_space(installed, entries)
                 managed_generations.stage_local_snapshot(
                     installed, Path(scratch) / "tree", tip, entries, commit_date=stamp)
+        warm_bytecode(installed, tip)
         return True
     except (managed_activation.ActivationError, managed_source.SourceError,
             managed_generations.StageError, OSError) as exc:
