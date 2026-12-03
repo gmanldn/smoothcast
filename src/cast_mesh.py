@@ -84,6 +84,10 @@ def start(window: object, address: str) -> None:
                     pass
             if started and not scope.cancelled:
                 _attach_feed(window, service, portal)
+                if getattr(window, "_mesh", None) is service:
+                    import app_supervisor
+                    import mesh_supervised
+                    app_supervisor.adopt(window, "mesh", mesh_supervised.MeshSupervised(service))
 
         runtime = task_runtime.shared()
         scope = runtime.scope(deadline=30.0)
@@ -178,6 +182,8 @@ def stop(window: object, *, graceful: bool | None = None) -> None:
         except Exception:  # noqa: BLE001 - unknown means the normal goodbye
             graceful = True
     try:
+        import app_supervisor
+        app_supervisor.release(window, "mesh")   # deliberate stop: not a failure to recover
         start_scope = getattr(window, "_mesh_start_scope", None)
         if start_scope is not None:
             start_scope.cancel()

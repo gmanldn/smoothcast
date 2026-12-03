@@ -110,6 +110,8 @@ class PortalController:
         service = portal_service.PortalService(lambda: w._portal, log=_status_log)
         service.start()
         w._portal_service = service
+        import app_supervisor
+        app_supervisor.adopt(w, "portal", service)
         retry.recovered()
         _status_log(f"SmoothCast web GUI: {w._portal.url}")
         entry = entry_name.EntryName(address, w._portal.port)
@@ -152,6 +154,8 @@ class PortalController:
     def _stop_portal(self) -> None:
         w = self.w
         import cast_mesh
+        import app_supervisor
+        app_supervisor.release(w, "portal")   # deliberate stop: not a failure to recover
         cast_mesh.stop(w)
         entry, w._entry_name = getattr(w, "_entry_name", None), None
         current, w._portal = getattr(w, "_portal", None), None

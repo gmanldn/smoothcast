@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import pathlib
 
+import app_supervisor
 import diagnostics
 import reliability_metrics
 import paths
@@ -69,6 +70,7 @@ class LifecycleController(LifecycleActionsController):
         # step no longer performs any GLib call off-thread.
         plan.run("portal", w._stop_portal, deadline=1.5, threaded=True)
         plan.run("house_services", w._stop_house_services, deadline=0.4, threaded=True)
+        plan.run("supervisor", lambda: app_supervisor.shutdown(w), deadline=0.5, threaded=True)
 
         def receiver_watch() -> None:
             watch = getattr(w, "_cast_status_watch", None)
