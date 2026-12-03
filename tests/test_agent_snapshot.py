@@ -1,0 +1,51 @@
+"""Offline concurrency and freshness tests for advisory fleet backlog cache."""
+from concurrent.futures import ThreadPoolExecutor
+import time
+
+import pytest
+
+import agent_snapshot as snapshot
+
+
+def test_forty_workers_share_one_refresh(tmp_path):
+    calls = []
+    def fetch():
+        calls.append(1)
+        time.sleep(0.1)
+        return {7: {"number": 7}}, {7, 8}
+    with ThreadPoolExecutor(max_workers=40) as pool:
+        results = list(pool.map(lambda _: snapshot.backlog(tmp_path, "repo", fetch), range(40)))
+    assert calls == [1]
+    assert results == [({7: {"number": 7}}, {7, 8})] * 40
+
+
+def test_expiry_and_repo_namespace(tmp_path):
+    calls = []
+    def fetch():
+        calls.append(1)
+        n = len(calls)
+        return {n: {"number": n}}, {n}
+    assert snapshot.backlog(tmp_path, "a", fetch, ttl=0)[1] == {1}
+    assert snapshot.backlog(tmp_path, "a", fetch)[1] == {1}
+    assert snapshot.backlog(tmp_path, "b", fetch)[1] == {2}
+    assert snapshot.backlog(tmp_path, "a", fetch, ttl=0)[1] == {3}
+
+
+def test_corruption_and_fetch_failure_never_publish_stale_data(tmp_path):
+    def fetch():
+        return {1: {"number": 1}}, {1}
+    snapshot.backlog(tmp_path, "a", fetch)
+    next(tmp_path.glob("*.json")).write_text("{broken", encoding="utf-8")
+    def fail():
+        raise RuntimeError("incomplete feed")
+    with pytest.raises(RuntimeError, match="incomplete"):
+        snapshot.backlog(tmp_path, "a", fail)
+    assert snapshot.backlog(tmp_path, "a", fetch) == ({1: {"number": 1}}, {1})
+
+
+def test_lock_busy_fails_closed(tmp_path, monkeypatch):
+    monkeypatch.setattr(snapshot, "_lock", lambda handle: False)
+    def unexpected():
+        pytest.fail("must not stampede the remote")
+    with pytest.raises(snapshot.SnapshotBusy):
+        snapshot.backlog(tmp_path, "a", unexpected, wait=0)

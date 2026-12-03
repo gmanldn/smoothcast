@@ -31,6 +31,7 @@ import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import agent_network  # noqa: E402
+import agent_snapshot  # noqa: E402
 import ticket_digest as td  # noqa: E402
 from ci import ship_patch, changelog, closure_evidence  # noqa: E402
 
@@ -664,6 +665,23 @@ def pending_pr_reason(prs: list[tuple[int, str]]) -> str:
             + "; recover existing delivery, do not implement again")
 
 
+def advisory_issue_pool(tiers: set[str]) -> tuple[dict, set]:
+    """Share only read-only backlog ranking inputs, never claim authority."""
+    if os.environ.get("SMOOTHCAST_TEST_CONTEXT") == "1":
+        return all_open_issue_pool(tiers)
+    common = git("rev-parse", "--git-common-dir", check=False).strip()
+    if not common:
+        return all_open_issue_pool(tiers)
+    directory = (ROOT / common).resolve() / "sc-fleet-snapshot"
+    key = f"v1:{REPO}:{ISSUE_REPO}:{','.join(sorted(tiers))}"
+    try:
+        return agent_snapshot.backlog(directory, key, lambda: all_open_issue_pool(tiers))
+    except agent_snapshot.SnapshotBusy as exc:
+        raise td.DigestError(str(exc)) from exc
+    except OSError as exc:
+        raise td.DigestError(f"fleet backlog cache unavailable: {exc}") from exc
+
+
 def ranked_candidates(a: argparse.Namespace) -> tuple[list, list, list, set, str]:
     me, now = agent_id(), utcnow()
     recent = recent_comments()
@@ -679,7 +697,7 @@ def ranked_candidates(a: argparse.Namespace) -> tuple[list, list, list, set, str
             shipped.add(number)
     hot = hot_files()
     tiers = ["now", "next"] + (["later"] if a.later else [])
-    pool, open_numbers = all_open_issue_pool(set(tiers))
+    pool, open_numbers = advisory_issue_pool(set(tiers))
     pending = open_ticket_prs()
     ranked, skipped = [], []
     for n, raw in pool.items():
