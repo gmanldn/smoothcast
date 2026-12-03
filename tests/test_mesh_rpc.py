@@ -157,3 +157,34 @@ def test_handler_timing_memory_is_bounded(link):
     for _ in range(HANDLER_SAMPLES + 20):
         _call(clock, client, server)
     assert router.timing.snapshot()["echo"]["count"] == HANDLER_SAMPLES
+
+
+DEEP = b'{"a":' * 20000 + b"1" + b"}" * 20000
+
+
+@pytest.mark.parametrize("body", [
+    pytest.param(DEEP, id="deeply-nested"),
+    pytest.param(b'{"n":' + b"9" * 5000 + b"}", id="huge-integer"),
+    pytest.param(b'\x00{"x":1}', id="leading-nul"),
+    pytest.param(b'{"x":1}{"y":2}', id="trailing-document"),
+])
+def test_hostile_bodies_are_counted_and_never_dispatched(link, body):
+    clock, client, server = link
+    received = []
+    router = RpcRouter(server)
+    router.register("echo", lambda source, value: received.append(value) or {})
+    results = []
+    client.request(server.address, b"echo\n" + body, lambda r, e: results.append((r, e)))
+    clock.advance(3)
+    assert results == [(None, "refused")] and received == [] and router.errors == 1
+
+
+@pytest.mark.parametrize("head", [b"ECHO", b"\xc3\xa9cho", b"", b"echo" + b"x" * 40, b"1echo"])
+def test_malformed_kinds_are_refused(link, head):
+    clock, client, server = link
+    router = RpcRouter(server)
+    router.register("echo", lambda source, value: {})
+    results = []
+    client.request(server.address, head + b"\n{}", lambda r, e: results.append((r, e)))
+    clock.advance(3)
+    assert results == [(None, "refused")]
