@@ -606,19 +606,34 @@ def ranked_candidates(a: argparse.Namespace) -> tuple[list, list, list, set, str
         base, _ = score(issue, files, hot, any(c["issue"] == n and c["agent"] == me for c in claims),
                         int(n in shipped), wait)
         ranked.append((base, n, issue, files, wait))
+    pressure = dependency_pressure(ranked)
+    ranked = [(base + min(60, 15 * pressure.get(n, 0)), n, issue, files, wait)
+              for base, n, issue, files, wait in ranked]
     ranked.sort(key=lambda r: (-r[0], r[1]))
     return ranked, skipped, claims, hot, me
 
 
+def dependency_pressure(ranked: list) -> dict[int, int]:
+    """Count tickets for which a single open prerequisite is the remaining gate."""
+    counts: dict[int, int] = {}
+    for _, _, _, _, wait in ranked:
+        if len(wait) == 1:
+            counts[wait[0]] = counts.get(wait[0], 0) + 1
+    return counts
+
+
 def cmd_next(a: argparse.Namespace) -> int:
     ranked, skipped, claims, hot, me = ranked_candidates(a)
+    pressure = dependency_pressure(ranked)
     for _base, n, issue, files, wait in ranked[: a.limit]:
         # Older issue comments can span multiple pages. Showing only page
         # one hides the latest handover and makes successors repeat work.
         comments = issue_comments(n)
         slices, progress, handover = summarize_history(comments)
         total, why = score(issue, files, hot, any(c["issue"] == n and c["agent"] == me for c in claims), slices, wait)
-        print(f"#{n:<4} {total:>4}  {td.display_title(issue['title'])[:70]}\n       {', '.join(why)}"
+        if pressure.get(n):
+            why.append(f"sole prerequisite for {pressure[n]} ticket(s)")
+        print(f"#{n:<4} {_base:>4}  {td.display_title(issue['title'])[:70]}\n       {', '.join(why)}"
               f"\n       {lane_line(issue, files, blocked=wait)}"
               f"\n       files: {', '.join(sorted(files)[:4]) or '(none named; read the brief)'}")
         if progress:
@@ -634,7 +649,7 @@ def cmd_next(a: argparse.Namespace) -> int:
 
 
 
-BRIEF_POLICY_VERSION = 3
+BRIEF_POLICY_VERSION = 4
 BRIEF_VOLATILE_MARKER = (
     "\n<!-- volatile: issue-specific context follows; keep the byte-stable "
     "policy prefix above unchanged for client prompt caching -->\n\n"
@@ -654,6 +669,13 @@ def brief_policy(version: int | None = None) -> str:
         "owner-only.\n"
         "Lease: claim only named production files and release promptly; never bypass\n"
         "a live lease or update another agent's branch.\n"
+        "Fleet: keep a stable numbered worker slot (1–20); use start, not raw ticket\n"
+        "digests. Read prior handovers and check existing PR/source before coding.\n"
+        "Recover pending delivery rather than rebuilding. Narrow scope with scope;\n"
+        "never wait on a rival lease or poll CI holding a lease. Report blockers,\n"
+        "release after durable handover, then start another eligible ticket. Stop\n"
+        "on uncertain claims; never bypass them. Prefer the live serial integration\n"
+        "lane when available. See docs/agents/workflow.md.\n"
         "Flow: smallest complete diff, focused tests for changed behavior, then\n"
         "python3 scripts/agent.py ship; record skipped checks plainly.\n"
         "Safety: never launch the real GUI or control real receivers; use isolated\n"
@@ -862,29 +884,76 @@ def resumable_worktree(number: int, remote: str) -> tuple[Path, str] | None:
     return (best[2], best[3]) if best else None
 
 
-def worker_order(candidates: list, slot: int) -> list:
-    """Prefer distinct scoped tickets for explicitly numbered workers.
+def worker_lanes(candidates: list) -> list[list]:
+    """One deterministic, bounded dispatch plan with disjoint fallback queues.
 
-    Only examine a bounded window of ready candidates. Unknown scope cannot prove
-    independence. The result is advisory; ordinary live lease checks still
-    arbitrate all claims, including different worker snapshots.
+    Seed independent known scopes in ranked order. Alternatives that touch
+    multiple primary scopes are deferred to a fresh snapshot; alternatives
+    touching one belong only to that lane. Unknown scopes are never asserted
+    independent. Live claims remain the authority across changing snapshots.
     """
-    if slot == 1 or not candidates:
-        return candidates
-    independent = []
-    used: set[str] = set()
-    for candidate in candidates[:WORKER_LOOKAHEAD]:
+    window = candidates[:WORKER_LOOKAHEAD]
+    primaries, scopes, used = [], [], set()
+    for candidate in window:
         files = lease_paths(candidate[3])
-        if not files or files & used:
+        if files and not files & used:
+            primaries.append(candidate)
+            scopes.append(files)
+            used.update(files)
+            if len(primaries) == WORKER_SLOTS:
+                break
+    if not primaries:
+        primaries = window[:WORKER_SLOTS]
+        scopes = [set() for _ in primaries]
+    if not primaries:
+        return []
+    lanes = [[candidate] for candidate in primaries]
+    selected = {candidate[1] for candidate in primaries}
+    for candidate in window:
+        if candidate[1] in selected:
             continue
-        independent.append(candidate)
-        used.update(files)
-        if len(independent) == WORKER_SLOTS:
-            break
-    if len(independent) < slot:
-        return candidates
-    preferred = independent[slot - 1]
-    return [preferred, *(c for c in candidates if c[1] != preferred[1])]
+        files = lease_paths(candidate[3])
+        owners = [i for i, scope in enumerate(scopes) if files & scope]
+        if len(owners) > 1:
+            continue
+        lane = owners[0] if owners else min(range(len(lanes)), key=lambda i: (len(lanes[i]), i))
+        lanes[lane].append(candidate)
+    return lanes
+
+
+def worker_order(candidates: list, slot: int) -> list:
+    """Advisory slot queue; sparse fleets share lanes rather than starve."""
+    lanes = worker_lanes(candidates)
+    return lanes[(slot - 1) % len(lanes)] if lanes else []
+
+
+def cmd_fleet(a: argparse.Namespace) -> int:
+    """Read-only feedback for all slots from one claim/backlog snapshot."""
+    ranked, skipped, claims, _, _ = ranked_candidates(a)
+    ready = [c for c in ranked if not c[4]]
+    lanes = worker_lanes(ready)
+    pressure = dependency_pressure(ranked)
+    print(f"Fleet: {WORKER_SLOTS} slots; {len(claims)} live claims; "
+          f"{len(ready)} ready; {len(ranked) - len(ready)} dependency-blocked; "
+          f"{len(skipped)} excluded; {len(lanes)} advisory lanes")
+    for slot in range(1, WORKER_SLOTS + 1):
+        if not lanes:
+            print(f"  slot {slot:02}: no eligible work")
+            continue
+        queue = lanes[(slot - 1) % len(lanes)]
+        _, n, issue, files, _ = queue[0]
+        fallback = ", ".join(f"#{c[1]}" for c in queue[1:4]) or "rescan"
+        shared = " (shared lane)" if slot > len(lanes) else ""
+        unlock = f"; unlocks {pressure[n]}" if n in pressure else ""
+        print(f"  slot {slot:02}: #{n} {td.display_title(issue['title'])[:70]}{shared}"
+              f"; scope={', '.join(sorted(files)[:3]) or 'unknown'}; fallback={fallback}{unlock}")
+    for n, reason in skipped[:10]:
+        print(f"  avoid #{n}: {reason}")
+    for _, n, _, _, wait in [c for c in ranked if c[4]][:10]:
+        print(f"  blocked #{n}: depends on {', '.join(f'#{b}' for b in wait)}")
+    print("Advisory only; start --worker-slot N rechecks live claims. "
+          "Do not claim a blocked ticket or rebuild a pending PR.")
+    return 0
 
 
 def create_issue(title: str, labels: str = "P1") -> int:
@@ -927,13 +996,15 @@ def cmd_start(a: argparse.Namespace) -> int:
         # Reuse this one snapshot for a bounded fallback on definite contention.
         # Never fall through after an uncertain claim or with a custom scope.
         if not a.files:
-            available = worker_order(available, getattr(a, "worker_slot", 1))
+            slot = getattr(a, "worker_slot", 1)
+            available = worker_order(available, slot)
+            print(f"slot {slot:02} dispatch: " + ", ".join(f"#{c[1]}" for c in available[:5]))
         for candidate in available[:1 if a.files else WORKER_SLOTS]:
             a.retry_selection = False
             code = _start_ticket(a, candidate[1])
             if code != 3 or not a.retry_selection:
                 return code
-        print("eligible tickets changed during selection; retry start")
+        print("eligible lane exhausted or changed; refresh start rather than claim another lane's stale choices")
         return 3
     return _start_ticket(a, a.number)
 
@@ -3340,6 +3411,11 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("board").set_defaults(fn=cmd_board)
+    fleet = sub.add_parser("fleet", help="preview all twenty advisory dispatch lanes and blockers")
+    fleet.add_argument("--lane", default="")
+    fleet.add_argument("--later", action="store_true")
+    fleet.add_argument("--include-skipped", action="store_true")
+    fleet.set_defaults(fn=cmd_fleet)
     start = sub.add_parser("start", help="claim ticket, prepare private worktree and scoped context")
     start.add_argument("number", nargs="?", type=int, help="explicit issue or pick highest unclaimed")
     start.add_argument("--files", default="", help="comma-separated anticipated source paths")

@@ -13,9 +13,15 @@ owner-controlled.
    `origin/develop`, writes a scoped brief and records the lease. Never run
    ticket implementation from the owner checkout. Up to twenty concurrent CLI
    workers pass different `start --worker-slot 1`..`20` to prefer independent
-   scopes within the top 60 ready candidates. This is advisory: live claims
-   plus an explicit issue or `--files` win. A definite contention may retry
-   up to 20 candidates from the same snapshot; uncertain claims stop.
+   scopes within the top 60 ready candidates. The fleet planner gives each
+   independent primary its own ranked alternatives; alternatives spanning
+   multiple primary scopes wait for a refreshed snapshot. Sparse plans share
+   lanes and unknown scope never proves independence. The ranking gives a
+   bounded bonus to sole remaining prerequisites. Run `agent.py fleet` once
+   for all 20 recommendations, fallback queues, excluded and blocked tickets.
+   This is advisory: live claims plus an explicit issue or `--files` win.
+   A definite contention retries only its assigned lane (at most 20 attempts);
+   exhausted lanes refresh start, uncertain claims stop.
 2. Keep the change small, stage **named files** and commit via
    `python3 scripts/agent.py ship --message "fix: concrete outcome (Refs #N)"`.
    **Lazy, risk-weighted CI**: skip optional checks that delay a coherent slice
@@ -42,6 +48,23 @@ owner-controlled.
 5. Once the PR is merged, record the handover with `agent.py finish`. Close an
    issue only with demonstrated acceptance evidence; a merged PR alone is not
    acceptance. Keep real-device checks in #208.
+
+## Fleet operating contract
+
+- Each CLI session keeps a unique numbered slot across cycles. Use `start`
+  before reading broad context; a successful claim is the permission to edit.
+- Read the generated brief and existing source/PR evidence; never redo a
+  merged slice or duplicate a pending PR. Resume delivery first. If another
+  worker owns the necessary path, pick an independent ticket instead of waiting.
+- Narrow claimed production paths with `agent.py scope --files ...` once the
+  actual edit set is known. Report dependencies and blockers in the issue;
+  do not change another worker's branch, lease, or integration metadata.
+- Use the live serial integration lane when available; never compete over
+  version metadata manually. Finish with SHA, checks and specific remaining
+  work; defer test-only closure and release before picking the next slot task.
+- A shared-lane or unknown-scope recommendation is not proof of safety.
+  On uncertain claims stop and resolve ownership; on definite contention
+  choose the next assigned alternative or refresh the snapshot. Do not spin.
 
 ## Lazy test-to-close reconciliation
 
