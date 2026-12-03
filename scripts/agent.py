@@ -266,24 +266,32 @@ def lane_line(issue: dict, files: set[str], **kwargs) -> str:
 
 
 def tests_for(changed: list[str], tests: dict[str, str]) -> list[str]:
-    """Tests worth running for a change: own test files, name matches, importers."""
-    chosen = {f for f in changed if f.startswith("tests/") and f in tests}
+    """Tests worth running for a change, most relevant first: own and name-matched tests,
+    then ratchets, then importers. Order is the priority order the gate schedules in."""
+    direct = {f for f in changed if f.startswith("tests/") and f in tests}
+    ratchets: set[str] = set()
+    importers: set[str] = set()
     if any(f.startswith("src/") or f.endswith("-baseline.json") for f in changed):
-        chosen.update(r for r in RATCHETS if r in tests)
+        ratchets.update(r for r in RATCHETS if r in tests)
     for f in changed:
         if f.startswith("tests/"):
             continue
         if not f.endswith(".py"):  # data/doc/workflow files: tests that name the file
-            chosen.update(n for n, text in tests.items() if Path(f).name in text)
+            importers.update(n for n, text in tests.items() if Path(f).name in text)
             continue
         if not f.startswith(("src/", "scripts/", "setup/")):
             continue
         mod = Path(f).stem
         pat = re.compile(rf"(^|\n)\s*(import {mod}\b|from {mod} import|.*[\"']{re.escape(f)}[\"'])")
         for name, text in tests.items():
-            if Path(name).stem.startswith(f"test_{mod}") or pat.search(text):
-                chosen.add(name)
-    return sorted(chosen)
+            if Path(name).stem.startswith(f"test_{mod}"):
+                direct.add(name)
+            elif pat.search(text):
+                importers.add(name)
+    ordered: list[str] = []
+    for group in (direct, ratchets, importers):
+        ordered += [n for n in sorted(group) if n not in ordered]
+    return ordered
 
 
 # ------------------------------------------------------------------- plumbing
@@ -1499,6 +1507,23 @@ def polite(cmd: list[str]) -> list[str]:
 _TEST_FILE = re.compile(r"^tests/.+\.py$")
 PYTEST_BATCH_MIN = 4  # a couple of files is cheaper as a single invocation
 PYTEST_BATCH_CAP = 6  # never out-sprint the owner's desktop
+PYTEST_WORKER_MIB = 600  # budget per concurrent pytest process when sizing the pool
+PRIORITY_FILES = 8       # the most relevant files get one budget extension before UNVERIFIED
+
+
+def pytest_workers(files: int, available_mib: int | None = None) -> int:
+    """Pool size: capped, and shrunk when the machine is short of memory (never below one)."""
+    if available_mib is None:
+        try:
+            with open("/proc/meminfo", encoding="ascii") as handle:
+                for line in handle:
+                    if line.startswith("MemAvailable:"):
+                        available_mib = int(line.split()[1]) // 1024
+                        break
+        except (OSError, ValueError, IndexError):
+            available_mib = None
+    cap = PYTEST_BATCH_CAP if available_mib is None else max(1, min(PYTEST_BATCH_CAP, available_mib // PYTEST_WORKER_MIB))
+    return max(1, min(files, cap))
 
 
 def _run_once(cmd: list[str], timeout: int) -> tuple[subprocess.CompletedProcess | None, str]:
@@ -1554,11 +1579,17 @@ def run_headless_check(cmd: list[str], timeout: int = 180
     if split is None:
         return _run_once(cmd, timeout)
     base, files = split
-    workers = min(len(files), PYTEST_BATCH_CAP)
+    workers = pytest_workers(len(files))
     outcomes: dict[str, tuple[subprocess.CompletedProcess | None, str]] = {}
     pool = concurrent.futures.ThreadPoolExecutor(max_workers=workers)
+    # Files arrive most-relevant first, so a short budget drops the least relevant importers.
     pending = {pool.submit(_run_once, [*base, name], timeout): name for name in files}
-    done, _ = concurrent.futures.wait(pending, timeout=timeout)
+    done, waiting = concurrent.futures.wait(pending, timeout=timeout)
+    priority = {name for name in files[:PRIORITY_FILES]}
+    if any(pending[f] in priority for f in waiting):
+        # The tests nearest the change are never allowed to fall off the budget silently.
+        more, waiting = concurrent.futures.wait(waiting, timeout=timeout)
+        done |= more
     for future in done:
         outcomes[pending[future]] = future.result()
     pool.shutdown(wait=False, cancel_futures=True)
@@ -1572,7 +1603,10 @@ def run_headless_check(cmd: list[str], timeout: int = 180
                   if name not in outcomes or outcomes[name][0] is None]
     if unresolved:
         detail = outcomes.get(unresolved[0], (None, "not reached before the phase budget"))[1]
-        return None, (f"{detail}; {len(unresolved)} of {len(files)} test files unresolved")
+        near = [n for n in unresolved if n in priority]
+        scope = (f"{len(near)} of the {min(len(files), PRIORITY_FILES)} most relevant files" if near
+                 else "only lower-priority importer files")
+        return None, (f"{detail}; {len(unresolved)} of {len(files)} test files unresolved ({scope})")
     return subprocess.CompletedProcess(cmd, 0, stdout="", stderr=""), ""
 
 
