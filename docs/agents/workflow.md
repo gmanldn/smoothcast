@@ -4,6 +4,8 @@
 `sc/issue-N-*` branch with a PR to `develop`. Never check out, commit to or
 push to `develop`.
 
+`develop` is the only active development line; `main` is release-only.
+
 ## Start and work
 
 1. `python3 scripts/agent.py start [ISSUE]` leases the specified or highest-ranked

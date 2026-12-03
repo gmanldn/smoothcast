@@ -276,6 +276,15 @@ Codes are never translated. See [UX copy](UX_COPY.md) for the voice.
   1. No action is needed.
   2. Check that the SmoothCast cache folder is writable.
 
+<a id="errors-app-web-ui-unavailable"></a>
+## `app.web_ui_unavailable`
+
+- Severity: warning; retryable: yes
+- Message: The SmoothCast web interface did not start, so the native window is shown instead.
+- Try:
+  1. Restart SmoothCast to try the web interface again.
+  2. Use Copy diagnostics if this keeps happening.
+
 <a id="errors-app-cli-failed"></a>
 ## `app.cli_failed`
 
