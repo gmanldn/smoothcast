@@ -427,6 +427,7 @@ py-modules = [
     "rooms_zones",
     "sandbox_port",
     "sc_core",
+    "sc_core_daemon",
     "screenshot",
     "search_engine",
     "search_query",

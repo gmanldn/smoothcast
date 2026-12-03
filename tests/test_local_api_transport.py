@@ -6,7 +6,8 @@ import sys
 
 import pytest
 
-from src import local_api, local_api_transport as transport
+import local_api
+import local_api_transport as transport
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="Unix domain sockets")
 
