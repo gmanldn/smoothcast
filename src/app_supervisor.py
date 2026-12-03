@@ -101,8 +101,9 @@ def of(window: object, **kwargs: Any) -> AppSupervision:
 def adopt(window: object, name: str, service: Any, **kwargs: Any) -> None:
     try:
         of(window).adopt(name, service, **kwargs)
-    except Exception:  # noqa: BLE001 - supervision is additive; never break a service start
-        pass
+    except Exception as exc:  # noqa: BLE001 - supervision is additive; never break a service start
+        import error_log
+        error_log.log(f"app supervision adopt failed: {type(exc).__name__}", code="runtime.supervisor")
 
 
 def release(window: object, name: str) -> None:
