@@ -9,12 +9,7 @@ import os
 from pathlib import Path
 import sys
 
-import gi
-
-gi.require_version("Gtk", "4.0")
-gi.require_version("Adw", "1")
-
-from gi.repository import Adw, GLib, Gtk
+from gi_lazy import Adw, GLib, Gtk  # desktop-only namespaces, loaded on first use (#961)
 
 _ROOT = Path(__file__).resolve().parent.parent
 

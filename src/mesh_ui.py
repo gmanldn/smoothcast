@@ -8,7 +8,7 @@ scroll. Every state has text, not just a colour dot. All mesh data arrives via
 """
 from __future__ import annotations
 
-from gi.repository import GLib, Gtk, Pango
+from gi_lazy import GLib, Gtk, Pango  # desktop-only namespaces, loaded on first use (#961)
 
 import mesh_diagram
 import node_profile
