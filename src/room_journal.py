@@ -29,6 +29,7 @@ COMMIT_SUFFIX = ".commit"
 COMMIT_SCHEMA = 1
 MAX_COMMIT_BYTES = 256
 _FIELDS = ("seq", "kind", "item", "title", "index", "key")
+_KINDS = frozenset((room_store.ADD, room_store.REMOVE, room_store.MOVE, room_store.CLEAR))
 _HEADER = b"# smoothcast room journal schema 1\n"
 _HEADER_RE = re.compile(rb"# smoothcast room journal schema (\d+)\n")
 
@@ -63,6 +64,9 @@ def _decode(line: bytes) -> tuple[room_store.Event, str] | None:
             and type(fields["item"]) is str and type(fields["title"]) is str
             and type(fields["index"]) is int and type(fields["key"]) is str):
         return None
+    kind = fields["kind"]
+    if kind not in _KINDS or (kind != room_store.CLEAR and not fields["item"]):
+        return None  # a checksummed record the store could never have committed
     event = room_store.Event(fields["seq"], fields["kind"], fields["item"],
                              fields["title"], fields["index"])
     return event, fields["key"]
@@ -352,6 +356,15 @@ class RoomJournal:
                         self._write_uncertain = True
                         return []
                     header = handle.readline(128)
+                    if len(header) < len(_HEADER) and _HEADER.startswith(header):
+                        # Torn first append: only part of the header reached disk,
+                        # so nothing was acknowledged. Repair like any torn tail
+                        # unless a commit mark proves history existed.
+                        if self._repair_would_lose_a_commit([], 0, size):
+                            self._write_uncertain = True
+                            return []
+                        self._truncate(handle, 0)
+                        return []
                     match = _HEADER_RE.fullmatch(header)
                     if match is None or int(match.group(1)) < SCHEMA:
                         invalid_header = True
@@ -364,6 +377,7 @@ class RoomJournal:
                     else:
                         invalid_header = False
                         records = []
+                        seen_keys: set[str] = set()
                         consumed = handle.tell()
                         while consumed < size:
                             if len(records) >= MAX_RECOVERY_RECORDS:
@@ -380,13 +394,15 @@ class RoomJournal:
                             if not line.endswith(b"\n"):
                                 break  # bounded incomplete EOF tail only
                             parsed = _decode(line[:-1])
-                            if parsed is None or parsed[0].seq != len(records) + 1:
+                            if (parsed is None or parsed[0].seq != len(records) + 1
+                                    or parsed[1] in seen_keys):
                                 # A complete record may have been acknowledged
                                 # before storage corruption. Never roll back
                                 # committed history based on a checksum failure.
                                 self.recovery_error = "journal_record_corrupt"
                                 self._write_uncertain = True
                                 return records
+                            seen_keys.add(parsed[1])
                             records.append(parsed)
                             consumed = handle.tell()
                     if not invalid_header:
