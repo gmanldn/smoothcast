@@ -50,9 +50,20 @@ END;
 
 
 def _text(value: Any) -> Any:
-    """Peers send JSON text that may hold lone surrogates; sqlite cannot bind those."""
+    """Peers send JSON text that may hold lone surrogates; sqlite cannot bind those.
+
+    Valid text is stored unchanged. Text with lone surrogates gets a U+FDD0
+    marker, doubled backslashes and each surrogate as ``\\uXXXX``, so distinct
+    peer strings stay distinct instead of all collapsing to ``?``.
+    """
     if isinstance(value, str):
-        return value.encode("utf-8", "replace").decode("utf-8")
+        try:
+            value.encode("utf-8")
+            return value
+        except UnicodeEncodeError:
+            return "\ufdd0" + "".join(
+                f"\\u{ord(c):04x}" if 0xD800 <= ord(c) <= 0xDFFF
+                else "\\\\" if c == "\\" else c for c in value)
     return value
 
 
@@ -193,7 +204,7 @@ class ReplicaStore:
                         self._put(origin_id, change["entry"])
                 else:
                     self.conn.execute("DELETE FROM rentries WHERE origin_id=? AND content_key=?",
-                                      (origin_id, change["content_key"]))
+                                      (origin_id, _text(change["content_key"])))
             self.conn.execute(
                 "UPDATE origins SET epoch=?, seq=?, last_synced_at=?, fail_count=0, backoff_until=0, "
                 "entry_count=(SELECT COUNT(*) FROM rentries WHERE origin_id=?), state='fresh' "
