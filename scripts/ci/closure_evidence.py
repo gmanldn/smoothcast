@@ -132,7 +132,7 @@ def _artifact_index(repository, sha, run_id, run):
             return None
         payload = json.loads(proc.stdout)
         entries = payload["artifacts"]
-        if payload["total_count"] != len(entries) or len(entries) > 100:
+        if not isinstance(entries, list) or payload["total_count"] != len(entries) or len(entries) > 100:
             return None
     except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError):
         return None
@@ -179,16 +179,18 @@ def _prune_cache(root):
 
 def _archive(repository, identity, digest, size, root, run):
     # Same OS-held slot locks as process budgeting, but a separate bounded
-    # namespace. Eight buckets avoid a permanent lock directory for every SHA.
+    # namespace. Sixteen buckets avoid a permanent lock directory for every SHA.
     from ci import process_budget
 
-    root.mkdir(parents=True, mode=0o700, exist_ok=True)
     path = root / f"{digest}.zip"
     bucket = root / "locks" / digest[0]
     try:
+        root.mkdir(parents=True, mode=0o700, exist_ok=True)
         permit = process_budget.acquire(1, 100, bucket)
     except process_budget.BudgetWaitExceeded as exc:
         raise EvidenceError("exact artifact cache busy; retry") from exc
+    except OSError as exc:
+        raise EvidenceError("exact artifact cache unavailable") from exc
     with permit:
         data = _verified_bytes(path, digest, size)
         if data is not None:
