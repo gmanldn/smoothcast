@@ -34,6 +34,29 @@ def test_flip_gate_allows_only_when_safe():
         assert gate(**{key: val}) == "none"
 
 
+SETTLE = dict(restart_scope="none", scope_against=GOOD["running_commit"])
+
+
+def test_settle_only_for_the_all_true_row_and_ignores_process_facts():
+    assert gate(**SETTLE) == "settle"
+    assert gate(**SETTLE, primaries=2, playback=True) == "settle"
+    assert gate(**SETTLE, primaries=0) == "settle"
+
+
+@pytest.mark.parametrize("kw", [
+    dict(qualified=False), dict(transfers=None), dict(transfers=True), dict(installed=False),
+    dict(enabled=False), dict(restart_scope="core"), dict(restart_scope=None),
+    dict(restart_scope={"scope": "none"}), dict(restart_scope="None"), dict(scope_against=None),
+    dict(scope_against="c" * 40), dict(running_commit=None, scope_against=None),
+    dict(pending_transaction=True), dict(install_lock_held=True), dict(pending_transaction=None),
+])
+def test_settle_falls_through_unchanged_on_any_missing_fact(kw):
+    got = A.decide_flip(**{**GOOD, **SETTLE, **kw})
+    assert got[0] != "settle"
+    base = {k: v for k, v in kw.items() if k in GOOD}
+    assert got == A.decide_flip(**{**GOOD, **base})
+
+
 def test_flip_gate_requires_exact_sha_green_verdict():
     assert gate(qualified=False) == "wait"
     assert gate(qualified=False, primaries=0) == "wait"      # never install unqualified code
