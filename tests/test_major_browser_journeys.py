@@ -191,6 +191,43 @@ def test_volume_change_reaches_the_host_and_every_guest_shows_it():
         room.close()
 
 
+def test_a_second_guest_pauses_seeks_back_and_stops_and_the_first_guest_follows():
+    room = Room(TRACKS[:2])
+    try:
+        with chromium() as browser:
+            ann = Guest(browser, room, "Ann", (1280, 900))
+            ben = Guest(browser, room, "Ben", (390, 844))
+            ann.open("queuePanel")
+            ann.page.get_by_role("button", name="Play track0.mp3 now").click()
+            wait_until(lambda: room.app.now_playing == TRACKS[0], "the host to start track0", pump=ann.page)
+            for guest in (ann, ben):
+                guest.open("homePanel")
+                guest.page.locator("#title").filter(has_text="track0.mp3").wait_for(timeout=8000)
+            back = ben.page.locator("#seekBackTen")
+            wait_until(back.is_enabled, "-10 s to enable", pump=ann.page)
+
+            ben.page.locator('#playback [data-action="play_pause"]').click()
+            wait_until(lambda: room.app.state == "PAUSED", "the host to pause", pump=ann.page)
+            _state_shows(ann, "Paused")
+
+            ben.page.locator("#seek").evaluate(
+                "(el) => { el.value = '300'; el.dispatchEvent(new Event('input', {bubbles: true}));"
+                " el.dispatchEvent(new Event('change', {bubbles: true})); }")
+            wait_until(lambda: abs(room.app.position - 300.0) < 1.0, "a slider seek to 5:00", pump=ann.page)
+            back.click()
+            wait_until(lambda: abs(room.app.position - 290.0) < 1.5, "a -10 s seek on the host", pump=ann.page)
+
+            ben.page.get_by_role("button", name="Stop", exact=True).click()
+            wait_until(lambda: room.app.now_playing is None and room.app.state == "STOPPED",
+                       "the host to stop", pump=ann.page)
+            ann.page.locator("#title").filter(has_text="Nothing playing").wait_for(timeout=8000)
+            assert room.app.queue == TRACKS[:2], "transport must not edit Up Next"
+            ann.assert_clean()
+            ben.assert_clean()
+    finally:
+        room.close()
+
+
 def test_renaming_yourself_in_settings_shows_the_new_name_to_other_guests():
     room = Room(TRACKS[:1])
     try:
