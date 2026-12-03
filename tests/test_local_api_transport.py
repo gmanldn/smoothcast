@@ -94,3 +94,38 @@ def test_close_removes_socket_and_allows_restart(tmp_path):
         assert transport.request(path, "status")["result"] == 2
     finally:
         second.close()
+
+
+def test_deeply_nested_json_is_bad_request_not_a_crash():
+    raw = b"[" * 5000 + b"]" * 5000
+    assert transport.handle_line(raw, lambda c, a: None)["error"]["code"] == "bad_request"
+
+
+def test_unencodable_result_gets_internal_error_reply(tmp_path):
+    path = tmp_path / "run" / "core.sock"
+    srv = transport.LocalApiServer(path, lambda c, a: {"bad": {1, 2}}).start()
+    try:
+        reply = transport.request(path, "status", request_id=9)
+        assert reply["error"]["code"] == "internal_error" and reply["id"] == 9
+    finally:
+        srv.close()
+
+
+def test_transient_accept_error_does_not_end_serving(server, monkeypatch):
+    srv, _ = server
+    real = srv._sock
+    failures = [OSError(24, "Too many open files")]
+
+    class Flaky:
+        def accept(self):
+            if failures:
+                raise failures.pop()
+            return real.accept()
+
+        def __getattr__(self, name):
+            return getattr(real, name)
+
+    srv._sock = Flaky()
+    assert transport.request(srv.path, "status")["ok"] is True
+    assert not failures
+    srv._sock = real
