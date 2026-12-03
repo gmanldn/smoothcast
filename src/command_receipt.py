@@ -17,6 +17,20 @@ SAFE_RETRY = {"play", "pause", "stop", "volume", "seek"}   # idempotent given a 
 SEEK_TOL_S = 2.0
 
 
+def _within(observed: object, wanted: object, tolerance: float) -> bool:
+    """True when both are real numbers (not bool) within ``tolerance``; never raises.
+
+    Status JSON comes from the receiver and ``arg`` from a phone, so either may be a
+    NaN/inf, a bool or an int beyond float range (``abs(10**400 - 1.0)`` overflows).
+    """
+    try:
+        if any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in (observed, wanted)):
+            return False
+        return abs(float(observed) - float(wanted)) <= tolerance  # NaN compares False
+    except OverflowError:
+        return False
+
+
 def satisfied(action: str, arg: object, status: dict) -> bool:
     state = status.get("state")
     if action == "play":
@@ -26,11 +40,9 @@ def satisfied(action: str, arg: object, status: dict) -> bool:
     if action == "stop":
         return state in ("IDLE", "STOPPED")
     if action == "seek":
-        pos = status.get("position")
-        return isinstance(pos, (int, float)) and isinstance(arg, (int, float)) and abs(pos - arg) <= SEEK_TOL_S
+        return _within(status.get("position"), arg, SEEK_TOL_S)
     if action == "volume":
-        vol = status.get("volume")
-        return isinstance(vol, (int, float)) and isinstance(arg, (int, float)) and abs(vol - arg) <= 0.02
+        return _within(status.get("volume"), arg, 0.02)
     return False
 
 
