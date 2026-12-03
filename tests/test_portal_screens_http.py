@@ -694,17 +694,15 @@ def test_screens_never_touch_the_hosts_own_playback_session(rig):
 
 
 def test_status_http_reads_snapshot_while_gtk_dispatcher_is_blocked(tmp_path):
-    snapshot = portal_status.PublishedStatus()
+    now = [100.0]
+    snapshot = portal_status.PublishedStatus(clock=lambda: now[0])
     snapshot.publish({"title": "Cached", "state": "PLAYING", "queue": []})
     rig = Rig(tmp_path, status_snapshot=snapshot.read)
     entered, release = threading.Event(), threading.Event()
-    blocked_at = [0.0]
-
     dispatch_calls = []
 
     def blocked_dispatch(operation, _payload):
         dispatch_calls.append(operation)
-        blocked_at[0] = time.monotonic()
         entered.set()
         release.wait()
         return {"title": "Live", "state": "PLAYING", "queue": []}
@@ -712,36 +710,30 @@ def test_status_http_reads_snapshot_while_gtk_dispatcher_is_blocked(tmp_path):
     rig.server.dispatch = blocked_dispatch
     blocker = threading.Thread(target=lambda: rig.server.dispatch("status", {}), daemon=True)
     blocker.start()
-    assert entered.wait(1.0)
+    assert entered.wait(5.0)
     try:
         guests = [rig.login(f"Guest {index}")[0] for index in range(32)]
 
         def read_status(cookie):
-            started = time.perf_counter()
-            status, data = rig.json("GET", "/api/status", cookie=cookie)
-            return status, data, time.perf_counter() - started
+            return rig.json("GET", "/api/status", cookie=cookie)
 
+        # ``release`` is never set while these run: if any read were served
+        # through the blocked GTK dispatcher it would not return at all (the
+        # timeout only bounds the failure case; success is not time-based).
         with ThreadPoolExecutor(max_workers=32) as pool:
-            replies = list(pool.map(read_status, guests))
-        assert all(status == 200 for status, _data, _elapsed in replies)
-        # A served-on-the-GTK-dispatcher regression would block for ~3 s until
-        # ``release``; 150 ms still proves the snapshot path is off-thread while
-        # tolerating scheduler jitter from 32 concurrent readers.
-        assert all(elapsed < 0.15 for _status, _data, elapsed in replies), \
-            f"status latency over 150 ms: {max(elapsed for _status, _data, elapsed in replies):.3f}s"
-        assert all(data["state"]["title"] == "Cached" for _status, data, _elapsed in replies)
-        assert all("snapshot_age_ms" in data["state"] for _status, data, _elapsed in replies)
+            futures = [pool.submit(read_status, cookie) for cookie in guests]
+            replies = [future.result(timeout=30) for future in futures]
+        assert not release.is_set()
+        assert all(status == 200 for status, _data in replies)
+        assert all(data["state"]["title"] == "Cached" for _status, data in replies)
+        assert all("snapshot_age_ms" in data["state"] for _status, data in replies)
         assert dispatch_calls == ["status"]
         first_age = replies[0][1]["state"]["snapshot_age_ms"]
-        time.sleep(0.03)
+        now[0] += 0.5
         status, later = rig.json("GET", "/api/status", cookie=guests[0])
         assert status == 200
-        assert later["state"]["snapshot_age_ms"] > first_age
+        assert later["state"]["snapshot_age_ms"] >= first_age + 500
         assert later["state"]["snapshot_version"] == 1
-        remaining = 3.0 - (time.monotonic() - blocked_at[0])
-        if remaining > 0:
-            time.sleep(remaining)
-        assert not release.is_set()
     finally:
         release.set()
         blocker.join(3.0)

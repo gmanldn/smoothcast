@@ -421,6 +421,25 @@ def test_queue_only_rejects_unreadable_media_without_a_completed_source(tmp_path
     uploads.close()
 
 
+def test_rejected_queue_finalize_releases_declined_early_cast_reader(tmp_path):
+    """A discarded upload must not keep one of growing_http's bounded slots."""
+    import growing_http
+
+    uploads = manager(tmp_path, early_cast_min_bytes=1)
+    uid = uploads.create("owner", "film.mkv", 6)["id"]
+    first = uploads.append("owner", uid, "bytes 0-2/6", 3, BytesIO(b"abc"))
+    assert first["ready_to_cast"]
+    path = first["cast_path"]
+    assert path in growing_http._ARRIVING
+    uploads.mark_early_cast(uid, accepted=False)  # receiver declined: state "declined"
+    uploads.append("owner", uid, "bytes 3-5/6", 3, BytesIO(b"def"))
+    with patch("streamer.ffprobe", side_effect=RuntimeError("invalid media")):
+        with pytest.raises(portal_uploads.UploadError, match="not readable media"):
+            uploads.finalize("owner", uid, queue_only=True)
+    assert path not in growing_http._ARRIVING
+    uploads.close()
+
+
 def test_indexed_mp4_is_not_cast_before_it_finishes_arriving(tmp_path):
     uploads = manager(tmp_path, early_cast_min_bytes=1)
     created = uploads.create("owner", "film.mp4", len(INDEXED_MP4))

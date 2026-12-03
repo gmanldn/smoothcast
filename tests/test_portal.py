@@ -1728,17 +1728,23 @@ def test_authenticated_guest_flood_gets_429_and_other_guest_stays_responsive(rig
     assert len(rig.calls) == before + 1
 
 
-def test_authenticated_read_rate_limit_does_not_block_room_recovery(rig):
-    _status, data, cookie = login(rig, name="Reader")
-    statuses = [rig.request("GET", "/api/status", cookie=cookie)[0] for _ in range(30)]
-    assert 200 in statuses and 429 in statuses
-    status, body, headers = rig.request("GET", "/api/status", cookie=cookie)
-    assert status == 429
-    assert int(headers["Retry-After"]) >= 1
-    # Existing cookie and PIN remain valid. Another participant can read.
-    _, other, other_cookie = login(rig, name="Other")
-    assert rig.request("GET", "/api/status", cookie=other_cookie)[0] == 200
-    assert other["csrf"]
+def test_authenticated_read_rate_limit_does_not_block_room_recovery():
+    # Frozen clock: token buckets never refill, so the 16-read burst is exact
+    # and the result cannot depend on how fast the HTTP round trips run.
+    rig = PortalRig(clock=lambda: 1000.0)
+    try:
+        _status, data, cookie = login(rig, name="Reader")
+        statuses = [rig.request("GET", "/api/status", cookie=cookie)[0] for _ in range(30)]
+        assert statuses == [200] * 16 + [429] * 14
+        status, body, headers = rig.request("GET", "/api/status", cookie=cookie)
+        assert status == 429
+        assert int(headers["Retry-After"]) >= 1
+        # Existing cookie and PIN remain valid. Another participant can read.
+        _, other, other_cookie = login(rig, name="Other")
+        assert rig.request("GET", "/api/status", cookie=other_cookie)[0] == 200
+        assert other["csrf"]
+    finally:
+        rig.close()
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="requires Node.js")
