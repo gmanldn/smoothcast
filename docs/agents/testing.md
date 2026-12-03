@@ -4,7 +4,7 @@
 GNOME dock pins, discover/control the user's TV, or touch real media. Never use
 `gtk-launch`, `./smoothcast` (except `--version`), plain
 `python3 src/cast_control.py`, or bare `--self-test` in a test loop. Do not use
-the user's live X11/Wayland display or desktop D-Bus.
+the user's live X11/Wayland display or desktop DBus.
 
 **Owner policy (28 Nov 2026):** lazy scheduling, not coverage or evidence.
 Link behavioural changes to regression assertions (ideally red then green) and
