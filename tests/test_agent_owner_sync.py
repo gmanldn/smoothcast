@@ -20,10 +20,14 @@ def rig(tmp_path):
     subprocess.run(["git", "clone", "-q", str(origin), str(owner)], check=True, capture_output=True)
     g(owner, "checkout", "-q", "-B", "develop")
     (owner / "a.txt").write_text("1")
-    g(owner, "add", "."); g(owner, "commit", "-qm", "one"); g(owner, "push", "-q", "origin", "develop")
+    g(owner, "add", ".")
+    g(owner, "commit", "-qm", "one")
+    g(owner, "push", "-q", "origin", "develop")
     subprocess.run(["git", "clone", "-q", str(origin), str(other)], check=True, capture_output=True)
     (other / "b.txt").write_text("2")
-    g(other, "add", "."); g(other, "commit", "-qm", "two"); g(other, "push", "-q", "origin", "develop")
+    g(other, "add", ".")
+    g(other, "commit", "-qm", "two")
+    g(other, "push", "-q", "origin", "develop")
     g(owner, "fetch", "-q", "origin")
     return owner
 
@@ -45,7 +49,8 @@ def test_dirty_owner_is_left_alone(tmp_path):
 def test_local_only_commits_are_reported_not_moved(tmp_path):
     owner = rig(tmp_path)
     (owner / "c.txt").write_text("3")
-    g(owner, "add", "."); g(owner, "commit", "-qm", "local")
+    g(owner, "add", ".")
+    g(owner, "commit", "-qm", "local")
     head = g(owner, "rev-parse", "HEAD")
     assert "1 local-only commit" in agent.sync_owner_checkout(owner)
     assert g(owner, "rev-parse", "HEAD") == head
