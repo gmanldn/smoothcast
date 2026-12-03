@@ -28,6 +28,18 @@ def write_lock(server, locked: bool) -> None:
     store.replace_bytes(server.guest_policy_path, json.dumps(doc, indent=2, sort_keys=True).encode("utf-8"))
 
 
+def is_locked(server) -> bool:
+    """Current lock state, read from the same policy the join check uses."""
+    return bool(_policy(server).locked)
+
+
+def toggle(server) -> bool:
+    """Flip the lock and return the new state (desktop host control, #2887; no HTTP)."""
+    target = not is_locked(server)
+    write_lock(server, target)
+    return target
+
+
 def respond(handler, op: str) -> None:
     server = handler.server
     if op != "status":

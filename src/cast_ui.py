@@ -863,6 +863,11 @@ class UiMixin(PanelMixin, BookmarkUiMixin):
             "Sign out every connected browser and rotate the room PIN; playback continues")
         self.portal_end_access_button.connect(
             "clicked", self._portal_confirm_end_access)
+        self.portal_lock_button = Gtk.Button(label="Lock room")
+        self.portal_lock_button.set_tooltip_text(
+            "Refuse new guests; guests already in the room stay and playback continues")
+        self.portal_lock_button.connect("clicked", self._portal_toggle_lock)
+        body.append(self.portal_lock_button)
         body.append(self.portal_end_access_button)
         body.append(nearby_hosts)
         return card
