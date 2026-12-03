@@ -788,8 +788,28 @@ def run_scenario(name: str, data_path: Path, clients: int, rtt_ms: float,
             thread.join(timeout=2)
 
 
+def explain(report_path: Path) -> dict:
+    """Read-only, redacted status of a saved report: route, bottleneck, fallback."""
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    runs = []
+    for run in report.get("runs", []):
+        summary = run.get("summary") or {}
+        runs.append({
+            "route": run.get("scenario"), "size": run.get("size_label"),
+            "mib_s": summary.get("mib_s"), "link_fraction": summary.get("link_fraction"),
+            "retransmitted": summary.get("retransmitted"),
+            "bottleneck": run.get("bottleneck_hypothesis"),
+            "fallback": ("retried after injected disconnect"
+                         if (summary.get("retransmitted") or 0) else "none used"),
+            "invariants": run.get("invariants", []),
+            "regressions": run.get("baseline_regressions", [])})
+    return transfer_metrics.redact({"runs": runs, "machine": report.get("machine")})
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--explain", type=Path, metavar="REPORT",
+                        help="print a redacted read-only status of a saved report and exit")
     parser.add_argument("--size", choices=(*SIZES, "all"), default="2m")
     parser.add_argument("--scenario", choices=(*SCENARIOS, *OPTIONAL_SCENARIOS, "all"), default="all",
                         help="production-encoder is opt-in because it launches a local FFmpeg encoder")
@@ -809,6 +829,9 @@ def main() -> int:
     parser.add_argument("--tolerance", type=float, default=.25)
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
+    if args.explain:
+        print(json.dumps(explain(args.explain), indent=2, sort_keys=True))
+        return 0
     if not 1 <= args.clients <= 64:
         parser.error("--clients must be in 1..64")
     if (not math.isfinite(args.bandwidth_mbps) or args.bandwidth_mbps < 0
