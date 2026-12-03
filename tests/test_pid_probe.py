@@ -72,3 +72,9 @@ def test_out_of_range_saved_pid_is_not_alive_and_does_not_kill_the_watchdog(tmp_
     assert not pid_probe.alive(2 ** 70)
     (tmp_path / "session.json").write_text('{"ffmpeg_pid": %d}' % 2 ** 70, encoding="utf-8")
     assert not server._session_encoder_alive(tmp_path)
+
+
+def test_non_finite_saved_pid_means_no_encoder_not_a_watchdog_crash(tmp_path):
+    for text in ('{"ffmpeg_pid": 1e999}', '{"ffmpeg_pid": Infinity}', '{"ffmpeg_pid": NaN}'):
+        (tmp_path / "session.json").write_text(text, encoding="utf-8")
+        assert server._session_encoder_alive(tmp_path) is False
