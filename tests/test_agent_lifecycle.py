@@ -1265,6 +1265,7 @@ def test_finish_requires_closed_criteria_and_idempotently_posts(monkeypatch, tmp
     monkeypatch.setattr(agent, "ensure_live_task_claim", lambda task: True)
     monkeypatch.setattr(agent, "git", lambda *args, **kwargs: "sc/issue-584-test" if args[0] == "branch" else "" if args[0] == "status" else "a" * 40)
     monkeypatch.setattr(agent, "ticket_commits", lambda n: ["a" * 40])
+    monkeypatch.setattr(agent, "owner_checkout", lambda: None)  # #2342: no real git here
     def fake_subprocess(args, **kwargs):
         if args[:3] == ["git", "merge-base", "--is-ancestor"]:
             return SimpleNamespace(returncode=0)
