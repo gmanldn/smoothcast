@@ -292,3 +292,17 @@ def test_human_comparison_line_is_added_only_with_a_baseline(tmp_path, capsys):
     assert lines[3].startswith("comparison before -> after:")
     assert "billed tokens -150" in lines[3]
     assert "per-completed-ticket delta -150.0 (0.50x)" in lines[3]
+
+
+def test_first_pass_and_rework_rates_cover_supplied_issues():
+    records = [
+        _record(issue=1, attempt_id="x1"),
+        _record(issue=2, attempt_id="x2", acceptance_state="failed"),
+        _record(issue=2, attempt_id="x3"),
+        _record(issue=3, attempt_id="x4", acceptance_state="in_progress"),
+    ]
+    out = usage.aggregate(records, "c")["outcomes"]
+    assert out["first_pass_acceptance_rate"] == pytest.approx(1 / 3)
+    assert out["rework_rate"] == pytest.approx(1 / 3)
+    empty = usage.aggregate([], "c")["outcomes"]
+    assert empty["first_pass_acceptance_rate"] is None and empty["rework_rate"] is None
