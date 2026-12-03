@@ -110,7 +110,11 @@ def describe_switches(owner, cfg: dict, switches: dict) -> None:
     provider = link_acquisition.CommandProvider(
         kind for kind in ("youtube", "magnet") if cfg.get("portal_link_" + kind) is True)
     jobs = getattr(getattr(getattr(owner, "_portal", None), "server", None), "link_jobs", None)
+    try:
+        running = jobs.capabilities() if jobs is not None else None
+    except Exception:  # a broken room must not break Preferences; show "restart"
+        running = None
     notes = {"youtube": "Authorised single videos only.", "magnet": "Authorised public torrents only."}
-    for row in rows(provider.readiness(), running=jobs.capabilities() if jobs is not None else None):
+    for row in rows(provider.readiness(), running=running):
         switches["portal_link_" + row["kind"]].set_subtitle(
             notes[row["kind"]] + " " + subtitle(row) + " Changes apply after a room restart.")
