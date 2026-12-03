@@ -12,11 +12,11 @@ import json
 import os
 import shutil
 import subprocess
-import tempfile
 
 from async_jobs import UserFacingError
 from ffmpeg_version import MINIMUM, parse_version
 import media_tools
+import store
 
 
 # A loaded host can take seconds to start ffmpeg; the answer for one binary
@@ -58,10 +58,7 @@ def _persist(key: tuple, version: tuple[int, int]) -> None:
             entries = []
         entries = [[list(key), list(version)], *entries][:STORE_ENTRIES]
         path.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(prefix=".ffmpeg-verified.", dir=path.parent)
-        with os.fdopen(fd, "w", encoding="utf-8") as out:
-            json.dump({"_schema": 1, "entries": entries}, out)
-        os.replace(tmp, path)
+        store.replace_bytes(path, json.dumps({"_schema": 1, "entries": entries}).encode("utf-8"))
     except (OSError, TypeError, ValueError) as exc:
         # The cache is an optimisation; the probe stays authoritative.
         import error_log
