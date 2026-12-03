@@ -120,6 +120,25 @@ def test_startup_timeline_marks_are_first_write_wins_ordered_and_budgeted():
     st.reset()
 
 
+def test_reaching_interactive_persists_each_reached_phase(monkeypatch):
+    """Phase marks become startup.<mark> histograms; unreached marks stay missing (#2373)."""
+    import latency_stats
+    import startup_timeline as st
+    stats = latency_stats.Stats()
+    monkeypatch.setattr(latency_stats, "shared", lambda: stats)
+    st.reset()
+    st.mark("main")
+    st.mark("activate")
+    assert stats.snapshot()["metrics"] == {}              # nothing recorded before interactive
+    st.mark("window_built")
+    st.mark_idle()                                        # presented/first_frame never reached
+    metrics = stats.snapshot()["metrics"]
+    assert set(metrics) == {"app.startup", "startup.main", "startup.activate", "startup.window_built"}
+    assert all(sum(row) == 1 for row in metrics.values())
+    assert len(st.PHASES) + 1 + 15 <= latency_stats.MAX_METRICS   # room beside existing metrics
+    st.reset()
+
+
 def test_diagnostics_report_the_startup_timeline_without_private_data():
     import diagnostics
     import startup_timeline as st

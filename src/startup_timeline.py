@@ -18,6 +18,10 @@ import managed_bytecode
 import paths
 
 BUDGET_MS = 800.0
+# Phases persisted as ``startup.<mark>`` histograms next to ``app.startup`` so a
+# slow cold start is attributable after the process exits (#2373). ``main`` is
+# the GUI entry after module imports; the rest are GTK activation milestones.
+PHASES = ("main", "window_built", "activate", "presented", "first_frame")
 _T0 = time.monotonic()
 _marks: dict[str, float] = {}
 _lock = threading.Lock()
@@ -41,10 +45,15 @@ def mark(name: str) -> None:
 def mark_idle() -> bool:
     """GLib idle callback: the main loop is idle after the first paint."""
     mark("interactive")
-    ms = snapshot()["marks_ms"].get("interactive")
+    marks = snapshot()["marks_ms"]
+    ms = marks.get("interactive")
     if ms is not None:
         import latency_stats
-        latency_stats.shared().record("app.startup", ms)   # saved at shutdown (#698)
+        stats = latency_stats.shared()
+        stats.record("app.startup", ms)   # saved at shutdown (#698)
+        for phase in PHASES:              # a mark never reached stays missing, not zero
+            if phase in marks:
+                stats.record("startup." + phase, marks[phase])
     return False
 
 

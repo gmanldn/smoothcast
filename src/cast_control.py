@@ -917,6 +917,7 @@ def main() -> int:
         print(gui_test_safety.refusal(), file=sys.stderr)
         return 2
     argv = [arg for arg in sys.argv if arg != "--self-test"]
+    startup_timeline.mark("main")   # module imports done; GTK work starts (#2373)
 
     # The per-install diagnostics database is optional runtime state. Initialize
     # off the GTK thread and keep storage failures from delaying playback/UI.
