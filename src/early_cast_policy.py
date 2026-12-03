@@ -38,9 +38,10 @@ def decide(received: int, size: int, rate_bps: float | None,
     floor = max(0, min(int(floor), size // 2))
     if received < floor:
         return Decision(False, "below_floor")
-    if not _positive_finite(rate_bps) or rate_bps < MIN_RATE_BPS:
+    if rate_bps is None or not _positive_finite(rate_bps) or rate_bps < MIN_RATE_BPS:
         return Decision(False, "no_rate")
-    bitrate = bitrate_bps if _positive_finite(bitrate_bps) else UNKNOWN_BITRATE_BPS
+    bitrate = (bitrate_bps if bitrate_bps is not None and _positive_finite(bitrate_bps)
+               else UNKNOWN_BITRATE_BPS)
     # At the soft cap reduce the safety margin, but never deliberately admit
     # a transfer projected to run out of buffered bytes before playback ends.
     margin = 1.0 if received >= max(floor, int(cap)) else SAFETY
