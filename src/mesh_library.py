@@ -162,10 +162,15 @@ class MeshLibrary:
                limit: int = library_browse.PAGE) -> dict | None:
         """One level of a shared folder, or None if the origin/folder is unknown."""
         limit = max(1, min(int(limit), library_browse.PAGE))
-        try:
-            offset = int(base64.urlsafe_b64decode((cursor or "").encode()).decode()) if cursor else 0
-        except (ValueError, UnicodeError):
-            offset = 0
+        offset = 0
+        if cursor:
+            try:
+                text = base64.urlsafe_b64decode(cursor.encode()).decode()
+            except (ValueError, UnicodeError):
+                text = ""
+            # The cursor is client-controlled: plain ASCII digits within SQLite's range only.
+            if text.isascii() and text.isdigit() and len(text) <= 9:
+                offset = int(text)
         if origin == "local":
             match = next((f for f in self.indexer._folders if f.shared and f.label == folder), None)
             if match is None:
