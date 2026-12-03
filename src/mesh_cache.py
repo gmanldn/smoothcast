@@ -87,6 +87,13 @@ class CachedMesh:
     last_primary: str
 
 
+def _is_transient(exc: sqlite3.DatabaseError) -> bool:
+    if not isinstance(exc, sqlite3.OperationalError):
+        return False
+    text = str(exc).lower()
+    return "locked" in text or "busy" in text
+
+
 class MeshCache:
     def __init__(self, path: str | os.PathLike[str], *,
                  wall: Callable[[], float] = time.time) -> None:
@@ -106,7 +113,9 @@ class MeshCache:
             self._chmod(self.path.parent, 0o700)
             try:
                 self._db = self._connect()
-            except sqlite3.DatabaseError:
+            except sqlite3.DatabaseError as exc:
+                if _is_transient(exc):
+                    raise  # another process holds the cache: never quarantine a healthy file
                 self._quarantine()
                 self._db = self._connect()
             self._prune_locked()
