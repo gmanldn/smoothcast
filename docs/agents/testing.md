@@ -50,6 +50,8 @@ python3 -m pytest -q tests/test_relevant_feature.py
 python3 -m pytest -q tests -n auto  # optional comprehensive run
 ```
 
+Every pytest run lowers itself to nice 19 and idle I/O so it never competes with
+the desktop or a live cast (#2396); `SMOOTHCAST_TEST_PRIORITY=normal` opts out.
 The test harness strips desktop display/session handles at collection; manual
 Verify sets `SMOOTHCAST_TEST_CONTEXT=1`. An untested change is not green. Never
 remove these guards or run tests repeatedly to check whether the GUI raises a
