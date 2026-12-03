@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 import playback_state
 import position_tracker
+from settings import TargetSettings
 
 SRC = pathlib.Path(__file__).parents[1] / "src" / "cast_discovery.py"
 
@@ -36,7 +37,7 @@ def make(device="TV", renderers=None, watch=False, devices=None, cfg=None):
                                  target in mutations)
     ns = {"castctl": fake_cast, "dlna": fake_dlna, "Async": FakeAsync,
           "command_trace": fake_trace, "time": time, "math": math,
-          "playback_state": playback_state,
+          "playback_state": playback_state, "TargetSettings": TargetSettings,
           "GLib": SimpleNamespace(idle_add=None), "owner_loop": SimpleNamespace(idle_add=None)}
     exec(compile(ast.fix_missing_locations(ast.Module([cls], [])), str(SRC), "exec"), ns)  # noqa: S102
     log = []
