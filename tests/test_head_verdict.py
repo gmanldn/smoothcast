@@ -234,3 +234,44 @@ class VerdictTests(unittest.TestCase):
         with patch.object(verdict, "inspect", return_value=data):
             with redirect_stdout(StringIO()):
                 self.assertEqual(verdict.main([]), 1)
+
+
+class MalformedCountTests(unittest.TestCase):
+    """Garbage counts/ids/urls from GitHub must fail closed, never raise TypeError."""
+
+    def test_null_or_string_total_count_is_ignored_not_fatal(self):
+        for bad in (None, "50", True, -1, 1.5, [], {}):
+            def read(path, bad=bad):
+                base = _api()(path)
+                if "/actions/runs?" in path or "/jobs?" in path:
+                    base["total_count"] = bad
+                return base
+            self.assertEqual(verdict.inspect(api=read)["verdict"], "green", bad)
+
+    def test_oversized_integer_total_count_still_refuses(self):
+        def read(path):
+            base = _api()(path)
+            if "/jobs?" in path:
+                base["total_count"] = 101
+            return base
+        with self.assertRaises(verdict.VerdictError):
+            verdict.inspect(api=read)
+
+    def test_boolean_none_or_huge_run_id_is_a_verdict_error(self):
+        for bad in (True, None, [], "x", float("inf")):
+            gate = _gate()
+            gate["id"] = bad
+            with self.assertRaises(verdict.VerdictError, msg=repr(bad)):
+                verdict.inspect(api=_api(runs=[gate]))
+
+    def test_non_string_html_url_falls_back_to_canonical(self):
+        gate = _gate()
+        gate["html_url"] = {"x": 1}
+        result = verdict.inspect(api=_api(runs=[gate, _external("CodeQL"),
+                                                _external("Portal Security Regressions")]))
+        self.assertTrue(result["url"].endswith("/actions/runs/123"))
+
+    def test_non_dict_run_entries_and_null_status_never_pass(self):
+        runs = [None, 7, "x", _gate(status=None, conclusion=None)]
+        result = verdict.inspect(api=_api(runs=runs))
+        self.assertNotEqual(result["verdict"], "green")

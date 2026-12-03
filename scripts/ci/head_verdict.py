@@ -62,9 +62,18 @@ def _head(payload: dict[str, Any]) -> str:
 
 def _run_number(run: dict[str, Any]) -> tuple[int, int]:
     try:
+        if isinstance(run["id"], bool):
+            raise TypeError("boolean run id")
         return int(run["id"]), int(run.get("run_attempt") or 1)
-    except (KeyError, TypeError, ValueError) as exc:
+    except (KeyError, TypeError, ValueError, OverflowError) as exc:
         raise VerdictError("malformed GitHub Actions run identity") from exc
+
+
+def _count(value: Any, default: int) -> int:
+    """A usable non-negative API count; null/bool/garbage falls back to default."""
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return default
+    return value
 
 
 def _pending(conclusion: str | None, status: str) -> bool:
@@ -99,7 +108,7 @@ def inspect(
     runs = runs_payload.get("workflow_runs")
     if not isinstance(runs, list):
         raise VerdictError("GitHub Actions runs list missing")
-    if len(runs) > 50 or runs_payload.get("total_count", 0) > 50:
+    if len(runs) > 50 or _count(runs_payload.get("total_count"), 0) > 50:
         raise VerdictError("too many runs for one SHA: narrow the API query")
     selected = [
         item for item in runs if isinstance(item, dict)
@@ -113,7 +122,8 @@ def inspect(
     gate = max(gate_runs, key=_run_number)
     run_id = _run_number(gate)[0]
     result["run"] = run_id
-    result["url"] = gate.get("html_url") or (
+    url = gate.get("html_url")
+    result["url"] = url if isinstance(url, str) and url else (
         f"https://github.com/{repository}/actions/runs/{run_id}"
     )
     other: dict[str, dict[str, Any]] = {}
@@ -138,7 +148,7 @@ def inspect(
     jobs = jobs_payload.get("jobs")
     if not isinstance(jobs, list) or len(jobs) > 100:
         raise VerdictError("GitHub Actions job list missing or oversized")
-    if jobs_payload.get("total_count", len(jobs)) > 100:
+    if _count(jobs_payload.get("total_count"), len(jobs)) > 100:
         raise VerdictError("more than 100 jobs; cannot verify all required checks")
     by_name: dict[str, dict[str, Any]] = {}
     for job in jobs:
