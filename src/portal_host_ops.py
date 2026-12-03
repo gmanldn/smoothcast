@@ -8,6 +8,7 @@ widgets. Nothing here imports ``gi``.
 """
 from __future__ import annotations
 
+import hashlib
 from typing import Callable, Protocol
 
 from portal_errors import PortalRequestError
@@ -114,3 +115,25 @@ def music_autogain(cfg: dict, payload: dict, *, save: Callable[[dict], object]) 
     if type(value) is not bool:
         raise PortalRequestError(400, "Music autogain must be on or off")
     return set_music_autogain(cfg, value, save=save)
+
+
+NO_RECEIVER = "No reachable room receiver. Ask the host to select a TV or speaker."
+
+
+def upload_target(cfg: dict, *, receiver: str, host: object, state: object,
+                  has_info: bool, active: bool) -> dict:
+    """Identify the receiver an upload would cast to; reads only, no network I/O.
+
+    A unique discovery route is enough to offer confirmation while the first
+    playback poll runs. A manual IP has no discovery proof. The caller (the
+    window, or a headless owner's receiver) supplies the observed receiver state.
+    """
+    from settings import TargetSettings
+
+    targets = TargetSettings.from_config(cfg)
+    manual = receiver in targets.cast_targets
+    if not receiver or not host or state == "OFFLINE" or (manual and not has_info):
+        raise PortalRequestError(409, NO_RECEIVER)
+    identity = "\\0".join((receiver, str(host), targets.device_uuid))
+    return {"receiver": receiver, "target_id": hashlib.sha256(identity.encode()).hexdigest(),
+            "active": bool(active)}
