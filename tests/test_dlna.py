@@ -326,6 +326,14 @@ class DlnaDiscoveryTests(unittest.TestCase):
         self.assertEqual(dlna._clock(3725.8), "01:02:05")
         self.assertEqual(dlna._clock(-5), "00:00:00")
 
+    def test_non_finite_times_never_escape(self):
+        # A renderer-supplied "inf" must not become a playhead; seeking to a
+        # non-finite target must not raise out of the command path.
+        self.assertEqual(dlna._seconds("00:00:inf"), 0)
+        self.assertEqual(dlna._seconds("0:0:1e999"), 0)
+        self.assertEqual(dlna._clock(float("nan")), "00:00:00")
+        self.assertEqual(dlna._clock(float("inf")), "00:00:00")
+
 
 class DlnaSOAPTests(unittest.TestCase):
     def setUp(self):

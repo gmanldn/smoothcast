@@ -16,6 +16,7 @@ from http.client import HTTPConnection, HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import ipaddress
 import logging
+import math
 import os
 from pathlib import Path
 import re
@@ -524,12 +525,15 @@ def negotiate_media_type(renderer: Renderer) -> str:
 def _seconds(clock: str) -> float:
     try:
         hours, minutes, seconds = clock.split(":")
-        return max(0.0, int(hours) * 3600 + int(minutes) * 60 + float(seconds))
-    except (ValueError, TypeError):
+        total = int(hours) * 3600 + int(minutes) * 60 + float(seconds)
+    except (ValueError, TypeError, OverflowError):
         return 0.0
+    return max(0.0, total) if math.isfinite(total) else 0.0
 
 
 def _clock(position: float) -> str:
+    if not math.isfinite(position):
+        return "00:00:00"
     amount = max(0, int(position))
     hours, rem = divmod(amount, 3600)
     minutes, seconds = divmod(rem, 60)
