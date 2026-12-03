@@ -241,3 +241,12 @@ def test_socket_is_private_and_removed_on_close(sock):
     assert stat.S_IMODE(os.stat(p.path).st_mode) == 0o600
     p.close()
     assert not os.path.exists(p.path)
+
+
+@pytest.mark.parametrize("host", ["a..test", "x" * 70 + ".test", "a\x00b.test"])
+def test_real_resolver_value_errors_become_denials(host):
+    def resolver(*a, **k):
+        raise UnicodeError("label empty or too long")
+
+    with pytest.raises(eg.EgressDenied):
+        eg.resolve_public(host, 443, resolver)
