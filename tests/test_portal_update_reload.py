@@ -55,3 +55,11 @@ def test_one_shared_definition_serves_the_home_button_and_the_settings_panel():
     panel = portal_host_maintenance.panel_html()
     assert "scReloadWhenBack(()=>{void loadUpdate()})" in panel
     assert "async function scReloadWhenBack" not in panel and "location.reload(),15000" not in panel
+
+
+def test_settings_panel_shows_the_same_home_headline_as_the_home_screen():
+    """The settings text comes from the one /api/update ``home`` block (#2285)."""
+    panel = portal_host_maintenance.panel_html()
+    assert "d.home" in panel and "h.headline" in panel and "h.detail" in panel
+    # the raw runner message is only the fallback for an older host without ``home``
+    assert 'words=h?h.headline' in panel and '(d.message||"Not checked yet.")' in panel

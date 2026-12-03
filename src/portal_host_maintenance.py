@@ -271,7 +271,8 @@ const upStatus=document.getElementById("hostUpdateStatus"),upCheck=document.getE
 const linkStatus=document.getElementById("hostLinkSetupStatus"),linkButton=document.getElementById("hostLinkSetup");
 let loaded=false;
 function showUpdate(d){
-  upStatus.textContent=(d.message||"Not checked yet.")+(d.channel?" Channel: "+d.channel+".":"");
+  const h=d.home,words=h?h.headline+(h.detail?" - "+h.detail:""):(d.message||"Not checked yet.");
+  upStatus.textContent=words+(d.channel?" Channel: "+d.channel+".":"");
   upApply.hidden=!(d.state==="available"&&d.can_start);
   upCheck.disabled=d.state==="updating"||d.state==="restarting";
 }
