@@ -16,7 +16,8 @@ import portal
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 BUTTONS = {"Button", "ToggleButton", "CheckButton"}
-_GI = re.compile(r"^\s*(?:import gi\b|from gi\b)", re.M)
+# A module that moved to gi_lazy (#961) still builds native buttons, so it stays scanned.
+_GI = re.compile(r"^\s*(?:import gi\b|from gi\b|from gi_lazy\b|import gi_lazy\b)", re.M)
 
 # Native label -> text that must be present in the served room page.
 WEB = {
@@ -81,3 +82,13 @@ def test_mapped_web_controls_are_served():
 
 def test_a_closed_gap_is_not_still_listed_as_open():
     assert not set(KNOWN_GAPS) & set(WEB), "delete closed gaps from KNOWN_GAPS"
+
+
+def test_modules_on_gi_lazy_are_still_scanned():
+    """Deferring GTK with gi_lazy must not hide a module's buttons from this ratchet (#961, #2156)."""
+    lazy = [path.name for path in sorted(SRC.glob("*.py"))
+            if path.name != "gi_lazy.py" and "from gi_lazy import" in path.read_text(encoding="utf-8")]
+    assert lazy, "expected some modules to defer GTK through gi_lazy"
+    unscanned = [name for name in lazy if not _GI.search((SRC / name).read_text(encoding="utf-8"))]
+    assert not unscanned, unscanned
+    assert "Update and restart" in native_buttons()  # update_button.py builds it through gi_lazy
