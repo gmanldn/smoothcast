@@ -704,9 +704,9 @@ def test_missing_optional_checker_returns_unverified_instead_of_crashing(monkeyp
     assert check is None and "unavailable" in reason
 
     def timed_out(*args, **kwargs):
-        raise subprocess.TimeoutExpired(args[0], kwargs["timeout"])
+        return agent.process_budget.Result("timeout", None, "")
 
-    monkeypatch.setattr(agent.subprocess, "run", timed_out)
+    monkeypatch.setattr(agent.process_budget, "run_bounded", timed_out)
     check, reason = agent.run_headless_check(["pytest", "-q"], timeout=3)
     assert check is None and "exceeded 3s" in reason
 
