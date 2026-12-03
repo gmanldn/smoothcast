@@ -16,6 +16,7 @@ from bisect import bisect_left
 from collections import deque
 from collections.abc import Callable
 import heapq
+import ipaddress
 import itertools
 import math
 import selectors
@@ -339,6 +340,14 @@ def _split(address: str, default_port: int) -> tuple[str, int]:
     return host, int(port) if port else default_port
 
 
+def _is_ip_literal(host: str) -> bool:
+    try:
+        ipaddress.IPv4Address(host)
+    except ValueError:
+        return False
+    return True
+
+
 class UdpTransport:
     """Datagram transport on one private IPv4 interface.
 
@@ -422,8 +431,13 @@ class UdpTransport:
             return
         if self._multicast:
             self._send(payload, (self._group, self._port))
-        for peer in self.stand_in_peers:
-            self._send(payload, _split(peer, self._port))
+        for peer in list(self.stand_in_peers):
+            try:
+                target = _split(peer, self._port)
+            except ValueError:
+                self.send_errors += 1                # a bad entry must not stop the fan-out
+                continue
+            self._send(payload, target)
 
     def send_unicast(self, address: str, payload: bytes) -> None:
         if self.closed:
@@ -444,6 +458,11 @@ class UdpTransport:
         self._loop.call_later(0.0, lambda: callback(None, "unsupported"))
 
     def _send(self, payload: bytes, target: tuple[str, int]) -> None:
+        # Numeric hosts only: sendto() on a name would run blocking DNS on the
+        # control-plane loop thread (#1230).
+        if not _is_ip_literal(target[0]) or not 0 < target[1] < 65536:
+            self.send_errors += 1
+            return
         try:
             self._unicast.sendto(payload, target)
             self.sent_bytes += len(payload)

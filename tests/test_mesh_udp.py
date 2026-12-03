@@ -434,3 +434,29 @@ def test_slow_callback_attribution_is_bounded_and_redacted(monkeypatch):
         assert not mesh_udp.valid_slow_callbacks({"private.module": slow["other"]})
     finally:
         loop.stop()
+
+
+def test_hostname_target_is_refused_without_dns_on_the_loop_thread(loop, monkeypatch):
+    """#1230: sendto() on a name would resolve DNS on the control-plane thread."""
+    def boom(*a, **k):
+        raise AssertionError("name resolution reached the loop thread")
+    monkeypatch.setattr(socket, "getaddrinfo", boom)
+    monkeypatch.setattr(socket, "gethostbyname", boom)
+    a = mesh_udp.UdpTransport(loop, LOOP, 0, multicast=False)
+    a.stand_in_peers = ["slow-dns.invalid:9", "also.invalid"]
+    a.send_multicast(b"x")
+    assert a.send_errors == 2
+    a.close()
+
+
+def test_malformed_stand_in_entry_does_not_stop_the_fan_out(loop):
+    a = mesh_udp.UdpTransport(loop, LOOP, 0, multicast=False)
+    b = mesh_udp.UdpTransport(loop, LOOP, 0, multicast=False)
+    inbox = []
+    b.set_datagram_handler(inbox.append)
+    a.stand_in_peers = [f"{LOOP}:notaport", f"{LOOP}:0", f"{LOOP}:70000", f"{LOOP}:{b.port}"]
+    a.send_multicast(b"hi")
+    assert wait_for(lambda: len(inbox) == 1)
+    assert a.send_errors == 3
+    a.close()
+    b.close()
