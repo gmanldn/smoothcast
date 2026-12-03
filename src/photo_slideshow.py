@@ -12,6 +12,8 @@ import shutil
 import struct
 from pathlib import Path
 
+import store
+
 MAX_PHOTOS, MIN_S, MAX_S, DEFAULT_S = 300, 3, 15, 6
 EXTS = {".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif"}
 ORIENT_FILTER = {1: "", 2: "hflip", 3: "hflip,vflip", 4: "vflip", 5: "transpose=0", 6: "transpose=1", 7: "transpose=3", 8: "transpose=2"}
@@ -129,11 +131,11 @@ class Ephemeral:
         d = self._dir(sid)
         d.mkdir(parents=True, exist_ok=True)
         p = d / (f"{len(list(d.iterdir())):04d}" + Path(name).suffix.lower())
-        p.write_bytes(strip_metadata(data))             # metadata never reaches disk
+        store.replace_bytes(p, strip_metadata(data))  # metadata never reaches disk
         return p
 
     def keep(self, sid: str) -> None:
-        (self._dir(sid) / ".keep").write_text("1")
+        store.replace_bytes(self._dir(sid) / ".keep", b"1")
 
     def end(self, sid: str) -> bool:
         d = self._dir(sid)

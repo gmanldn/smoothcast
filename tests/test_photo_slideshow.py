@@ -78,3 +78,21 @@ def test_plan_seconds_hostile_numbers():
     assert ps.plan(names, float("-inf"))["seconds"] == ps.MIN_S
     assert ps.plan(names, float("nan"))["seconds"] == ps.DEFAULT_S
     assert ps.plan(names, -3)["seconds"] == ps.MIN_S
+
+
+def test_save_leaves_no_temp_and_failure_keeps_old_file(tmp_path, monkeypatch):
+    import pytest
+    e = ps.Ephemeral(tmp_path)
+    p = e.save("s1", "a.jpg", jpeg())
+    assert [f.name for f in p.parent.iterdir()] == [p.name]
+    old = p.read_bytes()
+
+    def boom(*_a, **_k):
+        raise OSError("disk full")
+    monkeypatch.setattr(ps.store, "_replace", boom)
+    with pytest.raises(OSError):
+        ps.store.replace_bytes(p, b"new")
+    with pytest.raises(OSError):
+        e.save("s1", "b.jpg", jpeg())
+    assert p.read_bytes() == old
+    assert [f.name for f in p.parent.iterdir()] == [p.name]
