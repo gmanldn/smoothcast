@@ -277,5 +277,10 @@ class Supervisor:
         scope.cancel()
         return self.states()
 
+    def snapshot(self) -> dict:
+        """JSON-safe per-service health for diagnostics (see supervisor_health)."""
+        import supervisor_health
+        return supervisor_health.snapshot(self._services)
+
     def states(self) -> dict[str, str]:
         return {name: entry.state for name, entry in self._services.items()}

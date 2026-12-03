@@ -474,6 +474,7 @@ py-modules = [
     "subtitle_search",
     "subtitle_style",
     "supervisor",
+    "supervisor_health",
     "sync_session",
     "task_runtime",
     "text_fit",
