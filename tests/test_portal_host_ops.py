@@ -66,3 +66,25 @@ def test_require_host_refuses_non_host(server, key):
 def test_require_host_accepts_host():
     server = type("S", (), {"session_key_is_host": lambda self, k: k == "k"})()
     portal_host_ops.require_host(server, "k", "no")
+
+
+def test_rename_room_saves_and_notifies_only_on_change():
+    cfg, saved, changed = {"room_name": "Den"}, [], []
+    assert portal_host_ops.rename_room(cfg, " Den ", save=saved.append,
+                                       changed=lambda: changed.append(1)) == "Den"
+    assert saved == [] and changed == []
+    assert portal_host_ops.room_rename(cfg, {"name": "Loft\n"}, save=saved.append,
+                                       changed=lambda: changed.append(1)) == {"name": "Loft"}
+    assert cfg["room_name"] == "Loft" and saved == [cfg] and changed == [1]
+
+
+def test_music_autogain_requires_a_real_boolean_and_persists():
+    cfg, saved = {}, []
+    assert portal_host_ops.music_autogain(cfg, {"value": False},
+                                          save=saved.append) == "Music autogain disabled."
+    assert cfg == {"music_autogain": False} and saved == [cfg]
+    for bad in (1, "true", None):
+        with pytest.raises(PortalRequestError) as err:
+            portal_host_ops.music_autogain(cfg, {"value": bad}, save=saved.append)
+        assert err.value.status == 400
+    assert len(saved) == 1

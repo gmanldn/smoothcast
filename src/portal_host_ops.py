@@ -77,3 +77,40 @@ def settings_update(cfg: dict, payload: dict, *, save: Callable[[dict], object],
     save(cfg)
     effects.saved()
     return settings_catalog.host_setting_values(cfg)
+
+
+HOST_ONLY_RENAME = "Only the host computer can rename this room"
+
+
+def rename_room(cfg: dict, value: object, *, save: Callable[[dict], object],
+                changed: Callable[[], object] = lambda: None) -> str:
+    """Rename the room in config; *changed* runs only when the name differs."""
+    from portal_room import clean_room_name
+    from settings import RoomSettings
+
+    name = clean_room_name(value)
+    if RoomSettings.from_config(cfg).name != name:
+        cfg["room_name"] = name
+        save(cfg)
+        changed()
+    return name
+
+
+def room_rename(cfg: dict, payload: dict, *, save: Callable[[dict], object],
+                changed: Callable[[], object] = lambda: None) -> dict[str, str]:
+    """The ``room_rename`` portal operation (host authorisation is the caller's)."""
+    return {"name": rename_room(cfg, payload.get("name"), save=save, changed=changed)}
+
+
+def set_music_autogain(cfg: dict, value: bool, *, save: Callable[[dict], object]) -> str:
+    cfg["music_autogain"] = value
+    save(cfg)
+    return "Music autogain enabled." if value else "Music autogain disabled."
+
+
+def music_autogain(cfg: dict, payload: dict, *, save: Callable[[dict], object]) -> str:
+    """The ``music_autogain`` portal operation: a strict boolean, persisted."""
+    value = payload.get("value")
+    if type(value) is not bool:
+        raise PortalRequestError(400, "Music autogain must be on or off")
+    return set_music_autogain(cfg, value, save=save)
