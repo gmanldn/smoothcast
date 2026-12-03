@@ -429,7 +429,7 @@
   "subtitle_restart.py": 80,
   "subtitle_search.py": 150,
   "subtitle_style.py": 66,
-  "supervisor.py": 194,
+  "supervisor.py": 248,
   "sync_session.py": 87,
   "task_runtime.py": 256,
   "text_fit.py": 41,
