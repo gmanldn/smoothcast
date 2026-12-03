@@ -242,7 +242,9 @@ def test_invalid_domains_and_limits_fail_early():
 def test_work_domains_are_inherited_by_real_gui_adapter_without_importing_gtk():
     from pathlib import Path
     root = Path(__file__).resolve().parents[1]
-    widget_source = (root / "src" / "cast_widgets.py").read_text("utf-8")
+    # The GTK adapter wires its GLib dispatcher into the GTK-free ui_async owner (#2007).
+    widget_source = "".join((root / "src" / name).read_text("utf-8")
+                            for name in ("cast_widgets.py", "ui_async.py"))
     queue_source = "".join((root / "src" / name).read_text("utf-8")
                            for name in ("cast_queue.py", "cast_discovery.py"))
     session_source = "".join((root / "src" / name).read_text("utf-8")
@@ -250,7 +252,8 @@ def test_work_domains_are_inherited_by_real_gui_adapter_without_importing_gtk():
     assert "async_jobs.WorkDomains(" in widget_source
     assert "CoalescingDispatcher(GLib.idle_add)" in widget_source
     assert "task_runtime.configure(_UI_DISPATCHER)" in widget_source
-    assert "_UI_DISPATCHER, on_error=error_log.log" in widget_source
+    assert "ui_async.configure(_UI_DISPATCHER)" in widget_source
+    assert "_owner(), on_error=error_log.log" in widget_source
     assert "runtime.shutdown(budget=0.75)" in widget_source
     assert 'domain="media"' in queue_source
     discovery_source = (root / "src" / "cast_discovery.py").read_text("utf-8")

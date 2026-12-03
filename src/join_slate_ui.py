@@ -12,7 +12,7 @@ import time
 import castctl
 import error_log
 import join_slate_policy
-from cast_widgets import Async
+from ui_async import Async
 
 
 def add_switch(window, group) -> None:
