@@ -69,6 +69,8 @@ def choose(requested: str | os.PathLike, *, app_root: Path, disk_usage=shutil.di
         return Choice(True, target, "", warning)
     except OSError as exc:
         return _reject(f"That folder cannot be used ({exc.strerror or type(exc).__name__}).")
+    except (ValueError, TypeError):  # NUL byte or lone surrogate in a request-derived path
+        return _reject("Choose a full folder path.")
 
 
 CONFIG_KEY = "storage_folder"
