@@ -100,8 +100,8 @@ class HttpRpc:
         # How long an admitted request waits before it runs, per lane (#1230). Urgent is the
         # reserved probe lane; routine shares the loop with everything else.
         self.queue_delay = HandlerTimes()
-        self.queue_delay.track("urgent")
-        self.queue_delay.track("routine")
+        for lane in ("urgent", "routine", "client", "client_probe"):  # in and out, probe vs rest
+            self.queue_delay.track(lane)
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -267,9 +267,11 @@ class HttpRpc:
         if not accepted:
             self._post_result(callback, None, RETRYABLE_BUSY)
             return
-        deadline = time.monotonic() + timeout
+        queued_at = time.monotonic()
+        deadline = queued_at + timeout
 
         def work() -> tuple[bytes | None, str | None]:
+            self.queue_delay.note("client_probe" if probe else "client", time.monotonic() - queued_at)
             remaining = deadline - time.monotonic()
             if self._closed:
                 return None, "closed"

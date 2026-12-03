@@ -386,3 +386,21 @@ def test_queue_delay_is_attributed_to_the_urgent_and_routine_lanes(rpc, monkeypa
     assert transport._call("127.0.0.1", b"ping\n{}") is None
     loop.drain()
     assert transport.queue_delay.snapshot()["urgent"]["count"] == 2   # waited 0: still counted
+
+
+def test_outbound_queue_delay_is_attributed_to_the_client_and_probe_lanes(rpc, monkeypatch):
+    from types import SimpleNamespace
+    transport, _loop = rpc
+    now = [50.0]
+    monkeypatch.setattr(mesh_http, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    transport.request("127.0.0.1:1", b"sync\n{}", lambda *a: None)     # replication: client lane
+    transport.request("127.0.0.1:1", b"ping\n{}", lambda *a: None)     # membership probe lane
+    now[0] += 0.4
+    for lane in ("network", "network_probe"):
+        work, _future, _scope = transport._runtime.tasks[lane][0]
+        work()                                                         # the worker finally picks it up
+        now[0] += 0.0
+    delay = transport.queue_delay.snapshot()
+    assert delay["client"]["max_ms"] == pytest.approx(400.0)
+    assert delay["client_probe"]["max_ms"] == pytest.approx(400.0)
+    assert "urgent" not in delay and "routine" not in delay            # inbound lanes are separate
