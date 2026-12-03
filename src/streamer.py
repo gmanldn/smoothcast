@@ -339,7 +339,12 @@ def atempo_filters(speed: float) -> list:
     achieved by chaining filters (each multiplies the rate).  Returns an empty
     list for normal 1.0x playback.
     """
-    speed = max(0.05, float(speed))
+    speed = float(speed)
+    if speed != speed:  # NaN: treat as normal speed rather than loop or crash
+        return []
+    # Clamp so a non-finite/absurd speed cannot make the halving loops spin
+    # forever (inf / 2.0 is still inf).
+    speed = min(max(0.05, speed), 100.0)
     if speed == 1.0:
         return []
     filters: list = []
@@ -873,6 +878,9 @@ def pid_alive(pid: int | None) -> bool:
         return False
     except PermissionError:
         return True
+    except (OSError, OverflowError, ValueError):
+        # Out-of-range or otherwise invalid PID (e.g. from a corrupt state file).
+        return False
 
 
 def _pid_alive_windows(pid: int) -> bool:

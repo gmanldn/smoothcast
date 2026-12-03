@@ -937,3 +937,19 @@ class CancelledPreparationTests(unittest.TestCase):
     def test_cancelled_attempt_is_not_an_encoder_failure(self):
         self.assertEqual(streamer._transcode_outcome_event("cancelled"),
                          ("transcode_stop", "stopped"))
+
+
+class StreamerInputGuardTests(unittest.TestCase):
+    def test_atempo_filters_terminates_for_non_finite_speed(self):
+        for speed in (float("inf"), float("-inf"), float("nan"), 1e308):
+            out: list = []
+            worker = threading.Thread(
+                target=lambda s=speed: out.append(streamer.atempo_filters(s)), daemon=True)
+            worker.start()
+            worker.join(2.0)
+            self.assertFalse(worker.is_alive(), f"atempo_filters({speed!r}) hung")
+            self.assertLess(len(out[0]), 20)
+
+    def test_pid_alive_rejects_out_of_range_pid(self):
+        for pid in (2 ** 100, 2 ** 63):
+            self.assertFalse(streamer.pid_alive(pid))
