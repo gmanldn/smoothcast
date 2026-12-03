@@ -44,6 +44,22 @@ def test_allowlist_only_shrinks():
     assert not fixed, f"lower or delete these entries; the raw threads are gone: {fixed}"
 
 
+# setup/ (installer/updater helpers) is deliberately outside the task runtime:
+# it must run before/without the app. Any new raw thread there must be listed.
+SETUP = Path(__file__).resolve().parents[1] / "setup"
+SETUP_ALLOWED = {
+    "managed_startup.py": 1,  # best-effort "managed-retire" housekeeping daemon (#2353)
+}
+
+
+def test_setup_raw_threads_are_allowlisted():
+    found = {p.name: p.read_text(encoding="utf-8").count("threading.Thread(")
+             for p in SETUP.rglob("*.py")}
+    found = {n: c for n, c in found.items() if c}
+    assert found == SETUP_ALLOWED, (
+        f"setup/ raw threading.Thread must match SETUP_ALLOWED (found, allowed): {found} vs {SETUP_ALLOWED}")
+
+
 def test_thread_pools_are_created_only_by_the_task_runtime():
     offenders = {
         path.name: path.read_text(encoding="utf-8").count("ThreadPoolExecutor(")
