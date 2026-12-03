@@ -306,3 +306,17 @@ def test_first_pass_and_rework_rates_cover_supplied_issues():
     assert out["rework_rate"] == pytest.approx(1 / 3)
     empty = usage.aggregate([], "c")["outcomes"]
     assert empty["first_pass_acceptance_rate"] is None and empty["rework_rate"] is None
+
+
+def test_daily_opened_vs_completed_and_undated_unavailable():
+    u = usage
+    base = dict(model="m", provider="p", sha="s", input_tokens=1, output_tokens=1)
+    recs = [u.parse_record({**base, "issue": 1, "attempt_id": "a", "acceptance_state": "failed", "date": "2026-12-01"}),
+            u.parse_record({**base, "issue": 1, "attempt_id": "b", "acceptance_state": "completed", "date": "2026-12-02"}),
+            u.parse_record({**base, "issue": 2, "attempt_id": "c", "acceptance_state": "completed"})]
+    daily = u.aggregate(recs, "x")["daily"]
+    assert daily["days"] == [{"date": "2026-12-01", "opened": 1, "completed": 0},
+                             {"date": "2026-12-02", "opened": 0, "completed": 1}]
+    assert daily["undated_attempts"] == 1
+    with __import__("pytest").raises(u.UsageError):
+        u.parse_record({**base, "issue": 1, "attempt_id": "d", "acceptance_state": "failed", "date": "yesterday"})
