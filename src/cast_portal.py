@@ -270,10 +270,9 @@ class PortalController:
             if current is None or not current.server.session_key_active(session_key):
                 raise PortalRequestError(401, guest_messages.ACCESS_REMOVED)
         if operation == "room_rename":
-            current = getattr(w, "_portal", None)
-            if (current is None or session_key is None
-                    or not current.server.session_key_is_host(session_key)):
-                raise PortalRequestError(403, "Only the host computer can rename this room")
+            portal_host_ops.require_host(
+                getattr(getattr(w, "_portal", None), "server", None), session_key,
+                portal_host_ops.HOST_ONLY_RENAME)
             from portal_room import clean_room_name
             name = clean_room_name(payload.get("name"))
             w._rename_portal_room(name)
