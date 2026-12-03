@@ -172,3 +172,10 @@ def test_two_real_loopback_nodes_report_live_acquisition_and_departure(tmp_path)
     finally:
         a.stop()
         b.stop()
+
+
+@pytest.mark.parametrize("body", [[], "x", 7, None, ["target"]])
+def test_non_object_status_request_is_refused_without_raising(body):
+    """Handler parity with the acquisition bridge: never AttributeError (#588)."""
+    _, _, rpc, peers, _, _ = rig()
+    assert rpc.handler(peers[0].address, body) is None

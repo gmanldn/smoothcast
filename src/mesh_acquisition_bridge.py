@@ -89,6 +89,8 @@ class AcquisitionBridge:
             return None
         message = body.get("msg")
         kind = message.get("t") if isinstance(message, dict) else None
+        if not isinstance(kind, str):  # unhashable/non-text type: refuse, never raise
+            return None
         if kind in _SEARCH_TYPES:
             if not self._agrees(body.get("hello"), peer.node_id, SEARCH_CAPABILITY):
                 return None
