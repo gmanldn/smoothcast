@@ -814,6 +814,7 @@ class _Handler(BaseHTTPRequestHandler):
         # The trust boundary is the home LAN: refuse any non-LAN peer outright.
         if not super().parse_request():
             return False
+        self._req_t0 = time.monotonic()  # request line read: idle keep-alive wait is excluded
         if not lan_guard.is_lan_address(self.client_address[0]):
             self.send_error(403)
             return False
@@ -826,12 +827,15 @@ class _Handler(BaseHTTPRequestHandler):
                 uploads.sweep_stale()
             except Exception:  # noqa: BLE001 - retention never blocks a request
                 pass
-        t0 = time.monotonic()
+        self._req_t0 = None
+        self._is_stream = False
         try:
             super().handle_one_request()
         finally:
-            if getattr(self, "command", None):   # skip idle keep-alive timeouts; numbers only, no path/peer
-                latency_stats.shared().record("portal.request", (time.monotonic() - t0) * 1000.0)
+            t0 = self._req_t0
+            if t0 is not None:   # skip idle keep-alive timeouts; numbers only, no path/peer
+                name = "portal.stream" if self._is_stream else "portal.request"
+                latency_stats.shared().record(name, (time.monotonic() - t0) * 1000.0)
 
     def log_message(self, _format: str, *_args: object) -> None:
         # Request paths, cookies, PINs, and remote addresses can contain secrets
@@ -1095,6 +1099,7 @@ class _Handler(BaseHTTPRequestHandler):
         replay, resync = self.server.room_events.replay(
             participant_id, self.headers.get("Last-Event-ID"))
         self.send_response(200)
+        self._is_stream = True
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Accel-Buffering", "no")
@@ -1149,6 +1154,7 @@ class _Handler(BaseHTTPRequestHandler):
         if stream is None:
             return self._error(404, "House search is not enabled")
         self.send_response(200)
+        self._is_stream = True
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Accel-Buffering", "no")
