@@ -82,7 +82,7 @@ def test_stop_semantics_and_isolation():
 
 def test_resolve_finds_owner_and_rejects_garbage():
     s = Sessions()
-    s.start("a", "m")
+    a = s.start("a", "m")
     b = s.start("b", "m")
     assert s.resolve(b.token) is b and s.resolve(a.token) is a
     assert s.resolve("") is None and s.resolve(None) is None
