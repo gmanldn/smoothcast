@@ -96,6 +96,8 @@
               "portal_link_youtube",
               "portal_port",
               "portal_screens",
+              "preferred_audio_languages",
+              "preferred_subtitle_languages",
               "quality",
               "quality_auto",
               "release_check_verify",

@@ -21,8 +21,8 @@ class _HostControlBase(TypedDict):
     group: str
     title: str
     description: str
-    kind: Literal["choice", "boolean", "number"]
-    default: str | int | float | bool
+    kind: Literal["choice", "boolean", "number", "languages"]
+    default: str | int | float | bool | list[str]
     apply_timing: str
 
 
@@ -33,6 +33,7 @@ class _HostControlExtras(TypedDict, total=False):
     unit: str
     integer: bool
     choices: tuple[tuple[str, str | int], ...]
+    web_only: bool  # no native Preferences row; the browser exceeds the desktop (#2094)
 
 
 class HostControl(_HostControlBase, _HostControlExtras):
@@ -189,6 +190,20 @@ HOST_CONTROLS: dict[str, HostControl] = {
         "description": "Match tracks to -16 LUFS.",
         "kind": "boolean", "default": False,
         "apply_timing": "Applies to the next cast or restart.",
+    },
+    "preferred_audio_languages": {
+        "group": "Audio",
+        "title": "Preferred audio languages",
+        "description": "Comma-separated, most wanted first (for example ja, en). Empty keeps the file's default track.",
+        "kind": "languages", "default": [], "web_only": True,
+        "apply_timing": "Applies to the next cast or encoder restart.",
+    },
+    "preferred_subtitle_languages": {
+        "group": "Captions",
+        "title": "Preferred subtitle languages",
+        "description": "Comma-separated, most wanted first (for example en). Empty keeps the previous behaviour.",
+        "kind": "languages", "default": [], "web_only": True,
+        "apply_timing": "Applies to the next cast or encoder restart.",
     },
     "subs": {
         "group": "Captions",
@@ -426,6 +441,14 @@ def validate_host_setting(key: object, value: object) -> tuple[str, object]:
     if not isinstance(key, str) or key not in HOST_CONTROLS:
         raise HostSettingError("That host setting cannot be changed from the web room")
     descriptor = HOST_CONTROLS[key]
+    if descriptor["kind"] == "languages":
+        if isinstance(value, str):
+            value = [part for part in value.replace(";", ",").split(",")]
+        if not isinstance(value, (list, tuple)) or len(value) > 32 or any(
+                not isinstance(item, str) for item in value):
+            raise HostSettingError("Enter language names or codes separated by commas")
+        import language_prefs  # deferred: keep catalogue imports light
+        return key, language_prefs.clean_languages([item.strip() for item in value])
     if descriptor["kind"] == "boolean":
         if type(value) is not bool:
             raise HostSettingError("That setting must be on or off")
@@ -491,6 +514,9 @@ def host_controls_html() -> str:
         help_id = ident + "-help"
         if descriptor["kind"] == "boolean":
             control = f'<input id="{ident}" type="checkbox" aria-describedby="{help_id}">'
+        elif descriptor["kind"] == "languages":
+            control = (f'<input id="{ident}" type="text" maxlength="200" autocomplete="off" '
+                       f'spellcheck="false" aria-describedby="{help_id}">')
         elif descriptor["kind"] == "number":
             low = float(cast(float, descriptor.get("min", 0.0)))
             high = float(cast(float, descriptor.get("max", 24.0)))
@@ -505,6 +531,8 @@ def host_controls_html() -> str:
             control = f'<select id="{ident}" aria-describedby="{help_id}">{options}</select>'
         if descriptor["kind"] == "boolean":
             default_text = "On by default" if descriptor["default"] else "Off by default"
+        elif descriptor["kind"] == "languages":
+            default_text = "Default: none (file default)"
         elif descriptor["kind"] == "number":
             unit = cast(str, descriptor.get("unit", ""))
             default_text = f'Default: {descriptor["default"]:g}{" " + unit if unit else ""}'
