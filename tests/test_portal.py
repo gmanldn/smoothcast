@@ -1077,6 +1077,8 @@ def test_phone_autogain_toggle_is_authenticated_and_requires_a_boolean(rig):
     {"action": ["stop"]},
     {"action": "seek", "value": float("nan")},
     {"action": "seek", "value": -1},
+    {"action": "seek", "value": 10**400},
+    {"action": "seek", "value": -(10**400)},
     {"action": "volume", "value": True},
     {"action": "volume", "value": 101},
 ])
