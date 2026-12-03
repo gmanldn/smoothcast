@@ -135,7 +135,8 @@ def _component(raw: bytes) -> str:
         raise LinkError(422, "Torrent contains an unsupported filename.") from None
     if (not name or name in {".", ".."} or len(raw) > 180
             or name.rstrip(" .") != name or any(ord(c) < 32 or c in '/\\:*?"<>|' for c in name)
-            or name.split(".")[0].upper() in {
+            or any(unicodedata.category(c).startswith("C") for c in name)
+            or name.split(".")[0].rstrip(" ").upper() in {
                 "CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)),
                 *(f"LPT{i}" for i in range(1, 10))}):
         raise LinkError(422, "Torrent contains an unsafe filename.")
@@ -246,7 +247,7 @@ def inspect_torrent(data: bytes, identity: str) -> TorrentMedia:
                     or type(size) is not int or size < 0):
                 raise ValueError("file metadata")
             relative = Path(*prefix, *(_component(part) for part in parts))
-            key = str(relative).casefold()
+            key = unicodedata.normalize("NFC", str(relative)).casefold()
             if key in seen:
                 raise ValueError("duplicate filename")
             seen.add(key)
