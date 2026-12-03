@@ -1903,7 +1903,7 @@ def test_manual_update_candidate_and_eligibility_follow_live_local_policy(tmp_pa
 
 
 def test_installed_button_uses_shared_update_policy():
-    source = (Path(__file__).resolve().parents[1] / "src" / "cast_portal_host.py").read_text(
+    source = (Path(__file__).resolve().parents[1] / "src" / "portal_update_runner.py").read_text(
         encoding="utf-8")
     assert "auto_update.update_tip(install_root, stage_root, version.RUNNING_REVISION)" in source
     assert "auto_update.update_eligible(install_root, tip)" in source
