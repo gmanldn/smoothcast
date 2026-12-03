@@ -9,11 +9,11 @@ push to `develop`.
 ## Start and work
 
 1. `python3 scripts/agent.py start [ISSUE]` leases the specified or highest-ranked
-   ready ticket, creates a private worktree from current `origin/develop` and
-   writes a scoped brief. Use a unique `start --worker-slot N` (1–40) for
-   disjoint fallback scopes from the top 120 ready candidates. Excess slots
-   idle, with at most one unknown-scope lane. Set a concrete scope before
-   editing. `agent.py fleet` previews all 40 slots.
+   ready ticket (exclusive issue, advisory file scope), creates a private
+   worktree from current `origin/develop` and writes a scoped brief. Use a unique `start --worker-slot N` (1–40) for
+   preferentially disjoint scopes from the top 120 ready candidates. Fill spare
+   slots with distinct overlapping known-scope tickets before idling, with at
+   most one unknown-scope lane. Set a concrete advisory scope before editing. `agent.py fleet` previews all 40 slots.
    Workers share a 10-second ranking snapshot in the Git common directory
    (refresh wait up to 20 seconds). Claims, pending PRs and shipment fences
    stay live. Explicit issue or `--files` selection overrides slot advice.
@@ -21,7 +21,8 @@ push to `develop`.
    ticket with matching predicted paths. If none matches, it prints
    `start --new "title" --files a,b` and exits 3.
    Read-only `agent.py scope-check a,b` lists held and free paths, exiting 1
-   for overlap. Docs and tests are shared. Definite contention retries only
+   for exclusive overlap (legacy/manual claims). Advisory work scopes never
+   block different tickets. Docs and tests are shared. Definite contention retries only
    its assigned lane (up to three attempts). Uncertain claims stop. Leases
    default to 30/45/60 minutes by scope; `--ttl` permits 30–180 minutes.
 2. Keep the change small, stage **named files** and commit via
@@ -128,8 +129,12 @@ content is merged and accepted.
 
 ## Claims, recovery and cleanup
 
-- Structured issue-comment leases arbitrate duplicate tickets and overlapping
-  production files. Assignees and `in-flight` labels are advisory.
+- Structured issue-comment leases arbitrate duplicate tickets. New worktree
+  claims use `phase=work` and advisory `scope=`, with empty exclusive `files=`
+  for mixed-version compatibility. Explicit legacy file locks remain respected.
+  Private commits and checks need no exclusive file lease; the exact-head PR
+  merge and serial integration queue arbitrate actual publication. Assignees
+  and `in-flight` labels are advisory.
 - On resume, `start` prints a compact `Resume state` built from the newest
   durable comment: lease (free/held) and next action. A recorded SHA that is
   not on `develop` marks prior test evidence STALE — re-read the changed files
