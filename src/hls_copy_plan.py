@@ -10,6 +10,8 @@ from __future__ import annotations
 COPY_PROFILES = frozenset({"baseline", "constrained baseline", "main", "high"})
 COPY_PIX_FMTS = frozenset({"yuv420p", "yuvj420p"})
 MAX_COPY_HEIGHT = 1080
+MAX_COPY_WIDTH = 1920
+MAX_COPY_LEVEL = 41  # High@4.1, the encoder path's own ceiling
 MAX_COPY_FPS = 30.01  # the encoder path already caps above this with -r 30
 
 
@@ -20,8 +22,11 @@ def video_copy_reason(media, *, speed: float = 1.0, rotation: int = 0, burn_subt
     checks = (
         (str(getattr(media, "vcodec", "")).lower() != "h264", "source is not H.264"),
         (str(getattr(media, "vprofile", "")).strip().lower() not in COPY_PROFILES, "H.264 profile not copyable"),
+        (not 0 < int(getattr(media, "vlevel", 0) or 0) <= MAX_COPY_LEVEL, "H.264 level unknown or above 4.1"),
         (str(getattr(media, "pix_fmt", "")).lower() not in COPY_PIX_FMTS, "not 8-bit 4:2:0"),
         (not 0 < int(getattr(media, "height", 0) or 0) <= MAX_COPY_HEIGHT, "taller than 1080p or unknown"),
+        (not 0 < int(getattr(media, "width", 0) or 0) <= MAX_COPY_WIDTH, "wider than 1920 or unknown"),
+        (offset_seconds > 0, "resume offset needs a frame-accurate start"),
         (not 0 < float(getattr(media, "fps", 0) or 0) <= MAX_COPY_FPS, "frame rate above 30 or unknown"),
         (speed != 1.0, "playback speed changed"),
         (rotation != 0, "rotation requested"),
