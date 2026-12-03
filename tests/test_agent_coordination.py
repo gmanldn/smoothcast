@@ -167,6 +167,23 @@ def test_ranked_candidates_prefers_recent_shipment_without_per_issue_reads(monke
     assert agent.summarize_history(recent[2:])[0] == 0
 
 
+def test_dispatch_prioritises_sole_prerequisite(monkeypatch):
+    rows = [
+        {"number": n, "title": "[P1] Work", "state": "open",
+         "labels": [{"name": "now"}], "body": body}
+        for n, body in ((100, ""), (101, ""), (102, "Depends on #101"),
+                        (103, "Depends on #101"), (104, "Depends on #100, #101"))
+    ]
+    monkeypatch.setattr(agent, "gh", lambda *args: rows)
+    monkeypatch.setattr(agent, "recent_comments", lambda: [])
+    monkeypatch.setattr(agent, "hot_files", lambda: set())
+    monkeypatch.setattr(agent, "agent_id", lambda: "ours")
+    monkeypatch.setattr(agent, "utcnow", lambda: NOW)
+    ranked, _, _, _, _ = agent.ranked_candidates(agent.build_parser().parse_args(["fleet"]))
+    assert ranked[0][1] == 101
+    assert agent.dependency_pressure(ranked) == {101: 2}
+
+
 def test_ranked_candidates_count_dependencies_in_later_or_icebox(monkeypatch):
     """An open prerequisite cannot vanish because its priority tier differs."""
     ready = {"number": 100, "title": "[P1] Work now", "state": "open",
@@ -1052,7 +1069,7 @@ def test_issue_routes_are_independent_of_product_regression_authority(monkeypatc
 
 def test_start_reuses_ranked_snapshot_after_definite_contention(monkeypatch):
     args = agent.build_parser().parse_args(["start"])
-    candidates = [(100, n, {}, set(), ()) for n in range(1, 7)]
+    candidates = [(100, n, {}, {"src/shared.py"}, ()) for n in range(1, 7)]
     calls = []
     monkeypatch.setattr(agent, "git", lambda *args, **kw: "")
     monkeypatch.setattr(agent, "ranked_candidates",
