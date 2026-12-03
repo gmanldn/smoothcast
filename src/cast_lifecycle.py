@@ -7,17 +7,12 @@ import pathlib
 
 import diagnostics
 import reliability_metrics
-
-
 import paths
 import playback_state
 import restart_intent
-
 import screenshot
 import settings
 import task_runtime
-
-
 from cast_lifecycle_actions import LifecycleActionsController
 from castctl import fmt_time
 from config_persistence import flush_config, save_config
@@ -111,10 +106,9 @@ class LifecycleController(LifecycleActionsController):
         # DLNA's local HTTP server is process-owned; unlike Chromecast's HLS
         # keep-streaming path it cannot survive closing this application.
         def bounce_granted() -> bool:
-            # Spend the one-use restart intent; a state/path failure means a normal stop.
             try:
                 return bool(restart_intent.grant(paths.cache_dir(), os.getpid()))
-            except Exception:  # noqa: BLE001 - a broken cache dir must never abort window close
+            except Exception:  # noqa: BLE001 - unreadable intent means a normal stop
                 return False
 
         keep = bool(w.cfg["keep_streaming"]) or (
