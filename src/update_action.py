@@ -7,6 +7,7 @@ and refuses while playback is mid-handoff unless the caller confirms.
 """
 from __future__ import annotations
 
+import shutil
 import subprocess
 import sys
 import threading
@@ -147,12 +148,25 @@ class UpdateRunner:
         if update_control.is_installed_build():  # defence in depth: never run git for a frozen build
             return "current", MSI_UPDATE_MESSAGE
         g = lambda *a: self._git(self.repo, list(a))  # noqa: E731
+        if self._git is _git and shutil.which("git") is None:
+            return "failed", "Git is not installed or not on PATH, so SmoothCast cannot update itself. Install Git, then check again."
         if g("rev-parse", "--is-inside-work-tree") != "true":
             return "current", "This install is not a source checkout, so it updates through its installer."
-        if g("rev-parse", "--abbrev-ref", "HEAD") != self.channel:
-            return "blocked", f"This checkout is not on the {self.channel} branch, so it was not updated."
-        if g("status", "--porcelain") != "":
-            return "blocked", "This checkout has local changes, so it was left alone. Commit or stash them to update."
+        branch = g("rev-parse", "--abbrev-ref", "HEAD")
+        if branch != self.channel:
+            now = f" (it is on '{branch}')" if branch and branch != "HEAD" else " (it is on a detached commit)"
+            return "blocked", (f"This checkout is not on the {self.channel} branch{now}, so it was not updated. "
+                               f"Run 'git switch {self.channel}' in {self.repo}, then check again.")
+        # Untracked files never block a fast-forward that does not touch them; if one collides the
+        # merge itself refuses and reports it, so only tracked edits count as "local changes".
+        dirty = g("status", "--porcelain")
+        if dirty is None or any(not ln.startswith("??") for ln in dirty.splitlines() if ln.strip()):
+            names = [ln.split(None, 1)[-1] for ln in (dirty or "").splitlines()
+                     if ln.strip() and not ln.startswith("??")]
+            shown = ", ".join(names[:5]) + (f" and {len(names) - 5} more" if len(names) > 5 else "")
+            what = f" ({shown})" if shown else ""
+            return "blocked", ("This checkout has local changes, so it was left alone" + what +
+                               f". Commit them, or run 'git stash' in {self.repo}, then check again.")
         return None
 
     def check(self) -> dict:
@@ -186,6 +200,12 @@ class UpdateRunner:
             self._set("failed", "Could not confirm which build is latest. Check again before updating.")
             return self.snapshot()
         behind = int(count)
+        ahead = self._git(self.repo, ["rev-list", "--count", f"origin/{self.channel}..HEAD"])
+        if behind and ahead is not None and ahead.isdigit() and int(ahead):
+            self._set("blocked", f"This checkout has {ahead} local commit{'' if ahead == '1' else 's'} that "
+                      f"{self.channel} does not have, so it cannot fast-forward and was left alone. Push or move "
+                      f"them to another branch, then check again.", 0)
+            return self.snapshot()
         if behind:
             revision = self._git(self.repo, ["rev-parse", f"origin/{self.channel}"])
             source = (self._git(self.repo, ["show", f"{revision}:src/version.py"])
@@ -243,7 +263,7 @@ class UpdateRunner:
                 self._set("failed", "The update is not signed by a trusted key, so it was not installed.")
                 return {"ok": False, "message": self.message}
         if self._git(self.repo, ["merge", "--ff-only", f"origin/{self.channel}"], 60) is None:
-            self._set("failed", "The update could not be applied cleanly. Nothing was changed.")
+            self._set("failed", "The update could not be applied cleanly (a local file or commit is in the way). Nothing was changed; resolve it in the checkout, then check again.")
             return {"ok": False, "message": self.message}
         if keep and not self._bounce:
             try:
