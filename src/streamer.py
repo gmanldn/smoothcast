@@ -2476,8 +2476,11 @@ class Session:
                 self.ffmpeg = None
                 self.used_software_fallback = True
                 # Persist only if the software retry then succeeds: a broken
-                # source must not get hardware encoding disabled.
-                self._vaapi_stalled = True
+                # source must not get hardware encoding disabled. A network-backed
+                # input (arriving upload, browser ranges) may simply have starved
+                # the encoder, which says nothing about the GPU (#2347).
+                self._vaapi_stalled = (browser_input is None
+                                       and self._growing_input_path is None)
                 self.start_transcode(
                     media, offset, device=device, quality=quality,
                     audio_profile=audio_profile, subs_file=subs_file,
