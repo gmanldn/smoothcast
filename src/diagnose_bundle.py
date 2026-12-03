@@ -34,7 +34,13 @@ def collect(root: Path, *, app_version: str = "", capabilities: dict | None = No
     by ``install_store``); it is re-redacted here as a last guard. ``activity_summary``
     is the matching per-type counts.
     """
+    try:
+        import supervisor_health
+        supervised = supervisor_health.live_snapshot()   # exhausted/STUCK services (#2815)
+    except Exception:  # noqa: BLE001 - a probe must never block the bundle
+        supervised = None
     return _redact_tree({
+        **({"supervisor": supervised} if supervised is not None else {}),
         "latency": {"summary": latency.summary(), **latency.snapshot()} if latency is not None else {},
         "app_version": app_version,
         "python": sys.version.split()[0],

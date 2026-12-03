@@ -383,3 +383,40 @@ def test_diagnostics_collect_includes_supervisor_and_survives_failure(tmp_path):
     assert out["supervisor"]["services"]["a"]["state"] == "stopped"
     boom = NS(snapshot=lambda: 1 / 0)
     assert diagnostics.collect(home=str(tmp_path), supervisor=boom)["supervisor"] == {"error": "ZeroDivisionError"}
+
+
+def test_live_supervisors_feed_diagnostics_and_bundle(tmp_path):
+    import gc
+    import diagnose_bundle
+    import diagnostics
+    import supervisor_health as sh
+    from types import SimpleNamespace as NS
+    svc = lambda: NS(start=lambda: None, healthy=lambda: True, stop=lambda: None)  # noqa: E731
+    sh._live.clear()
+    assert sh.live_snapshot() is None
+    assert "supervisor" not in diagnostics.collect(home=str(tmp_path))
+    a, b = sv.Supervisor(), sv.Supervisor()
+    a.add("mesh", svc())
+    b.add("mesh", svc())
+    b.add("encoder", svc(), max_restarts=1)
+    b._services["encoder"].state, b._services["encoder"].restarts = sv.FAILED, 1
+    snap = sh.live_snapshot()
+    assert set(snap["services"]) == {"mesh", "1:mesh", "encoder"}
+    assert snap["problems"] == ["encoder"]
+    assert diagnostics.collect(home=str(tmp_path))["supervisor"]["problems"] == ["encoder"]
+    assert diagnose_bundle.collect(tmp_path)["supervisor"]["problems"] == ["encoder"]
+    a._services["mesh"].state = sv.STUCK
+    assert sh.live_snapshot()["problems"] == ["encoder", "mesh"]
+    del a, b
+    gc.collect()
+    assert sh.live_snapshot() is None
+    sh._live.clear()
+
+
+def test_live_snapshot_survives_failing_supervisor():
+    import supervisor_health as sh
+    sh._live.clear()
+    sup = sv.Supervisor()
+    sup.snapshot = lambda: 1 / 0
+    assert sh.live_snapshot() == {"services": {}, "problems": [], "truncated": False, "errors": 1}
+    sh._live.clear()

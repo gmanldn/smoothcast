@@ -87,6 +87,10 @@ class Supervisor:
     backoff_cap: float = 30.0
     _services: dict = field(default_factory=dict)
 
+    def __post_init__(self) -> None:
+        import supervisor_health
+        supervisor_health.register(self)   # live supervisors feed diagnostics (#2815)
+
     def add(self, name: str, service: Service, *, graceful: float = 1.0, hard: float = 3.0,
             max_restarts: int = 5, stable_after: float = 60.0,
             start_timeout: float = 10.0) -> None:
