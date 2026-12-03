@@ -885,6 +885,14 @@ def _touch(path: Path) -> None:
         logging.debug("DLNA prepared cache could not refresh %s: %s", path, exc)
 
 
+def prepared_cache_byte_cap() -> int:
+    """Prepared-cache byte bound: the user's cache cap (0 = unlimited) up to the fixed 8 GiB (#2409)."""
+    cap_mb = cache_policy.configured_cap_mb()
+    if cap_mb <= 0:
+        return MAX_PREPARED_CACHE_BYTES
+    return min(MAX_PREPARED_CACHE_BYTES, cap_mb * cache_policy.MB)
+
+
 def prune_prepared_cache(directory: Path, *, keep: Path | None = None,
                          max_entries: int | None = None,
                          max_bytes: int | None = None) -> None:
@@ -892,7 +900,7 @@ def prune_prepared_cache(directory: Path, *, keep: Path | None = None,
     if max_entries is None:
         max_entries = MAX_PREPARED_CACHE_ENTRIES
     if max_bytes is None:
-        max_bytes = MAX_PREPARED_CACHE_BYTES
+        max_bytes = prepared_cache_byte_cap()
     try:
         items = list(directory.iterdir())
     except OSError:
