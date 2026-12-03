@@ -1141,9 +1141,27 @@ assert.equal(extraTransportEnvelope("mute",{...state,volume:null},0,0),null);
 assert.equal(extraTransportEnvelope("seek_back",{...state,busy:true},10,40),null);
 assert.equal(extraTransportEnvelope("seek_back",{...state,session_id:"bad"},10,40),null);
 assert.equal(extraTransportEnvelope("seek_back",state,NaN,40),null);
+assert.equal(extraTransportEnvelope("seek_back30",state,50,40).payload.value,20);
+assert.equal(extraTransportEnvelope("seek_back30",state,10,40).payload.value,0);
+assert.equal(extraTransportEnvelope("seek_forward30",state,50,40).payload.value,80);
+assert.equal(extraTransportEnvelope("seek_forward30",state,100,40).payload.value,120);
+assert.equal(extraTransportEnvelope("seek_forward30",state,50,40).action,"seek");
+assert.equal(extraTransportEnvelope("seek_forward30",{...state,can_seek:false},10,40),null);
+assert.equal(extraTransportEnvelope("seek_back30",{...state,busy:true},50,40),null);
+assert.equal(extraTransportEnvelope("seek_back30",{...state,session_id:"bad"},50,40),null);
 """
     result = subprocess.run(["node", "-e", source + checks], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
+
+
+def test_web_skip_thirty_buttons_are_wired_to_fenced_seek():
+    text = portal._HTML
+    for ident, action in (("seekBackThirty", "seek_back30"), ("seekForwardThirty", "seek_forward30")):
+        assert f'["{ident}","{action}"]' in text
+        assert f'make("{ident}"' in text
+    assert "Seek back 30 seconds" in text and "Seek forward 30 seconds" in text
+    from actions import BY_ID
+    assert BY_ID["seek"].web == ("seek",)  # buttons reuse the fenced seek command
 
 
 def test_empty_states_tell_new_guests_what_to_do_next():

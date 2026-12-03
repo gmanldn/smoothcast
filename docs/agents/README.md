@@ -20,6 +20,7 @@ repository root. This routing page is the human-readable fallback: open
 | Find code owners; modify playback, devices, UI or setup | [Architecture](architecture.md) |
 | Preferences, UI hierarchy, UX rules and safe worker ownership | [Preferences & concurrency](preferences.md) |
 | Reduce context, tool output or code size; apply bundled Caveman/Ponytail | [Agent efficiency](efficiency.md), [Caveman](../../.kilo/skills/caveman/SKILL.md), [Ponytail](../../.kilo/skills/ponytail/SKILL.md); `agent_context.py skills` |
+| Which tests are restrictive or brittle; gate audit | [Test and gate audit](test-gate-audit.md) |
 | Mesh peer negotiation, versions and downgrade rules | [Peer protocol](peer-protocol.md) |
 | Product direction, trust model, mesh/room/portal features | [Vision](../VISION.md), [mesh search](../MESH_SEARCH.md) — **authoritative**; trusted-home-LAN model supersedes older PIN/pairing assumptions |
 | Portal security boundaries and guest authorization | [Portal threat model](../PORTAL_THREAT_MODEL.md) |
