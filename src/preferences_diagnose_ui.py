@@ -5,14 +5,9 @@ runs off the GTK thread.
 """
 from __future__ import annotations
 
-import gi
+from gi_lazy import Adw, Gtk  # desktop-only namespaces, loaded on first use (#961)
 
-gi.require_version("Gtk", "4.0")
-gi.require_version("Adw", "1")
-
-from gi.repository import Adw, Gtk
-
-from cast_widgets import Async
+from ui_async import Async
 
 
 class DiagnosePreferencesMixin:

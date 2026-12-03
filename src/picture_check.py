@@ -6,15 +6,10 @@ failure, always puts the row back in a usable state.
 """
 from __future__ import annotations
 
-import gi
-
-gi.require_version("Gtk", "4.0")
-gi.require_version("Adw", "1")
-
-from gi.repository import Adw, Gtk
+from gi_lazy import Adw, Gtk  # desktop-only namespaces, loaded on first use (#961)
 
 import video_policy
-from cast_widgets import Async
+from ui_async import Async
 
 IDLE_TEXT = "See what the two options above would do to the selected film. Nothing is changed."
 

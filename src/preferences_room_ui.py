@@ -4,15 +4,10 @@ Split from ``preferences_ui`` to keep that module within its read budget (#706).
 """
 from __future__ import annotations
 
-import gi
-
-gi.require_version("Gtk", "4.0")
-gi.require_version("Adw", "1")
-
-from gi.repository import Adw, Gtk
+from gi_lazy import Adw, Gtk  # desktop-only namespaces, loaded on first use (#961)
 
 import join_slate_ui
-from cast_widgets import save_config
+from config_persistence import save_config
 from portal_room import clean_room_name
 from settings import RoomSettings
 

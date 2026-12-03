@@ -7,15 +7,11 @@ from __future__ import annotations
 
 import pathlib
 
-import gi
-
-gi.require_version("Gtk", "4.0")
-
-from gi.repository import Adw, Gio, GLib, Gtk
+from gi_lazy import Adw, Gio, GLib, Gtk  # desktop-only namespaces, loaded on first use (#961)
 
 import subtitle_search
 import settings_catalog
-from cast_widgets import save_config
+from config_persistence import save_config
 
 
 class TrackPreferencesMixin:

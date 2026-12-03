@@ -1,11 +1,11 @@
 """Picture preferences UI extracted to preserve small, navigable GTK modules."""
 from __future__ import annotations
 
-from gi.repository import Adw, Gtk
+from gi_lazy import Adw, Gtk  # desktop-only namespaces, loaded on first use (#961)
 
 import picture_adjustments
 import picture_check
-from cast_widgets import save_config
+from config_persistence import save_config
 
 
 class PicturePreferencesMixin:
