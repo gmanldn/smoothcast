@@ -15,6 +15,7 @@ import os
 from pathlib import Path
 import re
 import sys
+import unicodedata
 from urllib.parse import quote, unquote, urlparse
 from urllib.request import url2pathname
 from xml.etree import ElementTree
@@ -42,8 +43,25 @@ def _clean_items(items: Iterable[str]) -> list[str]:
     for item in items:
         if not isinstance(item, str) or not item or any(c in item for c in "\n\r\0"):
             raise ExportError("Queue contains an invalid media path")
+        try:
+            item.encode("utf-8")
+        except UnicodeEncodeError:  # e.g. a non-UTF-8 filename (lone surrogate)
+            raise ExportError("Queue contains a media path that is not valid text") from None
         result.append(item)
     return result
+
+
+def _title(value: object) -> str:
+    """Display text safe for M3U/XML: no surrogates, no control characters."""
+    return "".join(c for c in str(value)
+                   if unicodedata.category(c) not in ("Cs", "Cc") or c in "\t\n\r"
+                   ).replace("\ufffe", "").replace("\uffff", "")
+
+
+def _json(value: object, **kwargs) -> str:
+    """JSON text that always encodes as UTF-8 (lone surrogates stay as ``\\udXXX`` escapes)."""
+    text = json.dumps(value, ensure_ascii=False, **kwargs)
+    return text.encode("utf-8", "backslashreplace").decode("utf-8") + "\n"
 
 
 def m3u8_text(items: Iterable[str], names: Mapping[str, str] | None = None) -> str:
@@ -51,7 +69,7 @@ def m3u8_text(items: Iterable[str], names: Mapping[str, str] | None = None) -> s
     names = names or {}
     lines = ["#EXTM3U"]
     for item in _clean_items(items):
-        title = " ".join(str(names.get(item) or Path(item).stem).split())
+        title = " ".join(_title(names.get(item) or Path(item).stem).split())
         lines += [f"#EXTINF:-1,{title}", item]
     return "\n".join(lines) + "\n"
 
@@ -69,8 +87,8 @@ def xspf_text(items: Iterable[str], names: Mapping[str, str] | None = None) -> s
     for item in _clean_items(items):
         track = ElementTree.SubElement(tracks, f"{{{XSPF_NS}}}track")
         ElementTree.SubElement(track, f"{{{XSPF_NS}}}location").text = _location(item)
-        if names.get(item):
-            ElementTree.SubElement(track, f"{{{XSPF_NS}}}title").text = names[item]
+        if _title(names.get(item) or ""):
+            ElementTree.SubElement(track, f"{{{XSPF_NS}}}title").text = _title(names[item])
     ElementTree.indent(root)
     return ('<?xml version="1.0" encoding="UTF-8"?>\n'
             + ElementTree.tostring(root, encoding="unicode") + "\n")
@@ -142,13 +160,12 @@ def bundle(*, config: Mapping, queue: Iterable[str],
     return {
         "queue.m3u8": m3u8_text(items, names),
         "queue.xspf": xspf_text(items, names),
-        "history.json": json.dumps(history(config), indent=2, ensure_ascii=False) + "\n",
-        "rooms.json": json.dumps({"schema_version": 1, "rooms": [
+        "history.json": _json(history(config), indent=2),
+        "rooms.json": _json({"schema_version": 1, "rooms": [
             {"name": "This room", "queue": items,
-             "display_names": {k: v for k, v in names.items() if k in items}}]},
-            indent=2, ensure_ascii=False) + "\n",
-        "preferences.json": json.dumps(preferences(config), indent=2, ensure_ascii=False,
-                                       sort_keys=True) + "\n",
+             "display_names": {k: _title(v) for k, v in names.items() if k in items}}]},
+            indent=2),
+        "preferences.json": _json(preferences(config), indent=2, sort_keys=True),
     }
 
 
