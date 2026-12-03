@@ -237,3 +237,32 @@ def test_partial_file_fetches_far_ahead_index_from_serving_uploader(tmp_path):
         stop.set()
         session.close()
     assert not session.serving()
+
+
+def test_index_read_waits_briefly_for_the_pages_first_poll(tmp_path):
+    # The decoder may probe the tail before the chunk receipt reaches the page.
+    import growing_http
+    from browser_range_transport import RangeSession
+
+    total = growing_http.FAR_AHEAD_BYTES * 2
+    path = tmp_path / "arriving.partial"
+    path.write_bytes(b"h" * 10)
+    session = RangeSession("b" * 64, total)
+    src = growing_http.PartialFile(path, total, lambda: (10, time.time()),
+                                   changed=threading.Condition())
+    src.index = session
+
+    def late_page():
+        time.sleep(0.5)
+        while True:
+            request = session.poll("b" * 64)
+            if request is not None:
+                session.reply("b" * 64, request["id"], b"t" * request["length"])
+                return
+            time.sleep(0.01)
+
+    threading.Thread(target=late_page, daemon=True).start()
+    try:
+        assert src.read(total - 100, 100, wait=5.0) == b"t" * 100
+    finally:
+        session.close()

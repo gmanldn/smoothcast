@@ -1926,6 +1926,7 @@ class _Handler(BaseHTTPRequestHandler):
             return self._error(503, guest_messages.UPLOAD_STORAGE_UNAVAILABLE)
         try:
             self.server.uploads.cancel(self._cookie_token() or "", upload_id)
+            self.server.close_upload_index(upload_id)
             portal_pool.note_finished(self.server, upload_id, complete=False)
             return self._send(200, {"ok": True})
         except portal_uploads.UploadError as exc:

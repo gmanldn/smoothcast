@@ -204,9 +204,7 @@ class PartialFile:
                     n = min(n, received - pos)
                     break
                 if pos - received > FAR_AHEAD_BYTES:
-                    if self._index_serving():
-                        break
-                    raise NotYetArrived()
+                    break  # decided below, outside the producer's lock
                 remaining = min(deadline - time.monotonic(), stall - (self._clock() - last))
                 if remaining <= 0:
                     raise Stalled()
@@ -225,15 +223,16 @@ class PartialFile:
                     n = min(n, received - pos)
                     break
                 if pos - received > FAR_AHEAD_BYTES:
-                    if self._index_serving():
-                        break
-                    raise NotYetArrived()
+                    break  # decided below, outside the producer's lock
                 remaining = min(deadline - time.monotonic(), stall - (self._clock() - last))
                 if remaining <= 0:
                     raise Stalled()
                 self._changed.wait(remaining)
         if pos >= received:
-            # Far ahead of the frontier: ask the uploader for exactly this block.
+            # Far ahead of the frontier: ask the uploader for exactly this block,
+            # or refuse at once so the demuxer continues without it.
+            if not self._index_serving():
+                raise NotYetArrived()
             return self.index.read(pos, n, wait=wait, stall=stall)
         with open(self.path, "rb") as f:
             f.seek(pos)

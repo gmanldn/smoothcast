@@ -20,6 +20,7 @@ from growing_file import Cancelled, Stalled
 MAX_SOURCES = 8
 MAX_WAIT = 20.0
 SERVING_WINDOW = 2.0  # the browser polls every 125 ms while it serves a source
+FIRST_POLL_GRACE = 2.0  # the page starts polling when its chunk receipt arrives
 
 
 @dataclass
@@ -43,11 +44,22 @@ class RangeSession:
         self._closed = False
         self._input_url: str | None = None
         self._last_poll = 0.0
+        self._created = time.monotonic()
         self.source = BrowserRangeSource(total, self.fetch)
 
     def serving(self, within: float = SERVING_WINDOW) -> bool:
-        """Whether the owner's browser polled recently enough to answer a fetch."""
+        """Whether the owner's browser polled recently enough to answer a fetch.
+
+        A new session gets a short bounded grace for the page's first poll, so a
+        decoder that probes before the receipt reaches the page is not refused.
+        """
         with self._condition:
+            deadline = self._created + FIRST_POLL_GRACE
+            while not self._closed and not self._last_poll:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return False
+                self._condition.wait(remaining)
             return not self._closed and time.monotonic() - self._last_poll <= within
 
     def read(self, pos: int, n: int, *, wait: float = 10.0, stall: float = 30.0) -> bytes:
@@ -100,6 +112,8 @@ class RangeSession:
         with self._condition:
             if self._closed:
                 raise Cancelled()
+            if not self._last_poll:
+                self._condition.notify_all()
             self._last_poll = time.monotonic()
             request = self._pending
             if (request is None or request.data is not None
