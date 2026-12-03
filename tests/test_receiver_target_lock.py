@@ -31,6 +31,7 @@ def handlers():
         "save_config": lambda cfg: changes.append(dict(cfg)),
         "Gtk": SimpleNamespace(INVALID_LIST_POSITION=2 ** 32 - 1),
         "GLib": SimpleNamespace(source_remove=lambda _: None),
+        "owner_loop": SimpleNamespace(source_remove=lambda _: None),
     }
     exec(compile(code, "<receiver-handlers>", "exec"), namespace)
     return namespace["Handlers"], changes
