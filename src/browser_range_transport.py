@@ -19,6 +19,7 @@ from growing_file import Cancelled, Stalled
 
 MAX_SOURCES = 8
 MAX_WAIT = 20.0
+SERVING_WINDOW = 2.0  # the browser polls every 125 ms while it serves a source
 
 
 @dataclass
@@ -41,7 +42,17 @@ class RangeSession:
         self._pending: _Request | None = None
         self._closed = False
         self._input_url: str | None = None
+        self._last_poll = 0.0
         self.source = BrowserRangeSource(total, self.fetch)
+
+    def serving(self, within: float = SERVING_WINDOW) -> bool:
+        """Whether the owner's browser polled recently enough to answer a fetch."""
+        with self._condition:
+            return not self._closed and time.monotonic() - self._last_poll <= within
+
+    def read(self, pos: int, n: int, *, wait: float = 10.0, stall: float = 30.0) -> bytes:
+        """``PartialFile.index`` adapter: one browser-served block at *pos*."""
+        return self.source.read(pos, n, wait=wait, stall=stall)
 
     def input_url(self) -> str:
         """Return a stable, loopback-only decoder URL for this generation."""
@@ -89,6 +100,7 @@ class RangeSession:
         with self._condition:
             if self._closed:
                 raise Cancelled()
+            self._last_poll = time.monotonic()
             request = self._pending
             if (request is None or request.data is not None
                     or time.monotonic() >= request.deadline):

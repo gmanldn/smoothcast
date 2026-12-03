@@ -193,3 +193,47 @@ def test_partial_file_fails_far_ahead_probe_at_once_but_waits_near_frontier(tmp_
 
     threading.Thread(target=arrive, daemon=True).start()
     assert src.read(1500, 100, wait=5.0, stall=30.0) == b"y" * 100
+
+
+def test_partial_file_fetches_far_ahead_index_from_serving_uploader(tmp_path):
+    # #2303: with the uploader serving ranges, the tail index arrives at once
+    # instead of being skipped, so duration and seeking are known from the start.
+    import growing_http
+    from browser_range_transport import RangeSession
+
+    total = growing_http.FAR_AHEAD_BYTES * 2
+    tail = bytes(range(256)) * 4
+    path = tmp_path / "arriving.partial"
+    path.write_bytes(b"h" * 1000)
+    session = RangeSession("a" * 64, total)
+    src = growing_http.PartialFile(path, total, lambda: (1000, time.time()))
+    src.index = session
+    assert not session.serving()            # page not polling yet: fail fast
+    with pytest.raises(growing_http.NotYetArrived):
+        src.read(total - len(tail), len(tail), wait=2.0)
+
+    stop = threading.Event()
+
+    def browser():
+        while not stop.is_set():
+            request = session.poll("a" * 64)
+            if request is None:
+                time.sleep(0.01)
+                continue
+            start = request["offset"] - (total - len(tail))
+            block = (b"\0" * max(0, -start) + tail)[max(0, start):][:request["length"]]
+            session.reply("a" * 64, request["id"], block.rjust(request["length"], b"\0"))
+
+    session.poll("a" * 64)
+    worker = threading.Thread(target=browser, daemon=True)
+    worker.start()
+    try:
+        assert session.serving()
+        started = time.monotonic()
+        assert src.read(total - len(tail), len(tail), wait=2.0) == tail
+        assert time.monotonic() - started < 1.0
+        assert src.read(0, 4, wait=2.0) == b"hhhh"   # arrived bytes still come from disk
+    finally:
+        stop.set()
+        session.close()
+    assert not session.serving()

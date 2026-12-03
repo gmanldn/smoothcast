@@ -60,6 +60,7 @@ import portal_queue_http
 import portal_browser_ranges
 import portal_preview
 from browser_range_transport import RangeRegistry
+from growing_file import Stalled
 import settings_catalog
 import portal_routing
 import portal_screens_http
@@ -243,6 +244,8 @@ class _PortalHTTPServer(ThreadingHTTPServer):
         self.stopping = threading.Event()
         self._early_cast_slot = threading.BoundedSemaphore(1)
         self.browser_ranges = RangeRegistry()
+        self._upload_indexes: dict[str, str] = {}
+        self._upload_index_lock = threading.Lock()
         self._event_lock = threading.Lock()
         self._event_streams: dict[str, int] = {}
         self.room_events = room_event_replay.RoomEventLedger()
@@ -304,6 +307,39 @@ class _PortalHTTPServer(ThreadingHTTPServer):
         session_id, revision, _owner = self.fence.rotate()
         return portal_commands.CommandReceipt(
             envelope.command_id, session_id, revision, result or "Command received; checking receiver state.")
+
+    def open_upload_index(self, owner: str, upload_id: str, size: int) -> str | None:
+        """Ask the uploading browser to serve far-ahead ranges (container index) on demand.
+
+        Returns the owner-bound source id the page polls, or None when the
+        bounded registry is full or the upload no longer accepts one (#2303).
+        """
+        uploads = self.uploads
+        if uploads is None:
+            return None
+        with self._upload_index_lock:
+            existing = self._upload_indexes.get(upload_id)
+            if existing is not None:
+                return existing
+            try:
+                session = self.browser_ranges.create(self._session_key(owner), int(size))
+            except (Stalled, ValueError):
+                return None
+            try:
+                attached = uploads.attach_index(owner, upload_id, session)
+            except portal_uploads.UploadError:
+                attached = False
+            if not attached:
+                self.browser_ranges.remove(session.id)
+                return None
+            self._upload_indexes[upload_id] = session.id
+            return session.id
+
+    def close_upload_index(self, upload_id: str) -> None:
+        with self._upload_index_lock:
+            source_id = self._upload_indexes.pop(upload_id, None)
+        if source_id is not None:
+            self.browser_ranges.remove(source_id)
 
     def schedule_early_cast(self, owner: str, upload_id: str, result: dict) -> bool:
         """Dispatch a growing source independently of its chunk acknowledgement."""
@@ -1850,8 +1886,14 @@ class _Handler(BaseHTTPRequestHandler):
                 self._cookie_token() or "", upload_id,
                 self.headers.get("Content-Range", ""), length, self.rfile)
             if result.get("ready_to_cast"):
+                index_id = self.server.open_upload_index(
+                    self._cookie_token() or "", upload_id, result["size"])
+                if index_id is not None:
+                    result["index_source"] = index_id
                 result["early_cast_pending"] = self.server.schedule_early_cast(
                     self._cookie_token() or "", upload_id, result)
+            if result.get("complete"):
+                self.server.close_upload_index(upload_id)
             # The staged path is an internal dispatch detail, never part of
             # the browser's diagnostic or transfer receipt.
             result.pop("cast_path", None)
@@ -5445,9 +5487,20 @@ $("uploadButton").addEventListener("click",async()=>{
       transferView("transfer",state.received,file.size,"",queueOnly);
       pendingUpload.received=state.received;
       let milestone=Math.floor(state.received*4/file.size);
+      // Early cast: serve the decoder's far-ahead reads (container index near EOF)
+      // straight from this File while the sequential upload continues (#2303).
+      let indexSource=null;
+      const serveIndex=receipt=>{
+        if(indexSource||typeof receipt.index_source!=="string")return;
+        indexSource=new AbortController();
+        runBrowserRangeSource(file,receipt.index_source,indexSource.signal).catch(()=>{});
+        transferEvent("Serving the file index to the decoder while uploading");
+      };
+      try{
       while(state.received<file.size&&!cancelUpload){
         const offset=state.received,end=Math.min(offset+chunkSize,file.size),started=performance.now();
         state=await sendChunk(path,file,offset,end);
+        serveIndex(state);
         const elapsed=Math.max(1,performance.now()-started);
         if(!validUploadProgress(state.received,file.size)||state.received!==end)
           throw Error("The SmoothCast computer reported an unexpected position. Resume to check where the upload got to.");
@@ -5480,6 +5533,7 @@ $("uploadButton").addEventListener("click",async()=>{
         showError("uploadStatus",(casting?"Early playback requested; ":"")+
           `${batchIndex+1}/${batchFiles.length} · ${file.name}: ${percent}% received by host`);
       }
+      }finally{indexSource?.abort()}
       if(cancelUpload){await discardUpload();break}
       $("cancelUpload").disabled=true;
       transferView("verify",file.size,file.size,"",queueOnly);
