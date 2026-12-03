@@ -333,8 +333,9 @@ current room using its current access settings.
   to the receiver; the completed file is queued instead. Audio is always
   validated and queued, never cast directly. For videos, clearing the selection
   is an explicit play-now request and may start an early cast.
-  Each acknowledged chunk is synced to disk; an interrupted chunk rolls back to
-  its starting offset, and the browser resumes from the server's confirmed byte
+  Chunks are written as they arrive and fsynced at coalesced checkpoints (16 MiB
+  or 5 seconds, plus finalisation); an interrupted chunk rolls back to its
+  starting offset, and the browser resumes from the server's confirmed byte
   count. Multiple selected files upload sequentially with per-file progress; a
   retry resumes the current file before continuing the batch. The browser never
   reads the entire media file into memory.
