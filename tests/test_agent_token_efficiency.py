@@ -41,8 +41,11 @@ class AgentTokenEfficiencyTests(unittest.TestCase):
             ROOT / "AGENTS.md",
             *(ROOT / "docs" / "agents").glob("*.md"),
         ]
-        self.assertEqual(len(files), 10, "Expected root plus nine focused handbook pages")
         index = (ROOT / "docs/agents/README.md").read_text("utf-8")
+        # Hierarchy: every focused page is reachable from the routing index,
+        # so new topic pages are allowed but cannot be orphaned.
+        for page in sorted(f.name for f in files[1:] if f.name != "README.md"):
+            self.assertIn(page, index, f"{page} is not linked from docs/agents/README.md")
         for page in ("workflow.md", "testing.md", "architecture.md",
                      "efficiency.md", "preferences.md", "fake_receivers.md", "peer-protocol.md"):
             self.assertIn(page, index)
