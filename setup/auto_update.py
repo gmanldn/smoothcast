@@ -764,13 +764,18 @@ def transfers_busy(roots, *, now: float | None = None, quiet_s: float = QUIET_S)
 
 def decide_flip(*, installed: bool, enabled: bool, running_commit: str | None, staged_commit: str | None,
                 primaries: int, playback: bool, handoff_ok: bool,
-                transfers: bool | None, qualified: bool = False) -> tuple[str, str]:
-    """Pure gate: (action, message). Actions: none | wait | start. Unknown facts fail closed.
+                transfers: bool | None, qualified: bool = False, restart_scope: object = None,
+                scope_against: str | None = None, pending_transaction: bool = False,
+                install_lock_held: bool = False) -> tuple[str, str]:
+    """Pure gate: (action, message). Actions: none | wait | start | settle. Unknown facts fail closed.
+
+    ``settle`` (#1976) activates a qualified candidate whose restart scope is exactly ``"none"`` against
+    the build that is running now, without any process action; it needs no primaries/playback facts.
+    Anything missing, malformed or contradictory falls through to the pre-existing decision unchanged.
 
     ``flip`` (automatic handoff of a running GUI) is no longer returned (#2438);
     ``run_once`` keeps handling it for the manual path and older callers.
     """
-    # The staged restart_scope is informational only until #1976; it never affects this decision.
     if not installed:
         return "none", "Not an installed build; it updates through its checkout."
     if not enabled:
@@ -783,6 +788,9 @@ def decide_flip(*, installed: bool, enabled: bool, running_commit: str | None, s
         return "wait", "Update staged; exact-SHA regression verdict is not green yet."
     if transfers is not False:
         return "wait", "Update staged; waiting for uploads or mesh transfers to finish."
+    if (restart_scope == "none" and running_commit and scope_against == running_commit
+            and pending_transaction is False and install_lock_held is False):
+        return "settle", f"Applying {staged_commit[:12]}; no restart is needed."
     if primaries == 0:
         return ("wait", "Update staged; playback state is unknown.") if playback else (
             "start", f"Installing {staged_commit[:12]}; nothing is running.")
@@ -1189,6 +1197,7 @@ def warm_bytecode(installed: Path, tip: str, *, cache_root: Path | None = None,
 def prepare_generation(installed: Path, stage: Path, tip: str, *, log=print) -> bool:
     """Export the immutable release without changing the active reference."""
     import managed_activation
+    import managed_fetch
     import managed_generations
     import managed_source
 
@@ -1197,6 +1206,19 @@ def prepare_generation(installed: Path, stage: Path, tip: str, *, log=print) -> 
     try:
         if release.exists() or release.is_symlink():
             managed_activation.verify_release(installed, tip)
+        elif managed_fetch.is_archive_stage(Path(stage)):
+            # An HTTPS archive stage has no Git history: its marker names the commit
+            # and GitHub's committer date, and the tree was already unpacked through
+            # the bounded archive gate (#1695), so stage it directly (#2834).
+            managed_fetch.verify_stage(Path(stage), tip)
+            lines = (Path(stage) / managed_fetch.MARKER).read_text(encoding="utf-8").splitlines()
+            entries, reason = _tree_manifest(Path(stage))
+            if reason or not entries:
+                raise managed_source.SourceError(f"archive stage is {reason or 'empty'}")
+            managed_source.require_free_space(installed, entries)
+            managed_generations.stage_local_snapshot(
+                installed, Path(stage), tip, entries,
+                commit_date=lines[1] if len(lines) > 1 else None)
         else:
             stamp = managed_source.commit_display_date(Path(stage), tip)
             if stamp is None:
@@ -1209,7 +1231,7 @@ def prepare_generation(installed: Path, stage: Path, tip: str, *, log=print) -> 
         warm_bytecode(installed, tip)
         return True
     except (managed_activation.ActivationError, managed_source.SourceError,
-            managed_generations.StageError, OSError) as exc:
+            managed_generations.StageError, managed_fetch.FetchError, OSError) as exc:
         log(f"SmoothCast update: could not prepare the managed generation ({exc}).")
         return False
 

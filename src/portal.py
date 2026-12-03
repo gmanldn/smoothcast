@@ -30,6 +30,7 @@ import api_spec
 import lan_guard
 import latency_stats
 import portal_commands
+import room_policy
 from portal_errors import PortalError as PortalError, PortalRequestError as PortalRequestError
 import command_trace
 import demo_mode
@@ -243,6 +244,7 @@ class _PortalHTTPServer(ThreadingHTTPServer):
         self.room = room or portal_room.PortalRoom(clock=clock)
         # Re-read per guest join so a host lock takes effect at once (#2840).
         self.guest_policy_path = paths.config_dir() / "room_policy.json"
+        self.capability_policy_path = paths.config_dir() / room_policy.FILE_NAME
         self.peer_directory = peer_directory
         self.clock = clock
         self.fence = fence or portal_commands.CommandFence(clock=clock)
@@ -659,15 +661,15 @@ class _PortalHTTPServer(ThreadingHTTPServer):
     def participant_capabilities(self, participant_id: str, *, host: bool = False) -> set[str]:
         """Every capability a participant holds.
 
-        Authenticated room participants share room controls. Host management is
-        restricted to sessions logged in from this server's bound address.
+        The host is unrestricted. Guests hold the room's capability preset
+        (default ``house_guest``: the full guest set, never ``room:host``).
         """
         del participant_id  # Room roles are shared; host authority comes from the local connection.
-        capabilities = {cap for cap in api_spec.ROUTE_CAPABILITIES.values()
-                        if cap is not None and cap != "room:host"}
         if host:
-            capabilities.add("room:host")
-        return capabilities
+            return {cap for cap in api_spec.ROUTE_CAPABILITIES.values() if cap is not None}
+        preset = room_policy.load(self.capability_policy_path)
+        return {cap for cap in room_policy.capabilities_for(preset)
+                if cap in room_policy.CAPABILITIES and cap != "room:host"}
 
     def resume_session(self, token: str | None) -> tuple[str, portal_room.Participant] | None:
         """Return the existing CSRF token and participant for a valid cookie."""

@@ -60,8 +60,12 @@ branch and reallocate only its generated version tail.
 Structured leases expire after 30–180 minutes (default 30 for zero/one production
 path, 45 for two/three, 60 for broader scope); heartbeat only
 while real work continues. Assignees and `in-flight` labels are advisory.
-Claims include anticipated production files; overlapping live leases block a
-second ticket. Shared release metadata, docs and tests are not exclusive paths.
+Worktree claims include anticipated production files as advisory scope. Only
+same-ticket ownership or an explicit legacy/manual file lock blocks a claim.
+New claims use phase=work, an empty files= field and scope= paths; old readers
+still fence the issue without treating the scope as a lock. Shared release
+metadata, docs and tests are not exclusive paths. Git's fresh-base, exact-head
+PR merge and serial queue arbitrate publication; source conflicts preserve work.
 
 Use `finish` for durable progress, verification and optional evidence-based
 closure. Legacy `done` remains evidence-only. Never say an unrun test passed.
@@ -115,19 +119,20 @@ commit messages or use a private runner result as a public deployment verdict.
 - Each CLI session keeps a unique numbered slot across cycles. Use `start`
   before reading broad context; a successful claim is the permission to edit.
 - Read the generated brief and existing source/PR evidence; never redo a
-  merged slice or duplicate a pending PR. Resume delivery first. If another
-  worker owns the necessary path, pick an independent ticket instead of waiting.
+  merged slice or duplicate a pending PR. Resume delivery first. Prefer independent work; overlapping advisory scopes do not forbid work on
+  separate tickets.
 - Narrow claimed production paths with `agent.py scope --files ...` once the
   actual edit set is known. Report dependencies and blockers in the issue;
   do not change another worker's branch, lease, or integration metadata.
 - Use the live serial integration lane when available; never compete over
   version metadata manually. Finish with SHA, checks and specific remaining
   work; defer test-only closure and release before picking the next slot task.
-- Forty slots; disjoint fallback scope unions, at most one unknown discovery lane
+- Forty slots; prefer disjoint fallback scope unions, then use distinct known
+  overlapping tickets to fill spare slots; at most one unknown discovery lane
   per snapshot (labelled `(scope discovery only)` in `agent.py fleet`), idle
   surplus slots. A ticket that is the sole open prerequisite for N others shows
   `unlocks N` and gains 15 rank points per ticket (cap 60); blocked tickets are
-  listed, never assigned. Establish a concrete lease before editing.
+  listed, never assigned. Establish a concrete advisory scope before editing.
   Snapshots can diverge; live claim arbitration remains authoritative.
   On uncertain claims stop and resolve ownership; on definite contention
   choose the next assigned alternative or refresh the snapshot. Do not spin.

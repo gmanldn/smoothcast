@@ -3,7 +3,8 @@
 ``managed_activation.verify_release`` hash-verifies a staged generation's
 files before the probe runs; this probe answers a different question: can the
 runtime run the staged generation right now? It reuses the installer's
-GUI-free checks (Python 3.10+, GTK4/libadwaita bindings, cast dependencies,
+GUI-free checks (Python 3.10+, cast dependencies, GTK bindings only when
+SMOOTHCAST_REQUIRE_GTK is set,
 media executables) and starts no GUI, window, network service or media file.
 """
 from __future__ import annotations
@@ -38,7 +39,8 @@ def default_probe(generation: Path, *, fallback_python: Path | None = None) -> b
                    if (generation / part).is_file()), fallback)
     if not bootstrap.python_ok(python):
         return False
-    if not bootstrap.works(python, bootstrap.GUI_CHECK):
+    # GTK is an optional extra: absent GTK must not fail an update (#350).
+    if not bootstrap.gui_ok(python):
         return False
     if not bootstrap.works(python, bootstrap.CAST_DEPENDENCIES_CHECK):
         return False

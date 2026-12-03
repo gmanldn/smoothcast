@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -64,7 +65,7 @@ def test_child_refuses_without_the_isolated_session_and_patches_the_browser():
     assert "CheckApp(selftest=True)" in child                # the app itself enforces isolation
     assert "launch_default_for_uri = staticmethod(" in child        # no real browser is ever launched
     result = subprocess.run([sys.executable, "-I", str(ROOT / "scripts" / "gui_checks_child.py"), "first-run"],
-                            cwd=ROOT, capture_output=True, text=True, timeout=60,
+                            cwd=ROOT, capture_output=True, text=True, timeout=300,  # hang guard only; GTK import is slow under host load (#3045)
                             env={"PATH": os.environ.get("PATH", ""), "HOME": str(ROOT)})
     assert result.returncode != 0 and "CHECK|" not in result.stdout
 
@@ -138,11 +139,17 @@ def test_runner_kills_the_whole_child_session_on_any_exit():
     process = subprocess.Popen(["sh", "-c", "sleep 60 & sleep 60"], start_new_session=True)
     gui_checks._kill_group_if_running(process)
     assert process.poll() is not None
-    try:
-        os.killpg(process.pid, 0)
-        group_alive = True
-    except ProcessLookupError:
-        group_alive = False
+    # SIGKILLed members linger as zombies until init reaps them; poll for the group to vanish (#3045).
+    deadline = time.monotonic() + 30
+    while True:
+        try:
+            os.killpg(process.pid, 0)
+            group_alive = True
+        except ProcessLookupError:
+            group_alive = False
+        if not group_alive or time.monotonic() > deadline:
+            break
+        time.sleep(0.05)
     assert not group_alive
     gui_checks._kill_group_if_running(process)  # already gone: harmless
 
@@ -189,6 +196,18 @@ def test_upload_recovery_smoke_checks_pass_headless(tmp_path):
     results = gui_checks.upload_recovery_smoke_checks(tmp_path)
     assert len(results) == 2
     assert all(ok for _scenario, _name, ok, _detail in results), results
+
+
+def test_queue_smoke_checks_pass_headless(tmp_path):
+    results = gui_checks.queue_smoke_checks(tmp_path)
+    assert len(results) == 4 and all(ok for _, _, ok, _ in results), results
+
+
+def test_queue_smoke_checks_fail_when_reorder_breaks(tmp_path, monkeypatch):
+    import queue_component
+    monkeypatch.setattr(queue_component.QueueComponent, "move", lambda self, i, p, s: s)
+    results = gui_checks.queue_smoke_checks(tmp_path)
+    assert not all(ok for _, _, ok, _ in results)
 
 
 def test_failed_receiver_smoke_checks_pass_headless(tmp_path):

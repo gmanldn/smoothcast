@@ -2,12 +2,7 @@
 """MainWindow UI construction, theming and status text."""
 from __future__ import annotations
 
-import gi
-
-gi.require_version("Gtk", "4.0")
-gi.require_version("Adw", "1")
-
-from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango
+from gi_lazy import Adw, Gdk, Gio, GLib, Gtk, Pango  # desktop-only, loaded on first use (#961)
 import pathlib
 import time
 
@@ -36,10 +31,12 @@ from settings import AppearanceSettings, AudioSettings, RoomSettings, TargetSett
 
 import version
 
-from cast_widgets import (
-    APP_NAME, fmt_time, refresh_config, save_config, SeekBar, LevelMeter, PreviewScreen, Async,
-    BufferHealthGraph,
-)
+# GTK-free sources of the cast_widgets names; the drawing widgets themselves
+# are imported where they are built, so this module imports without PyGObject.
+from castctl import fmt_time
+from config_persistence import refresh_config, save_config
+from smoothcast_assets import APP_NAME
+from ui_async import Async
 import network_route_ui
 from bookmark_ui import BookmarkUiMixin
 from panel_ui import PANEL_TABS, PanelMixin
@@ -285,6 +282,8 @@ class UiMixin(PanelMixin, BookmarkUiMixin):
             self.room_glance_values[field["key"]] = value
         body.append(room_glance)
         # Preview screen above the scrubbing bar.
+        from cast_widgets import PreviewScreen
+
         self.preview = PreviewScreen()
         self.preview_picture = Gtk.Picture()
         self.preview_picture.set_content_fit(Gtk.ContentFit.CONTAIN)
@@ -312,6 +311,8 @@ class UiMixin(PanelMixin, BookmarkUiMixin):
         self.elapsed_label = Gtk.Label(label="0:00:00", xalign=0.0, ellipsize=Pango.EllipsizeMode.END)
         self.elapsed_label.add_css_class("caption")
         self.elapsed_label.add_css_class("mono")
+        from cast_widgets import SeekBar
+
         self.seekbar = SeekBar(self.seek_to, self._on_hover)
         self.remaining_label = Gtk.Label(label="--:--", xalign=1.0, ellipsize=Pango.EllipsizeMode.END)
         self.remaining_label.add_css_class("caption")
@@ -517,6 +518,8 @@ class UiMixin(PanelMixin, BookmarkUiMixin):
             label.add_css_class("meter-legend")
             legend.append(label)
         body.append(legend)
+        from cast_widgets import LevelMeter
+
         self.meter = LevelMeter()
         body.append(self.meter)
         self.levels_hint = Gtk.Label(label="Meter becomes active while analysing audio.", xalign=0.0, wrap=True)
@@ -931,6 +934,8 @@ class UiMixin(PanelMixin, BookmarkUiMixin):
         self._last_stall_count = 0
         self._stream_health = stream_health.StreamHealth()
         self._health_restarts = 0
+        from cast_widgets import BufferHealthGraph
+
         self.buffer_graph = BufferHealthGraph()
         body.append(self.buffer_graph)
         heading = Gtk.Label(label="PYTHON THREADS", xalign=0.0)

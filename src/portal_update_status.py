@@ -65,3 +65,4 @@ def start_first_check(runner: object, snapshot: dict) -> bool:
     import task_runtime
     rt = task_runtime.shared()
     return rt.submit("network", rt.scope(deadline=120.0), lambda _s: runner.check()) is not None
+

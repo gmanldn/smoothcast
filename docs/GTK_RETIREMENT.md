@@ -16,20 +16,20 @@ host all live as mixins on `cast_control.MainWindow` / `CastControlApp`
 (`cast_session`, `cast_queue`, `cast_lifecycle`, `cast_portal_host`,
 `cast_portal_room`, `cast_app_lifecycle`). The web UI is served by the GTK process.
 Until a GTK-free process owns receivers and serves the portal, every native module
-below is load-bearing.
+below is load-bearing. (Web-first launch today still has the unpresented GTK window own
+receivers and the portal; the daemon re-hosts that same engine.)
 
 ## Native surface (all imported only through `cast_control` or `cast_ui`)
 
-- Import-time GTK (`GTK_DEPENDENT`): cast_control, cast_ui, cast_widgets,
-  preferences_ui.
+- Import-time GTK (`GTK_DEPENDENT`): cast_control, cast_widgets, preferences_ui.
 - Runtime GTK via `gi_lazy` (`GTK_RUNTIME` extras): cast_app_lifecycle, cast_av,
   cast_discovery, cast_lifecycle_actions, cast_portal, cast_portal_host,
   cast_portal_room, cast_queue, cast_remote_url, cast_settings, cli, mesh_ui,
   mpris, idle_chrome, jank_ui, selftest_hold, interaction_benchmark, error_banner_ui,
   peer_discovery_ui, update_button, text_fit, picture_check, queue_selection, queue_row_ui,
-  find_ui, panel_ui, gui_link_add, plus the `*_ui` / `preferences_*_ui` pages.
+  find_ui, panel_ui, cast_ui, gui_link_add, plus the `*_ui` / `preferences_*_ui` pages.
 - Entry points: `src/cast_control.py::main`, `setup/launch.py` (spawns the GTK app,
-  `--core` is the only headless path), `sc.py`, `src/cli.py`, `src/frozen_entry.py`.
+  `--core` is the only headless path; `--native-window` stopgap #2862), `sc.py`, `src/cli.py`, `src/frozen_entry.py`.
 - Tooling: `scripts/gui_*`, `scripts/test_gui_isolated.py`, `scripts/visual_gallery.py`,
   `scripts/ci/{audit_accessible,install_gtk_import_deps,ux_copy_lint}.py`,
   `scripts/claude_hooks/block_gui_launch.py` (keep until the last GTK launcher is gone).
@@ -40,42 +40,100 @@ below is load-bearing.
 - Tests that import gi (about 60 files, e.g. test_cast_control_robustness,
   test_panel_ui, test_preferences_*, test_a11y_inventory, test_visual_design).
 
+## Owner ruling (2026-12-03, #2007)
+
+Supersedes any earlier opt-in or soak wording:
+
+- The headless daemon becomes the default launch.
+- GTK is deleted in one go. No `--gtk` opt-in, no auto-fallback to GTK, no soak release
+  with both paths shipped.
+- MPRIS is ported to the daemon using `dbus-fast` (GLib-free; adds a dependency, so
+  packaging must carry it).
+- Dropped, no replacement: tray, notifications, global shortcuts, desktop drag-drop.
+  Record in #2007; remove their tests and ratchet entries in the deletion PR.
+- Packaging and CI cleanup follow the code deletion, in later PRs.
+- #2862 (`--native-window` plus a 20 s fallback in `web_launch`) is a temporary stopgap
+  and goes away with the GTK deletion.
+
 ## Ordered steps (each its own small PR)
 
-1. Docs and ratchet only (this file). Add a ratchet that fails if `docs/GTK_RETIREMENT.md`
-   names a module that no longer exists (later).
-2. Extract owner state from window mixins into GTK-free services. Per module,
-   `cast_queue`, `cast_lifecycle`, `cast_session`, `cast_portal_host`, `cast_portal_room`:
-   move logic behind ports (the pattern `cast_portal_queue` and `room_service` already
-   use), leave only dialog/widget calls in the mixin. Each extraction moves a name out of
-   `GTK_RUNTIME` and adds the new module to `SERVICE_CORE`.
-   Risks: `cast_queue.ROOM_CHECKPOINT_FILE` must stay equal to
-   `cast_widgets.ROOM_CHECKPOINT_FILE` (tested); `mesh_ui` mixes view-model
-   (`mesh_view_model`, `mesh_diagram`, already GTK-free) with widgets and calls
-   `cast_widgets.Async` and `mesh_service`; `cast_lifecycle_actions` holds
-   user-visible recovery prompts that need a web equivalent first.
-3. Give `sc_core_daemon` a real receiver owner (replace `make_ports` stubs, serve
-   `portal`, queue and session through the extracted services). Single-owner
-   invariant: the daemon and a GTK window must never both own a receiver; keep the
-   existing single-instance guard and the `--core` refusal path until cut over.
-4. Make the daemon the default launch path in `setup/launch.py`/`sc.py`/desktop entry
-   and managed-update restart (coordinate with #1695 `setup/installed_update.py`, #580
-   staging, `setup/restart_scope.py`): launcher opens the browser, GTK becomes opt-in
-   (`--gtk`). Soak this for a release.
-5. Remove the GTK window: delete cast_ui, cast_widgets, panel_ui, find_ui,
+Status: SHIPPED = on develop; TARGET = not started.
+
+1. SHIPPED: docs and ratchets (this file, `tests/test_gtk_retirement.py`,
+   `tests/test_headless_gi_static_ratchet.py`). Later: ratchet that fails if this file
+   names a module that no longer exists.
+2. TARGET: daemon receiver owner, as a re-hosting of the same engine, not a new one.
+   Already shipped: `HeadlessOwner` (ReceiverPort), `RoomService`, per-user flock
+   singleton for sc-core (duplicate launch refused). Still stubs: `make_ports`; no port
+   is attached. `ReceiverPort` is far thinner than `cast_session` (streamer, restart,
+   adoption, deferred seek, DLNA, recovery, watchdog), so do not reimplement the engine.
+   Add GTK-free `src/cast_host.py`: `HeadlessHost(SessionMixin)` with the same attribute
+   contract as `MainWindow` and a `UiSink` port that absorbs view calls
+   (`refresh_controls`, `rebuild_queue`, toast, console, now-playing) into a state
+   snapshot/event bus read by the portal and MPRIS. No edits to `cast_session`,
+   `streamer`, `startup_cleanup` or `dlna` until slice 6 is green. Slices, each
+   revertable, default launch unchanged until slice 9:
+   1. Contract inventory: `tests/test_host_contract.py` listing the `MainWindow`
+      attributes used by SessionMixin, cast_path, portal and queue (about 50;
+      `_refresh_controls` is the biggest).
+   2. `queue_core.py`: move `cast_queue` logic (submit, enqueue, remove, clear,
+      checkpoint save/restore, recents) behind `QueuePorts`; the controller keeps dialogs
+      only. `ROOM_CHECKPOINT_FILE` must stay equal to `cast_widgets` (tested); keep
+      revision/CAS (`expected_revision`) semantics by moving code verbatim.
+   3. `lifecycle_core.py`: shutdown sequencing, stale-state flush, `shutdown_plan`,
+      restart intent, diagnostics; `confirm()` port (headless default proceeds per
+      `shutdown_plan`). Each `cast_lifecycle_actions` recovery prompt needs a portal
+      banner/command or an owner-approved headless auto-choice first. A delayed close must
+      never stop a live cast unless the user asked.
+   4. `portal_host_core.py` and `portal_room_core.py`: library indexer, mesh library,
+      roster, room lock, status publish, upload target; widget sync stays in GTK mixins
+      (QR becomes a portal endpoint).
+   5. `cast_portal.PortalController` binds to `HeadlessHost`; `web_launch.host_url`
+      unchanged.
+   6. Characterisation tests for the session engine with fakecast (cast, pause, seek,
+      stop, next, finish, failed LOAD, receiver drop/adopt). This is the safety net
+      before any `cast_session` edit, which then needs its own plan-mode PR.
+   7. `SessionReceiverAdapter` plus real `make_ports` in `sc_core_daemon`. Single owner:
+      take the core.sock lock first, then refuse if a GTK app owns the app id; GTK refuses
+      symmetrically when the daemon is live; never share. 7a: extract a GTK-free device
+      catalog from `cast_discovery` (`DeviceCatalogState` exists).
+   8. Port MPRIS (below) and run the daemon via `launch.py --core` for parity checks.
+   9. Cutover (below).
+3. TARGET (gate before slice 9): `tests/test_headless_e2e_fakecast.py` does not exist
+   yet. Isolated HOME/XDG/config, `FakeCastReceiver` on loopback, `src/sc_core_daemon.py`
+   as a subprocess with `gi` blocked, asserting over the local API socket and the
+   authenticated portal: (1) `no_receiver_owner` before attach; (2) select, queue, play,
+   fake sees CONNECT/LAUNCH/LOAD and fetches media; (3) pause/resume/seek/volume reach
+   the fake; (4) portal guest join, queue add/remove, CAS conflict rejected; (5) finish
+   auto-advances, stop releases ownership with no leaked streamer/ffmpeg; (6) refused LOAD
+   and receiver drop are reported, not silent; (7) second daemon gets ALREADY_RUNNING and
+   daemon plus GTK probe yields exactly one owner; (8) SIGTERM mid-play stops cleanly and
+   saves state, restart offers the checkpoint, update-restart (`restart_scope`) does not
+   interrupt live playback; (9) MPRIS on a fake bus. UNVERIFIED until it runs in CI on a
+   runner without PyGObject; fakecast only, no claim of real-receiver parity.
+4. TARGET: cutover (owner-decided, slice 9). `setup/launch.py`, `sc.py`, desktop entry
+   and managed-update restart start the daemon and open the browser (coordinate with
+   #1695 `setup/installed_update.py`, #580 staging, `setup/restart_scope.py`). In the same
+   change, delete the GTK window in one PR: cast_ui, cast_widgets, panel_ui, find_ui,
    preferences_*_ui, queue_row_ui, mesh_ui, bookmark_ui, library_folders_ui, playlist_ui,
-   update_button, text_fit, picture_check, mpris (or port MPRIS to the daemon first;
-   it is a media-key/desktop integration with no web equivalent), cast_control. Shrink
-   `GTK_DEPENDENT`/`GTK_RUNTIME` in the same PR; delete tests that only exercise them.
+   update_button, text_fit, picture_check, cast_control, the #2862 stopgap, and the
+   dropped integrations (tray, notifications, global shortcuts, drag-drop) with their
+   tests. Shrink `GTK_DEPENDENT`/`GTK_RUNTIME` in the same PR. No `--gtk`, no fallback.
    Parity ratchets never fail on deletion (stale gap entries are ignored by design).
-6. Delete `gi_lazy` and `GI_FREE_CONTROLLERS`/lazy tests when `GTK_RUNTIME` is empty.
-7. Remove GTK from CI (regressions GTK venv, SELFHOSTED_GTK lane, CI_GTK_BOOTSTRAP,
-   audit_accessible, gui_* scripts, test_gui_isolated) and from packaging (spec,
-   Flatpak, MSI GTK runtime, native_runtime GTK probing). Retire
-   `block_gui_launch.py` and the AGENTS.md "never launch the GUI" rule last.
-8. Port or consciously drop GTK-only integrations that have no web row: MPRIS, tray
-   and notifications, global shortcuts, drag-drop from the desktop (confirm each has a
-   web or CLI substitute and record the decision in #2007).
+5. TARGET: MPRIS port (slice 8, before cutover). Keep the pure `MprisSnapshot` and
+   `MprisService`; replace `GioBus` with a `dbus-fast` session-bus backend and
+   `WindowAdapter` with a `HostAdapter` over `HeadlessHost`/`HeadlessOwner`
+   (play/pause/stop/next/prev/seek/set_position via the owner). `CanRaise` and `CanQuit`
+   false. Refresh via `owner_loop.timeout_add`, not GLib. Name stays
+   `org.mpris.MediaPlayer2.smoothcast`. Tests use a fake bus; no session bus must degrade
+   silently with one log line.
+6. TARGET: delete `gi_lazy` and `GI_FREE_CONTROLLERS`/lazy tests once `GTK_RUNTIME` is
+   empty.
+7. TARGET, after the code deletion: remove GTK from CI (regressions GTK venv,
+   SELFHOSTED_GTK lane, CI_GTK_BOOTSTRAP, audit_accessible, gui_* scripts,
+   test_gui_isolated) and from packaging (spec, Flatpak, MSI GTK runtime, native_runtime
+   GTK probing); add `dbus-fast` to packaging. Retire `block_gui_launch.py` and the
+   AGENTS.md "never launch the GUI" rule last.
 
 ## Open parity evidence before step 5
 
