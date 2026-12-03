@@ -42,6 +42,8 @@ import watch_history
 import task_runtime
 
 
+CONFIG_DIR = paths.config_dir()  # GTK-free owner (#2007); kept as a name so tests can point it elsewhere
+
 class CastPathMixin:
     @command_trace.traced("desktop", "cast")
     def _cast_path(self, path: pathlib.Path, offset: float | None = None) -> str | None:
@@ -133,7 +135,7 @@ class CastPathMixin:
         requested_audio = (saved_audio.get(str(path), -1)
                            if isinstance(saved_audio, dict) else -1)
         audio_track = requested_audio if type(requested_audio) is int and requested_audio >= 0 else -1
-        learned = receiver_memory.ReceiverMemory(paths.config_dir() / receiver_memory.STATE_NAME)
+        learned = receiver_memory.ReceiverMemory(CONFIG_DIR / receiver_memory.STATE_NAME)
         picture_config = picture_adjustments.for_path(cfg, path)
         use_direct = (
             bool(cfg["direct"]) and cfg["audio"] == "original"
