@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import importlib
 
-_VERSIONS = {"Gtk": "4.0", "Adw": "1"}
+_VERSIONS = {"Gtk": "4.0", "Gdk": "4.0", "Adw": "1"}
 
 
 class _Namespace:
@@ -54,6 +54,8 @@ class _Namespace:
 
 
 Adw = _Namespace("Adw")
+Gdk = _Namespace("Gdk")
 Gio = _Namespace("Gio")
 GLib = _Namespace("GLib")
 Gtk = _Namespace("Gtk")
+Pango = _Namespace("Pango")

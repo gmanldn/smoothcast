@@ -2,12 +2,7 @@
 """Audio, volume, subtitles, local preview and level monitoring."""
 from __future__ import annotations
 
-import gi
-
-gi.require_version("Gtk", "4.0")
-gi.require_version("Adw", "1")
-
-from gi.repository import Adw, Gdk, Gio, GLib, Gtk
+from gi_lazy import Adw, Gdk, Gio, GLib, Gtk  # desktop-only namespaces, loaded on first use (#2007)
 import pathlib
 
 import time
@@ -32,7 +27,9 @@ import picture_adjustments
 import subtitle_search
 from video_settings import VideoSettings
 
-from cast_widgets import save_config, Async, fmt_time
+from castctl import fmt_time
+from config_persistence import save_config
+from ui_async import Async
 
 
 class AvController:
