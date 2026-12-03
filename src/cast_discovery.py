@@ -16,6 +16,7 @@ import command_trace
 from async_jobs import UserFacingError
 from castctl import fmt_time
 from config_persistence import save_config
+from settings import TargetSettings
 from ui_async import Async
 
 
@@ -124,7 +125,7 @@ class DeviceDiscoveryController:
             cast_devices = devices
         w.devices = cast_devices
         w._dlna_by_key = {renderer.key: renderer for renderer in w.dlna_devices}
-        saved_uuid = w.cfg.get("device_uuid", "")
+        saved_uuid = TargetSettings.from_config(w.cfg).device_uuid
         unlocked = not (w.session is not None or w.busy
                         or w._cast_starting or w.external)
         if unlocked and saved_uuid and cast_fresh:
@@ -141,7 +142,7 @@ class DeviceDiscoveryController:
                 w._poll_device()
         names = cast_targets.ordered_names(
             [d.name for d in cast_devices] + list(w._dlna_by_key),
-            w.cfg.get("cast_targets", []),
+            list(TargetSettings.from_config(w.cfg).cast_targets),
             w.cfg.get("device_favourites", []),
             w.cfg.get("device_last_used"),
         )
@@ -182,7 +183,7 @@ class DeviceDiscoveryController:
                 f"{selected_device.model or 'Google Cast receiver'} · {selected_device.manufacturer or 'Unknown maker'} · {selected_device.host}"
             )
             w._set_device_badge("FOUND ON LAN")
-        elif w.cfg["device"] in w.cfg.get("cast_targets", []):
+        elif w.cfg["device"] in TargetSettings.from_config(w.cfg).cast_targets:
             w.device_detail.set_text(
                 f"Manual Google Cast target {w.cfg['device']} · checking connectivity"
             )
@@ -437,7 +438,7 @@ class DeviceDiscoveryController:
             w.cfg["device"] = name
             matches = [d for d in w.devices if d.name == name and d.uuid]
             uuid = ""
-            if len(matches) == 1 and name not in w._dlna_by_key and name not in w.cfg.get("cast_targets", []):
+            if len(matches) == 1 and name not in w._dlna_by_key and name not in TargetSettings.from_config(w.cfg).cast_targets:
                 candidate = matches[0]
                 candidate_uuid = getattr(candidate, "uuid", "")
                 if candidate_uuid and castctl.uniquely_named_device(candidate_uuid, w.devices) is candidate:
@@ -544,7 +545,7 @@ class DeviceDiscoveryController:
         renderer = w._dlna_renderer(device)
         if renderer is not None:
             return renderer.host
-        if device in w.cfg.get("cast_targets", []):
+        if device in TargetSettings.from_config(w.cfg).cast_targets:
             return device
         return castctl.unique_discovered_host(device, w.devices)
 

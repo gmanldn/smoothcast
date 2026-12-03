@@ -22,7 +22,7 @@ BASELINE = {
     "src/bookmark_ui.py": 7,
     "src/cast_av.py": 8,
     "src/cast_control.py": 1,
-    "src/cast_discovery.py": 8,
+    "src/cast_discovery.py": 3,
     "src/cast_lifecycle.py": 1,
     "src/cast_path.py": 3,
     "src/cast_portal.py": 1,
@@ -124,3 +124,11 @@ def test_every_config_read_has_a_declared_schema_key():
     assert set(unknown) <= UNDECLARED, (
         "add these keys to cast_widgets.DEFAULTS or read them through a settings "
         f"group: {sorted(set(unknown) - UNDECLARED)}")
+
+def test_target_settings_device_uuid_and_cast_targets_are_validated():
+    sys.path.insert(0, str(SRC))
+    from settings import TargetSettings
+    ok = TargetSettings.from_config({"device_uuid": "abc", "cast_targets": ["10.0.0.2", 5, ""]})
+    assert (ok.device_uuid, ok.cast_targets) == ("abc", ("10.0.0.2",))
+    bad = TargetSettings.from_config({"device_uuid": 7, "cast_targets": "x"})
+    assert (bad.device_uuid, bad.cast_targets) == ("", ())
