@@ -21,8 +21,9 @@ python3 scripts/agent.py finish --done "landed" --next "remaining checks" --veri
 ```
 
 Work only in private per-ticket worktrees (never `develop` or the owner
-checkout); claim only files you edit, prefer 30-minute slices and release
-promptly with SHA, checks and next action. Honour live leases; stage named files
+checkout); claim one ticket exclusively, advertise only files you edit, prefer 30-minute
+slices and release promptly with SHA, checks and next action. File overlap is
+advisory in private worktrees; honour explicit legacy locks and ticket leases; stage named files
 and ship only the ticket branch (exit 5/7: rerun). See
 [workflow](docs/agents/workflow.md) and [coordination](docs/COORDINATION.md);
 close only on demonstrated acceptance (`finish --defer-close` if only tests
