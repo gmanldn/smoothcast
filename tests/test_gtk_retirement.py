@@ -7,8 +7,14 @@ makes that migration measurable:
 * ``GTK_DEPENDENT`` lists every ``src`` module that needs ``gi`` at import
   time, directly or through another ``src`` module. A new module may not join
   it (GTK-only features are frozen), and a module that no longer needs GTK
-  must be deleted from it, so the list only ever shrinks. GTK is retired when
-  the list is empty.
+  must be deleted from it, so the list only ever shrinks.
+* ``GTK_RUNTIME`` lists every ``src`` module that uses GTK at all: a ``gi``
+  import anywhere (module level or inside a function) or a ``gi_lazy``
+  namespace. Leaving ``GTK_DEPENDENT`` through ``gi_lazy`` or a lazy import
+  makes a module importable without PyGObject; it does not stop it calling
+  GTK. This list is the honest measure, and also only shrinks.
+* GTK is removable only when both lists are empty (``gi_lazy`` then has no
+  users and is deleted with them).
 * ``SERVICE_CORE`` names the modules a headless service runs on (portal,
   queue, streaming, mesh, updates). They must stay importable with ``gi``
   blocked; a runtime check confirms the static model for them.
@@ -35,6 +41,15 @@ GTK_DEPENDENT = frozenset({
     "preferences_diagnose_ui", "preferences_link_ui", "preferences_picture_ui",
     "preferences_room_ui", "preferences_tracks_ui", "preferences_ui", "preferences_update_ui",
     "queue_row_ui", "text_fit", "update_button",
+})
+
+# Shrink-only. Every module that still calls GTK at some point (see docstring).
+GTK_RUNTIME = GTK_DEPENDENT | frozenset({
+    "cast_app_lifecycle", "cast_av", "cast_discovery", "cast_lifecycle_actions", "cast_portal",
+    "cast_portal_host", "cast_portal_room", "cast_queue", "cast_remote_url", "cast_session",
+    "cast_subtitle_files", "cast_ui_timers", "cli", "error_banner_ui", "gui_link_add",
+    "idle_chrome", "interaction_benchmark", "jank_ui", "mpris", "peer_discovery_ui",
+    "portal_dispatch", "portal_upload_recovery", "queue_selection", "selftest_hold",
 })
 
 # Grow-only. The headless service path; none of these may need GTK.
@@ -213,3 +228,37 @@ def test_gi_lazy_patches_reach_the_real_namespace(monkeypatch):
     assert GLib.timeout_add is marker and gi_lazy.GLib.timeout_add is marker
     monkeypatch.undo()
     assert GLib.timeout_add is not marker
+
+
+def _touches_gtk(path: Path) -> bool:
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Import) and any(
+                alias.name == "gi" or alias.name.startswith("gi.") for alias in node.names):
+            return True
+        if isinstance(node, ast.ImportFrom) and node.level == 0 and node.module and (
+                node.module in ("gi", "gi_lazy") or node.module.startswith("gi.")):
+            return True
+    return False
+
+
+def gtk_runtime() -> set[str]:
+    """Every src module that uses GTK at any time, not only at import (gi_lazy excluded)."""
+    return {path.stem for path in SRC.glob("*.py")
+            if path.stem != "gi_lazy" and _touches_gtk(path)} | gtk_dependent()
+
+
+def test_no_new_module_calls_gtk_at_runtime():
+    added = sorted(gtk_runtime() - GTK_RUNTIME)
+    assert not added, (
+        f"new GTK use: {added}. GTK-only work is frozen (#2007); deferring the import "
+        "through gi_lazy still counts, because the module still calls GTK.")
+
+
+def test_gtk_runtime_list_only_shrinks():
+    stale = sorted(GTK_RUNTIME - gtk_runtime())
+    assert not stale, (
+        f"{stale} no longer use GTK at all: delete them from GTK_RUNTIME (#2007).")
+
+
+def test_runtime_list_contains_the_import_time_list():
+    assert GTK_DEPENDENT <= GTK_RUNTIME
