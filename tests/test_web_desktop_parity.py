@@ -108,7 +108,9 @@ def test_chapter_metadata_is_bounded_and_absent_for_external_playback(tmp_path):
     method = next(node for node in ast.walk(tree)
                   if isinstance(node, ast.FunctionDef) and node.name == "_publish_portal_status")
     code = textwrap.dedent(ast.get_source_segment(source, method))
+    import settings
     scope = {
+        "RoomSettings": settings.RoomSettings,
         "paths": SimpleNamespace(cache_dir=lambda: tmp_path),
         "portal_room": SimpleNamespace(clean_room_name=lambda value: str(value or "Room")),
     }
