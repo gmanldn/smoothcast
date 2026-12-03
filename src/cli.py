@@ -17,7 +17,7 @@ def main() -> int:
         logged = False
         try:
             import error_log
-            error_log.log(f"cli failed: {failure.detail}")
+            error_log.log(f"cli failed: {failure.detail}", code="app.cli_failed")
             logged = True
         except Exception:  # noqa: BLE001 - logging must not mask the original failure
             pass

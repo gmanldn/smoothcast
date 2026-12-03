@@ -23,6 +23,19 @@ class Service(Protocol):
     def stop(self) -> None: ...
 
 
+def _spawn(name: str, fn: Callable[[], None], scope: "task_runtime.Scope") -> None:
+    """Run ``fn`` on a runtime-owned daemon thread under ``scope``.
+
+    The shared runtime refuses new work once it is shut down, which is exactly when
+    the window closes and services must still be stopped (#692). Never skip the
+    call: that one case falls back to a plain daemon thread (the only raw thread
+    here, allowlisted in tests/test_raw_threads.py).
+    """
+    if task_runtime.shared().spawn_daemon(name, scope, lambda _scope: fn(), thread_name=name,
+                                          run_after_cancel=True) is None:
+        threading.Thread(target=fn, name=name, daemon=True).start()
+
+
 def bounded(fn: Callable[[], object], hard: float, *, name: str = "bounded") -> tuple[bool, BaseException | None]:
     """Run ``fn`` on a daemon thread; return ``(finished, error)`` within ``hard`` seconds.
 
@@ -40,15 +53,8 @@ def bounded(fn: Callable[[], object], hard: float, *, name: str = "bounded") -> 
         finally:
             done.set()
 
-    runtime = task_runtime.shared()
-    scope = runtime.scope()
-    worker = runtime.spawn_daemon(name, scope, lambda _scope: run(), thread_name=name)
-    if worker is None:
-        # The shared runtime refuses new work once it is shut down, which is exactly
-        # when the window closes and services must still be stopped. Never skip the
-        # call: run it on a plain daemon thread, still bounded by ``hard``.
-        scope.cancel()
-        threading.Thread(target=run, name=name, daemon=True).start()
+    scope = task_runtime.shared().scope()
+    _spawn(name, run, scope)
     finished = done.wait(hard)
     scope.cancel()
     return finished, (failure[0] if failure else None)
@@ -129,7 +135,15 @@ class Supervisor:
             entry.start_inflight = False
 
         entry.start_inflight = True
-        threading.Thread(target=run, name=f"start-{name}", daemon=True).start()
+        start_scope = task_runtime.shared().scope()
+
+        def run_scoped() -> None:
+            try:
+                run()
+            finally:
+                start_scope.cancel()
+
+        _spawn(f"start-{name}", run_scoped, start_scope)
         done.wait(entry.start_timeout)
         with lock:
             if not done.is_set():
@@ -206,18 +220,27 @@ class Supervisor:
             for name, entry in items:
                 self._tick_one(name, entry)
             return self.states()
-        workers = []
+        scope = task_runtime.shared().scope()
+        pending = []
         for name, entry in items:
             def run(n=name, e=entry) -> None:
                 try:
                     self._tick_one(n, e)
                 except Exception as exc:  # noqa: BLE001 - one entry must never break the tick
                     e.last_error = f"tick failed: {type(exc).__name__}"[:200]
-            w = threading.Thread(target=run, name=f"tick-{name}", daemon=True)
-            w.start()
-            workers.append(w)
-        for w in workers:
-            w.join()
+            fin = threading.Event()
+
+            def job(r=run, f=fin) -> None:
+                try:
+                    r()
+                finally:
+                    f.set()
+
+            _spawn(f"tick-{name}", job, scope)
+            pending.append(fin)
+        for fin in pending:
+            fin.wait()
+        scope.cancel()
         return self.states()
 
     def stop(self, name: str) -> str:
@@ -236,13 +259,28 @@ class Supervisor:
         deadline, not the sum of them (shutdown budget, #692)."""
         names = list(self._services)
         # Workers are daemons; stop() itself is bounded by each entry's hard deadline.
-        workers = [threading.Thread(target=self.stop, args=(n,), daemon=True,
-                                    name=f"stop-all-{n}") for n in names]
-        for w in workers:
-            w.start()
-        for w in workers:
-            w.join()
+        scope = task_runtime.shared().scope()
+        pending = []
+        for n in names:
+            fin = threading.Event()
+
+            def job(n=n, f=fin) -> None:
+                try:
+                    self.stop(n)
+                finally:
+                    f.set()
+
+            _spawn(f"stop-all-{n}", job, scope)
+            pending.append(fin)
+        for fin in pending:
+            fin.wait()
+        scope.cancel()
         return self.states()
+
+    def snapshot(self) -> dict:
+        """JSON-safe per-service health for diagnostics (see supervisor_health)."""
+        import supervisor_health
+        return supervisor_health.snapshot(self._services)
 
     def states(self) -> dict[str, str]:
         return {name: entry.state for name, entry in self._services.items()}

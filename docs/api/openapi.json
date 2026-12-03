@@ -289,7 +289,10 @@
           "op": {
             "enum": [
               "remove",
-              "sign_out_all"
+              "sign_out_all",
+              "lock",
+              "unlock",
+              "status"
             ],
             "type": "string"
           },
@@ -2315,7 +2318,7 @@
             "csrf": []
           }
         ],
-        "summary": "Start the one-click update (host only)",
+        "summary": "Start the one-click update, or stash a dirty checkout and update (host only)",
         "tags": [
           "room"
         ]

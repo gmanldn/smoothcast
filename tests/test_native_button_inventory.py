@@ -35,6 +35,7 @@ WEB = {
     "Remove guest": 'id="roomAccessList"', "Sign everyone out": 'id="roomAccessSignOutAll"',
     "Reset picture": 'reset.id="pictureReset"', "Run benchmark": 'id="hostBenchmarkRun"',
     "Save": 'id="hostDiagnosticsSave"', "Set up": 'id="hostLinkSetup"',
+    "Lock room": 'id="roomLockToggle"',
     "Stop TV": 'data-action="stop"', "Update and restart": 'id="hostUpdateApply"',
 }
 

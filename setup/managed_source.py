@@ -51,8 +51,8 @@ def _git_env() -> dict[str, str]:
     return env
 
 
-def _git(repo: Path, args: list[str], timeout: int) -> str | None:
-    """Return stdout for a successful git command, else None (never raises)."""
+def _git(repo: Path, args: list[str], timeout: int, *, raise_timeout: bool = False) -> str | None:
+    """Return stdout on success, or None on failure unless timeout propagation is enabled."""
     try:
         return _git_timed(repo, args, timeout)
     except GitTimeout:
@@ -65,6 +65,10 @@ def _git_timed(repo: Path, args: list[str], timeout: int) -> str | None:
         result = subprocess.run(["git", "-C", str(repo), *args], capture_output=True,
                                 text=True, encoding="utf-8", errors="replace", timeout=timeout,
                                 stdin=subprocess.DEVNULL, env=_git_env(), check=False)
+    except subprocess.TimeoutExpired:
+        if raise_timeout:
+            raise
+        return None
     except subprocess.TimeoutExpired as exc:
         raise GitTimeout(str(exc)) from exc
     except (OSError, subprocess.SubprocessError):
@@ -134,9 +138,21 @@ def candidate_manifest(repo: Path, commit: str, *, timeout: int = GIT_TIMEOUT,
 
 
 def commit_display_date(repo: Path, commit: str, timeout: int = GIT_TIMEOUT) -> str | None:
-    """Return the exact committer date and HHMMSS UTC, rejecting invalid provenance."""
+    """Return the UTC committer date, or None for invalid provenance.
+
+    A busy Git process gets three attempts before update preparation defers.
+    """
     if not _SHA.fullmatch(commit or ""):
         return None
+    args = ["show", "-s", "--format=%cI", commit]
+    for limit in (timeout, 3 * timeout, 6 * timeout):
+        try:
+            value = _git(repo, args, limit, raise_timeout=True)
+        except subprocess.TimeoutExpired:
+            continue
+        break
+    else:
+        raise SourceError("machine busy: Git timed out reading the candidate commit date; retry later")
     value = None
     # A CPU-starved git is not invalid provenance: retry with longer budgets (#2442).
     budgets = sorted({timeout, *(t for t in DATE_RETRY_TIMEOUTS if t > timeout)})
@@ -154,9 +170,9 @@ def commit_display_date(repo: Path, commit: str, timeout: int = GIT_TIMEOUT) -> 
         return None
     try:
         moment = datetime.strptime(value, "%Y-%m-%dT%H:%M:%S%z")
-    except ValueError:
+        return moment.astimezone(timezone.utc).strftime("%Y-%m-%d %H%M%S")
+    except (ValueError, OverflowError):
         return None
-    return moment.astimezone(timezone.utc).strftime("%Y-%m-%d %H%M%S")
 
 
 def require_free_space(root: Path, entries: object, generations: int = 2) -> None:

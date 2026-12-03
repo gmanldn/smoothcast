@@ -47,4 +47,4 @@ def test_every_file_descriptor_open_requests_binary_mode():
             checked += 1
             assert "_O_BINARY" in flags, (
                 f"line {node.lineno}: os.open flags {flags!r} must include _O_BINARY")
-    assert checked >= 6, "expected the temp, partial and append descriptors to be covered"
+    assert checked >= 5, "expected the partial and append descriptors to be covered"

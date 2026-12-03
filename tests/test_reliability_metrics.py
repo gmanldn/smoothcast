@@ -209,3 +209,34 @@ def test_corrupt_store_is_quarantined_and_the_next_sample_recovers(tmp_path):
     ).finish("completed", now=2)
     metrics.append(summary, path)
     assert metrics.dashboard_summary(path, now=1_700_000_010)["sample_count"] == 1
+
+
+def test_default_path_uses_paths_layer(tmp_path, monkeypatch):
+    monkeypatch.setattr(metrics.paths, "config_dir", lambda: tmp_path / "cfg")
+    monkeypatch.setattr(metrics, "_MIGRATED", True)
+    assert metrics.default_path() == tmp_path / "cfg" / "reliability.json"
+
+
+def test_legacy_store_migrates_once_and_keeps_source(tmp_path):
+    legacy = tmp_path / "old" / "reliability.json"
+    legacy.parent.mkdir()
+    legacy.write_bytes(b'{"schema":1}')
+    target = tmp_path / "new" / "reliability.json"
+    assert metrics.migrate_legacy(target, legacy) is True
+    assert target.read_bytes() == b'{"schema":1}'
+    assert legacy.exists()
+    legacy.write_bytes(b"changed")
+    assert metrics.migrate_legacy(target, legacy) is False
+    assert target.read_bytes() == b'{"schema":1}'
+    assert metrics.migrate_legacy(tmp_path / "x" / "r.json", tmp_path / "none.json") is False
+
+
+def test_default_path_migrates_macos_legacy(tmp_path, monkeypatch):
+    legacy = tmp_path / "Library" / "Application Support" / metrics.paths.APP_DIR / "reliability.json"
+    legacy.parent.mkdir(parents=True)
+    legacy.write_bytes(b"{}")
+    monkeypatch.setattr(metrics.paths, "home", lambda: tmp_path)
+    monkeypatch.setattr(metrics.paths, "config_dir", lambda: tmp_path / "cfg")
+    monkeypatch.setattr(metrics, "sys_platform", lambda: "darwin")
+    monkeypatch.setattr(metrics, "_MIGRATED", False)
+    assert metrics.default_path().read_bytes() == b"{}"

@@ -7,6 +7,7 @@ so they need no window and keep working when the native surface retires (#2007).
 Playback, the queue and the receiver are never touched.
 """
 from __future__ import annotations
+import portal_room_lock
 
 MAX_ID = 64
 
@@ -23,6 +24,8 @@ def respond(handler, body: dict) -> None:
         handler._error(403, "Only the host computer can change who is in this room")
         return
     op = body.get("op")
+    if op in portal_room_lock.OPS:
+        return portal_room_lock.respond(handler, op)
     if op == "remove":
         target = body.get("participant_id")
         if not isinstance(target, str) or not 0 < len(target) <= MAX_ID:
@@ -31,8 +34,7 @@ def respond(handler, body: dict) -> None:
         if target == participant_id:
             handler._error(400, "You cannot remove yourself. Use Sign everyone out instead.")
             return
-        handler._send(200, {"ok": True, "removed": server.revoke_participant(target) > 0})
-        return
+        return handler._send(200, {"ok": True, "removed": server.revoke_participant(target) > 0})
     if op == "sign_out_all":
         if body.get("confirmed") is not True:
             handler._error(400, "Confirm before signing everyone out.")
@@ -42,13 +44,12 @@ def respond(handler, body: dict) -> None:
         if callable(rotated):
             rotated(pin)  # keep the host object's copy of the PIN in step
         # The reply never carries the new PIN: this session has just been signed out too.
-        handler._send(200, {"ok": True, "signed_out": True})
-        return
+        return handler._send(200, {"ok": True, "signed_out": True})
     handler._error(400, "Unknown room access action.")
 
 
 def panel_html() -> str:
-    return _PANEL
+    return _PANEL + portal_room_lock.panel_html()
 
 
 _PANEL = r"""

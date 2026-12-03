@@ -338,3 +338,48 @@ def test_fast_start_unaffected_and_unbounded_option():
     assert s.start("a") == sv.RUNNING and s.start("b") == sv.RUNNING
     s.add("c", Fake(start_error=ValueError("x")))
     assert s.start("c") == sv.FAILED
+
+
+def test_snapshot_reports_stuck_and_exhausted_json_safe():
+    import json
+    import supervisor_health as sh
+    from types import SimpleNamespace as NS
+    sup = sv.Supervisor(clock=lambda: 0.0)
+    sup.add("ok", NS(start=lambda: None, healthy=lambda: True, stop=lambda: None))
+    sup.add("bad", NS(start=lambda: None, healthy=lambda: True, stop=lambda: None), max_restarts=1)
+    sup._services["bad"].state, sup._services["bad"].restarts = sv.FAILED, 1
+    sup._services["bad"].last_error = "x" * 500
+    sup.add("hung", NS(start=lambda: None, healthy=lambda: True, stop=lambda: None))
+    sup._services["hung"].state = sv.STUCK
+    snap = sup.snapshot()
+    json.dumps(snap)
+    assert snap["problems"] == ["bad", "hung"]
+    assert snap["services"]["bad"]["exhausted"] is True
+    assert len(snap["services"]["bad"]["last_error"]) == sh.MAX_ERROR
+    assert snap["services"]["ok"] == {"state": "stopped", "last_error": "", "restarts": 0,
+                                      "stuck_attempts": 0, "late_starts": 0, "exhausted": False}
+    assert snap["services"]["hung"]["exhausted"] is False
+
+
+def test_snapshot_bounds_service_count_and_stuck_exhaustion():
+    import supervisor_health as sh
+    from types import SimpleNamespace as NS
+    sup = sv.Supervisor()
+    for i in range(sh.MAX_SERVICES + 5):
+        sup.add(f"s{i}", NS(start=lambda: None, healthy=lambda: True, stop=lambda: None))
+    snap = sup.snapshot()
+    assert len(snap["services"]) == sh.MAX_SERVICES and snap["truncated"] is True
+    e = sup._services["s0"]
+    e.state, e.stuck_attempts, e.max_restarts = sv.STUCK, 3, 2
+    assert sup.snapshot()["services"]["s0"]["exhausted"] is True
+
+
+def test_diagnostics_collect_includes_supervisor_and_survives_failure(tmp_path):
+    import diagnostics
+    from types import SimpleNamespace as NS
+    sup = sv.Supervisor()
+    sup.add("a", NS(start=lambda: None, healthy=lambda: True, stop=lambda: None))
+    out = diagnostics.collect(home=str(tmp_path), supervisor=sup)
+    assert out["supervisor"]["services"]["a"]["state"] == "stopped"
+    boom = NS(snapshot=lambda: 1 / 0)
+    assert diagnostics.collect(home=str(tmp_path), supervisor=boom)["supervisor"] == {"error": "ZeroDivisionError"}
