@@ -1,0 +1,206 @@
+"""Headless end-to-end qualification helpers for the GTK-free service (#2007, #3046).
+
+Process-level, hermetic and loopback-only. ``Sandbox`` builds an isolated
+HOME/XDG tree plus a ``PYTHONPATH`` directory whose ``gi.py`` raises
+``ImportError``, so a service that reaches for PyGObject fails loudly.
+``PortalClient`` drives the real HTTP portal (login, upload to queue, play,
+reorder, remove, settings, status) exactly as a browser would.
+
+The service contract the harness asks of a daemon (the not-yet-built part,
+GTK_RETIREMENT step 3) is ``Sandbox.service_env``: a loopback portal port,
+a fixed PIN and the fake receiver address. Run ``tests/test_headless_e2e.py``.
+Never opens a window, discovers a LAN device or leaves loopback.
+"""
+from __future__ import annotations
+
+import http.client
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+import wave
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+PIN = "246810"
+BLOCKED_GI = 'raise ImportError("gi is blocked: the headless service must run without GTK")\n'
+
+
+def free_port() -> int:
+    import socket
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return int(probe.getsockname()[1])
+
+
+def tiny_wav(path: Path, seconds: float = 0.2, rate: int = 8000) -> Path:
+    """A real, valid, silent WAV (a few KB) so ffprobe accepts it."""
+    with wave.open(str(path), "wb") as out:
+        out.setnchannels(1)
+        out.setsampwidth(2)
+        out.setframerate(rate)
+        out.writeframes(b"\0\0" * int(rate * seconds))
+    return path
+
+
+class Sandbox:
+    """Isolated HOME/XDG state and a ``gi`` blocker; removed on ``close``."""
+
+    def __init__(self) -> None:
+        # Short path: AF_UNIX socket paths are limited to ~108 bytes.
+        self.root = Path(tempfile.mkdtemp(prefix="sc-e2e-"))
+        self.home = self.root / "home"
+        self.block = self.root / "block"
+        self.media = self.root / "media"
+        for name in ("home", "block", "media", "run", "config", "data", "cache", "state"):
+            (self.root / name).mkdir()
+        (self.block / "gi.py").write_text(BLOCKED_GI, encoding="utf-8")
+        self.portal_port = free_port()
+
+    def env(self) -> dict[str, str]:
+        keep = {k: v for k, v in os.environ.items() if k in ("PATH", "LANG", "LC_ALL", "SYSTEMROOT")}
+        return {
+            **keep,
+            "HOME": str(self.home),
+            "XDG_RUNTIME_DIR": str(self.root / "run"),
+            "XDG_CONFIG_HOME": str(self.root / "config"),
+            "XDG_DATA_HOME": str(self.root / "data"),
+            "XDG_CACHE_HOME": str(self.root / "cache"),
+            "XDG_STATE_HOME": str(self.root / "state"),
+            "PYTHONPATH": str(self.block),  # the blocker comes first; src is added by the entry point
+            "PYTHONDONTWRITEBYTECODE": "1",
+            "SMOOTHCAST_TEST_CONTEXT": "1",
+        }
+
+    def service_env(self, receiver_port: int) -> dict[str, str]:
+        """The harness's proposed daemon contract (not implemented by ``--core`` yet)."""
+        return {**self.env(),
+                "SMOOTHCAST_PORTAL_BIND": "127.0.0.1",
+                "SMOOTHCAST_PORTAL_PORT": str(self.portal_port),
+                "SMOOTHCAST_PIN": PIN,
+                "SMOOTHCAST_RECEIVER": f"127.0.0.1:{receiver_port}"}
+
+    @property
+    def socket_path(self) -> Path:
+        return self.root / "run" / "smoothcast" / "core.sock"
+
+    def start_service(self, receiver_port: int) -> subprocess.Popen:
+        err = self.root / "service.err"
+        proc = subprocess.Popen(
+            [sys.executable, str(ROOT / "sc.py"), "--core"], cwd=self.root,
+            env=self.service_env(receiver_port),
+            stdout=subprocess.DEVNULL, stderr=err.open("wb"),
+            start_new_session=True)  # sc.py spawns the daemon: signal the whole group
+        proc.err_path = err  # type: ignore[attr-defined]
+        return proc
+
+    def close(self) -> None:
+        shutil.rmtree(self.root, ignore_errors=True)
+
+
+def stop_process(proc: subprocess.Popen, timeout: float = 5.0) -> str:
+    """Terminate the service and return what it wrote to stderr."""
+    import signal
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(proc.pid, sig)
+        except (ProcessLookupError, PermissionError):
+            break
+        try:
+            proc.wait(timeout)
+            break
+        except subprocess.TimeoutExpired:
+            continue
+    path = getattr(proc, "err_path", None)
+    return Path(path).read_text("utf-8", "replace") if path else ""
+
+
+def wait_for_socket(sandbox: Sandbox, proc: subprocess.Popen, timeout: float = 30.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline and proc.poll() is None:
+        if sandbox.socket_path.exists():
+            return True
+        time.sleep(0.05)
+    return False
+
+
+class PortalClient:
+    """Cookie/CSRF-aware loopback client for the real web portal."""
+
+    def __init__(self, port: int, pin: str = PIN, *, host: str = "127.0.0.1") -> None:
+        self.host, self.port, self.pin = host, port, pin
+        self.cookie = ""
+        self.csrf = ""
+
+    def request(self, method: str, path: str, body=None, *, headers: dict | None = None):
+        head = {"Host": f"{self.host}:{self.port}", "Origin": f"http://{self.host}:{self.port}",
+                **(headers or {})}
+        if self.cookie:
+            head["Cookie"] = self.cookie
+        if self.csrf:
+            head["X-CSRF-Token"] = self.csrf
+        if isinstance(body, dict):
+            head["Content-Type"] = "application/json"
+            body = json.dumps(body).encode()
+        conn = http.client.HTTPConnection(self.host, self.port, timeout=5)
+        try:
+            conn.request(method, path, body=body, headers=head)
+            reply = conn.getresponse()
+            raw = reply.read()
+            hdrs = dict(reply.getheaders())
+        finally:
+            conn.close()
+        try:
+            data = json.loads(raw) if raw else {}
+        except ValueError:
+            data = {}
+        return reply.status, data, hdrs
+
+    def login(self, name: str = "Host") -> dict:
+        status, data, hdrs = self.request("POST", "/api/login", {"pin": self.pin, "name": name})
+        assert status == 200, f"login returned {status}: {data}"
+        self.cookie = hdrs.get("Set-Cookie", "").split(";", 1)[0]
+        self.csrf = data["csrf"]
+        return data
+
+    def upload(self, path: Path) -> None:
+        """Browser upload flow: create, one PUT, complete (queue-only)."""
+        data = path.read_bytes()
+        status, made, _ = self.request("POST", "/api/uploads",
+                                       {"name": path.name, "size": len(data), "queue": True})
+        assert status == 201, f"upload create returned {status}: {made}"
+        end = len(data) - 1
+        status, _, _ = self.request(
+            "PUT", f"/api/uploads/{made['id']}", data,
+            headers={"Content-Range": f"bytes 0-{end}/{len(data)}",
+                     "Content-Type": "application/octet-stream"})
+        assert status == 200, f"upload put returned {status}"
+        status, done, _ = self.request("POST", f"/api/uploads/{made['id']}/complete", {})
+        assert status == 202, f"upload complete returned {status}: {done}"
+
+    def state(self) -> dict:
+        status, data, _ = self.request("GET", "/api/status")
+        assert status == 200, f"status returned {status}"
+        return data["state"]
+
+    def queue_ids(self) -> list[str]:
+        return [item["id"] for item in self.state()["queue"]]
+
+    def action(self, action: str, **fields) -> dict:
+        status, data, _ = self.request("POST", "/api/action", {"action": action, **fields})
+        assert status in (200, 202), f"{action} returned {status}: {data}"
+        return data
+
+    def queue_edit(self, action: str, **fields) -> dict:
+        """Revision-checked queue edit (remove/move) with a fresh command id."""
+        return self.action(action, queue_command_id=f"e2e-{uuid.uuid4().hex}",
+                           queue_revision=self.state()["queue_revision"], **fields)
+
+    def set_setting(self, key: str, value) -> dict:
+        status, data, _ = self.request("POST", "/api/settings", {"key": key, "value": value})
+        assert status == 200, f"settings returned {status}: {data}"
+        return data
