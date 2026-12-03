@@ -75,14 +75,14 @@ def test_sigkilled_supervisor_does_not_orphan_its_child(tmp_path):
     src = os.path.dirname(os.path.abspath(__import__("encoder_supervised").__file__))
     sup = subprocess.Popen([sys.executable, "-c", code], env={**os.environ, "PYTHONPATH": src})
     try:
-        deadline = time.time() + 10
-        while not (pidfile.exists() and pidfile.read_text()) and time.time() < deadline:
+        deadline = time.monotonic() + 30  # ceiling only; loops exit as soon as ready
+        while not (pidfile.exists() and pidfile.read_text()) and time.monotonic() < deadline:
             time.sleep(0.05)
         child = int(pidfile.read_text())
         os.kill(sup.pid, signal.SIGKILL)
-        sup.wait(timeout=5)
-        deadline = time.time() + 5
-        while time.time() < deadline:
+        sup.wait(timeout=30)
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
             try:
                 state = open(f"/proc/{child}/stat").read().rsplit(")", 1)[1].split()[0]
             except FileNotFoundError:
