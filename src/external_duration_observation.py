@@ -91,18 +91,35 @@ def reset_window(window):
     window._external_duration_label = None
 
 
+def _base_provider(window):
+    current = getattr(window, "_portal", None)
+    return getattr(getattr(current, "server", None), "link_readiness_provider", None)
+
+
+def _provider(window, base):
+    """Stable wrapper adding the local-library stage when an index exists."""
+    wrapper = getattr(window, "_external_duration_provider", None)
+    if wrapper is None or wrapper.base is not base:
+        from library_runtime import LibraryDurationProvider
+
+        wrapper = window._external_duration_provider = LibraryDurationProvider(
+            base, lambda: getattr(window, "_library_indexer", None))
+    return wrapper
+
+
 def observe_window(window, info, *, submit):
     """Called on the control owner only; never contact a provider synchronously."""
     cfg = getattr(window, "cfg", {})
     enabled = cfg.get(LOOKUP_KEY) is True
     title_enabled = cfg.get(TITLE_LOOKUP_KEY) is True
-    current = getattr(window, "_portal", None)
-    provider = getattr(getattr(current, "server", None), "link_readiness_provider", None)
-    observer = getattr(window, "_external_duration_observation", None)
-    if not ((enabled and callable(getattr(provider, "youtube_duration", None)))
-            or (title_enabled and callable(getattr(provider, "title_duration", None)))):
+    base = _base_provider(window)
+    local = callable(getattr(getattr(window, "_library_indexer", None), "search_rows", None))
+    if not ((enabled and callable(getattr(base, "youtube_duration", None)))
+            or (title_enabled and callable(getattr(base, "title_duration", None))) or local):
         reset_window(window)
         return None, None
+    provider = _provider(window, base)
+    observer = getattr(window, "_external_duration_observation", None)
     if observer is None or observer.provider is not provider:
         def start(work):
             return submit(work, done=lambda _value: refresh_window(window),
@@ -117,9 +134,9 @@ def refresh_window(window):
         return
     observer = getattr(window, "_external_duration_observation", None)
     clock = getattr(window, "_external_display_clock", None)
-    current = getattr(window, "_portal", None)
-    provider = getattr(getattr(current, "server", None), "link_readiness_provider", None)
-    if observer is None or clock is None or observer.provider is not provider:
+    provider = getattr(window, "_external_duration_provider", None)
+    if (observer is None or clock is None or provider is None
+            or observer.provider is not provider or provider.base is not _base_provider(window)):
         return
     info = window.device_info
     enabled = window.cfg.get(LOOKUP_KEY) is True
