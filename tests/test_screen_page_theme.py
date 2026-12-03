@@ -108,3 +108,11 @@ def test_screen_controls_remain_reachable_on_short_or_narrow_viewports():
     assert "#tools.hide:focus-within{opacity:1;pointer-events:auto}" in html
     assert "@media(max-width:600px)" in html
     assert "@media(prefers-reduced-motion:reduce){#hud,#tools,.home-link,.screen-version{transition:none}}" in html
+
+
+def test_screen_page_uses_shared_web_tokens():
+    import portal_screen_page
+    html = portal_screen_page.screen_page().decode()
+    assert "--sc-radius-lg:" in html and "--sc-font-family:" in html
+    assert "var(--sc-radius-lg)" in html and "var(--sc-radius-md)" in html
+    assert "/*TOKENS*/" not in html
