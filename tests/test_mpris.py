@@ -222,10 +222,20 @@ class ServiceTests(unittest.TestCase):
 
 
 _LIVE_SCRIPT = r"""
-import os, subprocess, sys, threading, time, types
+import atexit, os, subprocess, sys, threading, time, types
 sys.path.insert(0, SRC)
-addr = subprocess.run(["dbus-daemon", "--session", "--print-address=1", "--fork"],
-                      capture_output=True, text=True, check=True).stdout.strip()
+# A non-forking child bus, stopped on exit: --fork leaked one daemon per run (#2386).
+bus_daemon = subprocess.Popen(["dbus-daemon", "--session", "--nofork", "--print-address=1"],
+                              stdout=subprocess.PIPE, text=True)
+def _stop_bus():
+    bus_daemon.terminate()
+    try:
+        bus_daemon.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        bus_daemon.kill()
+atexit.register(_stop_bus)
+addr = bus_daemon.stdout.readline().strip()
+assert addr, "private dbus-daemon printed no address"
 os.environ["DBUS_SESSION_BUS_ADDRESS"] = addr
 import gi
 gi.require_version("Gio", "2.0")
