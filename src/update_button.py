@@ -8,7 +8,7 @@ from __future__ import annotations
 import task_runtime
 import time
 
-from gi.repository import Gtk
+from gi_lazy import Gtk  # desktop-only namespace, loaded on first use (#961)
 
 CHECK_EVERY_S = 300.0
 WAITING_CHECK_EVERY_S = 60.0
