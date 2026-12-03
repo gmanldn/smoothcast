@@ -140,11 +140,12 @@ class DeviceDiscoveryController:
                 save_config(w.cfg)
                 w.toast(f"Reconnected renamed Cast receiver: {matched.name}")
                 w._poll_device()
+        target_settings = TargetSettings.from_config(w.cfg)
         names = cast_targets.ordered_names(
             [d.name for d in cast_devices] + list(w._dlna_by_key),
-            list(TargetSettings.from_config(w.cfg).cast_targets),
-            w.cfg.get("device_favourites", []),
-            w.cfg.get("device_last_used"),
+            list(target_settings.cast_targets),
+            list(target_settings.favourites),
+            dict(target_settings.last_used),
         )
         selected_index = cast_targets.select_index(names, w.cfg["device"])
         model = w.device_dropdown.get_model()
