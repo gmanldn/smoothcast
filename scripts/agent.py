@@ -133,15 +133,22 @@ def parse_events(comments: list[dict]) -> list[dict]:
         if not trusted_author(c):
             continue
         body = c.get("body") or ""
-        issue = c.get("issue") or int((c.get("issue_url") or "0").rsplit("/", 1)[-1] or 0)
-        created = parse_time(c["created_at"])
+        # One malformed comment must not crash every agent's claim scan.
+        try:
+            issue = c.get("issue") or int((c.get("issue_url") or "0").rsplit("/", 1)[-1] or 0)
+            created = parse_time(c["created_at"])
+        except (KeyError, TypeError, ValueError, AttributeError):
+            continue
         marker = _MARK.search(body)
         if marker:
             fields = dict(p.split("=", 1) for p in marker.group(2).split() if "=" in p)
             # GitHub's created/updated timestamps are the lease clock.
             # A client's beat field is informative only: trusting it lets a
             # badly skewed clock create a near-permanent lock.
-            updated = parse_time(c.get("updated_at") or c["created_at"])
+            try:
+                updated = parse_time(c.get("updated_at") or c["created_at"])
+            except (TypeError, ValueError, AttributeError):
+                updated = created
             at = max(created, updated)
             events.append({"kind": marker.group(1), "issue": issue, "agent": fields.get("agent", "?"),
                            "at": at,
