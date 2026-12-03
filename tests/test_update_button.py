@@ -78,7 +78,7 @@ def test_pending_apply_disables_refresh_and_duplicate_clicks(monkeypatch):
     ui = ub.UpdateButton.__new__(ub.UpdateButton)
     ui._window = SimpleNamespace(update_runner=runner)
     ui.button, ui._pending, ui._last = button, False, float("-inf")
-    runtime = SimpleNamespace(scope=lambda: object(),
+    runtime = SimpleNamespace(scope=lambda deadline=None: object(),
                               submit=lambda *args: queued.append(args) or object())
     monkeypatch.setattr(ub.task_runtime, "shared", lambda: runtime)
     monkeypatch.setattr(ub.Gtk, "AlertDialog", Alert)
@@ -126,7 +126,7 @@ def test_available_click_shows_version_before_update_and_restart(monkeypatch):
     ui = ub.UpdateButton.__new__(ub.UpdateButton)
     ui._window = SimpleNamespace(update_runner=runner)
     ui.button, ui._pending, ui._last = button, False, 0.0
-    runtime = SimpleNamespace(scope=lambda: object(),
+    runtime = SimpleNamespace(scope=lambda deadline=None: object(),
                               submit=lambda *args: queued.append(args) or object())
     monkeypatch.setattr(ub.Gtk, "AlertDialog", Alert)
     monkeypatch.setattr(ub.task_runtime, "shared", lambda: runtime)
@@ -192,7 +192,7 @@ def test_automatic_check_is_single_flight_until_completion(monkeypatch):
     ui = ub.UpdateButton.__new__(ub.UpdateButton)
     ui._window = SimpleNamespace(update_runner=runner)
     ui.button, ui._pending, ui._last = button, False, float("-inf")
-    runtime = SimpleNamespace(scope=lambda: object(),
+    runtime = SimpleNamespace(scope=lambda deadline=None: object(),
                               submit=lambda *args: queued.append(args) or object())
     monkeypatch.setattr(ub.task_runtime, "shared", lambda: runtime)
 
@@ -230,7 +230,7 @@ def test_slow_check_completion_does_not_immediately_requeue(monkeypatch):
     ui = ub.UpdateButton.__new__(ub.UpdateButton)
     ui._window = SimpleNamespace(update_runner=runner)
     ui.button, ui._pending, ui._last = button, False, float("-inf")
-    runtime = SimpleNamespace(scope=lambda: object(),
+    runtime = SimpleNamespace(scope=lambda deadline=None: object(),
                               submit=lambda *args: queued.append(args) or object())
     monkeypatch.setattr(ub.task_runtime, "shared", lambda: runtime)
     monkeypatch.setattr(ub.time, "monotonic", lambda: clock[0])

@@ -203,9 +203,9 @@ class UpdateButton:
             if epoch == self._epoch:
                 self._check_done(error, manual)
 
-        # The runner owns bounded I/O; an expiring task scope could suppress
-        # completion after staging took longer than the UI's former deadline.
-        if rt.submit("network", rt.scope(), lambda _s: runner.check(), complete) is None:
+        # The scope deadline matches the UI deadline; an expired deadline still
+        # delivers the runner's result (explicit cancel/shutdown stay silent).
+        if rt.submit("network", rt.scope(deadline=CHECK_DEADLINE_S), lambda _s: runner.check(), complete) is None:
             self._check_done(True, manual)
 
     def _check_done(self, error, manual: bool = False) -> bool:
@@ -234,7 +234,7 @@ class UpdateButton:
         self.button.set_sensitive(False)
         rt = task_runtime.shared()
         failed = {"ok": False, "message": "The update failed."}
-        if rt.submit("network", rt.scope(), lambda _s: runner.apply(confirmed=confirmed),
+        if rt.submit("network", rt.scope(deadline=APPLY_DEADLINE_S), lambda _s: runner.apply(confirmed=confirmed),
                      lambda result, error: epoch == self._epoch and self._done(
                          failed if error or result is None else result)) is None:
             self._done(failed)
