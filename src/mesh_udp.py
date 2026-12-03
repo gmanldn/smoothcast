@@ -494,7 +494,10 @@ class UdpTransport:
                 continue
             handler = self._datagram_handler
             if handler is not None:
-                handler(Datagram(source, data, multicast))
+                try:
+                    handler(Datagram(source, data, multicast))
+                except Exception as exc:  # noqa: BLE001 - one poison datagram must not forfeit the turn
+                    self._loop._record_error(exc)
 
     def close(self) -> None:
         if self.closed:
