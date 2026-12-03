@@ -16,6 +16,3 @@ def test_download_args_prioritise_head_and_tail_and_keep_the_safety_options(tmp_
     assert "--enable-rpc=false" in args and "--select-file=3" in args
     assert args[-2:] == ["--", "clean.torrent"] and "--check-integrity=true" in args
 
-
-def test_metadata_phase_is_not_reordered():
-    assert "--bt-prioritize-piece" not in " ".join(la.BT_STREAM_ORDER[:0])
