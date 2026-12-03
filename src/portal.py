@@ -362,7 +362,10 @@ class _PortalHTTPServer(ThreadingHTTPServer):
                    "upload_id": upload_id, "early": True,
                    "client": result.get("client", ""), "_portal_auth_key": key}
 
+        started = []
+
         def work(_scope):
+            started.append(True)
             accepted = transient = False
             try:
                 if not self.stopping.is_set() and self.session_key_active(key):
@@ -380,7 +383,13 @@ class _PortalHTTPServer(ThreadingHTTPServer):
         # Run on the bounded task runtime, not a raw thread: a shutting-down or
         # unavailable runtime declines the early cast exactly like a failed start.
         runtime = task_runtime.shared()
-        if runtime.submit("network", runtime.scope(), work) is None:
+        def expired(_result, _error):
+            # Deadline hit while queued: work never ran, so release its slot here.
+            if not started:
+                uploads.mark_early_cast(upload_id, accepted=False, transient=True)
+                self._early_cast_slot.release()
+
+        if runtime.submit("network", runtime.scope(deadline=120.0), work, expired) is None:
             uploads.mark_early_cast(upload_id, accepted=False, transient=True)
             self._early_cast_slot.release()
             return False
