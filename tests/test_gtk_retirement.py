@@ -30,7 +30,7 @@ SRC = Path(__file__).resolve().parents[1] / "src"
 # Shrink-only. Remove a name when its module stops needing GTK at import time.
 GTK_DEPENDENT = frozenset({
     "bookmark_ui", "cast_av", "cast_control", "cast_discovery", "cast_lifecycle",
-    "cast_lifecycle_actions", "cast_portal", "cast_portal_host", "cast_queue",
+    "cast_lifecycle_actions", "cast_portal_host", "cast_queue",
     "cast_remote_url", "cast_session", "cast_settings", "cast_ui", "cast_ui_timers",
     "cast_widgets", "find_ui", "library_folders_ui", "mesh_heartbeat_ui", "mesh_ui",
     "music_import_ui", "network_activity_ui", "panel_ui", "picture_check", "playlist_ui",
