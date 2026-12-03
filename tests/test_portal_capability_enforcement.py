@@ -126,3 +126,22 @@ def test_screens_and_update_admit_a_fully_capable_session(rig, method, path, cap
                                   origin=f"http://{rig.host}")
     code = json.loads(body).get("code") if body[:1] == b"{" else None
     assert code != "portal.missing_capability", (method, path, status)
+
+
+def test_stash_update_action_needs_the_update_capability_and_never_reaches_the_runner(rig, monkeypatch):
+    """The stash action (#2889) rides POST /api/update, so it inherits room:write and host-only."""
+    class Runner:
+        calls = 0
+
+        def stash_and_update(self, **_kw):
+            Runner.calls += 1
+            return {"ok": True}
+    rig.server.update_runner = Runner()
+    token, csrf, _ = rig.server.create_session("Guest", is_host=False)
+    monkeypatch.setattr(type(rig.server), "participant_capabilities",
+                        lambda self, pid, *, host=False: {"room:read", "media:read"})
+    status, body, _ = rig.request("POST", "/api/update", {"action": "stash_update", "confirmed": True},
+                                  cookie=f"{_cookie_name(rig)}={token}", csrf=csrf,
+                                  origin=f"http://{rig.host}")
+    assert status == 403 and json.loads(body).get("code") == "portal.missing_capability"
+    assert Runner.calls == 0

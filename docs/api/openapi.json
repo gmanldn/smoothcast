@@ -2318,7 +2318,7 @@
             "csrf": []
           }
         ],
-        "summary": "Start the one-click update (host only)",
+        "summary": "Start the one-click update, or stash a dirty checkout and update (host only)",
         "tags": [
           "room"
         ]
