@@ -397,3 +397,46 @@ def test_portal_queue_id_survives_non_utf8_filename():
     bad = portal_queue_id("/music/\udcff.mp3")
     assert len(bad) == 12 and bad != portal_queue_id("/music/ok.mp3")
     assert portal_queue_id("/music/ok.mp3") == portal_queue_id("/music/ok.mp3")
+
+
+def test_play_key_enqueues_then_plays_the_local_result_and_hides_paths():
+    host = QueueHost()
+    path = "/shared/film.mp4"
+    cast = []
+    host._portal_library_path = lambda key: Path(path)
+    host._portal_contributor = lambda payload: "Guest"
+    host._enqueue = lambda paths: host.queue.extend(paths)
+    host._cast_path = lambda p, start: cast.append((str(p), start)) or None
+    message = host._portal_queue_action("play_key", {"key": "opaque"})
+    assert message == "Playback requested; waiting for the room receiver."
+    assert path in host.queue and cast == [(path, 0.0)]
+
+
+def test_play_key_without_a_local_copy_reports_unavailable_and_does_not_play():
+    from play_from_search import UNAVAILABLE
+    host = QueueHost()
+    cast, before = [], list(host.queue)
+
+    def missing(key):
+        raise portal.PortalRequestError(404, "gone")
+
+    host._portal_library_path = missing
+    host._cast_path = lambda p, start: cast.append(p)
+    with pytest.raises(portal.PortalRequestError) as error:
+        host._portal_queue_action("play_key", {"key": "opaque"})
+    assert (error.value.status, error.value.message) == (409, UNAVAILABLE)
+    assert cast == [] and host.queue == before
+
+
+def test_play_key_is_revision_fenced_and_refuses_while_busy():
+    host = QueueHost()
+    host._portal_queue_status()
+    host._portal_library_path = lambda key: Path("/shared/film.mp4")
+    host._cast_path = lambda p, start: None
+    with pytest.raises(portal.PortalRequestError) as error:
+        host._portal_queue_action("play_key", {"key": "k", "queue_revision": host._portal_queue_revision - 1})
+    assert error.value.status == 409
+    host.busy = True
+    with pytest.raises(portal.PortalRequestError) as error:
+        host._portal_queue_action("play_key", {"key": "k"})
+    assert error.value.status == 409 and "/shared/film.mp4" not in host.queue
