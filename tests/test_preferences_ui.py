@@ -116,3 +116,19 @@ class PreferenceChoiceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PreferenceRowMarkupTests(unittest.TestCase):
+    """Rows that show paths, file names or error text must not parse them as markup."""
+
+    ROWS = {
+        "preferences_ui.py": "subtitle_file",
+        "preferences_room_ui.py": "storage_row",
+        "preferences_diagnose_ui.py": "diagnose_row",
+        "preferences_link_ui.py": "link_setup_row",
+    }
+
+    def test_user_text_rows_disable_markup(self):
+        for name, attr in self.ROWS.items():
+            with self.subTest(module=name):
+                self.assertIn(f"self.{attr}.set_use_markup(False)", source(name))
