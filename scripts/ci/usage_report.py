@@ -4,7 +4,8 @@
 One attempt per line: ``issue``, ``attempt_id``, ``model``, ``provider``,
 ``input_tokens``, ``output_tokens``, ``sha``, ``acceptance_state``, plus the
 optional ``cached_input_tokens``, ``cache_write_tokens``, ``reasoning_tokens``,
-``billed_cost`` with ``currency``, ``tool_calls`` and ``retries``.
+``billed_cost`` with ``currency``, ``tool_calls``, ``retries`` and ``date``
+(YYYY-MM-DD attempt day, used for opened-vs-completed per day).
 
 ``input_tokens`` is the provider-billed input total and must already include
 whichever cache categories the provider bills; the cache and reasoning fields
@@ -19,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import datetime
 import math
 from pathlib import Path
 import sys
@@ -29,7 +31,7 @@ REQUIRED_INT_FIELDS = ("input_tokens", "output_tokens")
 OPTIONAL_INT_FIELDS = ("cached_input_tokens", "cache_write_tokens",
                        "reasoning_tokens", "tool_calls", "retries")
 ALLOWED_FIELDS = frozenset(
-    {"issue", "acceptance_state", "billed_cost", "currency",
+    {"issue", "acceptance_state", "billed_cost", "currency", "date",
      *REQUIRED_TEXT_FIELDS, *REQUIRED_INT_FIELDS, *OPTIONAL_INT_FIELDS}
 )
 
@@ -88,6 +90,15 @@ def parse_record(raw: object) -> dict:
     for field in ("cached_input_tokens", "cache_write_tokens"):
         if parsed.get(field, 0) > parsed["input_tokens"]:
             raise UsageError(f"{field} must be a subset of input_tokens")
+    if "date" in raw:
+        day = raw["date"]
+        try:
+            if type(day) is not str or len(day) != 10:
+                raise ValueError
+            datetime.date.fromisoformat(day)
+        except ValueError:
+            raise UsageError("date must be YYYY-MM-DD") from None
+        parsed["date"] = day
     has_cost, has_currency = "billed_cost" in raw, "currency" in raw
     if has_cost != has_currency:
         raise UsageError("billed_cost and currency must appear together")
@@ -173,6 +184,23 @@ def _outcomes(records: list[dict]) -> dict:
     }
 
 
+def _daily(records: list[dict]) -> dict:
+    """Issues first seen vs issues completed per supplied day; undated records are unavailable."""
+    first: dict[int, str] = {}
+    done: dict[int, str] = {}
+    for record in sorted((r for r in records if "date" in r), key=lambda r: r["date"]):
+        first.setdefault(record["issue"], record["date"])
+        if record["acceptance_state"] == "completed":
+            done.setdefault(record["issue"], record["date"])
+    days = sorted(set(first.values()) | set(done.values()))
+    return {
+        "days": [{"date": day,
+                  "opened": sum(v == day for v in first.values()),
+                  "completed": sum(v == day for v in done.values())} for day in days],
+        "undated_attempts": sum("date" not in r for r in records),
+    }
+
+
 def _summary(records: list[dict]) -> dict:
     billed = sum(record["input_tokens"] + record["output_tokens"] for record in records)
     completed = sorted({record["issue"] for record in records
@@ -201,6 +229,7 @@ def _summary(records: list[dict]) -> dict:
     unavailable["billed_cost"] = missing_cost
     summary["unavailable"] = unavailable
     summary["outcomes"] = _outcomes(records)
+    summary["daily"] = _daily(records)
     return summary
 
 
@@ -298,6 +327,12 @@ def _human(report: dict) -> str:
         f"{outcomes['multi_attempt_issues']}",
         f"cost {costs}; unavailable {missing}",
     ]
+    daily = report["daily"]
+    if daily["days"]:
+        lines.append("per day opened/completed: " + ", ".join(
+            f"{d['date']} {d['opened']}/{d['completed']}" for d in daily["days"])
+            + f"; undated attempts {daily['undated_attempts']}")
+
     comparison = report.get("comparison")
     if comparison is not None:
         delta = comparison["delta"]
