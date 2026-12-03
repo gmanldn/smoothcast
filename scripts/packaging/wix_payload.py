@@ -21,6 +21,10 @@ COMPONENT_NAMESPACE = uuid.UUID("6f1c2f0e-83a5-4d1e-9b6e-5f2a0c3d7b41")
 MAX_MAJOR_MINOR, MAX_BUILD = 255, 65535
 _VERSION = re.compile(r"[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,5}")
 _RESERVED = re.compile(r'[<>:"|?*\x00-\x1f]')
+# The WiX preprocessor expands "$(var.X)" and "!(bind.X)" inside attribute values, so a file named
+# like that would build the wrong thing or fail; no real payload file needs these sequences.
+_PREPROCESSOR = re.compile(r"[$!]\(")
+MAX_NAME = 255                                       # one NTFS path component, in UTF-16 units
 
 
 _DEVICE = re.compile(r"(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[1-9¹²³]|LPT[1-9¹²³])", re.IGNORECASE)
@@ -46,6 +50,8 @@ def _clean(path: str) -> PurePosixPath:
         raise WixError("payload path must be a string")
     pure = PurePosixPath(path)
     if (not path or pure.as_posix() != path or pure.is_absolute() or "\\" in path or _RESERVED.search(path)
+            or _PREPROCESSOR.search(path)
+            or any(len(part.encode("utf-16-le")) // 2 > MAX_NAME for part in pure.parts)
             or any(part in ("", ".", "..") or part != part.strip() or part.endswith(".")
                    or _DEVICE.fullmatch(part.split(".", 1)[0].rstrip())
                    for part in pure.parts)):
