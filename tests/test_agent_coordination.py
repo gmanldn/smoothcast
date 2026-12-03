@@ -1330,3 +1330,19 @@ def test_automatic_claim_withdraws_when_verification_receipt_appears(monkeypatch
     assert args.retry_selection
     assert calls == [("-X", "DELETE", f"repos/{agent.ISSUE_REPO}/issues/comments/10")]
 
+
+
+def test_malformed_timestamps_never_crash_claim_scan():
+    good = {"id": 9, "issue": 5, "created_at": "2026-01-01T00:00:00Z",
+            "updated_at": "2026-01-01T00:00:00Z", "body": "<!-- sc-claim v1 agent=a ttl=30 files=src/x.py -->"}
+    bad = [
+        {"id": 1, "issue": 5, "body": "<!-- sc-claim v1 agent=b ttl=30 -->"},  # no created_at
+        {"id": 2, "issue": 5, "created_at": "garbage", "body": "<!-- sc-release v1 agent=a -->"},
+        {"id": 3, "issue": 5, "created_at": None, "body": "**Claim** x"},
+        {"id": 4, "issue_url": "x/notanumber", "created_at": "2026-01-01T00:00:00Z", "body": "hi"},
+    ]
+    events = agent.parse_events(bad + [good])
+    assert [e["id"] for e in events] == [9]
+    # A claim with a valid created_at but a malformed updated_at falls back to created_at.
+    odd = dict(good, id=10, updated_at="nope", body="<!-- sc-claim v1 agent=c ttl=30 -->")
+    assert [e["id"] for e in agent.parse_events([odd])] == [10]
