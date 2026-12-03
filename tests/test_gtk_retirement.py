@@ -1,0 +1,136 @@
+"""GTK retirement ratchet (#2007): the GTK-dependent set may only shrink.
+
+Owner decision (1-2 Dec 2026): SmoothCast becomes a supervised media service
+with one web UI, and mandatory GTK is removed after headless parity. This test
+makes that migration measurable:
+
+* ``GTK_DEPENDENT`` lists every ``src`` module that needs ``gi`` at import
+  time, directly or through another ``src`` module. A new module may not join
+  it (GTK-only features are frozen), and a module that no longer needs GTK
+  must be deleted from it, so the list only ever shrinks. GTK is retired when
+  the list is empty.
+* ``SERVICE_CORE`` names the modules a headless service runs on (portal,
+  queue, streaming, mesh, updates). They must stay importable with ``gi``
+  blocked; a runtime check confirms the static model for them.
+
+Only import-time imports count: module and class bodies, including ``if``/
+``try``/``with`` blocks, but not function bodies or ``if TYPE_CHECKING:``.
+Lazy imports inside functions are how a module defers GTK to the desktop path.
+"""
+from __future__ import annotations
+
+import ast
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+SRC = Path(__file__).resolve().parents[1] / "src"
+
+# Shrink-only. Remove a name when its module stops needing GTK at import time.
+GTK_DEPENDENT = frozenset({
+    "av_picture_choice", "av_track_choice", "bookmark_ui", "cast_ab_repeat_ui",
+    "cast_audio_sync", "cast_av", "cast_control", "cast_discovery", "cast_lifecycle",
+    "cast_lifecycle_actions", "cast_path", "cast_portal", "cast_portal_host", "cast_queue",
+    "cast_remote_url", "cast_retry_ui", "cast_session", "cast_settings",
+    "cast_subtitle_files", "cast_subtitles", "cast_ui", "cast_ui_timers", "cast_widgets",
+    "find_ui", "join_slate_ui", "library_folders_ui", "mesh_heartbeat_ui", "mesh_ui",
+    "music_import_ui", "network_activity_ui", "panel_ui", "picture_check", "playlist_ui",
+    "preferences_diagnose_ui", "preferences_link_ui", "preferences_picture_ui",
+    "preferences_room_ui", "preferences_tracks_ui", "preferences_ui",
+    "preferences_update_ui", "queue_prewarm_ui", "queue_row_ui", "queue_selection",
+    "queue_visibility", "text_fit", "update_button",
+})
+
+# Grow-only. The headless service path; none of these may need GTK.
+SERVICE_CORE = (
+    "async_jobs", "cast_mesh", "cast_portal_queue", "castctl", "control_api", "dlna",
+    "library_index", "link_acquisition", "local_api", "local_playback", "media_catalogue",
+    "mesh_service", "playback_state", "portal", "portal_commands", "portal_dispatch",
+    "portal_uploads", "room_service", "sc_core", "server", "settings", "store", "streamer",
+    "update_installed",
+)
+
+
+def _is_type_checking(test: ast.expr) -> bool:
+    return "TYPE_CHECKING" in ast.unparse(test)
+
+
+def _import_time_imports(path: Path) -> set[str]:
+    found: set[str] = set()
+
+    def visit(body: list[ast.stmt]) -> None:
+        for node in body:
+            if isinstance(node, ast.Import):
+                found.update(alias.name.split(".")[0] for alias in node.names)
+            elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                found.add(node.module.split(".")[0])
+            elif isinstance(node, ast.If) and _is_type_checking(node.test):
+                visit(node.orelse)
+            elif isinstance(node, (ast.If, ast.Try, ast.With)):
+                visit(node.body)
+                visit(getattr(node, "orelse", []))
+                for handler in getattr(node, "handlers", []):
+                    visit(handler.body)
+                visit(getattr(node, "finalbody", []))
+            elif isinstance(node, ast.ClassDef):
+                visit(node.body)
+
+    visit(ast.parse(path.read_text(encoding="utf-8")).body)
+    return found
+
+
+def gtk_dependent() -> set[str]:
+    """Every src module that imports gi at import time, directly or transitively."""
+    modules = {path.stem: path for path in SRC.glob("*.py")}
+    graph = {name: _import_time_imports(path) & (set(modules) | {"gi"})
+             for name, path in modules.items()}
+    needs = {name for name, imported in graph.items() if "gi" in imported}
+    changed = True
+    while changed:  # fixed point over the import graph, cycles included
+        changed = False
+        for name, imported in graph.items():
+            if name not in needs and imported & needs:
+                needs.add(name)
+                changed = True
+    return needs
+
+
+def test_no_new_module_depends_on_gtk():
+    added = sorted(gtk_dependent() - GTK_DEPENDENT)
+    assert not added, (
+        f"new import-time GTK dependency: {added}. GTK-only work is frozen (#2007): "
+        "put the logic in a GTK-free module, or import gi lazily inside the desktop-only function.")
+
+
+def test_gtk_dependent_list_only_shrinks():
+    stale = sorted(GTK_DEPENDENT - gtk_dependent())
+    assert not stale, (
+        f"{stale} no longer need GTK at import time: delete them from GTK_DEPENDENT "
+        "so the ratchet keeps the progress (#2007).")
+
+
+def test_service_core_never_needs_gtk_statically():
+    assert not set(SERVICE_CORE) & GTK_DEPENDENT
+    assert not set(SERVICE_CORE) & gtk_dependent()
+    assert all((SRC / f"{name}.py").is_file() for name in SERVICE_CORE)
+
+
+def test_service_core_imports_with_gi_blocked():
+    # Confirms the static model for the service path, including dynamic imports.
+    code = (
+        "import importlib, importlib.abc, sys\n"
+        "class Block(importlib.abc.MetaPathFinder):\n"
+        "    def find_spec(self, name, path, target=None):\n"
+        "        if name == 'gi' or name.startswith('gi.'):\n"
+        "            raise ImportError('gi is blocked: the service path must not need GTK')\n"
+        "sys.meta_path.insert(0, Block())\n"
+        f"sys.path.insert(0, {str(SRC)!r})\n"
+        f"for name in {SERVICE_CORE!r}:\n"
+        "    importlib.import_module(name)\n"
+    )
+    env = {key: value for key, value in os.environ.items() if key != "PYTHONPATH"}
+    env["SMOOTHCAST_TEST_CONTEXT"] = "1"
+    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
+                            timeout=120, env=env, cwd=SRC.parent)
+    assert result.returncode == 0, result.stderr[-2000:]
