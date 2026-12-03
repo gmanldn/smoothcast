@@ -872,9 +872,16 @@ class CastControlApp(AppLifecycleMixin, jank_ui.JankMonitorMixin,
                 index += 1
                 continue
             if argument.startswith("file://"):
-                path = GLib.filename_from_uri(argument)[0]
-                if path:
-                    paths.append(path)
+                # A malformed or non-local URI must not abort the whole command
+                # line (activation, action and valid neighbours would be lost).
+                try:
+                    converted = GLib.filename_from_uri(argument)
+                except (GLib.Error, ValueError):
+                    converted = None
+                host = getattr(converted, "hostname", None)
+                remote = isinstance(host, str) and host not in ("", "localhost")
+                if converted is not None and converted[0] and not remote:
+                    paths.append(converted[0])
             elif argument and not argument.startswith("-"):
                 try:
                     candidate = pathlib.Path(argument).expanduser()
