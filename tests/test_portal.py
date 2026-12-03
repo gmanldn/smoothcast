@@ -1827,7 +1827,7 @@ def test_phone_inflight_controls_keep_latest_intent_visible():
 const assert=require("node:assert/strict");
 const pendingControls=new Map(),messages=[],requests=[];
 const showError=(id,value)=>messages.push(value);
-let busy=false,csrf="session",stalePage=false,rateDelayUntil=0,queueRevision=0,queueCommandSeq=0;
+let busy=false,csrf="session",stalePage=false,rateDelayUntil=0,statusFailures=0,queueRevision=0,queueCommandSeq=0;
 let statusRequest=null;
 let release=null,refreshes=0;
 const refresh=()=>refreshes++;
@@ -2155,7 +2155,7 @@ def test_play_now_timeout_unblocks_controls_and_prioritises_stop():
     harness = r"""
 const assert=require("node:assert/strict");
 const pendingControls=new Map(),messages=[],requests=[],timers=new Map();
-let busy=false,csrf="session",stalePage=false,rateDelayUntil=0,queueRevision=0,queueCommandSeq=0;
+let busy=false,csrf="session",stalePage=false,rateDelayUntil=0,statusFailures=0,queueRevision=0,queueCommandSeq=0;
 let statusRequest=null,refreshes=0,sequence=0,respond=null;
 const clientHeaders={},showError=(_id,value)=>messages.push(value),$=()=>({textContent:""});
 const refresh=()=>refreshes++;
