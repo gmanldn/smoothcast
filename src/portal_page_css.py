@@ -638,7 +638,7 @@ input[type="file"]::file-selector-button{font:inherit;font-weight:650;min-height
 #advancedPanel .preference-catalog:has(#hostSettingsControls:not([hidden]))>section[aria-label$=" preferences"],
 #advancedPanel:has(#hostSettingsControls:not([hidden])) .preference-note{display:none}
 #hostSettingsControls{order:-1}
-#hostSettingsControls>p:not([id]){display:none}
+#hostSettingsControls>p:not([id]){font-size:.84rem;color:var(--muted);margin:0 0 var(--sc-space-md)}
 #hostSettingsControls>section{margin-top:14px;padding-top:var(--sc-space-md);border-top:var(--hair)}
 #hostSettingsControls>section>h4{font-size:1.02rem;font-weight:720;margin:0 0 var(--sc-space-xs);color:var(--text)}
 #hostSettingsControls h5{font-size:.7rem;font-weight:750;letter-spacing:.08em;text-transform:uppercase;color:var(--dim);margin:var(--sc-space-md) 0 var(--sc-space-xs)}
@@ -647,8 +647,20 @@ input[type="file"]::file-selector-button{font:inherit;font-weight:650;min-height
 #hostSettingsControls .host-setting>strong{font-size:.88rem;font-weight:650;line-height:1.3}
 #hostSettingsControls .host-setting>select,#hostSettingsControls .host-setting>input{grid-column:2;grid-row:1/3;justify-self:end;width:100%;min-height:36px;margin:0;padding:var(--sc-space-xs) var(--sc-space-sm);font-size:.86rem}
 #hostSettingsControls .host-setting>input[type="checkbox"]{width:20px;height:20px;min-height:20px;padding:0;accent-color:var(--accent)}
-#hostSettingsControls .host-setting>.field-hint{grid-column:1;font-size:.72rem;line-height:1.35;color:var(--dim);margin:0;display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden}
-#hostSettingsControls .host-setting:hover>.field-hint,#hostSettingsControls .host-setting:focus-within>.field-hint{-webkit-line-clamp:unset;color:var(--muted)}
+/* Help is an overlay, never a grid item that expands on hover. */
+#hostSettingsControls .host-setting{position:relative}
+#hostSettingsControls .setting-default{grid-column:1;grid-row:2;font-size:.74rem;color:var(--dim);line-height:1.35}
+#hostSettingsControls .setting-advanced{display:inline;font-size:.68rem;font-weight:500;color:var(--muted)}
+#hostSettingsControls .setting-tooltip{position:absolute;inset:auto 0 calc(100% + 4px);z-index:20;margin:0;padding:10px 12px;border:1px solid var(--line);border-radius:var(--r-md);background:var(--card);color:var(--text);box-shadow:0 4px 16px #0005;font-size:.84rem;line-height:1.5;white-space:normal;overflow-wrap:anywhere;visibility:hidden;opacity:0;pointer-events:none}
+#hostSettingsControls .host-setting:hover,#hostSettingsControls .host-setting:focus-within{z-index:2}
+#hostSettingsControls .host-setting:hover>.setting-tooltip,#hostSettingsControls .host-setting:focus-within>.setting-tooltip{visibility:visible;opacity:1}
+#advancedPanel .preference-catalog{grid-template-columns:minmax(0,1fr);align-items:stretch}
+#advancedPanel .preference-catalog>section{width:100%;box-sizing:border-box;min-width:0}
+#hostSettingsControls>section>section{margin:10px 0;padding:12px 14px;border:1px solid var(--line);border-radius:var(--r-md);min-width:0}
+#hostSettingsControls>section>section>h5{margin:0 0 var(--sc-space-sm)}
+#hostSettingsControls .host-setting-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));align-items:stretch}
+#hostSettingsControls .host-setting{min-height:54px}
+#hostSettingsControls .host-setting:has(>input[type="checkbox"]){grid-template-columns:minmax(0,1fr) minmax(0,170px)}
 #queuePanel #uploadCard #videoFile::file-selector-button{display:none}
 #queuePanel #uploadCard #videoFile{padding:10px var(--sc-space-md);cursor:pointer}
 #queuePanel>.quick-links{margin:0 0 6px}
@@ -658,7 +670,7 @@ input[type="file"]::file-selector-button{font:inherit;font-weight:650;min-height
 #advancedPanel #hostStorageReadout{display:flex;flex-wrap:wrap;align-items:baseline;gap:var(--sc-space-xs) var(--sc-space-md);padding:10px 14px;margin:10px 0}
 #advancedPanel #hostStorageReadout h3{margin:0;font-size:.72rem;font-weight:750;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
 #advancedPanel #hostStorageReadout p{margin:0;font-size:.86rem;overflow-wrap:anywhere}
-#hostSettingsControls .host-setting:has(>input[type="checkbox"]){grid-template-columns:minmax(0,1fr) auto}
+/* All control kinds reserve the same column width. */
 @media(max-width:480px){#hostSettingsControls .host-setting{grid-template-columns:minmax(0,1fr) minmax(0,140px)}}
 #hostLocalSettings ul{grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:6px var(--sc-space-xl)}
 /* Refresh-only first paint; no external asset or animation. */
