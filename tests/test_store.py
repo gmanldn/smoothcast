@@ -121,3 +121,17 @@ def test_lock_file_creation_failure_is_reported(tmp_path, monkeypatch):
     monkeypatch.setattr(store.os, "open", disk_full)
     assert not record.write({"count": 1})
     assert record.last_error == "disk_full"
+
+
+def test_future_schema_is_set_aside_with_catalogue_code_never_crashes(tmp_path):
+    import json
+    import errors
+    from store import Store
+    path = tmp_path / "f.json"
+    path.write_text(json.dumps({"_schema": 99, "a": 1}))
+    assert Store(path, schema=2).read({"d": 1}) == {"d": 1}
+    assert not path.exists()
+    assert json.loads((tmp_path / "f.json.future").read_text())["a"] == 1
+    assert any(e[1] == "app.store_future_schema" for e in errors._RECENT)
+    assert Store(path, schema=2).write({"b": 2}) and Store(path, schema=2).read() == {"b": 2}
+    assert (tmp_path / "f.json.future").exists()

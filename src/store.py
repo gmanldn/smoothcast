@@ -265,7 +265,18 @@ class Store:
             except Exception:  # noqa: BLE001 - a bad migration reads as default
                 return fallback
             return migrated if isinstance(migrated, dict) else fallback
-        return fallback  # written by a newer or unknown schema: do not guess
+        self._set_aside_future(found)  # newer or unknown schema: never guess, never overwrite
+        return fallback
+
+    def _set_aside_future(self, found: Any) -> None:
+        """Keep a newer-version file as ``.future`` so a later write cannot destroy it."""
+        if quarantine(self.path, ".future"):
+            try:
+                import errors
+                errors.record("app.store_future_schema",
+                              {"file": self.path.name, "found": str(found)[:16], "supported": self.schema})
+            except Exception:  # noqa: BLE001 - diagnostics must never block start-up
+                pass
 
     def _quarantine(self) -> None:
         """Move a corrupt file aside (never delete user data) so it is not re-read."""
