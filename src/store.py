@@ -32,6 +32,19 @@ def classify_error(exc: OSError) -> str:
 
 
 QUARANTINED: list[str] = []  # names of corrupt records set aside this run (#701)
+FUTURE_SET_ASIDE: list[str] = []  # names of newer-schema records set aside this run (#701)
+
+
+def set_aside_notice() -> str | None:
+    """One user-facing sentence for records set aside this run, or None (#701)."""
+    parts = []
+    if QUARANTINED:
+        parts.append("A damaged settings file was set aside and defaults were used: "
+                     + ", ".join(QUARANTINED[:3]))
+    if FUTURE_SET_ASIDE:
+        parts.append("A file saved by a newer SmoothCast was kept aside (.future) and defaults "
+                     "were used: " + ", ".join(FUTURE_SET_ASIDE[:3]))
+    return " ".join(parts) or None
 
 _PATH_LOCKS: dict[str, threading.RLock] = {}
 _PATH_LOCKS_GUARD = threading.Lock()
@@ -272,6 +285,8 @@ class Store:
     def _set_aside_future(self, found: Any) -> None:
         """Keep a newer-version file as ``.future`` so a later write cannot destroy it."""
         if quarantine(self.path, ".future"):
+            if self.path.name not in FUTURE_SET_ASIDE:
+                FUTURE_SET_ASIDE.append(self.path.name)
             try:
                 import errors
                 errors.record("app.store_future_schema",

@@ -134,6 +134,18 @@ launches GTK or controls a real receiver.
 The lossless, idempotent startup plan and its test matrix are in
 [HLS cache migration](../HLS_CACHE_MIGRATION.md).
 
+## Persistence exemptions (#701)
+
+Durable JSON goes through `store.Store` (atomic, locked, schema-checked; newer
+schemas are set aside as `.future`, corrupt files as `.corrupt`, and
+`store.set_aside_notice()` tells the user once at start-up). Room checkpoints
+and other private JSON use it via `cache_privacy.write_private_json_atomic`
+(unframed, so the format is unchanged); `room_checkpoint.load_checkpoint` keeps
+its hardened reader (O_NOFOLLOW, size/owner checks). Exempt by design:
+`install_store.py` (SQLite, `PRAGMA user_version`), `exporters.py` (user-owned
+export files via `store.replace_bytes`), the HLS migration marker, the demo
+config and media/upload renames. `tests/test_store.py` holds the allowlist.
+
 ## Cast diagnostics and workers
 
 

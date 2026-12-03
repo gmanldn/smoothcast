@@ -135,3 +135,36 @@ def test_future_schema_is_set_aside_with_catalogue_code_never_crashes(tmp_path):
     assert any(e[1] == "app.store_future_schema" for e in errors._RECENT)
     assert Store(path, schema=2).write({"b": 2}) and Store(path, schema=2).read() == {"b": 2}
     assert (tmp_path / "f.json.future").exists()
+
+
+def test_set_aside_notice_names_future_and_corrupt_files(tmp_path, monkeypatch):
+    import json
+    import store
+    monkeypatch.setattr(store, "QUARANTINED", [])
+    monkeypatch.setattr(store, "FUTURE_SET_ASIDE", [])
+    assert store.set_aside_notice() is None
+    (tmp_path / "new.json").write_text(json.dumps({"_schema": 99, "a": 1}))
+    (tmp_path / "bad.json").write_text("{nope")
+    assert store.Store(tmp_path / "new.json", schema=1).read() == {}
+    assert store.Store(tmp_path / "bad.json", schema=1).read() == {}
+    assert (tmp_path / "new.json.future").exists()
+    notice = store.set_aside_notice()
+    assert "new.json" in notice and "bad.json" in notice and "newer" in notice
+
+
+def test_durable_json_writers_are_on_store_or_explicitly_exempt():
+    """#701: raw json.dump/os.replace in src/ must be on this reviewed allowlist."""
+    import re
+    from pathlib import Path
+    exempt = {
+        "store.py",               # the layer itself
+        "streamer_generation.py", # directory swap of HLS staging, not a JSON record
+        "demo_session.py",        # fresh O_EXCL config in a throwaway demo dir
+        "dlna.py",                # media cache rename
+        "hls_cache_migration.py", # marker written O_EXCL inside a staging dir renamed whole
+        "portal_uploads.py",      # upload partial -> final rename
+    }
+    pattern = re.compile(r"json\.dump\(|os\.replace\(")
+    found = {p.name for p in (Path(__file__).resolve().parents[1] / "src").glob("*.py")
+             if pattern.search(p.read_text(encoding="utf-8"))}
+    assert found <= exempt, f"new raw durable writer(s) outside Store: {sorted(found - exempt)}"
