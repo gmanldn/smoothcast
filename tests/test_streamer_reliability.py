@@ -950,6 +950,47 @@ class StreamerInputGuardTests(unittest.TestCase):
             self.assertFalse(worker.is_alive(), f"atempo_filters({speed!r}) hung")
             self.assertLess(len(out[0]), 20)
 
+    def _transcode_args(self, offset, speed):
+        with TemporaryDirectory() as work:
+            root = Path(work)
+            media = streamer.MediaInfo(path=root / "movie.mp4", duration=120.0)
+            session = streamer.Session()
+            session.used_software_fallback = True
+            proc = mock.MagicMock()
+            proc.pid = 12345
+            proc.poll.return_value = None
+            with mock.patch.object(streamer, "ROOT", root), \
+                 mock.patch.object(streamer, "FFMPEG_LOG", root / "ffmpeg.log"), \
+                 mock.patch.object(streamer, "PROGRESS_FILE", root / "progress.log"), \
+                 mock.patch.object(streamer, "host_ip", return_value="192.168.1.23"), \
+                 mock.patch.object(streamer, "require_compatible_ffmpeg", return_value=(7, 0)), \
+                 mock.patch.object(session, "_start_server"), \
+                 mock.patch.object(session, "_wait_for_segments", return_value=True), \
+                 mock.patch.object(streamer, "_save_session"), \
+                 mock.patch.object(session, "_await_receiver"), \
+                 mock.patch.object(streamer.subprocess, "Popen", return_value=proc) as popen:
+                session.start_transcode(
+                    media, offset, device="TV", device_ip="192.168.1.42",
+                    quality="balanced", audio_profile="original",
+                    subs_file=None, burn_subs=False, title="Film", speed=speed)
+            return popen.call_args_list[0].args[0]
+
+    def test_transcode_args_never_carry_non_finite_readrate_or_seek(self):
+        args = self._transcode_args(float("inf"), float("inf"))
+        self.assertEqual(args[args.index("-readrate") + 1], "100")
+        self.assertEqual(args[args.index("-ss") + 1], "119.0")
+        args = self._transcode_args(float("nan"), float("nan"))
+        self.assertEqual(args[args.index("-readrate") + 1], "1")
+        self.assertEqual(args[args.index("-ss") + 1], "0.0")
+
+    def test_finite_offset_clamps_inf_even_without_duration(self):
+        self.assertEqual(streamer._finite_offset(float("inf"), 0), 0.0)
+        self.assertEqual(streamer._finite_offset(float("nan"), 0), 0.0)
+        self.assertEqual(streamer._finite_offset(-5, 0), 0.0)
+        self.assertEqual(streamer._finite_offset(42.5, 0), 42.5)
+        self.assertEqual(streamer._finite_offset(500, 120), 119.0)
+        self.assertEqual(streamer._finite_offset(float("inf"), 120), 119.0)
+
     def test_pid_alive_rejects_out_of_range_pid(self):
         for pid in (2 ** 100, 2 ** 63):
             self.assertFalse(streamer.pid_alive(pid))
