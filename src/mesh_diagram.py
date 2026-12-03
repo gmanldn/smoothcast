@@ -20,6 +20,21 @@ def _t(x: float, y: float, text: str, size: int = 11, anchor: str = "middle", we
             f'font-weight="{weight}" fill="{COLOURS["text"]}">{escape(text)}</text>')
 
 
+def _fit(text: str, limit: int) -> tuple[str, str]:
+    """Clip *text* to *limit* characters for the fixed-width canvas; the full text goes in an SVG <title>."""
+    if len(text) <= limit:
+        return text, ""
+    return text[:limit - 1] + "\u2026", text
+
+
+def _legend(x: float, y: float, text: str) -> str:
+    short, full = _fit(text, 100)
+    line = _t(x, y, short, 10, anchor="start")
+    if full:
+        line = line.replace("</text>", f"<title>{escape(full)}</title></text>")
+    return line
+
+
 def render(profiles, *, max_orbit: int = 6) -> str:
     """*profiles* is an iterable of ``node_profile.NodeProfile``."""
     items = list(profiles)
@@ -84,6 +99,6 @@ def render(profiles, *, max_orbit: int = 6) -> str:
     if attachments:
         out.append(_t(12, H + 18, "Receiver and client connections", 12, anchor="start", weight="700"))
         for index, (host, kind, name) in enumerate(attachments):
-            out.append(_t(12, H + 38 + index * 16, f"{host} → {kind}: {name}", 10, anchor="start"))
+            out.append(_legend(12, H + 38 + index * 16, f"{host} → {kind}: {name}"))
     out.append("</svg>")
     return "".join(out)
