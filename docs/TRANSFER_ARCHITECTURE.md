@@ -28,4 +28,4 @@ Guards: LAN-only and Host/Origin checks (`guard`) apply to every route.
 - Responses expose both `received` and `committed`; clients that only read `received` keep working. Never treat `received` as crash-safe.
 - Network retry resumes at `received`. After a process crash recovery truncates the partial to `committed` and resumes there; a partial shorter than `committed` is discarded.
 - A failed chunk rolls back to its start offset (no unacknowledged bytes, gaps or overlaps).
-- Not yet measured: fsync count, CPU and p95 progress delay on real phones/browsers (acceptance still open); chunk-size negotiation by RTT is not implemented (fixed default).
+- Not yet measured: fsync count, CPU and p95 progress delay on real phones/browsers (acceptance still open); server-side `negotiate_chunk_size(rtt_ms, throughput_bps)` bounds chunks to 1-8 MiB; the browser client does not yet send link hints (default stays 8 MiB).

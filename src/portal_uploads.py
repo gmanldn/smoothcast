@@ -36,6 +36,8 @@ _O_BINARY = getattr(os, "O_BINARY", 0)
 
 CHUNK_SIZE = 8 * 1024 * 1024
 READ_SIZE = 64 * 1024
+MIN_CHUNK_SIZE = 1024 * 1024
+CHUNK_TARGET_SECONDS = 2.0
 CHECKPOINT_BYTES = 16 * 1024 * 1024
 CHECKPOINT_SECONDS = 5.0
 MAX_UPLOAD_BYTES = 1 << 40  # 1 TiB; available disk space is the practical limit.
@@ -220,6 +222,27 @@ def stale_early_casts(casting: dict, *, now: float, busy: bool,
 def _room_transfer_id(upload_id: str) -> str:
     """Public correlation ID; never expose the private resumable-upload handle."""
     return hashlib.sha256(("room-transfer:" + upload_id).encode()).hexdigest()[:24]
+
+
+def negotiate_chunk_size(rtt_ms: object = None, throughput_bps: object = None) -> int:
+    """Bounded chunk size from optional client link hints.
+
+    Aims for about two seconds (or 20 round trips, if longer) of transfer per
+    chunk so slow links retry cheaply and high-latency links amortise request
+    overhead. Missing, invalid or hostile hints give the conservative default;
+    the result never exceeds CHUNK_SIZE (the append limit) or drops below 1 MiB.
+    """
+    def _num(value: object) -> float | None:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None
+        return float(value) if 0 < value < 1e12 else None
+    rate = _num(throughput_bps)
+    if rate is None:
+        return CHUNK_SIZE
+    rtt = _num(rtt_ms)
+    seconds = max(CHUNK_TARGET_SECONDS, 20 * rtt / 1000.0 if rtt is not None else 0.0)
+    size = int(rate / 8 * seconds) // READ_SIZE * READ_SIZE
+    return max(MIN_CHUNK_SIZE, min(CHUNK_SIZE, size))
 
 
 class UploadError(ValueError):
@@ -731,7 +754,8 @@ class UploadManager:
     def create(self, owner: str, name_value: object, size_value: object,
                client: str = "", *, queue_only: bool = False,
                cast_target: str | None = None, batch: tuple[int, int] | None = None,
-               supersede_pending: bool = False) -> dict:
+               supersede_pending: bool = False, rtt_ms: object = None,
+               throughput_bps: object = None) -> dict:
         name, suffix, audio_only = _safe_name(name_value)
         if type(size_value) is not int or not 0 < size_value <= MAX_UPLOAD_BYTES:
             raise UploadError(413, "The selected file size is invalid or too large")
@@ -831,8 +855,8 @@ class UploadManager:
                     self._announced[owner_key] = (now + ANNOUNCE_TTL_SECONDS, held[1])
         return {"id": upload_id, "room_transfer_id": _room_transfer_id(upload_id),
                 "name": name, "size": size_value,
-                "received": 0, "chunk_size": CHUNK_SIZE, "queue_only": upload.queue_only,
-                "queue_reason": upload.queue_reason}
+                "received": 0, "chunk_size": negotiate_chunk_size(rtt_ms, throughput_bps),
+                "queue_only": upload.queue_only, "queue_reason": upload.queue_reason}
 
     def _get(self, owner: str, upload_id: str) -> _Upload:
         if not isinstance(upload_id, str) or not _UPLOAD_ID.fullmatch(upload_id):
