@@ -6,9 +6,41 @@ identity. Provider I/O runs in the caller's existing bounded background worker.
 """
 from __future__ import annotations
 
+import math
+import re
+
 from external_duration import DurationResolver
 from playback_state import (ExternalDuration, external_display_duration, external_title_identity,
                             external_title_query, external_video_identity)
+
+
+def _norm(value: object) -> str:
+    return " ".join(re.sub(r"[\W_]+", " ", str(value or "")).casefold().split())
+
+
+def library_duration_from_rows(query: tuple, rows: list) -> float | None:
+    """Exact local-library runtime for a film/episode identity, else None.
+
+    Ambiguity (several rows with different runtimes) and implausible values
+    are rejected rather than guessed. Pure; the caller supplies bounded rows.
+    """
+    if not (isinstance(query, tuple) and len(query) == 4 and isinstance(rows, list)):
+        return None
+    kind, name, a, b = query
+    found: set[float] = set()
+    for row in rows[:200]:
+        if not isinstance(row, dict) or row.get("kind") != "video":
+            continue
+        if kind == "episode":
+            ok = (_norm(row.get("show")) == _norm(name) and row.get("season") == a
+                  and row.get("episode") == b)
+        else:
+            ok = _norm(row.get("title")) == _norm(name) and row.get("year") == a
+        value = row.get("duration")
+        if (ok and type(value) in (int, float) and math.isfinite(value)
+                and 0 < value <= 24 * 3600):
+            found.add(float(value))
+    return found.pop() if len(found) == 1 else None
 
 
 class Observation:
@@ -25,7 +57,7 @@ class Observation:
         key = self._key
         if key is None:
             return None
-        _receiver, _identity, _session, query, youtube_id = key
+        _receiver, _identity, _session, query, youtube_id, network = key
         cancelled = lambda: generation != self.generation  # noqa: E731
         seconds = None
         if youtube_id and callable(getattr(self.provider, "youtube_duration", None)):
@@ -33,7 +65,13 @@ class Observation:
                 seconds = self.provider.youtube_duration(youtube_id, cancelled)
             except (OSError, ValueError, TimeoutError):
                 pass  # provider failure must not prevent the next qualified stage
-        if seconds is None and query and not cancelled():
+        local = getattr(self.provider, "library_duration", None)
+        if seconds is None and query and callable(local) and not cancelled():
+            try:
+                seconds = local(query, cancelled)  # local library: no third party, no consent
+            except (OSError, ValueError, TimeoutError):
+                pass
+        if seconds is None and query and network and not cancelled():
             lookup = getattr(self.provider, "title_duration", None)
             if callable(lookup):
                 seconds = lookup(query, cancelled)
@@ -48,10 +86,11 @@ class Observation:
 
     def observe(self, info, receiver, *, enabled, title_enabled=False, request=True):
         youtube_id = external_video_identity(info) if enabled else None
-        query = external_title_query(info) if title_enabled else None
+        local = callable(getattr(self.provider, "library_duration", None))
+        query = external_title_query(info) if (title_enabled or local) else None
         identity = youtube_id or (external_title_identity(info) if query else None)
         media_session = info.get("media_session_id") if isinstance(info, dict) else None
-        key = (receiver, identity, media_session, query, youtube_id) if identity else None
+        key = (receiver, identity, media_session, query, youtube_id, bool(title_enabled)) if identity else None
         if key != self._key:
             self._key = key
             self.generation += 1
