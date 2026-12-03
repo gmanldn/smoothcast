@@ -11,11 +11,12 @@ owner-controlled.
 1. `python3 scripts/agent.py start [ISSUE]` claims the highest-ranked ready
    ticket: it creates a ticket branch and private worktree from the latest
    `origin/develop`, writes a scoped brief and records the lease. Never run
-   ticket implementation from the owner checkout. Up to twenty concurrent CLI
-   workers pass different `start --worker-slot 1`..`20` to prefer independent
-   scopes within the top 60 ready candidates; unknown scope never proves
-   independence. `agent.py fleet` previews all 20 recommendations, fallbacks and
-   blockers once.
+   ticket implementation from the owner checkout. Up to forty concurrent CLI
+   workers pass different `start --worker-slot 1`..`40` to prefer independent
+   scopes within the top 120 ready candidates. Whole fallback lane scopes are
+   disjoint; excess slots idle instead of sharing another lane. One unknown-scope
+   discovery lane may be assigned if capacity remains; establish a concrete scope
+   before editing. `agent.py fleet` previews all 40 slots once.
    This is advisory: live claims plus an explicit issue or `--files` win.
    `start --files a,b` without an issue number claims the best-ranked ready
    ticket whose predicted files intersect `a,b`; if none does it claims nothing,
@@ -24,7 +25,8 @@ owner-controlled.
    `agent.py scope-check a,b` is a read-only preflight listing paths held by
    another live lease and free ones; exit 1 when any path is held. Docs and
    tests are shared. A definite contention retries only its assigned lane
-   (at most 20 attempts); uncertain claims stop.
+   (at most three attempts); uncertain claims stop. Default leases are 30/45/60
+   minutes by production scope size; explicit `--ttl` retains 30–180 minute bounds.
 2. Keep the change small, stage **named files** and commit via
    `python3 scripts/agent.py ship --message "fix: concrete outcome (Refs #N)"`.
    **Lazy, risk-weighted CI**: skip optional checks that delay a coherent slice
