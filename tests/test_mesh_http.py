@@ -404,3 +404,56 @@ def test_outbound_queue_delay_is_attributed_to_the_client_and_probe_lanes(rpc, m
     assert delay["client"]["max_ms"] == pytest.approx(400.0)
     assert delay["client_probe"]["max_ms"] == pytest.approx(400.0)
     assert "urgent" not in delay and "routine" not in delay            # inbound lanes are separate
+
+
+def _raw_post(port, content_length, body=b"abcd", *, recv_timeout=6.0):
+    with socket.create_connection(("127.0.0.1", port), timeout=recv_timeout) as sock:
+        sock.sendall(f"POST {mesh_http.PATH} HTTP/1.1\r\nContent-Length: {content_length}\r\n\r\n"
+                     .encode() + body)
+        try:
+            return sock.recv(512)
+        except OSError:
+            return b""
+
+
+@pytest.mark.parametrize("value", ["+4", "1_0", "-1", "4.0", "0x4", "", " ", "4 4"])
+def test_non_canonical_content_length_is_rejected_before_dispatch(rpc, value):
+    transport, loop = rpc
+    seen = []
+    transport.set_handler(lambda source, payload: seen.append(payload) or b"ok")
+    response = _raw_post(transport.port, value)
+    assert response.startswith(b"HTTP/1.1 400 ")
+    assert seen == [] and loop.callbacks == []
+
+
+def test_oversized_content_length_is_413_without_reading_body(rpc):
+    transport, _ = rpc
+    response = _raw_post(transport.port, mesh_http.MAX_RPC_BYTES + 1)
+    assert response.startswith(b"HTTP/1.1 413 ")
+
+
+def test_truncated_body_is_400_without_dispatch(rpc):
+    transport, loop = rpc
+    with socket.create_connection(("127.0.0.1", transport.port), timeout=8) as sock:
+        sock.sendall(f"POST {mesh_http.PATH} HTTP/1.1\r\nContent-Length: 10\r\n\r\nabcd".encode())
+        sock.shutdown(socket.SHUT_WR)  # peer closes mid-body
+        assert sock.recv(512).startswith(b"HTTP/1.1 400 ")
+    assert loop.callbacks == []
+
+
+def test_body_read_error_closes_quietly_instead_of_raising(rpc):
+    transport, loop = rpc
+    handler_cls = transport._server.RequestHandlerClass
+    handler = handler_cls.__new__(handler_cls)
+    handler.client_address = ("127.0.0.1", 1)
+    handler.path = mesh_http.PATH
+    handler.headers = {"Content-Length": "4"}
+
+    class Boom:
+        def read(self, _n):
+            raise TimeoutError("slow sender")
+
+    handler.rfile = Boom()
+    handler.close_connection = False
+    handler.do_POST()
+    assert handler.close_connection is True and loop.callbacks == []
