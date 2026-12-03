@@ -85,3 +85,22 @@ def test_no_absolute_paths_in_client_visible_queue_state():
     c.enqueue("c", 0, it)
     blob = json.dumps(c.client_view())
     assert "/home" not in blob and "path" not in blob and "sam" not in blob and "lounge" in blob and len(it.origins) == 1
+
+
+def test_plan_remote_fails_over_and_builds_url_for_first_good_origin():
+    calls = []
+    t = {"a": (409, {}), "b": (200, {"ok": True, "size": 7})}
+    it = item({"id": "a", "online": True, "wired": True}, {"id": "b", "online": True}, {"id": "me", "local": True})
+    r = pfs.plan_remote(pfs.Resolver(lambda: 0), it, fake(t, calls), lambda o, k: f"http://{o}.lan/mesh/file/{k}")
+    assert r["ok"] and r["origin"] == "b" and r["url"] == f"http://b.lan/mesh/file/{KEY}" and calls == ["a", "b"]
+    assert r["tried"] == [{"origin": "a", "why": "changed"}]
+
+
+def test_plan_remote_skips_origin_without_address_and_reports_unavailable_when_all_fail():
+    calls = []
+    it = item({"id": "a", "online": True}, {"id": "b", "online": True})
+    r = pfs.plan_remote(pfs.Resolver(lambda: 0), it, fake({"b": (404, {})}, calls), lambda o, k: None if o == "a" else f"http://b.lan/{k}")
+    assert r["ok"] is False and r["error"] == pfs.UNAVAILABLE and "url" not in r and calls == ["b"]
+    assert [x["origin"] for x in r["tried"]] == ["a", "b"]
+    r = pfs.plan_remote(pfs.Resolver(lambda: 0), it, fake({}, []), lambda o, k: "file:///etc/passwd")
+    assert r["ok"] is False and "/etc" not in str(r)
