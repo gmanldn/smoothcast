@@ -31,8 +31,9 @@ def summarize(prs: list[dict], top: int = 10) -> dict:
     tickets: collections.Counter = collections.Counter()
     latencies: list[float] = []
     version_prs = 0
+    prs = [pr for pr in prs if isinstance(pr, dict)]
     for pr in prs:
-        paths = {item.get("path", "") for item in pr.get("files") or [] if isinstance(item, dict)}
+        paths = {str(item.get("path") or "") for item in pr.get("files") or [] if isinstance(item, dict)}
         version_prs += VERSION_FILE in paths
         files.update(paths - {VERSION_FILE, ""})
         found = _TICKET.match(str(pr.get("headRefName") or ""))
@@ -40,7 +41,7 @@ def summarize(prs: list[dict], top: int = 10) -> dict:
             tickets[int(found.group(1))] += 1
         try:
             latencies.append((_time(pr["mergedAt"]) - _time(pr["createdAt"])).total_seconds())
-        except (KeyError, TypeError, ValueError):
+        except (KeyError, TypeError, ValueError, AttributeError):
             continue
     latencies.sort()
 
@@ -71,7 +72,13 @@ def fetch(limit: int) -> list[dict]:
         capture_output=True, text=True, check=False)
     if result.returncode:
         raise SystemExit(f"gh pr list failed: {result.stderr.strip()[:200]}")
-    return json.loads(result.stdout or "[]")
+    try:
+        rows = json.loads(result.stdout or "[]")
+    except ValueError:
+        raise SystemExit("gh pr list returned invalid JSON") from None
+    if not isinstance(rows, list):
+        raise SystemExit("gh pr list returned an unexpected payload")
+    return rows
 
 
 def main(argv: list[str] | None = None) -> int:
