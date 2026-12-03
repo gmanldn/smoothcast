@@ -33,6 +33,10 @@ def resolve_under(root: Path | str | None, candidate: Path | str) -> Path:
     root_path = Path(root)
     real_root = root_path.resolve()
     raw = Path(candidate)
+    if not raw.is_absolute():
+        # A bare stored name (e.g. a media-pool upload id) names a file in this
+        # root, never in the process working directory (#2369).
+        raw = root_path / raw
     try:
         lexical_root = Path(os.path.abspath(root_path))
         lexical_candidate = Path(os.path.abspath(raw))
