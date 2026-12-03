@@ -383,7 +383,7 @@
   "room_events.py": 251,
   "room_journal.py": 467,
   "room_layout.py": 43,
-  "room_playback.py": 160,
+  "room_playback.py": 209,
   "room_queues.py": 99,
   "room_service.py": 339,
   "room_store.py": 157,
