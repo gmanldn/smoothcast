@@ -1,13 +1,8 @@
 #!/usr/bin/env python3
 """Queue and file opening; receiver discovery lives in cast_discovery."""
 from __future__ import annotations
+from gi_lazy import Gio, GLib, Gtk  # desktop-only namespaces, loaded on first use
 
-import gi
-
-gi.require_version("Gtk", "4.0")
-gi.require_version("Adw", "1")
-
-from gi.repository import Gio, GLib, Gtk
 import pathlib
 
 
@@ -22,11 +17,14 @@ import secrets
 import queue_metadata
 import queue_splice
 import queue_visibility
+import paths
 import room_checkpoint
-from queue_row_ui import QueueItem
+from config_persistence import save_config
 from queue_selection import QueueSelectionController
+from ui_async import Async
 
-from cast_widgets import ROOM_CHECKPOINT_FILE, save_config, Async
+# Same profile directory as cast_widgets.ROOM_CHECKPOINT_FILE, without GLib (#2007, #961).
+ROOM_CHECKPOINT_FILE = paths.config_dir() / "room-checkpoint.json"
 
 
 class QueueController:
@@ -226,6 +224,7 @@ class QueueController:
 
 
     def _rebuild_queue(self) -> None:
+        from queue_row_ui import QueueItem  # GTK row widget: desktop-only (#2007)
         w = self.w
         invalidate_status = getattr(w, "_portal_invalidate_queue_status", None)
         if callable(invalidate_status):

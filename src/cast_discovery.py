@@ -1,12 +1,7 @@
 """Receiver discovery, status polling and selection for the main window."""
 from __future__ import annotations
-import gi
+from gi_lazy import GLib, Gtk  # desktop-only namespaces, loaded on first use
 import task_runtime
-
-gi.require_version("Gtk", "4.0")
-gi.require_version("Adw", "1")
-
-from gi.repository import GLib, Gtk
 import math
 import time
 import castctl
@@ -18,7 +13,9 @@ import reliability_metrics
 import errors
 import command_trace
 from async_jobs import UserFacingError
-from cast_widgets import save_config, fmt_time, Async
+from castctl import fmt_time
+from config_persistence import save_config
+from ui_async import Async
 
 
 class DeviceDiscoveryController:
