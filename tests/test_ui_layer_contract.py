@@ -20,7 +20,6 @@ KNOWN: dict[str, set[str]] = {
     "cast_portal_queue": {"cast_widgets"},
     "cast_queue": {"queue_row_ui"},
     "cast_remote_url": {"gui_link_add"},
-    "cast_session_controls": {"cast_widgets"},
     "frozen_entry": {"cli"},
     "portal_host_folders": {"cast_widgets"},
     "portal_host_playback": {"cast_widgets"},
