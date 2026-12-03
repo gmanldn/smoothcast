@@ -25,6 +25,11 @@ def _run(cmd: list[str]) -> tuple[int, str]:
 
 def firewall(run: Callable[[list[str]], tuple[int, str]] = _run, platform: str = sys.platform) -> Result:
     name = "firewall"
+    if platform.startswith("win"):
+        return Result(name, WARN, "cannot inspect Windows Defender Firewall; SmoothCast never adds a firewall rule itself",
+                      "If Windows asks on first cast, choose Private networks (home or work) and not Public "
+                      "networks, then allow access. Declining leaves casting blocked. To undo, open Allow an app "
+                      f"through Windows Firewall for {PORT_HINT}.")
     if not platform.startswith("linux"):
         return Result(name, WARN, f"cannot inspect the firewall on {platform}",
                       f"Allow SmoothCast through the OS firewall for {PORT_HINT}.")
