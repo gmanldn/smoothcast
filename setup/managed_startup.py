@@ -219,6 +219,8 @@ def retire_in_background(root: Path) -> None:
         except Exception:  # noqa: BLE001 - housekeeping never affects the running app
             pass
     try:
+        # setup/ is outside the task runtime on purpose; this is the one allowed
+        # raw thread here (tests/test_raw_threads.py::SETUP_ALLOWED).
         threading.Thread(target=work, name="managed-retire", daemon=True).start()
     except Exception:  # noqa: BLE001
         pass
