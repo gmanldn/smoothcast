@@ -1,6 +1,7 @@
 """Home-screen update status wording and safe actions (#2285)."""
 from __future__ import annotations
 
+import portal_update_install as pui
 import portal_update_status as pus
 
 STATES = ("idle", "checking", "current", "available", "waiting", "updating", "restarting",
@@ -79,7 +80,7 @@ def test_install_status_reports_staged_restart_and_settings(tmp_path, monkeypatc
         '{"commit": "%s", "qualified": true, "restart_scope": {"scope": "core"}}' % commit)
     monkeypatch.setattr(update_facts, "facts_for_preferences",
                         lambda cfg, **kw: real(cfg, stage_root=stage, **kw))
-    out = pus.install_status({"update_channel": "develop", "check_release_updates": True}, tmp_path)
+    out = pui.install_status({"update_channel": "develop", "check_release_updates": True}, tmp_path)
     assert out["available"] and out["settings"]["check_release_updates"] is True
     assert out["state"] in ("ready", "unconfirmed") and out["headline"]
     if out["state"] == "ready":
@@ -87,10 +88,10 @@ def test_install_status_reports_staged_restart_and_settings(tmp_path, monkeypatc
 
 
 def test_install_status_degrades_on_bad_input_and_defaults_settings():
-    out = pus.install_status(None, "/nonexistent-root")
+    out = pui.install_status(None, "/nonexistent-root")
     assert out["settings"] == {"channel": "develop", "check_release_updates": False,
                                "channels": ["develop", "main"]}
-    out = pus.install_status({"update_channel": "evil"}, "/nonexistent-root")
+    out = pui.install_status({"update_channel": "evil"}, "/nonexistent-root")
     assert out["settings"]["channel"] == "develop"
 
 
@@ -98,4 +99,4 @@ def test_install_status_never_raises_when_facts_fail(monkeypatch):
     import update_facts
     monkeypatch.setattr(update_facts, "facts_for_preferences",
                         lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
-    assert pus.install_status({}, "/x")["available"] is False
+    assert pui.install_status({}, "/x")["available"] is False
