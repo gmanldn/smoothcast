@@ -81,3 +81,11 @@ def test_media_failure_tears_down_profile(tmp_path):
         with demo_runtime.demo_runtime(tmp_path, run=boom):
             pass
     assert list(tmp_path.iterdir()) == []
+
+
+def test_demo_token_marker_is_atomic_owner_only_and_leaves_no_temp(tmp_path):
+    with demo_runtime.demo_runtime(tmp_path, run=fake_run) as demo:
+        marker = demo.session.runtime_dir / ".smoothcast-demo-token"
+        assert marker.read_text(encoding="ascii") == demo.token
+        assert marker.stat().st_mode & 0o077 == 0 or sys.platform == "win32"
+        assert not list(demo.session.runtime_dir.glob(".*.tmp"))

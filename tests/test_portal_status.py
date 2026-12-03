@@ -162,3 +162,20 @@ def test_event_key_reports_action_and_queue_feedback_without_playhead_churn():
         state[name] = value
         snapshot.publish(state)
         assert key() != before, name
+
+
+def test_event_key_changes_when_a_screen_joins_or_leaves_but_not_on_its_playhead():
+    from portal import _Handler
+
+    rows = []
+    handler = SimpleNamespace(server=SimpleNamespace(
+        status_peek=None, uploads=None, room=SimpleNamespace(seq=1), link_jobs=None,
+        screens=SimpleNamespace(snapshot=lambda: [dict(r) for r in rows])))
+    empty = _Handler._event_key(handler)
+    rows.append({"id": "tv1", "name": "Lounge TV", "state": "playing", "position": 1})
+    joined = _Handler._event_key(handler)
+    assert joined != empty
+    rows[0]["position"] = 9
+    assert _Handler._event_key(handler) == joined
+    rows.clear()
+    assert _Handler._event_key(handler) == empty

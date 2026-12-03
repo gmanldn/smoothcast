@@ -1,27 +1,38 @@
 """Desktop queue rows and input for changing the playback order."""
 from __future__ import annotations
 
-import gi
-
-gi.require_version("Gdk", "4.0")
-gi.require_version("Gtk", "4.0")
-
-from gi.repository import Gdk, Gio, GObject, Gtk, Pango
+from gi_lazy import Gdk, Gio, GObject, Gtk, Pango  # desktop-only, loaded on first use (#961)
 
 import playlist_control
 import room_events
 import secrets
 import queue_metadata
 import queue_row_accessibility
-from cast_widgets import fmt_time
+from castctl import fmt_time
 
 
-class QueueItem(GObject.Object):
-    """Stable queue identity retained by the recycled GTK model."""
+_QUEUE_ITEM = None
 
-    __gtype_name__ = "SmoothCastQueueItem"
-    path = GObject.Property(type=str)
-    current = GObject.Property(type=bool, default=False)
+
+def queue_item_class():
+    """Build the GObject queue identity on first use so this module imports without PyGObject."""
+    global _QUEUE_ITEM
+    if _QUEUE_ITEM is None:
+        class QueueItem(GObject.Object):
+            """Stable queue identity retained by the recycled GTK model."""
+
+            __gtype_name__ = "SmoothCastQueueItem"
+            path = GObject.Property(type=str)
+            current = GObject.Property(type=bool, default=False)
+
+        _QUEUE_ITEM = QueueItem
+    return _QUEUE_ITEM
+
+
+def __getattr__(name: str):
+    if name == "QueueItem":
+        return queue_item_class()
+    raise AttributeError(name)
 
 
 class QueueRowController:
@@ -66,7 +77,7 @@ class QueueRowController:
 
     def _create_queue_list(self) -> Gtk.ListView:
         w = self.w
-        w.queue_store = Gio.ListStore.new(QueueItem)
+        w.queue_store = Gio.ListStore.new(queue_item_class())
         w.queue_filter = Gtk.CustomFilter.new(w._queue_item_matches)
         w.queue_filter_model = Gtk.FilterListModel.new(w.queue_store, w.queue_filter)
         w.queue_selection = Gtk.SingleSelection.new(w.queue_filter_model)
@@ -113,12 +124,12 @@ class QueueRowController:
             if w.busy or w._closing:
                 return None
             item = getattr(row, "queue_item", None)
-            return (Gdk.ContentProvider.new_for_value(GObject.Value(QueueItem, item))
+            return (Gdk.ContentProvider.new_for_value(GObject.Value(queue_item_class(), item))
                     if item is not None else None)
 
         drag.connect("prepare", prepare_drag)
         handle.add_controller(drag)
-        drop = Gtk.DropTarget.new(QueueItem, Gdk.DragAction.MOVE)
+        drop = Gtk.DropTarget.new(queue_item_class(), Gdk.DragAction.MOVE)
         drop.connect("drop", lambda d, source, x, y: w._drop_queue_row(
             d, source, x, y, row.get_height(), getattr(row, "queue_item", None)))
         row.add_controller(drop)

@@ -73,6 +73,7 @@ class _Entry:
     next_retry: float = 0.0
     last_error: str = ""
     stuck_attempts: int = 0
+    tick_inflight: bool = False
     start_timeout: float = 10.0
     # True while an abandoned start() is still running on its helper thread; a
     # restart is held back until it finishes and has been stopped (#2815).
@@ -233,31 +234,39 @@ class Supervisor:
         touches only its own state), so N hung probes cost the slowest one, not
         the sum, and one hung service cannot starve the others' health checks.
         """
-        items = list(self._services.items())
-        if len(items) <= 1:
-            for name, entry in items:
-                self._tick_one(name, entry)
+        items = [(n, e) for n, e in self._services.items() if not e.tick_inflight]
+        if not items:
             return self.states()
         scope = task_runtime.shared().scope()
         pending = []
+        budget = 1.0
         for name, entry in items:
+            entry.tick_inflight = True
+            # Worst bounded path: probe + retire (stop) + a bounded start.
+            budget = max(budget, entry.graceful + 2 * entry.hard + max(entry.start_timeout, 0.0) + 1.0)
+
             def run(n=name, e=entry) -> None:
                 try:
                     self._tick_one(n, e)
                 except Exception as exc:  # noqa: BLE001 - one entry must never break the tick
                     e.last_error = f"tick failed: {type(exc).__name__}"[:200]
+
             fin = threading.Event()
 
-            def job(r=run, f=fin) -> None:
+            def job(r=run, f=fin, e=entry) -> None:
                 try:
                     r()
                 finally:
+                    e.tick_inflight = False
                     f.set()
 
             _spawn(f"tick-{name}", job, scope)
             pending.append(fin)
+        deadline = time.monotonic() + budget
         for fin in pending:
-            fin.wait()
+            # An entry whose service wedges past its budget (e.g. an unbounded
+            # start) is skipped by later ticks until it returns; never hold the ticker.
+            fin.wait(max(0.0, deadline - time.monotonic()))
         scope.cancel()
         return self.states()
 

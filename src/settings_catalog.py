@@ -344,6 +344,20 @@ HOST_CONTROLS: dict[str, HostControl] = {
         "kind": "boolean", "default": True,
         "apply_timing": "Applies after a room restart.",
     },
+    "mesh_remote_acquisition": {
+        "group": "Shared room",
+        "title": "Use other rooms' workers to fetch links",
+        "description": "Lets this room hand authorised link downloads to trusted mesh peers.",
+        "kind": "boolean", "web_only": True, "default": True,
+        "apply_timing": "Applies to the next acquisition.",
+    },
+    "mesh_accept_acquisition": {
+        "group": "Shared room",
+        "title": "Fetch links for other rooms",
+        "description": "Lets trusted mesh peers use this computer's isolated worker to fetch authorised links.",
+        "kind": "boolean", "web_only": True, "default": True,
+        "apply_timing": "Applies to the next acquisition.",
+    },
     "idle_join_slate": {
         "group": "Shared room",
         "title": "Show join code on the TV when idle",
@@ -391,6 +405,28 @@ HOST_CONTROLS: dict[str, HostControl] = {
                        "and switch only when playback is safe.",
         "kind": "boolean", "default": False,
         "apply_timing": "Applies to the next scheduled update.",
+    },
+    "lower_ffmpeg_priority": {
+        "group": "Picture and delivery",
+        "title": "Run FFmpeg at lower priority",
+        "description": "On by default. Keeps the computer responsive while converting video.",
+        "kind": "boolean", "web_only": True, "default": True,
+        "apply_timing": "Applies to the next encoder start.",
+    },
+    "cache_cap_mb": {
+        "group": "Picture and delivery",
+        "title": "Conversion scratch limit (MB)",
+        "description": "Largest scratch space one DLNA conversion may use. 0 means unlimited.",
+        "kind": "number", "web_only": True, "default": 8192,
+        "min": 0.0, "max": 1000000.0, "step": 256.0, "integer": True,
+        "apply_timing": "Applies to the next conversion.",
+    },
+    "jank_watchdog": {
+        "group": "Playback alerts",
+        "title": "Log interface stalls",
+        "description": "Off by default. Records when the main loop stalls, for diagnostics bundles.",
+        "kind": "boolean", "web_only": True, "default": False,
+        "apply_timing": "Applies on the next launch.",
     },
 }
 

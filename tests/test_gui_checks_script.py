@@ -189,3 +189,12 @@ def test_upload_recovery_smoke_checks_pass_headless(tmp_path):
     results = gui_checks.upload_recovery_smoke_checks(tmp_path)
     assert len(results) == 2
     assert all(ok for _scenario, _name, ok, _detail in results), results
+
+
+def test_headless_scenarios_run_from_the_cli_without_xvfb(monkeypatch, capsys):
+    monkeypatch.delenv("SMOOTHCAST_TEST_CONTEXT", raising=False)
+    monkeypatch.setattr(gui_checks.shutil, "which", lambda name: None)  # no Xvfb at all
+    assert gui_checks.main(["subtitle-smoke", "upload-recovery-smoke"]) == 0
+    out = capsys.readouterr().out
+    assert "[subtitle-smoke] ok (2 checks)" in out
+    assert "[upload-recovery-smoke] ok (2 checks)" in out

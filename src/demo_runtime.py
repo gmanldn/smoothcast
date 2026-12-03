@@ -15,7 +15,6 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 import importlib.util
 import json
-import os
 from pathlib import Path
 import secrets
 import store
@@ -78,10 +77,8 @@ def demo_runtime(parent: Path | None = None, *, run: Callable[..., object] | Non
                 raise RuntimeError("demo receiver must be loopback-only")
             _register_target(session, receiver.host, receiver.port)
             token = secrets.token_hex(32)
-            fd = os.open(session.runtime_dir / ".smoothcast-demo-token",
-                         os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-            with os.fdopen(fd, "w", encoding="ascii") as marker:
-                marker.write(token)
+            store.replace_bytes(session.runtime_dir / ".smoothcast-demo-token",
+                                token.encode("ascii"), mode=0o600)
             yield DemoRuntime(session, receiver.host, receiver.port, tuple(media), token)
         finally:
             receiver.stop()

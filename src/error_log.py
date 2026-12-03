@@ -19,6 +19,7 @@ from types import TracebackType
 from typing import Optional
 
 import command_trace
+import store
 import log_jsonl
 
 ExceptionDetails = tuple[type[BaseException], BaseException, TracebackType | None]
@@ -92,16 +93,9 @@ class ErrorLog:
 
     def _persist(self) -> None:
         """Atomically compact the recent tail (also used for clear)."""
-        tmp = self._path.with_name(self._path.name + ".tmp")
-        try:
-            with tmp.open("w", encoding="utf-8", newline="\n") as fh:
-                for line in self._lines:
-                    fh.write(line + "\n")
-            tmp.replace(self._path)
-            self._disk_size = self._retained_bytes
-        finally:
-            # Atomic replacement never leaves a stale partial temporary file.
-            tmp.unlink(missing_ok=True)
+        payload = "".join(line + "\n" for line in self._lines).encode("utf-8")
+        store.replace_bytes(self._path, payload, durable=False)
+        self._disk_size = self._retained_bytes
 
     def _append(self, entry: str) -> None:
         """One append per error; only compact after exceeding the byte limit."""
