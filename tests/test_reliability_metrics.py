@@ -5,6 +5,8 @@ from datetime import datetime, timezone
 import json
 from pathlib import Path
 import sys
+
+import pytest
 from types import SimpleNamespace
 
 import reliability_metrics as metrics
@@ -251,3 +253,170 @@ def test_dashboard_summary_reports_success_rate(tmp_path):
             outcome, now=11.0)
         metrics.append(summary, path, now=wall + i)
     assert metrics.dashboard_summary(path, now=wall + 10)["success_rate"] == 0.5
+
+
+# --- seek latency (#206) -------------------------------------------------
+
+def _seek_owner(*, external=False, now=0.0):
+    owner = SimpleNamespace(_active_metrics=metrics.SessionMetrics("cast", started=now),
+                            external=external)
+    return owner
+
+
+def _samples(owner):
+    return owner._active_metrics.finish("completed", now=100.0)["seek_latency_ms"]
+
+
+def _pending(owner):
+    return owner._active_metrics._seek_started is not None
+
+
+def test_seek_confirmed_by_playing_near_target():
+    owner = _seek_owner()
+    metrics.begin_seek(owner, 60.0, now=10.0)
+    metrics.confirm_seek(owner, "PLAYING", {"current_time": 60.5}, now=10.4)
+    assert _samples(owner) == [pytest.approx(400.0)]
+    assert not _pending(owner)
+    metrics.confirm_seek(owner, "PLAYING", {"current_time": 60.9}, now=10.8)
+    assert _samples(owner) == [pytest.approx(400.0)]
+
+
+def test_seek_ignores_unconfirmed_observations_and_stays_pending():
+    owner = _seek_owner()
+    metrics.begin_seek(owner, 60.0, now=10.0)
+    near = {"current_time": 60.2}
+    for state, info in (("BUFFERING", near), ("PAUSED", near), ("PLAYING", {"current_time": 5.0}),
+                        ("PLAYING", {}), ("PLAYING", {"current_time": float("nan")}),
+                        ("PLAYING", {"current_time": True}), ("PLAYING", {"current_time": "60"}),
+                        ("PLAYING", None)):
+        metrics.confirm_seek(owner, state, info, now=10.5)
+        assert _samples(owner) == []
+        assert _pending(owner)
+    owner.external = True
+    metrics.confirm_seek(owner, "PLAYING", near, now=10.5)
+    assert _samples(owner) == []
+
+
+def test_second_seek_overwrites_the_first():
+    owner = _seek_owner()
+    metrics.begin_seek(owner, 60.0, now=10.0)
+    metrics.begin_seek(owner, 20.0, now=12.0)
+    metrics.confirm_seek(owner, "PLAYING", {"current_time": 60.0}, now=12.1)
+    assert _samples(owner) == []
+    metrics.confirm_seek(owner, "PLAYING", {"current_time": 20.3}, now=12.25)
+    assert _samples(owner) == [pytest.approx(250.0)]
+
+
+def test_seek_cancel_timeout_pause_and_finish_leave_no_sample():
+    owner = _seek_owner()
+    metrics.begin_seek(owner, 60.0, now=10.0)
+    metrics.cancel_seek(owner)
+    metrics.confirm_seek(owner, "PLAYING", {"current_time": 60.1}, now=10.2)
+    assert _samples(owner) == []
+    metrics.begin_seek(owner, 60.0, now=10.0)
+    metrics.confirm_seek(owner, "PLAYING", {"current_time": 75.0}, now=25.5)
+    assert not _pending(owner)
+    metrics.confirm_seek(owner, "PLAYING", {"current_time": 75.0}, now=25.6)
+    assert _samples(owner) == []
+    metrics.begin_seek(owner, 60.0, now=30.0)
+    metrics.observe(owner, "PAUSED")
+    assert not _pending(owner)
+    metrics.begin_seek(owner, 60.0, now=30.0)
+    stored = []
+    metrics.finish_active(owner, "stopped", lambda work, **_kw: stored.append(work))
+    assert owner._active_metrics is None
+    metrics.confirm_seek(owner, "PLAYING", {"current_time": 60.0}, now=30.1)
+
+
+def test_seek_helpers_are_noops_without_active_metrics():
+    owner = SimpleNamespace(_active_metrics=None, external=False)
+    metrics.begin_seek(owner, 5.0, now=1.0)
+    metrics.confirm_seek(owner, "PLAYING", {"current_time": 5.0}, now=1.1)
+    metrics.cancel_seek(owner)
+    metrics.begin_seek(SimpleNamespace(), 5.0)
+    assert owner._active_metrics is None
+
+
+def test_only_last_twenty_seek_samples_are_kept_and_target_is_not_serialized():
+    owner = _seek_owner()
+    for i in range(25):
+        metrics.begin_seek(owner, 10.0, now=float(i * 10))
+        metrics.confirm_seek(owner, "PLAYING", {"current_time": 10.0}, now=i * 10 + 0.001 * (i + 1))
+    samples = _samples(owner)
+    assert len(samples) == 20
+    assert samples[-1] == pytest.approx(25.0)
+    summary = owner._active_metrics.finish("completed", now=300.0)
+    assert "_seek_target" not in summary and "seek_target" not in summary
+    assert metrics._safe_summary(json.loads(json.dumps(summary)))["seek_latency_ms"] == samples
+
+
+def test_seek_to_times_only_in_place_seeks_and_failure_cancels(monkeypatch):
+    from test_transport_serialization import fixture, run_job
+    for mode, restart in (("direct", False), ("dlna", False), ("transcode", True)):
+        window, jobs, cast, dlna = fixture(mode)
+        cast.is_seekable.return_value = mode == "direct"
+        window._active_metrics = metrics.SessionMetrics("cast", started=0.0)
+        window.seek_to.__func__.__globals__["reliability_metrics"] = metrics
+        window.seek_to(30)
+        assert _pending(window) is (not restart), mode
+        if restart:
+            continue
+        run_job(jobs)
+        assert _pending(window)  # success keeps waiting for the PLAYING poll
+        (cast.seek if mode == "direct" else dlna.seek).side_effect = RuntimeError("boom")
+        window.seek_to(40)
+        assert _pending(window)
+        run_job(jobs)
+        assert not _pending(window)
+    window, jobs, cast, _ = fixture("direct")
+    window._active_metrics = metrics.SessionMetrics("cast", started=0.0)
+    window.seek_to.__func__.__globals__["reliability_metrics"] = metrics
+    cast.seek.return_value = (False, "nope")
+    window.seek_to(30)
+    run_job(jobs)
+    assert not _pending(window)
+    window.busy = True
+    metrics.begin_seek(window, 5.0, now=1.0)
+    window.seek_to(50)
+    assert window._active_metrics._seek_target == 5.0  # busy seek did not touch timing
+
+
+def test_discovery_poll_confirms_exactly_once():
+    from test_discovery_controller import make
+    ctl, w, _log, _ran, _q = make()
+    glb = type(ctl)._poll_done.__globals__
+    glb["reliability_metrics"] = metrics
+    glb["castctl"] = SimpleNamespace(
+        player_state=lambda info: (info or {}).get("player_state", "UNKNOWN"),
+        volume_percent=lambda info: None, volume_muted=lambda info: False)
+    glb["state_labels"] = SimpleNamespace(
+        present=lambda s: SimpleNamespace(short=s.lower()))
+    calls = []
+    real = metrics.confirm_seek
+    glb["reliability_metrics"] = SimpleNamespace(
+        observe=metrics.observe,
+        confirm_seek=lambda *a, **k: calls.append(a[1]) or real(*a, **k))
+    w._active_metrics = metrics.SessionMetrics("cast")
+    w.external = False
+    w.busy = False
+    w._refresh_controls = lambda: None
+    w._poll_misses = 0
+    w._volume_user_ts = 0.0
+    w._syncing = False
+    w.tracker = SimpleNamespace(set_state=lambda playing: None)
+    w.session = None
+    w._url_cast_url = None
+    w.volume_scale = SimpleNamespace(set_value=lambda v: None)
+    w.mute_button = SimpleNamespace(set_active=lambda v: None)
+    w._apply_volume_icon = lambda: None
+    w._detect_external = lambda: None
+    w._maybe_finished = lambda: None
+    w._join_slate_observe = lambda info: None
+    w._update_header_subtitle = lambda: None
+    del w._poll_done  # use the real controller method below
+    metrics.begin_seek(w, 30.0)
+    ctl._poll_done({"player_state": "PLAYING", "current_time": 30.5})
+    assert calls == ["PLAYING"]
+    assert len(w._active_metrics._seek_latency_ms) == 1
+    ctl._poll_done({"player_state": "PLAYING", "current_time": 31.5})
+    assert len(w._active_metrics._seek_latency_ms) == 1
