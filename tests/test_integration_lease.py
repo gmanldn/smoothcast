@@ -84,3 +84,70 @@ def test_pressure_skips_on_low_memory_high_load_or_disk(tmp_path):
     assert "CPU" in q.pressure(str(ok_mem), busy, big)
     assert "disk" in q.pressure(str(ok_mem), calm, small)
     assert q.pressure(str(tmp_path / "missing"), calm, big) == ""  # no probe, no false alarm
+
+@pytest.mark.parametrize("loss_at, expected_pushes", [(1, 0), (2, 0), (3, 1)])
+def test_integration_fences_each_mutation(monkeypatch, loss_at, expected_pushes):
+    base, head, candidate = "a" * 40, "b" * 40, "c" * 40
+    branch = "sc/issue-42-work"
+    current = [head]
+    calls, pushes, merges = [], [], []
+
+    def renew(holder):
+        calls.append(holder)
+        return len(calls) != loss_at
+
+    def git(*args):
+        if args[0] == "push":
+            pushes.append(args)
+            current[0] = candidate
+        return head if args[0] == "rev-parse" else ""
+
+    monkeypatch.setattr(q, "lease_acquire", renew)
+    monkeypatch.setattr(q, "inspect", lambda n: {"headRefName": branch, "headRefOid": current[0]})
+    monkeypatch.setattr(q, "refresh", lambda: base)
+    monkeypatch.setattr(q, "git", git)
+    monkeypatch.setattr(q, "prepare", lambda *args: candidate)
+    monkeypatch.setattr(q, "gh", lambda *args: merges.append(args))
+    with pytest.raises(q.LeaseLost):
+        q.integrate(42, True, "host-a:1")
+    assert len(pushes) == expected_pushes
+    assert not merges
+    assert calls == ["host-a:1"] * loss_at
+
+
+def test_dry_run_never_acquires_lease(monkeypatch):
+    head = "b" * 40
+    monkeypatch.setattr(q, "lease_acquire", lambda h: pytest.fail("dry run acquired lease"))
+    monkeypatch.setattr(q, "inspect", lambda n: {"headRefName": "sc/issue-42-work", "headRefOid": head})
+    monkeypatch.setattr(q, "refresh", lambda: "a" * 40)
+    monkeypatch.setattr(q, "git", lambda *args: head)
+    monkeypatch.setattr(q, "prepare", lambda *args: "c" * 40)
+    assert q.integrate(42, False)
+
+
+def test_sweep_stops_on_lost_lease(monkeypatch):
+    monkeypatch.setattr(q, "gh", lambda *args: '[{"number": 1}, {"number": 2}]')
+    monkeypatch.setattr(q, "pressure", lambda: "")
+    seen = []
+    def integrate(number, apply, holder):
+        seen.append(number)
+        raise q.LeaseLost("lost")
+    monkeypatch.setattr(q, "integrate", integrate)
+    with pytest.raises(q.LeaseLost):
+        q.sweep(True, 20, "host")
+    assert seen == [1]
+
+
+def test_sweep_rechecks_pressure_between_prs(monkeypatch):
+    monkeypatch.setattr(q, "gh", lambda *args: '[{"number": 1}, {"number": 2}]')
+    reasons = iter(("", "CPU load is high"))
+    monkeypatch.setattr(q, "pressure", lambda: next(reasons))
+    seen = []
+    monkeypatch.setattr(q, "integrate", lambda number, apply, holder: seen.append(number) or True)
+    assert q.sweep(True, 20, "host")
+    assert seen == [1]
+
+
+def test_pressure_without_getloadavg_is_portable(monkeypatch, tmp_path):
+    monkeypatch.delattr(q.os, "getloadavg", raising=False)
+    assert q.pressure(str(tmp_path / "missing"), disk=lambda p: type("U", (), {"free": 10 * 1024**3})) == ""
