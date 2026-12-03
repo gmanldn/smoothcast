@@ -57,6 +57,8 @@ in #535 records results.
   playback stops that playback. The MSI authors no custom action that could ask
   first. Deferring to a reboot instead (`MSIRESTARTMANAGERCONTROL=Disable`) was
   not chosen because the install would then not finish in one pass.
+  Owner decision, 3 Dec 2026: a bounce is acceptable, because the mesh keeps the
+  rest of the network up while this node restarts; the one-pass behaviour stays.
 - **Uninstall** removes only application files, the Start Menu shortcut and the
   product registration. Uninstalling twice reports that the product is not
   installed instead of failing partway.
