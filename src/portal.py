@@ -44,6 +44,7 @@ import task_runtime
 import peer_discovery
 import portal_room
 import portal_host_receivers
+import portal_live_poster
 import portal_room_access
 import activity_feed
 import room_activity
@@ -2885,6 +2886,7 @@ __SC_ROOM_GLANCE__
 <section id="playback" aria-labelledby="playbackHeading">
 <div class="room-heading"><h2 id="playbackHeading" tabindex="-1">Now Playing</h2><span id="state" class="muted">—</span></div>
 <p id="recoveryBanner" role="status" aria-live="polite" hidden></p><p id="title" class="big">Nothing playing</p><p id="idleHint" class="field-hint">Nothing is playing yet. Choose something under Find something to play.</p><p id="nowDetails" class="muted" hidden></p><p id="receiver">Playing on: —</p>
+<figure id="livePoster" hidden></figure>__SC_LIVE_POSTER__
 <div class="np-timeline">
 <div class="row np-time-labels"><span id="elapsed">0:00</span><span id="duration">—</span></div>
 <progress id="progress" max="1" value="0" aria-label="Playback progress"></progress>
@@ -4043,6 +4045,7 @@ function applyStatus(d){
   if(!acceptRoomSnapshot(d))return true;
     const s=d.state||{};
     syncScrubPreview(s);
+    window.scLivePoster&&window.scLivePoster.update(s,csrf,clientHeaders);
     // Queue and contribution progress are independent of pending transport commands.
     // Do not discard their SSE snapshots while a control is awaiting acknowledgement.
     renderSharedQueue(s);renderRoomTransfers(s);renderLibraryCopies(s);renderLinkJobs(s);
@@ -6239,6 +6242,7 @@ function syncMediaSession(s){
 _HTML = (_HTML.replace("/*TOKENS*/", design_tokens.css() + ui_tokens.web_css())
          .replace("__SC_SETTINGS_CATALOG__", settings_catalog.web_overview_html() + magnet_sources.panel_html()
                   + portal_room_access.panel_html() + portal_host_receivers.panel_html())
+         .replace("__SC_LIVE_POSTER__", portal_live_poster.panel_html())
          .replace("__SC_ROOM_NAV__", ui_tokens.web_room_nav_html())
          .replace("__SC_ROOM_GLANCE__", ui_tokens.web_glance_html())
          .replace("__SC_TAGLINE__", smoothcast_assets.TAGLINE)

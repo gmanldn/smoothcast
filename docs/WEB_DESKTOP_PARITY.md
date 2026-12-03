@@ -28,7 +28,7 @@ name the tracking issue. Browser controls are named by `#id` or by the
 | Chapters | `src/cast_ui.py::_build_chapters_menu` | `#chapterJump` | present |
 | Queue / Up Next | `src/cast_ui.py::queue_list` | `#queuePanel` `#queue` | present |
 | Target selection | `src/cast_ui.py::_build_device_card` | `#homeChooseScreen` `#localLivePanel` | present |
-| Local preview | `src/cast_ui.py::PreviewScreen()` | none | gap (#635) |
+| Local preview | `src/cast_ui.py::PreviewScreen()` | `#livePoster` `#scrubPreview` | present |
 | Host settings and display name | `src/preferences_ui.py` | `#advancedPanel` `#displayName` | present |
 | Find and link acquisition | `src/link_acquisition.py` | `#findPanel` | present |
 | Room activity and mesh health | `src/cast_control.py::_reload_services` | `#meshPanel` `#localLivePanel` | present |
@@ -59,7 +59,13 @@ control. The gap list is empty when the web UI can replace the native window.
   for them (#635).
 - Audio processing is a shared on/off preference (`#musicAutogain`) with no live
   meter or per-band control; the desktop meters stay host-side (#635).
-- Local preview stays desktop-only: the browser must not mirror the host screen.
+- Local preview: the Now Playing card shows a live poster (`#livePoster`,
+  `src/portal_live_poster.py`), the real frame at the current playback position,
+  refreshed about every five seconds while playing and exact when paused, from the
+  room's bounded scrub-frame cache (`/api/preview`, #2071). It is decoded from the
+  cast source, never a capture of the host screen, and stops fetching when the tab is
+  hidden, the card is off screen or another pane is open. The desktop slate only
+  drew the title, so the browser now shows more than the native preview (#635).
 - Every desktop Preferences row is present in the browser Settings pane: the host
   session changes the browser-safe ones through the fenced `/api/settings` route
   (`settings_catalog.HOST_CONTROLS`, rendered under the same Playback /

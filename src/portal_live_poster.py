@@ -42,55 +42,58 @@ SCRIPT = r"""
 (function(){
 "use strict";
 const REFRESH=__REFRESH__,MIN_GAP=__MIN_GAP__,MAX_BACKOFF=__MAX_BACKOFF__,TIMEOUT=5000,MAX_BYTES=262144;
-const fig=document.createElement("figure");
-fig.id="livePoster";fig.hidden=true;fig.dataset.empty="";
+// The page normally carries <figure id="livePoster" hidden> above the timeline; adopt it,
+// or build one, then mount it there on the first snapshot.
+const fig=document.getElementById("livePoster")||document.createElement("figure");
+fig.id="livePoster";fig.hidden=true;fig.dataset.empty="";fig.replaceChildren();
 fig.setAttribute("role","img");fig.setAttribute("aria-label","Current video frame");
 const layers=[document.createElement("canvas"),document.createElement("canvas")];
 const caption=document.createElement("figcaption");
 layers.forEach(c=>{c.setAttribute("aria-hidden","true");fig.appendChild(c)});fig.appendChild(caption);
-let token=null,csrf=null,headers={},snap=null,shown=null,lastAt=-Infinity,flight=null,timer=null,
+let observed=false,token=null,csrf=null,headers={},snap=null,shown=null,lastAt=-Infinity,flight=null,timer=null,
     failures=0,front=0,inView=true;
-function mount(){
+function lpMount(){
   const card=document.getElementById("playback"),line=card&&card.querySelector(".np-timeline");
   if(!line)return false;
   if(fig.parentNode!==card)card.insertBefore(fig,line);
+  observed=true;
   if("IntersectionObserver" in window){
-    new IntersectionObserver(e=>{inView=e.some(x=>x.isIntersecting);schedule()}).observe(fig);
+    new IntersectionObserver(e=>{inView=e.some(x=>x.isIntersecting);lpSchedule()}).observe(fig);
   }
   return true;
 }
-function clock(s){s=Math.floor(Math.max(0,s));const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60;
+function lpClock(s){s=Math.floor(Math.max(0,s));const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60;
   return h?h+":"+String(m).padStart(2,"0")+":"+String(x).padStart(2,"0"):m+":"+String(x).padStart(2,"0")}
-function position(now){
+function lpPosition(now){
   if(!snap)return null;
   const p=snap.playing?snap.position+(now-snap.at)/1000:snap.position;
   return Math.max(0,Number.isFinite(snap.duration)?Math.min(p,snap.duration):p);
 }
-function visible(){
+function lpVisible(){
   const dash=document.getElementById("dashboard"),blade=dash&&dash.dataset.roomBlade;
   return !!(token&&csrf&&snap&&!fig.hidden&&!document.hidden&&inView&&(!blade||blade==="homePanel"));
 }
-function dueIn(now){
+function lpDueIn(now){
   if(failures)return Math.max(0,lastAt+Math.min(MAX_BACKOFF,1500*failures)-now);
   const gap=Math.max(0,lastAt+MIN_GAP-now);
   if(shown===null)return gap;
   if(snap.playing)return Math.max(gap,lastAt+REFRESH-now);
-  return Math.abs(position(now)-shown)>1.5?gap:null; // paused: only after a seek
+  return Math.abs(lpPosition(now)-shown)>1.5?gap:null; // paused: only after a seek
 }
-function schedule(){
-  if(timer!==null||flight||!visible())return;
-  const wait=dueIn(performance.now());
+function lpSchedule(){
+  if(timer!==null||flight||!lpVisible())return;
+  const wait=lpDueIn(performance.now());
   if(wait===null)return;
-  timer=setTimeout(()=>{timer=null;void fetchFrame()},wait);
+  timer=setTimeout(()=>{timer=null;void lpFetchFrame()},wait);
 }
-function reset(){
+function lpReset(){
   clearTimeout(timer);timer=null;if(flight)flight.abort();flight=null;
   shown=null;failures=0;lastAt=-Infinity;fig.dataset.empty="";delete fig.dataset.paused;
   layers.forEach(c=>{c.classList.remove("on");c.width=c.height=0});
 }
-async function fetchFrame(){
-  if(!visible()||flight)return;
-  const now=performance.now(),wanted=position(now),exact=!snap.playing,tk=token,session=csrf;
+async function lpFetchFrame(){
+  if(!lpVisible()||flight)return;
+  const now=performance.now(),wanted=lpPosition(now),exact=!snap.playing,tk=token,session=csrf;
   const controller=new AbortController(),deadline=setTimeout(()=>controller.abort(),TIMEOUT);
   flight=controller;lastAt=now;
   const current=()=>tk===token&&session===csrf&&!controller.signal.aborted;
@@ -112,29 +115,29 @@ async function fetchFrame(){
       back.classList.add("on");layers[front].classList.remove("on");front=1-front;
       shown=stamp;failures=0;delete fig.dataset.empty;
       if(snap.playing)delete fig.dataset.paused;else fig.dataset.paused="";
-      caption.textContent=(snap.playing?"Live":"Paused")+" · "+clock(stamp);
-      fig.setAttribute("aria-label","Video frame at "+clock(stamp));
+      caption.textContent=(snap.playing?"Live":"Paused")+" · "+lpClock(stamp);
+      fig.setAttribute("aria-label","Video frame at "+lpClock(stamp));
     }finally{bitmap.close()}
   }catch(_){if(current())failures++}
-  finally{clearTimeout(deadline);if(flight===controller)flight=null;schedule()}
+  finally{clearTimeout(deadline);if(flight===controller)flight=null;lpSchedule()}
 }
 window.scLivePoster={
   update(s,session,extraHeaders){
-    if(!fig.isConnected&&!mount())return;
+    if(!observed&&!lpMount())return;
     const next=s&&s.can_preview&&typeof s.preview_id==="string"?s.preview_id:null;
-    if(next!==token){reset();token=next}
+    if(next!==token){lpReset();token=next}
     fig.hidden=!next;
     csrf=session||null;headers=extraHeaders||{};
     const p=Number(s&&s.position);
     snap=next&&Number.isFinite(p)?{position:Math.max(0,p),playing:s.state==="PLAYING",
       duration:Number(s.duration),at:performance.now()}:null;
     if(snap&&!snap.playing&&shown!==null&&Math.abs(snap.position-shown)>1.5){clearTimeout(timer);timer=null}
-    schedule();
+    lpSchedule();
   },
   // Read-only view for tests and diagnostics; never used to drive playback.
   _debug(){return {token,shown,failures,inView,flight:!!flight,timer:timer!==null}}
 };
-document.addEventListener("visibilitychange",schedule);
+document.addEventListener("visibilitychange",lpSchedule);
 })();
 """.replace("__REFRESH__", str(REFRESH_PLAYING_MS)).replace(
     "__MIN_GAP__", str(MIN_GAP_MS)).replace("__MAX_BACKOFF__", str(MAX_BACKOFF_MS))
