@@ -5,15 +5,14 @@ from __future__ import annotations
 import os
 import pathlib
 
-import app_supervisor
 import diagnostics
+import lifecycle_core
 import reliability_metrics
 import paths
 import playback_state
 import restart_intent
 import screenshot
 import settings
-import task_runtime
 from cast_lifecycle_actions import LifecycleActionsController
 from castctl import fmt_time
 from config_persistence import flush_config, save_config
@@ -54,80 +53,42 @@ class LifecycleController(LifecycleActionsController):
 
     def _on_close(self, _window) -> bool:
         w = self.w
-        w._closing = True
-        plan = w._shutdown_plan()            # ordered steps, per-step deadlines, 1 s budget (#465)
-        plan.run("ui_timers", w._stop_ui_timers)
-        plan.run("metrics", lambda: reliability_metrics.finish_active(w, "interrupted", Async.run))
-        plan.run("background_work", lambda: (
-            getattr(w, "_cancel_music_import", lambda: None)(), w._cancel_queue_prewarm()))
-        plan.run("join_slate", getattr(w, "_join_slate_clear_now", bool), deadline=0.4, threaded=True)
-        plan.run("sc_core", w._stop_sc_core, deadline=0.4, threaded=True)
-        # The portal stop blocks on the mesh goodbye and a 3 s bounded server
-        # stop. Run it off the main loop: a non-threaded step cannot be
-        # preempted by its deadline, so an inline stop wedges the GTK main loop
-        # and the window manager reports "not responding" (#1849). The portal
-        # activity timer is already removed by the ui_timers step above, so this
-        # step no longer performs any GLib call off-thread.
-        plan.run("portal", w._stop_portal, deadline=1.5, threaded=True)
-        plan.run("house_services", w._stop_house_services, deadline=0.4, threaded=True)
-        plan.run("supervisor", lambda: app_supervisor.shutdown(w), deadline=0.5, threaded=True)
 
-        def receiver_watch() -> None:
-            watch = getattr(w, "_cast_status_watch", None)
-            if watch is not None:
-                watch.close()
-            if w._dlna_cancel is not None:
-                w._dlna_cancel.set()
-        plan.run("receiver_watch", receiver_watch)
-        if w._cast_starting:
-            # Closing a GtkApplication while Async.run's daemon worker is
-            # still running can terminate that worker before GLib.idle_add
-            # delivers cleanup. Hide the window, but keep its application
-            # main loop alive until the cast callback finishes. This never
-            # opens or raises a GUI window during tests.
-            if not w._closing_hold:
-                app = w.get_application()
-                if app is not None:
-                    app.hold()
-                    w._closing_hold = True
-                w.set_visible(False)
-            return True
-        plan.run("media", lambda: (w._stop_monitor(), w._unload_local_video()))
+        def hold_for_cast_start() -> None:
+            # Closing a GtkApplication while Async.run's daemon worker is still
+            # running can terminate it before GLib.idle_add delivers cleanup.
+            # Hide the window, keep the main loop alive until the cast callback
+            # finishes. Never opens or raises a GUI window during tests.
+            app = w.get_application()
+            if app is not None:
+                app.hold()
+                w._closing_hold = True
+            w.set_visible(False)
 
-        def save_settings() -> None:
-            # Save the last *actual* normal allocation, not GTK's default size.
-            # Fullscreen/maximised allocations are never persisted as preferences.
+        def save_window_state() -> None:
+            # Save the last *actual* normal allocation, not GTK's default size;
+            # fullscreen/maximised allocations are never persisted.
             w._remember_normal_geometry()
             width, height = w._last_normal_size
             if width > 0 and height > 0:
                 w.cfg["window_width"] = width
                 w.cfg["window_height"] = height
-            save_config(w.cfg)
-            flush_config()
-        plan.run("settings", save_settings)
-        # DLNA's local HTTP server is process-owned; unlike Chromecast's HLS
-        # keep-streaming path it cannot survive closing this application.
-        def bounce_granted() -> bool:
+
+        def bounce_granted() -> bool:  # bounce handoff, one use (#626)
             try:
                 return bool(restart_intent.grant(paths.cache_dir(), os.getpid()))
             except Exception:  # noqa: BLE001 - unreadable intent means a normal stop
                 return False
 
-        keep = bool(w.cfg["keep_streaming"]) or (
-            w.session is not None and w.session.mode in ("direct", "transcode")
-            and bounce_granted())   # bounce handoff, one use (#626)
-        if w.session is not None and (not keep or w.session.mode == "dlna"):
-            session, w.session = w.session, None
-            device = w._device()
-            runtime = task_runtime.shared()
-            runtime.spawn_daemon(
-                "cast-session-stop", runtime.scope(),
-                lambda _scope: session.stop(device),
-                thread_name="smoothcast-cast-session-stop", daemon=False,
-                run_after_cancel=True)
-        plan.run("activity", _record_activity_shutdown)
-        w._finish_shutdown()
-        return False
+        ports = lifecycle_core.ShutdownPorts(
+            confirm=lifecycle_core.allow_confirm,   # closing the window means stop (unchanged)
+            save_config=save_config, flush_config=flush_config,
+            finish_metrics=lambda host: reliability_metrics.finish_active(host, "interrupted", Async.run),
+            record_activity=_record_activity_shutdown,
+            bounce_granted=bounce_granted,
+            bounce_pending=lifecycle_core.default_bounce_pending)
+        return lifecycle_core.shutdown(w, ports, lifecycle_core.ShutdownView(
+            hold_for_cast_start=hold_for_cast_start, save_window_state=save_window_state))
 
 
     def _finish_delayed_close(self) -> None:
@@ -179,36 +140,11 @@ class LifecycleController(LifecycleActionsController):
     def _flush_stale_state(self) -> None:
         """Clear any leftover state from a previous run so the UI starts clean."""
         w = self.w
-        if w.monitor is not None:
-            try:
-                w.monitor.stop()
-            except Exception:  # noqa: BLE001 - best-effort monitor stop
-                pass
-            w.monitor = None
-
-        w.session = None
-        w.media = None
-        w.device_info = None
-        w.now_playing = None
-        w.selected_index = None
-        w.external = False
-        w.busy = False
-        w._dlna_cancel = None
-        w.poll_busy = False
-        w.scan_busy = False
-        w._scan_again = False
-        w.queue = []
-        w.queue_durations = {}
-        w._preview_generation += 1
-        w._preview_path = None
-        w._preview_position = 0.0
-        w._preview_pending = None
+        lifecycle_core.flush_stale_state(w)
+        # View reset (widgets only); engine state was reset by the core above.
         w._refresh_thumbnail_strip(0.0, visible=False)
         w._unload_local_video()
         w.preview_picture.set_visible(False)
-        w.tracker.clear()
-        w._finished_handled = False
-        w._last_state = "IDLE"
         if w.np_title is not None:
             w.np_title.set_text("Ready to cast")
         if w.np_meta is not None:
@@ -236,12 +172,6 @@ class LifecycleController(LifecycleActionsController):
                 label.set_text("—")
         if hasattr(w, "levels_hint") and w.levels_hint is not None:
             w.levels_hint.set_text("")
-        w._volume_job = None
-        w._volume_target = None
-        w._volume_user_ts = 0.0
-        w._syncing = False
-        w._subs_cache = ("", None)
-        w._hover_time = None
 
 
     def _screenshot(self) -> None:

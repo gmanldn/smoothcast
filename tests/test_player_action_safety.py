@@ -3,6 +3,7 @@
 No GTK display is needed: inspect the exact MainWindow methods for unsafe
 side effects that have previously broken queue navigation and autoplay.
 """
+import pathlib
 import unittest
 
 from gui_source import main_window_methods
@@ -91,7 +92,10 @@ class PlayerActionSafetyTests(unittest.TestCase):
         self.assertIn("session.stop(device, send_stop=False)", cast)
         self.assertLess(cast.index("if self._closing:"), cast.index("self.session = session"))
         self.assertIn("if self._closing:", cast[cast.index("def failed(message):"):])
-        self.assertIn("w._closing = True", self.methods["_on_close"])
+        # _on_close delegates to the GTK-free core, which sets _closing (#3070).
+        self.assertIn("lifecycle_core.shutdown(w", self.methods["_on_close"])
+        core_src = (pathlib.Path(__file__).resolve().parents[1] / "src" / "lifecycle_core.py").read_text()
+        self.assertIn("host._closing = True", core_src)
 
     def test_manual_target_does_not_switch_tv_mid_cast(self):
         # Manual IPv4 entry (Return and Add IP) must obey the same ownership
