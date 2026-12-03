@@ -266,3 +266,75 @@ def test_stuck_retries_are_bounded_and_never_double_start():
     assert fake.starts == 1
     assert fake.stops == 3                  # first attempt + max_restarts retries, then visible STUCK
     fake.release.set()
+
+
+class SlowStart(Fake):
+    def __init__(self, fail_late=False):
+        super().__init__()
+        self.gate = threading.Event()
+        self.fail_late = fail_late
+        self.running = False
+        self.stopped = threading.Event()
+
+    def start(self):
+        self.starts += 1
+        self.gate.wait(5)
+        if self.fail_late:
+            raise RuntimeError("late boom")
+        self.running = True
+
+    def stop(self):
+        self.running = False
+        self.stops += 1
+        self.stopped.set()
+
+
+def test_hung_start_is_bounded_and_late_start_is_stopped():
+    fake = SlowStart()
+    s = sv.Supervisor(clock=lambda: 0.0)
+    s.add("portal", fake, start_timeout=0.1)
+    began = time.monotonic()
+    assert s.start("portal") == sv.FAILED
+    assert time.monotonic() - began < 1.0
+    assert "timed out" in s._services["portal"].last_error
+    fake.gate.set()  # the abandoned start now completes
+    assert fake.stopped.wait(2)
+    assert fake.running is False and fake.stops == 1
+    entry = s._services["portal"]
+    deadline = time.monotonic() + 2
+    while entry.start_inflight and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert entry.late_starts == 1
+
+
+def test_no_second_start_while_abandoned_start_in_flight():
+    now = [0.0]
+    fake = SlowStart()
+    s = sv.Supervisor(clock=lambda: now[0])
+    s.add("portal", fake, start_timeout=0.05)
+    s.start("portal")
+    now[0] = 100.0
+    s.tick()
+    assert s.start("portal") == sv.FAILED
+    assert fake.starts == 1
+    fake.gate.set()
+    assert fake.stopped.wait(2)
+
+
+def test_late_start_that_raises_is_not_stopped():
+    fake = SlowStart(fail_late=True)
+    s = sv.Supervisor()
+    s.add("portal", fake, start_timeout=0.05)
+    assert s.start("portal") == sv.FAILED
+    fake.gate.set()
+    time.sleep(0.2)
+    assert fake.stops == 0
+
+
+def test_fast_start_unaffected_and_unbounded_option():
+    s = sv.Supervisor()
+    s.add("a", Fake(), start_timeout=1.0)
+    s.add("b", Fake(), start_timeout=0)
+    assert s.start("a") == sv.RUNNING and s.start("b") == sv.RUNNING
+    s.add("c", Fake(start_error=ValueError("x")))
+    assert s.start("c") == sv.FAILED
