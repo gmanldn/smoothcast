@@ -263,6 +263,20 @@ class WindowSettings:
 
 
 @dataclass(frozen=True)
+class HistorySettings:
+    """Raw bookmark and watch-history lists; bookmarks/watch_history validate entries."""
+
+    bookmarks: list = field(default_factory=list)
+    watch_history: list = field(default_factory=list)
+
+    @classmethod
+    def from_config(cls, cfg: dict) -> "HistorySettings":
+        marks, history = cfg.get("bookmarks"), cfg.get("watch_history")
+        return cls(bookmarks=marks if isinstance(marks, list) else [],
+                   watch_history=history if isinstance(history, list) else [])
+
+
+@dataclass(frozen=True)
 class Settings:
     update: UpdateSettings
     portal: PortalSettings
@@ -274,6 +288,7 @@ class Settings:
     notifications: NotificationsSettings = NotificationsSettings()
     tracks: TrackSettings = TrackSettings()
     window: WindowSettings = WindowSettings()
+    history: HistorySettings = HistorySettings()
 
     @classmethod
     def from_config(cls, cfg: object) -> "Settings":
@@ -284,4 +299,5 @@ class Settings:
                    room=RoomSettings.from_config(data), targets=TargetSettings.from_config(data),
                    notifications=NotificationsSettings.from_config(data),
                    tracks=TrackSettings.from_config(data),
-                   window=WindowSettings.from_config(data))
+                   window=WindowSettings.from_config(data),
+                   history=HistorySettings.from_config(data))

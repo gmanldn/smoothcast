@@ -19,7 +19,7 @@ KEY = re.compile(r"""\bcfg\.get\(\s*["']([A-Za-z0-9_]+)["']""")
 UNDECLARED = {"verify_updates"}
 
 BASELINE = {
-    "src/bookmark_ui.py": 7,
+    "src/bookmark_ui.py": 0,
     "src/cast_av.py": 5,
     "src/cast_control.py": 0,
     "src/cast_discovery.py": 1,
@@ -27,7 +27,7 @@ BASELINE = {
     "src/cast_path.py": 3,
     "src/cast_portal.py": 1,
     "src/cast_portal_host.py": 1,
-    "src/cast_portal_room.py": 3,
+    "src/cast_portal_room.py": 0,
     "src/cast_retry_ui.py": 4,
     "src/cast_session.py": 4,
     "src/cast_session_controls.py": 1,
