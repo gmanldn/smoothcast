@@ -998,13 +998,17 @@ assert.equal(q.children[0],first);assert.equal(first.children[2].value,60);
 assert.equal(first.children[1].firstChild.textContent,"Uploading 60%");
 renderRoomTransfers({room_transfers:[b]});
 assert.equal(q.children[0],second);assert.equal(q.children.length,1);assert.equal(made,count);
-// An optimistic local row shows at once and is replaced by the server row of the same name.
+// An optimistic local row shows at once and is replaced by the server row with the same public transfer id (#1812).
+const cid="c".repeat(24);
 setLocalUploads([{name:"Local.mp4",size:50}]);
 assert.equal(q.children.length,2);assert.equal(q.children[1].children[1].firstChild.textContent,"Waiting");
-localUploadProgress("transfer",25,50,"");
+localUploadProgress("transfer",25,50,"",cid);
 assert.equal(q.children[1].children[1].firstChild.textContent,"Uploading 50%");
-renderRoomTransfers({room_transfers:[b,{...a,id:"c",title:"Local.mp4",size:50,received:30}]});
+renderRoomTransfers({room_transfers:[b,{...a,id:cid,title:"Local.mp4",size:50,received:30}]});
 assert.equal(q.children.length,2);
+// A same-named server row with a different id is another upload: both rows stay.
+renderRoomTransfers({room_transfers:[b,{...a,id:"d".repeat(24),title:"Local.mp4",size:50,received:30}]});
+assert.equal(q.children.length,3);
 // Now-playing row is pinned first with its own chip.
 renderRoomTransfers({room_transfers:[],active:true,title:"Playing film",state:"BUFFERING",receiver:"TV"});
 assert.equal(q.children[0].children[1].firstChild.textContent,"Buffering");

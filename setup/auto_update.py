@@ -1197,6 +1197,7 @@ def warm_bytecode(installed: Path, tip: str, *, cache_root: Path | None = None,
 def prepare_generation(installed: Path, stage: Path, tip: str, *, log=print) -> bool:
     """Export the immutable release without changing the active reference."""
     import managed_activation
+    import managed_fetch
     import managed_generations
     import managed_source
 
@@ -1205,6 +1206,19 @@ def prepare_generation(installed: Path, stage: Path, tip: str, *, log=print) -> 
     try:
         if release.exists() or release.is_symlink():
             managed_activation.verify_release(installed, tip)
+        elif managed_fetch.is_archive_stage(Path(stage)):
+            # An HTTPS archive stage has no Git history: its marker names the commit
+            # and GitHub's committer date, and the tree was already unpacked through
+            # the bounded archive gate (#1695), so stage it directly (#2834).
+            managed_fetch.verify_stage(Path(stage), tip)
+            lines = (Path(stage) / managed_fetch.MARKER).read_text(encoding="utf-8").splitlines()
+            entries, reason = _tree_manifest(Path(stage))
+            if reason or not entries:
+                raise managed_source.SourceError(f"archive stage is {reason or 'empty'}")
+            managed_source.require_free_space(installed, entries)
+            managed_generations.stage_local_snapshot(
+                installed, Path(stage), tip, entries,
+                commit_date=lines[1] if len(lines) > 1 else None)
         else:
             stamp = managed_source.commit_display_date(Path(stage), tip)
             if stamp is None:
@@ -1217,7 +1231,7 @@ def prepare_generation(installed: Path, stage: Path, tip: str, *, log=print) -> 
         warm_bytecode(installed, tip)
         return True
     except (managed_activation.ActivationError, managed_source.SourceError,
-            managed_generations.StageError, OSError) as exc:
+            managed_generations.StageError, managed_fetch.FetchError, OSError) as exc:
         log(f"SmoothCast update: could not prepare the managed generation ({exc}).")
         return False
 

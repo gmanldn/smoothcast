@@ -12,11 +12,15 @@ import webbrowser
 from collections.abc import Callable, Mapping
 from typing import Any, TextIO
 
+# TEMPORARY (#2007): the opt-in flag/env and the GIVE_UP_S window fallback below
+# are transition scaffolding. Owner decision: delete both in the PR that removes
+# GTK (end state has no opt-in flag and no automatic native-window fallback).
 NATIVE_FLAGS = ("--native-window",)  # explicit opt-in to the legacy GTK window
+# `--web` needs no handling: unknown flags are ignored and web is the default (packaging entries).
 NATIVE_ENV = "SMOOTHCAST_NATIVE_WINDOW"
 
 POLL_MS = 500
-GIVE_UP_S = 20.0
+GIVE_UP_S = 20.0  # TEMPORARY native-window fallback; see above
 
 
 def host_url(portal: Any) -> str | None:

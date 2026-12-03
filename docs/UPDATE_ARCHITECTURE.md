@@ -57,6 +57,16 @@ failures tracked in #580, #2368, #2417 and #2442 (stale "New generation could
 not be prepared"). Those tickets, not this page, decide when staging is fixed;
 the failure cause has not been verified here.
 
+**Owner decisions on GTK retirement (3 December 2026; target, not shipped).**
+The end state is a headless daemon as the default launch path and the web UI as
+the only UI. MPRIS is ported to the daemon. The tray, notifications, global
+shortcuts and desktop drag-drop are dropped. There is no `--gtk` opt-in and no
+automatic fallback to GTK. The ordered plan is `docs/GTK_RETIREMENT.md` (#2007);
+where it still mentions a `--gtk` opt-in or a soak release, this ruling
+supersedes it. #2862 is a temporary stopgap, not the end state. Until cut-over,
+the update text on this page that mentions the GTK window ("running GUI",
+"first-paint acknowledgement") describes the current GTK host.
+
 ## Who restarts a running GUI (owner ruling, 3 December 2026, #1973/#2438)
 
 The automatic cycle never bounces a running GUI. It checks, stages and
