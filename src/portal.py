@@ -1806,7 +1806,9 @@ class _Handler(BaseHTTPRequestHandler):
                         value = body.get("value")
                         if isinstance(value, bool) or not isinstance(value, (float, int)):
                             return self._error(400, "Seek position must be a number")
-                        if not math.isfinite(float(value)) or not 0 <= float(value) <= 24 * 60 * 60:
+                        # Compare before float(): NaN fails the chain and an
+                        # oversized integer would overflow float().
+                        if not 0 <= value <= 24 * 60 * 60:
                             return self._error(400, guest_messages.SEEK_OUT_OF_RANGE)
                         body["value"] = float(value)
                     if action == "volume":
