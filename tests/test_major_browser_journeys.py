@@ -424,3 +424,35 @@ def test_screens_pane_lists_a_connected_screen_and_returns_to_empty_when_it_leav
             ann.assert_clean()
     finally:
         room.close()
+
+
+def test_find_shows_hostile_titles_as_text_and_disables_offline_media():
+    hostile = '<img src=x onerror="window.__pwned=1">Song'
+    copy = {"origin": "local", "online": True}
+    off = {"origin": "peer", "origin_name": "Den PC", "online": False}
+    groups = [{"type": "songs", "items": [
+        {"id": "k1", "title": hostile, "artist": "Ann", "copies": [copy]},
+        {"id": "k2", "title": "Offline song", "copies": [off]}]}]
+    room = Room(TRACKS[:1])
+    room.server.library_search_stream = lambda text, limit: iter(
+        [("results", {"groups": groups, "pending_origins": []}), ("done", {})])
+    try:
+        with chromium() as browser:
+            ann = Guest(browser, room, "Ann", (390, 844))
+            ann.open("findPanel")
+            ann.page.locator("#findInput").fill("song")
+            ann.page.locator("#findSubmit").click()
+            row = ann.page.locator("#findResults li").filter(has_text="onerror")
+            row.wait_for(timeout=8000)
+            assert row.locator("strong").inner_text() == hostile
+            assert ann.page.locator("#findResults img").count() == 0
+            assert ann.page.evaluate("window.__pwned === undefined")
+            assert row.get_by_text("On This computer").is_visible()
+            offline = ann.page.locator("#findResults li").filter(has_text="Offline song")
+            assert offline.get_by_text("Den PC is offline").is_visible()
+            assert offline.get_by_role("button", name="Play Offline song now").is_disabled()
+            assert offline.get_by_role("button", name="Add Offline song to Up Next").is_disabled()
+            assert room.app.queue == TRACKS[:1], "searching must not edit Up Next"
+            ann.assert_clean()
+    finally:
+        room.close()
