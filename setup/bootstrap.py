@@ -590,6 +590,31 @@ class _DeferredInterrupt:
         signal.signal(signal.SIGINT, self.previous)
 
 
+INSTALL_STATE_INIT = (
+    "import sys; sys.path.insert(0, sys.argv[1]); import install_store; "
+    "install_store.initialize(record_start=False)")
+
+
+def initialize_install_state(python: Path | str, env: dict[str, str] | None = None) -> bool:
+    """Headless best-effort install-state init as the setup user (#821).
+
+    Needs no GTK, media target or network. Failure (for example running as
+    root) only warns: first application launch initializes the store anyway.
+    """
+    try:
+        result = subprocess.run([str(python), "-c", INSTALL_STATE_INIT, str(ROOT / "src")],
+                                env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                                text=True, timeout=60, check=False)
+    except (OSError, subprocess.SubprocessError) as exc:
+        say(f"Install state not initialized ({exc}); first launch will create it.")
+        return False
+    if result.returncode:
+        detail = (result.stderr or "").strip().splitlines()[-1:] or ["unknown error"]
+        say(f"Install state not initialized ({detail[0]}); first launch will create it.")
+        return False
+    return True
+
+
 def ensure_venv(python: Path, env: dict[str, str], *,
                 check: bool = False) -> Path:
     installed = venv_python()
@@ -756,6 +781,7 @@ def main(argv: list[str] | None = None) -> int:
                          "--target", args.target], env=env)
         say(f"Verified Python/GTK4/libadwaita/catt/FFmpeg: {isolated}")
         if not args.check:
+            initialize_install_state(isolated, env)
             say(f"Installed. Launch with: {isolated} {ROOT / 'sc.py'}")
         if args.target == "linux" and not args.check and not args.no_shortcuts and not (ROOT / ".git").exists():
             try:       # best effort: self-update every ~10 min while the node runs (#626)
