@@ -122,8 +122,19 @@ def is_forward(installed: str | None, tip: str, opener=None) -> bool:
         return False
 
 
+def _field(value: object, *keys: str) -> object:
+    """Walk nested JSON objects; any non-object on the way yields None, never raises."""
+    for key in keys:
+        if not isinstance(value, dict):
+            return None
+        value = value.get(key)
+    return value
+
+
 def _commit_date(info: dict) -> str:
-    stamp = (((info.get("commit") or {}).get("committer") or {}).get("date")) or ""
+    stamp = _field(info, "commit", "committer", "date")
+    if not isinstance(stamp, str):
+        raise FetchError("commit date missing")
     match = re.fullmatch(r"(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)Z", stamp)
     if not match:
         raise FetchError("commit date missing")
@@ -145,11 +156,15 @@ def fetch_stage(stage_root: Path, tip: str, opener=None) -> Path:
     info = _json(f"{API}/commits/{tip}", opener)
     if not isinstance(info, dict) or info.get("sha") != tip:
         raise FetchError("GitHub answered for a different commit")
-    if ((info.get("commit") or {}).get("verification") or {}).get("reason") in _BAD_SIGNATURE:
+    reason = _field(info, "commit", "verification", "reason")
+    if isinstance(reason, str) and reason in _BAD_SIGNATURE:
         raise FetchError("candidate has a bad signature; refusing")
     date = _commit_date(info)
-    stage_root.mkdir(parents=True, exist_ok=True)
-    scratch = Path(tempfile.mkdtemp(prefix=".fetch-", dir=stage_root))
+    try:
+        stage_root.mkdir(parents=True, exist_ok=True)
+        scratch = Path(tempfile.mkdtemp(prefix=".fetch-", dir=stage_root))
+    except OSError as exc:
+        raise FetchError(f"staging failed: {type(exc).__name__}") from exc
     try:
         archive = scratch / "source.tar.gz"
         with _open(ARCHIVE.format(sha=tip), opener, "application/octet-stream", 60.0) as response, \
