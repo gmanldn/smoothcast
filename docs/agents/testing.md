@@ -4,7 +4,7 @@
 GNOME dock pins, discover/control the user's TV, or touch real media. Never use
 `gtk-launch`, `./smoothcast` (except `--version`), plain
 `python3 src/cast_control.py`, or bare `--self-test` in a test loop. Do not use
-the user's live X11/Wayland display or desktop DBus (D-Bus).
+the user's live X11/Wayland display or desktop DBus.
 
 **Owner policy (28 Nov 2026):** lazy scheduling, not coverage or evidence.
 Link behavioural changes to regression assertions (ideally red then green) and
@@ -50,13 +50,12 @@ python3 -m pytest -q tests/test_relevant_feature.py
 python3 -m pytest -q tests -n auto  # optional comprehensive run
 ```
 
-Every pytest run lowers itself to nice 19 and idle I/O so it never competes with
-the desktop or a live cast (#2396); `SMOOTHCAST_TEST_PRIORITY=normal` opts out.
+pytest runs at nice 19 with idle I/O so it never competes with the desktop or a
+live cast (#2396); `SMOOTHCAST_TEST_PRIORITY=normal` opts out.
 The test harness strips desktop display/session handles at collection; manual
 Verify sets `SMOOTHCAST_TEST_CONTEXT=1`. An untested change is not green. Never
 remove these guards or run tests repeatedly to check whether the GUI raises a
-window. `tests/gui_source.py` is for source/AST UI assertions without importing
-GTK.
+window. `tests/gui_source.py` gives source/AST UI assertions without GTK.
 
 **Manual CI checks (#250-#255, #260, #262):** `ruff check src scripts setup tests
 smoothcast setup.py` fails on new violations; the 3.13 job gates
@@ -119,8 +118,7 @@ physical receiver tests remain separate.
 clock only when its source matches the loaded film. The GTK-free
 `src/screenshot.py` guard rejects foreign casts, unknown timestamps, and
 unpreviewed queue rows before scheduling FFmpeg; test with
-`tests/test_film_screenshot_selection.py`. Real-device frame qualification
-remains separate.
+`tests/test_film_screenshot_selection.py`; real-device frame checks are separate.
 
 **P0 cross-platform process ownership (#237):** mock process birth time, user
 and argv with `tests/test_process_identity_portable.py`; never signal a real PID
@@ -145,6 +143,5 @@ Never report Chromecast/DLNA, macOS or Windows native playback as verified from
 portable CI alone; check device ownership, playlist lifecycle, subtitles and
 error paths.
 
-Keep full failing logs available, concise success output, reproducible test
-commands and honest untested conditions. Do not misrepresent pending CI as
-passed.
+Keep full failing logs, concise success output, reproducible commands and
+honest untested conditions.
