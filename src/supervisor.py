@@ -66,6 +66,7 @@ class _Entry:
     restarts: int = 0
     next_retry: float = 0.0
     last_error: str = ""
+    stuck_attempts: int = 0
 
 
 @dataclass
@@ -93,41 +94,76 @@ class Supervisor:
         entry.state, entry.last_error = FAILED, str(exc)[:200]
         entry.next_retry = self.clock() + min(self.backoff_cap, self.backoff_base * 2 ** entry.restarts)
 
+    def _retire(self, name: str, entry: _Entry) -> None:
+        """Stop an unhealthy/stuck instance; FAILED (retryable) on success, STUCK otherwise.
+
+        STUCK is retried with backoff up to ``max_restarts`` times so a service whose
+        stop() was merely slow can recover; a service that never stops stays STUCK
+        (never started a second time) with ``stuck_attempts`` showing the retries.
+        """
+        finished, error = bounded(entry.service.stop, entry.hard, name=f"stop-unhealthy-{name}")
+        if not finished or error is not None:
+            entry.state = STUCK
+            detail = (f"stop timed out after {entry.hard:g}s" if not finished
+                      else f"stop failed: {type(error).__name__}")
+            entry.last_error = detail[:200]
+            entry.stuck_attempts += 1
+            entry.next_retry = self.clock() + min(
+                self.backoff_cap, self.backoff_base * 2 ** entry.stuck_attempts)
+            return
+        entry.stuck_attempts = 0
+        self._fail(entry, entry.last_error or "health probe failed")
+
+    def _tick_one(self, name: str, entry: _Entry) -> None:
+        if entry.state == RUNNING:
+            verdict: list[bool] = []
+            finished, error = bounded(
+                lambda e=entry: verdict.append(bool(e.service.healthy())),
+                entry.graceful, name=f"probe-{name}")
+            ok = finished and error is None and bool(verdict and verdict[0])
+            if not finished:
+                entry.last_error = f"health probe timed out after {entry.graceful:g}s"
+            elif error is not None:  # a failing probe means unhealthy
+                entry.last_error = str(error)[:200]
+            if ok and entry.restarts and self.clock() - entry.started_at >= entry.stable_after:
+                # A service that stayed healthy earns its restart budget back, so
+                # occasional failures over a long uptime never exhaust it for good.
+                entry.restarts = 0
+            if not ok:
+                # Retire the failed instance before a later restart (see _retire).
+                self._retire(name, entry)
+        elif (entry.state == STUCK and entry.stuck_attempts <= entry.max_restarts
+              and self.clock() >= entry.next_retry):
+            self._retire(name, entry)
+        elif (entry.state == FAILED and entry.restarts < entry.max_restarts
+              and self.clock() >= entry.next_retry):
+            entry.restarts += 1
+            self.start(name)
+
     def tick(self) -> dict[str, str]:
-        """Probe running services and restart failed ones whose backoff has elapsed."""
-        for name, entry in self._services.items():
-            if entry.state == RUNNING:
-                verdict: list[bool] = []
-                finished, error = bounded(
-                    lambda e=entry: verdict.append(bool(e.service.healthy())),
-                    entry.graceful, name=f"probe-{name}")
-                ok = finished and error is None and bool(verdict and verdict[0])
-                if not finished:
-                    entry.last_error = f"health probe timed out after {entry.graceful:g}s"
-                elif error is not None:  # a failing probe means unhealthy
-                    entry.last_error = str(error)[:200]
-                if ok and entry.restarts and self.clock() - entry.started_at >= entry.stable_after:
-                    # A service that stayed healthy earns its restart budget back, so
-                    # occasional failures over a long uptime never exhaust it for good.
-                    entry.restarts = 0
-                if not ok:
-                    # Retire the failed instance before a later restart. Some
-                    # services (including PortalService) keep their instance
-                    # until stop() clears it; starting first could therefore
-                    # report a restart while still holding the dead service.
-                    finished, error = bounded(
-                        entry.service.stop, entry.hard, name=f"stop-unhealthy-{name}")
-                    if not finished or error is not None:
-                        entry.state = STUCK
-                        detail = (f"stop timed out after {entry.hard:g}s" if not finished
-                                  else f"stop failed: {type(error).__name__}")
-                        entry.last_error = detail[:200]
-                        continue
-                    self._fail(entry, entry.last_error or "health probe failed")
-            elif (entry.state == FAILED and entry.restarts < entry.max_restarts
-                  and self.clock() >= entry.next_retry):
-                entry.restarts += 1
-                self.start(name)
+        """Probe running services and restart failed ones whose backoff has elapsed.
+
+        Entries are handled concurrently (each is bounded by its own deadlines and
+        touches only its own state), so N hung probes cost the slowest one, not
+        the sum, and one hung service cannot starve the others' health checks.
+        """
+        items = list(self._services.items())
+        if len(items) <= 1:
+            for name, entry in items:
+                self._tick_one(name, entry)
+            return self.states()
+        workers = []
+        for name, entry in items:
+            def run(n=name, e=entry) -> None:
+                try:
+                    self._tick_one(n, e)
+                except Exception as exc:  # noqa: BLE001 - one entry must never break the tick
+                    e.last_error = f"tick failed: {type(exc).__name__}"[:200]
+            w = threading.Thread(target=run, name=f"tick-{name}", daemon=True)
+            w.start()
+            workers.append(w)
+        for w in workers:
+            w.join()
         return self.states()
 
     def stop(self, name: str) -> str:
@@ -137,6 +173,8 @@ class Supervisor:
         if error is not None:
             entry.last_error = str(error)[:200]
         entry.state = STOPPED if finished else STUCK
+        if finished:
+            entry.stuck_attempts = 0
         return entry.state
 
     def stop_all(self) -> dict[str, str]:
