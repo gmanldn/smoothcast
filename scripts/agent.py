@@ -877,9 +877,30 @@ def worker_order(candidates: list, slot: int) -> list:
     return [preferred, *(c for c in candidates if c[1] != preferred[1])]
 
 
+def create_issue(title: str, labels: str = "P1") -> int:
+    """File an ad-hoc task issue (#2341) and return its number; SystemExit on failure."""
+    title = " ".join(title.split())
+    if not title:
+        raise SystemExit("start --new needs a non-empty title")
+    body = "Ad-hoc owner-directed task created by `agent.py start --new`. Scope and acceptance are in the first comment."
+    cmd = ["issue", "create", "--title", title, "--body", body]
+    for label in filter(None, (part.strip() for part in labels.split(","))):
+        cmd += ["--label", label]
+    result = gh_cli(*cmd)
+    match = re.search(r"/issues/(\d+)\s*$", (result.stdout or "").strip())
+    if result.returncode or not match:
+        raise SystemExit(f"could not create the issue: {(result.stderr or result.stdout).strip()[:200]}")
+    print(f"created issue #{match.group(1)}")
+    return int(match.group(1))
+
+
 def cmd_start(a: argparse.Namespace) -> int:
     """Pick or resume a ticket with a fresh private checkout and durable context."""
     git("fetch", "-q", "origin", "develop")
+    if getattr(a, "new", ""):
+        if a.number is not None:
+            raise SystemExit("start --new creates its own issue; do not also give a number")
+        a.number = create_issue(a.new, getattr(a, "new_label", "P1"))
     if a.number is None:
         ranked, _, _, _, _ = ranked_candidates(a)
         if not ranked:
@@ -3225,6 +3246,9 @@ def build_parser() -> argparse.ArgumentParser:
     start = sub.add_parser("start", help="claim ticket, prepare private worktree and scoped context")
     start.add_argument("number", nargs="?", type=int, help="explicit issue or pick highest unclaimed")
     start.add_argument("--files", default="", help="comma-separated anticipated source paths")
+    start.add_argument("--new", metavar="TITLE", default="",
+                       help="create an issue with this title, then claim it (no auto-pickup of another ticket)")
+    start.add_argument("--new-label", default="P1", help="comma-separated labels for --new")
     start.add_argument("--ttl", type=int, default=90, help="short-lived lease minutes")
     start.add_argument("--fresh", action="store_true",
                        help="fork a new worktree even when an unmerged one can be resumed")
