@@ -158,7 +158,7 @@ def test_staged_candidate_marker_carries_the_commit_time(tmp_path, checkout):
 def test_commit_display_date_requires_complete_valid_provenance(
     tmp_path, monkeypatch, value, expected
 ):
-    monkeypatch.setattr(managed_source, "_git", lambda *args: value)
+    monkeypatch.setattr(managed_source, "_git_timed", lambda *args: value)
     assert managed_source.commit_display_date(tmp_path, "a" * 40) == expected
 
 
