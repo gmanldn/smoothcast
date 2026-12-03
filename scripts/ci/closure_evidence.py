@@ -5,12 +5,17 @@ selector must actually match a passing case on each declared platform.
 """
 from __future__ import annotations
 
+import hashlib
+import io
+import json
+import os
 from pathlib import Path
 import re
 import shlex
 import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
+import zipfile
 
 PLATFORMS = {"linux": "ubuntu-24.04", "macos": "macos-15", "windows": "windows-2025"}
 MAX_XML = 32 * 1024 * 1024
@@ -113,16 +118,151 @@ def check(reports: dict[str, list[tuple[str, str, str]]], required: str) -> str:
                      for platform in PLATFORMS if platform in totals)
 
 
-def fetch_reports(repository: str, sha: str, run_id: int, *, run=subprocess.run):
+MAX_ARCHIVE = MAX_XML + 1024 * 1024
+CACHE_ENTRIES = 12
+_DIGEST = re.compile(r"sha256:([0-9a-f]{64})")
+
+
+def _artifact_index(repository, sha, run_id, run):
+    """Fresh server-side identity, not a cached run verdict."""
+    try:
+        proc = run(["gh", "api", f"repos/{repository}/actions/runs/{run_id}/artifacts?per_page=100"],
+                   capture_output=True, timeout=30, check=False)
+        if proc.returncode:
+            return None
+        payload = json.loads(proc.stdout)
+        entries = payload["artifacts"]
+        if payload["total_count"] != len(entries) or len(entries) > 100:
+            return None
+    except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError):
+        return None
+    result = {}
+    for platform, runner in PLATFORMS.items():
+        name = f"regressions-{sha}-{runner}"
+        matches = [a for a in entries if isinstance(a, dict) and a.get("name") == name]
+        if len(matches) != 1:
+            raise EvidenceError(f"{platform}: missing or ambiguous exact-run artifact")
+        artifact = matches[0]
+        digest = _DIGEST.fullmatch(str(artifact.get("digest", "")))
+        if digest is None:
+            return None  # older artifact API: retain the original uncached download
+        size, identity = artifact.get("size_in_bytes"), artifact.get("id")
+        if (artifact.get("expired") is not False or type(identity) is not int or identity <= 0
+                or type(size) is not int or not 0 < size <= MAX_ARCHIVE):
+            raise EvidenceError(f"{platform}: invalid or expired artifact")
+        run_meta = artifact.get("workflow_run")
+        if run_meta is not None and (not isinstance(run_meta, dict)
+                or run_meta.get("id") != run_id or run_meta.get("head_sha") != sha):
+            raise EvidenceError(f"{platform}: artifact run identity mismatch")
+        result[platform] = (identity, digest.group(1), size)
+    return result
+
+
+def _verified_bytes(path, digest, size):
+    try:
+        with path.open("rb") as stream:
+            data = stream.read(MAX_ARCHIVE + 1)
+    except OSError:
+        return None
+    return data if len(data) == size and hashlib.sha256(data).hexdigest() == digest else None
+
+
+def _prune_cache(root):
+    """Bound retained archives; a concurrent eviction simply causes a cache miss."""
+    try:
+        files = sorted(root.glob("*.zip"), key=lambda p: p.stat().st_mtime, reverse=True)
+        for path in files[CACHE_ENTRIES:]:
+            path.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def _archive(repository, identity, digest, size, root, run):
+    # Same OS-held slot locks as process budgeting, but a separate bounded
+    # namespace. Eight buckets avoid a permanent lock directory for every SHA.
+    from ci import process_budget
+
+    root.mkdir(parents=True, mode=0o700, exist_ok=True)
+    path = root / f"{digest}.zip"
+    bucket = root / "locks" / digest[0]
+    try:
+        permit = process_budget.acquire(1, 100, bucket)
+    except process_budget.BudgetWaitExceeded as exc:
+        raise EvidenceError("exact artifact cache busy; retry") from exc
+    with permit:
+        data = _verified_bytes(path, digest, size)
+        if data is not None:
+            return data
+        # Keep downloaded bytes out of process stdout and never expose them
+        # before the server-advertised digest has been verified.
+        temp = None
+        try:
+            with tempfile.NamedTemporaryFile(dir=root, suffix=".part", delete=False) as stream:
+                temp = Path(stream.name)
+                proc = run(["gh", "api", f"repos/{repository}/actions/artifacts/{identity}/zip"],
+                           stdout=stream, stderr=subprocess.PIPE, timeout=90, check=False)
+            if proc.returncode:
+                raise EvidenceError("exact artifact download failed")
+            data = _verified_bytes(temp, digest, size)
+            if data is None:
+                raise EvidenceError("exact artifact digest/size mismatch")
+            os.replace(temp, path)
+            _prune_cache(root)
+            return data
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise EvidenceError("exact artifact cache unavailable") from exc
+        finally:
+            if temp is not None:
+                temp.unlink(missing_ok=True)
+
+
+def _cached_reports(repository, sha, run_id, root, run):
+    index = _artifact_index(repository, sha, run_id, run)
+    if index is None:
+        return None
+    result = {}
+    with tempfile.TemporaryDirectory(prefix="sc-closure-cache-") as scratch:
+        for platform, (identity, digest, size) in index.items():
+            data = _archive(repository, identity, digest, size, root, run)
+            try:
+                with zipfile.ZipFile(io.BytesIO(data)) as archive:
+                    entries = [entry for entry in archive.infolist()
+                               if entry.filename == "regression-results.xml"]
+                    if len(entries) != 1 or entries[0].file_size > MAX_XML:
+                        raise EvidenceError("missing, ambiguous or oversized regression XML")
+                    with archive.open(entries[0]) as stream:
+                        raw = stream.read(MAX_XML + 1)
+                    if len(raw) > MAX_XML:
+                        raise EvidenceError("oversized regression XML")
+            except (OSError, RuntimeError, zipfile.BadZipFile) as exc:
+                raise EvidenceError("invalid regression archive") from exc
+            path = Path(scratch) / f"{platform}.xml"
+            path.write_bytes(raw)
+            result[platform] = load_report(path)
+    # A concurrent rerun can replace artifact names; do not use the old set.
+    if _artifact_index(repository, sha, run_id, run) != index:
+        raise EvidenceError("exact-run artifact identities changed during review")
+    return result
+
+
+def fetch_reports(repository: str, sha: str, run_id: int, *, run=subprocess.run, cache_dir=None):
     """Download once into a private scratch directory from the selected run.
 
-    All three exact-SHA artifacts must exist; no use of the private runner or
-    stale cached reports. The caller independently validates run qualification.
+    All three exact-SHA artifacts must exist. Cached archives are reused only
+    after fresh artifact identity and digest verification; never cache a verdict.
+    The caller independently validates run qualification.
     """
     if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository):
         raise EvidenceError("invalid repository")
     if not _SHA.fullmatch(sha) or type(run_id) is not int or run_id <= 0:
         raise EvidenceError("invalid exact run identity")
+    # Injected transports retain the original download seam unless a cache
+    # directory is supplied explicitly.
+    if cache_dir is not None or run is subprocess.run:
+        root = Path(cache_dir) if cache_dir is not None else Path.home() / ".cache" / "smoothcast" / "qualification-evidence"
+        cached = _cached_reports(repository, sha, run_id, root, run)
+        if cached is not None:
+            return cached
     with tempfile.TemporaryDirectory(prefix="sc-closure-") as scratch:
         result = {}
         for platform, runner in PLATFORMS.items():
