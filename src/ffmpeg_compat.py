@@ -44,7 +44,7 @@ def _persisted(key: tuple) -> tuple[int, int] | None:
                 if type(major) is int and type(minor) is int:
                     return major, minor
     except (OSError, ValueError, TypeError, KeyError):
-        pass
+        return None  # absent or unreadable cache: probe as before
     return None
 
 
@@ -62,8 +62,10 @@ def _persist(key: tuple, version: tuple[int, int]) -> None:
         with os.fdopen(fd, "w", encoding="utf-8") as out:
             json.dump({"_schema": 1, "entries": entries}, out)
         os.replace(tmp, path)
-    except (OSError, TypeError, ValueError):
-        pass  # the cache is an optimisation; the probe stays authoritative
+    except (OSError, TypeError, ValueError) as exc:
+        # The cache is an optimisation; the probe stays authoritative.
+        import error_log
+        error_log.log(f"FFmpeg version cache not saved: {type(exc).__name__}")
 
 
 class FFmpegVersionError(UserFacingError):
