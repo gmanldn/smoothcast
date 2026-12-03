@@ -158,3 +158,48 @@ def test_every_native_track_picture_and_audio_control_is_writable_on_the_web():
     for key in ("burn_subs", "subs", "picture_brightness", "picture_contrast", "picture_saturation",
                 "picture_hue", "rotation", "audio", "audio_loudness", "audio_gain", "music_autogain"):
         assert key in controls, key
+
+
+# Feature coverage matrix for the room status document (#635): every field the
+# desktop publishes (``state_parity.FIELDS``) must be referenced by the browser
+# page script, be a reasoned exemption, or sit in the shrink-only gap list.
+# Exact set equality makes the lists ratchet both ways: a new unread field fails,
+# and a closed gap must delete its entry. "Referenced" means the page script
+# reads the key; it does not prove the value is rendered.
+STATUS_EXEMPT = {
+    "state_short": "presentation variant; the web renders its own badge from state and state_label",
+    "state_description": "presentation variant of state_label for GTK accessibility",
+    "state_icon": "GTK icon name; the web draws its own status styling",
+}
+STATUS_KNOWN_GAPS = {
+    "stream_health": "desktop stream health rows (throughput, HLS latency, segments) "
+                     "have no web display yet (#635)",
+}
+
+
+def _unread_status_fields() -> set[str]:
+    import portal
+    import state_parity
+    page = portal._page().decode("utf-8")
+    unread = set()
+    for name in state_parity.keys():
+        access = re.compile(rf'(?:\?\.|\.){name}\b|\["{name}"\]|\b{name}\s*:')
+        if not access.search(page):
+            unread.add(name)
+    return unread
+
+
+def test_every_published_status_field_is_read_by_the_web_or_listed():
+    import state_parity
+    listed = set(STATUS_EXEMPT) | set(STATUS_KNOWN_GAPS)
+    assert not set(STATUS_EXEMPT) & set(STATUS_KNOWN_GAPS)
+    assert listed <= state_parity.keys(), sorted(listed - state_parity.keys())
+    assert _unread_status_fields() == listed
+    for reason in STATUS_KNOWN_GAPS.values():
+        assert re.search(r"#\d+", reason), reason
+
+
+def test_status_gaps_are_rows_in_the_parity_matrix():
+    gap_rows = {row[0] for row in _rows() if row[3].startswith("gap")}
+    for field in STATUS_KNOWN_GAPS:
+        assert field.replace("_", " ").capitalize() in gap_rows, field
