@@ -77,6 +77,9 @@ class Growing:
     def read(self, pos: int, n: int, *, wait: float = 10.0, stall: float = 30.0) -> bytes:
         """Block until bytes at ``pos`` exist, up to ``wait`` per call. b'' only at the true end of the file.
         Raises Stalled when the source has been silent for ``stall`` seconds, so the UI can say 'Waiting for source device'."""
+        pos = int(pos)
+        if pos < 0:
+            raise ValueError("negative read position")
         n = max(1, min(int(n), MAX_READ))
         deadline = self.clock() + wait
         with self.cv:
@@ -98,7 +101,12 @@ class Growing:
                 self.cv.wait(min(left, 0.25))
         with open(self.path, "rb") as f:
             f.seek(pos)
-            return f.read(n)
+            data = f.read(n)
+        if not data:
+            # The watermark says bytes exist; an empty read means the backing file
+            # shrank. Never report that as a clean EOF (silent truncation).
+            raise Superseded("source file shorter than received watermark")
+        return data
 
     def seekable_to(self, pos: int) -> bool:
         """Honest seek: only within what has arrived (or after completion)."""
@@ -121,7 +129,9 @@ def mp4_early_ready(head: bytes, have: int, limit: int = 16 * 1024 * 1024) -> st
         elif size == 0:
             size = None
         if kind == b"moov":
-            return "ready" if size is not None and pos + size <= have else "wait"
+            if size is None or size < 8:
+                return "finish_first"  # moov to EOF or malformed: only decidable once complete
+            return "ready" if pos + size <= have else "wait"
         if kind == b"mdat":
             return "finish_first"
         if size is None or size < 8:
