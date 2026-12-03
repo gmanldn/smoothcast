@@ -44,3 +44,18 @@ def test_selected_file_offset_counts_the_files_before_it():
     data = b"d4:info" + info + b"e"
     media = la.inspect_torrent(data, hashlib.sha1(info).hexdigest())
     assert media.offset == 100 and media.size == 40000 and media.relative.name == "movie.mkv"
+
+
+def test_frontier_is_clamped_and_published_in_the_job_snapshot(tmp_path):
+    jobs = la.LinkJobs(tmp_path, object(), lambda owner, path: None, lambda owner: True)
+    try:
+        job = la._Job(id="a" * 24, owner="o", request="r", source=la.Source("magnet", "0" * 40))
+        jobs._jobs[job.id] = job
+        jobs._frontier(job, 5000, True)
+        jobs._frontier(job, -1, True)           # ignored
+        jobs._frontier(job, 10 ** 15, True)     # ignored: above the download limit
+        jobs._frontier(job, 6000, "yes")        # ignored: not a bool
+        row = jobs.snapshot("o")[0]
+        assert row["playable"] == 5000 and row["tail_ready"] is True
+    finally:
+        jobs.close()

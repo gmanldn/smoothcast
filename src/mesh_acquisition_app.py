@@ -320,9 +320,10 @@ class CompositeProvider:
             return local.search_youtube(value, cancelled)
         return self.remote.search_youtube(value, cancelled)
 
-    def acquire(self, source, directory, stage, progress, cancelled):
+    def acquire(self, source, directory, stage, progress, cancelled, frontier=None):
         if self.local is not None and self.local.capabilities().get(source.kind):
-            return self.local.acquire(source, directory, stage, progress, cancelled)
+            extra = {"frontier": frontier} if frontier is not None and getattr(self.local, "supports_frontier", False) is True else {}
+            return self.local.acquire(source, directory, stage, progress, cancelled, **extra)
         return self.remote.acquire(source, directory, stage, progress, cancelled)
 
 
