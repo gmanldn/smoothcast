@@ -68,3 +68,11 @@ def test_live_generations_reads_proc_cmdline_and_unknown_without_proc(tmp_path):
     os.symlink(tmp_path, proc / "42" / "cwd")
     assert mr.live_generations(root, proc) == {C[0]}
     assert mr.live_generations(root, tmp_path / "nope") is None
+
+
+def test_leftover_retired_directory_is_cleaned(tmp_path):
+    root = make(tmp_path, current=C[8], previous=C[7])
+    stale = root / "releases" / (".retired-" + "a" * 40)
+    stale.mkdir()
+    mr.retire_generations(root, live=set())
+    assert not stale.exists()
