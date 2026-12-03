@@ -120,3 +120,26 @@ def test_installed_updater_works_with_no_git_and_no_checkout(tmp_path, monkeypat
     assert A.validate_staged(stage, TIP, OLD)
     net.status = "behind"
     assert not A.validate_staged(stage, TIP, OLD)
+
+
+def test_newest_green_commit_is_chosen_without_git(tmp_path, monkeypatch):
+    mid = "c" * 40
+    history = [TIP, mid, OLD]
+
+    def fake(request, timeout=0):
+        url = request.full_url
+        if "/commits?sha=develop" in url:
+            return io.BytesIO(json.dumps([{"sha": s} for s in history]).encode())
+        return io.BytesIO(json.dumps({"status": "ahead"}).encode())
+
+    monkeypatch.setattr(mf.urllib.request, "urlopen", fake)
+    monkeypatch.setattr(A, "_sync_cache", no_git)
+    got = A.latest_qualified_tip(tmp_path, OLD, tip_fn=lambda: TIP,
+                                 verdict_fn=lambda sha: sha == mid,
+                                 fetch=lambda url: {"workflow_runs": [
+                                     {"head_sha": mid, "status": "completed", "conclusion": "success"}]})
+    assert got == mid
+    monkeypatch.setattr(mf.urllib.request, "urlopen", lambda *a, **k: (_ for _ in ()).throw(OSError("offline")))
+    assert A.latest_qualified_tip(tmp_path, OLD, tip_fn=lambda: TIP, verdict_fn=lambda s: False,
+                                  fetch=lambda url: {"workflow_runs": [
+                                      {"head_sha": mid, "status": "completed", "conclusion": "success"}]}) == TIP
