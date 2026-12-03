@@ -49,6 +49,14 @@ vX.Y.Z - YYYY-MM-DD HHMMSS - Codename
   beside their SHA. Legacy date-only markers remain valid; no time is fabricated. Frozen distributions without embedded provenance report
   SemVer only; the Git SHA remains authoritative (`smoothcast --build-id`).
 
+## What installed copies consume
+
+Installed SmoothCast copies pull the newest regression-qualified `develop` commit
+from GitHub over HTTPS; they never read the local checkout or its `develop`
+folder (#1695, [details](UPDATE_ARCHITECTURE.md)). The `test` branch below is
+CI-owned and is not the installed-update source today (UNVERIFIED as a target:
+no code reads `test` for updates). `main` stays owner-only.
+
 ## Regression evidence and rolling deployment (P0)
 
 Every pushed develop head runs [Develop regression gate](../.github/workflows/develop-regressions.yml).

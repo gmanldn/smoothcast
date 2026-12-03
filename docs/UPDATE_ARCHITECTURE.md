@@ -18,6 +18,45 @@ end-to-end playback evidence remain unverified. Owner P0: #579; related #138
 (update UI), #540 (stale GUI), #350 (source installations), #533 (Windows MSI),
 #426 (playback handoff). Reviewed 28 November 2026.
 
+## Installed runtime updates from the web, never from a checkout (#1695)
+
+**Current (verified against code, 3 December 2026).**
+
+- An installed copy resolves, downloads and qualifies its own candidate from the
+  official remote (`github.com/gmanldn/smoothcast`, `develop`). The development
+  checkout (for example `~/Repos/smoothcast`) is never an update source.
+- `sc.py` calls `setup/installed_update.py:refresh()`, which runs
+  `<install>/setup/auto_update.py --run --installed <install>` with the install's
+  own venv Python. `_installed_env` drops `PYTHONPATH`, `PYTHONHOME`,
+  `VIRTUAL_ENV`, every `GIT_*` variable, `SMOOTHCAST_LAUNCH_SOURCE`, handoff and
+  activation markers and the announced develop tip, so launching from a checkout
+  cannot change the candidate or the outcome. `sc.py` may still record the
+  checkout path as a launch hint; `refresh()` pops it before the updater runs.
+- Fail safe: if the installed updater is missing, is a symlink, has no venv
+  Python, or exits non-zero, `_keep_current` prints the reason and keeps the
+  running build. It does not fall back to the checkout.
+- `refresh()` only acts on Linux (`target == "linux"` and `/proc`) and returns
+  without updating when a SmoothCast GUI is already running.
+
+**Staging flow (current).** `auto_update.latest_qualified_tip` selects the newest
+develop commit whose exact-SHA regression verdict is green;
+`auto_update.stage_installed` stages it under
+`paths.cache_dir()/staged-develop/<sha12>`, preferring the pinned HTTPS archive
+(`managed_fetch.fetch_stage`: no `git` needed) and cloning only as a fallback
+(`stage_candidate`, which keeps a bare `.cache.git` of develop in the same
+directory). The stage is re-verified before reuse (`_verify_stage`), a bad
+signature is refused (unsigned is accepted under the 28 November owner rule),
+and `staged.json` beside it records the verdict, restart scope and candidate
+identity. `decide_flip` then returns `none`, `wait` or `start`; install happens
+through the managed-generation path described below.
+
+**Target (not shipped; do not describe as working).** Windows and macOS
+activation (the installed refresh path is Linux-gated today), a full
+two-consecutive-update native run on each platform, and the open staging
+failures tracked in #580, #2368, #2417 and #2442 (stale "New generation could
+not be prepared"). Those tickets, not this page, decide when staging is fixed;
+the failure cause has not been verified here.
+
 ## Who restarts a running GUI (owner ruling, 3 December 2026, #1973/#2438)
 
 The automatic cycle never bounces a running GUI. It checks, stages and
@@ -54,8 +93,8 @@ zero-downtime playback.
 
 1. **Running ≠ installed ≠ downloaded ≠ available.** `src/version.py` reports the version imported by the running process. A file changed on disk does not replace loaded Python/GTK DLLs, and an upstream release check is never an installation.
 2. **No silent Internet use.** Startup checks require the new explicit `check_release_updates=true` preference (off by default); the legacy persisted `auto_update` key is ignored. Signature checks use the new `release_check_verify=true` preference (on by default); legacy `verify_updates=false` is ignored. Preferences toggles apply on the next launch.
-3. **Never hot-mutate the active generation.** No background `git pull`, `git merge`, `pip install`, MSI overwrite or automatic restart from GTK. Source updates use only checked metadata while the app runs. Already-playing media must continue without interruption.
-4. **Immutable target.** The updater pins a candidate SHA from `refs/remotes/origin/main` or the corresponding `master` ref, not `FETCH_HEAD` after tag retrieval. It enforces fast-forward ancestry, a strictly increasing semantic release parsed without execution, bounded blob size and, by default, a signature verified with an explicitly trusted key. Frozen/installed apps must never source-update.
+3. **Never hot-mutate the active generation.** No background `git pull`, `git merge`, `pip install`, MSI overwrite or automatic restart from GTK. Source updates use only checked metadata while the app runs. (Historical S0 contract: the installed web-sourced updater of #1695 above supersedes the checkout-based discovery described in items 2 and 4 for installed copies.) Already-playing media must continue without interruption.
+4. **Immutable target.** The updater pins a candidate SHA from `refs/remotes/origin/main` or the corresponding `master` ref, not `FETCH_HEAD` after tag retrieval. It enforces fast-forward ancestry, a strictly increasing semantic release parsed without execution, bounded blob size and, by default, a signature verified with an explicitly trusted key. Frozen apps must never source-update; installed copies update only through the web-sourced managed path above.
 5. **One primary per user.** GTK GApplication performs normal session-bus activation. A failed activation does NOT authorise termination by a stale PID or a competing primary. Treat stale/unreachable primary as a recoverable user-visible error, not as proof of ownership. A secondary launch should check before dependency/bootstrap work. Forward media args to the existing primary when healthy.
 6. **Privacy and rollback.** Settings, queues, history, user credentials and receiver identity live outside versioned program directories. Never upload them. The old verified program generation remains available until a replacement completes its health checks. A failed attempt leaves previous executable and user data intact.
 
@@ -278,6 +317,7 @@ bounded `managed_archive`, and writes `src/.smoothcast-build` (SHA, commit date)
 revision readers. Tip lookup falls back to the GitHub API when `git` is missing; forward
 ancestry uses the API compare endpoint. A bad signature GitHub reports as invalid is still
 refused. The git clone path remains only as a fallback inside `auto_update.stage_installed`.
+See the section at the top for the full no-checkout rule.
 
 Not yet proven: activation on Windows and macOS (`auto_update.main` and
 `installed_update.refresh` are still Linux-gated), and `latest_qualified_tip`'s history walk
