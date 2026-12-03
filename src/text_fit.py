@@ -12,11 +12,7 @@ window's minimum width at a 360 px layout drops from 624 px to 360 px.
 """
 from __future__ import annotations
 
-import gi
-
-gi.require_version("Gtk", "4.0")
-
-from gi.repository import Gtk, Pango
+from gi_lazy import Gtk, Pango  # desktop-only namespaces, loaded on first use (#961)
 
 # Below this window width (logical px) the pass is applied; wide windows are untouched.
 NARROW_WIDTH = 1000

@@ -7,7 +7,7 @@ GTK-only; it holds no mesh state of its own.
 """
 from __future__ import annotations
 
-from gi.repository import Gtk, Pango
+from gi_lazy import Gtk, Pango  # desktop-only namespaces, loaded on first use (#961)
 
 import mesh_heartbeat
 

@@ -5,12 +5,7 @@ GTK thread; this row never enables a provider, it only reports the result.
 """
 from __future__ import annotations
 
-import gi
-
-gi.require_version("Gtk", "4.0")
-gi.require_version("Adw", "1")
-
-from gi.repository import Adw, GLib, Gtk
+from gi_lazy import Adw, GLib, Gtk  # desktop-only namespaces, loaded on first use (#961)
 
 
 class LinkSetupMixin:
