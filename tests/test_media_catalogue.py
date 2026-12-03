@@ -212,3 +212,16 @@ def test_every_catalogue_call_releases_its_file_handle(tmp_path):
     for connection in opened:
         with pytest.raises(sqlite3.ProgrammingError):
             connection.execute("SELECT 1")  # closed connections refuse work
+
+
+def test_digest_file_opens_in_binary_mode_for_windows(tmp_path, monkeypatch):
+    # Windows text mode drops CR and stops at 0x1A, breaking upload finalize (#2400).
+    monkeypatch.setattr(os, "O_BINARY", 0x8000, raising=False)
+    seen = []
+    real_open = os.open
+    monkeypatch.setattr(os, "open", lambda p, flags, *a: (seen.append(flags), real_open(p, flags & ~0x8000, *a))[1])
+    payload = b"a\r\nb\x1ac"
+    path = tmp_path / "clip.bin"
+    path.write_bytes(payload)
+    assert MediaCatalogue.digest_file(path) == (hashlib.sha256(payload).hexdigest(), len(payload))
+    assert seen and seen[0] & 0x8000
