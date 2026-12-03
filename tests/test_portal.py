@@ -2488,3 +2488,13 @@ def test_early_cast_receipt_opens_owner_bound_index_source_and_completion_closes
         assert rig.server.browser_ranges.get(owner, source_id) is None
     finally:
         rig.close()
+
+
+def test_export_is_host_only_and_plain_files(rig, monkeypatch):
+    monkeypatch.setattr(portal.exporters, "local_bundle", lambda: {"queue.m3u8": "#EXTM3U\n"})
+    host_token, _csrf, _ = rig.server.login("127.0.0.1", PIN, "Host")
+    guest_token, _csrf2, _ = rig.server.login("127.0.0.2", PIN, "Guest")
+    status, body, _ = rig.request("GET", "/api/export", cookie=f"sc_portal_session={guest_token}")
+    assert status == 403 and "files" not in decode(body)
+    status, body, _ = rig.request("GET", "/api/export", cookie=f"sc_portal_session={host_token}")
+    assert status == 200 and decode(body)["files"] == {"queue.m3u8": "#EXTM3U\n"}

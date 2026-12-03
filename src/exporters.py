@@ -134,13 +134,12 @@ def _write_atomic(path: Path, text: str) -> None:
         temp.unlink(missing_ok=True)
 
 
-def export(destination: Path, *, config: Mapping, queue: Iterable[str],
-           names: Mapping[str, str] | None = None) -> list[Path]:
-    """Write every export file into ``destination``; return the paths written."""
-    destination = Path(destination).expanduser()
+def bundle(*, config: Mapping, queue: Iterable[str],
+           names: Mapping[str, str] | None = None) -> dict[str, str]:
+    """Text of every export file, keyed by file name (no I/O)."""
     items = _clean_items(queue)
     names = dict(names or {})
-    contents = {
+    return {
         "queue.m3u8": m3u8_text(items, names),
         "queue.xspf": xspf_text(items, names),
         "history.json": json.dumps(history(config), indent=2, ensure_ascii=False) + "\n",
@@ -151,6 +150,21 @@ def export(destination: Path, *, config: Mapping, queue: Iterable[str],
         "preferences.json": json.dumps(preferences(config), indent=2, ensure_ascii=False,
                                        sort_keys=True) + "\n",
     }
+
+
+def local_bundle() -> dict[str, str]:
+    """Bundle for this computer's saved settings and room queue (host web export)."""
+    config_file = cache_policy.config_path()
+    config = _load_config(config_file)
+    checkpoint = room_checkpoint.load_checkpoint(config_file.parent / "room-checkpoint.json")
+    return bundle(config=config, queue=checkpoint.items, names=dict(checkpoint.display_names))
+
+
+def export(destination: Path, *, config: Mapping, queue: Iterable[str],
+           names: Mapping[str, str] | None = None) -> list[Path]:
+    """Write every export file into ``destination``; return the paths written."""
+    destination = Path(destination).expanduser()
+    contents = bundle(config=config, queue=queue, names=names)
     try:
         destination.mkdir(parents=True, exist_ok=True)
         written = []

@@ -83,6 +83,7 @@ ROUTES: tuple[Route, ...] = (
     _get("/api/mesh/heartbeat", "mesh_heartbeat", throttle="read"),
     _get("/api/mesh/profiles", "mesh_profiles", throttle="read"),
     _get("/api/mesh/diagram.svg", "mesh_diagram", throttle="read"),
+    _get("/api/export", "export_bundle", throttle="read"),
     _get("/api/update", "update_status", throttle="read"),
     _post("/api/update", "update_apply", throttle="mutation", body_schema="none"),
     _post("/api/uploads/", "upload_complete", prefix=True, throttle="upload", body_schema="none"),

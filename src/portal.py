@@ -39,6 +39,7 @@ import design_tokens
 import ui_tokens
 import smoothcast_assets
 import error_log
+import exporters
 import failure_boundary
 import task_runtime
 import peer_discovery
@@ -1376,7 +1377,18 @@ class _Handler(BaseHTTPRequestHandler):
             return
         return self._send(200, {"ok": True, **magnet_sources.settings_snapshot()})
 
+    def _get_export(self) -> None:
+        """Host-only plain-file export (#2094, #435); same secret scrubbing as the CLI."""
+        if not self._authorized("/api/export", "GET") or self._throttle("read"):
+            return
+        try:
+            files = exporters.local_bundle()
+        except (exporters.ExportError, OSError):
+            return self._error(503, "Export is unavailable")
+        return self._send(200, {"ok": True, "files": files})
+
     _ROUTED_GET = {
+        "export_bundle": lambda self, path: self._get_export(),
         "libraries": lambda self, path: self._libraries(),
         "search_stream": lambda self, path: self._search_stream(),
         "search": lambda self, path: self._search(),

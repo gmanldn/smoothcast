@@ -593,6 +593,37 @@
         ]
       }
     },
+    "/api/export": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Download queue, history, rooms and preferences as plain files (host only, no secrets)",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
     "/api/libraries": {
       "get": {
         "responses": {
