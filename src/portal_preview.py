@@ -65,6 +65,14 @@ class PreviewBridge:
             return self._cache.request(self._source.session_id, position,
                                        exact=exact, allow_decode=self._allow_decode)
 
+    def servable(self, token, position):
+        """True when the position is finite and inside the published source."""
+        with self._lock:
+            return (isinstance(token, str) and token == self._token
+                    and self._source is not None
+                    and type(position) in (int, float) and math.isfinite(position)
+                    and 0 <= position <= self._source.duration)
+
     def current(self, token):
         with self._lock:
             return isinstance(token, str) and token == self._token and self._source is not None
@@ -120,6 +128,9 @@ def route(handler, method, path):
     bridge = getattr(handler.server, "preview_bridge", None)
     if bridge is None or not bridge.current(token):
         handler._error(409, "Playback preview changed")
+        return True
+    if not bridge.servable(token, position):
+        handler._error(400, "Invalid preview request")
         return True
     frame = bridge.request(token, position, exact=exact)
     if not bridge.current(token):
