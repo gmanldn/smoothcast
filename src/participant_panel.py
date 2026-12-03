@@ -111,3 +111,24 @@ class Policy:
         import store  # atomic, fsynced, owner-only (#701)
         if not store.Store(self.path).write({"default_role": self.default_role, "locked": self.locked}):
             raise OSError(f"could not save {self.path}")
+
+
+class GuestRefused(Exception):
+    """A new guest was refused by room policy; nothing was registered."""
+    status = 403
+    code = "room.locked"
+    message = "This room is not accepting new guests right now. Ask the host to unlock it."
+
+
+def admit_guest(policy: "Policy", register):
+    """The only supported way to turn ``role_for_new_guest()`` into a join (#2818).
+
+    A ``None`` role means the room is locked (or its policy file was corrupt and
+    failed closed). Refuse with ``GuestRefused`` *before* calling ``register``,
+    so no participant, session or event is created for a refused guest. On
+    success ``register(role)`` is called exactly once with a valid guest role.
+    """
+    role = policy.role_for_new_guest() if policy is not None else None
+    if role not in ROLES[:2]:                # None or anything unexpected: never widen access
+        raise GuestRefused(GuestRefused.message)
+    return register(role)

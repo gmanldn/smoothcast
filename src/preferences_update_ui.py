@@ -6,6 +6,7 @@ or restarts; the network check runs off the GTK thread via ``update_facts``.
 from __future__ import annotations
 
 import os
+import paths
 from pathlib import Path
 import sys
 
@@ -51,7 +52,7 @@ class UpdatePreferencesMixin:
         if not sys.platform.startswith("linux"):
             return False
         try:
-            unit_root = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+            unit_root = Path(os.environ.get("XDG_CONFIG_HOME") or paths.home() / ".config")
             unit_dir = unit_root / "systemd" / "user"
             timer = unit_dir / "smoothcast-update.timer"
             enabled = unit_dir / "timers.target.wants" / timer.name

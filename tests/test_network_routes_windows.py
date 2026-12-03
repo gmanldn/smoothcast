@@ -38,3 +38,18 @@ def test_windows_failure_and_missing_powershell_are_quiet():
 
 def test_other_platforms_unchanged():
     assert nr.interface_name("h", "192.168.1.20", os_name="Plan9", run=fake("x")) is None
+
+
+def test_windows_ipv6_global_source_uses_ipv6_family():
+    seen = []
+    name = nr.interface_name("2001:db8::9", "2001:db8::20", os_name="Windows",
+                             run=fake("Ethernet\r\n", seen=seen))
+    assert name == "Ethernet"
+    assert "-AddressFamily IPv6" in seen[0][-1] and "'2001:db8::20'" in seen[0][-1]
+
+
+def test_windows_rejects_link_local_zone_and_injected_ipv6_source():
+    seen = []
+    for source in ("fe80::1", "fe80::1%12", "2001:db8::1'; calc #", "::1", "[2001:db8::1]"):
+        assert nr.interface_name("h", source, os_name="Windows", run=fake("x", seen=seen)) is None
+    assert seen == []

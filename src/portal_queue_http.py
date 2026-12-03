@@ -6,7 +6,7 @@ import re
 from typing import Protocol
 
 QUEUE_EDITS = frozenset({"queue_remove", "queue_move", "queue_next", "queue_clear",
-                         "queue_add_key"})
+                         "queue_add_key", "play_key"})
 _SEARCH_KEY = re.compile(r"qh:[0-9a-f]{32}\Z")
 
 
@@ -31,7 +31,7 @@ def dispatch_queue_edit(host: PortalHost, participant_id: str, action: str,
     """Validate and execute queue edits; return ``None`` for other actions."""
     if action not in QUEUE_EDITS:
         return None
-    if action == "queue_add_key":
+    if action in {"queue_add_key", "play_key"}:
         key = body.get("key")
         if not isinstance(key, str) or _SEARCH_KEY.fullmatch(key) is None:
             return QueueReply(400, "That search result is not valid")

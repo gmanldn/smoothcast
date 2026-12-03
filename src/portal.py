@@ -41,6 +41,8 @@ import exporters
 import failure_boundary
 import task_runtime
 import peer_discovery
+import participant_panel
+import paths
 import portal_room
 import portal_host_receivers
 import portal_live_poster
@@ -239,6 +241,8 @@ class _PortalHTTPServer(ThreadingHTTPServer):
         self.link_jobs = None
         self.mesh_acquisition_activity = None
         self.room = room or portal_room.PortalRoom(clock=clock)
+        # Re-read per guest join so a host lock takes effect at once (#2840).
+        self.guest_policy_path = paths.config_dir() / "room_policy.json"
         self.peer_directory = peer_directory
         self.clock = clock
         self.fence = fence or portal_commands.CommandFence(clock=clock)
@@ -362,7 +366,10 @@ class _PortalHTTPServer(ThreadingHTTPServer):
                    "upload_id": upload_id, "early": True,
                    "client": result.get("client", ""), "_portal_auth_key": key}
 
+        started = []
+
         def work(_scope):
+            started.append(True)
             accepted = transient = False
             try:
                 if not self.stopping.is_set() and self.session_key_active(key):
@@ -380,7 +387,13 @@ class _PortalHTTPServer(ThreadingHTTPServer):
         # Run on the bounded task runtime, not a raw thread: a shutting-down or
         # unavailable runtime declines the early cast exactly like a failed start.
         runtime = task_runtime.shared()
-        if runtime.submit("network", runtime.scope(), work) is None:
+        def expired(_result, _error):
+            # Deadline hit while queued: work never ran, so release its slot here.
+            if not started:
+                uploads.mark_early_cast(upload_id, accepted=False, transient=True)
+                self._early_cast_slot.release()
+
+        if runtime.submit("network", runtime.scope(deadline=120.0), work, expired) is None:
             uploads.mark_early_cast(upload_id, accepted=False, transient=True)
             self._early_cast_slot.release()
             return False
@@ -468,8 +481,10 @@ class _PortalHTTPServer(ThreadingHTTPServer):
         with self._lock:
             if self.pin_required and not self.pin_allowed(client, pin):
                 raise PortalRequestError(401, "Incorrect PIN or too many attempts")
-            token, csrf, participant = self.create_session(name)
-            self._sessions[self._session_key(token)].is_host = self.is_host_client(client)
+            is_host = self.is_host_client(client)
+            token, csrf, participant = (self.create_session(name, is_host=True) if is_host
+                                         else self.create_session(name))
+            self._sessions[self._session_key(token)].is_host = is_host
             return token, csrf, participant
 
     def is_host_client(self, client: str) -> bool:
@@ -554,12 +569,13 @@ class _PortalHTTPServer(ThreadingHTTPServer):
             self.link_jobs.revoke(owner_keys)
         return new_pin_value
 
-    def create_session(self, name: object = "Guest") -> tuple[str, str, portal_room.Participant]:
+    def create_session(self, name: object = "Guest", *,
+                       is_host: bool = False) -> tuple[str, str, portal_room.Participant]:
         token = secrets.token_urlsafe(32)
         csrf = secrets.token_urlsafe(24)
         now = self.clock()
-        with self._lock:
-            self._expire_sessions(now)
+
+        def register(_role: str) -> portal_room.Participant:
             while len(self._sessions) >= MAX_SESSIONS:
                 key, session = self._sessions.popitem(last=False)
                 self.room.leave(session.participant_id)
@@ -570,6 +586,23 @@ class _PortalHTTPServer(ThreadingHTTPServer):
             self._sessions[self._session_key(token)] = _Session(
                 csrf, now + SESSION_SECONDS, participant.id,
             )
+            return participant
+
+        with self._lock:
+            self._expire_sessions(now)
+            if is_host:
+                participant = register("host")
+            else:
+                # A locked room or unreadable policy refuses before anything is
+                # registered or evicted (#2840, #2818); the host is never locked out.
+                try:
+                    policy = participant_panel.Policy(self.guest_policy_path)
+                except Exception:  # noqa: BLE001 - fail closed on any policy fault
+                    policy = None
+                try:
+                    participant = participant_panel.admit_guest(policy, register)
+                except participant_panel.GuestRefused as exc:
+                    raise PortalRequestError(exc.status, exc.message, code=exc.code) from exc
         return token, csrf, participant
 
     def session_key_active(self, key: object) -> bool:
@@ -821,6 +854,7 @@ class _Handler(BaseHTTPRequestHandler):
         # The trust boundary is the home LAN: refuse any non-LAN peer outright.
         if not super().parse_request():
             return False
+        self._req_t0 = time.monotonic()  # request line read: idle keep-alive wait is excluded
         if not lan_guard.is_lan_address(self.client_address[0]):
             self.send_error(403)
             return False
@@ -833,12 +867,15 @@ class _Handler(BaseHTTPRequestHandler):
                 uploads.sweep_stale()
             except Exception:  # noqa: BLE001 - retention never blocks a request
                 pass
-        t0 = time.monotonic()
+        self._req_t0 = None
+        self._is_stream = False
         try:
             super().handle_one_request()
         finally:
-            if getattr(self, "command", None):   # skip idle keep-alive timeouts; numbers only, no path/peer
-                latency_stats.shared().record("portal.request", (time.monotonic() - t0) * 1000.0)
+            t0 = self._req_t0
+            if t0 is not None:   # skip idle keep-alive timeouts; numbers only, no path/peer
+                name = "portal.stream" if self._is_stream else "portal.request"
+                latency_stats.shared().record(name, (time.monotonic() - t0) * 1000.0)
 
     def log_message(self, _format: str, *_args: object) -> None:
         # Request paths, cookies, PINs, and remote addresses can contain secrets
@@ -1045,6 +1082,7 @@ class _Handler(BaseHTTPRequestHandler):
         replay, resync = self.server.room_events.replay(
             participant_id, self.headers.get("Last-Event-ID"))
         self.send_response(200)
+        self._is_stream = True
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Accel-Buffering", "no")
@@ -1099,6 +1137,7 @@ class _Handler(BaseHTTPRequestHandler):
         if stream is None:
             return self._error(404, "House search is not enabled")
         self.send_response(200)
+        self._is_stream = True
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Accel-Buffering", "no")
@@ -1721,7 +1760,7 @@ class _Handler(BaseHTTPRequestHandler):
                 if envelope is None:
                     if not isinstance(action, str) or action not in actions.WEB_ACTIONS:
                         return self._error(400, "Unsupported action")
-                    if action == "queue_add_key" and not (
+                    if action in {"queue_add_key", "play_key"} and not (
                             isinstance(body.get("key"), str)
                             and re.fullmatch(r"qh:[0-9a-f]{32}", body["key"])):
                         return self._error(400, "That search result is not valid")
@@ -1747,7 +1786,7 @@ class _Handler(BaseHTTPRequestHandler):
                                                 "vote": result})
                     queue_reply = None
                     if action in {"queue_remove", "queue_move", "queue_next", "queue_clear",
-                                  "queue_add_key"}:
+                                  "queue_add_key", "play_key"}:
                         queue_reply = portal_queue_http.dispatch_queue_edit(
                             self.server, participant_id, action, body,
                             session_key=self.server._session_key(self._cookie_token() or ""),

@@ -1,6 +1,7 @@
 """Idle-aware UI timers and resize reflow for the main window (#443)."""
 from __future__ import annotations
 
+import error_log
 import owner_loop  # the state owner's timers: GLib on the desktop, OwnerLoop headless (#2007)
 
 import time
@@ -58,7 +59,8 @@ class UiTimerController:
 
             core_liveness.post_gui_beat()
         except Exception:  # noqa: BLE001 - a timer tick must never raise into GLib
-            pass
+            error_log.log_throttled("timer.gui_beat", "Timer tick failed (gui_beat)",
+                                    code="ui.timer_tick_failed")
         snapshot = getattr(w, "_core_status", None)
         if snapshot is None:
             return True
@@ -72,7 +74,8 @@ class UiTimerController:
                 "target": str(w._device() or ""),
             })
         except Exception:  # noqa: BLE001 - a timer tick must never raise into GLib
-            pass
+            error_log.log_throttled("timer.core_status", "Timer tick failed (core_status)",
+                                    code="ui.timer_tick_failed")
         return True
 
     def _mesh_heartbeat_tick(self) -> bool:
@@ -86,7 +89,8 @@ class UiTimerController:
                     and stack.get_visible_child_name() == "info"):
                 w._refresh_mesh_heartbeat()
         except Exception:  # noqa: BLE001 - a timer tick must never raise into GLib
-            pass
+            error_log.log_throttled("timer.mesh_heartbeat", "Timer tick failed (mesh_heartbeat)",
+                                    code="ui.timer_tick_failed")
         return True
 
     def _bind_surface_resize(self, *_args) -> None:

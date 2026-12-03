@@ -115,3 +115,11 @@ def test_activity_filter_categories_in_node():
     assert got["people"] == ["join"]
     assert got["problems"] == ["refused", "timeout"]
     assert got["bogus"] == [] and got["noFilter"] is True
+
+
+def test_play_key_is_a_recorded_room_activity_action():
+    import actions
+    import room_activity
+    assert "play_key" in actions.WEB_ACTIONS
+    fields = room_activity.event_fields("action", {"action": "play_key"}, actor_name="Alice")
+    assert fields["action"] == "play_key"

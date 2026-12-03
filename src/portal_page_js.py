@@ -1272,7 +1272,7 @@ function renderPeers(peers,available){
   }
 }
 function activityMatches(event,filter){const d=(event&&event.data)||{},type=event&&event.type;if(!filter||filter==="all")return true;if(filter==="problems")return type==="action"&&(d.outcome==="rejected"||d.outcome==="uncertain");const a=String(d.action||"");if(filter==="queue")return type==="voted"||(type==="action"&&a.startsWith("queue_"));if(filter==="playback")return type==="action"&&!a.startsWith("queue_");if(filter==="people")return ["joined","left","renamed","screen"].includes(type);return false}
-function describe(event){const d=event.data||{},name=d.name||"Someone",q=d.title?" \u201c"+d.title+"\u201d":"";switch(event.type){case "joined":return name+(d.reconnected?" reconnected":" joined");case "left":return name+" left";case "renamed":return "You are now "+name;case "voted":return name+(d.voted===false?" removed a vote from":" voted for")+(q||" an item");case "action":{const a=d.action||"";const words={queue_play:"played"+q+" now",queue_remove:"removed"+q,queue_move:"moved"+q,queue_next:"queued"+q+" next",queue_add_key:"added"+q,queue_clear:"cleared Up Next",play_pause:"paused or resumed playback",stop:"stopped playback",seek:"changed the playback position",volume:"changed the volume",mute:"toggled mute",next:"skipped to the next item",previous:"went back to the previous item",music_autogain:"changed music normalisation"};const sentence=name+" "+(words[a]||"used "+(a||"a control").replaceAll("_"," "));const result={accepted:"request accepted; confirmation pending",rejected:"request refused",uncertain:"receiver confirmation unavailable",confirmed:"confirmed"}[d.outcome];return result?sentence+" \u00b7 "+result:sentence}case "screen":return name+" used a browser screen";default:return name+" updated the room"}}
+function describe(event){const d=event.data||{},name=d.name||"Someone",q=d.title?" \u201c"+d.title+"\u201d":"";switch(event.type){case "joined":return name+(d.reconnected?" reconnected":" joined");case "left":return name+" left";case "renamed":return "You are now "+name;case "voted":return name+(d.voted===false?" removed a vote from":" voted for")+(q||" an item");case "action":{const a=d.action||"";const words={queue_play:"played"+q+" now",queue_remove:"removed"+q,queue_move:"moved"+q,queue_next:"queued"+q+" next",queue_add_key:"added"+q,play_key:"played"+q+" from search",queue_clear:"cleared Up Next",play_pause:"paused or resumed playback",stop:"stopped playback",seek:"changed the playback position",volume:"changed the volume",mute:"toggled mute",next:"skipped to the next item",previous:"went back to the previous item",music_autogain:"changed music normalisation"};const sentence=name+" "+(words[a]||"used "+(a||"a control").replaceAll("_"," "));const result={accepted:"request accepted; confirmation pending",rejected:"request refused",uncertain:"receiver confirmation unavailable",confirmed:"confirmed"}[d.outcome];return result?sentence+" \u00b7 "+result:sentence}case "screen":return name+" used a browser screen";default:return name+" updated the room"}}
 function ago(at){const s=Math.max(0,Date.now()/1000-Number(at));if(!Number.isFinite(s))return "";if(s<45)return "just now";if(s<3600)return Math.max(1,Math.round(s/60))+" min ago";return new Date(at*1000).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"})}
 function showShortcutHelp(){
   const dialog=$("shortcutsHelp"),list=$("shortcutsList");
@@ -2728,7 +2728,22 @@ function syncMediaSession(s){
         void refresh();
       }catch(err){if(csrf===session){feedback.textContent=err.message||"Could not add media. Retry.";add.disabled=false;void refresh()}}
     });
-    const a=document.createElement("div");a.className="queue-actions";a.append(add);li.append(a);return li;
+    const play=document.createElement("button");play.className="tiny";play.type="button";play.textContent="Play";play.setAttribute("aria-label","Play "+(it.title||it.name||"media")+" now");
+    if(!(it.copies||[]).some(c=>c.online)){play.disabled=true;play.title="Its computer is offline"}
+    play.addEventListener("click",async()=>{
+      if(play.disabled)return;
+      play.disabled=true;feedback.textContent="Submitting request…";
+      const session=csrf;
+      try{
+        const d=await post("/api/action",{action:"play_key",key:it.id,queue_revision:queueRevision,
+          queue_command_id:"pk"+Date.now().toString(36)+"-"+(++queueCommandSeq).toString(36)});
+        if(csrf!==session)return;
+        feedback.textContent=d.message||"Playback requested; waiting for the room receiver.";
+        void refresh();
+      }catch(err){if(csrf===session){feedback.textContent=err.message||"Could not play media. Retry.";void refresh()}}
+      finally{if(csrf===session&&(it.copies||[]).some(c=>c.online))play.disabled=false}
+    });
+    const a=document.createElement("div");a.className="queue-actions";a.append(play,add);li.append(a);return li;
   }
   function render(d){
     out.replaceChildren();let n=0;
@@ -3123,14 +3138,15 @@ function syncMediaSession(s){
 
 (function(){
   const btn=document.getElementById("updateBtn"),line=document.getElementById("updateStatus");if(!btn)return;
-  let busy=false,timer=0;
+  let busy=false,timer=0,stashFiles=[];
   function show(d){
     if(!d||!d.ok){btn.hidden=true;if(line)line.hidden=true;return}
-    const h=d.home;
+    const h=d.home;delete btn.dataset.stash;stashFiles=d.can_stash?(d.dirty_files||[]):[];
     if(line&&h){line.hidden=false;line.dataset.tone=h.tone||"";line.textContent=h.headline+(h.detail?" — "+h.detail:"")}
     btn.title=d.message||"";
     if(d.state==="available"&&d.can_start){btn.hidden=false;btn.disabled=busy;btn.textContent=h&&h.restarts?"Update and restart page":"Update"}
     else if(d.state==="updating"||d.state==="restarting"){btn.hidden=false;btn.disabled=true;btn.textContent=d.state==="updating"?"Updating…":"Restarting…"}
+    else if(d.state==="blocked"&&d.can_start&&d.can_stash){btn.hidden=false;btn.disabled=busy;btn.textContent="Stash my changes and update";btn.dataset.stash="1"}
     else if(d.state==="blocked"&&d.can_start){btn.hidden=false;btn.disabled=true;btn.textContent="Update unavailable"}
     else btn.hidden=true;
     const fast=h&&h.busy;if(fast&&!timer)timer=setInterval(load,3000);else if(!fast&&timer){clearInterval(timer);timer=0}
@@ -3142,6 +3158,13 @@ function syncMediaSession(s){
   btn.addEventListener("click",async()=>{
     busy=true;btn.disabled=true;
     try{
+      if(btn.dataset.stash){
+        const shown=stashFiles.slice(0,5).join(", ")+(stashFiles.length>5?" and "+(stashFiles.length-5)+" more":"");
+        if(!confirm("These local changes will be stashed (kept, not discarded) so SmoothCast can update: "+shown+". If the update fails they are restored. Continue?")){busy=false;return load()}
+        const s=await post("/api/update",{action:"stash_update",confirmed:true});
+        btn.textContent="Restarting…";showError("errorDash",s.message||"Restarting SmoothCast…");
+        void scReloadWhenBack(()=>{busy=false;load()});return;
+      }
       let d=await post("/api/update",{});
       if(d.needs_confirmation){if(!confirm(d.message+" Update anyway?")){busy=false;return load()}d=await post("/api/update",{confirmed:true})}
       btn.textContent="Restarting…";

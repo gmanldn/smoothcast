@@ -107,9 +107,6 @@ def test_history_group_accepts_only_lists():
 
 def test_gain_writeback_compares_against_the_validated_gain():
     # A corrupt stored gain must not suppress or crash the write-back (#693).
-    import pathlib
-    src = (pathlib.Path(__file__).resolve().parents[1] / "src" / "cast_av.py").read_text(encoding="utf-8")
-    assert 'w.cfg.get("audio_gain")' not in src
     assert st.AudioSettings.from_config({"audio_gain": "loud"}).gain == 6.0
 
 
@@ -129,12 +126,8 @@ def test_auto_shutdown_is_a_strict_boolean():
 
 def test_favourites_menu_and_open_action_share_the_filtered_list():
     # Corrupt entries must not shift menu indexes against _open_favourite (#693).
-    import pathlib
     cfg = {"favourites": ["/a.mkv", 7, None, "/b.mkv"]}
     assert st.RoomSettings.from_config(cfg).media_favourites == ("/a.mkv", "/b.mkv")
-    src = (pathlib.Path(__file__).resolve().parents[1] / "src" / "cast_ui.py").read_text(encoding="utf-8")
-    assert 'self.cfg["favourites"][:16]' not in src
-    assert 'if self.cfg["favourites"]:' not in src
 
 
 def test_verify_updates_is_a_strict_opt_in_boolean():

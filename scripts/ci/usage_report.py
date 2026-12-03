@@ -5,7 +5,12 @@ One attempt per line: ``issue``, ``attempt_id``, ``model``, ``provider``,
 ``input_tokens``, ``output_tokens``, ``sha``, ``acceptance_state``, plus the
 optional ``cached_input_tokens``, ``cache_write_tokens``, ``reasoning_tokens``,
 ``billed_cost`` with ``currency``, ``tool_calls``, ``retries`` and ``date``
-(YYYY-MM-DD attempt day, used for opened-vs-completed per day).
+(YYYY-MM-DD attempt day, used for opened-vs-completed per day) and
+``qualified_date`` (YYYY-MM-DD exact-SHA qualification day of a completed
+attempt; lag = qualified_date minus the issue's first completed date).
+
+``acceptance_state`` may also be ``blocked``; work_status splits issues into
+accepted, awaiting_verification (no qualified_date), blocked and open.
 
 ``input_tokens`` is the provider-billed input total and must already include
 whichever cache categories the provider bills; the cache and reasoning fields
@@ -25,13 +30,13 @@ import math
 from pathlib import Path
 import sys
 
-ACCEPTANCE_STATES = ("completed", "failed", "abandoned", "in_progress")
+ACCEPTANCE_STATES = ("completed", "failed", "abandoned", "in_progress", "blocked")
 REQUIRED_TEXT_FIELDS = ("attempt_id", "model", "provider", "sha")
 REQUIRED_INT_FIELDS = ("input_tokens", "output_tokens")
 OPTIONAL_INT_FIELDS = ("cached_input_tokens", "cache_write_tokens",
                        "reasoning_tokens", "tool_calls", "retries")
 ALLOWED_FIELDS = frozenset(
-    {"issue", "acceptance_state", "billed_cost", "currency", "date",
+    {"issue", "acceptance_state", "billed_cost", "currency", "date", "qualified_date",
      *REQUIRED_TEXT_FIELDS, *REQUIRED_INT_FIELDS, *OPTIONAL_INT_FIELDS}
 )
 
@@ -90,15 +95,16 @@ def parse_record(raw: object) -> dict:
     for field in ("cached_input_tokens", "cache_write_tokens"):
         if parsed.get(field, 0) > parsed["input_tokens"]:
             raise UsageError(f"{field} must be a subset of input_tokens")
-    if "date" in raw:
-        day = raw["date"]
-        try:
-            if type(day) is not str or len(day) != 10:
-                raise ValueError
-            datetime.date.fromisoformat(day)
-        except ValueError:
-            raise UsageError("date must be YYYY-MM-DD") from None
-        parsed["date"] = day
+    for field in ("date", "qualified_date"):
+        if field in raw:
+            day = raw[field]
+            try:
+                if type(day) is not str or len(day) != 10:
+                    raise ValueError
+                datetime.date.fromisoformat(day)
+            except ValueError:
+                raise UsageError(f"{field} must be YYYY-MM-DD") from None
+            parsed[field] = day
     has_cost, has_currency = "billed_cost" in raw, "currency" in raw
     if has_cost != has_currency:
         raise UsageError("billed_cost and currency must appear together")
@@ -201,6 +207,48 @@ def _daily(records: list[dict]) -> dict:
     }
 
 
+def _qualification(records: list[dict]) -> dict:
+    """Days from first dated completion to exact-SHA qualification, per completed issue."""
+    done: dict[int, str] = {}
+    qualified: dict[int, str] = {}
+    for record in records:
+        if record["acceptance_state"] != "completed":
+            continue
+        if "date" in record:
+            done[record["issue"]] = min(done.get(record["issue"], record["date"]), record["date"])
+        if "qualified_date" in record:
+            qualified[record["issue"]] = min(
+                qualified.get(record["issue"], record["qualified_date"]), record["qualified_date"])
+    lags = sorted((datetime.date.fromisoformat(qualified[i])
+                   - datetime.date.fromisoformat(done[i])).days for i in done if i in qualified)
+    return {
+        "qualified_issues": len(lags),
+        "unavailable_issues": len({r["issue"] for r in records
+                                   if r["acceptance_state"] == "completed"}) - len(lags),
+        "lag_days_mean": sum(lags) / len(lags) if lags else None,
+        "lag_days_max": lags[-1] if lags else None,
+    }
+
+
+def _work_status(records: list[dict]) -> dict:
+    """Exclusive per-issue split: accepted (completed and exact-SHA qualified),
+    awaiting_verification (completed, no qualified_date), blocked (no completion,
+    some attempt blocked), open (the rest). Source-integrated = accepted + awaiting."""
+    issues = {r["issue"] for r in records}
+    done = {r["issue"] for r in records if r["acceptance_state"] == "completed"}
+    accepted = {r["issue"] for r in records
+                if r["issue"] in done and "qualified_date" in r}
+    blocked = {r["issue"] for r in records
+               if r["acceptance_state"] == "blocked"} - done
+    return {
+        "source_integrated": len(done),
+        "accepted": len(accepted),
+        "awaiting_verification": len(done - accepted),
+        "blocked": len(blocked),
+        "open": len(issues - done - blocked),
+    }
+
+
 def _summary(records: list[dict]) -> dict:
     billed = sum(record["input_tokens"] + record["output_tokens"] for record in records)
     completed = sorted({record["issue"] for record in records
@@ -230,6 +278,8 @@ def _summary(records: list[dict]) -> dict:
     summary["unavailable"] = unavailable
     summary["outcomes"] = _outcomes(records)
     summary["daily"] = _daily(records)
+    summary["qualification"] = _qualification(records)
+    summary["work_status"] = _work_status(records)
     return summary
 
 
@@ -340,6 +390,18 @@ def _human(report: dict) -> str:
         lines.append("per day opened/completed: " + ", ".join(
             f"{d['date']} {d['opened']}/{d['completed']}" for d in daily["days"])
             + f"; undated attempts {daily['undated_attempts']}")
+
+    qual = report["qualification"]
+    lag = ("unavailable" if qual["lag_days_mean"] is None
+           else f"mean {qual['lag_days_mean']:.1f}d, max {qual['lag_days_max']}d")
+    if qual["qualified_issues"]:
+        lines.append(f"qualification lag {lag} ({qual['qualified_issues']} qualified, "
+                     f"{qual['unavailable_issues']} unavailable)")
+
+    work = report["work_status"]
+    lines.append(f"work status: {work['source_integrated']} source-integrated "
+                 f"({work['accepted']} accepted, {work['awaiting_verification']} "
+                 f"awaiting verification); {work['blocked']} blocked; {work['open']} open")
 
     comparison = report.get("comparison")
     if comparison is not None:

@@ -8,7 +8,6 @@ media and poll reads need the cookie only.
 from __future__ import annotations
 
 from collections import OrderedDict
-import guest_messages
 import re
 import threading
 import time
@@ -132,24 +131,14 @@ def route(handler, method: str, path: str) -> bool:
 
 
 def _guarded(handler, action, *, method: str, path: str, csrf: bool = False) -> None:
+    # Authorize through the central capability check (#702, #2888); HEAD is the
+    # read of the same resource, so it carries the GET capability.
     policy = portal_routing.match(method, path)
-    if policy is None:
-        if not handler._authenticated(csrf=csrf):
-            status = 403 if csrf else 401
-            message = (guest_messages.SESSION_ENDED if csrf
-                       else "Enter the PIN shown in SmoothCast")
-            return handler._error(status, message)
-    else:
-        if policy.auth:
-            authorize = getattr(handler, "_authorized", None)
-            if callable(authorize):
-                if not authorize(path, method, csrf=policy.csrf):
-                    return
-            elif not handler._authenticated(csrf=policy.csrf):
-                status = 403 if policy.csrf else 401
-                message = (guest_messages.SESSION_ENDED if policy.csrf
-                           else "Enter the PIN shown in SmoothCast")
-                return handler._error(status, message)
+    if policy is None or policy.auth:
+        csrf = policy.csrf if policy is not None else csrf
+        if not handler._authorized(path, "GET" if method == "HEAD" else method, csrf=csrf):
+            return
+    if policy is not None:
         # POST is throttled by do_POST; GET and DELETE arrive here first.
         if method != "POST" and policy.throttle and handler._throttle(policy.throttle):
             return

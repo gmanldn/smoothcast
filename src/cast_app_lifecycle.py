@@ -111,7 +111,8 @@ class AppLifecycleMixin:
                 paths.cache_dir(),
                 root=version.installation_root(pathlib.Path(__file__).resolve().parents[1]),
                 revision=self._run_revision):
-            error_log.log("Could not publish running build identity")
+            error_log.log("Could not publish running build identity",
+                          code="app.build_identity_unpublished")
 
     def _publish_activation_ready(self) -> None:
         """Tell a waiting launcher which commit is live."""

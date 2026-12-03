@@ -179,6 +179,23 @@ def route_source6(
     return host.strip("[]"), None
 
 
+def route_source_for(
+    receiver: str, *, socket_factory=socket.socket,
+) -> tuple[str | None, str | None]:
+    """Source address from the real route, picking the family of *receiver* (#210).
+
+    IPv6 literals use the IPv6 route (global/ULA only); anything else uses IPv4.
+    """
+    text = str(receiver or "").strip().strip("[]")
+    try:
+        is_v6 = ipaddress.ip_address(text.split("%", 1)[0]).version == 6
+    except ValueError:
+        is_v6 = False
+    if is_v6:
+        return route_source6(text, socket_factory=socket_factory)
+    return route_source(receiver, socket_factory=socket_factory)
+
+
 def interface_name(
     receiver: str, source: str | None, *,
     os_name: str, run=subprocess.run,
@@ -191,10 +208,16 @@ def interface_name(
     elif os_name == "Darwin":
         command = ["route", "-n", "get", receiver]
     elif os_name == "Windows":
-        if _valid_source(source) != source:
-            return None  # never embed anything but a validated IPv4 literal
+        family = "IPv4"
+        literal = _valid_source(source)
+        if literal is None:
+            host = receiver_url_host(source)  # global/ULA IPv6 only (#210)
+            literal = host.strip("[]") if host and host.startswith("[") else None
+            family = "IPv6"
+        if literal != source:
+            return None  # never embed anything but a validated IP literal
         command = ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
-                   f"(Get-NetIPAddress -AddressFamily IPv4 -IPAddress '{source}').InterfaceAlias"]
+                   f"(Get-NetIPAddress -AddressFamily {family} -IPAddress '{source}').InterfaceAlias"]
     else:
         return None
     try:

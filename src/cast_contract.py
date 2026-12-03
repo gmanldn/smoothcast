@@ -49,6 +49,6 @@ def log_backend_failure(message: str, *, exc_info: bool = False) -> None:
     try:
         import error_log
 
-        error_log.log(message, exc_info=exc_info)
+        error_log.log(message, exc_info=exc_info, code="cast.backend_failure")
     except OSError:
         pass

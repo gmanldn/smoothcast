@@ -205,3 +205,181 @@ def test_hung_stop_after_runtime_shutdown_is_still_bounded():
         fake.release.set()
     finally:
         task_runtime._SHARED = None
+
+
+def test_tick_probes_hung_services_concurrently():
+    fakes = [Fake() for _ in range(4)]
+    release = threading.Event()
+    for f in fakes:
+        f.healthy = lambda: release.wait(5) and True
+    s = sv.Supervisor()
+    for i, f in enumerate(fakes):
+        s.add(f"svc{i}", f, graceful=0.3, hard=0.05)
+        s.start(f"svc{i}")
+    began = time.monotonic()
+    states = s.tick()
+    elapsed = time.monotonic() - began
+    release.set()
+    assert elapsed < 0.3 * 4 * 0.75        # not the sum of four probe deadlines
+    assert set(states.values()) <= {sv.FAILED, sv.STUCK}
+
+
+def test_one_unhealthy_service_does_not_affect_others():
+    bad, good = Fake(healthy=False), Fake()
+    s = sv.Supervisor(clock=lambda: 0.0)
+    s.add("a", bad)
+    s.add("b", good)
+    s.start("a")
+    s.start("b")
+    assert s.tick() == {"a": sv.FAILED, "b": sv.RUNNING}
+
+
+def test_stuck_service_recovers_when_stop_later_succeeds_with_backoff():
+    now = [0.0]
+    fake = Fake(healthy=False, hang=True)
+    s = sv.Supervisor(clock=lambda: now[0])
+    s.add("portal", fake, hard=0.05)
+    s.start("portal")
+    assert s.tick()["portal"] == sv.STUCK
+    assert fake.stops == 1
+    s.tick()
+    assert fake.stops == 1                  # backoff not elapsed: no stop storm
+    fake.hang = False                       # the stop path heals
+    now[0] = 10.0
+    assert s.tick()["portal"] == sv.FAILED  # retired, now eligible for restart
+    now[0] = 20.0
+    assert s.tick()["portal"] == sv.RUNNING
+    assert fake.starts == 2
+    fake.release.set()
+
+
+def test_stuck_retries_are_bounded_and_never_double_start():
+    now = [0.0]
+    fake = Fake(healthy=False, hang=True)
+    s = sv.Supervisor(clock=lambda: now[0], backoff_base=1.0, backoff_cap=1.0)
+    s.add("portal", fake, hard=0.01, max_restarts=2)
+    s.start("portal")
+    for t in range(1, 12):
+        now[0] = float(t)
+        s.tick()
+    assert s.states()["portal"] == sv.STUCK
+    assert fake.starts == 1
+    assert fake.stops == 3                  # first attempt + max_restarts retries, then visible STUCK
+    fake.release.set()
+
+
+class SlowStart(Fake):
+    def __init__(self, fail_late=False):
+        super().__init__()
+        self.gate = threading.Event()
+        self.fail_late = fail_late
+        self.running = False
+        self.stopped = threading.Event()
+
+    def start(self):
+        self.starts += 1
+        self.gate.wait(5)
+        if self.fail_late:
+            raise RuntimeError("late boom")
+        self.running = True
+
+    def stop(self):
+        self.running = False
+        self.stops += 1
+        self.stopped.set()
+
+
+def test_hung_start_is_bounded_and_late_start_is_stopped():
+    fake = SlowStart()
+    s = sv.Supervisor(clock=lambda: 0.0)
+    s.add("portal", fake, start_timeout=0.1)
+    began = time.monotonic()
+    assert s.start("portal") == sv.FAILED
+    assert time.monotonic() - began < 1.0
+    assert "timed out" in s._services["portal"].last_error
+    fake.gate.set()  # the abandoned start now completes
+    assert fake.stopped.wait(2)
+    assert fake.running is False and fake.stops == 1
+    entry = s._services["portal"]
+    deadline = time.monotonic() + 2
+    while entry.start_inflight and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert entry.late_starts == 1
+
+
+def test_no_second_start_while_abandoned_start_in_flight():
+    now = [0.0]
+    fake = SlowStart()
+    s = sv.Supervisor(clock=lambda: now[0])
+    s.add("portal", fake, start_timeout=0.05)
+    s.start("portal")
+    now[0] = 100.0
+    s.tick()
+    assert s.start("portal") == sv.FAILED
+    assert fake.starts == 1
+    fake.gate.set()
+    assert fake.stopped.wait(2)
+
+
+def test_late_start_that_raises_is_not_stopped():
+    fake = SlowStart(fail_late=True)
+    s = sv.Supervisor()
+    s.add("portal", fake, start_timeout=0.05)
+    assert s.start("portal") == sv.FAILED
+    fake.gate.set()
+    time.sleep(0.2)
+    assert fake.stops == 0
+
+
+def test_fast_start_unaffected_and_unbounded_option():
+    s = sv.Supervisor()
+    s.add("a", Fake(), start_timeout=1.0)
+    s.add("b", Fake(), start_timeout=0)
+    assert s.start("a") == sv.RUNNING and s.start("b") == sv.RUNNING
+    s.add("c", Fake(start_error=ValueError("x")))
+    assert s.start("c") == sv.FAILED
+
+
+def test_snapshot_reports_stuck_and_exhausted_json_safe():
+    import json
+    import supervisor_health as sh
+    from types import SimpleNamespace as NS
+    sup = sv.Supervisor(clock=lambda: 0.0)
+    sup.add("ok", NS(start=lambda: None, healthy=lambda: True, stop=lambda: None))
+    sup.add("bad", NS(start=lambda: None, healthy=lambda: True, stop=lambda: None), max_restarts=1)
+    sup._services["bad"].state, sup._services["bad"].restarts = sv.FAILED, 1
+    sup._services["bad"].last_error = "x" * 500
+    sup.add("hung", NS(start=lambda: None, healthy=lambda: True, stop=lambda: None))
+    sup._services["hung"].state = sv.STUCK
+    snap = sup.snapshot()
+    json.dumps(snap)
+    assert snap["problems"] == ["bad", "hung"]
+    assert snap["services"]["bad"]["exhausted"] is True
+    assert len(snap["services"]["bad"]["last_error"]) == sh.MAX_ERROR
+    assert snap["services"]["ok"] == {"state": "stopped", "last_error": "", "restarts": 0,
+                                      "stuck_attempts": 0, "late_starts": 0, "exhausted": False}
+    assert snap["services"]["hung"]["exhausted"] is False
+
+
+def test_snapshot_bounds_service_count_and_stuck_exhaustion():
+    import supervisor_health as sh
+    from types import SimpleNamespace as NS
+    sup = sv.Supervisor()
+    for i in range(sh.MAX_SERVICES + 5):
+        sup.add(f"s{i}", NS(start=lambda: None, healthy=lambda: True, stop=lambda: None))
+    snap = sup.snapshot()
+    assert len(snap["services"]) == sh.MAX_SERVICES and snap["truncated"] is True
+    e = sup._services["s0"]
+    e.state, e.stuck_attempts, e.max_restarts = sv.STUCK, 3, 2
+    assert sup.snapshot()["services"]["s0"]["exhausted"] is True
+
+
+def test_diagnostics_collect_includes_supervisor_and_survives_failure(tmp_path):
+    import diagnostics
+    from types import SimpleNamespace as NS
+    sup = sv.Supervisor()
+    sup.add("a", NS(start=lambda: None, healthy=lambda: True, stop=lambda: None))
+    out = diagnostics.collect(home=str(tmp_path), supervisor=sup)
+    assert out["supervisor"]["services"]["a"]["state"] == "stopped"
+    boom = NS(snapshot=lambda: 1 / 0)
+    assert diagnostics.collect(home=str(tmp_path), supervisor=boom)["supervisor"] == {"error": "ZeroDivisionError"}

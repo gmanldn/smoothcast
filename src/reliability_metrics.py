@@ -11,7 +11,6 @@ from collections.abc import Mapping
 from datetime import datetime, timezone
 import json
 import math
-import os
 from pathlib import Path
 import statistics
 import sys
@@ -276,15 +275,44 @@ def observe(owner, state: str) -> None:
         metrics.observe_state(state)
 
 
+def _legacy_path() -> Path | None:
+    """Pre-#701 macOS location (``~/Library/Application Support``); else None."""
+    if sys_platform() != "darwin":
+        return None
+    return paths.home() / "Library" / "Application Support" / paths.APP_DIR / "reliability.json"
+
+
+def migrate_legacy(target: Path, legacy: Path | None = None) -> bool:
+    """Copy an old-location store to *target* once; never overwrite, keep the source.
+
+    Idempotent: does nothing when *target* exists or *legacy* is absent or
+    unreadable. Returns True only when a copy was made.
+    """
+    legacy = _legacy_path() if legacy is None else legacy
+    if legacy is None or legacy == target or target.exists():
+        return False
+    try:
+        payload = legacy.read_bytes()
+        if len(payload) > MAX_FILE_BYTES:
+            return False
+        target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        store.replace_bytes(target, payload)
+    except OSError:
+        return False
+    return True
+
+
+_MIGRATED = False
+
+
 def default_path() -> Path:
-    """Return the per-user, local-only reliability store path."""
-    if os.name == "nt":
-        base = Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming"))
-    elif sys_platform() == "darwin":
-        base = Path.home() / "Library" / "Application Support"
-    else:
-        base = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
-    return base / paths.APP_DIR / "reliability.json"
+    """Return the per-user, local-only reliability store path (paths layer)."""
+    global _MIGRATED
+    target = paths.config_dir() / "reliability.json"
+    if not _MIGRATED:
+        _MIGRATED = True
+        migrate_legacy(target)
+    return target
 
 
 def sys_platform() -> str:

@@ -25,6 +25,15 @@ Codes are never translated. See [UX copy](UX_COPY.md) for the voice.
   2. Check that your user can write to the SmoothCast config folder.
   3. Retry the change.
 
+<a id="errors-app-store-future-schema"></a>
+## `app.store_future_schema`
+
+- Severity: warning; retryable: no
+- Message: A SmoothCast data file was saved by a newer version, so it was set aside and defaults are in use.
+- Try:
+  1. Update SmoothCast to the newer version to read it again.
+  2. The original file was kept next to it with a .future suffix.
+
 <a id="errors-cast-command-in-progress"></a>
 ## `cast.command_in_progress`
 
@@ -186,11 +195,110 @@ Codes are never translated. See [UX copy](UX_COPY.md) for the voice.
   1. No action is needed.
   2. Turn the idle join slate off if it keeps happening.
 
+<a id="errors-ui-telemetry-sample-failed"></a>
+## `ui.telemetry_sample_failed`
+
+- Severity: info; retryable: yes
+- Message: SmoothCast could not record an optional diagnostics sample. Playback is not affected.
+- Try:
+  1. No action is needed.
+  2. Use Copy diagnostics and include it in a bug report if it keeps happening.
+
+<a id="errors-ui-timer-tick-failed"></a>
+## `ui.timer_tick_failed`
+
+- Severity: info; retryable: yes
+- Message: A background refresh in the SmoothCast window failed. Playback is not affected.
+- Try:
+  1. No action is needed.
+  2. Use Copy diagnostics and include it in a bug report if it keeps happening.
+
+<a id="errors-cast-backend-cleanup-failed"></a>
+## `cast.backend_cleanup_failed`
+
+- Severity: info; retryable: yes
+- Message: SmoothCast could not finish tidying up a Cast connection. Playback is not affected.
+- Try:
+  1. No action is needed.
+  2. Use Copy diagnostics and include it in a bug report if it keeps happening.
+
+<a id="errors-cast-backend-failure"></a>
+## `cast.backend_failure`
+
+- Severity: info; retryable: yes
+- Message: A Cast backend step failed. SmoothCast retries or reports it separately.
+- Try:
+  1. No action is needed.
+  2. Use Copy diagnostics and include it in a bug report if it keeps happening.
+
+<a id="errors-portal-dispatch-cleanup-failed"></a>
+## `portal.dispatch_cleanup_failed`
+
+- Severity: info; retryable: yes
+- Message: SmoothCast could not finish a browser-control step. The command result is not affected.
+- Try:
+  1. No action is needed.
+  2. Use Copy diagnostics and include it in a bug report if it keeps happening.
+
+<a id="errors-network-mesh-cleanup-failed"></a>
+## `network.mesh_cleanup_failed`
+
+- Severity: info; retryable: yes
+- Message: SmoothCast could not finish a step in the mesh service. Other devices are not affected.
+- Try:
+  1. No action is needed.
+  2. Use Copy diagnostics and include it in a bug report if it keeps happening.
+
+<a id="errors-discovery-cleanup-failed"></a>
+## `discovery.cleanup_failed`
+
+- Severity: info; retryable: yes
+- Message: SmoothCast could not tidy up a network name or discovery service. Playback is not affected.
+- Try:
+  1. No action is needed.
+  2. Restart SmoothCast if other devices still see a stale name.
+
 <a id="errors-runtime-shutdown-budget-missed"></a>
 ## `runtime.shutdown_budget_missed`
 
 - Severity: warning; retryable: no
 - Message: Some background work did not stop in time while SmoothCast was closing.
+- Try:
+  1. No action is needed.
+  2. Use Copy diagnostics if this keeps happening.
+
+<a id="errors-app-build-identity-unpublished"></a>
+## `app.build_identity_unpublished`
+
+- Severity: info; retryable: yes
+- Message: SmoothCast could not record which build is running. Playback is not affected.
+- Try:
+  1. No action is needed.
+  2. Check that the SmoothCast cache folder is writable.
+
+<a id="errors-app-cli-failed"></a>
+## `app.cli_failed`
+
+- Severity: error; retryable: no
+- Message: A SmoothCast command stopped with an unexpected error.
+- Try:
+  1. Run the command again; if it keeps failing, copy the private error log details.
+  2. Use Copy diagnostics and include it in a bug report.
+
+<a id="errors-runtime-background-job-failed"></a>
+## `runtime.background_job_failed`
+
+- Severity: info; retryable: yes
+- Message: A background job in SmoothCast failed. Playback is not affected.
+- Try:
+  1. No action is needed.
+  2. Use Copy diagnostics and include it in a bug report if it keeps happening.
+
+<a id="errors-runtime-shutdown-slow"></a>
+## `runtime.shutdown_slow`
+
+- Severity: info; retryable: no
+- Message: A step while SmoothCast was closing was slow or failed. Nothing was lost.
 - Try:
   1. No action is needed.
   2. Use Copy diagnostics if this keeps happening.

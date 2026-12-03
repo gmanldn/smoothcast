@@ -84,6 +84,7 @@
               "house_pin_enabled",
               "idle_join_slate",
               "keep_streaming",
+              "language_overrides",
               "loop",
               "loop_all",
               "music_autogain",
@@ -288,7 +289,10 @@
           "op": {
             "enum": [
               "remove",
-              "sign_out_all"
+              "sign_out_all",
+              "lock",
+              "unlock",
+              "status"
             ],
             "type": "string"
           },
@@ -485,7 +489,7 @@
             "csrf": []
           }
         ],
-        "summary": "Transport and queue commands (play_pause, stop, seek, volume, next, previous, queue_play, queue_remove, queue_move, queue_next, queue_clear, queue_vote, queue_add_key)",
+        "summary": "Transport and queue commands (play_pause, stop, seek, volume, next, previous, queue_play, queue_remove, queue_move, queue_next, queue_clear, queue_vote, queue_add_key, play_key)",
         "tags": [
           "room"
         ]
@@ -2314,7 +2318,7 @@
             "csrf": []
           }
         ],
-        "summary": "Start the one-click update (host only)",
+        "summary": "Start the one-click update, or stash a dirty checkout and update (host only)",
         "tags": [
           "room"
         ]

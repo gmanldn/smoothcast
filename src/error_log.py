@@ -168,6 +168,27 @@ def log(message: str, *, exc_info: bool | ExceptionDetails = False,
     LOG.add(message, exc_info=exc_info, code=code)
 
 
+_THROTTLE: dict[str, float] = {}
+
+
+def log_throttled(key: str, message: str, *, code: str, interval: float = 60.0) -> None:
+    """Log a swallowed failure from a hot loop at most once per ``interval`` s per key.
+
+    Call from inside the ``except`` block (``exc_info`` reads the active
+    exception). Never raises: a failing logger must not break the caller.
+    """
+    try:
+        import time
+        now = time.monotonic()
+        last = _THROTTLE.get(key)
+        if last is not None and now - last < interval:
+            return
+        _THROTTLE[key] = now
+        log(message, exc_info=True, code=code)
+    except Exception:  # noqa: BLE001 - logging must never raise into the caller
+        return  # the logger itself failed; there is nowhere left to report it
+
+
 _CODE_RE = re.compile(r"\[code:([A-Za-z0-9_.-]{1,64})\]")
 UNCODED = "uncoded"
 

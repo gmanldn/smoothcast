@@ -153,13 +153,39 @@ def test_staged_candidate_marker_carries_the_commit_time(tmp_path, checkout):
     ("2026-11-28T24:00:00Z", None),
     ("2026-11-28T07:60:00Z", None),
     ("2026-11-28T07:26:00+01:60", None),
+    ("9999-12-31T23:59:59-00:01", None),
     ("2026-11-28", None),
 ])
 def test_commit_display_date_requires_complete_valid_provenance(
     tmp_path, monkeypatch, value, expected
 ):
-    monkeypatch.setattr(managed_source, "_git", lambda *args: value)
+    monkeypatch.setattr(managed_source, "_git_timed", lambda *args: value)
     assert managed_source.commit_display_date(tmp_path, "a" * 40) == expected
+    assert calls == [30]
+
+
+def test_commit_display_date_retries_timeout_then_accepts_valid_provenance(tmp_path, monkeypatch):
+    calls = []
+
+    def git(_repo, args, timeout, **_kwargs):
+        calls.append((args, timeout))
+        if timeout == 30:
+            raise subprocess.TimeoutExpired(args, timeout)
+        return "2026-12-03T07:15:00Z"
+
+    monkeypatch.setattr(managed_source, "_git", git)
+    commit = "a" * 40
+    assert managed_source.commit_display_date(tmp_path, commit) == "2026-12-03 071500"
+    expected = ["show", "-s", "--format=%cI", commit]
+    assert calls == [(expected, 30), (expected, 90)]
+
+
+def test_git_timeout_is_tolerated_by_normal_metadata_probes(tmp_path, monkeypatch):
+    def git(args, *, timeout, **_kwargs):
+        raise subprocess.TimeoutExpired(args, timeout)
+
+    monkeypatch.setattr(managed_source.subprocess, "run", git)
+    assert managed_source.signed_provenance(tmp_path, "a" * 40) is False
 
 
 def test_trusted_stage_refuses_missing_identity_before_export(tmp_path, checkout, monkeypatch):
@@ -216,3 +242,44 @@ def test_git_environment_disables_interactive_prompts(monkeypatch):
     assert "GIT_CONFIG_KEY_0" not in env
     assert "GIT_CONFIG_VALUE_0" not in env
 
+
+
+def _timeout_then(monkeypatch, outcomes):
+    seen = []
+
+    def fake(repo, args, timeout):
+        seen.append(timeout)
+        out = outcomes.pop(0)
+        if out == "timeout":
+            raise managed_source.GitTimeout("slow")
+        return out
+    monkeypatch.setattr(managed_source, "_git_timed", fake)
+    return seen
+
+
+def test_commit_date_retries_timeouts_with_longer_budgets(monkeypatch, tmp_path):
+    seen = _timeout_then(monkeypatch, ["timeout", "timeout", "2026-01-02T03:04:05Z"])
+    assert managed_source.commit_display_date(tmp_path, "a" * 40) == "2026-01-02 030405"
+    assert seen == [30, 90, 180]
+
+
+def test_commit_date_persistent_timeout_is_busy_not_provenance(monkeypatch, tmp_path):
+    _timeout_then(monkeypatch, ["timeout"] * 3)
+    with pytest.raises(managed_source.SourceBusy):
+        managed_source.commit_display_date(tmp_path, "a" * 40)
+
+
+def test_commit_date_malformed_value_is_still_refused(monkeypatch, tmp_path):
+    _timeout_then(monkeypatch, ["yesterday"])
+    assert managed_source.commit_display_date(tmp_path, "a" * 40) is None
+
+
+def test_prepare_generation_surfaces_busy_text(monkeypatch, tmp_path):
+    import auto_update
+
+    def busy(*a, **k):
+        raise managed_source.SourceBusy("machine busy: retry later")
+    monkeypatch.setattr(managed_source, "commit_display_date", busy)
+    logs = []
+    assert auto_update.prepare_generation(tmp_path, tmp_path, "a" * 40, log=logs.append) is False
+    assert "machine busy" in logs[0] and "could not be verified" not in logs[0]

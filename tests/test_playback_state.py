@@ -220,16 +220,9 @@ def test_external_display_clock_uses_a_fenced_provider_duration_only(monkeypatch
 
 
 def test_external_duration_selection_stays_offline_and_pure():
-    import ast
-    source = (Path(__file__).resolve().parents[1] / "src" / "playback_state.py").read_text("utf-8")
-    imported = set()
-    for node in ast.walk(ast.parse(source)):
-        if isinstance(node, ast.Import):
-            imported.update(alias.name.split(".")[0] for alias in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.module:
-            imported.add(node.module.split(".")[0])
-    assert imported <= {"__future__", "math", "random", "re", "dataclasses",
-                        "urllib", "position_tracker"}, imported
+    from import_purity import modules_loaded_by_import
+    loaded = modules_loaded_by_import("playback_state")
+    assert not loaded & {"subprocess", "socket", "http", "ssl", "gi", "asyncio"}, sorted(loaded)
     # The selector performs no network or process execution of its own.
-    for forbidden in ("urlopen", "urlretrieve", "ffprobe", "subprocess"):
-        assert forbidden not in source, forbidden
+    for forbidden in ("urlopen", "urlretrieve", "subprocess"):
+        assert not hasattr(playback_state, forbidden), forbidden

@@ -86,9 +86,9 @@ class MainWindow(UiMixin, SessionMixin, Adw.ApplicationWindow):
         self._device_catalog = DeviceCatalogState()
         self._preview_state = PreviewState()
         self._retry = RetryController(self)
-        self._portal_queue = PortalQueueController.install(self, QueueItem)
+        self._portal_queue = PortalQueueController.install(self)
         self._lifecycle = LifecycleController.install(self)
-        self._queue_ctl = QueueController.install(self)
+        self._queue_ctl = QueueController.install(self, QueueItem)
         self._av = AvController.install(self)
         self._playlist_ctl = PlaylistController.install(self)
         self._queue_rows = QueueRowController.install(self)
@@ -142,6 +142,8 @@ class MainWindow(UiMixin, SessionMixin, Adw.ApplicationWindow):
         self._ensure_mesh_library = self._portal_host._ensure_mesh_library
         self.on_library_folders_changed = self._portal_host.on_library_folders_changed
         self._portal_revoke_selected = self._portal_host._portal_revoke_selected
+        self._portal_toggle_lock = self._portal_host._portal_toggle_lock
+        self._sync_room_lock = self._portal_host._sync_room_lock
         self._portal_confirm_end_access = self._portal_host._portal_confirm_end_access
         self._portal_end_guest_access = self._portal_host._portal_end_guest_access
         self._sync_portal_guest_roster = self._portal_host._sync_portal_guest_roster
@@ -693,10 +695,8 @@ class CastControlApp(AppLifecycleMixin, jank_ui.JankMonitorMixin,
         startup_timeline.mark_idle()
         self._start_jank_monitor()
         self._run_interaction_benchmark()
-        import store
-        if store.QUARANTINED:  # say so once instead of silently resetting a setting
-            window.toast("A damaged settings file was set aside and defaults were used: "
-                         + ", ".join(store.QUARANTINED[:3]), error=True)
+        import store_notice
+        store_notice.announce(window)  # once, not a silent reset
         GLib.idle_add(self._guard_glib(self._start_optional_services), window,
                       priority=GLib.PRIORITY_LOW)
         return False

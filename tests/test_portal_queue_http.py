@@ -141,3 +141,17 @@ def test_add_key_rejects_a_malformed_search_key_before_host_dispatch():
             {"action": "queue_add_key", "key": bad})
         assert reply == portal_queue_http.QueueReply(400, "That search result is not valid"), bad
     assert not host.calls
+
+
+def test_play_key_routes_through_the_receipt_and_rejects_a_malformed_key():
+    host = FakePortalHost()
+    body = {"action": "play_key", "key": "qh:" + "a" * 32,
+            "queue_revision": 2, "queue_command_id": "play-key-1"}
+    reply = portal_queue_http.dispatch_queue_edit(host, "participant", "play_key", body)
+    assert reply == portal_queue_http.QueueReply(202, "Queue updated", "play-key-1")
+    assert host.calls == [("participant", body, None)]
+    host = FakePortalHost()
+    reply = portal_queue_http.dispatch_queue_edit(
+        host, "participant", "play_key", {"action": "play_key", "key": "../x"})
+    assert reply == portal_queue_http.QueueReply(400, "That search result is not valid")
+    assert not host.calls

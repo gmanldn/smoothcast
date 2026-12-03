@@ -227,6 +227,23 @@ def test_peer_text_with_lone_surrogates_is_stored_not_fatal(tmp_path):
     store.touch_origin("o1", "Lounge \udcff PC", 2.0)
     entry = {"content_key": "k1", "kind": "video", "title": "Film \ud800", "rel_path": "a\udcffb.mkv"}
     store.apply_snapshot_page("o1", "e1", [entry], None, 1, 3.0)
-    assert store.origin("o1")["name"] == "Lounge ? PC"
+    assert store.origin("o1")["name"] == "\ufdd0Lounge \\udcff PC"
     row = store.conn.execute("SELECT title, rel_path FROM rentries").fetchone()
-    assert tuple(row) == ("Film ?", "a?b.mkv")
+    assert tuple(row) == ("\ufdd0Film \\ud800", "\ufdd0a\\udcffb.mkv")
+
+
+def test_distinct_surrogate_peer_names_do_not_collide(tmp_path):
+    store = rs.ReplicaStore(tmp_path / "r.sqlite3")
+    store.touch_origin("o1", "Den \udcff", 1.0)
+    store.touch_origin("o2", "Den \udcfe", 1.0)
+    store.touch_origin("o3", "Den ?", 1.0)
+    store.touch_origin("o4", "Den \\udcff", 1.0)
+    names = {o["origin_id"]: o["name"] for o in store.origins()}
+    assert len(set(names.values())) == 4
+    assert names["o3"] == "Den ?" and names["o4"] == "Den \\udcff"
+    store.apply_snapshot_page("o1", "e", [{"content_key": "k\udcff", "kind": "video"},
+                                          {"content_key": "k\udcfe", "kind": "video"}],
+                              None, 1, 2.0)
+    assert store.origin("o1")["entry_count"] == 2
+    store.apply_changes("o1", "e", [{"op": "delete", "content_key": "k\udcff"}], 2, 3.0)
+    assert len(store.keys("o1")) == 1

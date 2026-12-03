@@ -59,3 +59,52 @@ def test_invalid_wrapper_is_repaired(installation):
     assert link_provision.default_launcher() == ""
     assert link_provision.install()[0]
     assert link_provision.default_launcher() == str(wrapper)
+
+
+def test_install_is_atomic_owner_only_executable_and_leaves_no_temp(installation):
+    wrapper = installation[0]
+    assert link_provision.install() == (True, str(wrapper))
+    assert wrapper.stat().st_mode & 0o777 == 0o700
+    assert [p.name for p in wrapper.parent.iterdir()] == [wrapper.name]
+
+
+def test_failed_write_keeps_old_launcher_and_leaves_no_temp(installation, monkeypatch):
+    wrapper, script, *_ = installation
+    assert link_provision.install()[0]
+    old = wrapper.read_bytes()
+    script.write_text("new policy", encoding="utf-8")
+
+    def boom(*_a, **_k):
+        raise OSError("disk full")
+    monkeypatch.setattr(link_provision.store, "replace_bytes", boom)
+    ok, message = link_provision.install()
+    assert not ok and "could not write launcher" in message
+    assert wrapper.read_bytes() == old
+    assert [p.name for p in wrapper.parent.iterdir()] == [wrapper.name]
+
+
+def test_symlinked_or_directory_wrapper_is_never_trusted(installation):
+    wrapper = installation[0]
+    wrapper.parent.mkdir(parents=True)
+    target = wrapper.parent / "elsewhere"
+    target.write_text("x", encoding="utf-8")
+    wrapper.symlink_to(target)
+    assert link_provision.default_launcher() == ""
+    assert link_provision.install()[0]
+    assert not wrapper.is_symlink() and target.read_text(encoding="utf-8") == "x"
+    wrapper.unlink()
+    wrapper.mkdir()
+    assert link_provision.default_launcher() == ""
+    ok, message = link_provision.install()
+    assert not ok and "could not write launcher" in message
+
+
+def test_non_utf8_wrapper_and_missing_interpreter_are_refused(installation, monkeypatch):
+    wrapper = installation[0]
+    assert link_provision.install()[0]
+    wrapper.write_bytes(b"\xff\xfe\x00bad")
+    wrapper.chmod(0o700)
+    assert link_provision.default_launcher() == ""
+    monkeypatch.setattr(link_provision.sys, "executable", "")
+    assert link_provision.unsupported_reason()
+    assert link_provision.install()[0] is False

@@ -11,13 +11,15 @@ import sqlite3
 import time
 from typing import Any
 
+import paths
+
 MAX_ORIGINS = 16
 MAX_ENTRIES_PER_ORIGIN = 200_000
 MAX_DB_BYTES = 150 * 1024 * 1024
 FIELDS = ("content_key", "kind", "title", "sort_title", "year", "show", "season", "episode",
           "artist", "album_artist", "album", "disc", "track", "genre", "duration",
           "width", "height", "langs", "size", "folder_label", "rel_path")
-DEFAULT_DB = Path(os.environ.get("XDG_CACHE_HOME") or (Path.home() / ".cache")) / "smoothcast" / "replicas.sqlite3"
+DEFAULT_DB = paths.legacy_cache_dir() / "replicas.sqlite3"
 
 SCHEMA = f"""
 CREATE TABLE IF NOT EXISTS origins (
@@ -50,9 +52,20 @@ END;
 
 
 def _text(value: Any) -> Any:
-    """Peers send JSON text that may hold lone surrogates; sqlite cannot bind those."""
+    """Peers send JSON text that may hold lone surrogates; sqlite cannot bind those.
+
+    Valid text is stored unchanged. Text with lone surrogates gets a U+FDD0
+    marker, doubled backslashes and each surrogate as ``\\uXXXX``, so distinct
+    peer strings stay distinct instead of all collapsing to ``?``.
+    """
     if isinstance(value, str):
-        return value.encode("utf-8", "replace").decode("utf-8")
+        try:
+            value.encode("utf-8")
+            return value
+        except UnicodeEncodeError:
+            return "\ufdd0" + "".join(
+                f"\\u{ord(c):04x}" if 0xD800 <= ord(c) <= 0xDFFF
+                else "\\\\" if c == "\\" else c for c in value)
     return value
 
 
@@ -193,7 +206,7 @@ class ReplicaStore:
                         self._put(origin_id, change["entry"])
                 else:
                     self.conn.execute("DELETE FROM rentries WHERE origin_id=? AND content_key=?",
-                                      (origin_id, change["content_key"]))
+                                      (origin_id, _text(change["content_key"])))
             self.conn.execute(
                 "UPDATE origins SET epoch=?, seq=?, last_synced_at=?, fail_count=0, backoff_until=0, "
                 "entry_count=(SELECT COUNT(*) FROM rentries WHERE origin_id=?), state='fresh' "

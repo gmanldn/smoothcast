@@ -24,7 +24,7 @@ ALLOWED = {
     "portal_dispatch.py": 1,  # the single room-owner thread; deliberate, not a task pool
     "shutdown_plan.py": 0,
     "streamer.py": 0,
-    "supervisor.py": 0,
+    "supervisor.py": 1,  # _spawn fallback only: stop() must run after the runtime is shut down
 }
 
 
@@ -73,8 +73,6 @@ def test_thread_pools_are_created_only_by_the_task_runtime():
 # One-shot pool work must carry a deadline (#696 acceptance). Remaining
 # exceptions have a documented reason; remove an entry when it gains a deadline.
 NO_DEADLINE_SUBMIT = {
-    "update_button.py": 2,  # staging/apply may legitimately outlive any UI deadline
-    "portal.py": 1,  # early-cast start; leased elsewhere, migrate with #570
 }
 
 
