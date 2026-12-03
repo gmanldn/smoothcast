@@ -2,7 +2,8 @@
 
 GTK-free. A non-host portal session holds only the capabilities of the room's
 preset; ``room:host`` is never grantable to guests. A missing, unreadable or
-invalid file reads as the least-privilege default.
+invalid file reads as the default, ``house_guest``: exactly the wide set
+LAN guests hold today (owner decision on #2886). Stricter presets are opt-in.
 """
 from __future__ import annotations
 
@@ -13,7 +14,7 @@ import store
 
 SCHEMA = 1
 FILE_NAME = "room_capability_policy.json"
-DEFAULT_PRESET = "least_privilege"
+DEFAULT_PRESET = "house_guest"
 HOST_ONLY = frozenset({"room:host"})
 
 # Every capability a route may require, and whether a guest may ever hold it.
@@ -31,9 +32,7 @@ CAPABILITIES: dict[str, str] = {
 
 PRESETS: dict[str, frozenset[str]] = {
     "view_only": frozenset({"media:read", "room:read", "link:search"}),
-    DEFAULT_PRESET: frozenset({"media:read", "room:read", "link:search",
-                               "room:write", "uploads:create"}),
-    "open": frozenset(CAPABILITIES) - HOST_ONLY,
+    DEFAULT_PRESET: frozenset(CAPABILITIES) - HOST_ONLY,
 }
 
 
