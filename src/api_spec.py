@@ -130,8 +130,8 @@ PATHS: dict[str, dict] = {
     "/api/uploads": {"post": _op("Start a resumable upload", csrf=True, method_body="UploadStart",
                                  tag="uploads")},
     "/api/uploads/target": {"post": _op("Pick the receiver an upload will cast to", csrf=True, tag="uploads")},
-    "/api/uploads/announce": {"post": _op("Announce a browser file before its bytes upload", csrf=True,
-                                          tag="uploads")},
+    "/api/uploads/announce": {"post": _op("Announce a browser file batch before its bytes upload",
+                                          csrf=True, method_body="UploadAnnounce", tag="uploads")},
     "/api/uploads/{id}": {
         "put": _op("Send one chunk (Content-Range)", params=[_p("id", "path")], csrf=True, tag="uploads"),
         "delete": _op("Cancel an upload", params=[_p("id", "path")], csrf=True, tag="uploads")},
@@ -286,6 +286,10 @@ SCHEMAS = {
     "Error": {"type": "object", "properties": {"ok": {"const": False}, "error": {"type": "string"}}},
     "Login": {"type": "object", "properties": {
         "name": {"type": "string", "maxLength": 40}, "pin": {"type": "string", "pattern": "^[0-9]{6}$"}}},
+    "UploadAnnounce": {"type": "object", "required": ["files"], "properties": {
+        "files": {"type": "array", "items": {"type": "object", "properties": {
+            "name": {"type": "string"}, "size": {"type": "integer", "minimum": 0},
+            "queue": {"type": "boolean"}}}}}},
     "Profile": {"type": "object", "required": ["name"], "properties": {"name": {"type": "string"}}},
     "Preview": {"type": "object", "required": ["preview_id", "position"],
                 "additionalProperties": False, "properties": {
