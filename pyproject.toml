@@ -471,6 +471,7 @@ py-modules = [
     "text_fit",
     "thumb_strip",
     "tone_knobs",
+    "torrent_frontier",
     "track_choices",
     "tracker_book",
     "transfer_metrics",
