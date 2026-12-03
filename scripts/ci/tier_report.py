@@ -24,7 +24,8 @@ def command(tiers: list[str], extra: list[str], workers: int) -> list[str]:
 
 def run_tiers(tiers: list[str], extra: list[str], workers: int, timeout: float):
     start = time.monotonic()
-    result = run_bounded(command(tiers, extra, workers), cwd=ROOT, timeout=timeout, wait=30)
+    result = run_bounded(command(tiers, extra, workers), cwd=ROOT, timeout=timeout, wait=30,
+                         weight=workers + 1)
     return result, time.monotonic() - start
 
 
@@ -53,6 +54,9 @@ def main(argv: list[str] | None = None) -> int:
             ap.error("budget requires a selected, unique tier and finite positive seconds")
         budgets[tier] = seconds
     extra = args.extra[1:] if args.extra[:1] == ["--"] else args.extra
+    if any(arg == "-n" or arg.startswith(("-n", "--numprocesses", "--dist", "--tx", "--px"))
+           for arg in extra):
+        ap.error("use --workers for parallelism; extra xdist options are not budgeted")
     # Budgets measure independent wall time, not aggregate per-test call seconds.
     groups = [[tier] for tier in tiers] if budgets else [tiers]
     failed = False

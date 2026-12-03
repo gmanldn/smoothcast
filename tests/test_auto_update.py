@@ -2265,3 +2265,32 @@ def test_restore_install_refuses_fifo_marker(tmp_path):
     logs = []
     assert A.restore_install(tmp_path / "inst", snap, "a" * 40, log=logs.append) is False
     assert logs
+
+
+
+@pytest.mark.skipif(os.name == "nt", reason="managed-generation updater is a POSIX/systemd flow")
+def test_prepare_generation_stages_a_https_archive_stage_without_git(tmp_path):
+    """An installed copy stages from the pinned HTTPS archive, which has no Git history (#2834)."""
+    import managed_activation
+    import managed_fetch
+
+    tip = "a" * 40
+    stage = tmp_path / "stage" / tip[:12]
+    (stage / "src").mkdir(parents=True)
+    (stage / "src" / "version.py").write_text("X = 1\n", encoding="utf-8")
+    (stage / "README.md").write_text("hi\n", encoding="utf-8")
+    (stage / managed_fetch.MARKER).write_text(f"{tip}\n2026-12-03 100000\n", encoding="utf-8")
+    assert managed_fetch.is_archive_stage(stage)
+    installed = tmp_path / "inst"
+    installed.mkdir(mode=0o700)
+    logs = []
+    assert A.prepare_generation(installed, stage, tip, log=logs.append), logs
+    managed_activation.verify_release(installed, tip)
+    release = installed / "releases" / tip
+    assert (release / "README.md").read_text(encoding="utf-8") == "hi\n"
+    assert (release / "src" / ".smoothcast-build").read_text(encoding="utf-8") == f"{tip}\n2026-12-03 100000\n"
+    stage_other = tmp_path / "stage" / "bbbbbbbbbbbb"      # marker naming another commit is refused
+    (stage_other / "src").mkdir(parents=True)
+    (stage_other / managed_fetch.MARKER).write_text("c" * 40 + "\n", encoding="utf-8")
+    assert not A.prepare_generation(installed, stage_other, "b" * 40, log=logs.append)
+    assert "does not match" in logs[-1]
