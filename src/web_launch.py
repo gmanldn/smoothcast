@@ -6,10 +6,14 @@ up the caller presents the native window, so the user is never left without a UI
 """
 from __future__ import annotations
 
+import os
 import sys
 import webbrowser
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any, TextIO
+
+NATIVE_FLAGS = ("--native-window",)  # explicit opt-in to the legacy GTK window
+NATIVE_ENV = "SMOOTHCAST_NATIVE_WINDOW"
 
 POLL_MS = 500
 GIVE_UP_S = 20.0
@@ -29,3 +33,9 @@ def open_web_ui(url: str, *, out: TextIO | None = None,
         return bool(opener(url))
     except Exception:  # noqa: BLE001 - a missing browser must never break the launch
         return False
+
+
+def native_requested(args: list[str], env: Mapping[str, str] | None = None) -> bool:
+    """True when the user opted into the legacy native window."""
+    source = os.environ if env is None else env
+    return any(arg in NATIVE_FLAGS for arg in args) or source.get(NATIVE_ENV) == "1"
