@@ -344,7 +344,6 @@
   "pychromecast_backend.py": 704,
   "queue_accessibility.py": 20,
   "queue_component.py": 68,
-  "queue_crdt.py": 158,
   "queue_metadata.py": 188,
   "queue_prewarm_ui.py": 109,
   "queue_row_accessibility.py": 6,
