@@ -133,7 +133,7 @@ def refresh(installed: Path, target: str, running) -> int:
                                      installed / ".venv/bin/python3")
                    if path.is_file()), None)
     env = _installed_env(setup, source)
-    repaired = _self_repair(installed, python, env)
+    _self_repair(installed, python, env)
     try:
         unavailable = updater.is_symlink() or not updater.is_file() or python is None
     except (OSError, ValueError):
