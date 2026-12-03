@@ -1512,6 +1512,8 @@ document.querySelectorAll("[data-subtitle-delay]").forEach(button=>{
 
 async function act(action,value,extra={}){
   if(!csrf||stalePage){showError("errorDash","Reconnect to control this room");return}
+  // #317: while room updates are failing, discard the control; never replay it after recovery.
+  if(statusFailures>0&&Date.now()>=rateDelayUntil){showError("errorDash","Reconnecting to SmoothCast; that control was not sent. Try again once it is back.");return}
   // Queue edits are revision-fenced on the server, independently of transport.
   const queueEdit=["queue_remove","queue_move","queue_next","queue_clear"].includes(action);
   if(queueEdit&&extra.queue_revision===undefined){
