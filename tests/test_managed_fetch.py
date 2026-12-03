@@ -163,3 +163,17 @@ def test_unchanged_answers_are_revalidated_with_etag_not_refetched():
     assert mf.latest_tip(fake) == TIP
     assert seen == [None, '"abc"']
     mf._CACHE.clear()
+
+
+def test_etag_cache_evicts_oldest_instead_of_freezing_when_full(monkeypatch):
+    class Resp:
+        headers = {"ETag": '"e"'}
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def read(self, n=-1): return b"{}"
+    monkeypatch.setattr(mf, "_CACHE_MAX", 2)
+    mf._CACHE.clear()
+    for name in ("a", "b", "c"):
+        mf._json(f"https://api.github.com/{name}", lambda req, timeout: Resp())
+    assert list(mf._CACHE) == ["https://api.github.com/b", "https://api.github.com/c"]
+    mf._CACHE.clear()
