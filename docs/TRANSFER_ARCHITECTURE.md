@@ -20,3 +20,12 @@ Budgets: 32 GiB per file, 64 GiB pending in total, 4 active per browser, 16 acti
 Routing: `copy` requires a chosen target; otherwise the least-loaded online peer is chosen. If a target disappears, a non-copy transfer with durable bytes (or none sent) moves to another peer as a `relay` without re-upload; otherwise it fails with `target_lost`.
 
 Guards: LAN-only and Host/Origin checks (`guard`) apply to every route.
+
+## Live upload durability (`portal_uploads`, #568)
+
+- Chunks are sequential, owner-bound and at most `CHUNK_SIZE` (8 MiB); written in 64 KiB blocks. Max 3 active uploads overall.
+- `received` is bytes written (volatile); `committed` is the last fsynced offset. A coalesced checkpoint (`CHECKPOINT_BYTES` 16 MiB or `CHECKPOINT_SECONDS` 5 s, whichever first) fsyncs the file, advances `committed` and atomically rewrites the metadata sidecar. Finalise always fsyncs the file and the directory entry.
+- Responses expose both `received` and `committed`; clients that only read `received` keep working. Never treat `received` as crash-safe.
+- Network retry resumes at `received`. After a process crash recovery truncates the partial to `committed` and resumes there; a partial shorter than `committed` is discarded.
+- A failed chunk rolls back to its start offset (no unacknowledged bytes, gaps or overlaps).
+- Not yet measured: fsync count, CPU and p95 progress delay on real phones/browsers (acceptance still open); chunk-size negotiation by RTT is not implemented (fixed default).
