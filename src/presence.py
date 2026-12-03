@@ -7,9 +7,8 @@ Honest limit: a phone in a pocket with the browser closed may read as away. No s
 from __future__ import annotations
 
 import json
-import os
 import re
-import tempfile
+import store
 from pathlib import Path
 
 SETTING = "Count me as home when my phone is on the Wi-Fi"
@@ -71,11 +70,4 @@ class Presence:
         if not self.path:
             return
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(dir=self.path.parent, prefix=".pr")
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                json.dump({"version": 1, "residents": self.d}, fh)
-            os.replace(tmp, self.path)
-        finally:
-            if os.path.exists(tmp):
-                os.unlink(tmp)
+        store.replace_bytes(self.path, json.dumps({"version": 1, "residents": self.d}).encode("utf-8"))
