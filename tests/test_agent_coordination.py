@@ -698,15 +698,13 @@ def test_plan_checks_runs_mypy_only_for_gated_modules(monkeypatch):
 
 
 def test_missing_optional_checker_returns_unverified_instead_of_crashing(monkeypatch):
-    import subprocess
-
     check, reason = agent.run_headless_check(["smoothcast-does-not-exist-584"])
     assert check is None and "unavailable" in reason
 
     def timed_out(*args, **kwargs):
-        raise subprocess.TimeoutExpired(args[0], kwargs["timeout"])
+        return agent.process_budget.Result("timeout", None, "")
 
-    monkeypatch.setattr(agent.subprocess, "run", timed_out)
+    monkeypatch.setattr(agent.process_budget, "run_bounded", timed_out)
     check, reason = agent.run_headless_check(["pytest", "-q"], timeout=3)
     assert check is None and "exceeded 3s" in reason
 
@@ -1132,18 +1130,21 @@ def test_issue_routes_are_independent_of_product_regression_authority(monkeypatc
 
 def test_start_reuses_ranked_snapshot_after_definite_contention(monkeypatch):
     args = agent.build_parser().parse_args(["start"])
-    candidates = [(100, n, {}, {"src/shared.py"}, ()) for n in range(1, 7)]
+    # Forty disjoint primaries fill every slot (#3048); two alternatives that
+    # touch only slot 1's scope become that lane's bounded fallback.
+    candidates = [(100, n, {}, {f"src/lane{n}.py"}, ()) for n in range(1, 41)]
+    candidates += [(100, n, {}, {"src/lane1.py"}, ()) for n in (41, 42)]
     calls = []
     monkeypatch.setattr(agent, "git", lambda *args, **kw: "")
     monkeypatch.setattr(agent, "ranked_candidates",
                         lambda args: (candidates, [], [], set(), "ours"))
     def pick(args, number):
         calls.append(number)
-        args.retry_selection = number != 3
-        return 3 if number != 3 else 0
+        args.retry_selection = number != 42
+        return 3 if number != 42 else 0
     monkeypatch.setattr(agent, "_start_ticket", pick)
     assert agent.cmd_start(args) == 0
-    assert calls == [1, 2, 3]
+    assert calls == [1, 41, 42]
 
 
 def test_start_fallback_bounded_and_never_after_uncertain_claim(monkeypatch):

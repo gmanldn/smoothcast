@@ -25,3 +25,39 @@ def test_pool_shrinks_with_memory_but_never_below_one():
     assert agent.pytest_workers(40, available_mib=64000) == agent.PYTEST_BATCH_CAP
     assert agent.pytest_workers(2, available_mib=64000) == 2
     assert agent.pytest_workers(0, available_mib=64000) == 1
+
+
+def test_shipping_checks_use_shared_budget(monkeypatch):
+    calls = []
+    monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
+    monkeypatch.setattr(agent, "polite", lambda cmd: cmd)
+
+    def run(cmd, **kwargs):
+        calls.append((cmd, kwargs))
+        return agent.process_budget.Result("failed", 1, "FAILED tests/test_a.py::test_x")
+
+    monkeypatch.setattr(agent.process_budget, "run_bounded", run)
+    cmd = [sys.executable, "-m", "pytest", "-q", "tests/test_a.py"]
+    result, reason = agent._run_once(cmd, 40)
+    assert result.returncode == 1 and "FAILED" in result.stdout and reason == ""
+    assert calls == [(cmd, {"cwd": agent.ROOT, "wait": 10.0, "timeout": 30.0})]
+
+
+def test_budget_contention_is_unverified(monkeypatch):
+    monkeypatch.setattr(agent.process_budget, "run_bounded",
+                        lambda *a, **kw: agent.process_budget.Result("budget-wait", None, "busy"))
+    result, reason = agent._run_once([sys.executable, "-c", "pass"], 4)
+    assert result is None and "shared process budget unavailable" in reason
+
+
+def test_direct_xdist_cannot_escape_budget(monkeypatch):
+    monkeypatch.setattr(agent.process_budget, "run_bounded",
+                        lambda *a, **kw: (_ for _ in ()).throw(AssertionError("launched")))
+    result, reason = agent._run_once([sys.executable, "-m", "pytest", "-n", "auto"], 30)
+    assert result is None and "parallelism" in reason
+
+
+def test_inherited_pytest_options_cannot_escape_budget(monkeypatch):
+    monkeypatch.setenv("PYTEST_ADDOPTS", "-n auto")
+    result, reason = agent._run_once([sys.executable, "-m", "pytest", "-q"], 30)
+    assert result is None and "PYTEST_ADDOPTS" in reason

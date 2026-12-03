@@ -1292,9 +1292,9 @@ $("shortcutsClose").addEventListener("click",()=>$("shortcutsHelp").close());
 
 function shortcutCommand(action,state,seek,volume){
   if(!state||state.busy||!state.active)return null;
-  if(action==="seek_back"||action==="seek_forward"){
+  if(action==="seek_back"||action==="seek_forward"||action==="seek_back30"||action==="seek_forward30"){
     if(!state.can_seek||!Number.isFinite(state.duration)||state.duration<=0)return null;
-    const delta=action==="seek_back"?-10:10;
+    const delta=({seek_back:-10,seek_forward:10,seek_back30:-30,seek_forward30:30})[action];
     return {action:"seek",value:Math.max(0,Math.min(state.duration,seek+delta))};
   }
   if(action==="volume_up"||action==="volume_down"){
@@ -1309,7 +1309,7 @@ function shortcutCommand(action,state,seek,volume){
 const extraTransportClient="transport-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2);
 let extraTransportSequence=0;
 function extraTransportEnvelope(action,state,seek,volume){
-  if(!["seek_back","seek_forward","mute"].includes(action)||!state||
+  if(!["seek_back","seek_forward","seek_back30","seek_forward30","mute"].includes(action)||!state||
     typeof state.session_id!=="string"||!/^[a-f0-9]{32}$/.test(state.session_id)||
     !Number.isSafeInteger(state.revision)||state.revision<0)return null;
   if(action!=="mute"&&!Number.isFinite(seek))return null;
@@ -1319,7 +1319,19 @@ function extraTransportEnvelope(action,state,seek,volume){
     expected_session_id:state.session_id,expected_revision:state.revision,
     payload:command.value===undefined?{}:{value:command.value}};
 }
-const extraTransportControls=[["seekBackTen","seek_back"],["seekForwardTen","seek_forward"],["toggleMute","mute"]];
+const extraTransportControls=[["seekBackThirty","seek_back30"],["seekBackTen","seek_back"],["seekForwardTen","seek_forward"],["seekForwardThirty","seek_forward30"],["toggleMute","mute"]];
+(function addSkipThirtyButtons(){
+  // Same group and fences as the 10 s buttons; created here so the room markup stays untouched.
+  const back=$("seekBackTen"),forward=$("seekForwardTen");
+  if(!back||!forward||$("seekBackThirty"))return;
+  const make=(id,label,spoken)=>{
+    const b=document.createElement("button");
+    b.id=id;b.type="button";b.className="secondary";b.disabled=true;
+    b.textContent=label;b.setAttribute("aria-label",spoken);return b;
+  };
+  back.before(make("seekBackThirty","\u221230 s","Seek back 30 seconds"));
+  forward.after(make("seekForwardThirty","+30 s","Seek forward 30 seconds"));
+})();
 function renderExtraTransport(state){
   renderChapters(state);
   renderAudioTracks(state);
