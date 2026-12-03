@@ -7,6 +7,8 @@ confirmation (#2889). 503 until the app attaches an ``UpdateRunner`` as ``server
 """
 from __future__ import annotations
 
+import pathlib
+
 import portal_routing
 
 
@@ -17,6 +19,15 @@ def _is_host(handler) -> bool:
     if getattr(handler.server, "update_allow_remote", False):
         return True
     return handler.client_address[0] in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
+
+
+def _config(handler) -> dict:
+    """The saved profile (read-only); an unreadable one is an empty dict, never an error."""
+    try:
+        import config_persistence
+        return config_persistence.load_config()
+    except Exception:  # noqa: BLE001
+        return {}
 
 
 def route(handler, method: str, path: str) -> bool:
@@ -47,10 +58,13 @@ def route(handler, method: str, path: str) -> bool:
         import portal_update_status
         snapshot = runner.snapshot()
         portal_update_status.start_first_check(runner, snapshot)
+        install = portal_update_status.install_status(
+            _config(handler), pathlib.Path(__file__).resolve().parent.parent)
         handler._send(200, {"ok": True, "can_start": host,
                             "notes": portal_host_maintenance.release_notes(),
                             "link_setup": portal_host_maintenance.link_setup_status(),
                             "home": portal_update_status.home_status(snapshot, can_start=host),
+                            "install": install,
                             **snapshot})
         return True
     body = handler._body_cache

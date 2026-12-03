@@ -32,3 +32,32 @@ def library_duration_from_rows(query: tuple, rows: list) -> float | None:
                 and 0 < value <= 24 * 3600):
             found.add(float(value))
     return found.pop() if len(found) == 1 else None
+
+
+class LibraryDurationProvider:
+    """Adds a local-library stage to an existing duration provider (or None).
+
+    ``library_duration`` is blocking SQLite work: call it only from the
+    observation's background worker, never the GTK/main thread.
+    """
+
+    def __init__(self, base, indexer_getter):
+        self.base = base
+        self._indexer = indexer_getter
+
+    def __getattr__(self, name):
+        if name in {"youtube_duration", "title_duration"} and self.base is not None:
+            return getattr(self.base, name)
+        raise AttributeError(name)
+
+    def library_duration(self, query, cancelled) -> float | None:
+        indexer = self._indexer()
+        search = getattr(indexer, "search_rows", None)
+        if (not callable(search) or cancelled() or not isinstance(query, tuple)
+                or len(query) != 4 or not isinstance(query[1], str) or not query[1]):
+            return None
+        try:
+            rows = search(query[1], 50)
+        except Exception:  # noqa: BLE001 - a closing/corrupt index must not break playback UI
+            return None
+        return None if cancelled() else library_duration_from_rows(query, rows)
