@@ -1,9 +1,12 @@
 """Offline concurrency and freshness tests for advisory fleet backlog cache."""
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+import sys
 import time
 
 import pytest
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import agent_snapshot as snapshot
 
 
