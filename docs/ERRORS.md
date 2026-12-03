@@ -267,6 +267,15 @@ Codes are never translated. See [UX copy](UX_COPY.md) for the voice.
   1. No action is needed.
   2. Check that the SmoothCast cache folder is writable.
 
+<a id="errors-app-cli-failed"></a>
+## `app.cli_failed`
+
+- Severity: error; retryable: no
+- Message: A SmoothCast command stopped with an unexpected error.
+- Try:
+  1. Run the command again; if it keeps failing, copy the private error log details.
+  2. Use Copy diagnostics and include it in a bug report.
+
 <a id="errors-runtime-shutdown-slow"></a>
 ## `runtime.shutdown_slow`
 
