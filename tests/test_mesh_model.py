@@ -623,3 +623,15 @@ def test_nested_extras_never_make_an_acceptable_record_unencodable(monkeypatch):
     monkeypatch.setattr(mm, "MAX_RECORD_BYTES", mm.encoded_size(base) + 8)
     parsed = mm.parse_record(nested_wire(future_a="y" * 120))
     assert not mm._has_extras(parsed) and mm.encoded_size(parsed) <= mm.MAX_RECORD_BYTES
+
+
+def test_version_must_be_ascii_digits():
+    wire = full().to_wire()
+    wire["version"] = "١.٢.٣"       # Arabic-Indic digits satisfy \d
+    with pytest.raises(mm.MeshModelError):
+        mm.parse_record(wire)
+
+
+def test_decode_json_text_with_lone_surrogate_raises_only_model_error():
+    with pytest.raises(mm.MeshModelError):
+        mm.decode_json("\ud800")
