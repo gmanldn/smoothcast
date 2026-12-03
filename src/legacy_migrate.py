@@ -9,7 +9,10 @@ from __future__ import annotations
 
 import os
 import shutil
+import tempfile
 from pathlib import Path
+
+import store
 
 MARKER = ".migrated-from-legacy"
 
@@ -28,12 +31,21 @@ def migrate(old: Path | str, new: Path | str) -> list[str]:
                 continue
             try:
                 dst.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-                shutil.copy2(src, dst)
+                # Copy beside the target, then promote atomically: a torn copy
+                # must never look like an existing file and be skipped forever.
+                fd, tmp = tempfile.mkstemp(prefix=f".{dst.name}-", suffix=".tmp", dir=dst.parent)
+                os.close(fd)
+                try:
+                    shutil.copy2(src, tmp)
+                except BaseException:
+                    os.unlink(tmp)
+                    raise
+                store.promote_file(tmp, dst)
             except OSError:
                 return copied  # no marker: the next launch retries the rest
             copied.append(rel.as_posix())
     try:
-        (new / MARKER).write_text("\n".join(copied), encoding="utf-8")
+        store.replace_bytes(new / MARKER, "\n".join(copied).encode("utf-8"))
     except OSError:
         pass
     return copied
