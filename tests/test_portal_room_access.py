@@ -1,84 +1,149 @@
-"""Host-only room access from the browser: remove a guest, sign everyone out (#2156)."""
-from __future__ import annotations
+"""Direct tests for portal_room_access (#2821): host-only guest removal and sign-out."""
+import os
+import sys
 
-import json
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
-import portal
-from test_portal import PIN, PortalRig
-import pytest
-
-
-@pytest.fixture
-def rig():
-    value = PortalRig()
-    try:
-        yield value
-    finally:
-        value.close()
+import portal_room_access as pra
 
 
-def _post(rig, body, token, csrf):
-    status, raw, _ = rig.request("POST", "/api/room/access", body,
-                                 cookie=f"sc_portal_session={token}", csrf=csrf,
-                                 origin=f"http://{rig.host}")
-    return status, json.loads(raw)
+class FakeServer:
+    def __init__(self, sessions):
+        # token -> (participant_id, is_host)
+        self.sessions = dict(sessions)
+        self.revoked = []
+        self.revoked_all = 0
+        self.rotated = []
+
+    def session_participant(self, token):
+        entry = self.sessions.get(token)
+        return entry[0] if entry else None
+
+    def session_is_host(self, token):
+        entry = self.sessions.get(token)
+        return bool(entry and entry[1])
+
+    def revoke_participant(self, pid):
+        self.revoked.append(pid)
+        return 1 if pid in {p for p, _ in self.sessions.values()} else 0
+
+    def revoke_all(self):
+        self.revoked_all += 1
+        self.sessions.clear()
+        return "9999"
+
+    def pin_rotated(self, pin):
+        self.rotated.append(pin)
 
 
-def test_guest_cannot_remove_anyone_or_sign_everyone_out(rig):
-    host_token, _host_csrf, host = rig.server.login("127.0.0.1", PIN, "Host")
-    guest_token, guest_csrf, _guest = rig.server.login("127.0.0.2", PIN, "Guest")
-    old_pin = rig.server.pin
-    status, _ = _post(rig, {"op": "remove", "participant_id": host.id}, guest_token, guest_csrf)
-    assert status == 403
-    status, _ = _post(rig, {"op": "sign_out_all", "confirmed": True}, guest_token, guest_csrf)
-    assert status == 403
-    assert rig.server.pin == old_pin and rig.server.session_is_host(host_token)
+class FakeHandler:
+    def __init__(self, server, token):
+        self.server = server
+        self._token = token
+        self.errors = []
+        self.sent = []
+
+    def _cookie_token(self):
+        return self._token
+
+    def _error(self, code, message):
+        self.errors.append((code, message))
+
+    def _send(self, code, payload):
+        self.sent.append((code, payload))
 
 
-def test_host_removes_one_guest_and_keeps_the_room(rig):
-    host_token, host_csrf, host = rig.server.login("127.0.0.1", PIN, "Host")
-    guest_token, _guest_csrf, guest = rig.server.login("127.0.0.2", PIN, "Guest")
-    status, body = _post(rig, {"op": "remove", "participant_id": guest.id}, host_token, host_csrf)
-    assert status == 200 and body["removed"] is True
-    assert rig.server.session_participant(guest_token) is None
-    assert rig.server.session_participant(host_token) == host.id
-    status, body = _post(rig, {"op": "remove", "participant_id": guest.id}, host_token, host_csrf)
-    assert status == 200 and body["removed"] is False
-    status, _ = _post(rig, {"op": "remove", "participant_id": host.id}, host_token, host_csrf)
-    assert status == 400
-    status, _ = _post(rig, {"op": "remove", "participant_id": 7}, host_token, host_csrf)
-    assert status == 400
+def _call(body, token="h", sessions=None):
+    server = FakeServer(sessions or {"h": ("host", True), "g": ("guest", False), "g2": ("guest2", False)})
+    handler = FakeHandler(server, token)
+    pra.respond(handler, body)
+    return server, handler
 
 
-def test_sign_everyone_out_needs_confirmation_rotates_the_pin_and_hides_it(rig):
-    host_token, host_csrf, _host = rig.server.login("127.0.0.1", PIN, "Host")
-    guest_token, _guest_csrf, _guest = rig.server.login("127.0.0.2", PIN, "Guest")
-    seen = []
-    rig.server.pin_rotated = seen.append
-    status, _ = _post(rig, {"op": "sign_out_all"}, host_token, host_csrf)
-    assert status == 400 and rig.server.pin == PIN
-    status, body = _post(rig, {"op": "sign_out_all", "confirmed": True}, host_token, host_csrf)
-    assert status == 200 and body == {"ok": True, "signed_out": True}
-    assert rig.server.pin != PIN and seen == [rig.server.pin]
-    assert rig.server.session_participant(host_token) is None
-    assert rig.server.session_participant(guest_token) is None
+def test_unauthenticated_is_401_and_changes_nothing():
+    for token in (None, "", "nope"):
+        server, h = _call({"op": "sign_out_all", "confirmed": True}, token=token)
+        assert h.errors and h.errors[0][0] == 401
+        assert not h.sent and server.revoked_all == 0 and not server.revoked
 
 
-def test_unknown_action_is_refused_and_panel_is_served(rig):
-    host_token, host_csrf, _host = rig.server.login("127.0.0.1", PIN, "Host")
-    status, _ = _post(rig, {"op": "promote"}, host_token, host_csrf)
-    assert status == 400
-    assert 'id="roomAccessPanel"' in portal._HTML and "innerHTML" not in portal._HTML
+def test_guest_is_403_for_every_op():
+    for body in ({"op": "remove", "participant_id": "guest2"},
+                 {"op": "sign_out_all", "confirmed": True}, {}):
+        server, h = _call(body, token="g")
+        assert h.errors[0][0] == 403
+        assert not h.sent and server.revoked_all == 0 and not server.revoked
 
 
-def test_route_requires_a_session_and_csrf_token(rig):
-    host_token, _host_csrf, _host = rig.server.login("127.0.0.1", PIN, "Host")
-    _guest_token, _guest_csrf, guest = rig.server.login("127.0.0.2", PIN, "Guest")
-    body = {"op": "remove", "participant_id": guest.id}
-    origin = f"http://{rig.host}"
-    status, _raw, _ = rig.request("POST", "/api/room/access", body, origin=origin)
-    assert status in {401, 403}
-    status, _raw, _ = rig.request("POST", "/api/room/access", body, origin=origin,
-                                  cookie=f"sc_portal_session={host_token}", csrf="0" * 32)
-    assert status == 403
-    assert rig.server.room.snapshot()["participants"][-1]["id"] == guest.id
+def test_remove_guest_revokes_only_target():
+    server, h = _call({"op": "remove", "participant_id": "guest"})
+    assert server.revoked == ["guest"] and server.revoked_all == 0
+    assert h.sent == [(200, {"ok": True, "removed": True})]
+
+
+def test_remove_unknown_guest_reports_not_removed():
+    server, h = _call({"op": "remove", "participant_id": "ghost"})
+    assert h.sent == [(200, {"ok": True, "removed": False})]
+
+
+def test_remove_malformed_ids_are_400():
+    for pid in (None, 5, True, ["guest"], {"a": 1}, "", "x" * (pra.MAX_ID + 1)):
+        server, h = _call({"op": "remove", "participant_id": pid})
+        assert h.errors and h.errors[0][0] == 400, pid
+        assert not server.revoked and not h.sent
+    server, h = _call({"op": "remove"})
+    assert h.errors[0][0] == 400 and not server.revoked
+
+
+def test_remove_max_length_id_accepted():
+    server, h = _call({"op": "remove", "participant_id": "x" * pra.MAX_ID})
+    assert h.sent and h.sent[0][0] == 200
+
+
+def test_host_cannot_remove_self():
+    server, h = _call({"op": "remove", "participant_id": "host"})
+    assert h.errors[0][0] == 400 and not server.revoked
+
+
+def test_sign_out_all_requires_literal_true_confirmation():
+    for confirmed in (None, False, 1, "true", "yes", [True]):
+        server, h = _call({"op": "sign_out_all", "confirmed": confirmed})
+        assert h.errors[0][0] == 400, confirmed
+        assert server.revoked_all == 0 and not h.sent
+    server, h = _call({"op": "sign_out_all"})
+    assert h.errors[0][0] == 400 and server.revoked_all == 0
+
+
+def test_sign_out_all_rotates_pin_and_never_leaks_it():
+    server, h = _call({"op": "sign_out_all", "confirmed": True})
+    assert server.revoked_all == 1 and server.rotated == ["9999"]
+    assert h.sent == [(200, {"ok": True, "signed_out": True})]
+    assert "9999" not in repr(h.sent)
+
+
+def test_sign_out_all_tolerates_server_without_pin_rotated():
+    class Bare(FakeServer):
+        pin_rotated = None
+
+    server = Bare({"h": ("host", True)})
+    h = FakeHandler(server, "h")
+    pra.respond(h, {"op": "sign_out_all", "confirmed": True})
+    assert h.sent[0][0] == 200
+
+
+def test_unknown_or_missing_op_is_400():
+    for body in ({}, {"op": None}, {"op": "drop"}, {"op": ["remove"]}, {"op": {}}):
+        server, h = _call(body)
+        assert h.errors[0][0] == 400, body
+        assert not server.revoked and server.revoked_all == 0
+
+
+def test_panel_html_is_static_and_safe():
+    html = pra.panel_html()
+    assert html == pra.panel_html()
+    assert 'id="roomAccessPanel"' in html and "hidden" in html
+    assert "innerHTML" not in html and "insertAdjacentHTML" not in html
+    assert "outerHTML" not in html and "document.write" not in html
+    import re
+    assert not re.search(r"\son[a-z]+=", html)  # no inline handlers
+    assert "textContent" in html
