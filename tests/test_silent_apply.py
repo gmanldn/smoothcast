@@ -1,0 +1,54 @@
+"""Displayed identity after a silent no-restart apply (#1976, owner decision 2b)."""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import sys
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+import applied_identity as ai
+import version
+
+OLD, NEW = "a" * 40, "b" * 40
+
+
+@pytest.fixture
+def proc(tmp_path):
+    pid = os.getpid()
+    d = tmp_path / "proc"
+    (d / str(pid)).mkdir(parents=True)
+    (d / str(pid) / "stat").write_text("1 (x) " + " ".join(["0"] * 19 + ["77"]))
+    (d / "sys/kernel/random").mkdir(parents=True)
+    (d / "sys/kernel/random/boot_id").write_text("boot")
+    return d
+
+
+def test_display_advances_but_running_stays_frozen(tmp_path, proc, monkeypatch):
+    monkeypatch.setattr(version, "RUNNING_REVISION", OLD)
+    cache, root = tmp_path / "c", tmp_path / "app"
+    cache.mkdir(mode=0o700), root.mkdir()
+    assert ai.displayed_revision(cache, root=root, proc=proc) == OLD
+    assert ai.record(cache, root=root, applied=NEW, proc=proc)
+    assert ai.displayed_revision(cache, root=root, proc=proc) == NEW
+    assert ai.displayed_label(cache, root=root, proc=proc) == version.build_label(NEW)
+    assert version.RUNNING_REVISION == OLD
+    assert version.running_label() == version.build_label(OLD)
+
+
+def test_receipt_not_inherited_by_other_process_or_root(tmp_path, proc, monkeypatch):
+    monkeypatch.setattr(version, "RUNNING_REVISION", OLD)
+    cache, root = tmp_path / "c", tmp_path / "app"
+    cache.mkdir(mode=0o700), root.mkdir()
+    ai.record(cache, root=root, applied=NEW, proc=proc)
+    (proc / str(os.getpid()) / "stat").write_text("1 (x) " + " ".join(["0"] * 19 + ["99"]))
+    assert ai.displayed_revision(cache, root=root, proc=proc) == OLD
+    (proc / str(os.getpid()) / "stat").write_text("1 (x) " + " ".join(["0"] * 19 + ["77"]))
+    assert ai.displayed_revision(cache, root=tmp_path / "other", proc=proc) == OLD
+
+
+def test_invalid_applied_revision_is_rejected(tmp_path, proc):
+    cache = tmp_path / "c"
+    cache.mkdir(mode=0o700)
+    assert not ai.record(cache, root=tmp_path, applied="nope", proc=proc)
