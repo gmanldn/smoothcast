@@ -72,6 +72,24 @@ def test_release_marker_ends_only_that_agents_claim():
     assert [c["agent"] for c in live] == ["a2"]
 
 
+def test_untrusted_commenters_cannot_forge_claims_or_releases():
+    """Public issues accept comments from anyone; only writers arbitrate leases."""
+    real = dict(marker_comment(1, 10, 20, "a1", ["src/x.py"]), author_association="OWNER")
+    forged_release = dict(comment(3, 10, 5, "Released\n<!-- sc-release v1 agent=a1 -->"),
+                          author_association="NONE")
+    assert [c["agent"] for c in claims(real, forged_release)] == ["a1"]
+    forged_claim = dict(marker_comment(4, 11, 2, "evil", ["src/y.py"], ttl=agent.TTL_MAX),
+                        author_association="FIRST_TIME_CONTRIBUTOR")
+    assert claims(forged_claim) == []
+    legacy = dict(comment(5, 12, 2, "Claim: taking this"), author_association="CONTRIBUTOR")
+    assert claims(legacy) == []
+    for assoc in ("OWNER", "MEMBER", "COLLABORATOR", "owner"):
+        ok = dict(marker_comment(6, 13, 2, "w", ["src/z.py"]), author_association=assoc)
+        assert [c["agent"] for c in claims(ok)] == ["w"]
+    assert agent.trusted_author({"author_association": None}) is True
+    assert agent.trusted_author({"author_association": ""}) is False
+
+
 def test_legacy_free_text_claims_and_releases_are_understood():
     text = "Claim: Claude on develop. Scope: `src/portal.py` and tests."
     live = claims(comment(1, 7, 10, text))
