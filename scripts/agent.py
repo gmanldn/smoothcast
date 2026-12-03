@@ -110,10 +110,28 @@ def proportional_ttl(files: set[str], requested: int | None = None) -> int:
     return 30 if count <= 1 else 45 if count <= 3 else 60
 
 
+TRUSTED_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
+
+
+def trusted_author(comment: dict) -> bool:
+    """Only repository writers may arbitrate leases on the public issue tracker.
+
+    Anyone can comment on a public issue, so an unprivileged account could
+    otherwise forge a claim marker (denying the fleet a ticket for up to the
+    maximum lease) or a release marker (stealing a live lease). GitHub always
+    sets author_association on REST comments; synthetic comments that omit it
+    keep the historical behaviour.
+    """
+    assoc = comment.get("author_association")
+    return assoc is None or str(assoc).upper() in TRUSTED_ASSOCIATIONS
+
+
 def parse_events(comments: list[dict]) -> list[dict]:
     """Claim/release events, structured and legacy, oldest first."""
     events = []
     for c in comments:
+        if not trusted_author(c):
+            continue
         body = c.get("body") or ""
         issue = c.get("issue") or int((c.get("issue_url") or "0").rsplit("/", 1)[-1] or 0)
         created = parse_time(c["created_at"])
