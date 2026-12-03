@@ -126,7 +126,7 @@ def test_background_refresh_uses_the_task_runtime_and_releases_its_guard(tmp_pat
     submitted = []
 
     class Runtime:
-        def scope(self):
+        def scope(self, deadline=None):
             return "scope"
 
         def submit(self, work_class, scope, fn, on_done=None):

@@ -155,7 +155,7 @@ class AppLifecycleMixin:
 
         try:
             runtime = task_runtime.shared()
-            runtime.submit("disk", runtime.scope(), work)
+            runtime.submit("disk", runtime.scope(deadline=300.0), work)
         except Exception:  # noqa: BLE001 - scheduling diagnostics is best-effort
             pass
     def _restart_mpris(self) -> None:
