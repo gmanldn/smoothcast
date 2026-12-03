@@ -8,9 +8,11 @@ assumed compatible.
 """
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
+import tempfile
 
 from async_jobs import UserFacingError
 from ffmpeg_version import MINIMUM, parse_version
@@ -21,6 +23,47 @@ import media_tools
 # never changes, so a good result is remembered per executable identity.
 VERSION_TIMEOUT = 15
 _verified: dict[tuple, tuple[int, int]] = {}
+# The app restarts on every update, so the in-memory answer is usually cold on
+# the first cast; a busy host then failed that cast on a slow ``-version`` (#2395).
+# Verified answers persist under the exact binary identity: any change re-probes.
+STORE_NAME = "ffmpeg-verified.json"
+STORE_ENTRIES = 8
+
+
+def _store_path():
+    import paths
+    return paths.cache_dir() / STORE_NAME
+
+
+def _persisted(key: tuple) -> tuple[int, int] | None:
+    try:
+        data = json.loads(_store_path().read_text(encoding="utf-8"))
+        for stored_key, version in data["entries"]:
+            if tuple(stored_key) == key:
+                major, minor = version
+                if type(major) is int and type(minor) is int:
+                    return major, minor
+    except (OSError, ValueError, TypeError, KeyError):
+        pass
+    return None
+
+
+def _persist(key: tuple, version: tuple[int, int]) -> None:
+    path = _store_path()
+    try:
+        try:
+            entries = [e for e in json.loads(path.read_text(encoding="utf-8"))["entries"]
+                       if tuple(e[0]) != key]
+        except (OSError, ValueError, TypeError, KeyError, IndexError):
+            entries = []
+        entries = [[list(key), list(version)], *entries][:STORE_ENTRIES]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(prefix=".ffmpeg-verified.", dir=path.parent)
+        with os.fdopen(fd, "w", encoding="utf-8") as out:
+            json.dump({"_schema": 1, "entries": entries}, out)
+        os.replace(tmp, path)
+    except (OSError, TypeError, ValueError):
+        pass  # the cache is an optimisation; the probe stays authoritative
 
 
 class FFmpegVersionError(UserFacingError):
@@ -58,6 +101,11 @@ def require_supported_ffmpeg(*, run=None) -> tuple[int, int]:
             key = None  # unreadable binary: skip the cache
         if key in _verified:
             return _verified[key]
+        if key is not None:
+            remembered = _persisted(key)
+            if remembered is not None and remembered >= MINIMUM:
+                _verified[key] = remembered
+                return remembered
     try:
         result = run(
             command, stdin=subprocess.DEVNULL,
@@ -94,6 +142,7 @@ def require_supported_ffmpeg(*, run=None) -> tuple[int, int]:
         )
     if key is not None:
         _verified[key] = version
+        _persist(key, version)
     return version
 
 
