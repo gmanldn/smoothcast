@@ -6,7 +6,6 @@
   "test_audio_only_media.py",
   "test_auto_update.py",
   "test_backlog_regressions.py",
-  "test_buffer_health.py",
   "test_caller_media_paths.py",
   "test_capability_gate.py",
   "test_cast_backend.py",
@@ -38,7 +37,6 @@
   "test_historical_features.py",
   "test_hls_port.py",
   "test_hls_recovery.py",
-  "test_identity_display.py",
   "test_idle_chrome.py",
   "test_idle_timers.py",
   "test_import_budget.py",
@@ -65,13 +63,11 @@
   "test_preferences_behaviour.py",
   "test_preflight.py",
   "test_preview_meter_and_restart.py",
-  "test_queue_accessibility_sync.py",
   "test_queue_metadata.py",
   "test_receiver_target_lock.py",
   "test_recovery_banner.py",
   "test_release_automation.py",
   "test_restart_settings.py",
-  "test_room_activity_privacy.py",
   "test_room_checkpoint_ui.py",
   "test_room_store.py",
   "test_screenshot_source_clock.py",
@@ -98,7 +94,6 @@
   "test_verified_hls_adoption.py",
   "test_video_policy.py",
   "test_volume_feedback.py",
-  "test_web_desktop_parity.py",
-  "test_window_geometry_persistence.py"
+  "test_web_desktop_parity.py"
  ]
 }

@@ -1,6 +1,7 @@
 """Window geometry regressions without GTK or desktop display."""
 from pathlib import Path
 import sys
+from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
@@ -33,16 +34,24 @@ def test_clamp_saved_normal_size_after_monitor_change():
     assert window_size(*saved, 600, 400) == (510, 304)
 
 
+def _window(allocation, *, fullscreen=False, maximized=False, default=(1180, 760)):
+    return SimpleNamespace(
+        _last_normal_size=(1024, 700),
+        get_width=lambda: allocation[0], get_height=lambda: allocation[1],
+        get_default_size=lambda: default,
+        is_fullscreen=lambda: fullscreen, is_maximized=lambda: maximized)
+
+
 def test_ui_uses_allocation_not_default_size_when_persisting():
-    from gui_source import legacy_self
-    ui = (ROOT / "src" / "cast_ui.py").read_text(encoding="utf-8")
-    lifecycle = legacy_self((ROOT / "src" / "cast_lifecycle.py").read_text(encoding="utf-8"))
-    controls = (ROOT / "src" / "cast_session_controls.py").read_text(encoding="utf-8")
-    assert "self.get_width(), self.get_height(), self._last_normal_size" in ui
-    assert "width, height = self._last_normal_size" in lifecycle
-    assert "width, height = self.get_default_size()" not in lifecycle
-    assert controls.count("self._remember_normal_geometry()") >= 2
-    assert "self.move(" not in lifecycle and "self.move(" not in ui
+    import cast_ui
+    window = _window((840, 600), default=(1180, 760))
+    cast_ui.UiMixin._remember_normal_geometry(window)
+    assert window._last_normal_size == (840, 600)  # the real allocation, not the default size
+    for flags in ({"fullscreen": True}, {"maximized": True}):
+        other = _window((3840, 2160), **flags)
+        other._last_normal_size = (840, 600)
+        cast_ui.UiMixin._remember_normal_geometry(other)
+        assert other._last_normal_size == (840, 600)
 
 
 def test_a_default_or_saved_size_never_looks_like_a_full_screen_window():
