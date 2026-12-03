@@ -602,6 +602,34 @@ def page_for_group(group: str) -> str:
     raise KeyError(f"Unknown Preferences group: {group}")
 
 
+# Settings that are best left at their defaults unless the user has a specific need.
+ADVANCED_SETTING_REASONS = {
+    "rotation": "Change only for sideways or upside-down video; rotation needs conversion.",
+    "aspect_override": "Change if a source has incorrect aspect metadata or you deliberately want to fill the screen.",
+    "direct": "Disable to force conversion when a receiver cannot play an otherwise compatible file.",
+    "auto_crop": "Enable for films with unwanted baked-in black bars; detection adds startup work.",
+    "auto_deinterlace": "Enable for older television or camcorder footage with visible combing.",
+    "picture_brightness": "Raise for a dark picture or lower if shadows look washed out.",
+    "picture_contrast": "Raise for a flat picture or lower if highlights and shadows lose detail.",
+    "picture_saturation": "Raise for muted colours or lower if colours look unnatural.",
+    "picture_hue": "Change only to correct a noticeable colour cast; zero preserves the original hues.",
+    "audio_gain": "Raise if dialogue remains too quiet; reduce if speech sounds overprocessed.",
+    "audio_loudness": "Enable to reduce volume differences between programmes.",
+    "music_autogain": "Enable if consecutive songs have noticeably different loudness.",
+    "language_overrides": "Use when one series needs different languages from your general preferences.",
+    "burn_subs": "Enable if a television cannot display the separate text track.",
+    "external_title_duration_lookup": "Enable if external films have unknown lengths and you accept sending recognised titles to metadata services.",
+    "portal_port": "Keep 0 for automatic selection; set a fixed high port only for a planned network configuration.",
+    "hls_port": "Change only to avoid a port conflict or satisfy a local firewall configuration.",
+    "cache_cap_mb": "Raise for large conversions when disk space permits; lower to reserve space for other applications.",
+    "lower_ffmpeg_priority": "Disable only on a dedicated encoder if conversion is too slow; other applications may become less responsive.",
+    "release_check_verify": "Keep enabled unless you deliberately administer an alternative trust policy.",
+    "jank_watchdog": "Enable when investigating interface stalls; normally leave diagnostic logging off.",
+    "mesh_remote_acquisition": "Disable if link downloads must stay on this computer.",
+    "mesh_accept_acquisition": "Disable if this computer must not spend resources downloading for other rooms.",
+}
+
+
 def host_controls_html() -> str:
     """Host-only controls; values arrive only after host authorization.
 
@@ -646,10 +674,16 @@ def host_controls_html() -> str:
                 and value == descriptor["default"]
             )
             default_text = "Default: " + default_label
+        reason = ADVANCED_SETTING_REASONS.get(key)
+        advanced = ' <small class="setting-advanced">Advanced</small>' if reason else ""
+        explanation = f'{descriptor["description"]} {default_text}. {descriptor["apply_timing"]}'
+        if reason:
+            explanation += " When to change: " + reason
         field_html = (
-            f'<label class="host-setting" for="{ident}"><strong>{escape(descriptor["title"])}</strong>'
-            f'{control}<span id="{help_id}" class="field-hint">{escape(descriptor["description"])} '
-            f'{escape(default_text)} · {escape(descriptor["apply_timing"])}</span></label>'
+            f'<label class="host-setting" for="{ident}"><strong>{escape(descriptor["title"])}'
+            f'{advanced}</strong>{control}<span class="setting-default">{escape(default_text)}</span>'
+            f'<span id="{help_id}" class="field-hint setting-tooltip" role="tooltip">'
+            f'{escape(explanation)}</span></label>'
         )
         page_groups = pages.setdefault(page_for_group(descriptor["group"]), {})
         page_groups.setdefault(descriptor["group"], []).append(field_html)
@@ -666,7 +700,7 @@ def host_controls_html() -> str:
         )
     return ('<section id="hostSettingsControls" class="preference-map" hidden '
             'aria-labelledby="hostSettingsHeading"><h4 id="hostSettingsHeading">Host playback and appearance</h4>'
-            '<p>Changes save to the SmoothCast computer. Each setting explains when it takes effect.</p>'
+            '<p>Changes save to the SmoothCast computer. Hover over a setting or focus its control for an explanation, default and when it takes effect.</p>'
             + "".join(sections)
             + '<p id="hostSettingsStatus" class="field-hint" role="status" aria-live="polite"></p></section>')
 
