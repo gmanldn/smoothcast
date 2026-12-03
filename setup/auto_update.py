@@ -316,6 +316,11 @@ def latest_tip(*, origin: str = ORIGIN, run=subprocess.run) -> str | None:
     """Exact develop tip from the official origin, or None (offline, odd answer, timeout)."""
     try:
         line = _git("ls-remote", "--exit-code", origin, BRANCH, timeout=10.0, run=run)
+    except FileNotFoundError:
+        if origin != ORIGIN:
+            return None
+        import managed_fetch               # no git on this machine: ask GitHub over HTTPS (#1695)
+        return managed_fetch.latest_tip()
     except (OSError, subprocess.SubprocessError):
         return None
     tip, sep, ref = line.partition("\t")
@@ -502,8 +507,24 @@ def stage_candidate(stage_root: Path, tip: str, *, origin: str = ORIGIN, run=sub
     return final
 
 
+def stage_installed(stage_root: Path, tip: str) -> Path:
+    """Installed-copy staging: the pinned HTTPS archive, no git needed; a clone only as a fallback (#1695)."""
+    import managed_fetch
+    try:
+        return managed_fetch.fetch_stage(stage_root, tip)
+    except managed_fetch.FetchError:
+        return stage_candidate(stage_root, tip)
+
+
 def _verify_stage(work: Path, tip: str, run) -> None:
     """Recheck a staged checkout before reuse; never execute its bootstrap to verify it."""
+    import managed_fetch
+    if managed_fetch.is_archive_stage(work):
+        try:
+            managed_fetch.verify_stage(work, tip)
+        except managed_fetch.FetchError as exc:
+            raise StageError(str(exc)) from exc
+        return
     try:
         if work.is_symlink() or not work.is_dir():
             raise StageError("staged path is not a private checkout directory")
@@ -616,7 +637,7 @@ def automatic_retry_blocked(installed: Path, tip: str) -> bool:
 
 
 def run_once(installed: Path, *, stage_root: Path, facts, flip, apply, enabled: bool = True,
-             tip_fn=latest_tip, stage_fn=stage_candidate, verdict_fn=None,
+             tip_fn=latest_tip, stage_fn=stage_installed, verdict_fn=None,
              probe_fn=health_probe, validate_fn=None, require_ci: bool = True,
              resume_launch=None, refresh_units=None, scope_fn=None, log=print) -> str:
     """Check, stage and (only when the gate allows) switch. Returns the action taken.
@@ -831,6 +852,9 @@ def is_forward(stage: Path, installed_rev: str | None, tip: str, run=subprocess.
     """Never downgrade: the installed commit must be an ancestor of the candidate (unknown revision allowed)."""
     if not installed_rev:
         return True
+    import managed_fetch
+    if managed_fetch.is_archive_stage(stage):
+        return managed_fetch.is_forward(installed_rev, tip)
     try:
         run(["git", "-C", str(stage), "merge-base", "--is-ancestor", installed_rev, tip],
             capture_output=True, timeout=15, check=True)
@@ -864,6 +888,12 @@ def validate_staged(stage: Path, tip: str, installed_rev: str | None, *, run=sub
         _verify_stage(Path(stage), tip, run)
         if not is_forward(Path(stage), installed_rev, tip, run=run):
             return False
+        import managed_fetch
+        if managed_fetch.is_archive_stage(stage):
+            # Forward ancestry came from GitHub's compare; only the staged tree is on disk.
+            import version
+            text = (Path(stage) / "src" / "version.py").read_text(encoding="utf-8")
+            return version.parse_version_text(text) is not None
         before = revision_version(Path(stage), installed_rev, run=run)
         after = revision_version(Path(stage), tip, run=run)
         return before is not None and after is not None and after >= before

@@ -1,0 +1,122 @@
+"""An installed copy stages the pinned HTTPS archive: no git, no checkout (#1695)."""
+from __future__ import annotations
+
+import io
+import json
+from pathlib import Path
+import sys
+import tarfile
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "setup"))
+import auto_update as A  # noqa: E402
+import managed_fetch as mf  # noqa: E402
+
+TIP = "a" * 40
+OLD = "b" * 40
+VERSION = b"MAJOR = 2\nMINOR = 5\nPATCH = 9\n"
+
+
+def make_archive(sha=TIP, extra=()):
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
+        for name, data in (("src/version.py", VERSION), ("sc.py", b"print('hi')\n"), *extra):
+            info = tarfile.TarInfo(f"smoothcast-{sha}/{name}")
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+    return buffer.getvalue()
+
+
+class Net:
+    """Stand-in for urlopen: serves GitHub-shaped answers and records the URLs asked for."""
+
+    def __init__(self, archive=None, reason="valid", sha=TIP, status="ahead"):
+        self.urls, self.archive = [], make_archive() if archive is None else archive
+        self.reason, self.sha, self.status = reason, sha, status
+
+    def __call__(self, request, timeout=0):
+        url = request.full_url
+        self.urls.append(url)
+        if url.startswith("https://codeload.github.com/"):
+            body = self.archive
+        elif "/compare/" in url:
+            body = json.dumps({"status": self.status}).encode()
+        else:
+            body = json.dumps({"sha": self.sha, "commit": {
+                "committer": {"date": "2026-12-03T10:20:30Z"},
+                "verification": {"reason": self.reason}}}).encode()
+        return io.BytesIO(body)
+
+
+def no_git(*_a, **_k):
+    raise FileNotFoundError("git")
+
+
+def test_stage_is_unpacked_from_the_pinned_archive_with_the_build_marker(tmp_path):
+    net = Net()
+    stage = mf.fetch_stage(tmp_path, TIP, net)
+    assert stage == tmp_path / TIP[:12] and (stage / "sc.py").is_file()
+    assert (stage / "src" / ".smoothcast-build").read_text() == f"{TIP}\n2026-12-03 102030\n"
+    assert not (stage / ".git").exists()
+    assert f"https://codeload.github.com/gmanldn/smoothcast/tar.gz/{TIP}" in net.urls
+    import version
+    import commit_identity
+    assert version.read_checkout_revision(stage) == TIP
+    assert commit_identity.read_checkout_commit_date(stage, TIP) == "2026-12-03 102030"
+    assert not [p for p in tmp_path.iterdir() if p.name.startswith(".")]  # scratch cleaned
+
+
+def test_a_reused_stage_is_verified_not_redownloaded(tmp_path):
+    mf.fetch_stage(tmp_path, TIP, Net())
+    net = Net()
+    mf.fetch_stage(tmp_path, TIP, net)
+    assert net.urls == []
+    (tmp_path / TIP[:12] / "src" / ".smoothcast-build").write_text(f"{OLD}\n2026-12-03 102030\n")
+    with pytest.raises(mf.FetchError):
+        mf.fetch_stage(tmp_path, TIP, Net())
+
+
+def test_refusals_leave_nothing_staged(tmp_path):
+    for net in (Net(reason="invalid"), Net(sha=OLD),
+                Net(archive=make_archive(extra=[("../../escape.py", b"x")]))):
+        with pytest.raises(mf.FetchError):
+            mf.fetch_stage(tmp_path, TIP, net)
+    with pytest.raises(mf.FetchError):
+        mf.fetch_stage(tmp_path, "main", Net())
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_only_https_official_hosts_are_contacted():
+    with pytest.raises(mf.FetchError):
+        mf._open("http://api.github.com/x", Net(), "x", 1)
+    with pytest.raises(mf.FetchError):
+        mf._open("https://evil.example/x", Net(), "x", 1)
+
+
+def test_oversized_archives_are_refused(tmp_path, monkeypatch):
+    monkeypatch.setattr(mf, "MAX_BYTES", 100)
+    with pytest.raises(mf.FetchError, match="larger"):
+        mf.fetch_stage(tmp_path, TIP, Net())
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_tip_and_forward_ancestry_come_from_github():
+    assert mf.latest_tip(Net()) == TIP
+    assert mf.latest_tip(Net(sha="nope")) is None
+    assert mf.is_forward(OLD, TIP, Net(status="ahead")) and mf.is_forward(TIP, TIP, Net(status="identical"))
+    assert not mf.is_forward(OLD, TIP, Net(status="behind")) and not mf.is_forward(OLD, TIP, Net(status="diverged"))
+    assert mf.is_forward(None, TIP, Net(status="behind")) and not mf.is_forward("junk", TIP, Net())
+
+
+def test_installed_updater_works_with_no_git_and_no_checkout(tmp_path, monkeypatch):
+    """Tip, stage and forward re-validation succeed with git absent from the machine."""
+    net = Net()
+    monkeypatch.setattr(mf.urllib.request, "urlopen", net)
+    assert A.latest_tip(run=no_git) == TIP
+    monkeypatch.setattr(A.subprocess, "run", no_git)
+    stage = A.stage_installed(tmp_path, TIP)
+    assert (stage / "sc.py").is_file()
+    assert A.validate_staged(stage, TIP, OLD)
+    net.status = "behind"
+    assert not A.validate_staged(stage, TIP, OLD)
