@@ -35,7 +35,7 @@ SRC = Path(__file__).resolve().parents[1] / "src"
 
 # Shrink-only. Remove a name when its module stops needing GTK at import time.
 GTK_DEPENDENT = frozenset({
-    "cast_control", "cast_ui", "cast_widgets", "panel_ui", "preferences_ui",
+    "cast_control", "cast_ui", "cast_widgets", "preferences_ui",
 })
 
 # Shrink-only. Every module that still calls GTK at some point (see docstring).
@@ -44,7 +44,7 @@ GTK_RUNTIME = GTK_DEPENDENT | frozenset({
     "cast_portal", "cast_portal_host", "cast_portal_room", "cast_queue", "cast_remote_url",
     "cast_settings", "cli", "error_banner_ui", "find_ui", "gui_link_add",
     "idle_chrome", "interaction_benchmark", "jank_ui", "library_folders_ui", "mesh_heartbeat_ui",
-    "mesh_ui", "mpris", "music_import_ui", "network_activity_ui", "peer_discovery_ui",
+    "mesh_ui", "mpris", "music_import_ui", "network_activity_ui", "panel_ui", "peer_discovery_ui",
     "picture_check", "playlist_ui",
     "preferences_diagnose_ui", "preferences_link_ui", "preferences_picture_ui",
     "preferences_room_ui", "preferences_tracks_ui", "preferences_update_ui", "queue_row_ui", "queue_selection",
@@ -130,7 +130,7 @@ def test_service_core_never_needs_gtk_statically():
 # go through gi_lazy, which loads GTK only on first use. Grow-only.
 GI_FREE_CONTROLLERS = ("cast_av", "cast_discovery", "cast_lifecycle", "cast_lifecycle_actions",
                        "cast_portal_host", "cast_queue", "cast_remote_url", "cast_session",
-                       "cast_ui_timers", "find_ui", "gi_lazy", "queue_selection")
+                       "cast_ui_timers", "find_ui", "gi_lazy", "panel_ui", "queue_selection")
 
 
 def _import_with_gi_blocked(names) -> subprocess.CompletedProcess:
