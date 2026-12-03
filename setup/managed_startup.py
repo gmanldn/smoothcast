@@ -210,6 +210,20 @@ def read_ready(path: Path) -> str | None:
     return commit if ma.mg._COMMIT.fullmatch(commit) else None
 
 
+def retire_in_background(root: Path) -> None:
+    """Best-effort retirement of old generations after a confirmed switch (#2353)."""
+    def work() -> None:
+        try:
+            import managed_retire
+            managed_retire.retire_generations(root)
+        except Exception:  # noqa: BLE001 - housekeeping never affects the running app
+            pass
+    try:
+        threading.Thread(target=work, name="managed-retire", daemon=True).start()
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def await_acknowledgement(root: Path, txn: str, commit: str, ready: Path, *,
                           timeout: float = ACK_TIMEOUT, clock=time.time,
                           sleep=time.sleep) -> bool:
@@ -226,6 +240,7 @@ def await_acknowledgement(root: Path, txn: str, commit: str, ready: Path, *,
                 ma.acknowledge(root, txn, commit, clock=clock)
             except ma.ActivationError:
                 return False
+            retire_in_background(root)
             return True
         if clock() >= deadline:
             return False

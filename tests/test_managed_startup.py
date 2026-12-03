@@ -419,3 +419,28 @@ def test_adoption_does_not_reuse_another_launchers_lease(root, monkeypatch):
     with pytest.raises(ma.ActivationError, match="Another activation"):
         ms.adopt_pending(root, txn, B)
     assert ma._validated_lease(root) == lease
+
+
+def test_confirmed_acknowledgement_starts_background_retirement(root, tmp_path, monkeypatch):
+    import managed_retire
+    calls = []
+    monkeypatch.setattr(managed_retire, "retire_generations", lambda r: calls.append(r))
+    monkeypatch.setattr(ms.threading, "Thread", lambda target, **kw: type("T", (), {"start": staticmethod(target)})())
+    clock = Clock()
+    activate_a(root, clock)
+    txn = ma.activate(root, B, probe=ok, clock=clock)
+    ready = tmp_path / "ready"
+    ready.write_text(B)
+    assert ms.await_acknowledgement(root, txn, B, ready, clock=clock) is True
+    assert calls == [root]
+
+
+def test_timed_out_acknowledgement_never_retires(root, tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(ms, "retire_in_background", lambda r: calls.append(r))
+    clock = Clock()
+    activate_a(root, clock)
+    txn = ma.activate(root, B, probe=ok, clock=clock)
+    assert ms.await_acknowledgement(root, txn, B, tmp_path / "none", timeout=0, clock=clock,
+                                    sleep=lambda s: None) is False
+    assert calls == []

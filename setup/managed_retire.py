@@ -7,8 +7,8 @@ whenever the live set cannot be proven, nothing is removed.
 Always kept: the active ``current`` and ``previous`` generations, both ends of an
 open activation transaction, any live SmoothCast process's generation, anything
 newer than the current generation (staged but not yet activated) and the
-``keep`` most recently modified generations. No activation or startup path
-calls this yet; wiring it after a confirmed activation is a separate slice.
+``keep`` most recently modified generations. It runs in a background thread
+after the launcher's acknowledgement of a confirmed activation.
 """
 from __future__ import annotations
 
@@ -104,6 +104,8 @@ def retire_generations(root: Path, *, keep: int = DEFAULT_KEEP, live: set[str] |
     live = live_generations(root) if live is None else live
     if live is None:
         return []
+    for stale in (root / "releases").glob(".retired-*"):  # a crash between rename and delete
+        shutil.rmtree(stale, ignore_errors=True)
     removed: list[str] = []
     for commit in retirement_candidates(root, live=live, keep=keep):
         source = root / "releases" / commit
