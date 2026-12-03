@@ -152,3 +152,7 @@ A smaller file or quieter log does not prove an equal token reduction. **Do
 not** add logging proxies, persistent token collectors, new app dependencies,
 user credential routing or background telemetry. Keep desktop tests headless per
 [testing](testing.md).
+
+## Lease hygiene (#2526)
+
+After a confirmed merge `ship` releases the caller's own lease and records `released_head` in the private task file; `finish` skips its claim check only when HEAD equals that head and is on `origin/develop`, and a later `ship` re-claims through `ensure_live_task_claim`. `prune` and `board` call a lease stale only when ALL hold: the claim's agent id equals that worktree's `sc-agent-id`; the worktree is clean; HEAD is an ancestor of `origin/develop` and differs from `source_head`; no `pending_*` receipt; the lease is older than ten minutes. `prune` then releases with `release(n, note, as_agent=<that id>)`; `board` only reports. Foreign leases, even on the same ticket, are never touched. A `ship` refused because the remote ticket branch has commits absent locally prints the commits, says "rebase race, own branch" when they are only generated PATCH/changelog or this ticket's own commits, and prints the pinned `--force-with-lease=<branch>:<remote sha>` command for the owner of the branch to run by hand.

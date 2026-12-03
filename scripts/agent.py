@@ -404,6 +404,14 @@ def cmd_board(_a: argparse.Namespace) -> int:
     for c in sorted(claims, key=lambda c: c["issue"]):
         mins = int((c["at"] + timedelta(minutes=c["ttl"]) - now).total_seconds() // 60)
         print(f"  #{c['issue']:<4} {c['agent']:<14} {mins:>3}m left  {', '.join(sorted(c['files'])[:3])}")
+    try:
+        for issue, holder, _path in release_stale_leases(
+                claims, git("rev-parse", "origin/develop", check=False).strip() or "origin/develop",
+                here=Path.cwd().resolve(), dry_run=True):
+            print(f"  STALE #{issue} {holder}: merged, clean, nothing pending; "
+                  "run 'agent.py prune' from any worktree to release it")
+    except (OSError, subprocess.SubprocessError, SystemExit):
+        print("  (stale-lease check skipped)")
     hot = sorted(hot_files())
     print(f"hot files (develop, last {HOT_MINUTES}m): {', '.join(hot[:12]) or 'none'}")
     # CI is deliberately lazy. Running head_verdict here consumes multiple
@@ -2547,6 +2555,8 @@ def cmd_ship(a: argparse.Namespace) -> int:
             return 7
         result = resume_pending_shipment(task)
         if result is not None:
+            if result == 0:
+                release_after_merge(task)
             return result
     result = commit_private_slice(a)
     if result:
@@ -2572,6 +2582,8 @@ def cmd_ship(a: argparse.Namespace) -> int:
         if task is not None and task.get("pending_pr"):
             result = resume_pending_shipment(task)
             if result is not None:
+                if result == 0:
+                    release_after_merge(task)
                 return result
         if task is not None and not recover_uncertain_push(task):
             print("push outcome remains uncertain; worktree preserved")
@@ -2612,6 +2624,9 @@ def cmd_ship(a: argparse.Namespace) -> int:
             if subprocess.run(["git", "merge-base", "--is-ancestor", remote_branch_sha, "HEAD"],
                               cwd=ROOT, capture_output=True).returncode:
                 print("remote ticket branch has commits absent from this worktree; refusing overwrite")
+                _benign, report = remote_divergence_report(
+                    branch, remote_branch_sha, remote_only_commits(remote_branch_sha), task["issue"])
+                print("\n".join(report))
                 return 5
         # Check the existing remote branch against the original local history
         # BEFORE dropping obsolete generated commits. The exact remote SHA
@@ -2823,6 +2838,8 @@ def cmd_ship(a: argparse.Namespace) -> int:
             print("PUSH SUCCEEDED but ISSUE HANDOVER IS PENDING; run 'agent.py ship' again "
                   "from this worktree to reconcile the saved receipt")
             return 7
+        if task is not None:
+            release_after_merge(task)
         return 0
     print("could not publish ticket branch after 5 attempts; preserve worktree and inspect its PR")
     return 5
@@ -2989,11 +3006,15 @@ def cmd_finish(a: argparse.Namespace) -> int:
     if not recover_pending_handover(task):
         print("finish blocked by unrecorded pushed SHA; run agent.py ship to retry")
         return 7
-    if not ensure_live_task_claim(task):
-        print("another agent owns this work or the lease could not be renewed")
-        return 3
     head = git("rev-parse", "HEAD").strip()
     remote = git("rev-parse", "origin/develop").strip()
+    # ship released this agent's own lease after the merge and recorded that head;
+    # re-checking the claim would re-take a lease (or exit 3 because another agent
+    # now holds the files) for work that is already on develop.
+    lease_released = at_released_head(task, head, remote)
+    if not lease_released and not ensure_live_task_claim(task):
+        print("another agent owns this work or the lease could not be renewed")
+        return 3
     if subprocess.run(["git", "merge-base", "--is-ancestor", head, remote],
                       cwd=ROOT, capture_output=True).returncode:
         print("local HEAD is not on develop; ship before finishing")
@@ -3055,7 +3076,8 @@ def cmd_finish(a: argparse.Namespace) -> int:
     if a.close:
         close_issue(number)
         print(f"closed #{number} with recorded acceptance evidence at {latest[:12]}")
-    release(number, "durable finish handover recorded.")
+    if not lease_released:
+        release(number, "durable finish handover recorded.")
     # Bounded, best-effort reclamation of this ticket's now-merged duplicate
     # worktrees; it never changes the recorded finish outcome.
     reclaim_issue_worktrees(number)
@@ -3506,6 +3528,160 @@ def prune_merged_issue_branches(remote: str, *, dry_run: bool = False) -> list[s
     return sorted(removed)
 
 
+STALE_BEAT_GRACE_MIN = 10  # a lease touched this recently may belong to a just-resumed worktree
+
+
+def _git_at(path: Path, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", "-C", str(path), *args], capture_output=True, text=True)
+
+
+def at_released_head(task: dict, head: str, remote: str) -> bool:
+    """True when HEAD is the head ship released the lease at, and it is on develop."""
+    recorded = task.get("released_head")
+    return bool(recorded and recorded == head and subprocess.run(
+        ["git", "merge-base", "--is-ancestor", head, remote], cwd=ROOT, capture_output=True).returncode == 0)
+
+
+def release_after_merge(task: dict) -> bool:
+    """After ship confirmed the PR merged, release THIS agent's own lease (never another's).
+
+    Best effort: a failure leaves the lease to expire/prune and never changes the ship
+    result. The released head is recorded so ``finish`` need not re-claim; a later
+    ship re-claims through ensure_live_task_claim.
+    """
+    if any(k in task for k in ("pending_pr", "pending_push", "pending_handover")):
+        return False
+    try:
+        head = git("rev-parse", "HEAD").strip()
+        remote = git("rev-parse", "origin/develop").strip()
+        if not head or not remote or subprocess.run(
+                ["git", "merge-base", "--is-ancestor", head, remote], cwd=ROOT, capture_output=True).returncode:
+            return False
+        release(task["issue"], f"ticket PR merged at {head[:12]}; lease released by ship.",
+                as_agent=agent_id())
+    except (td.DigestError, SystemExit, OSError, subprocess.SubprocessError) as exc:
+        print(f"note: own lease not released after merge ({exc}); it expires or 'agent.py prune' frees it")
+        return False
+    newer = dict(task, released_head=head)
+    if persist_private_task(newer):
+        task["released_head"] = head
+    print(f"released own lease on #{task['issue']} after merge")
+    return True
+
+
+def stale_lease_reason(path: Path, claim: dict, remote: str) -> str | None:
+    """Why *claim* is a stale lease of worktree *path*, or None when it must be kept.
+
+    Stale only if ALL hold: the claim's agent id is this worktree's own sc-agent-id and
+    its issue is the task's; the tree is clean (untracked included); HEAD is an ancestor
+    of *remote* and differs from the task's source_head (a fresh worktree equals
+    develop); no pending_* receipt; and the lease was not touched in the last
+    STALE_BEAT_GRACE_MIN minutes (a resumed worktree rewrites source_head).
+    """
+    if utcnow() - claim["at"] < timedelta(minutes=STALE_BEAT_GRACE_MIN):
+        return None
+    try:
+        gitdir = Path(_git_at(path, "rev-parse", "--absolute-git-dir").stdout.strip())
+        if (gitdir / "sc-agent-id").read_text(encoding="utf-8").strip() != claim["agent"]:
+            return None
+        task = json.loads((gitdir / "sc-agent-task.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if (not isinstance(task, dict) or task.get("issue") != claim["issue"]
+            or any(k.startswith("pending_") for k in task)):
+        return None
+    status, head = _git_at(path, "status", "--porcelain"), _git_at(path, "rev-parse", "HEAD")
+    if status.returncode or status.stdout.strip() or head.returncode:
+        return None
+    sha = head.stdout.strip()
+    if not sha or sha == task.get("source_head"):
+        return None
+    if subprocess.run(["git", "merge-base", "--is-ancestor", sha, remote], cwd=ROOT,
+                      capture_output=True).returncode:
+        return None
+    return f"HEAD {sha[:12]} is merged into develop; clean; nothing pending"
+
+
+def release_stale_leases(claims: list[dict], remote: str, *, here: Path,
+                         dry_run: bool = False) -> list[tuple[int, str, str]]:
+    """Release (or with dry_run only report) stale leases held by this machine's own worktrees.
+
+    Only ``release(n, note, as_agent=<that worktree's id>)``: another agent's claim, even
+    on the same ticket, is never touched. A GitHub failure skips that lease.
+    """
+    freed: list[tuple[int, str, str]] = []
+    root = ROOT.resolve()
+    kilo = (Path.home() / ".local" / "share" / "kilo").resolve()
+    for block in git("worktree", "list", "--porcelain").split("\n\n"):
+        line = next((e for e in block.splitlines() if e.startswith("worktree ")), "")
+        if not line:
+            continue
+        path = Path(line.split(" ", 1)[1])
+        try:
+            resolved = path.resolve()
+        except OSError:
+            continue
+        issue = _worktree_issue(path)
+        if (issue is None or resolved in {root, here} or root in resolved.parents
+                or kilo in resolved.parents or not (path / ".git").exists()):
+            continue
+        for claim in claims:
+            if claim["issue"] != issue or not stale_lease_reason(path, claim, remote):
+                continue
+            if not dry_run:
+                try:
+                    release(issue, "stale lease: work merged, worktree clean (released by prune).",
+                            as_agent=claim["agent"])
+                except (td.DigestError, OSError, subprocess.SubprocessError) as exc:
+                    print(f"note: stale lease #{issue} ({claim['agent']}) not released: {exc}")
+                    continue
+            freed.append((issue, claim["agent"], str(path)))
+    return freed
+
+
+def remote_only_commits(remote_sha: str) -> list[dict]:
+    """Commits on the remote ticket branch that HEAD does not contain."""
+    out = subprocess.run(["git", "log", "--format=%H%x00%s%x00%b%x01", f"HEAD..{remote_sha}"],
+                         cwd=ROOT, capture_output=True, text=True).stdout
+    rows = []
+    for rec in out.split("\x01"):
+        parts = rec.strip("\n").split("\x00")
+        if len(parts) == 3 and parts[0]:
+            rows.append({"sha": parts[0], "subject": parts[1], "body": parts[2]})
+    return rows
+
+
+def remote_divergence_report(branch: str, remote_sha: str, extra: list[dict],
+                             issue: int) -> tuple[bool, list[str]]:
+    """Explain a refused overwrite and print the exact safe next step; never push.
+
+    Benign ("rebase race, own branch") only when every remote-only commit is generated
+    (PATCH/changelog) or names this ticket. Force-pushing stays a manual, pinned act.
+    """
+    ref = rf"(?<!\d)#{issue}(?!\d)"
+    benign = bool(extra) and all(
+        "[sc-auto-patch]" in c["subject"] or "[sc-auto-changelog]" in c["subject"]
+        or re.search(ref, c["subject"] + "\n" + c["body"]) for c in extra)
+    lines = [f"  remote {branch} is at {remote_sha[:12]} with {len(extra)} commit(s) this worktree lacks:"]
+    lines += [f"    {c['sha'][:12]} {c['subject'][:90]}" for c in extra[:8]]
+    lines.append("  inspect first: "
+                 f"git log --oneline HEAD..origin/{branch}  and  git diff HEAD...origin/{branch}")
+    if benign:
+        lines.append("  rebase race, own branch: only this ticket's generated version/source commits.")
+        lines.append("  safe next step: rebuild your commits on the latest develop "
+                     "(git fetch origin develop && git rebase origin/develop), confirm the diff, "
+                     "then publish with a pinned lease, never a bare --force:")
+        lines.append(f"    git push --force-with-lease=refs/heads/{branch}:{remote_sha} "
+                     f"origin HEAD:refs/heads/{branch}")
+        lines.append("  then rerun 'agent.py ship' (ship never force-pushes over unknown commits itself).")
+    else:
+        lines.append("  these commits are not provably this ticket's own generated/source work: "
+                     "do not overwrite them.")
+        lines.append(f"  ask the owner or the other agent; if they are yours, rebase onto them "
+                     f"(git rebase origin/{branch}) instead of replacing the branch.")
+    return benign, lines
+
+
 def cmd_prune(a: argparse.Namespace) -> int:
     """Remove agent.py worktrees already merged into develop that hold no local work.
 
@@ -3516,8 +3692,13 @@ def cmd_prune(a: argparse.Namespace) -> int:
     """
     git("fetch", "-q", "origin", "develop")
     remote = git("rev-parse", "origin/develop").strip()
-    live = {c["issue"] for c in active_claims(parse_events(recent_comments()), utcnow())}
+    claims = active_claims(parse_events(recent_comments()), utcnow())
     dry = bool(getattr(a, "dry_run", False))
+    freed = release_stale_leases(claims, remote, here=Path.cwd().resolve(), dry_run=dry)
+    for issue, holder, path in freed:
+        print(f"{'would release' if dry else 'released'} stale lease #{issue} ({holder}) of {path}")
+    gone = {(issue, holder) for issue, holder, _ in freed} if not dry else set()
+    live = {c["issue"] for c in claims if (c["issue"], c["agent"]) not in gone}
     removed, kept = prune_merged_worktrees(remote, here=Path.cwd().resolve(),
                                            live=live, dry_run=dry)
     if not dry:
