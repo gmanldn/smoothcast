@@ -50,3 +50,13 @@ def test_seek_volume_tolerance_rejections_and_bounds():
     for i in range(cr.MAX_RECEIPTS + 5):
         issue(f"n{i}", "play")
     assert len(r._r) == cr.MAX_RECEIPTS
+
+
+def test_seek_and_volume_checks_reject_huge_nonfinite_and_bool_values():
+    huge = 10 ** 400
+    inf, nan = float("inf"), float("nan")
+    for action, key in (("seek", "position"), ("volume", "volume")):
+        for observed, wanted in ((1.0, huge), (huge, 1.0), (inf, inf), (nan, nan), (True, 1), (1, True)):
+            assert cr.satisfied(action, wanted, {key: observed}) is False
+    assert cr.satisfied("seek", 10, {"position": 11}) is True
+    assert cr.satisfied("volume", 0.5, {"volume": 0.51}) is True
