@@ -253,7 +253,7 @@ def test_work_domains_are_inherited_by_real_gui_adapter_without_importing_gtk():
     assert "CoalescingDispatcher(GLib.idle_add)" in widget_source
     assert "task_runtime.configure(_UI_DISPATCHER)" in widget_source
     assert "ui_async.configure(_UI_DISPATCHER)" in widget_source
-    assert "_owner(), on_error=error_log.log" in widget_source
+    assert "_owner(), on_error=_log_job_error" in widget_source
     assert "runtime.shutdown(budget=0.75)" in widget_source
     assert 'domain="media"' in queue_source
     discovery_source = (root / "src" / "cast_discovery.py").read_text("utf-8")
