@@ -1772,8 +1772,12 @@ def pid_alive(pid: int) -> bool:
     return True
 
 
-def record_apply_outcome(tip: str, phase: str) -> None:
-    """Private, bounded latest manual attempt; display evidence, never authority."""
+def record_apply_outcome(tip: str, phase: str, previous: str | None = None) -> None:
+    """Private, bounded latest manual attempt; display evidence, never authority.
+
+    ``previous`` is the build running when the attempt began (#2417); the reader
+    only treats a later activation as "moved on" when it differs from it.
+    """
     if not _SHA.fullmatch(tip or ""):
         return
     try:
@@ -1782,9 +1786,10 @@ def record_apply_outcome(tip: str, phase: str) -> None:
         # One latest outcome per user, not an ever-growing history.
         # No paths or raw logs stored.
         root = paths.state_dir()
-        write_private_json_atomic(root / "last-manual-update.json", {
-            "schema": 1, "target": tip, "phase": phase, "at": int(time.time()),
-        })
+        record = {"schema": 1, "target": tip, "phase": phase, "at": int(time.time())}
+        if isinstance(previous, str) and _SHA.fullmatch(previous):
+            record["from"] = previous
+        write_private_json_atomic(root / "last-manual-update.json", record)
     except (OSError, ValueError, ImportError):
         # A diagnostic write must not alter installation or recovery.
         return
@@ -1988,13 +1993,14 @@ def main(argv: list[str] | None = None) -> int:
             with install_location.update_lock(installed):
                 if args.apply:
                     import launch
+                    pre_attempt = selected_revision(installed)   # before the install moves it
                     return 0 if apply_staged(installed, args.apply, wait_pid=args.wait_pid,
                                              ready=(signal_ready if args.ready_fd is not None else
                                                     signal_systemd_ready if args.ready_notify else None),
                                              primaries=lambda: launch.gui_instances(all_installations=True),
                                              verdict_fn=qualified_regression,
                                              require_ci=require_ci,
-                                             outcome=lambda phase: record_apply_outcome(args.apply, phase),
+                                             outcome=lambda phase: record_apply_outcome(args.apply, phase, pre_attempt),
                                              probe_fn=lambda stage: health_probe(stage, installed=installed),
                                              validate_fn=lambda stage, tip: validate_staged(
                                                  stage, tip, selected_revision(installed))) else 1
@@ -2019,7 +2025,8 @@ def main(argv: list[str] | None = None) -> int:
                     return 0
         except OSError as exc:
             if args.apply:
-                record_apply_outcome(args.apply, "transaction_unavailable")
+                record_apply_outcome(args.apply, "transaction_unavailable",
+                                     selected_revision(installed))
             print(f"SmoothCast update: transaction unavailable ({exc}); current build kept.")
             return 1 if args.apply else 0
     parser.print_help()
