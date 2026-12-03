@@ -921,6 +921,8 @@ def seek(device: str, seconds: float) -> tuple[bool, str]:
 
 
 def volume(device: str, percent: float) -> tuple[bool, str]:
+    if not math.isfinite(percent):  # int(round(nan)) raises; never send a guessed level
+        return False, "Volume must be a number between 0 and 100"
     level = max(0, min(100, int(round(percent))))
     return idempotent_command(device, "volume", str(level))
 
@@ -967,6 +969,8 @@ def volume_percent(info_dict: ReceiverInfo | None) -> int | None:
     try:
         value = float(raw)
     except (TypeError, ValueError):
+        return None
+    if not math.isfinite(value):  # min/max would turn NaN into 100%
         return None
     if value <= 1.0:
         value *= 100.0
