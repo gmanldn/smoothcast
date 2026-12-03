@@ -1009,6 +1009,16 @@ class DlnaPreparedReuseTests(unittest.TestCase):
         self.assertEqual(len({mp4, playlist, stretched}), 3)
         self.assertEqual(len(self.built), 3)
 
+    def test_video_policy_flags_change_the_cache_key(self):
+        with mock.patch.object(dlna.video_policy, "load_flags", return_value=(False, False)):
+            plain = self.build()
+        with mock.patch.object(dlna.video_policy, "load_flags", return_value=(True, False)):
+            cropped = self.build()
+        with mock.patch.object(dlna.video_policy, "load_flags", return_value=(False, True)):
+            deinterlaced = self.build()
+        self.assertEqual(len({plain, cropped, deinterlaced}), 3)
+        self.assertEqual(len(self.built), 3)
+
     def test_failed_preparation_never_publishes_a_partial_file(self):
         def boom(media, output, **options):
             Path(output).write_bytes(b"partial")

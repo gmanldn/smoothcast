@@ -848,6 +848,8 @@ def prepared_cache_key(media, *, muxer: str, audio_track: int, audio_profile: st
         muxer, str(int(audio_track)), audio_profile, str(int(audio_delay_ms)),
         "" if embedded_subtitle_index is None else str(int(embedded_subtitle_index)),
         str(int(subtitle_delay_ms)), aspect_override.normalize(aspect_mode), subtitle,
+        # make_plan reads these at prepare time, so they change the produced bytes (#2408).
+        "".join("1" if flag else "0" for flag in video_policy.load_flags()),
     ])
     digest = hashlib.sha256(f"{_source_stamp(Path(media.path))}\x1e{options}"
                             .encode("utf-8", "replace")).hexdigest()
