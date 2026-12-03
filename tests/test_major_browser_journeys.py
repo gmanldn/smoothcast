@@ -1,0 +1,157 @@
+"""MAJOR-release user journeys in a real headless browser (#2354).
+
+Each journey drives the production room page like a person would and asserts
+both sides: what the host did, and that every open page converged on it. Run
+them through ``scripts/ci/major_browser_smoke.py``; it fails closed on skips.
+"""
+from __future__ import annotations
+
+import pytest
+
+from browser_journeys import OPT_IN, SKIP_REASON, Guest, Room, chromium, wait_until
+
+pytestmark = [pytest.mark.e2e, pytest.mark.major_browser,
+              pytest.mark.skipif(not OPT_IN, reason=SKIP_REASON)]
+
+TRACKS = [f"/private/major-journey/track{i}.mp3" for i in range(5)]
+
+
+def _titles(page) -> list[str]:
+    return page.evaluate("[...document.querySelectorAll('#queue .queue-item strong')]"
+                         ".map(e => e.textContent.trim())")
+
+
+def _names(paths: list[str]) -> list[str]:
+    return [path.rsplit("/", 1)[-1] for path in paths]
+
+
+def _state_shows(guest: Guest, text: str) -> None:
+    guest.page.locator("#state").filter(has_text=text).wait_for(timeout=8000)
+
+
+def test_play_from_up_next_then_pause_seek_and_stop_reach_the_host():
+    room = Room(TRACKS[:3])
+    try:
+        with chromium() as browser:
+            ann = Guest(browser, room, "Ann", (1280, 900))
+            ann.open("queuePanel")
+            ann.page.get_by_role("button", name="Play track1.mp3 now").click()
+            wait_until(lambda: room.host.now_playing == TRACKS[1], "the host to start track1")
+            ann.open("homePanel")
+            ann.page.locator("#title").filter(has_text="track1.mp3").wait_for(timeout=8000)
+            _state_shows(ann, "Playing")
+
+            toggle = ann.page.locator('#playback [data-action="play_pause"]')
+            toggle.filter(has_text="Pause").wait_for(timeout=8000)
+            toggle.click()
+            wait_until(lambda: room.host.state == "PAUSED", "the host to pause")
+            _state_shows(ann, "Paused")
+            toggle.filter(has_text="Resume").wait_for(timeout=8000)
+
+            forward = ann.page.locator("#seekForwardTen")
+            forward.wait_for(state="visible")
+            wait_until(forward.is_enabled, "+10 s to enable for a seekable session")
+            forward.click()
+            wait_until(lambda: room.host.position == 10.0, "a +10 s seek on the host")
+
+            seek = ann.page.locator("#seek")
+            seek.wait_for(state="visible")
+            seek.evaluate("(el) => { el.value = '300'; el.dispatchEvent(new Event('input', {bubbles: true}));"
+                          " el.dispatchEvent(new Event('change', {bubbles: true})); }")
+            wait_until(lambda: abs(room.host.position - 300.0) < 1.0, "a slider seek to 5:00")
+
+            ann.page.get_by_role("button", name="Stop", exact=True).click()
+            wait_until(lambda: room.host.state == "STOPPED" and room.host.now_playing is None,
+                       "the host to stop")
+            ann.page.locator("#title").filter(has_text="Nothing playing").wait_for(timeout=8000)
+            assert room.host.queue == TRACKS[:3], "transport must not edit Up Next"
+            ann.assert_clean()
+    finally:
+        room.close()
+
+
+def test_two_guests_edit_up_next_and_both_converge_on_the_host_order():
+    room = Room(TRACKS)
+    try:
+        with chromium() as browser:
+            ann = Guest(browser, room, "Ann", (390, 844))
+            ben = Guest(browser, room, "Ben", (1280, 900))
+            for guest in (ann, ben):
+                guest.open("queuePanel")
+                guest.page.locator("#queue .queue-item").nth(4).wait_for()
+
+            ann.page.get_by_role("button", name="Move track1.mp3 later in Up Next").click()
+            expected = _names([TRACKS[0], TRACKS[2], TRACKS[1], TRACKS[3], TRACKS[4]])
+            wait_until(lambda: _names(room.host.queue) == expected, "the host to apply the move")
+            for guest in (ann, ben):
+                guest.page.wait_for_function("(want) => JSON.stringify([...document.querySelectorAll("
+                                             "'#queue .queue-item strong')].map(e => e.textContent.trim()))"
+                                             " === JSON.stringify(want)", arg=expected, timeout=8000)
+
+            ben.page.get_by_role("button", name="Remove track3.mp3 from Up Next").click()
+            expected.remove("track3.mp3")
+            wait_until(lambda: _names(room.host.queue) == expected, "the host to apply the removal")
+            for guest in (ann, ben):
+                guest.page.wait_for_function("(n) => document.querySelectorAll('#queue .queue-item')"
+                                             ".length === n", arg=len(expected), timeout=8000)
+                assert _titles(guest.page) == expected
+            assert room.host.now_playing is None, "queue edits must not start playback"
+            ann.assert_clean()
+            ben.assert_clean()
+    finally:
+        room.close()
+
+
+def test_host_setting_saves_to_the_host_and_survives_a_reload():
+    room = Room(TRACKS[:1])
+    try:
+        with chromium() as browser:
+            host = Guest(browser, room, "Host", (1280, 900))
+            host.open("advancedPanel")
+            box = host.page.locator("#hostSetting-auto_crop")
+            box.wait_for(state="attached")
+            wait_until(box.is_enabled, "host settings to load")
+            before = room.host.settings["auto_crop"]
+            assert box.is_checked() is before
+            box.set_checked(not before)
+            wait_until(lambda: room.host.settings["auto_crop"] is (not before),
+                       "the host to store auto_crop")
+            host.page.locator("#hostSettingsStatus").filter(has_text="Saved").wait_for(timeout=8000)
+
+            host.page.reload(wait_until="domcontentloaded")
+            host.page.locator("#playbackHeading").wait_for(state="attached")
+            host.open("advancedPanel")
+            wait_until(lambda: host.page.locator("#hostSetting-auto_crop").is_enabled(),
+                       "host settings to reload")
+            assert host.page.locator("#hostSetting-auto_crop").is_checked() is (not before)
+            host.assert_clean()
+    finally:
+        room.close()
+
+
+@pytest.mark.parametrize("width", [320, 390, 1440])
+def test_every_pane_fits_the_viewport_and_names_its_controls(width):
+    room = Room(TRACKS)
+    try:
+        with chromium() as browser:
+            guest = Guest(browser, room, "Viewer", (width, 800))
+            panels = guest.page.evaluate(
+                "[...document.querySelectorAll('nav a[href^=\"#\"]')].map(a => a.getAttribute('href').slice(1))")
+            assert len(panels) >= 6, panels
+            problems = []
+            for panel in panels:
+                guest.open(panel)
+                wide, inner = guest.page.evaluate(
+                    "[document.documentElement.scrollWidth, innerWidth]")
+                if wide > inner:
+                    problems.append(f"{panel}: {wide}px wide in a {inner}px viewport")
+                unnamed = guest.page.evaluate(f"""[...document.querySelectorAll('#{panel} button')]
+                    .filter(b => b.offsetParent !== null)
+                    .filter(b => !(b.getAttribute('aria-label') || b.getAttribute('title')
+                                   || b.textContent).trim()).length""")
+                if unnamed:
+                    problems.append(f"{panel}: {unnamed} visible unnamed button(s)")
+            assert not problems, problems
+            guest.assert_clean()
+    finally:
+        room.close()

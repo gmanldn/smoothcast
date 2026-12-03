@@ -518,6 +518,7 @@ markers = [
     "contract: ports exercised against fakes (#699)",
     "integration: loopback HTTP, subprocesses or real ffmpeg on tiny fixtures (#699)",
     "e2e: isolated Xvfb or hardware, opt-in (#699)",
+    "major_browser: real-browser user journeys that gate MAJOR releases; run scripts/ci/major_browser_smoke.py (#2354)",
     "multicast: requires loopback mDNS multicast support and skips cleanly when unavailable",
     "perf: performance gates (opt-in with SMOOTHCAST_PERF=1; CI runs them in the search-performance job)",
 ]

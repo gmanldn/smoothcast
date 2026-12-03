@@ -1,0 +1,250 @@
+"""Shared harness for the MAJOR-release real-browser journeys (#2354).
+
+A loopback room serves the production portal page, command fence and Up Next
+queue mixin. Only the window callbacks that would reach GTK or a receiver are
+modelled here (``RoomHost``), so a journey can assert what the host actually
+did, not merely that a request arrived. Chromium runs headless; every request
+outside the room origin is aborted, service workers are blocked and page
+errors fail the journey.
+
+Run through ``scripts/ci/major_browser_smoke.py``, which fails closed when the
+browser is missing or any journey is skipped. Never use a desktop display.
+"""
+from __future__ import annotations
+
+import contextlib
+import os
+import shutil
+import tempfile
+import threading
+import time
+from typing import Callable, Iterator
+
+import portal
+import portal_commands
+import portal_host_folders
+import portal_host_playback
+import portal_uploads
+from cast_portal_queue import PortalQueueMixin
+from portal_errors import PortalRequestError
+
+OPT_IN_ENV = "SMOOTHCAST_MAJOR_BROWSER"
+OPT_IN = os.environ.get(OPT_IN_ENV) == "1"
+SKIP_REASON = f"MAJOR-release browser journey: set {OPT_IN_ENV}=1 (run scripts/ci/major_browser_smoke.py)"
+DURATION = 600.0
+# Declared states of a hermetic room, not failures: the pre-join session probe,
+# and no updater or mesh attached. Anything else >= 400 fails the journey.
+EXPECTED_HTTP = {"GET /api/session -> 401", "GET /api/update -> 503", "GET /api/mesh -> 503"}
+
+
+class RoomHost(PortalQueueMixin):
+    """The desktop's portal-facing state, without GTK or a receiver."""
+
+    queue_durations: dict = {}
+    busy = False
+    selected_index = None
+
+    def __init__(self, paths: list[str]) -> None:
+        self.queue = list(paths)
+        self.now_playing: str | None = None
+        self.session = None
+        self.state = "STOPPED"
+        self.position = 0.0
+        self.volume = 40
+        self.receiver = "Living room TV (test)"
+        self.settings = portal.settings_catalog.host_setting_values({})
+        self.actions: list[str] = []
+        self._lock = threading.RLock()
+        self._revision = 0
+        # The window's media-generation fence, as cast_portal.py builds it.
+        self.fence = portal_commands.CommandFence(generation=lambda: (self.now_playing,))
+
+    # Window callbacks used by the production queue mixin.
+    def _rebuild_queue(self) -> None:
+        self._changed()
+
+    def _remove_queue(self, index: int, expected_revision: int | None = None):
+        del self.queue[index]
+        self._changed()
+        return True
+
+    def clear_queue(self, expected_revision: int | None = None):
+        self.queue = [path for path in self.queue if path == self.now_playing]
+        self._changed()
+        return True
+
+    def _cast_path(self, path, start: float):
+        self.now_playing, self.state, self.position = str(path), "PLAYING", float(start)
+        self._changed()
+        return None
+
+    def _step(self, offset: int) -> None:
+        index = self.queue.index(self.now_playing) + offset
+        if not 0 <= index < len(self.queue):
+            raise PortalRequestError(409, "There is no item in that direction")
+        self._cast_path(self.queue[index], 0.0)
+
+    def on_next(self) -> None:
+        self._step(1)
+
+    def on_prev(self) -> None:
+        self._step(-1)
+
+    # Portal dispatch: what the GTK window would answer.
+    def dispatch(self, action: str, payload: dict):
+        with self._lock:
+            if action == "status":
+                return self.status()
+            self.actions.append(action)
+            if action == "settings_read":
+                return dict(self.settings)
+            if action == "settings_update":
+                key, value = portal.settings_catalog.validate_host_setting(
+                    payload.get("key"), payload.get("value"))
+                self.settings[key] = value
+                if key == "color_scheme":
+                    self.settings["auto_theme"] = False
+                self._changed()
+                return dict(self.settings)
+            if action == "host_playback" and payload.get("op") in (None, "state"):
+                return portal_host_playback.state({})
+            if action == "host_folders" and payload.get("op") in (None, "state"):
+                return portal_host_folders.state({})
+            handled = self._transport(action, payload)
+            if handled is not None:
+                self._changed()
+                return handled
+            result = self._portal_queue_action(action, payload)
+            if result is None:  # Loud, so a journey never passes over an unmodelled call.
+                raise PortalRequestError(501, f"{action} is not modelled by the journey host")
+            return result
+
+    def _transport(self, action: str, payload: dict) -> str | None:
+        if action not in {"play_pause", "stop", "seek", "seek_back", "seek_forward", "volume"}:
+            return None
+        if self.now_playing is None:
+            raise PortalRequestError(409, "There is nothing playing")
+        if action == "play_pause":
+            self.state = "PAUSED" if self.state == "PLAYING" else "PLAYING"
+        elif action == "stop":
+            self.now_playing, self.state, self.position = None, "STOPPED", 0.0
+        elif action == "volume":
+            self.volume = max(0, min(100, int(payload.get("value"))))
+        else:
+            delta = {"seek_back": -10.0, "seek_forward": 10.0}.get(action)
+            target = self.position + delta if delta is not None else float(payload.get("value"))
+            self.position = max(0.0, min(DURATION, target))
+        return "Command received; checking receiver state."
+
+    def status(self) -> dict:
+        active = self.now_playing is not None
+        session_id, revision, _owner = self.fence.snapshot()
+        return {
+            "session_id": session_id, "revision": revision,
+            "title": os.path.basename(self.now_playing or "") or "",
+            "state": self.state, "state_label": self.state.title(), "active": active,
+            "receiver": self.receiver if active else "", "duration": DURATION if active else 0,
+            "position": self.position, "can_seek": active, "volume": self.volume,
+            "queue": self._portal_queue_status(), "queue_total": len(self.queue),
+            "queue_revision": self._portal_observe_queue(),
+        }
+
+    def _changed(self) -> None:
+        with self._lock:
+            self._revision += 1
+
+    def peek(self) -> tuple[int, dict]:
+        with self._lock:
+            return self._revision * 1000 + self._portal_observe_queue(), self.status()
+
+
+class Room:
+    """A loopback portal server over a ``RoomHost``."""
+
+    def __init__(self, paths: list[str]) -> None:
+        self.host = RoomHost(paths)
+        self.scratch = tempfile.mkdtemp(prefix="smoothcast-major-browser-")
+        uploads = portal_uploads.UploadManager(os.path.join(self.scratch, "uploads"))
+        self.server = portal._PortalHTTPServer(("127.0.0.1", 0), "1234", self.host.dispatch,
+                                               uploads=uploads, clock=time.monotonic,
+                                               fence=self.host.fence)
+        self.server.pin_required = False
+        self.server.status_peek = self.host.peek
+        self.origin = f"http://127.0.0.1:{self.server.server_address[1]}"
+        self._thread = threading.Thread(target=self.server.serve_forever,
+                                        kwargs={"poll_interval": 0.02}, daemon=True)
+        self._thread.start()
+
+    def close(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+        self._thread.join(3)
+        shutil.rmtree(self.scratch, ignore_errors=True)
+
+
+def wait_until(predicate: Callable[[], bool], what: str, timeout: float = 8.0) -> None:
+    """Poll host-side state; never sleep a fixed time and hope."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return
+        time.sleep(0.05)
+    raise AssertionError(f"timed out after {timeout}s waiting for {what}")
+
+
+class Guest:
+    """One hermetic browser context joined to the room."""
+
+    def __init__(self, browser, room: Room, name: str, viewport: tuple[int, int]) -> None:
+        self.room = room
+        self.errors: list[str] = []
+        self.blocked: list[str] = []
+        self.http_errors: list[str] = []
+        self.context = browser.new_context(
+            viewport={"width": viewport[0], "height": viewport[1]}, service_workers="block")
+        self.page = page = self.context.new_page()
+        page.on("pageerror", lambda error: self.errors.append(f"pageerror: {error}"))
+        page.on("response", self._record_failure)
+        page.route("**/*", self._only_room)
+        page.goto(room.origin + "/", wait_until="domcontentloaded")
+        page.locator("#name").fill(name)
+        page.locator("#loginForm button").click()
+        page.locator("#playbackHeading").wait_for(state="attached")
+
+    def _only_room(self, route) -> None:
+        url = route.request.url
+        if url.startswith(self.room.origin + "/"):
+            route.continue_()
+        else:
+            self.blocked.append(url)
+            route.abort()
+
+    def _record_failure(self, response) -> None:
+        # The page hides many failed fetches; a journey must not pass over them.
+        if response.status >= 400 and response.url.startswith(self.room.origin + "/"):
+            path = response.url[len(self.room.origin):].split("?", 1)[0]
+            failure = f"{response.request.method} {path} -> {response.status}"
+            if failure not in EXPECTED_HTTP:
+                self.http_errors.append(failure)
+
+    def open(self, panel: str) -> None:
+        self.page.locator(f'nav a[href="#{panel}"]').first.click()
+        self.page.locator(f"#{panel}").wait_for(state="visible")
+
+    def assert_clean(self) -> None:
+        assert not self.errors, self.errors
+        assert not self.blocked, f"page tried to leave the room origin: {self.blocked}"
+        assert not self.http_errors, f"room requests failed: {self.http_errors}"
+
+
+@contextlib.contextmanager
+def chromium() -> Iterator[object]:
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(
+            headless=True, args=["--disable-background-networking"])
+        try:
+            yield browser
+        finally:
+            browser.close()
