@@ -77,6 +77,12 @@ below is load-bearing.
    and notifications, global shortcuts, drag-drop from the desktop (confirm each has a
    web or CLI substitute and record the decision in #2007).
 
+Step 2 progress (GTK-free services, all in `SERVICE_CORE`; no module has left
+`GTK_RUNTIME` yet because the window mixins still hold dialogs):
+- `portal_status_view.build(host, title=...)`: the portal `status` document
+  (was inline in `cast_portal._portal_handle`). Tested through `portal_dispatch`
+  with `gi` blocked in `tests/test_headless_portal_gi_free.py`.
+
 ## Open parity evidence before step 5
 
 - #2094 open items: per-series `language_overrides`, bookmark/speed/sleep UI polish,
