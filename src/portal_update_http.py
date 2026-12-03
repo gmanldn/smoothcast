@@ -55,10 +55,11 @@ def route(handler, method: str, path: str) -> bool:
     host = _is_host(handler)
     if method == "GET":
         import portal_host_maintenance
+        import portal_update_install
         import portal_update_status
         snapshot = runner.snapshot()
         portal_update_status.start_first_check(runner, snapshot)
-        install = portal_update_status.install_status(
+        install = portal_update_install.install_status(
             _config(handler), pathlib.Path(__file__).resolve().parent.parent)
         handler._send(200, {"ok": True, "can_start": host,
                             "notes": portal_host_maintenance.release_notes(),
