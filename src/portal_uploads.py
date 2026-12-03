@@ -257,7 +257,7 @@ class UploadError(ValueError):
 
 
 def default_upload_root() -> Path:
-    cache = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
+    cache = os.environ.get("XDG_CACHE_HOME") or str(paths.home() / ".cache")
     default = Path(cache) / paths.APP_DIR / "portal-uploads"
     # Resolve the choice when a new UploadManager is created. Existing
     # managers keep their root, so in-flight uploads and growing-file readers
