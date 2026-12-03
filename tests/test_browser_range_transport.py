@@ -361,3 +361,41 @@ def test_browser_media_rejects_direct_and_complete_file_features_before_start():
             streamer._browser_encoder_input(media)
     finally:
         registry.close()
+
+
+def test_non_ascii_or_non_string_owner_is_a_plain_mismatch_not_a_crash():
+    registry = RangeRegistry()
+    session = registry.create(OWNER, 8)
+    try:
+        for bad in ("\u00e9" * 64, "\ud800" * 64, "", None, b"a" * 64, 7):
+            assert not session.owns(bad)
+            assert registry.get(bad, session.id) is None
+            with pytest.raises(PermissionError):
+                session.poll(bad)
+            with pytest.raises(PermissionError):
+                session.reply(bad, "x", b"")
+        assert registry.get(OWNER, session.id) is session
+    finally:
+        registry.close()
+
+
+def test_retain_owner_keys_predicate_error_still_retires_sessions_and_may_reenter():
+    registry = RangeRegistry()
+    first = registry.create(OWNER, 8)
+    second = registry.create(OTHER, 8)
+
+    def explode(key):
+        registry.get(key, first.id)  # re-entering must not deadlock
+        raise RuntimeError("boom")
+
+    try:
+        with pytest.raises(RuntimeError):
+            registry.retain_owner_keys(explode)
+        assert registry.get(OWNER, first.id) is None
+        assert registry.get(OTHER, second.id) is None
+        with pytest.raises(Cancelled):
+            first.input_url()
+        with pytest.raises(Cancelled):
+            second.source.read(0, 1)
+    finally:
+        registry.close()
