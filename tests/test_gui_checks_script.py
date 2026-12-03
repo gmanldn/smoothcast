@@ -183,3 +183,9 @@ def test_subtitle_smoke_checks_pass_headless(tmp_path):
     results = gui_checks.subtitle_smoke_checks(tmp_path)
     assert len(results) == 2
     assert all(ok for _scenario, _name, ok, _detail in results), results
+
+
+def test_upload_recovery_smoke_checks_pass_headless(tmp_path):
+    results = gui_checks.upload_recovery_smoke_checks(tmp_path)
+    assert len(results) == 2
+    assert all(ok for _scenario, _name, ok, _detail in results), results
