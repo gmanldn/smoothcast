@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import os
+import paths
 import re
 import threading
 import time
@@ -33,7 +34,7 @@ _WINDOWS_PATH = re.compile(r"\b[A-Za-z]:\\(?:[^\s:'\"<>|\\]+\\)*([^\s:'\"<>|\\]+
 def redact(text: str) -> str:
     """Replace absolute paths with ``.../name`` and the home directory with ``~``."""
     try:
-        home = os.path.expanduser("~")
+        home = str(paths.home())
         if home and home not in ("~", "/"):
             text = text.replace(home, "~")
         text = _WINDOWS_PATH.sub(lambda m: f".../{m.group(1)}", text)
