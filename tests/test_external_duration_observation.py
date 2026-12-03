@@ -146,3 +146,37 @@ def test_catalogue_runtime_matches_exact_identity_not_first_result():
                          "releaseDate": "2020-01-01", "trackTimeMillis": 7200000}]}
     assert _title_duration_result(("film", "example", 2020, 0), lambda _: rows,
                                   lambda: False) == 7200.0
+
+
+def test_library_rows_match_exact_identity_only():
+    from library_runtime import library_duration_from_rows as pick
+    film = [{"kind": "video", "title": "Example", "year": 2020, "duration": 7200.0},
+            {"kind": "video", "title": "Example", "year": 2000, "duration": 6000.0}]
+    assert pick(("film", "example", 2020, 0), film) == 7200.0
+    assert pick(("film", "example", 2020, 0), [film[1]]) is None  # wrong year
+    assert pick(("film", "example", 2020, 0), film[:1] * 2) == 7200.0  # agreeing copies
+    two = [{**film[0], "duration": 7100.0}, film[0]]
+    assert pick(("film", "example", 2020, 0), two) is None
+    ep = {"kind": "video", "show": "South Park", "season": 2, "episode": 16, "duration": 1300.0}
+    assert pick(("episode", "south park", 2, 16), [ep]) == 1300.0
+    assert pick(("episode", "south park", 2, 15), [ep]) is None
+    for bad in (float("nan"), float("inf"), -1, 10**9, True, None, "9"):
+        assert pick(("episode", "south park", 2, 16), [{**ep, "duration": bad}]) is None
+    assert pick(("film", "example", 2020, 0), [{**film[0], "kind": "music"}]) is None
+
+
+def test_library_stage_precedes_network_and_needs_no_consent():
+    class Local(Provider):
+        def library_duration(self, query, cancelled):
+            return 1300.0
+
+        def title_duration(self, query, cancelled):
+            raise AssertionError("local match must win and network is not opted in")
+
+    info = {"title": "South.Park.S02E16.1080p.mkv", "current_time": 20, "media_session_id": 1}
+    jobs = []
+    observation = Observation(Local(), jobs.append)
+    observation.observe(info, "TV", enabled=False)
+    jobs.pop()()
+    metadata, generation = observation.observe(info, "TV", enabled=False)
+    assert external_display_duration(info, metadata, generation=generation) == (1300.0, "provider")
