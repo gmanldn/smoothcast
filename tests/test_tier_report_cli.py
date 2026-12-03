@@ -53,3 +53,19 @@ def test_invalid_input_fails_before_launch(monkeypatch, args):
     with pytest.raises(SystemExit) as exc:
         report.main(args)
     assert exc.value.code == 2
+
+
+@pytest.mark.parametrize("workers", [0, 1, 2])
+def test_reserves_parent_and_workers(monkeypatch, workers):
+    calls = []
+    monkeypatch.setattr(report, "run_bounded",
+                        lambda cmd, **kw: calls.append(kw) or Result("ok", 0, "1 passed"))
+    assert report.main(["--workers", str(workers)]) == 0
+    assert calls[0]["weight"] == workers + 1
+
+
+@pytest.mark.parametrize("extra", [["-n", "auto"], ["--numprocesses=40"], ["--tx", "popen"]])
+def test_refuses_unbudgeted_parallelism(extra):
+    with pytest.raises(SystemExit) as exc:
+        report.main(["--", *extra])
+    assert exc.value.code == 2
