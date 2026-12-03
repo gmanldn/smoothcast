@@ -286,6 +286,7 @@ py-modules = [
     "mesh_vote_protocol",
     "mini_player",
     "movie_poll",
+    "mp4_index",
     "mpris",
     "music_autogain",
     "music_catalog",
