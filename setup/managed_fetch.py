@@ -45,7 +45,7 @@ def _open(url: str, opener, accept: str, timeout: float):
         raise FetchError(f"{type(exc).__name__} fetching {url.split('/')[2]}") from exc
 
 
-def _json(url: str, opener, timeout: float = 15.0) -> dict:
+def _json(url: str, opener, timeout: float = 15.0):
     with _open(url, opener, "application/vnd.github+json", timeout) as response:
         raw = response.read(MAX_JSON + 1)
     if len(raw) > MAX_JSON:
@@ -54,7 +54,7 @@ def _json(url: str, opener, timeout: float = 15.0) -> dict:
         data = json.loads(raw)
     except ValueError as exc:
         raise FetchError("API answer was not JSON") from exc
-    if not isinstance(data, dict):
+    if not isinstance(data, (dict, list)):
         raise FetchError("unexpected API answer")
     return data
 
@@ -62,10 +62,20 @@ def _json(url: str, opener, timeout: float = 15.0) -> dict:
 def latest_tip(opener=None, branch: str = "develop") -> str | None:
     """Exact tip of ``branch`` or None (offline, rate-limited, odd answer)."""
     try:
-        sha = _json(f"{API}/commits/{branch}", opener).get("sha")
+        data = _json(f"{API}/commits/{branch}", opener)
+        sha = data.get("sha") if isinstance(data, dict) else None
     except FetchError:
         return None
     return sha if isinstance(sha, str) and _SHA.fullmatch(sha) else None
+
+
+def recent_history(count: int, opener=None, branch: str = "develop") -> list[str]:
+    """Newest-first SHAs of ``branch`` (no git needed); raises FetchError on any odd answer."""
+    data = _json(f"{API}/commits?sha={branch}&per_page={count}", opener)
+    shas = [item.get("sha") for item in data if isinstance(item, dict)] if isinstance(data, list) else []
+    if not shas or len(shas) > count or not all(isinstance(x, str) and _SHA.fullmatch(x) for x in shas):
+        raise FetchError("unexpected history answer")
+    return shas
 
 
 def is_forward(installed: str | None, tip: str, opener=None) -> bool:
@@ -75,7 +85,8 @@ def is_forward(installed: str | None, tip: str, opener=None) -> bool:
     if not (_SHA.fullmatch(installed) and _SHA.fullmatch(tip)):
         return False
     try:
-        return _json(f"{API}/compare/{installed}...{tip}", opener).get("status") in ("ahead", "identical")
+        data = _json(f"{API}/compare/{installed}...{tip}", opener)
+        return isinstance(data, dict) and data.get("status") in ("ahead", "identical")
     except FetchError:
         return False
 
@@ -101,7 +112,7 @@ def fetch_stage(stage_root: Path, tip: str, opener=None) -> Path:
         verify_stage(final, tip)
         return final
     info = _json(f"{API}/commits/{tip}", opener)
-    if info.get("sha") != tip:
+    if not isinstance(info, dict) or info.get("sha") != tip:
         raise FetchError("GitHub answered for a different commit")
     if ((info.get("commit") or {}).get("verification") or {}).get("reason") in _BAD_SIGNATURE:
         raise FetchError("candidate has a bad signature; refusing")

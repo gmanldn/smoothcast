@@ -407,8 +407,14 @@ def latest_qualified_tip(stage_root: Path, installed_rev: str | None, *,
         if not green:
             return tip
         Path(stage_root).mkdir(parents=True, exist_ok=True)
-        cache = _sync_cache(Path(stage_root), ORIGIN, run)
-        history = _first_parent_history(cache, BRANCH, run)
+        try:
+            cache = _sync_cache(Path(stage_root), ORIGIN, run)
+            history = _first_parent_history(cache, BRANCH, run)
+            forward = lambda base, cand: is_forward(cache, base, cand, run=run)  # noqa: E731
+        except FileNotFoundError:            # no git on this machine: same walk over HTTPS (#1695)
+            import managed_fetch
+            history = managed_fetch.recent_history(MAX_CANDIDATE_HISTORY)
+            forward = managed_fetch.is_forward
         # Require the selected tip to still be on the fetched branch and
         # inspect only revisions at or before that snapshot.
         if tip not in history:
@@ -416,11 +422,14 @@ def latest_qualified_tip(stage_root: Path, installed_rev: str | None, *,
         for candidate in history[history.index(tip):]:
             if candidate == installed_rev:
                 break
-            if candidate in green and is_forward(cache, installed_rev, candidate, run=run):
+            if candidate in green and forward(installed_rev, candidate):
                 if verdict_fn(candidate):
                     return candidate
     except (OSError, ValueError, StageError, subprocess.SubprocessError):
         pass
+    except Exception as exc:  # noqa: BLE001 - an HTTP history failure only means: keep the plain tip
+        if type(exc).__name__ != "FetchError":
+            raise
     return tip
 
 
