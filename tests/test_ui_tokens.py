@@ -112,3 +112,11 @@ def test_page_stylesheet_radii_use_shared_tokens():
     css = portal_page_css.CSS
     assert css.count("var(--sc-radius-") > 50
     assert not re.search(r"border-radius:(?:8|9|1\d|2\d|99\d?)px", css)
+
+
+def test_page_stylesheet_spacing_uses_shared_tokens():
+    import re
+    from src import portal_page_css
+    css = portal_page_css.CSS
+    assert css.count("var(--sc-space-") > 100
+    assert not re.search(r"(?<![\w-])(?:gap|padding|margin)(?:-[a-z]+)?:(?:[^;}]* )?(?:4|8|12|16|22)px(?=[ ;}])", css)
