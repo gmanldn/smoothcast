@@ -1,0 +1,77 @@
+"""Behavioural enforcement of the central route policy (#702).
+
+``api_spec.ROUTE_CAPABILITIES`` declares each route's capability; these tests
+prove the dispatcher actually enforces it: a guest session (not the host) is
+refused every ``room:host`` route with ``portal.missing_capability`` before any
+handler or dispatch runs, and the mesh routes honour ``mesh:read``.
+"""
+from __future__ import annotations
+
+import json
+
+import pytest
+
+import api_spec
+from test_portal import PortalRig
+
+HOST_ROUTES = sorted((path, method) for (path, method), cap in api_spec.ROUTE_CAPABILITIES.items()
+                     if cap == "room:host")
+MESH_READS = sorted(path for (path, method), cap in api_spec.ROUTE_CAPABILITIES.items()
+                    if cap == "mesh:read" and path.startswith("/api/mesh"))
+
+
+@pytest.fixture()
+def rig():
+    r = PortalRig()
+    yield r
+    r.close()
+
+
+def _cookie_name(rig):
+    return "sc_portal_session"
+
+
+def test_there_are_host_routes_to_check():
+    assert len(HOST_ROUTES) >= 6 and MESH_READS
+
+
+@pytest.mark.parametrize("path,method", HOST_ROUTES)
+def test_guest_session_is_refused_every_host_route(rig, path, method):
+    token, csrf, _ = rig.server.create_session("Guest", is_host=False)
+    rig.calls.clear()
+    status, body, _ = rig.request(method.upper(), path, {} if method == "post" else None,
+                                  cookie=f"{_cookie_name(rig)}={token}",
+                                  csrf=csrf if method != "get" else None,
+                                  origin=f"http://{rig.host}")
+    assert status == 403, (path, method, status, body[:120])
+    assert json.loads(body).get("code") == "portal.missing_capability"
+    assert rig.calls == [], "a refused guest must never reach the dispatcher"
+
+
+@pytest.mark.parametrize("path,method", HOST_ROUTES)
+def test_host_session_passes_the_capability_gate(rig, path, method):
+    token, csrf, _ = rig.server.create_session("Host", is_host=True)
+    rig.server._sessions[rig.server._session_key(token)].is_host = True  # as the login path does
+    status, body, _ = rig.request(method.upper(), path, {} if method == "post" else None,
+                                  cookie=f"{_cookie_name(rig)}={token}",
+                                  csrf=csrf if method != "get" else None,
+                                  origin=f"http://{rig.host}")
+    code = json.loads(body).get("code") if body[:1] == b"{" else None
+    assert code != "portal.missing_capability", (path, method, status)
+
+
+@pytest.mark.parametrize("path", MESH_READS)
+def test_mesh_routes_enforce_the_declared_mesh_read_capability(rig, path, monkeypatch):
+    token, _csrf, _ = rig.server.create_session("Guest", is_host=False)
+    cookie = f"{_cookie_name(rig)}={token}"
+    monkeypatch.setattr(type(rig.server), "participant_capabilities",
+                        lambda self, pid, *, host=False: {"room:read"})
+    status, body, _ = rig.request("GET", path, cookie=cookie)
+    assert status == 403
+    assert json.loads(body).get("code") == "portal.missing_capability"
+
+
+@pytest.mark.parametrize("path", MESH_READS)
+def test_mesh_routes_still_refuse_anonymous_callers(rig, path):
+    status, _body, _ = rig.request("GET", path)
+    assert status == 401
