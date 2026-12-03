@@ -21,15 +21,15 @@ python3 scripts/agent.py finish --done "landed" --next "remaining checks" --veri
 ```
 
 Work only in private per-ticket worktrees (never `develop` or the owner
-checkout); claim one ticket exclusively, advertise only files you edit, prefer 30-minute
-slices and release promptly with SHA, checks and next action. File overlap is
-advisory in private worktrees; honour explicit legacy locks and ticket leases; stage named files
+checkout); claim one ticket, advertise only files you edit, prefer 30-minute
+slices; release promptly with SHA, checks and next action. File overlap is
+advisory; honour legacy locks and leases; stage named files
 and ship only the ticket branch (exit 5/7: rerun). See
 [workflow](docs/agents/workflow.md) and [coordination](docs/COORDINATION.md);
 close only on demonstrated acceptance (`finish --defer-close` if only tests
 remain; then run `reconcile --close-tested`). `scripts/ticket_digest.py --next`
-is not claim-aware. `agent.py fleet` gives one advisory allocation snapshot; do
-not race other slots. Recover pending PRs instead of rebuilding. Never hold a lease while waiting for optional CI.
+is not claim-aware. `agent.py fleet` is an advisory snapshot; do not race
+other slots. Recover pending PRs; never hold a lease waiting for optional CI.
 
 ## Version and journal (P0)
 
