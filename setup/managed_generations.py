@@ -242,14 +242,20 @@ def stage_local_snapshot(root: Path, source: Path, commit: str, entries: object,
     if not isinstance(commit, str) or not _COMMIT.fullmatch(commit):
         raise StageError("Candidate commit must be an immutable lowercase SHA")
     planned = _manifest(entries)  # Reject unsafe names before any source I/O.
+    stamp = commit_date if isinstance(commit_date, str) and _DISPLAY_DATE.fullmatch(commit_date) else None
+    marker = (commit + "\n" + (stamp + "\n" if stamp else "")).encode("ascii")
+    marker_entry = (len(marker), hashlib.sha256(marker).hexdigest())
+    # A downloaded archive stage already carries the exact marker this function would
+    # write (#2834). Only a byte-identical copy is dropped (it is regenerated below);
+    # any other candidate-supplied marker is still refused as forged.
+    planned = [item for item in planned
+               if not (item[0] == BUILD_MARKER and item[1:] == marker_entry)]
     for name, _size, _digest in planned:
         folded = name.casefold()
         if (folded == BUILD_MARKER or folded.startswith(BUILD_MARKER + "/")
                 or BUILD_MARKER.startswith(folded + "/")
                 or (folded.startswith("src/") and not name.startswith("src/"))):
             raise StageError("Candidate conflicts with the reserved build marker")
-    stamp = commit_date if isinstance(commit_date, str) and _DISPLAY_DATE.fullmatch(commit_date) else None
-    marker = (commit + "\n" + (stamp + "\n" if stamp else "")).encode("ascii")
     byte_count = sum(size for _name, size, _digest in planned)
     if len(planned) + 1 > MAX_FILES:
         raise StageError("Build marker makes an oversized generation manifest")

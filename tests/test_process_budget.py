@@ -175,3 +175,38 @@ def test_cancelled_waiter_leaves_pool_usable(tmp_path):
     again = pb.acquire(1, 0, tmp_path)
     assert again.index == 0
     again.release()
+
+
+def test_weighted_reservation_releases_all_slots(tmp_path):
+    with pb.acquire(4, 0, tmp_path, weight=3) as permit:
+        assert len(permit.indices) == 3
+        with pb.acquire(4, 0, tmp_path) as other:
+            assert other.index not in permit.indices
+            with pytest.raises(pb.BudgetWaitExceeded):
+                pb.acquire(4, 0, tmp_path)
+    with pb.acquire(4, 0, tmp_path, weight=4) as permit:
+        assert len(permit.indices) == 4
+
+
+def test_partial_weighted_reservation_never_leaks(tmp_path):
+    with pb.acquire(3, 0, tmp_path, weight=2):
+        with pytest.raises(pb.BudgetWaitExceeded):
+            pb.acquire(3, 0, tmp_path, weight=2)
+        with pb.acquire(3, 0, tmp_path):
+            pass
+    with pb.acquire(3, 0, tmp_path, weight=3):
+        pass
+
+
+def test_impossible_weight_does_not_launch(tmp_path):
+    result = pb.run_bounded(["never-launch-this-command"], timeout=1, wait=0,
+                            slots=2, root=tmp_path, weight=3)
+    assert result.status == "budget-wait"
+    assert result.returncode is None
+
+
+@pytest.mark.parametrize("kwargs", [{"slots": 0}, {"slots": 9}, {"weight": 0},
+                                    {"weight": 9}, {"wait": float("inf")}])
+def test_invalid_capacity_rejected(tmp_path, kwargs):
+    with pytest.raises(ValueError):
+        pb.acquire(root=tmp_path, **kwargs)
