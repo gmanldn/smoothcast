@@ -231,6 +231,15 @@ Codes are never translated. See [UX copy](UX_COPY.md) for the voice.
   1. No action is needed.
   2. Check that the SmoothCast cache folder is writable.
 
+<a id="errors-runtime-shutdown-slow"></a>
+## `runtime.shutdown_slow`
+
+- Severity: info; retryable: no
+- Message: A step while SmoothCast was closing was slow or failed. Nothing was lost.
+- Try:
+  1. No action is needed.
+  2. Use Copy diagnostics if this keeps happening.
+
 <a id="errors-ffmpeg-probe-missing"></a>
 ## `ffmpeg.probe_missing`
 
