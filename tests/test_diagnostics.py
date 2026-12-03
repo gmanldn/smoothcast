@@ -134,3 +134,14 @@ class WriteBundleTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_redact_masks_ipv6_addresses_but_not_clock_times():
+    import diagnostics
+    text = ("connect to fe80::1ff:fe23:4567:890a%eth0 failed; peer [fd12:3456:789a::1]:8009 "
+            "and 2001:db8:0:0:0:0:0:1 at 12:30:45 error:: ::1")
+    out = diagnostics.redact(text)
+    for leaked in ("fe80", "fd12", "2001:db8", "890a"):
+        assert leaked not in out
+    assert "12:30:45" in out and "error::" in out
+    assert out.count("[ip]") == 4
