@@ -74,7 +74,6 @@ def test_thread_pools_are_created_only_by_the_task_runtime():
 # exceptions have a documented reason; remove an entry when it gains a deadline.
 NO_DEADLINE_SUBMIT = {
     "update_button.py": 2,  # staging/apply may legitimately outlive any UI deadline
-    "portal.py": 1,  # early-cast start; leased elsewhere, migrate with #570
 }
 
 
