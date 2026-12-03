@@ -10,6 +10,7 @@ from __future__ import annotations
 import pathlib
 from typing import Protocol
 
+import ab_repeat_marks
 import action_state
 import castctl
 import media_names
@@ -133,6 +134,7 @@ def build(host: StatusHost, *, title: str) -> dict:
             getattr(getattr(host, "_stream_watchdog", None), "status", lambda: None)()),
         **_controls(host, active),
         **_tracks(host, media),
+        "ab_repeat": ab_repeat_marks.view(host.ab_repeat) if getattr(host, "ab_repeat", None) is not None else None,
         "music_autogain": settings.AudioSettings.from_config(host.cfg).music_autogain,
         "accent": settings.AppearanceSettings.from_config(host.cfg).accent,
         "network_activity": network_activity.portal_entries(
