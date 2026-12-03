@@ -290,3 +290,11 @@ def test_poster_functions_never_shadow_page_functions():
     for name in re.findall(r"function (\w+)\(", poster.SCRIPT):
         assert name.startswith("lp"), name
         assert portal._HTML.count(f"function {name}(") == 1, name
+
+
+def test_live_poster_radii_use_shared_web_tokens():
+    import inspect
+    import portal_live_poster
+    src = inspect.getsource(portal_live_poster)
+    assert "var(--sc-radius-md)" in src and "var(--sc-radius-pill)" in src
+    assert "border-radius:14px" not in src and "border-radius:999px" not in src
