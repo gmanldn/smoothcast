@@ -379,6 +379,12 @@ def run_upload(source: str, payload: bytes, *, apply_changes: bool = False,
     return result
 
 
+def _say(text: str) -> None:
+    """Print text that may hold lone surrogates (non-UTF-8 paths) without crashing."""
+    encoding = sys.stdout.encoding or "utf-8"
+    print(text.encode(encoding, "backslashreplace").decode(encoding))
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="smoothcast import",
@@ -407,11 +413,11 @@ def main(argv: list[str] | None = None) -> int:
           f"{len(report.unmatched)} unmatched (of {len(records)} exported items)")
     if args.verbose:
         for record, path, how in report.matched:
-            print(f"  matched ({how}): {record.title} -> {path}")
+            _say(f"  matched ({how}): {record.title} -> {path}")
         for record, hits in report.ambiguous:
-            print(f"  ambiguous: {record.title} -> {len(hits)} files")
+            _say(f"  ambiguous: {record.title} -> {len(hits)} files")
         for record in report.unmatched:
-            print(f"  unmatched: {record.title}")
+            _say(f"  unmatched: {record.title}")
     if not args.apply:
         print("Dry run: nothing written. Re-run with --apply to import.")
         return 0
