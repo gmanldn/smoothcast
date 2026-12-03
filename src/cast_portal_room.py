@@ -12,6 +12,7 @@ import hashlib
 from portal_errors import PortalRequestError
 import portal_commands
 import portal_join
+from settings import TargetSettings
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -200,12 +201,13 @@ class PortalRoomController:
         host = w._device_host(receiver)
         # A unique discovery route is enough to offer confirmation while the
         # first playback poll runs. A manual IP has no discovery proof.
-        manual = receiver in w.cfg.get("cast_targets", ())
+        targets = TargetSettings.from_config(w.cfg)
+        manual = receiver in targets.cast_targets
         if (not receiver or not host or w.device_state == "OFFLINE"
                 or (manual and not w.device_info)):
             raise PortalRequestError(409, "No reachable room receiver. Ask the host to select a TV or speaker.")
         # Target confirmation is read-only and remains available during
         # preparation of another stream. Actual cast commands still check busy.
-        identity = "\\0".join((receiver, host, str(w.cfg.get("device_uuid") or "")))
+        identity = "\\0".join((receiver, host, targets.device_uuid))
         return {"receiver": receiver, "target_id": hashlib.sha256(identity.encode()).hexdigest(),
                 "active": bool(w.session is not None or w.external or w.busy)}
