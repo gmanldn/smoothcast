@@ -216,7 +216,7 @@ class PortalQueueController:
 
     def _portal_run_async(self, work, done, failed) -> None:
         w = self.w
-        from cast_widgets import Async
+        from ui_async import Async
         Async.run(work, done=done, failed=failed, domain="media",
                   valid=lambda: not getattr(w, "_closing", False))
 
@@ -518,7 +518,7 @@ class PortalQueueController:
     def install(cls, window) -> "PortalQueueController":
         """Bind every queue method onto ``window`` and return the controller."""
         def submit(*args, **kwargs):
-            from cast_widgets import Async
+            from ui_async import Async
             return Async.run(*args, **kwargs)
 
         controller = cls(window, metadata_submit=submit)
