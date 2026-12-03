@@ -31,6 +31,7 @@ from urllib.parse import parse_qs, quote, urlencode, urlsplit
 from typing import Callable
 import media_tools
 import magnet_sources
+import torrent_frontier
 import tracker_book
 import task_runtime
 
@@ -195,6 +196,7 @@ class TorrentMedia:
     relative: Path
     index: int
     size: int
+    offset: int = 0  # bytes before this file inside the torrent's piece space
 
 
 def inspect_torrent(data: bytes, identity: str) -> TorrentMedia:
@@ -248,19 +250,20 @@ def inspect_torrent(data: bytes, identity: str) -> TorrentMedia:
             if key in seen:
                 raise ValueError("duplicate filename")
             seen.add(key)
+            before = total
             total += size
             if total > MAX_BYTES:
                 raise LinkError(413, "That torrent is larger than the 2 GiB download limit.")
             if size and relative.suffix.lower() in MEDIA_SUFFIXES:
-                candidates.append((size, -index, relative))
+                candidates.append((size, -index, relative, before))
         pieces = info.get(b"pieces")
         if (not isinstance(pieces, bytes) or not total
                 or len(pieces) != 20 * ((total + info[b"piece length"] - 1) // info[b"piece length"])):
             raise ValueError("piece hashes")
         if not candidates:
             raise LinkError(422, "Torrent contains no supported audio or video file.")
-        size, neg_index, relative = max(candidates, key=lambda item: item[:2])
-        return TorrentMedia(parser.info, relative, -neg_index, size)
+        size, neg_index, relative, offset = max(candidates, key=lambda item: item[:2])
+        return TorrentMedia(parser.info, relative, -neg_index, size, offset)
     except LinkError:
         raise
     except (KeyError, TypeError, ValueError, IndexError, RecursionError, OverflowError):
@@ -905,7 +908,7 @@ class CommandProvider:
         return ("Worker configured; OS isolation is not verified. "
                 + ("Enabled on next room restart." if row["enabled_by_owner"] else "Owner permission is off."))
 
-    def _run(self, executable, args, directory, cancelled, progress, deadline):
+    def _run(self, executable, args, directory, cancelled, progress, deadline, watch=None):
         if cancelled():
             raise LinkError(409, guest_messages.DOWNLOAD_CANCELLED)
         if shutil.disk_usage(directory).free < FREE_RESERVE + MAX_BYTES:
@@ -946,6 +949,7 @@ class CommandProvider:
             )
             if reader is None:
                 raise LinkError(503, guest_messages.LINK_DOWNLOADS_UNAVAILABLE)
+            next_watch = 0.0
             while process.poll() is None:
                 if cancelled():
                     raise LinkError(409, guest_messages.DOWNLOAD_CANCELLED)
@@ -953,6 +957,12 @@ class CommandProvider:
                     raise LinkError(504, "The download took too long and was stopped.")
                 if _tree_bytes(directory) > MAX_BYTES or shutil.disk_usage(directory).free < FREE_RESERVE:
                     raise LinkError(507, "The SmoothCast computer has reached its download storage limit.")
+                if watch is not None and time.monotonic() >= next_watch:
+                    next_watch = time.monotonic() + 1.0
+                    try:
+                        watch()
+                    except Exception:  # noqa: BLE001 - a status probe must never fail the download
+                        pass
                 time.sleep(0.25)
             if process.returncode:
                 raise LinkError(502, "The download failed, or the source is unavailable.")
@@ -974,7 +984,7 @@ class CommandProvider:
             if process.stdout is not None:
                 process.stdout.close()
 
-    def acquire(self, source: Source, directory: Path, stage, progress, cancelled) -> Path:
+    def acquire(self, source: Source, directory: Path, stage, progress, cancelled, frontier=None) -> Path:
         if not self.capabilities().get(source.kind):
             raise LinkError(503, guest_messages.LINK_DOWNLOADS_UNAVAILABLE)
         deadline = time.monotonic() + MAX_SECONDS
@@ -1027,8 +1037,13 @@ class CommandProvider:
             payload.mkdir(mode=0o700)
             stage("downloading")
             progress(0, selected.size)
+            watch = None
+            if frontier is not None:
+                control = payload / (str(selected.relative) + ".aria2")
+                watch = lambda: frontier(*torrent_frontier.read_playable(  # noqa: E731
+                    control, selected.offset, selected.size, TAIL_PROBE_BYTES))
             self._run(tool, bt_download_args(common, payload, selected.index, str(clean)),
-                      directory, cancelled, progress, deadline)
+                      directory, cancelled, progress, deadline, **({"watch": watch} if watch else {}))
             path = _safe_media(payload, payload / selected.relative)
             book.record_use([u for u in ranked if u not in policy["trackers"]], success=True)
             if path.stat().st_size != selected.size:
@@ -1052,6 +1067,7 @@ class CommandProvider:
 # aria2 fetches a torrent rarest-first, so a partial file is not a playable prefix. Head and tail
 # pieces first bring the first seconds and the container index (MP4 moov at the end, MKV Cues)
 # in before the bulk; true sequential streaming is #2364's next slice.
+TAIL_PROBE_BYTES = 8 * 1024 * 1024  # matches the tail window prioritised below
 BT_STREAM_ORDER = ("--bt-prioritize-piece=head=8M,tail=8M",)
 
 

@@ -9,6 +9,7 @@ No GTK, process or network dependency.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 import struct
 
 MAX_BITFIELD = 4 * 1024 * 1024
@@ -69,3 +70,18 @@ def tail_ready(control: Control, file_offset: int, file_size: int, tail_bytes: i
     start = file_offset + max(0, file_size - tail_bytes)
     last = (file_offset + file_size - 1) // control.piece_length
     return all(control.have(i) for i in range(start // control.piece_length, last + 1))
+
+
+def read_playable(control_path: Path, file_offset: int, file_size: int, tail_bytes: int) -> tuple[int, bool]:
+    """``(contiguous_prefix_bytes, tail_ready)`` from aria2's control file; ``(0, False)`` if it is
+    missing, a symlink, oversized or unparseable (a half-written file is normal mid-download)."""
+    try:
+        if control_path.is_symlink() or control_path.stat().st_size > MAX_BITFIELD + 4096:
+            return 0, False
+        control = parse_control(control_path.read_bytes())
+    except OSError:
+        return 0, False
+    if control is None:
+        return 0, False
+    return (contiguous_prefix(control, file_offset, file_size),
+            tail_ready(control, file_offset, file_size, tail_bytes))
