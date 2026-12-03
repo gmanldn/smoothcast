@@ -241,3 +241,15 @@ def test_long_node_name_and_orbit_label_are_clipped_with_full_title():
     assert name not in shown and target not in shown
     titles = [t.text for t in root.iter(ns + "title")]
     assert name in titles and target in titles
+
+
+def test_long_link_label_is_clipped_with_full_title():
+    from mesh_diagram import render
+    from node_profile import Link, NodeProfile
+    reason = "failing: " + "x" * 200
+    a = NodeProfile("a", "A", "This device", "1", "linux", (), (), "", (), (), (), (Link("b", "node", False, reason),), "h")
+    b = NodeProfile("b", "B", "Node", "1", "linux", (), (), "", (), (), (), (), "h")
+    root = ET.fromstring(render([a, b]))
+    ns = "{http://www.w3.org/2000/svg}"
+    assert not [t.text for t in root.iter(ns + "text") if t.text and len(t.text) > 61]
+    assert any(reason in (t.text or "") for t in root.iter(ns + "title"))
