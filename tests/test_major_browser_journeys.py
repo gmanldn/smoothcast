@@ -379,8 +379,6 @@ def test_screens_pane_lists_a_connected_screen_and_returns_to_empty_when_it_leav
             row.wait_for(timeout=8000)
             assert row.locator("button[aria-label='Stop playback on Lounge TV']").is_disabled()
             shown.clear()
-            room.app.volume += 1  # a status change is what makes pages refetch the screens
-            room.app._changed()
             ann.page.locator("#screensList .empty").wait_for(timeout=8000)
             assert ann.page.locator("#screensCount").inner_text().strip() == ""
             assert room.app.queue == TRACKS[:2], "browsing Screens must not edit Up Next"

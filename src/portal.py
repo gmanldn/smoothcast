@@ -1055,8 +1055,13 @@ class _Handler(BaseHTTPRequestHandler):
         recovery = (rec.get("stage"), rec.get("detail")) if isinstance(rec, dict) else None
         jobs = self.server.link_jobs
         activity = getattr(self.server, "mesh_acquisition_activity", None)
+        screens = getattr(self.server, "screens", None)
+        # Screens joining, leaving or changing state must reach open pages; the
+        # moving playhead is ignored like the room's own.
+        screen_rows = tuple(tuple((k, v) for k, v in row.items() if k != "position")
+                            for row in screens.snapshot()) if screens is not None else ()
         return (fields, recovery, items, self.server.room.seq, jobs.revision() if jobs is not None else 0,
-                activity.revision() if activity is not None else 0, transfers)
+                activity.revision() if activity is not None else 0, transfers, screen_rows)
 
     def _events(self) -> None:
         """GET /api/events: server-sent room state, one event per change (#316 slice 1)."""
