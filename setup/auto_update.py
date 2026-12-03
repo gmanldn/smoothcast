@@ -1078,6 +1078,9 @@ def prepare_generation(installed: Path, stage: Path, tip: str, *, log=print) -> 
                     installed, Path(scratch) / "tree", tip, entries, commit_date=stamp)
         warm_bytecode(installed, tip)
         return True
+    except managed_source.SourceBusy as exc:
+        log(f"SmoothCast update: machine busy, will retry the managed generation later ({exc}).")
+        return False
     except (managed_activation.ActivationError, managed_source.SourceError,
             managed_generations.StageError, OSError) as exc:
         log(f"SmoothCast update: could not prepare the managed generation ({exc}).")
