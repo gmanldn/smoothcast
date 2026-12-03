@@ -57,6 +57,7 @@ py-modules = [
     "address_policy",
     "api_spec",
     "app_supervisor",
+    "applied_identity",
     "art_source",
     "aspect_override",
     "async_jobs",
