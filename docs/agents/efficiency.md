@@ -88,6 +88,13 @@ reconciliation or explicit selection.
 
 ## Measurement, not estimated promises
 
+The advisory control-plane CI uses the cumulative diff from a successful
+ancestor to avoid reinstalling dependencies and rerunning fleet tests for
+routine generated PATCH metadata. A missing ancestor, manual run, changed
+coordinator input or substantive version code runs the focused suite. The
+independent version history and exact-SHA release gates are unchanged.
+
+
 Run `python3 scripts/ci/fleet_flow.py --days 2` once per fleet review (not
 per worker). The read-only bounded REST report distinguishes daily issue
 open/latest closure counts, merged ticket PRs, distinct tickets, pending

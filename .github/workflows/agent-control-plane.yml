@@ -8,6 +8,17 @@ on:
     branches: [develop]
     paths:
       - scripts/agent.py
+      - 'scripts/**'
+      - 'tests/test_agent*'
+      - 'tests/test_version*'
+      - tests/test_integration_lease.py
+      - tests/test_fleet_flow.py
+      - tests/test_control_plane_scope.py
+      - tests/conftest.py
+      - conftest.py
+      - pytest.ini
+      - setup.cfg
+      - src/commit_identity.py
       - scripts/agent_network.py
       - scripts/ticket_digest.py
       - scripts/ci/closure_evidence.py
@@ -33,6 +44,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 # Keep one running verification to completion while GitHub replaces the
 # single pending run with the newest pushed revision. Under rapid agent pushes,
@@ -52,24 +64,52 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # This suite uses private temporary Git remotes and needs only HEAD.
-          # The separate version-history workflow retains full ancestry.
-          fetch-depth: 1
+          # Cumulative scope must see the prior successful ancestor.
+          fetch-depth: 0
+          ref: ${{ github.sha }}
+      - name: Classify cumulative control-plane inputs
+        id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=""
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            candidates="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/agent-control-plane.yml/runs?branch=develop&event=push&status=success&per_page=20" --jq '.workflow_runs[] | select(.status == "completed" and .conclusion == "success" and .event == "push" and .head_branch == "develop") | .head_sha' || true)"
+            while IFS= read -r candidate; do
+              if [[ "$candidate" =~ ^[0-9a-f]{40}$ ]] && [ "$candidate" != "$GITHUB_SHA" ] &&
+                 git merge-base --is-ancestor "$candidate" "$GITHUB_SHA"; then
+                base="$candidate"
+                break
+              fi
+            done <<< "$candidates"
+          fi
+          run_checks="$(python3 scripts/ci/control_plane_scope.py --base "$base" --head "$GITHUB_SHA")"
+          case "$run_checks" in true|false) ;; *) exit 1 ;; esac
+          echo "run=$run_checks" >> "$GITHUB_OUTPUT"
+          echo "Control-plane checks: $run_checks; cumulative base: ${base:-unavailable (run all)}" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: steps.scope.outputs.run == 'true'
         with:
           python-version: '3.13'
           cache: pip
           cache-dependency-path: pyproject.toml
       - name: Python syntax
+        if: steps.scope.outputs.run == 'true'
         run: python -m compileall -q scripts/agent.py scripts/ci/closure_evidence.py scripts/ci/check_version_history.py src/cli.py src/version.py tests/test_agent_lifecycle.py
       - name: Focused dependencies
+        if: steps.scope.outputs.run == 'true'
         run: python -m pip install 'pytest>=8,<10' 'ruff==0.16.9' 'setuptools>=77'
       - name: Ruff (coordinator and headless regression suite)
+        if: steps.scope.outputs.run == 'true'
         run: >
           ruff check scripts/agent.py scripts/ci/closure_evidence.py scripts/ci/check_version_history.py
           tests/test_agent_lifecycle.py tests/test_agent_coordination.py tests/test_closure_evidence.py
-          src/version.py src/cli.py
+          src/version.py src/cli.py scripts/ci/control_plane_scope.py
+          tests/test_control_plane_scope.py
       - name: Regression tests (no GUI, offline Git remotes)
+        if: steps.scope.outputs.run == 'true'
         run: >
           python -m pytest -q -p no:cacheprovider
           tests/test_agent_lifecycle.py
@@ -81,3 +121,7 @@ jobs:
           tests/test_ticket_versioning.py
           tests/test_version_integrity.py
           tests/test_stale_runtime_notice.py
+          tests/test_integration_lease.py
+          tests/test_fleet_flow.py
+          tests/test_control_plane_scope.py
+          tests/test_agent_gate_priority.py
