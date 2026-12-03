@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import errno
 import json
+import logging
 import os
 import tempfile
 import threading
@@ -276,7 +277,7 @@ class Store:
                 errors.record("app.store_future_schema",
                               {"file": self.path.name, "found": str(found)[:16], "supported": self.schema})
             except Exception:  # noqa: BLE001 - diagnostics must never block start-up
-                pass
+                logging.getLogger(__name__).debug("could not record app.store_future_schema", exc_info=True)
 
     def _quarantine(self) -> None:
         """Move a corrupt file aside (never delete user data) so it is not re-read."""
