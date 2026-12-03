@@ -83,3 +83,7 @@ Hosted agents follow the same branch → PR → merge path. The old connector
 transport that writes directly to `develop` is retired and must fail closed;
 use GitHub branch, PR and merge operations. No connector or workflow may push
 ticket code directly to `develop`.
+
+## Lease identity, related work and the `now` label (#2315)
+
+Agent identity is stored per ticket worktree, so `agent.py release N` looks up the live claim holders on ticket N and releases every holder whose id exists on this machine (the calling worktree and its siblings); a claim whose id is not stored here is never released. `agent.py start N` prints open PRs, recent develop commits and similar open issues that mention the ticket before claiming; it is advisory and never blocks. Keep the `now` label for about ten tickets at a time and relabel the rest `next`, so the queue stays a real priority order.

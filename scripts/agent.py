@@ -929,6 +929,14 @@ def _start_ticket(a: argparse.Namespace, number: int) -> int:
         a.retry_selection = True
         return 3
     chosen_files = a.files or ",".join(sorted(predicted_files(issue.get("body") or "")))
+    try:
+        overlap = related_work(number, issue)
+    except OSError:
+        overlap = []
+    if overlap:
+        print(f"possible related work for #{number} (check before building; not a block):")
+        for line in overlap:
+            print("  - " + line)
     # Do not inherit the shared checkout's identity: repeated starts are
     # independent agents even when the same automation account launches them.
     previous = os.environ.get("SC_AGENT")
@@ -1287,8 +1295,25 @@ def cmd_heartbeat(a: argparse.Namespace) -> int:
     return 1
 
 
-def release(number: int, note: str) -> None:
-    me = agent_id()
+def local_agent_ids() -> set[str]:
+    """Every agent identity created on this machine's checkout (one per ticket worktree)."""
+    ids: set[str] = set()
+    common = subprocess.run(["git", "rev-parse", "--git-common-dir"], cwd=ROOT, capture_output=True, text=True)
+    if common.returncode:
+        return ids
+    base = (ROOT / common.stdout.strip()).resolve()
+    for path in [base / "sc-agent-id", *base.glob("worktrees/*/sc-agent-id")]:
+        try:
+            value = path.read_text(encoding="utf-8").strip()
+        except OSError:
+            continue
+        if value:
+            ids.add(value)
+    return ids
+
+
+def release(number: int, note: str, as_agent: str | None = None) -> None:
+    me = as_agent or agent_id()
     posted = gh("-X", "POST", f"repos/{ISSUE_REPO}/issues/{number}/comments", "-f",
                 f"body=Released: {me}. {note}\n<!-- sc-release v1 agent={me} -->")
     if not isinstance(posted, dict) or not isinstance(posted.get("id"), int):
@@ -1309,10 +1334,63 @@ def release(number: int, note: str) -> None:
                             "-f", f"assignees[]={me_login['login']}"], capture_output=True)
 
 
+def local_holders(number: int, me: str) -> list[str]:
+    """Live claim holders on *number* that this machine owns: the caller and sibling worktrees.
+
+    Agent identity is per ticket worktree, so `release` run from another worktree used to
+    post a release for the wrong id and free nothing. A claim whose id is not stored on this
+    machine is never touched.
+    """
+    comments = issue_comments(number)
+    if not isinstance(comments, list):
+        return []
+    held = {c["agent"] for c in active_claims(parse_events(comments), utcnow()) if c["issue"] == number}
+    local = local_agent_ids() | {me}
+    return sorted(held & local)
+
+
 def cmd_release(a: argparse.Namespace) -> int:
-    release(a.number, a.note)
-    print(f"released #{a.number}")
+    me = agent_id()
+    holders = local_holders(a.number, me)
+    for holder in holders or [me]:
+        release(a.number, a.note, as_agent=holder)
+    names = ", ".join(holders) if holders else f"{me} (no live local claim found)"
+    print(f"released #{a.number}: {names}")
     return 0
+
+
+def related_work(number: int, issue: dict, runner=None) -> list[str]:
+    """Open PRs and recent develop commits that already mention this ticket or its title words.
+
+    Advisory and bounded: it prints before a claim so duplicate work is noticed, and never
+    blocks. *runner* is the stubbable gh seam.
+    """
+    runner = runner or gh_cli
+    lines: list[str] = []
+    prs = runner("pr", "list", "--repo", ISSUE_REPO, "--state", "open", "--search", f"#{number}",
+                 "--limit", "5", "--json", "number,title")
+    try:
+        for row in json.loads(prs.stdout or "[]")[:5]:
+            lines.append(f"open PR #{row['number']}: {str(row['title'])[:90]}")
+    except (ValueError, KeyError, TypeError, AttributeError):
+        pass
+    log = subprocess.run(["git", "log", "origin/develop", "--since=3 days ago", "--oneline",
+                          f"--grep=#{number}\\b", "-n", "5"], cwd=ROOT, capture_output=True, text=True)
+    lines += [f"recent develop commit: {row[:100]}" for row in log.stdout.splitlines()[:5]]
+    words = [w for w in re.findall(r"[A-Za-z]{5,}", str(issue.get("title") or "")) if w.lower() not in _STOP][:3]
+    if words:
+        found = runner("issue", "list", "--repo", ISSUE_REPO, "--state", "open", "--search", " ".join(words),
+                       "--limit", "6", "--json", "number,title")
+        try:
+            for row in json.loads(found.stdout or "[]"):
+                if row["number"] != number:
+                    lines.append(f"similar open issue #{row['number']}: {str(row['title'])[:90]}")
+        except (ValueError, KeyError, TypeError, AttributeError):
+            pass
+    return lines[:8]
+
+
+_STOP = {"magnet", "should", "which", "their", "about", "every", "other", "after", "before", "with"}
 
 
 DOC_FILES = {"AGENTS.md", "CONTRIBUTING.md", "README.md", "CLAUDE.md"}
