@@ -405,3 +405,33 @@ def test_unparsable_request_target_is_rejected_cleanly(rig, method):
         status = sock.makefile("rb").readline()
     assert status.split()[1] in (b"404", b"405")
     assert rig.request("GET", "/v1/health")[0] == 200   # server still alive
+
+
+@pytest.mark.parametrize("field", ["file", "subs"])
+def test_lone_surrogate_paths_are_400_not_500(rig, tmp_path, field):
+    (tmp_path / "a.mkv").write_text("x")
+    r = rig(roots=[tmp_path.resolve()])
+    body = {"device": "TV", "file": str(tmp_path / "a.mkv")}
+    body[field] = body.get(field, "") + "\ud800"
+    status, payload, _ = r.request("POST", "/v1/cast", json.dumps(body, ensure_ascii=True).encode())
+    assert status == 400 and payload["error"] == "bad_request"
+    assert r.calls == []
+
+
+@pytest.mark.parametrize("key,value", [("device", "TV\ud800"), ("device", "T\nV"), ("device", "T\x1bV"),
+                                       ("title", "a\rb"), ("offset", "1\x7f")])
+def test_control_and_surrogate_text_fields_are_refused(rig, tmp_path, key, value):
+    (tmp_path / "a.mkv").write_text("x")
+    r = rig(roots=[tmp_path.resolve()])
+    body = {"device": "TV", "file": str(tmp_path / "a.mkv"), key: value}
+    status, _, _ = r.request("POST", "/v1/cast", json.dumps(body).encode())
+    assert status == 400
+    assert r.calls == []
+
+
+@pytest.mark.parametrize("length", ["+5", "1_0", " -1", "5.0", "0x5"])
+def test_content_length_must_be_plain_ascii_digits(rig, length):
+    r = rig()
+    status, _, _ = r.request("POST", "/v1/pause", b'{"device":"TV"}', headers={"Content-Length": length})
+    assert status == 400
+    assert r.calls == []
