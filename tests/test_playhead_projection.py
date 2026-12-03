@@ -381,6 +381,43 @@ csrf="";trackPlayhead(state);assert.equal(timers.size,0);
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
+def test_fast_timeline_tick_runs_only_while_now_playing_card_is_on_screen():
+    """#2076: ~30fps only when duration is known and the card is visible."""
+    source = portal._HTML
+    start = source.index("function projectPosition(")
+    end = source.index("let queueRenderKey=", start)
+    harness = r"""
+const assert=require("node:assert/strict");
+let now=0,delays=[];const timers=new Map();let nextId=0;
+const editingControls=new Set(),document={hidden:false};
+let csrf="token",stalePage=false;
+const performance={now:()=>now};
+const clock=pos=>String(Math.floor(pos));
+function setTimeout(fn,delay){delays.push(delay);const id=++nextId;timers.set(id,fn);return id}
+function clearTimeout(id){timers.delete(id)}
+const nodes={dashboard:{dataset:{}}};
+const $=id=>nodes[id]??={value:0,textContent:"",hasAttribute:()=>true};
+function tick(){const [id,fn]=timers.entries().next().value;timers.delete(id);fn()}
+"""
+    scenario = r"""
+trackPlayhead({state:"PLAYING",position:10,duration:100});
+assert.deepEqual(delays,[33]);
+nodes.dashboard.dataset.roomBlade="queuePanel";
+now=40;tick();
+assert.equal(delays.at(-1),250,"off-screen card falls back to the slow tick");
+nodes.dashboard.dataset.roomBlade="homePanel";
+now=300;tick();
+assert.equal(delays.at(-1),33,"returning to Home re-arms the fast tick");
+assert.equal(timers.size,1);
+trackPlayhead({state:"PLAYING",position:10,duration:0});
+now=600;tick();
+assert.equal(delays.at(-1),250,"unknown duration never runs the fast tick");
+"""
+    subprocess.run(["node", "-"], input=harness + source[start:end] + scenario,
+                   check=True, text=True, timeout=30)
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
 def test_now_playing_title_only_formats_release_style_episode_names():
     script = _js_function("nowPlayingTitle") + """
 const assert=require("node:assert/strict");

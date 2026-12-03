@@ -180,3 +180,31 @@ def test_library_stage_precedes_network_and_needs_no_consent():
     jobs.pop()()
     metadata, generation = observation.observe(info, "TV", enabled=False)
     assert external_display_duration(info, metadata, generation=generation) == (1300.0, "provider")
+
+
+def test_window_wires_library_index_without_consent_or_main_thread_work():
+    class Indexer:
+        calls = []
+
+        def search_rows(self, text, limit=50):
+            self.calls.append((text, limit))
+            return [{"kind": "video", "show": "South Park", "season": 2, "episode": 16,
+                     "duration": 1300.0}]
+
+    info = {"title": "South.Park.S02E16.mkv", "current_time": 20, "media_session_id": 1,
+            "player_state": "PLAYING"}
+    clock = SimpleNamespace(duration=0.0, value=lambda: 20.0)
+    window = SimpleNamespace(cfg={}, external=True, device_info=info, _device=lambda: "TV",
+                             _external_display_clock=clock, _library_indexer=Indexer())
+    jobs = []
+    def submit(work, *, done, domain):
+        jobs.append((work, done))
+        return True
+    assert observe_window(window, info, submit=submit)[0] is None
+    assert not Indexer.calls  # nothing synchronous on the caller's thread
+    work, done = jobs.pop()
+    done(work())
+    assert Indexer.calls == [("south park", 50)]
+    assert clock.duration == 1300.0
+    window._library_indexer = None  # index closed: stage disappears, no crash
+    assert observe_window(window, info, submit=submit) == (None, None)

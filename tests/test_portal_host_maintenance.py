@@ -116,6 +116,29 @@ def test_update_route_serves_notes_and_routes_diagnostics(monkeypatch):
     assert http.route(denied, "POST", "/api/update") and denied.errors[0][0] == 403
 
 
+def test_update_route_carries_install_block_with_update_settings(monkeypatch):
+    import portal_update_http as http
+    monkeypatch.setattr(hm, "release_notes", lambda: [])
+    monkeypatch.setattr(http, "_config", lambda handler: {
+        "update_channel": "main", "check_release_updates": True})
+
+    class H(_Handler):
+        client_address = ("192.168.1.9", 1)
+        def __init__(self):
+            super().__init__(False)
+            self.server.update_runner = SimpleNamespace(snapshot=lambda: {"state": "current"})
+        def _body(self): return {}
+
+    get = H()
+    assert http.route(get, "GET", "/api/update")
+    install = get.sent[0][1]["install"]
+    assert install["settings"] == {"channel": "main", "check_release_updates": True,
+                                   "channels": ["develop", "main"]}
+    assert isinstance(install["available"], bool)
+    if install["available"]:
+        assert install["headline"] and isinstance(install["restart_needed"], bool)
+
+
 def test_link_setup_is_host_only_single_flight_and_reports_without_paths(monkeypatch):
     import link_setup
 

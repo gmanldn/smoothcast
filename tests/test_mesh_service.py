@@ -19,8 +19,14 @@ import mesh_visibility as mv
 LOOP = "127.0.0.1"
 
 
+# Deadlines are ceilings, not delays: wait_for returns the moment the predicate
+# holds. They are scaled up (floor 30 s) so a loaded CI host or a busy agent
+# fleet (load average 40+) does not turn a slow thread start into a failure.
+WAIT_FLOOR = 30.0
+
+
 def wait_for(predicate, timeout=8.0):
-    end = time.monotonic() + timeout
+    end = time.monotonic() + max(timeout, WAIT_FLOOR)
     while time.monotonic() < end:
         if predicate():
             return True

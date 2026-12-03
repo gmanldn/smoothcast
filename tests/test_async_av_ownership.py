@@ -5,6 +5,7 @@ import textwrap
 from types import SimpleNamespace
 from unittest import mock
 
+from ast_lint import calls, keyword_values, parse_method
 from gui_source import main_window_methods
 
 
@@ -65,7 +66,12 @@ def test_caption_reply_from_old_receiver_is_dropped_on_delivery():
 
 
 def test_volume_mute_and_preview_work_use_separate_domains():
-    methods = main_window_methods()
-    assert methods["_commit_volume"].count('domain="transport"') == 2
-    assert methods["_on_mute"].count('domain="transport"') == 2
-    assert 'domain="media"' in methods["_start_preview"]
+    methods = {name: parse_method(src) for name, src in main_window_methods().items()
+               if name in ("_commit_volume", "_on_mute", "_start_preview")}
+
+    def domains(name):
+        return [d for call in calls(methods[name], "Async.run") for d in keyword_values(call, "domain")]
+
+    assert domains("_commit_volume") == ["transport", "transport"]
+    assert domains("_on_mute") == ["transport", "transport"]
+    assert "media" in domains("_start_preview")

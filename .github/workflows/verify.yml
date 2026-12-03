@@ -74,6 +74,10 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13'
+          cache: pip
+          cache-dependency-path: |
+            pyproject.toml
+            .github/workflows/verify.yml
       - name: Check Python syntax without GTK
         run: python -m compileall -q src scripts setup tests
       - name: Check canonical launcher syntax
@@ -117,18 +121,51 @@ jobs:
         run: |
           python scripts/ci/lint_silent_except.py
           python -m unittest discover -s tests -p test_silent_except_lint.py
+
+  focused-contracts:
+    name: Focused behavioural contracts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: |
+            pyproject.toml
+            .github/workflows/verify.yml
+      - name: Install pytest for focused behavioural contracts
+        run: python -m pip install 'pytest>=8,<10'
       - name: Verify DLNA responder failures never break discovery or leak details
         run: python -m unittest discover -s tests -p test_dlna_discovery_failures.py
       - name: Verify bounded receiver-learning persistence
         run: python -m unittest discover -s tests -p test_receiver_memory.py
       - name: Verify code and issue-body budget contracts
-        run: |
-          python -m pip install 'pytest>=8,<10'
-          python -m pytest -q tests/test_chrome_ingress_session.py tests/test_mesh_cast_planner.py tests/test_chrome_mesh_readiness.py
-          python -m pytest -q tests/test_complexity_budget.py tests/test_issue_body_budget.py tests/test_desktop_failure_notice.py tests/test_notifications.py tests/test_panel_ui.py tests/test_agent_coordination.py
-          python -m pytest -q tests/test_update_control.py tests/test_launch_singleton.py tests/test_version_integrity.py tests/test_stale_runtime_notice.py
-          python -m pytest -q tests/test_preferences_ui.py tests/test_config_control.py tests/test_update_verification.py::OptOutTests::test_channel_develop_discovery_is_read_only_even_without_version_bump tests/test_update_verification.py::OptOutTests::test_channel_main_does_not_fall_back_to_develop tests/test_update_verification.py::OptOutTests::test_invalid_channels_are_rejected_without_git_or_network
-          python -m pytest -q tests/test_managed_generations.py tests/test_managed_archive.py tests/test_managed_activation.py
+        # One collection/session for the existing selectors; no repeated pip resolution.
+        run: >-
+          python -m pytest -q --durations=10
+          tests/test_chrome_ingress_session.py
+          tests/test_mesh_cast_planner.py
+          tests/test_chrome_mesh_readiness.py
+          tests/test_complexity_budget.py
+          tests/test_issue_body_budget.py
+          tests/test_desktop_failure_notice.py
+          tests/test_notifications.py
+          tests/test_panel_ui.py
+          tests/test_agent_coordination.py
+          tests/test_update_control.py
+          tests/test_launch_singleton.py
+          tests/test_version_integrity.py
+          tests/test_stale_runtime_notice.py
+          tests/test_preferences_ui.py
+          tests/test_config_control.py
+          tests/test_update_verification.py::OptOutTests::test_channel_develop_discovery_is_read_only_even_without_version_bump
+          tests/test_update_verification.py::OptOutTests::test_channel_main_does_not_fall_back_to_develop
+          tests/test_update_verification.py::OptOutTests::test_invalid_channels_are_rejected_without_git_or_network
+          tests/test_managed_generations.py
+          tests/test_managed_archive.py
+          tests/test_managed_activation.py
       - name: Verify colour-adjusted local previews are bounded and stale-safe
         run: python -m pytest -q tests/test_picture_adjustments_preview.py
       - name: Verify staged browser transfers and queue controls
@@ -188,6 +225,10 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13'
+          cache: pip
+          cache-dependency-path: |
+            pyproject.toml
+            .github/workflows/verify.yml
       - name: Install pytest and mesh simulation dependencies
         run: python -m pip install 'pytest>=8,<10' 'hypothesis>=6,<7'
       - name: Verify v1 handshakes, schema safety and simulated mixed-version nodes
@@ -257,6 +298,10 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13'
+          cache: pip
+          cache-dependency-path: |
+            pyproject.toml
+            .github/workflows/verify.yml
       - name: Install pytest
         run: python -m pip install 'pytest>=8,<10'
       - name: House search budgets on 100k-entry synthetic libraries
