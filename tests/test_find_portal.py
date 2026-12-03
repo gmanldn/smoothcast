@@ -283,3 +283,19 @@ def test_magnets_are_copyable_without_acquisition_worker():
     assert 'navigator.clipboard.writeText(link.value)' in html
     assert "no qualified download worker available" in html
     assert 'link.select()' in html
+
+
+def test_find_play_button_sends_play_key_and_shows_server_message():
+    html = page()
+    assert 'play.textContent="Play"' in html
+    assert 'action:"play_key",key:it.id' in html
+    assert 'feedback.textContent=err.message||"Could not play media. Retry."' in html
+    assert 'a.append(play,add)' in html
+    assert 'if(!(it.copies||[]).some(c=>c.online)){play.disabled=true' in html
+
+
+def test_activity_describes_and_classifies_play_key():
+    html = page()
+    assert 'play_key:"played"+q+" from search"' in html
+    # Not a queue_ action, so the Playback filter (not Queue) matches it.
+    assert 'a.startsWith("queue_")' in html
