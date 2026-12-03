@@ -207,5 +207,27 @@ class FfprobeFuzz(unittest.TestCase):
         self.assertGreaterEqual(media.width, 0)
 
 
+
+HUGE_NUMBERS = st.one_of(
+    st.integers(min_value=10**310, max_value=10**500) | st.integers(min_value=-(10**500), max_value=-(10**310)),
+    st.floats(allow_nan=True, allow_infinity=True), st.integers(),
+)
+
+
+class ChapterNumberFuzz(unittest.TestCase):
+    @FUZZ
+    @given(HUGE_NUMBERS, HUGE_NUMBERS, HUGE_NUMBERS)
+    def test_chapters_survive_any_json_number(self, start, end, position):
+        import chapters
+        found = chapters.parse({"chapters": [{"start_time": start, "end_time": end},
+                                             {"start_time": 0, "end_time": 5}]}, duration=100)
+        chapters.current(found, position)
+        chapters.jump(found, position, 1)
+        chapters.jump(found, position, -1)
+        chapters.clock(position)
+        chapters.rows(found, position)
+        chapters.source_to_stream(position, start)
+
+
 if __name__ == "__main__":
     unittest.main()
