@@ -141,7 +141,3 @@ content is merged and accepted.
 See [coordination](../COORDINATION.md), [testing](testing.md), and
 [sandbox networking](sandbox-network.md) for detailed claim, check and
 transport behavior.
-
-## Lease identity, related work and the `now` label (#2315)
-
-Agent identity is stored per ticket worktree, so `agent.py release N` now looks up the live claim holders on ticket N and releases every holder whose id exists on this machine (the calling worktree and its siblings). A claim whose id is not stored here is never released. `agent.py start N` prints open PRs, recent develop commits and similar open issues that mention the ticket before claiming; it is advisory and never blocks. Keep the `now` label for at most about ten tickets at a time; relabel the rest `next` so the queue stays a real priority order.
