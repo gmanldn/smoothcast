@@ -191,6 +191,18 @@ def test_upload_recovery_smoke_checks_pass_headless(tmp_path):
     assert all(ok for _scenario, _name, ok, _detail in results), results
 
 
+def test_queue_smoke_checks_pass_headless(tmp_path):
+    results = gui_checks.queue_smoke_checks(tmp_path)
+    assert len(results) == 4 and all(ok for _, _, ok, _ in results), results
+
+
+def test_queue_smoke_checks_fail_when_reorder_breaks(tmp_path, monkeypatch):
+    import queue_component
+    monkeypatch.setattr(queue_component.QueueComponent, "move", lambda self, i, p, s: s)
+    results = gui_checks.queue_smoke_checks(tmp_path)
+    assert not all(ok for _, _, ok, _ in results)
+
+
 def test_failed_receiver_smoke_checks_pass_headless(tmp_path):
     results = gui_checks.failed_receiver_smoke_checks(tmp_path)
     assert len(results) == 3
