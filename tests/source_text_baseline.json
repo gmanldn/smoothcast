@@ -43,7 +43,6 @@
   "test_launch_singleton.py",
   "test_low_end_encoding.py",
   "test_menu_item_inventory.py",
-  "test_mesh_acquisition_live.py",
   "test_mesh_ui_acquisition.py",
   "test_motion_video.py",
   "test_network_route_gui.py",
