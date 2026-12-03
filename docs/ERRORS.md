@@ -25,6 +25,15 @@ Codes are never translated. See [UX copy](UX_COPY.md) for the voice.
   2. Check that your user can write to the SmoothCast config folder.
   3. Retry the change.
 
+<a id="errors-app-store-future-schema"></a>
+## `app.store_future_schema`
+
+- Severity: warning; retryable: no
+- Message: A SmoothCast data file was saved by a newer version, so it was set aside and defaults are in use.
+- Try:
+  1. Update SmoothCast to the newer version to read it again.
+  2. The original file was kept next to it with a .future suffix.
+
 <a id="errors-cast-command-in-progress"></a>
 ## `cast.command_in_progress`
 
