@@ -303,6 +303,24 @@ Codes are never translated. See [UX copy](UX_COPY.md) for the voice.
   1. No action is needed.
   2. Use Copy diagnostics and include it in a bug report if it keeps happening.
 
+<a id="errors-runtime-glib-callback-failed"></a>
+## `runtime.glib_callback_failed`
+
+- Severity: info; retryable: yes
+- Message: A background callback in the SmoothCast window failed. Playback is not affected.
+- Try:
+  1. No action is needed.
+  2. Use Copy diagnostics and include it in a bug report if it keeps happening.
+
+<a id="errors-runtime-service-restart-failed"></a>
+## `runtime.service_restart_failed`
+
+- Severity: info; retryable: yes
+- Message: SmoothCast could not restart its background services. Playback continues.
+- Try:
+  1. No action is needed.
+  2. Restart SmoothCast if the services still look stale.
+
 <a id="errors-runtime-shutdown-slow"></a>
 ## `runtime.shutdown_slow`
 
