@@ -23,7 +23,7 @@ COMMANDS: dict[str, dict[str, type]] = {
     "volume": {"level": float},
     "queue.add": {"media": str},
 }
-ERRORS = {"bad_request": 400, "unsupported_version": 426, "unknown_command": 404, "bad_arguments": 422}
+ERRORS = {"internal_error": 500, "bad_request": 400, "unsupported_version": 426, "unknown_command": 404, "bad_arguments": 422}
 
 
 def error(code: str, message: str, request_id=None) -> dict:
