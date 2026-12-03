@@ -363,12 +363,15 @@ def _verdict_payload(url: str) -> object:
     """One bounded anonymous GET of the public Actions API; never sends credentials."""
     import json
     import urllib.request
+    import managed_fetch                   # official-host check + redirect re-check (#2890)
+    if not managed_fetch.official_url(url):
+        raise ValueError("verdict endpoint is not an official host")
     request = urllib.request.Request(url, headers={
         "Accept": "application/vnd.github+json",
         "User-Agent": "smoothcast-updater",
         "X-GitHub-Api-Version": "2022-11-28",
     })
-    with urllib.request.urlopen(request, timeout=VERDICT_TIMEOUT) as response:
+    with managed_fetch.default_open(request, VERDICT_TIMEOUT) as response:
         if getattr(response, "status", 200) != 200:
             raise ValueError("verdict endpoint refused the request")
         raw = response.read(MAX_VERDICT_BYTES + 1)

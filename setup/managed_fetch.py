@@ -19,6 +19,7 @@ from pathlib import Path
 import re
 import shutil
 import tempfile
+import urllib.error
 import urllib.request
 
 REPO = "gmanldn/smoothcast"
@@ -42,14 +43,39 @@ class FetchError(RuntimeError):
     """The archive could not be fetched, bounded or verified."""
 
 
+def official_url(url: object) -> bool:
+    """True for an https URL on an official host, with no userinfo (egress model, #2890)."""
+    if not isinstance(url, str) or not url.startswith("https://"):
+        return False
+    authority = url[8:].split("/", 1)[0].split("?", 1)[0].split("#", 1)[0]
+    return authority in HOSTS
+
+
+class _OfficialRedirects(urllib.request.HTTPRedirectHandler):
+    """Re-check every redirect hop against the official-host allow-list (#2890)."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not official_url(newurl):
+            raise urllib.error.URLError("refusing a redirect outside the official hosts")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_OPENER = urllib.request.build_opener(_OfficialRedirects)
+
+
+def default_open(request, timeout: float):
+    """The updater's only network opener: official hosts, redirect hops re-checked."""
+    return _OPENER.open(request, timeout=timeout)
+
+
 def _open(url: str, opener, accept: str, timeout: float, etag: str = ""):
-    if not url.startswith("https://") or url.split("/")[2] not in HOSTS:
+    if not official_url(url):
         raise FetchError("refusing a URL outside the official hosts")
     request = urllib.request.Request(url, headers={
         "Accept": accept, "User-Agent": "smoothcast-updater", "X-GitHub-Api-Version": "2022-11-28",
         **({"If-None-Match": etag} if etag else {})})
     try:
-        return (opener or urllib.request.urlopen)(request, timeout=timeout)
+        return (opener or default_open)(request, timeout=timeout)
     except (OSError, http.client.HTTPException) as exc:
         raise FetchError(f"{type(exc).__name__} fetching {url.split('/')[2]}") from exc
 
