@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 import cache_policy
 import config_control
+import config_defaults
 import errors
 import failure_boundary
 import network_routes
@@ -68,7 +69,7 @@ class PortHelperTests(unittest.TestCase):
             self.assertEqual(config_control.sanitise_config({"hls_port": good}, defaults)["hls_port"], good)
         for bad in (0, 1023, 65536, "x", 1.5, True, None):
             self.assertEqual(config_control.sanitise_config({"hls_port": bad}, defaults)["hls_port"], 8767)
-        self.assertIn('"hls_port": 8767', (ROOT / "src" / "config_defaults.py").read_text("utf-8"))
+        self.assertEqual(config_defaults.DEFAULTS["hls_port"], 8767)
 
     def test_server_accepts_a_valid_port_argument_only(self):
         self.assertEqual(server.listen_port([]), 8767)
