@@ -290,3 +290,62 @@ def test_negotiate_chunk_size_bounds():
     mid = pu.negotiate_chunk_size(20, 20_000_000)
     assert pu.MIN_CHUNK_SIZE < mid < pu.CHUNK_SIZE and mid % pu.READ_SIZE == 0
     assert pu.negotiate_chunk_size(500, 20_000_000) > mid
+
+
+def _transfer_100mib(root, monkeypatch, checkpoint_bytes):
+    """Append 100 MiB in CHUNK_SIZE requests; return (digest, data fsyncs, seconds, cpu)."""
+    import hashlib
+    import time
+
+    chunk = portal_uploads.CHUNK_SIZE
+    total = 100 * 1024 * 1024
+    monkeypatch.setattr(portal_uploads, "CHECKPOINT_BYTES", checkpoint_bytes)
+    monkeypatch.setattr(portal_uploads, "CHECKPOINT_SECONDS", 1e9)
+    manager = portal_uploads.UploadManager(root)
+    try:
+        upload_id = manager.create("owner", "film.mkv", total)["id"]
+        real_sync = os.fsync
+        syncs = []
+
+        def sync(fd):
+            real_sync(fd)
+            if os.fstat(fd).st_size >= chunk:  # data file, not sidecar/dir
+                syncs.append(1)
+
+        monkeypatch.setattr(os, "fsync", sync)
+        sent = hashlib.sha256()
+        wall, cpu = time.perf_counter(), time.process_time()
+        start = 0
+        while start < total:
+            size = min(chunk, total - start)
+            data = bytes([(start // chunk) % 251]) * size
+            sent.update(data)
+            status = manager.append("owner", upload_id,
+                                    f"bytes {start}-{start + size - 1}/{total}",
+                                    size, BytesIO(data))
+            assert status["committed"] <= status["received"]
+            start += size
+        wall, cpu = time.perf_counter() - wall, time.process_time() - cpu
+        monkeypatch.setattr(os, "fsync", real_sync)
+        stored = hashlib.sha256((root / f"{upload_id}.partial").read_bytes()).hexdigest()
+        assert stored == sent.hexdigest()
+        return stored, len(syncs), wall, cpu
+    finally:
+        manager.close()
+
+
+def test_coalesced_checkpoint_cuts_fsyncs_with_identical_bytes(tmp_path, monkeypatch, capsys):
+    """Measured on the host disk; asserts correctness and fsync count only, never speed."""
+    default_bytes = portal_uploads.CHECKPOINT_BYTES
+    base_digest, base_syncs, base_wall, base_cpu = _transfer_100mib(
+        tmp_path / "base", monkeypatch, 1)
+    fast_digest, fast_syncs, fast_wall, fast_cpu = _transfer_100mib(
+        tmp_path / "fast", monkeypatch, default_bytes)
+    assert base_digest == fast_digest
+    chunks = -(-100 * 1024 * 1024 // portal_uploads.CHUNK_SIZE)
+    assert base_syncs == chunks
+    assert 0 < fast_syncs < base_syncs
+    with capsys.disabled():
+        print(f"\n[568 bench] per-chunk: {base_syncs} fsyncs {base_wall:.2f}s wall "
+              f"{base_cpu:.2f}s cpu; coalesced: {fast_syncs} fsyncs {fast_wall:.2f}s wall "
+              f"{fast_cpu:.2f}s cpu")
