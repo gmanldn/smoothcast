@@ -95,16 +95,40 @@ def _read_receipt(path: Path | None) -> dict | None:
     return {"target": target, "phase": phase, "at": at}
 
 
-def manual_attempt_report(path: Path | None, running: str | None = None) -> dict | None:
-    """Validated receipt plus fixed copy; ``None`` when absent or untrusted.
+def acknowledged_activation() -> tuple[str, float] | None:
+    """(revision, epoch) of the last acknowledged activation, or ``None`` if unknown.
+
+    Best-effort and read-only: a missing, locked or older store means "unknown",
+    never an error for the update check.
+    """
+    try:
+        import install_store
+        state = install_store.installed_state()
+        revision, stamp = state.get("installed_revision"), state.get("last_successful_activation_at")
+        if not isinstance(revision, str) or not isinstance(stamp, str):
+            return None
+        return revision, datetime.fromisoformat(stamp).timestamp()
+    except Exception:  # noqa: BLE001 - diagnostics only; an unreadable store hides nothing
+        return None
+
+
+def manual_attempt_report(path: Path | None, running: str | None = None,
+                          activation: tuple[str, float] | None = None) -> dict | None:
+    """Validated receipt plus fixed copy; ``None`` when absent, untrusted or superseded.
 
     ``running`` is the build the caller has already verified; it only refines the
-    fixed label and never leaks file paths, logs or exception text.
+    fixed label and never leaks file paths, logs or exception text. ``activation``
+    is the last acknowledged ``(revision, epoch)``: when the running build was
+    activated after the attempt and is not its target, the install has moved on
+    and the old outcome is no longer news (#2368).
     """
     receipt = _read_receipt(path)
     if receipt is None:
         return None
     target, phase, at = receipt["target"], receipt["phase"], receipt["at"]
+    if (running is not None and running != target and activation is not None
+            and activation[0] == running and activation[1] > at):
+        return None
     # Avoid platform-dependent C timestamp limits (notably Windows).
     when = (datetime(1970, 1, 1, tzinfo=timezone.utc) + timedelta(seconds=at)).strftime(
         "%d %b %Y %H:%M UTC")
@@ -122,9 +146,10 @@ def manual_attempt_report(path: Path | None, running: str | None = None) -> dict
             "message": f"Last manual update (g{target[:12]}, {when}): {label}"}
 
 
-def manual_attempt_message(path: Path | None, running: str | None) -> str | None:
+def manual_attempt_message(path: Path | None, running: str | None,
+                           activation: tuple[str, float] | None = None) -> str | None:
     """Bounded, read-only receipt parsing on the existing background check."""
-    report = manual_attempt_report(path, running)
+    report = manual_attempt_report(path, running, activation)
     return report["message"] if report else None
 
 
@@ -165,7 +190,7 @@ class InstalledRunner:
     def __init__(self, root, *, stage_root, installed_rev, latest, stage, spawn_apply, busy=lambda: False,
                  preserve=lambda: False, intent=None, quit_app=lambda: None, channel: str = "develop",
                  qualified=lambda _sha: True, preflight=lambda _sha: True, transaction=nullcontext,
-                 outcome_path=None) -> None:
+                 outcome_path=None, activation=acknowledged_activation) -> None:
         self.root, self.stage_root, self.channel = Path(root), Path(stage_root), channel
         self._rev, self._latest, self._stage = installed_rev, latest, stage
         self._spawn, self._busy, self._preserve = spawn_apply, busy, preserve
@@ -178,6 +203,7 @@ class InstalledRunner:
         self.candidate_label: str | None = None
         self._outcome_path = Path(outcome_path) if outcome_path is not None else None
         self._last_attempt: str | None = None
+        self._activation = activation
 
     def snapshot(self) -> dict:
         with self._lock:
@@ -227,7 +253,8 @@ class InstalledRunner:
     def _check_owned(self) -> dict:
         try:
             running = self._rev(self.root)
-            attempt = manual_attempt_message(self._outcome_path, running)
+            attempt = (manual_attempt_message(self._outcome_path, running, self._activation())
+                       if self._outcome_path is not None else None)
             with self._lock:
                 self._last_attempt = attempt
             tip = self._latest()
