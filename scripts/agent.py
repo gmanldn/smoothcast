@@ -3141,6 +3141,40 @@ def prune_merged_worktrees(remote: str, *, here: Path, live: set[int],
     return removed, kept
 
 
+def owner_checkout() -> Path | None:
+    """The main (owner) worktree: the first entry of ``git worktree list``."""
+    out = subprocess.run(["git", "worktree", "list", "--porcelain"], cwd=ROOT,
+                         capture_output=True, text=True).stdout
+    first = out.split("\n\n", 1)[0]
+    for line in first.splitlines():
+        if line.startswith("worktree "):
+            return Path(line[len("worktree "):])
+    return None
+
+
+def sync_owner_checkout(owner: Path, remote_ref: str = "origin/develop") -> str:
+    """Fast-forward the owner's clean ``develop`` to *remote_ref* (#2342).
+
+    Never creates a merge commit, never touches a dirty tree or another branch,
+    and never rewrites local-only commits: those are reported, not moved.
+    Returns a one-line outcome for the handover.
+    """
+    def run(*args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(["git", "-C", str(owner), *args], capture_output=True, text=True)
+
+    if run("branch", "--show-current").stdout.strip() != "develop":
+        return "owner checkout not on develop; left alone"
+    if run("status", "--porcelain").stdout.strip():
+        return "owner checkout has local changes; left alone"
+    if run("merge-base", "--is-ancestor", "HEAD", remote_ref).returncode:
+        ahead = run("rev-list", "--count", f"{remote_ref}..HEAD").stdout.strip() or "?"
+        return f"owner develop has {ahead} local-only commit(s); not fast-forwarded"
+    if run("rev-parse", "HEAD").stdout == run("rev-parse", remote_ref).stdout:
+        return "owner develop already current"
+    done = run("merge", "--ff-only", remote_ref)
+    return "owner develop fast-forwarded" if not done.returncode else "owner develop fast-forward failed; left alone"
+
+
 def reclaim_issue_worktrees(number: int) -> None:
     """Best-effort reclaim of one ticket's merged duplicate worktrees.
 
@@ -3160,6 +3194,12 @@ def reclaim_issue_worktrees(number: int) -> None:
         return
     if removed:
         print(f"reclaimed {len(removed)} merged duplicate worktree(s) for #{number}")
+    try:
+        owner = owner_checkout()
+        if owner is not None and owner.resolve() != ROOT.resolve():
+            print(f"note: {sync_owner_checkout(owner)}")
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(f"note: owner checkout sync skipped ({type(exc).__name__})")
 
 
 def _fully_applied(remote: str, name: str) -> bool:
