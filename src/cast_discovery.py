@@ -274,6 +274,7 @@ class DeviceDiscoveryController:
         )
         reliability_metrics.observe(w, w.device_state)
         self._update_owned_clock(info)
+        reliability_metrics.confirm_seek(w, w.device_state, info)  # total: never raises
         volume = castctl.volume_percent(info)
         if volume is not None and time.monotonic() - w._volume_user_ts > 3:
             w._syncing = True
