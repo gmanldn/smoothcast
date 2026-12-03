@@ -137,3 +137,22 @@ def test_chapter_metadata_is_bounded_and_absent_for_external_playback(tmp_path):
         window.external = True
         controller._publish_portal_status()
         assert "chapters" not in published[-1]
+
+
+def test_every_native_track_picture_and_audio_control_is_writable_on_the_web():
+    """The rows once marked partial (#635): each native control has a writing browser control."""
+    import portal
+    import settings_catalog
+    page, pane = portal._HTML, settings_catalog.web_overview_html()
+    controls = settings_catalog.HOST_CONTROLS
+    for ident in ("subtitlesOpen", "subtitleTrackJump", "audioTrackJump", "volume", "toggleMute",
+                  "pictureOpen", "pictureBrightness", "pictureContrast", "pictureSaturation",
+                  "pictureHue", "musicAutogain"):
+        assert f'id="{ident}"' in page, ident
+    assert page.count("data-subtitle-delay=") >= 3  # earlier, later, reset
+    for ident in ("audioDelayEarlier", "audioDelayLater", "audioDelayReset", "pictureReset",
+                  "hostSubtitleFileChoose", "hostSubtitleFileClear"):
+        assert ident in pane, ident
+    for key in ("burn_subs", "subs", "picture_brightness", "picture_contrast", "picture_saturation",
+                "picture_hue", "rotation", "audio", "audio_loudness", "audio_gain", "music_autogain"):
+        assert key in controls, key

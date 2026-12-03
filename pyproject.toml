@@ -341,6 +341,7 @@ py-modules = [
     "portal_host_maintenance",
     "portal_host_playback",
     "portal_host_receivers",
+    "portal_host_transfer_panel",
     "portal_join",
     "portal_library_http",
     "portal_live_poster",
