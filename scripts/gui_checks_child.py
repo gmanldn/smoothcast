@@ -208,6 +208,10 @@ def local_video_runtime(app, window) -> None:
         check("queue edits retain selected local media and decoder",
               window.selected_index == 0 and window._preview_path == paths[0]
               and window._local_stream() is stream)
+        check("remove last waiting clip leaves only the playing one",
+              window._remove_queue(1) and list(window.queue) == [paths[0]]
+              and window.selected_index == 0 and window._preview_path == paths[0]
+              and window._local_stream() is stream)
         window.seek_to(1.5)
         for _ in range(30):
             pump(0.05)
