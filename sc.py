@@ -130,6 +130,8 @@ def _installed_version(root: Path) -> str | None:
         try:
             active = managed_activation.read_active(root)
             commit = active["current"]
+            if managed_activation.generation_shadowed(root):
+                commit = None  # a newer manual install runs instead (#3106)
             if commit is not None:
                 managed_activation.verify_release(root, commit)
                 runtime = active["runtime"]
