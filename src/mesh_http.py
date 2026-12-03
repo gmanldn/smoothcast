@@ -129,13 +129,18 @@ class HttpRpc:
                 source = self.client_address[0]
                 if self.path != PATH or not mesh_model.is_lan_address(source):
                     return self._reply(403)
-                try:
-                    length = int(self.headers.get("Content-Length", ""))
-                except ValueError:
+                raw_length = (self.headers.get("Content-Length") or "").strip()
+                # Strict ASCII digits: int() would also take "+4", "1_0" or a signed value.
+                if not (raw_length.isascii() and raw_length.isdigit()):
                     return self._reply(400)
-                if not 0 <= length <= MAX_RPC_BYTES:
+                length = int(raw_length)
+                if length > MAX_RPC_BYTES:
                     return self._reply(413)
-                payload = self.rfile.read(length)
+                try:
+                    payload = self.rfile.read(length)
+                except OSError:  # slow or reset sender: drop quietly, no traceback
+                    self.close_connection = True
+                    return None
                 if len(payload) != length:
                     return self._reply(400)
                 try:
