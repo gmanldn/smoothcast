@@ -105,6 +105,8 @@ def test_integration_fences_each_mutation(monkeypatch, loss_at, expected_pushes)
     monkeypatch.setattr(q, "lease_acquire", renew)
     monkeypatch.setattr(q, "inspect", lambda n: {"headRefName": branch, "headRefOid": current[0]})
     monkeypatch.setattr(q, "refresh", lambda: base)
+    monkeypatch.setattr(q, "refresh_ticket", lambda branch, head: base)
+    monkeypatch.setattr(q, "remote_base", lambda: base)
     monkeypatch.setattr(q, "git", git)
     monkeypatch.setattr(q, "prepare", lambda *args: candidate)
     monkeypatch.setattr(q, "gh", lambda *args: merges.append(args))
@@ -119,7 +121,7 @@ def test_dry_run_never_acquires_lease(monkeypatch):
     head = "b" * 40
     monkeypatch.setattr(q, "lease_acquire", lambda h: pytest.fail("dry run acquired lease"))
     monkeypatch.setattr(q, "inspect", lambda n: {"headRefName": "sc/issue-42-work", "headRefOid": head})
-    monkeypatch.setattr(q, "refresh", lambda: "a" * 40)
+    monkeypatch.setattr(q, "refresh_ticket", lambda branch, head: "a" * 40)
     monkeypatch.setattr(q, "git", lambda *args: head)
     monkeypatch.setattr(q, "prepare", lambda *args: "c" * 40)
     assert q.integrate(42, False)
@@ -194,6 +196,8 @@ def test_sweep_continues_after_terminal_failure_not_pending(monkeypatch, failed,
     monkeypatch.setattr(q, "lease_acquire", lambda holder: True)
     monkeypatch.setattr(q, "inspect", lambda n: {"headRefName": branch, "headRefOid": candidate})
     monkeypatch.setattr(q, "refresh", lambda: base)
+    monkeypatch.setattr(q, "refresh_ticket", lambda branch, head: base)
+    monkeypatch.setattr(q, "remote_base", lambda: base)
     monkeypatch.setattr(q, "git", lambda *args: candidate)
     monkeypatch.setattr(q, "prepare", lambda *args: candidate)
     monkeypatch.setattr(q, "ancestor", lambda *args: False)
@@ -282,3 +286,100 @@ def test_reuse_requires_fresh_remote_read(monkeypatch):
 
 def test_holder_identity_is_unique_even_with_same_host_and_pid():
     assert q.holder_name() != q.holder_name()
+
+
+def test_ticket_fetch_batches_refs_and_rejects_moved_head(monkeypatch):
+    base, head = "a" * 40, "b" * 40
+    branch = "sc/issue-42-work"
+    calls = []
+
+    def git(*args):
+        calls.append(args)
+        if args == ("rev-parse", "refs/sc-integration/candidate"):
+            return head
+        if args == ("rev-parse", "origin/develop"):
+            return base
+        assert args[:4] == ("fetch", "--atomic", "--no-tags", "origin")
+        assert args[4:] == ("+refs/heads/develop:refs/remotes/origin/develop",
+                            f"+refs/heads/{branch}:refs/sc-integration/candidate")
+        return ""
+
+    monkeypatch.setattr(q, "git", git)
+    assert q.refresh_ticket(branch, head) == base
+    assert sum(args[0] == "fetch" for args in calls) == 1
+    with pytest.raises(q.Refused, match="head changed"):
+        q.refresh_ticket(branch, "c" * 40)
+    with pytest.raises(q.Refused, match="managed ticket"):
+        q.refresh_ticket("develop", head)
+
+
+@pytest.mark.parametrize("result", ["", "garbage", "a" * 40 + "\trefs/heads/main",
+                                   ("a" * 40 + "\trefs/heads/develop\n") * 2])
+def test_remote_base_refuses_incomplete_or_ambiguous_response(monkeypatch, result):
+    monkeypatch.setattr(q, "git", lambda *args: result)
+    with pytest.raises(q.Refused):
+        q.remote_base()
+
+
+def test_remote_base_only_reads_exact_ref(monkeypatch):
+    calls = []
+    sha = "a" * 40
+
+    def git(*args):
+        calls.append(args)
+        return sha + "\trefs/heads/develop"
+
+    monkeypatch.setattr(q, "git", git)
+    assert q.remote_base() == sha
+    assert calls == [("ls-remote", "--exit-code", "--refs", "origin", "refs/heads/develop")]
+
+
+@pytest.mark.parametrize("needs_push, expected_reads", [(False, 2), (True, 3)])
+def test_publication_checks_only_when_publishing(monkeypatch, needs_push, expected_reads):
+    base, head = "a" * 40, "b" * 40
+    candidate = "c" * 40 if needs_push else head
+    current = [head]
+    inspections, tips, pushes, leases, merges = [], [], [], [], []
+
+    def inspect(number):
+        inspections.append(number)
+        return {"headRefName": "sc/issue-42-work", "headRefOid": current[0]}
+
+    def git(*args):
+        assert args[0] == "push"
+        pushes.append(args)
+        current[0] = candidate
+
+    monkeypatch.setattr(q, "inspect", inspect)
+    monkeypatch.setattr(q, "refresh_ticket", lambda *args: base)
+    monkeypatch.setattr(q, "remote_base", lambda: tips.append(base) or base)
+    monkeypatch.setattr(q, "prepare", lambda *args: candidate)
+    monkeypatch.setattr(q, "git", git)
+    monkeypatch.setattr(q, "require_lease", lambda h: leases.append(h))
+    monkeypatch.setattr(q, "gh", lambda *args: merges.append(args))
+    monkeypatch.setattr(q, "refresh", lambda: "d" * 40)
+    monkeypatch.setattr(q, "ancestor", lambda *args: True)
+    assert q.integrate(42, True, "holder")
+    assert len(inspections) == expected_reads
+    assert len(tips) == (2 if needs_push else 1)
+    assert len(pushes) == int(needs_push)
+    assert len(leases) == expected_reads
+    assert merges == [("pr", "merge", "42", "--merge", "--match-head-commit", candidate)]
+
+
+def test_batched_fetch_against_local_origin(clones, monkeypatch):
+    a, b = clones
+    monkeypatch.chdir(a)
+    _git(a, "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+         "commit", "--allow-empty", "-m", "base")
+    base = q.git("rev-parse", "HEAD")
+    _git(a, "push", "origin", "HEAD:refs/heads/develop")
+    _git(a, "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+         "commit", "--allow-empty", "-m", "source")
+    head = q.git("rev-parse", "HEAD")
+    branch = "sc/issue-42-work"
+    _git(a, "push", "origin", f"HEAD:refs/heads/{branch}")
+    monkeypatch.chdir(b)
+    assert q.refresh_ticket(branch, head) == base
+    assert q.remote_base() == base
+    assert q.git("rev-parse", "refs/sc-integration/candidate") == head
