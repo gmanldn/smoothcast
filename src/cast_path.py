@@ -13,10 +13,11 @@ import pathlib
 import threading
 
 from async_jobs import UserFacingError
-from cast_widgets import Async, CONFIG_DIR
+from ui_async import Async
 from utils import pretty_title
 
 import audio_delay
+import paths
 import capability_gate
 import cast_failure_code
 import castctl
@@ -40,6 +41,8 @@ import subtitle_style
 import watch_history
 import task_runtime
 
+
+CONFIG_DIR = paths.config_dir()  # GTK-free owner (#2007); kept as a name so tests can point it elsewhere
 
 class CastPathMixin:
     @command_trace.traced("desktop", "cast")
