@@ -2,6 +2,7 @@
 """Queue and file opening; receiver discovery lives in cast_discovery."""
 from __future__ import annotations
 from gi_lazy import Gio, GLib, Gtk  # desktop-only namespaces, loaded on first use
+import owner_loop  # the state owner's timers (#2007)
 
 import pathlib
 
@@ -432,7 +433,7 @@ class QueueController:
                         w.set_selection(path)
                     return False
 
-                GLib.idle_add(select_if_current)
+                owner_loop.idle_add(select_if_current)
 
 
     def _on_queue_activated(self, _list, position) -> None:

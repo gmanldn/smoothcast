@@ -78,10 +78,10 @@ class IdleChrome:
 
     def _arm_source(self) -> int:
         if self._schedule is None:
-            from gi.repository import GLib
+            import owner_loop  # the state owner's timers (#2007)
 
-            self._schedule = GLib.timeout_add
-            self._unschedule = GLib.source_remove
+            self._schedule = owner_loop.timeout_add
+            self._unschedule = owner_loop.source_remove
         return self._schedule(250, self._tick)
 
     def arm(self) -> None:
@@ -92,9 +92,9 @@ class IdleChrome:
     def cancel(self) -> None:
         if self._source:
             if self._unschedule is None:
-                from gi.repository import GLib
+                import owner_loop  # the state owner's timers (#2007)
 
-                self._unschedule = GLib.source_remove
+                self._unschedule = owner_loop.source_remove
             self._unschedule(self._source)
             self._source = 0
 

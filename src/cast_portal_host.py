@@ -66,7 +66,7 @@ class PortalHostController:
         if getattr(server, "update_runner", None) is not None:
             return
         from pathlib import Path
-        from gi.repository import GLib
+        import owner_loop  # the state owner's timers (#2007)
         import update_action
         import version
         cfg = getattr(w, "cfg", {}) or {}
@@ -80,7 +80,7 @@ class PortalHostController:
         def quit_app() -> None:
             app = w.get_application()
             if app is not None:
-                GLib.idle_add(app.quit)
+                owner_loop.idle_add(app.quit)
 
         root = Path(__file__).resolve().parents[1]
 

@@ -37,7 +37,7 @@ def make(device="TV", renderers=None, watch=False, devices=None, cfg=None):
     ns = {"castctl": fake_cast, "dlna": fake_dlna, "Async": FakeAsync,
           "command_trace": fake_trace, "time": time, "math": math,
           "playback_state": playback_state,
-          "GLib": SimpleNamespace(idle_add=None)}
+          "GLib": SimpleNamespace(idle_add=None), "owner_loop": SimpleNamespace(idle_add=None)}
     exec(compile(ast.fix_missing_locations(ast.Module([cls], [])), str(SRC), "exec"), ns)  # noqa: S102
     log = []
     w = SimpleNamespace(

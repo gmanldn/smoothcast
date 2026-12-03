@@ -182,8 +182,8 @@ class PortalController:
         timer = getattr(w, "_portal_activity_timer", None)
         if timer is not None:
             try:
-                from gi.repository import GLib  # desktop timer only; a headless owner has none
-                GLib.source_remove(timer)
+                import owner_loop  # the state owner's timers (#2007)
+                owner_loop.source_remove(timer)
             except (ValueError, TypeError):
                 pass
             w._portal_activity_timer = None

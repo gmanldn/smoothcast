@@ -1,6 +1,7 @@
 """Receiver discovery, status polling and selection for the main window."""
 from __future__ import annotations
-from gi_lazy import GLib, Gtk  # desktop-only namespaces, loaded on first use
+from gi_lazy import Gtk  # desktop-only namespace, loaded on first use
+import owner_loop  # the state owner's timers (#2007)
 import task_runtime
 import math
 import time
@@ -131,7 +132,7 @@ class DeviceDiscoveryController:
             if matched is not None and matched.name != w.cfg["device"]:
                 # Pending volume write targets the old receiver.
                 if w._volume_job is not None:
-                    GLib.source_remove(w._volume_job)
+                    owner_loop.source_remove(w._volume_job)
                     w._volume_job = None
                 w._volume_target = None
                 w.cfg["device"] = matched.name
@@ -211,7 +212,7 @@ class DeviceDiscoveryController:
         device = w._device()
         renderer = w._dlna_renderer(device)
         if castctl.watch_status(w, device, renderer is None,
-                                GLib.idle_add, w._poll_done):
+                                owner_loop.idle_add, w._poll_done):
             return True
         if w.poll_busy:
             return True
@@ -430,7 +431,7 @@ class DeviceDiscoveryController:
         if name and name != w.cfg["device"]:
             # Never allow a previously queued volume write for A to affect B.
             if w._volume_job is not None:
-                GLib.source_remove(w._volume_job)
+                owner_loop.source_remove(w._volume_job)
                 w._volume_job = None
             w._volume_target = None
             w.cfg["device"] = name

@@ -114,12 +114,12 @@ def describe(jobs, job_id: str) -> tuple[str, bool]:
 
 def add_link(window, url: str) -> None:
     """Submit *url* for the GUI owner and report progress in toasts and the console."""
-    from gi.repository import GLib
+    import owner_loop  # the state owner's timers (#2007)
     if not is_youtube(url):
         window.toast("Enter a single YouTube video link.", error=True)
         return
     jobs = getattr(getattr(getattr(window, "_portal", None), "server", None), "link_jobs", None)
-    if not attach(jobs, lambda path: GLib.idle_add(lambda: window._enqueue([str(path)]) or False)):
+    if not attach(jobs, lambda path: owner_loop.idle_add(lambda: window._enqueue([str(path)]) or False)):
         window.toast(unavailable_message(jobs), error=True)
         return
     result = submit(jobs, url)
@@ -141,7 +141,7 @@ def add_link(window, url: str) -> None:
                 window.toast(text, error=text.startswith(("Could not", "Cancelled")))
         return not done
 
-    GLib.timeout_add_seconds(2, poll)
+    owner_loop.timeout_add_seconds(2, poll)
 
 
 def _prefill(entry, clipboard, result) -> None:
