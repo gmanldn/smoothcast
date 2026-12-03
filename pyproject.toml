@@ -277,6 +277,7 @@ py-modules = [
     "mesh_rpc_timing",
     "mesh_service",
     "mesh_state",
+    "mesh_supervised",
     "mesh_sync",
     "mesh_transport",
     "mesh_udp",
