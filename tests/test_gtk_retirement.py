@@ -40,7 +40,7 @@ GTK_DEPENDENT = frozenset({
 
 # Shrink-only. Every module that still calls GTK at some point (see docstring).
 GTK_RUNTIME = GTK_DEPENDENT | frozenset({
-    "bookmark_ui", "cast_app_lifecycle", "cast_av", "cast_discovery", "cast_lifecycle_actions",
+    "bookmark_ui", "cast_app_lifecycle", "cast_av", "cast_ui", "cast_discovery", "cast_lifecycle_actions",
     "cast_portal", "cast_portal_host", "cast_portal_room", "cast_queue", "cast_remote_url",
     "cast_settings", "cli", "error_banner_ui", "find_ui", "gui_link_add",
     "idle_chrome", "interaction_benchmark", "jank_ui", "library_folders_ui", "mesh_heartbeat_ui",
