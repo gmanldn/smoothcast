@@ -259,3 +259,17 @@ A hung owner is **not safe to kill based on a timeout**. An explicit recovery ac
 - **Qualification:** headless regressions on every appropriate CI lane; isolated Xvfb native GTK only where required; signed MSI A→B→repair→uninstall on Windows; macOS/Linux native launch; actual receivers under #208. Never claim an unsigned portable test qualifies the packaged release.
 
 **Scope boundary:** Current S0 is a safety improvement, **not** a complete one-click update. #138 remains open for S1/S2; #540 remains open for S3 native recovery and acknowledgement. Any solution that reintroduces live Git pulls, implicit update consent or PID-only kills violates this document.
+
+## Installed copies fetch an archive, not a clone (#1695)
+
+`setup/managed_fetch.py` stages the exact develop SHA from `codeload.github.com` over HTTPS
+(stdlib only: no `git`, no `wget`, same on Windows, macOS and Linux), unpacks it through the
+bounded `managed_archive`, and writes `src/.smoothcast-build` (SHA, commit date) for the
+revision readers. Tip lookup falls back to the GitHub API when `git` is missing; forward
+ancestry uses the API compare endpoint. A bad signature GitHub reports as invalid is still
+refused. The git clone path remains only as a fallback inside `auto_update.stage_installed`.
+
+Not yet proven: activation on Windows and macOS (`auto_update.main` and
+`installed_update.refresh` are still Linux-gated), and `latest_qualified_tip`'s history walk
+still wants a git cache (it degrades to the plain tip without one). Needs a native
+two-consecutive-update run on each platform.
