@@ -34,6 +34,15 @@ Codes are never translated. See [UX copy](UX_COPY.md) for the voice.
   1. Update SmoothCast to the newer version to read it again.
   2. The original file was kept next to it with a .future suffix.
 
+<a id="errors-app-store-corrupt-set-aside"></a>
+## `app.store_corrupt_set_aside`
+
+- Severity: warning; retryable: no
+- Message: A SmoothCast data file was damaged, so it was set aside and defaults are in use.
+- Try:
+  1. Check the settings that look reset and set them again.
+  2. The original file was kept next to it with a .corrupt suffix.
+
 <a id="errors-cast-command-in-progress"></a>
 ## `cast.command_in_progress`
 
