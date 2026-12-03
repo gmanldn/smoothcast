@@ -33,6 +33,8 @@ name the tracking issue. Browser controls are named by `#id` or by the
 | Find and link acquisition | `src/link_acquisition.py` | `#findPanel` | present |
 | Room activity and mesh health | `src/cast_control.py::_reload_services` | `#meshPanel` `#localLivePanel` | present |
 
+See [GTK retirement plan](GTK_RETIREMENT.md) for the dependency-ordered removal steps (#2007).
+
 ## Row-level ratchet (#2094)
 
 `tests/test_prefs_row_inventory.py` walks every native "All preferences…" row
