@@ -211,7 +211,8 @@ def qualify(launcher: str, *, lan_ip: str | None = "auto", timeout: float = 30.0
                 started = True
                 done = subprocess.run([str(path), python, "-c", _PROBE, json.dumps(spec)],
                                       cwd=staging, stdin=subprocess.DEVNULL, capture_output=True,
-                                      text=True, timeout=timeout, env={"PATH": os.environ.get("PATH", "")})
+                                      text=True, encoding="utf-8", errors="replace",
+                                      timeout=timeout, env={"PATH": os.environ.get("PATH", "")})
             except subprocess.TimeoutExpired:
                 return Qualification(False, {n: "not_run" for n in CHECKS}, "probe timed out")
             except OSError as exc:
