@@ -28,6 +28,7 @@ ARCHIVE = f"https://codeload.github.com/{REPO}/tar.gz/{{sha}}"
 HOSTS = ("api.github.com", "codeload.github.com")
 MAX_BYTES = 256 * 1024 * 1024
 MAX_JSON = 1024 * 1024
+MAX_COMPARE_JSON = 8 * 1024 * 1024   # a compare over hundreds of commits is >1 MiB even at per_page=1
 MARKER = Path("src") / ".smoothcast-build"
 _SHA = re.compile(r"[0-9a-f]{40}")
 _BAD_SIGNATURE = {"invalid", "malformed_signature"}
@@ -80,7 +81,7 @@ def _open(url: str, opener, accept: str, timeout: float, etag: str = ""):
         raise FetchError(f"{type(exc).__name__} fetching {url.split('/')[2]}") from exc
 
 
-def _json(url: str, opener, timeout: float = 15.0):
+def _json(url: str, opener, timeout: float = 15.0, limit: int = MAX_JSON):
     cached = _CACHE.get(url)
     try:
         response = _open(url, opener, "application/vnd.github+json", timeout, cached[0] if cached else "")
@@ -91,11 +92,11 @@ def _json(url: str, opener, timeout: float = 15.0):
         raise
     try:
         with response:
-            raw = response.read(MAX_JSON + 1)
+            raw = response.read(limit + 1)
             etag = (getattr(response, "headers", None) or {}).get("ETag") or ""
     except (OSError, http.client.HTTPException) as exc:
         raise FetchError(f"{type(exc).__name__} reading {url.split('/')[2]}") from exc
-    if len(raw) > MAX_JSON:
+    if len(raw) > limit:
         raise FetchError("API answer too large")
     data = _decode(raw)
     if etag:
@@ -142,7 +143,7 @@ def is_forward(installed: str | None, tip: str, opener=None) -> bool:
     if not (_SHA.fullmatch(installed) and _SHA.fullmatch(tip)):
         return False
     try:
-        data = _json(f"{API}/compare/{installed}...{tip}", opener)
+        data = _json(f"{API}/compare/{installed}...{tip}?per_page=1", opener, limit=MAX_COMPARE_JSON)
         return isinstance(data, dict) and data.get("status") in ("ahead", "identical")
     except FetchError:
         return False

@@ -234,3 +234,38 @@ def test_default_opener_installs_the_redirect_guard():
 def test_verdict_payload_refuses_non_official_hosts():
     with pytest.raises(ValueError):
         A._verdict_payload("https://evil.example/repos/x/actions/runs")
+
+
+def test_is_forward_accepts_a_compare_answer_over_a_mebibyte(tmp_path):
+    """#2985: an install hundreds of commits behind gets a >1 MiB compare answer."""
+    seen = []
+
+    def big(request, timeout=0):
+        seen.append(request.full_url)
+        return io.BytesIO(json.dumps({"status": "ahead", "files": ["x" * 100] * 20000}).encode())
+
+    assert mf.MAX_JSON < len(json.dumps({"files": ["x" * 100] * 20000}))
+    assert mf.is_forward(OLD, TIP, big) is True
+    assert "per_page=1" in seen[0]
+
+
+def test_is_forward_still_fails_closed_on_an_absurd_compare_answer():
+    huge = io.BytesIO(b'{"status":"ahead","pad":"' + b"x" * (mf.MAX_COMPARE_JSON + 10) + b'"}')
+    assert mf.is_forward(OLD, TIP, lambda *_a, **_k: huge) is False
+
+
+def test_other_api_answers_keep_the_one_mebibyte_cap():
+    huge = io.BytesIO(b'{"sha":"' + b"x" * (mf.MAX_JSON + 10) + b'"}')
+    assert mf.latest_tip(lambda *_a, **_k: huge) is None
+
+
+def test_archive_staging_prunes_old_stages(tmp_path, monkeypatch):
+    import os
+    for index in range(5):
+        old = tmp_path / f"{index:012d}"
+        old.mkdir()
+        os.utime(old, (1000 + index, 1000 + index))
+    monkeypatch.setattr(mf, "fetch_stage", lambda root, tip: (Path(root) / tip[:12]).mkdir() or Path(root) / tip[:12])
+    stage = A.stage_installed(tmp_path, TIP)
+    names = sorted(p.name for p in tmp_path.iterdir())
+    assert stage.name in names and len(names) == A.KEEP_STAGED

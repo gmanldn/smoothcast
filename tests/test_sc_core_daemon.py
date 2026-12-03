@@ -33,3 +33,25 @@ def test_daemon_serves_status_refuses_playback_and_stops_cleanly(tmp_path):
         stop.set()
         t.join(10)
     assert done == [0] and not path.exists()
+
+
+def test_handler_routes_playback_to_attached_owner_and_status_has_room():
+    import headless_owner
+    import sc_core
+
+    class Rx:
+        name = "fake"
+        def load(self, media): return True
+        pause = resume = stop = lambda self: True
+        seek = set_volume = lambda self, v: True
+
+    owner = headless_owner.HeadlessOwner(port=Rx())
+    stop = threading.Event()
+    core = sc_core.ScCore(ports=daemon.make_ports(stop)).start()
+    try:
+        handle = daemon.make_handler(core, owner)
+        assert handle("play", {"media": "a.mp4"}) == {"accepted": True, "command": "play"}
+        room = handle("status", {})["room"]
+        assert room["playback"]["status"] == "playing" and room["receiver"] == "fake"
+    finally:
+        core.stop()

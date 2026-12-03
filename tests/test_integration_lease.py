@@ -208,3 +208,46 @@ def test_sweep_continues_after_terminal_failure_not_pending(monkeypatch, failed,
     assert q.sweep(True, 20, "host")
     assert seen == expected
     assert ("terminal required checks failed" if failed else "waiting for merge eligibility") in capsys.readouterr().out
+
+
+def test_confirmed_stale_base_is_retried_in_same_sweep(monkeypatch):
+    seen = []
+    monkeypatch.setattr(q, "pressure", lambda: "")
+
+    def integrate(number, apply, holder):
+        seen.append((number, apply, holder))
+        if len(seen) < 3:
+            raise q.StaleBase("develop advanced")
+        return True
+
+    monkeypatch.setattr(q, "integrate", integrate)
+    assert q.integrate_with_retry(42, True, "host")
+    assert seen == [(42, True, "host")] * 3
+
+
+@pytest.mark.parametrize("error", [q.Refused, q.LeaseLost])
+def test_uncertain_head_or_lease_is_not_retried(monkeypatch, error):
+    seen = []
+
+    def integrate(*args):
+        seen.append(args)
+        raise error("preserve branch")
+
+    monkeypatch.setattr(q, "integrate", integrate)
+    with pytest.raises(error):
+        q.integrate_with_retry(42, True, "host")
+    assert len(seen) == 1
+
+
+def test_stale_base_retry_is_bounded(monkeypatch):
+    seen = []
+    monkeypatch.setattr(q, "pressure", lambda: "")
+
+    def integrate(*args):
+        seen.append(args)
+        raise q.StaleBase("develop advanced")
+
+    monkeypatch.setattr(q, "integrate", integrate)
+    with pytest.raises(q.StaleBase):
+        q.integrate_with_retry(42, True, "host")
+    assert len(seen) == 3

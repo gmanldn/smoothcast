@@ -1,0 +1,76 @@
+import headless_owner as ho
+
+
+class FakeReceiver:
+    name = "fake-tv"
+
+    def __init__(self, ok=True):
+        self.ok, self.calls = ok, []
+
+    def _do(self, *call):
+        self.calls.append(call)
+        return self.ok
+
+    def load(self, media): return self._do("load", media)
+    def pause(self): return self._do("pause")
+    def resume(self): return self._do("resume")
+    def stop(self): return self._do("stop")
+    def seek(self, position): return self._do("seek", position)
+    def set_volume(self, level): return self._do("volume", level)
+
+
+def test_no_receiver_refuses_playback_but_queue_works():
+    o = ho.HeadlessOwner()
+    assert o.handle("play", {"media": "a"}) == {"accepted": False, "reason": "no_receiver_owner", "command": "play"}
+    assert o.handle("queue.add", {"media": "a"})["accepted"]
+    assert o.handle("queue.add", {"media": "a"}) == {"accepted": False, "reason": "duplicate_item", "command": "queue.add"}
+    assert len(o.snapshot()["queue"]["items"]) == 1
+
+
+def test_play_pause_resume_stop_lifecycle():
+    r = FakeReceiver()
+    o = ho.HeadlessOwner(port=r)
+    assert o.handle("pause", {}) ["reason"] == "not_playing"
+    assert o.handle("play", {"media": "a.mp4"})["accepted"]
+    pb = o.snapshot()["playback"]
+    assert (pb["owner"], pb["status"], pb["item"]) == ("core", "playing", "a.mp4")
+    assert o.handle("pause", {})["accepted"] and o.snapshot()["playback"]["status"] == "paused"
+    assert o.handle("resume", {})["accepted"] and o.snapshot()["playback"]["status"] == "playing"
+    assert o.handle("seek", {"position": 5.0})["accepted"]
+    assert o.handle("volume", {"level": 0.5})["accepted"]
+    assert o.handle("stop", {})["accepted"]
+    assert o.snapshot()["playback"]["owner"] is None
+    assert [c[0] for c in r.calls] == ["load", "pause", "resume", "seek", "volume", "stop"]
+
+
+def test_receiver_rejection_does_not_hold_ownership_or_change_state():
+    r = FakeReceiver(ok=False)
+    o = ho.HeadlessOwner(port=r)
+    assert o.handle("play", {"media": "a"}) == {"accepted": False, "reason": "receiver_rejected", "command": "play"}
+    assert o.snapshot()["playback"]["owner"] is None
+    r.ok = True
+    o.handle("play", {"media": "a"})
+    r.ok = False
+    assert o.handle("pause", {})["reason"] == "receiver_rejected"
+    assert o.snapshot()["playback"]["status"] == "playing"
+
+
+def test_single_receiver_and_detach_releases():
+    o = ho.HeadlessOwner()
+    assert o.attach(FakeReceiver()) and not o.attach(FakeReceiver())
+    o.handle("queue.add", {"media": "q"})
+    o.handle("play", {"media": "a"})
+    o.detach()
+    snap = o.snapshot()
+    assert snap["playback"]["owner"] is None and snap["receiver"] is None
+    assert len(snap["queue"]["items"]) == 1
+    assert o.handle("stop", {})["reason"] == "no_receiver_owner"
+
+
+def test_seek_requires_ownership_and_other_owner_blocks_play():
+    r = FakeReceiver()
+    o = ho.HeadlessOwner(port=r)
+    assert o.handle("seek", {"position": 1.0})["reason"] == "not_playing"
+    o.room.command({"kind": "claim", "key": "x", "owner": "gui", "receiver": "tv"})
+    assert o.handle("play", {"media": "a"})["reason"] == "receiver_busy"
+    assert r.calls == []

@@ -112,7 +112,7 @@ def describe_switches(owner, cfg: dict, switches: dict) -> None:
     jobs = getattr(getattr(getattr(owner, "_portal", None), "server", None), "link_jobs", None)
     try:
         running = jobs.capabilities() if jobs is not None else None
-    except Exception:  # a broken room must not break Preferences; show "restart"
+    except Exception:  # noqa: BLE001 - UI boundary on a duck-typed room object; a broken room must not break Preferences, show "restart"
         running = None
     notes = {"youtube": "Authorised single videos only.", "magnet": "Authorised public torrents only."}
     for row in rows(provider.readiness(), running=running):

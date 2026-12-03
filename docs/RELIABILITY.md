@@ -17,7 +17,7 @@ over the network.
 | Playing time | Sum of poll-observed intervals whose previous state was `PLAYING` | Bounded by the first and last receiver state observations. |
 | Buffering time | Sum of poll-observed intervals whose previous state was `BUFFERING` | Divided by observed PLAYING + BUFFERING time for stall ratio; null if neither state was observed. |
 | Rebuffer count | Transition into `BUFFERING` after any `PLAYING` observation | The initial buffer does not count as a rebuffer. |
-| Seek latency | `SessionMetrics.begin_seek` to `confirm_seek` (last 20 kept as `seek_latency_ms`) | The collector and schema exist, but no production code calls them yet, so the list is always empty. It needs a confirmed post-seek PLAYING position before it is meaningful. |
+| Seek latency | Request to first PLAYING status whose position is within about 3 s of the target (last 20 kept as `seek_latency_ms`) | In-place direct and DLNA seeks only; restart-seeks are excluded. Unconfirmed seeks time out after 15 s with no sample. |
 | Recovery time | No value is currently emitted | Will be populated with a chaos-suite recovery event and budget. |
 | CPU, RSS, disk and orphan count | No values are currently emitted | These need measured process sampling and leak-detector ownership before targets are set. |
 

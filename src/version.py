@@ -7,18 +7,18 @@ checkout changes asynchronously.
 """
 from __future__ import annotations
 
-import ast
 import json
 import os
 from pathlib import Path
 import re
 
 import commit_identity
+from version_parse import parse_version_text  # noqa: F401  (re-export)
 
 MAJOR = 2
 MINOR = 5
-PATCH = 685
-BUILD_ALLOCATION = "defe1207418349282cb3abfb8b8a212cc0d1608f"
+PATCH = 696
+BUILD_ALLOCATION = "454cebecdf978d74f0e0c0b7967dbccd30239419"
 
 __version__ = f"{MAJOR}.{MINOR}.{PATCH}"
 
@@ -27,48 +27,6 @@ def label() -> str:
     """Canonical human-readable version for CLI and GTK: vMAJOR.MINOR.PATCH."""
     return f"v{__version__}"
 
-
-def parse_version_text(source: str) -> str | None:
-    """Extract a semantic version from untrusted source without executing code."""
-    try:
-        tree = ast.parse(source)
-    except (SyntaxError, UnicodeError, ValueError, TypeError, RecursionError, MemoryError):
-        return None
-    parts: dict[str, int] = {}
-    names = {"MAJOR", "MINOR", "PATCH"}
-    permitted: set[int] = set()
-    for statement in tree.body:
-        if not isinstance(statement, ast.Assign):
-            continue
-        if len(statement.targets) != 1 or not isinstance(statement.targets[0], ast.Name):
-            continue
-        name = statement.targets[0].id
-        if name not in names:
-            continue
-        value = statement.value
-        if (name in parts or not isinstance(value, ast.Constant)
-                or type(value.value) is not int or not 0 <= value.value <= 2_147_483_647):
-            return None
-        parts[name] = value.value
-        permitted.add(id(statement.targets[0]))
-    if set(parts) != names:
-        return None
-    # A candidate may contain code we must never execute. Refuse ambiguous
-    # rebinding rather than reporting a version that differs from runtime.
-    for node in ast.walk(tree):
-        if (isinstance(node, ast.Name) and node.id in names
-                and isinstance(node.ctx, (ast.Store, ast.Del))
-                and id(node) not in permitted):
-            return None
-    for node in tree.body:
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            if node.name in names:
-                return None
-        elif isinstance(node, (ast.Import, ast.ImportFrom)):
-            if any((alias.asname or alias.name.split(".", 1)[0]) in names
-                   for alias in node.names):
-                return None
-    return f"{parts['MAJOR']}.{parts['MINOR']}.{parts['PATCH']}"
 
 def read_checkout_version(path: Path) -> str | None:
     """Read on-disk version without importing it or mutating runtime state."""

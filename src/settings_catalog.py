@@ -421,6 +421,14 @@ HOST_CONTROLS: dict[str, HostControl] = {
         "min": 0.0, "max": 1000000.0, "step": 256.0, "integer": True,
         "apply_timing": "Applies to the next conversion.",
     },
+    "hls_port": {
+        "group": "Picture and delivery",
+        "title": "Streaming port",
+        "description": "Preferred port for the local video stream. A free port is used if it is taken.",
+        "kind": "number", "web_only": True, "default": 8767,
+        "min": 1024.0, "max": 65535.0, "step": 1.0, "integer": True,
+        "apply_timing": "Applies on the next launch.",
+    },
     "jank_watchdog": {
         "group": "Playback alerts",
         "title": "Log interface stalls",

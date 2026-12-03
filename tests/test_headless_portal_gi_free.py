@@ -57,6 +57,16 @@ class HeadlessOwner:
         if operation == "settings_update":
             return portal_host_ops.settings_update(
                 self.cfg, payload, save=lambda cfg: self.saved.append(dict(cfg)))
+        if operation == "room_rename":
+            return portal_host_ops.room_rename(
+                self.cfg, payload, save=lambda cfg: self.saved.append(dict(cfg)))
+        if operation == "music_autogain":
+            return portal_host_ops.music_autogain(
+                self.cfg, payload, save=lambda cfg: self.saved.append(dict(cfg)))
+        if operation == "upload_target":
+            return portal_host_ops.upload_target(
+                self.cfg, receiver="Den TV", host="192.0.2.9", state="IDLE",
+                has_info=True, active=False)
         raise AssertionError(operation)
 
 
@@ -83,6 +93,23 @@ except portal_dispatch.PortalRequestError as exc:
     assert exc.status == 400
 else:
     raise AssertionError("unknown setting accepted")
+
+renamed = portal_dispatch.dispatch(owner, "room_rename", {"name": "  Den \n Room "},
+                                    scheduler=ImmediateScheduler())
+assert renamed == {"name": "Den Room"} and owner.cfg["room_name"] == "Den Room", renamed
+assert portal_dispatch.dispatch(owner, "music_autogain", {"value": True},
+                                scheduler=ImmediateScheduler()) == "Music autogain enabled."
+assert owner.cfg["music_autogain"] is True and owner.saved[-1]["music_autogain"] is True
+try:
+    portal_dispatch.dispatch(owner, "music_autogain", {"value": 1},
+                             scheduler=ImmediateScheduler())
+except portal_dispatch.PortalRequestError as exc:
+    assert exc.status == 400
+else:
+    raise AssertionError("non-boolean autogain accepted")
+
+target = portal_dispatch.dispatch(owner, "upload_target", {}, scheduler=ImmediateScheduler())
+assert target["receiver"] == "Den TV" and len(target["target_id"]) == 64 and not target["active"]
 
 seen = []
 server = portal._PortalHTTPServer(("127.0.0.1", 0), "123456",

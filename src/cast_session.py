@@ -349,6 +349,7 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
         ):
             attempt = getattr(self, "_playback_attempt", None)
             self.busy = True
+            reliability_metrics.begin_seek(self, target)
             self._refresh_controls()
             self.tracker.device_update(target, duration)
 
@@ -379,6 +380,7 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
                     self.toast(f"{feedback_label} — {fmt_time(target)}" if feedback_label
                                else f"Jumped to {fmt_time(target)}")
                 else:
+                    reliability_metrics.cancel_seek(self)
                     self.toast(message or "Seek failed", error=True)
                 self._refresh_controls()
                 self._poll_device()
@@ -390,6 +392,7 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
                         self._refresh_controls()
                     return
                 self.busy = False
+                reliability_metrics.cancel_seek(self)
                 self.toast(f"Seek failed: {message}", error=True)
                 self._refresh_controls()
                 self._poll_device()

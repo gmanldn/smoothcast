@@ -82,6 +82,7 @@
               "direct",
               "external_duration_lookup",
               "external_title_duration_lookup",
+              "hls_port",
               "house_pin_enabled",
               "idle_join_slate",
               "jank_watchdog",
