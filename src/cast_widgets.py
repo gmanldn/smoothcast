@@ -8,7 +8,6 @@ gi.require_version("Adw", "1")
 
 
 from gi.repository import GLib, Gtk
-import pathlib
 import paths
 import threading
 import castctl
@@ -31,7 +30,9 @@ task_runtime.configure(_UI_DISPATCHER)
 ui_async.configure(_UI_DISPATCHER)
 
 
-CONFIG_DIR = pathlib.Path(GLib.get_user_config_dir()) / paths.APP_DIR
+# One GTK-free owner for the profile directory (#2007): GLib's answer matched this on every
+# platform we ship, and the headless service must not need GLib to find it.
+CONFIG_DIR = paths.config_dir()
 CONFIG_FILE = CONFIG_DIR / "config.json"
 ROOM_CHECKPOINT_FILE = CONFIG_DIR / "room-checkpoint.json"
 

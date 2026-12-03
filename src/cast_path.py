@@ -13,10 +13,11 @@ import pathlib
 import threading
 
 from async_jobs import UserFacingError
-from cast_widgets import Async, CONFIG_DIR
+from ui_async import Async
 from utils import pretty_title
 
 import audio_delay
+import paths
 import capability_gate
 import cast_failure_code
 import castctl
@@ -132,7 +133,7 @@ class CastPathMixin:
         requested_audio = (saved_audio.get(str(path), -1)
                            if isinstance(saved_audio, dict) else -1)
         audio_track = requested_audio if type(requested_audio) is int and requested_audio >= 0 else -1
-        learned = receiver_memory.ReceiverMemory(CONFIG_DIR / receiver_memory.STATE_NAME)
+        learned = receiver_memory.ReceiverMemory(paths.config_dir() / receiver_memory.STATE_NAME)
         picture_config = picture_adjustments.for_path(cfg, path)
         use_direct = (
             bool(cfg["direct"]) and cfg["audio"] == "original"
