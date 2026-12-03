@@ -157,3 +157,31 @@ def test_verified_version_reports_the_cached_floor_or_none(monkeypatch):
     assert ffmpeg_compat.verified_version() is None
     monkeypatch.setattr(ffmpeg_compat, "_verified", {("a",): (6, 0), ("b",): (7, 1)})
     assert ffmpeg_compat.verified_version() == (6, 0)     # lowest verified release
+
+
+def test_verified_version_survives_a_restart_until_the_binary_changes(monkeypatch, tmp_path):
+    # #2395: the first cast after an update restart must not depend on a slow probe.
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    binary = tmp_path / "ffmpeg"
+    binary.write_text("x")
+    monkeypatch.setattr(ffmpeg_compat.media_tools, "resolve_media_tool", lambda n: str(binary))
+    calls = []
+
+    def fake(args, **kw):
+        calls.append(args)
+        return subprocess.CompletedProcess(args, 0, stdout="ffmpeg version 7.1.5", stderr="")
+    monkeypatch.setattr(ffmpeg_compat.subprocess, "run", fake)
+    ffmpeg_compat._verified.clear()
+    assert ffmpeg_compat.require_supported_ffmpeg() == (7, 1)
+    ffmpeg_compat._verified.clear()                       # a new process after restart
+
+    def hung(args, **kw):
+        raise subprocess.TimeoutExpired(args, 15)
+    monkeypatch.setattr(ffmpeg_compat.subprocess, "run", hung)
+    assert ffmpeg_compat.require_supported_ffmpeg() == (7, 1)
+    assert len(calls) == 1
+
+    binary.write_text("replaced binary")                  # new identity: must probe again
+    ffmpeg_compat._verified.clear()
+    with pytest.raises(ffmpeg_compat.FFmpegVersionError):
+        ffmpeg_compat.require_supported_ffmpeg()
