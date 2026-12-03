@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from gi_lazy import Adw, Gdk, Gio, GLib, Gtk  # desktop-only namespaces, loaded on first use (#2007)
+import owner_loop  # the state owner's timers (#2007)
 import pathlib
 
 import time
@@ -49,8 +50,8 @@ class AvController:
         w._volume_user_ts = time.monotonic()
         w._volume_target = w._device()
         if w._volume_job is not None:
-            GLib.source_remove(w._volume_job)
-        w._volume_job = GLib.timeout_add(300, w._commit_volume)
+            owner_loop.source_remove(w._volume_job)
+        w._volume_job = owner_loop.timeout_add(300, w._commit_volume)
 
 
     def _apply_volume_icon(self) -> None:
@@ -524,7 +525,7 @@ class AvController:
                     w.preview_picture.set_visible(False)
             if w._preview_pending is not None and not w._preview_timer_id:
                 delay = 120 if w._preview_sparse else 1
-                w._preview_timer_id = GLib.timeout_add(delay, w._start_preview)
+                w._preview_timer_id = owner_loop.timeout_add(delay, w._start_preview)
 
         media = w.media if w.media is not None and str(w.media.path) == path else None
         if media is not None and media.is_audio_only:
@@ -684,12 +685,12 @@ class AvController:
         w._preview_fast = fast and not sparse
         w._preview_sparse = sparse
         if not sparse and w._preview_timer_id:
-            GLib.source_remove(w._preview_timer_id)
+            owner_loop.source_remove(w._preview_timer_id)
             w._preview_timer_id = 0
         if not w._preview_timer_id and not w._preview_busy:
             # Exact seeks run on the next main-loop turn, not the hover debounce.
             delay = 180 if sparse else 1
-            w._preview_timer_id = GLib.timeout_add(delay, w._start_preview)
+            w._preview_timer_id = owner_loop.timeout_add(delay, w._start_preview)
 
 
     def _toggle_local_preview(self) -> None:
