@@ -33,7 +33,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import agent_network  # noqa: E402
 import agent_snapshot  # noqa: E402
 import ticket_digest as td  # noqa: E402
-from ci import ship_patch, changelog, closure_evidence  # noqa: E402
+from ci import ship_patch, changelog, closure_evidence, process_budget  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO = "gmanldn/smoothcast"
@@ -1811,7 +1811,7 @@ def polite(cmd: list[str]) -> list[str]:
 
 _TEST_FILE = re.compile(r"^tests/.+\.py$")
 PYTEST_BATCH_MIN = 4  # a couple of files is cheaper as a single invocation
-PYTEST_BATCH_CAP = 6  # never out-sprint the owner's desktop
+PYTEST_BATCH_CAP = 2  # per-agent fan-out; the shared limiter caps the host
 PYTEST_WORKER_MIB = 600  # budget per concurrent pytest process when sizing the pool
 PRIORITY_FILES = 8       # the most relevant files get one budget extension before UNVERIFIED
 
@@ -1831,15 +1831,35 @@ def pytest_workers(files: int, available_mib: int | None = None) -> int:
     return max(1, min(files, cap))
 
 
-def _run_once(cmd: list[str], timeout: int) -> tuple[subprocess.CompletedProcess | None, str]:
-    """One low-priority checker invocation, bounded by *timeout*."""
+def _budgeted_check(cmd: list[str], timeout: int, cwd: Path
+                    ) -> tuple[subprocess.CompletedProcess | None, str]:
+    """Bound both permit wait and execution; never interpret contention as a pass."""
+    # Generated multi-file plans are split before reaching here. Refuse direct
+    # xdist fan-out instead of silently charging one permit for many workers.
+    if "pytest" in cmd or Path(cmd[0]).stem == "pytest":
+        if any(arg.startswith(("-n", "--numprocesses", "--dist", "--tx", "--px"))
+               for arg in cmd[1:]):
+            return None, "pytest parallelism requires separately budgeted workers"
+        if os.environ.get("PYTEST_ADDOPTS", "").strip():
+            return None, "PYTEST_ADDOPTS overrides the budgeted test command; unset it"
+    wait = min(10.0, timeout / 4)
     try:
-        return subprocess.run(polite(cmd), cwd=ROOT, capture_output=True, text=True,
-                              timeout=timeout), ""
-    except (FileNotFoundError, PermissionError) as exc:
+        result = process_budget.run_bounded(polite(cmd), cwd=cwd, wait=wait,
+                                            timeout=timeout - wait)
+    except OSError as exc:
         return None, f"{cmd[0]} unavailable: {exc}"
-    except subprocess.TimeoutExpired:
+    if result.status == "budget-wait":
+        return None, f"{cmd[0]} shared process budget unavailable: {result.output}"
+    if result.status == "timeout":
         return None, f"{cmd[0]} exceeded {timeout}s time budget"
+    if result.status not in ("ok", "failed") or result.returncode is None:
+        return None, f"{cmd[0]} returned no definitive result"
+    return subprocess.CompletedProcess(cmd, result.returncode, stdout=result.output, stderr=""), ""
+
+
+def _run_once(cmd: list[str], timeout: int) -> tuple[subprocess.CompletedProcess | None, str]:
+    """One low-priority checker invocation under a host-wide permit."""
+    return _budgeted_check(cmd, timeout, ROOT)
 
 
 def _split_pytest(cmd: list[str]) -> tuple[list[str], list[str]] | None:
@@ -2051,9 +2071,11 @@ def failing_on_develop(ids: list[str]) -> set[str]:
                           cwd=ROOT, capture_output=True).returncode:
             return set()  # cannot prove it: treat every failure as yours
         try:
-            res = subprocess.run(polite([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *ids]),
-                                 cwd=tree, capture_output=True, text=True)
-            return set(failing_ids(res.stdout))
+            res, _ = _budgeted_check(
+                [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *ids],
+                180, tree)
+            # A failed or unavailable baseline probe must never excuse a regression.
+            return set(failing_ids(res.stdout)) if res is not None and res.returncode == 1 else set()
         finally:
             subprocess.run(["git", "worktree", "remove", "--force", str(tree)], cwd=ROOT, capture_output=True)
 
