@@ -187,6 +187,32 @@ def test_volume_change_reaches_the_host_and_every_guest_shows_it():
         room.close()
 
 
+def test_renaming_yourself_in_settings_shows_the_new_name_to_other_guests():
+    room = Room(TRACKS[:1])
+    try:
+        with chromium() as browser:
+            ann = Guest(browser, room, "Ann", (1280, 900))
+            ben = Guest(browser, room, "Ben", (390, 844))
+            ben.open("peoplePanel")
+            ben.page.locator("#people").filter(has_text="Ann").wait_for(timeout=8000)
+
+            ann.open("advancedPanel")
+            ann.page.locator("#displayName").fill("Annabel")
+            ann.page.locator("#saveDisplayName").click()
+            ann.page.locator("#profileStatus").filter(has_text="Display name updated").wait_for(timeout=8000)
+            ben.page.locator("#people").filter(has_text="Annabel").wait_for(timeout=8000)
+
+            ann.page.reload(wait_until="domcontentloaded")
+            ann.page.locator("#playbackHeading").wait_for(state="attached")
+            ann.open("advancedPanel")
+            wait_until(lambda: ann.page.locator("#displayName").input_value() == "Annabel",
+                       "the renamed profile to survive a reload")
+            ann.assert_clean()
+            ben.assert_clean()
+    finally:
+        room.close()
+
+
 def test_host_setting_saves_to_the_host_and_survives_a_reload():
     room = Room(TRACKS[:1])
     try:
