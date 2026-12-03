@@ -458,6 +458,42 @@ def test_manual_receipt_distinguishes_running_target_from_confirmation(tmp_path)
     assert "current build differs" in U.manual_attempt_message(path, "b" * 40)
 
 
+def test_failed_receipt_is_hidden_once_a_later_build_was_activated(tmp_path):
+    """A prepare failure is old news after the install moved on (#2368)."""
+    path = tmp_path / "last-manual-update.json"
+    _outcome(path, "generation_prepare_failed")           # attempt at 1796092301 for TIP
+    running = "b" * 40
+    later, earlier = (running, 1796092301 + 60.0), (running, 1796092301 - 60.0)
+    assert U.manual_attempt_message(path, running, later) is None
+    assert "could not be prepared" in U.manual_attempt_message(path, running, earlier)
+    assert "could not be prepared" in U.manual_attempt_message(path, running, ("c" * 40, 1796099999.0))
+    assert "could not be prepared" in U.manual_attempt_message(path, running, None)   # unknown store
+    assert "Requested build is running now" in U.manual_attempt_message(path, TIP, (TIP, 1796099999.0))
+
+
+def test_check_drops_a_superseded_receipt_and_survives_an_unreadable_store(tmp_path):
+    path = tmp_path / "last-manual-update.json"
+    _outcome(path, "generation_prepare_failed")
+    runner, _ = make()
+    runner._outcome_path = path
+    runner._activation = lambda: ("b" * 40, 1796092301 + 60.0)
+    assert "could not be prepared" not in runner.check()["message"]
+    runner._activation = lambda: None
+    assert "could not be prepared" in runner.check()["message"]
+
+
+def test_acknowledged_activation_reads_the_store_and_tolerates_absence(tmp_path, monkeypatch):
+    import install_store
+    target = tmp_path / "install.sqlite3"
+    monkeypatch.setattr(install_store, "database_path", lambda *_a, **_k: target)
+    assert U.acknowledged_activation() is None               # no store yet
+    install_store.initialize(target)
+    assert U.acknowledged_activation() is None               # nothing acknowledged
+    install_store.record_successful_activation(build_revision="b" * 40, path=target)
+    revision, epoch = U.acknowledged_activation()
+    assert revision == "b" * 40 and epoch > 1796092301
+
+
 def test_untrusted_or_oversized_manual_receipt_ignored(tmp_path):
     path = tmp_path / "last-manual-update.json"
     assert U.manual_attempt_message(path, TIP) is None
