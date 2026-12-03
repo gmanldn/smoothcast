@@ -110,9 +110,16 @@ class LifecycleController(LifecycleActionsController):
         plan.run("settings", save_settings)
         # DLNA's local HTTP server is process-owned; unlike Chromecast's HLS
         # keep-streaming path it cannot survive closing this application.
+        def bounce_granted() -> bool:
+            # Spend the one-use restart intent; a state/path failure means a normal stop.
+            try:
+                return bool(restart_intent.grant(paths.cache_dir(), os.getpid()))
+            except Exception:  # noqa: BLE001 - a broken cache dir must never abort window close
+                return False
+
         keep = bool(w.cfg["keep_streaming"]) or (
             w.session is not None and w.session.mode in ("direct", "transcode")
-            and restart_intent.grant(paths.cache_dir(), os.getpid()))   # bounce handoff, one use (#626)
+            and bounce_granted())   # bounce handoff, one use (#626)
         if w.session is not None and (not keep or w.session.mode == "dlna"):
             session, w.session = w.session, None
             device = w._device()
