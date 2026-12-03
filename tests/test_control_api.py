@@ -197,6 +197,22 @@ def test_bad_content_length_is_rejected(rig):
     assert status == 400
 
 
+def test_stalled_body_read_times_out_with_a_clean_408(rig, monkeypatch):
+    import socket
+    monkeypatch.setattr(api._Handler, "timeout", 0.2)
+    r = rig()
+    with socket.create_connection(("127.0.0.1", r.port), timeout=5) as sock:
+        sock.sendall(f"POST /v1/pause HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {TOKEN}\r\n"
+                     "Content-Length: 50\r\n\r\n{".encode())  # promised 50 bytes, sent 1
+        raw = b""
+        while chunk := sock.recv(4096):
+            raw += chunk
+    head, _, payload = raw.partition(b"\r\n\r\n")
+    assert head.startswith(b"HTTP/1.1 408"), raw
+    assert json.loads(payload)["ok"] is False
+    assert r.calls == []
+
+
 # --- cast and media roots -----------------------------------------------------
 
 def test_cast_is_refused_when_no_media_root_is_configured(rig, tmp_path):

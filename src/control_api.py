@@ -68,7 +68,7 @@ _AUDIO = ("original", "dialogue", "night")
 _HTTP_FOR_EXIT = {cli_control.EXIT_USAGE: 400, cli_control.EXIT_UNREACHABLE: 503,
                   cli_control.EXIT_MEDIA: 422, cli_control.EXIT_FAILED: 502}
 _ERROR_NAMES = {400: "bad_request", 401: "unauthorized", 403: "forbidden",
-                404: "not_found", 405: "method_not_allowed", 413: "too_large",
+                404: "not_found", 408: "timeout", 405: "method_not_allowed", 413: "too_large",
                 422: "media", 502: "failed", 503: "unreachable", 500: "internal"}
 
 
@@ -272,7 +272,12 @@ class _Handler(BaseHTTPRequestHandler):
             raise RequestError(400, "bad Content-Length")
         if length > MAX_BODY:
             raise RequestError(413, f"body larger than {MAX_BODY} bytes")
-        raw = self.rfile.read(length) if length else b"{}"
+        try:
+            raw = self.rfile.read(length) if length else b"{}"
+        except TimeoutError as exc:  # slow/stalled client: clean 408, not a crashed handler
+            raise RequestError(408, "timed out reading request body") from exc
+        except OSError as exc:  # connection reset mid-body
+            raise RequestError(400, "could not read request body") from exc
         try:
             body = json.loads(raw.decode("utf-8") or "{}")
         except (ValueError, UnicodeDecodeError) as exc:
