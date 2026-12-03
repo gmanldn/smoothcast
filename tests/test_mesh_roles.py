@@ -252,3 +252,19 @@ def test_two_candidates_cannot_both_collect_majority_in_one_term(count):
                     grants[request].append((voter, request))
         assert sum(roles.election_majority(config, request, votes)
                    for request, votes in grants.items()) <= 1
+
+
+def test_malformed_grant_entries_are_ignored_not_fatal_or_counted():
+    from dataclasses import replace
+
+    config, _, request = _vote_fixture(3)
+    first, second, third = sorted(config.voters)
+    junk = [None, (), (second,), (second, request, 1), [], ([], request),
+            ({}, request), (second, object()), (second, "x"),
+            (second, replace(request, config_epoch=1.0)),
+            (second, replace(request, term=True)), 7]
+    # Junk neither raises nor adds a vote; one real grant is still a minority.
+    assert not roles.election_majority(config, request, junk + [(first, request)])
+    # Junk does not poison genuine grants that follow it.
+    assert roles.election_majority(
+        config, request, junk + [(first, request), (second, request)])
