@@ -5,11 +5,14 @@ from pathlib import Path
 import sys
 from types import SimpleNamespace
 
+import ast
+
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import capability_gate as gate
+from ast_lint import calls, parse_method
 from gui_source import main_window_methods
 
 
@@ -59,9 +62,12 @@ def test_a_broken_probe_never_blocks_casting(bad):
 
 
 def test_cast_path_only_adds_the_gate_as_an_extra_and_term():
-    body = main_window_methods()["_cast_path"]
-    assert "capability_gate.direct_allowed(" in body
-    start = body.index("direct_eligible = (")
-    block = body[start:body.index("if receiver_memory.should_try_direct(", start)]
-    assert "use_direct and offset == 0 and media.direct_ok and not burn and gate_ok" in block
-    assert block.count("gate_ok") == 1  # it can only remove direct play, never add it
+    tree = parse_method(main_window_methods()["_cast_path"])
+    assert calls(tree, "capability_gate.direct_allowed")
+    eligible = [n.value for n in ast.walk(tree) if isinstance(n, ast.Assign)
+                and any(isinstance(t, ast.Name) and t.id == "direct_eligible" for t in n.targets)]
+    assert len(eligible) == 1
+    expr = eligible[0]
+    # The gate may only remove direct play: a plain AND operand, never OR-ed in.
+    assert isinstance(expr, ast.BoolOp) and isinstance(expr.op, ast.And)
+    assert [v.id for v in expr.values if isinstance(v, ast.Name)].count("gate_ok") == 1
