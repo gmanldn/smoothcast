@@ -11,6 +11,7 @@ import paths
 
 import json
 import shutil
+import subprocess
 import socket
 import sys
 import tempfile
@@ -36,6 +37,32 @@ def python_version(version: tuple = tuple(sys.version_info[:3])) -> Result:
 def _find_tool(name: str) -> str | None:
     """Locate a media tool the way the app runs it: the shipped sidecar when frozen, never PATH."""
     return media_tools.find_media_tool(name)  # type: ignore[arg-type]
+
+
+def probe_filters(run: Callable = subprocess.run,
+                  which: Callable[[str], str | None] = _find_tool) -> set[str] | None:
+    """Filter names this FFmpeg build offers, or None when they cannot be listed.
+
+    Read-only ``ffmpeg -filters`` with a short bound; None keeps ``ffmpeg`` at
+    WARN ("not checked") instead of claiming the build is complete.
+    """
+    exe = which("ffmpeg")
+    if not exe:
+        return None
+    try:
+        out = run([exe, "-hide_banner", "-filters"], capture_output=True, text=True,
+                  errors="replace", timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if out.returncode != 0:
+        return None
+    names: set[str] = set()
+    for line in out.stdout.splitlines():
+        parts = line.split()
+        # " T.C subtitles  V->V  Render text subtitles ..." (flags, name, io, text)
+        if len(parts) >= 3 and len(parts[0]) == 3 and "->" in parts[2]:
+            names.add(parts[1])
+    return names or None
 
 
 def ffmpeg(which: Callable[[str], str | None] = _find_tool,
@@ -158,7 +185,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     cache = paths.cache_dir()
     checks: list[Callable[[], Result]] = [
-        python_version, ffmpeg, lambda: disk_space(cache), temp_writable, listener,
+        python_version, lambda: ffmpeg(filters=probe_filters), lambda: disk_space(cache), temp_writable, listener,
         default_route, multicast, clock]
     from doctor_firewall import firewall  # lazy: doctor_firewall imports this module
     checks.append(firewall)
