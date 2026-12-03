@@ -637,8 +637,10 @@ class CastControlApp(AppLifecycleMixin, jank_ui.JankMonitorMixin,
 
         def recover(scope: task_runtime.Scope) -> None:
             try:
-                keep_streaming = (bool(load_config().get("keep_streaming", True))
-                                  or restart_intent.consume(paths.cache_dir()))
+                # Consume first: the one-use intent must be spent even when the
+                # preference already keeps streams, or it lingers for a later restart.
+                bounced = restart_intent.consume(paths.cache_dir())
+                keep_streaming = bool(load_config().get("keep_streaming", True)) or bounced
                 self._startup_report = startup_cleanup.cleanup_before_window(
                     keep_streaming=keep_streaming,
                 )
