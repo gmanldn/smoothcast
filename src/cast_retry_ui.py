@@ -10,6 +10,7 @@ from __future__ import annotations
 import pathlib
 
 import retry_component
+import web_recovery
 from castctl import fmt_time
 
 
@@ -39,8 +40,42 @@ class RetryController:
         label = retry_component.action_label(option.kind, option.device)
         selection = self.w._device()
         identity = self.receiver_identity()
+        self.pending = web_recovery.Pending(
+            token, path, plan.position, option.kind, option.device, selection, identity,
+            label, option.reason)
         return label, lambda: self.retry_cast(
             token, path, plan.position, option.kind, option.device, selection, identity)
+
+    def _refusal(self, pending):
+        w = self.w
+        return web_recovery.refusal(
+            pending, closing=getattr(w, "_closing", False),
+            current_token=getattr(w, "_cast_failure_id", 0), busy=w.busy,
+            external=getattr(w, "external", False),
+            session_active=w.session is not None and w.session.active(),
+            current_selection=w._device(),
+            current_identity=self.receiver_identity() if pending.identity is not None else None)
+
+    def web_offer(self):
+        """Public recovery offer for the room page (#3062), or None when stale or unsafe."""
+        pending = getattr(self, "pending", None)
+        return web_recovery.public_offer(pending, self._refusal(pending) if pending else None)
+
+    def web_recover(self, token) -> str | None:
+        """Run the offered recovery for ``token``; returns a refusal message or None."""
+        pending = getattr(self, "pending", None)
+        if pending is None or token != pending.token:
+            return web_recovery.STALE
+        reason = self._refusal(pending)
+        if reason is None and pending.kind == "alternate_target" and not any(
+                row.name == pending.device for row in self.w.devices):
+            reason = f"{pending.device} is not available right now"
+        if reason is not None:
+            return reason
+        self.pending = None  # one click, one attempt
+        self.retry_cast(pending.token, pending.path, pending.position, pending.kind,
+                        pending.device, pending.selection, pending.identity)
+        return None
 
     def select_receiver(self, name: str) -> bool:
         """Switch receivers through the normal dropdown handler (it refuses mid-cast)."""

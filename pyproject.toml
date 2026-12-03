@@ -542,6 +542,7 @@ py-modules = [
     "warm_registry",
     "watch_history",
     "web_launch",
+    "web_recovery",
     "web_scrub_preview",
     "win_console",
     "zoom_pan",
