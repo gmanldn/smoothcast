@@ -163,6 +163,12 @@ def _outcomes(records: list[dict]) -> dict:
         "completed_tickets_per_million_tokens": len(completed) * 1_000_000 / billed if billed else None,
         "failed_abandoned_token_share": unsuccessful / billed if billed else None,
         "multi_attempt_issues": sum(count > 1 for count in counts.values()),
+        # Share of supplied issues; attempt order is not recorded, so "first
+        # pass" means exactly one attempt and it completed.
+        "first_pass_acceptance_rate":
+            sum(counts[n] == 1 for n in completed) / len(counts) if counts else None,
+        "rework_rate":
+            sum(count > 1 for count in counts.values()) / len(counts) if counts else None,
         "single_attempt_completed_issues": sum(counts[n] == 1 for n in completed),
     }
 

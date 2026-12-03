@@ -97,7 +97,9 @@ informational subsets, never added again (no double counting).
 Missing values report as unavailable (`null` with a count), never zero;
 invalid records exit 2 with the line number. KPI: total billed tokens across
 **all** attempts / unique `completed` tickets; failed and abandoned attempts
-stay in spend.
+stay in spend. Outcomes also report `first_pass_acceptance_rate` (issues with
+exactly one attempt, completed) and `rework_rate` (issues with several
+attempts) over supplied issues; both are `null` with no records.
 A/B protocol: pair issues of similar acceptance size, same model and
 verification gates; report sample size, median, distribution and costs per
 currency. Initial targets (not claims): -50% billed tokens/ticket, -65%
