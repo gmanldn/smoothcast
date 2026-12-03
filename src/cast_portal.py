@@ -27,8 +27,7 @@ import settings_catalog
 import peer_discovery_ui
 import network_activity
 import task_runtime
-from cast_widgets import save_config
-from gi.repository import GLib
+from config_persistence import save_config
 
 
 def _status_log(message: str) -> None:
@@ -183,6 +182,7 @@ class PortalController:
         timer = getattr(w, "_portal_activity_timer", None)
         if timer is not None:
             try:
+                from gi.repository import GLib  # desktop timer only; a headless owner has none
                 GLib.source_remove(timer)
             except (ValueError, TypeError):
                 pass
@@ -263,6 +263,7 @@ class PortalController:
                 # Selecting a fixed scheme ends time-of-day switching just as
                 # it does in desktop Preferences.
                 owner.cfg["auto_theme"] = False
+                from gi.repository import GLib  # desktop app only
                 owner.app.scheme_action.set_state(GLib.Variant("s", value))
                 owner._apply_color_scheme()
             elif key == "auto_theme":
