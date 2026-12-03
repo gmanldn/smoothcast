@@ -99,10 +99,11 @@ def summarise(issues, open_issues, prs, open_prs, start, end):
     waiting = sum(any(label["name"] == "awaiting-verification" for label in i["labels"])
                   for i in backlog)
     pending = [(pr, ticket_number(pr)) for pr in open_prs if pr["state"] == "open"]
-    pending = [(pr, n) for pr, n in pending if n is not None]
+    # A PR opened after the report cutoff (it is read after `end` is fixed)
+    # is outside this snapshot; ignore it rather than failing the whole report.
+    pending = [(pr, n) for pr, n in pending
+               if n is not None and stamp(pr["created_at"]) <= end]
     ages = [(end - stamp(pr["created_at"])).total_seconds() / 3600 for pr, _ in pending]
-    if any(age < 0 for age in ages):
-        raise ValueError("PR created after report cutoff; retry report")
     return {"start_utc": start.isoformat(), "end_utc": end.isoformat(),
             "daily": days, "distinct_tickets_integrated": len(integrated),
             "current_open_issues": len(backlog), "awaiting_verification_label": waiting,
@@ -136,7 +137,7 @@ def human(report):
               f"{report['distinct_tickets_integrated']}",
               f"Pending ticket PRs: {report['pending_ticket_prs']} across "
               f"{report['pending_distinct_tickets']} tickets; serial queue: {report['serial_queue_label']}; "
-              f"oldest PR age (hours): {report['oldest_pending_pr_age_hours']}",
+              f"oldest PR age (hours): {report['oldest_pending_pr_age_hours'] if report['oldest_pending_pr_age_hours'] is not None else 'n/a'}",
               "Snapshots are not atomic or full event history; reopened/previous closures are not counted.",
               "Merged PRs and closed issues do not independently prove qualified acceptance or duplicate work."]
     return "\n".join(lines)
