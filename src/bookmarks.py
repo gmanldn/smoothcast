@@ -56,6 +56,10 @@ def _label(value: object) -> str | None:
     if not isinstance(value, str):
         return None
     value = unicodedata.normalize("NFC", value.strip())
+    try:
+        value.encode("utf-8")  # a lone surrogate would make the UTF-8 config write fail
+    except UnicodeEncodeError:
+        return None
     if (not value or len(value) > MAX_LABEL
             or any(ord(char) < 32 or ord(char) == 127 for char in value)):
         return None

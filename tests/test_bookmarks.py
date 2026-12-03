@@ -78,6 +78,16 @@ class BookmarkTests(unittest.TestCase):
             self.assertEqual(bookmarks.clean([huge, good]),
                              [dict(good, position=5.0, created=10.0)])
 
+    def test_lone_surrogate_labels_are_rejected_not_saved(self):
+        # A portal-supplied "\ud800" name would make the UTF-8 config write fail (#702).
+        good = {"fingerprint": "c" * 64, "name": "Scene", "media": "film.mkv",
+                "position": 5, "created": 10}
+        for field in ("name", "media"):
+            bad = dict(good, **{field: "x\ud800"})
+            self.assertEqual(bookmarks.clean([bad]), [])
+            with self.assertRaises(ValueError):
+                bookmarks.add([], bad["fingerprint"], bad["name"], bad["media"], 5, 10)
+
 
 if __name__ == "__main__":
     unittest.main()
