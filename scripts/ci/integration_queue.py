@@ -38,6 +38,10 @@ class Refused(RuntimeError):
     pass
 
 
+class LeaseLost(Refused):
+    """Stop the entire sweep when coordinator ownership is uncertain."""
+
+
 def run(*args, env=None, data=None):
     result = subprocess.run(args, input=data, text=True, capture_output=True,
                             env=env, timeout=45, check=False)
@@ -157,7 +161,14 @@ def refresh():
     return identity(git("rev-parse", "origin/develop"))
 
 
-def integrate(number, apply):
+def require_lease(holder):
+    if not holder or not lease_acquire(holder):
+        raise LeaseLost("integration lease unavailable; stop this sweep")
+
+
+def integrate(number, apply, holder=None):
+    if apply:
+        require_lease(holder)
     row = inspect(number)
     branch, head = row["headRefName"], row["headRefOid"]
     base = refresh()
@@ -171,12 +182,15 @@ def integrate(number, apply):
     if inspect(number)["headRefOid"] != head or refresh() != base:
         raise Refused("PR/base changed before publication; retry next sweep")
     if candidate != head:
+        # Object preparation and remote inspection may outlive the lease.
+        require_lease(holder)
         git("push", f"--force-with-lease=refs/heads/{branch}:{head}",
             "origin", f"{candidate}:refs/heads/{branch}")
     if inspect(number)["headRefOid"] != candidate or refresh() != base:
         raise Refused("PR/base changed before merge; retry next sweep")
     # No --auto or --admin: only this lane requests the immediate merge.
     # Pending mandatory checks retain this exact head for the next sweep.
+    require_lease(holder)
     try:
         gh("pr", "merge", str(number), "--merge", "--match-head-commit", candidate)
     except Refused:
@@ -191,7 +205,7 @@ def integrate(number, apply):
     return True
 
 
-def pressure(meminfo="/proc/meminfo", load=os.getloadavg, disk=None) -> str:
+def pressure(meminfo="/proc/meminfo", load=None, disk=None) -> str:
     """A reason to skip this sweep because the machine is short of memory, CPU or disk; else ''.
 
     The worker only moves Git objects and calls gh, so it must never be the process that
@@ -206,8 +220,9 @@ def pressure(meminfo="/proc/meminfo", load=os.getloadavg, disk=None) -> str:
                     break
     except (OSError, ValueError, IndexError):
         pass
+    load = load if load is not None else getattr(os, "getloadavg", None)
     try:
-        if load()[0] / (os.cpu_count() or 1) > MAX_LOAD_PER_CPU:
+        if load is not None and load()[0] / (os.cpu_count() or 1) > MAX_LOAD_PER_CPU:
             return "CPU load is high"
     except (OSError, AttributeError):
         pass
@@ -250,8 +265,9 @@ def lease_acquire(holder, now=None, ttl=LEASE_TTL):
     Any machine may run the coordinator: exactly one holds the lease, the others stay on
     standby. A crashed holder is replaced once its lease expires (clock skew << ttl).
     """
-    now = time.time() if now is None else now
+    live_clock = now is None
     old, data = lease_read()
+    now = time.time() if live_clock else now
     if data and data["holder"] != holder and data["expires"] > now:
         return False
     new = _lease_commit(holder, now + ttl)
@@ -260,7 +276,8 @@ def lease_acquire(holder, now=None, ttl=LEASE_TTL):
         git("push", "--quiet", f"--force-with-lease={LEASE_REF}:{expect}", "origin", f"{new}:{LEASE_REF}")
     except Refused:
         return False  # lost the race to another machine
-    return True
+    # A very slow renewal must not authorise a subsequent 45-second mutation.
+    return not live_clock or time.time() + 45 < now + ttl
 
 
 def lease_release(holder, now=None):
@@ -298,14 +315,20 @@ def exclusive():
         yield  # OS releases lock on exit, including process crash.
 
 
-def sweep(apply, limit):
+def sweep(apply, limit, holder=None):
     rows = json.loads(gh("pr", "list", "--base", "develop", "--state", "open",
                          "--label", LABEL, "--limit", "100", "--json", "number"))
     for row in sorted(rows, key=lambda item: item["number"])[:limit]:
+        reason = pressure()
+        if reason:
+            print(f"standing down between tickets: {reason}", flush=True)
+            break
         number = row["number"]
         try:
-            if not integrate(number, apply):
+            if not integrate(number, apply, holder):
                 break  # keep the allocated head stable while required checks run
+        except LeaseLost:
+            raise  # do not continue publishing other PRs after losing ownership
         except (Refused, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
             print(f"PR #{number}: preserved; {exc}", flush=True)
     return bool(rows)
@@ -341,7 +364,7 @@ def main():
                     idle = IDLE_POLL_MAX // 2
                 else:
                     try:
-                        worked = sweep(args.apply, args.limit)
+                        worked = sweep(args.apply, args.limit, holder)
                         idle = BUSY_POLL if worked else min(IDLE_POLL_MAX, idle * 2)
                     except (Refused, subprocess.SubprocessError) as exc:
                         print(f"queue unavailable: {exc}", flush=True)
