@@ -14,8 +14,8 @@ from pathlib import Path
 import re
 import stat
 import subprocess
-import tempfile
 import media_tools
+import store
 
 MAX_SUBTITLE_BYTES = 16 * 1024 * 1024
 
@@ -106,31 +106,16 @@ def cue_preview(source: Path) -> str:
 
 def _stage_bytes(destination: Path, data: bytes) -> None:
     """Reuse private, complete identical bytes or replace atomically."""
-    temporary: Path | None = None
+    destination.parent.mkdir(parents=True, exist_ok=True)
     try:
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            info = destination.lstat()
-            if (stat.S_ISREG(info.st_mode) and info.st_size == len(data)
-                    and (os.name == "nt" or stat.S_IMODE(info.st_mode) == 0o600)
-                    and _read_regular(destination, MAX_SUBTITLE_BYTES + 1) == data):
-                return
-        except (OSError, SubtitleEncodingError):
-            pass  # missing or invalid cache entry: replace atomically below
-        with tempfile.NamedTemporaryFile(
-            mode="wb", prefix=".smoothcast-srt-", suffix=".tmp",
-            dir=destination.parent, delete=False,
-        ) as handle:
-            temporary = Path(handle.name)
-            handle.write(data)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.chmod(temporary, 0o600)
-        os.replace(temporary, destination)
-        temporary = None
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
+        info = destination.lstat()
+        if (stat.S_ISREG(info.st_mode) and info.st_size == len(data)
+                and (os.name == "nt" or stat.S_IMODE(info.st_mode) == 0o600)
+                and _read_regular(destination, MAX_SUBTITLE_BYTES + 1) == data):
+            return
+    except (OSError, SubtitleEncodingError):
+        pass  # missing or invalid cache entry: replace atomically below
+    store.replace_bytes(destination, data)
 
 
 def stage_srt(source: Path, destination: Path) -> tuple[Path, str]:
