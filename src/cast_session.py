@@ -86,6 +86,7 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
                 self.toast("Cancelling cast setup before receiver handoff…")
             return
         if self.external and self.session is None:
+            self.toast("External playback is not controlled by SmoothCast", error=True)
             self._refresh_controls()
             return
         if self.session is None and not self.external and self._preview_path is not None:
