@@ -32,6 +32,18 @@ class BenchmarkTests(unittest.TestCase):
         self.assertEqual(low["tier"], "720p")
         self.assertFalse(low["realtime"])
 
+    def test_gate_regression_median_and_tolerance(self):
+        g = benchmark.gate_regression([28, 100, 29], 30.0, 0.10)
+        self.assertTrue(g["ok"])  # median 29 >= 27
+        self.assertFalse(benchmark.gate_regression([20, 21, 22], 30.0, 0.10)["ok"])
+        # lower-is-better (latency): 1.2 > 1.1 limit
+        self.assertFalse(benchmark.gate_regression([1.2], 1.0, 0.10, higher_is_better=False)["ok"])
+        self.assertTrue(benchmark.gate_regression([1.0, 1.1], 1.0, 0.10, higher_is_better=False)["ok"])
+
+    def test_gate_regression_fails_closed(self):
+        for args in (([], 30.0), ([float("nan")], 30.0), ([True], 30.0), ([30], 0), ([30], None)):
+            self.assertFalse(benchmark.gate_regression(*args)["ok"])
+
     def test_probe_command_is_bounded_and_synthetic(self):
         command = benchmark.probe_command(seconds=3, height=720)
         self.assertEqual(command[0], "ffmpeg")
