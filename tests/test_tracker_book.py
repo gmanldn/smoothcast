@@ -118,3 +118,25 @@ def test_owner_policy_now_accepts_udp_and_ports():
     saved = magnet_sources.validate_policy({**magnet_sources.DEFAULT_POLICY,
                                             "trackers": ["udp://t.example.org:6969/announce"]})
     assert saved["trackers"] == ["udp://t.example.org:6969/announce"]
+
+
+def test_background_refresh_uses_the_task_runtime_and_releases_its_guard(tmp_path, monkeypatch):
+    import task_runtime
+    b = book(tmp_path, [10 * tb.REFRESH_SECONDS])  # long past any last refresh: due
+    submitted = []
+
+    class Runtime:
+        def scope(self):
+            return "scope"
+
+        def submit(self, work_class, scope, fn, on_done=None):
+            submitted.append(work_class)
+            fn(scope)  # run inline so the test is deterministic
+            return object()
+
+    monkeypatch.setattr(task_runtime, "shared", lambda: Runtime())
+    monkeypatch.setattr(tb, "refresh", lambda fetch, book: submitted.append("refreshed"))
+    assert tb.refresh_in_background(lambda url, limit: b"", b)
+    assert submitted == ["network", "refreshed"]
+    assert tb._REFRESH_LOCK.acquire(blocking=False)  # the guard was released
+    tb._REFRESH_LOCK.release()
