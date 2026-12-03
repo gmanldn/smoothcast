@@ -254,7 +254,7 @@ def _immediate_runtime(monkeypatch):
     import task_runtime
 
     class Immediate:
-        def scope(self):
+        def scope(self, deadline=None):
             return object()
 
         def submit(self, _work_class, scope, fn, *_args, **_kwargs):

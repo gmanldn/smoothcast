@@ -173,13 +173,17 @@ Any machine may run the coordinator (#2313). `--apply` first takes a short
 cross-machine lease, a commit on `refs/sc-integration/lease` replaced with a
 compare-and-swap push (`--force-with-lease` against the exact previous value),
 so exactly one machine writes while the others stay on standby. The holder renews
-the lease every sweep (120 s TTL), releases it on exit and a crashed holder is
-replaced once the TTL lapses. Run it wherever you are working; global safety
-still depends on strict server-side freshness checks.
+the lease every sweep, at each PR and immediately before publishing a branch
+or requesting a merge (120 s TTL). If renewal fails or leaves insufficient time
+for the next mutation, the entire sweep stops; no further PR is processed.
+The holder releases its lease on exit and a crashed holder is replaced after
+expiry. The lease is advisory across the merge API; global safety still depends
+on strict server-side freshness checks and the exact-head fence.
 
 The worker is resource-aware: it runs at `nice 10`, skips a sweep (and backs off)
 while available memory is under 768 MiB, load per CPU is above 1.5 or the temp
-disk has under 1 GiB free, and polls every 5 s only while PRs are queued,
+disk has under 1 GiB free. It also rechecks pressure between individual tickets
+and stops the batch if the host becomes constrained. It polls every 5 s while PRs are queued,
 backing off to 60 s with jitter when idle. It only moves Git objects and calls
 `gh`; it never runs candidate code.
 The worker never checks out or executes candidate code. It merges source
@@ -188,6 +192,11 @@ tail, preserves original source ancestry, generates the next PATCH from the
 current develop tip and validates it. Publication uses the exact old head
 as a force-with-lease fence, then normal PR merge rules. It waits at a
 prepared head while merge eligibility is pending and skips genuine conflicts.
+A refused merge with a definitive terminal failure among required checks
+on the unchanged candidate is reported and preserved; the sweep may process
+the next ticket. Pending, missing, ambiguous or unreadable check status
+retains the current waiting behaviour. No check is waived and the failed PR
+keeps its label and head during that sweep; its next attempt is revalidated.
 There is no direct develop push, admin merge or automatic main promotion.
 
 Once the designated worker and label exist, native agents can submit with

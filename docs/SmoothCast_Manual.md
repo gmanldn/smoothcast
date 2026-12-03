@@ -582,7 +582,7 @@ The browser stores only session metadata, never media bytes. On resume it compar
 
 #### Cast while receiving
 
-A growing upload may start casting when its container is progressively readable (MKV, MPEG-TS, WebM, MPEG, or MP4/MOV whose index precedes the media data). `early_cast_policy.py` starts once the remaining transfer, with a 1.5× safety margin, fits inside the playback runway: never before 4 MiB, and no later than 64 MiB. FFmpeg reads through a private loopback Range server that waits on the upload watermark, and the cast is always converted to HLS, so a receiver is never handed a partial file.
+A growing upload may start casting when its container is progressively readable (MKV, MPEG-TS, WebM, MPEG, or MP4/MOV whose index precedes the media data). `early_cast_policy.py` starts once the remaining transfer, with a 1.5× safety margin, fits inside the estimated playback duration. The default floor is 16 MiB (clamped for small media); after 64 MiB the margin relaxes, but an unsustainable or unknown upload rate still waits. FFmpeg reads through a private loopback Range server that waits on the upload watermark, and the cast is always converted to HLS, so a receiver is never handed a partial file.
 
 #### Limits
 

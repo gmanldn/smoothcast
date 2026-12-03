@@ -48,7 +48,7 @@ def test_compare_tolerates_small_growth_and_flags_big_jumps():
 
 def test_repository_stays_within_the_committed_baseline():
     baseline = json.loads(cr.BASELINE.read_text(encoding="utf-8"))
-    problems = cr.compare(cr.measure(ROOT, with_git=False), baseline)
+    problems = cr.compare(cr.measure(ROOT, with_git=False, with_ast=False), baseline)
     assert not problems, "\n".join(problems) + (
         "\nIf justified, run python3 scripts/ci/complexity_report.py --write-baseline "
         "and say why in the commit message.")

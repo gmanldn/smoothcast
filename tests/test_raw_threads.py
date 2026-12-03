@@ -44,6 +44,22 @@ def test_allowlist_only_shrinks():
     assert not fixed, f"lower or delete these entries; the raw threads are gone: {fixed}"
 
 
+# setup/ (installer/updater helpers) is deliberately outside the task runtime:
+# it must run before/without the app. Any new raw thread there must be listed.
+SETUP = Path(__file__).resolve().parents[1] / "setup"
+SETUP_ALLOWED = {
+    "managed_startup.py": 1,  # best-effort "managed-retire" housekeeping daemon (#2353)
+}
+
+
+def test_setup_raw_threads_are_allowlisted():
+    found = {p.name: p.read_text(encoding="utf-8").count("threading.Thread(")
+             for p in SETUP.rglob("*.py")}
+    found = {n: c for n, c in found.items() if c}
+    assert found == SETUP_ALLOWED, (
+        f"setup/ raw threading.Thread must match SETUP_ALLOWED (found, allowed): {found} vs {SETUP_ALLOWED}")
+
+
 def test_thread_pools_are_created_only_by_the_task_runtime():
     offenders = {
         path.name: path.read_text(encoding="utf-8").count("ThreadPoolExecutor(")
@@ -52,3 +68,19 @@ def test_thread_pools_are_created_only_by_the_task_runtime():
         and "ThreadPoolExecutor(" in path.read_text(encoding="utf-8")
     }
     assert not offenders, f"use task_runtime.Runtime pools instead of private executors: {offenders}"
+
+
+# One-shot pool work must carry a deadline (#696 acceptance). Remaining
+# exceptions have a documented reason; remove an entry when it gains a deadline.
+NO_DEADLINE_SUBMIT = {
+    "update_button.py": 2,  # staging/apply may legitimately outlive any UI deadline
+    "portal.py": 1,  # early-cast start; leased elsewhere, migrate with #570
+}
+
+
+def test_one_shot_submit_scopes_carry_a_deadline():
+    import re
+    pat = re.compile(r"\.submit\(\s*\"\w+\",\s*[\w.()]*?scope\(\)")
+    found = {p.name: len(pat.findall(p.read_text(encoding="utf-8"))) for p in SRC.glob("*.py")}
+    worse = {n: (c, NO_DEADLINE_SUBMIT.get(n, 0)) for n, c in found.items() if c > NO_DEADLINE_SUBMIT.get(n, 0)}
+    assert not worse, f"give submit() a scope(deadline=...) (found, allowed): {worse}"

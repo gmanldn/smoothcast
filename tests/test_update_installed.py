@@ -461,7 +461,7 @@ def test_manual_receipt_distinguishes_running_target_from_confirmation(tmp_path)
 def test_failed_receipt_is_hidden_once_a_later_build_was_activated(tmp_path):
     """A prepare failure is old news after the install moved on (#2368)."""
     path = tmp_path / "last-manual-update.json"
-    _outcome(path, "generation_prepare_failed")           # attempt at 1796092301 for TIP
+    _outcome(path, "generation_prepare_failed", **{"from": "a" * 40})   # attempt at 1796092301 for TIP
     running = "b" * 40
     later, earlier = (running, 1796092301 + 60.0), (running, 1796092301 - 60.0)
     assert U.manual_attempt_message(path, running, later) is None
@@ -471,9 +471,27 @@ def test_failed_receipt_is_hidden_once_a_later_build_was_activated(tmp_path):
     assert "Requested build is running now" in U.manual_attempt_message(path, TIP, (TIP, 1796099999.0))
 
 
+def test_failed_receipt_stays_visible_after_fallback_to_the_pre_attempt_build(tmp_path):
+    """Launcher fallback relaunches build P; the install never moved (#2417)."""
+    path = tmp_path / "last-manual-update.json"
+    pre = "a" * 40
+    _outcome(path, "install_failed", **{"from": pre})
+    later = (pre, 1796092301 + 60.0)
+    assert "Installation failed" in U.manual_attempt_message(path, pre, later)
+    assert "Installation failed" in U.manual_attempt_report(path, pre, later)["message"]
+    # A different later build is still treated as superseding the attempt.
+    assert U.manual_attempt_message(path, "b" * 40, ("b" * 40, 1796092301 + 60.0)) is None
+    # Legacy receipt without ``from``: cannot prove supersession, so never hide.
+    _outcome(path, "install_failed")
+    assert "Installation failed" in U.manual_attempt_message(path, pre, later)
+    # Malformed ``from`` is ignored, not trusted.
+    _outcome(path, "install_failed", **{"from": "nope"})
+    assert U._read_receipt(path).get("from") is None
+
+
 def test_check_drops_a_superseded_receipt_and_survives_an_unreadable_store(tmp_path):
     path = tmp_path / "last-manual-update.json"
-    _outcome(path, "generation_prepare_failed")
+    _outcome(path, "generation_prepare_failed", **{"from": "a" * 40})
     runner, _ = make()
     runner._outcome_path = path
     runner._activation = lambda: ("b" * 40, 1796092301 + 60.0)

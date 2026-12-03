@@ -16,6 +16,7 @@ from __future__ import annotations
 from collections.abc import Callable
 import heapq
 import itertools
+import sys
 import threading
 import time
 
@@ -121,7 +122,11 @@ class OwnerLoop:
             except BaseException as exc:  # noqa: BLE001 - report, end the source, keep the owner alive
                 again = False
                 if self._on_error is not None:
-                    self._on_error(exc)
+                    try:
+                        self._on_error(exc)
+                    except Exception as report_exc:  # noqa: BLE001 - a bad reporter must not stop the owner
+                        print(f"owner loop: error reporter failed: {report_exc!r} (while reporting {exc!r})",
+                              file=sys.stderr)
             ran += 1
             with self._condition:
                 if source not in self._sources:

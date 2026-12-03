@@ -89,7 +89,7 @@ class ReceiverSafetyTests(unittest.TestCase):
 
     def test_receiver_swap_discards_pending_debounced_volume(self):
         changes = METHODS["_on_device_selected"]
-        self.assertIn("GLib.source_remove(self._volume_job)", changes)
+        self.assertIn("owner_loop.source_remove(self._volume_job)", changes)
         self.assertIn("self._volume_target = None", changes)
         self.assertLess(changes.index("self._volume_target = None"),
                         changes.index('self.cfg["device"] = name'))

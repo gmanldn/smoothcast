@@ -13,15 +13,18 @@ owner-controlled.
    `origin/develop`, writes a scoped brief and records the lease. Never run
    ticket implementation from the owner checkout. Up to twenty concurrent CLI
    workers pass different `start --worker-slot 1`..`20` to prefer independent
-   scopes within the top 60 ready candidates. The fleet planner gives each
-   independent primary its own ranked alternatives; alternatives spanning
-   multiple primary scopes wait for a refreshed snapshot. Sparse plans share
-   lanes and unknown scope never proves independence. The ranking gives a
-   bounded bonus to sole remaining prerequisites. Run `agent.py fleet` once
-   for all 20 recommendations, fallback queues, excluded and blocked tickets.
+   scopes within the top 60 ready candidates; unknown scope never proves
+   independence. `agent.py fleet` previews all 20 recommendations, fallbacks and
+   blockers once.
    This is advisory: live claims plus an explicit issue or `--files` win.
-   A definite contention retries only its assigned lane (at most 20 attempts);
-   exhausted lanes refresh start, uncertain claims stop.
+   `start --files a,b` without an issue number claims the best-ranked ready
+   ticket whose predicted files intersect `a,b`; if none does it claims nothing,
+   prints `start --new "title" --files a,b` and exits 3. It never takes an
+   unrelated ticket and relabels it with your scope.
+   `agent.py scope-check a,b` is a read-only preflight listing paths held by
+   another live lease and free ones; exit 1 when any path is held. Docs and
+   tests are shared. A definite contention retries only its assigned lane
+   (at most 20 attempts); uncertain claims stop.
 2. Keep the change small, stage **named files** and commit via
    `python3 scripts/agent.py ship --message "fix: concrete outcome (Refs #N)"`.
    **Lazy, risk-weighted CI**: skip optional checks that delay a coherent slice
@@ -56,20 +59,9 @@ owner-controlled.
 
 ## Fleet operating contract
 
-- Each CLI session keeps a unique numbered slot across cycles. Use `start`
-  before reading broad context; a successful claim is the permission to edit.
-- Read the generated brief and existing source/PR evidence; never redo a
-  merged slice or duplicate a pending PR. Resume delivery first. If another
-  worker owns the necessary path, pick an independent ticket instead of waiting.
-- Narrow claimed production paths with `agent.py scope --files ...` once the
-  actual edit set is known. Report dependencies and blockers in the issue;
-  do not change another worker's branch, lease, or integration metadata.
-- Use the live serial integration lane when available; never compete over
-  version metadata manually. Finish with SHA, checks and specific remaining
-  work; defer test-only closure and release before picking the next slot task.
-- A shared-lane or unknown-scope recommendation is not proof of safety.
-  On uncertain claims stop and resolve ownership; on definite contention
-  choose the next assigned alternative or refresh the snapshot. Do not spin.
+One numbered slot per session; a successful `start` claim is permission to edit;
+never duplicate merged or pending work; stop on uncertain ownership. Full
+contract: [COORDINATION](../COORDINATION.md#fleet-operating-contract).
 
 ## Lazy test-to-close reconciliation
 
@@ -99,24 +91,10 @@ python3 scripts/agent.py reconcile 123 --tested-sha FULL_TESTED_SHA --close \
   --verification "tests/test_feature.py::test_case passed; relevant JUnit reviewed"
 ```
 
-The default sweep checks current develop, then the `test` tip (always a fully
-qualified commit from `qualify-test.yml`), then a recent verified ancestor.
-Reconciliation checks the exact run's Linux, macOS and Windows JUnit files once
-per sweep with `--check-tests` (mandatory with `--close`). Required selectors
-are whitespace-separated pytest paths/node IDs; quote parameterised IDs if
-needed. All three platforms are required by default; prefix a selector with
-`linux:`, `macos:` or `windows:` only when acceptance explicitly permits that
-platform restriction. Missing, skipped, ambiguous or failed cases prevent
-closure. The reviewer still confirms the full acceptance checklist; the
-command never infers feature completeness from CI alone. It requires a
-successful public exact-SHA run containing the latest ticket commit. It rechecks under a short
-lease before writing closure evidence. An edited issue, subsequent substantive
-comment, newer ticket commit or another active claim invalidates the receipt.
-If the label is missing, recent receipts or explicit issue numbers still work.
-If a receipt is stale, review and issue a fresh one. If posting closure evidence
-succeeds but closing fails, review the posted evidence and retry closure
-manually rather than treating the issue as completed. Do not auto-close from
-commit messages or use a private runner result as a public deployment verdict.
+`--check-tests` verifies the named cases in the exact run's Linux, macOS and
+Windows JUnit; missing, skipped or failed cases block closure and CI alone never
+proves acceptance. Sweep order, selector syntax and receipt invalidation:
+[COORDINATION](../COORDINATION.md#reconciliation-details).
 
 
 ## Versions and changelog

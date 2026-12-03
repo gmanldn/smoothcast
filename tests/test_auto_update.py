@@ -1867,6 +1867,10 @@ def test_manual_apply_outcome_survives_process_exit(tmp_path, monkeypatch):
         assert path.stat().st_mode & 0o777 == 0o600
     A.record_apply_outcome("bad", "checking")
     assert json.loads(path.read_text(encoding="utf-8")) == record
+    A.record_apply_outcome(TIP, "install_failed", "a" * 40)    # pre-attempt build (#2417)
+    assert json.loads(path.read_text(encoding="utf-8"))["from"] == "a" * 40
+    A.record_apply_outcome(TIP, "install_failed", "not-a-sha")
+    assert "from" not in json.loads(path.read_text(encoding="utf-8"))
 
 
 def test_notify_readiness_requires_socket(monkeypatch):

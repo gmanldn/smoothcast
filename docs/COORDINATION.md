@@ -87,3 +87,65 @@ ticket code directly to `develop`.
 ## Lease identity, related work and the `now` label (#2315)
 
 Agent identity is stored per ticket worktree, so `agent.py release N` looks up the live claim holders on ticket N and releases every holder whose id exists on this machine (the calling worktree and its siblings); a claim whose id is not stored here is never released. `agent.py start N` prints open PRs, recent develop commits and similar open issues that mention the ticket before claiming; it is advisory and never blocks. Keep the `now` label for about ten tickets at a time and relabel the rest `next`, so the queue stays a real priority order.
+
+## Reconciliation details
+
+The default sweep checks current develop, then the `test` tip (always a fully
+qualified commit from `qualify-test.yml`), then a recent verified ancestor.
+Reconciliation checks the exact run's Linux, macOS and Windows JUnit files once
+per sweep with `--check-tests` (mandatory with `--close`). Required selectors
+are whitespace-separated pytest paths/node IDs; quote parameterised IDs if
+needed. All three platforms are required by default; prefix a selector with
+`linux:`, `macos:` or `windows:` only when acceptance explicitly permits that
+platform restriction. Missing, skipped, ambiguous or failed cases prevent
+closure. The reviewer still confirms the full acceptance checklist; the
+command never infers feature completeness from CI alone. It requires a
+successful public exact-SHA run containing the latest ticket commit. It rechecks under a short
+lease before writing closure evidence. An edited issue, subsequent substantive
+comment, newer ticket commit or another active claim invalidates the receipt.
+If the label is missing, recent receipts or explicit issue numbers still work.
+If a receipt is stale, review and issue a fresh one. If posting closure evidence
+succeeds but closing fails, review the posted evidence and retry closure
+manually rather than treating the issue as completed. Do not auto-close from
+commit messages or use a private runner result as a public deployment verdict.
+
+## Fleet operating contract
+
+- Each CLI session keeps a unique numbered slot across cycles. Use `start`
+  before reading broad context; a successful claim is the permission to edit.
+- Read the generated brief and existing source/PR evidence; never redo a
+  merged slice or duplicate a pending PR. Resume delivery first. If another
+  worker owns the necessary path, pick an independent ticket instead of waiting.
+- Narrow claimed production paths with `agent.py scope --files ...` once the
+  actual edit set is known. Report dependencies and blockers in the issue;
+  do not change another worker's branch, lease, or integration metadata.
+- Use the live serial integration lane when available; never compete over
+  version metadata manually. Finish with SHA, checks and specific remaining
+  work; defer test-only closure and release before picking the next slot task.
+- A shared-lane or unknown-scope recommendation is not proof of safety.
+  On uncertain claims stop and resolve ownership; on definite contention
+  choose the next assigned alternative or refresh the snapshot. Do not spin.
+
+## Usage report details
+
+`python3 scripts/ci/usage_report.py --input usage.jsonl [--cohort A]
+[--baseline B] [--json]`
+aggregates explicitly supplied redacted JSONL usage records offline (full
+schema in the script docstring). `input_tokens` is the provider-billed input
+total including any cache categories; cache and reasoning fields are
+informational subsets, never added again (no double counting).
+Missing values report as unavailable (`null` with a count), never zero;
+invalid records exit 2 with the line number. KPI: total billed tokens across
+**all** attempts / unique `completed` tickets; failed and abandoned attempts
+stay in spend. Outcomes also report `first_pass_acceptance_rate` (issues with
+exactly one attempt, completed) and `rework_rate` (issues with several
+attempts) over supplied issues; both are `null` with no records.
+A/B protocol: pair issues of similar acceptance size, same model and
+verification gates; report sample size, median, distribution and costs per
+currency. Initial targets (not claims): -50% billed tokens/ticket, -65%
+initial context, -80% repeated reads, -75% redundant output.
+
+A smaller file or quieter log does not prove an equal token reduction. **Do
+not** add logging proxies, persistent token collectors, new app dependencies,
+user credential routing or background telemetry. Keep desktop tests headless per
+[testing](testing.md).

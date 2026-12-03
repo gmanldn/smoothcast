@@ -1,7 +1,7 @@
 <!--
 Maintainers: Claude Code reads this file INSTEAD of AGENTS.md when both exist,
 so the import below keeps one source of truth. Put rules every agent needs in
-AGENTS.md (hard limit: 2,500 characters, enforced by tests). Put only
+AGENTS.md (hard limit: 3,500 characters, enforced by tests). Put only
 Claude-Code-specific guidance here. Keep this file short; review both files
 with `/doctor prompt-audit`. Block comments like this one are not loaded.
 -->

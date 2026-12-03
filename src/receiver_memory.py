@@ -15,7 +15,7 @@ import math
 import os
 from pathlib import Path
 import re
-import tempfile
+import store
 import threading
 import time
 from typing import Callable
@@ -186,34 +186,21 @@ class ReceiverMemory:
             return {}
 
     def _write(self, state: Store) -> bool:
-        temp: Path | None = None
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-            fd, name = tempfile.mkstemp(prefix="." + self.path.name + ".",
-                                        suffix=".tmp", dir=self.path.parent)
-            temp = Path(name)
-            with os.fdopen(fd, "w", encoding="utf-8") as stream:
-                json.dump({
-                    "schema": SCHEMA,
-                    "receivers": {
-                        key: {sig: [{"mode": row.mode, "ok": row.ok, "at": row.at}
-                                   for row in rows]
-                              for sig, rows in signatures.items()}
-                        for key, signatures in state.items()
-                    },
-                }, stream, sort_keys=True, separators=(",", ":"))
-                stream.flush()
-                os.fsync(stream.fileno())
-            os.replace(temp, self.path)
+            payload = json.dumps({
+                "schema": SCHEMA,
+                "receivers": {
+                    key: {sig: [{"mode": row.mode, "ok": row.ok, "at": row.at}
+                               for row in rows]
+                          for sig, rows in signatures.items()}
+                    for key, signatures in state.items()
+                },
+            }, sort_keys=True, separators=(",", ":"))
+            store.replace_bytes(self.path, payload.encode("utf-8"))
             return True
         except OSError:
             return False
-        finally:
-            if temp is not None:
-                try:
-                    temp.unlink(missing_ok=True)
-                except OSError:
-                    pass
 
     def record(self, key: str, signature: str, mode: str, ok: bool) -> bool:
         """Persist one *confirmed* result; never infer success from CLI exit."""

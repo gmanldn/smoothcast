@@ -405,6 +405,49 @@ def cmd_board(_a: argparse.Namespace) -> int:
     return 0
 
 
+def scope_report(files: set[str], claims: list[dict], me: str, now: datetime):
+    """Split *files* into (held, free): held = (file, issue, agent, minutes left) under another live lease."""
+    held, blocked = [], set()
+    for c in sorted(claims, key=lambda c: c["issue"]):
+        if c["agent"] == me or c["at"] + timedelta(minutes=c["ttl"]) <= now:
+            continue
+        mins = int((c["at"] + timedelta(minutes=c["ttl"]) - now).total_seconds() // 60)
+        for f in sorted(lease_paths(files) & lease_paths(c["files"])):
+            held.append((f, c["issue"], c["agent"], mins))
+            blocked.add(f)
+    return held, sorted(files - blocked)
+
+
+def scope_alternatives(files: set[str], ranked: list, limit: int = 3) -> list[tuple[int, str]]:
+    """Ready, unblocked tickets whose scope sits in the same directory as *files*."""
+    lanes = {str(Path(f).parent) for f in files}
+    out = []
+    for _, n, issue, predicted, wait in ranked:
+        if not wait and any(str(Path(f).parent) in lanes for f in predicted):
+            out.append((n, td.display_title(issue.get("title", ""))[:70]))
+    return out[:limit]
+
+
+def cmd_scope_check(a: argparse.Namespace) -> int:
+    """Read-only preflight: which wanted files are under another agent's live lease."""
+    files = {f.strip() for f in a.files.split(",") if f.strip()}
+    if not files:
+        raise SystemExit("scope-check needs comma-separated paths")
+    now = utcnow()
+    claims = active_claims(parse_events(recent_comments()), now)
+    held, free = scope_report(files, claims, agent_id(), now)
+    for f, issue, who, mins in held:
+        print(f"HELD {f}: #{issue} {who}, {mins}m left")
+    if free:
+        print("free: " + ", ".join(free))
+    if held:
+        ranked = ranked_candidates(argparse.Namespace(lane="", later=False, include_skipped=False))[0]
+        for n, title in scope_alternatives({f for f, *_ in held}, ranked):
+            print(f"  alternative in the same lane: #{n} {title}  (agent.py start {n})")
+        print('  or avoid the held files; new scope: agent.py start --new "title" --files <free paths>')
+    return 1 if held else 0
+
+
 def summarize_history(comments: list[dict]) -> tuple[int, str, str]:
     """Bounded last-progress preview from durable issue comments; no extra API calls.
 
@@ -1045,11 +1088,21 @@ def cmd_start(a: argparse.Namespace) -> int:
         # Several workers may rank the same ticket before any lease is visible.
         # Reuse this one snapshot for a bounded fallback on definite contention.
         # Never fall through after an uncertain claim or with a custom scope.
-        if not a.files:
+        if a.files:
+            # The scope names what this agent will edit: take only a ticket
+            # whose predicted files overlap it, never an arbitrary top-ranked one.
+            wanted = {f.strip() for f in a.files.split(",") if f.strip()}
+            available = [c for c in available if c[3] & wanted]
+            if not available:
+                print(f"no ready ticket predicts files {', '.join(sorted(wanted))}; nothing claimed.\n"
+                      f'  create one for this scope: agent.py start --new "title" --files {a.files}\n'
+                      "  or pick an explicit issue: agent.py start N --files ...")
+                return 3
+        else:
             slot = getattr(a, "worker_slot", 1)
             available = worker_order(available, slot)
             print(f"slot {slot:02} dispatch: " + ", ".join(f"#{c[1]}" for c in available[:5]))
-        for candidate in available[:1 if a.files else WORKER_SLOTS]:
+        for candidate in available[:WORKER_SLOTS]:
             a.retry_selection = False
             code = _start_ticket(a, candidate[1])
             if code != 3 or not a.retry_selection:
@@ -3472,6 +3525,9 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("board").set_defaults(fn=cmd_board)
+    scope_check = sub.add_parser("scope-check", help="read-only: are these files under a live lease?")
+    scope_check.add_argument("files", help="comma-separated paths you plan to edit")
+    scope_check.set_defaults(fn=cmd_scope_check)
     fleet = sub.add_parser("fleet", help="preview all twenty advisory dispatch lanes and blockers")
     fleet.add_argument("--lane", default="")
     fleet.add_argument("--later", action="store_true")

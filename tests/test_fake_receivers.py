@@ -578,7 +578,11 @@ class QueueAdvanceAgainstFakeCastTests(unittest.TestCase):
         with self.assertRaises(streamer.StreamError) as caught:
             self.cast_item(playback_state.next_media(self.queue[0], self.queue,
                                                      repeat_current=False, auto_next=True))
-        self.assertIn("Failed to connect", str(caught.exception))
+        # Either the helper's own failure or the fail-fast IDLE rejection (#813)
+        # can win the race; both are user-facing StreamErrors.
+        self.assertTrue(any(text in str(caught.exception) for text in (
+            "Failed to connect", "Cast helper failed to start playback",
+            "Receiver rejected the direct playback request")), str(caught.exception))
         self.assertEqual(self.cast_titles, self.titles(0))         # no second cast was recorded
         self.assertEqual(castctl.player_state(castctl.info(self.DEVICE)), "IDLE")
         self.cast_item(self.queue[1])                              # a retry after the fault works

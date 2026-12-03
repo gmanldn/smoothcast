@@ -946,8 +946,8 @@ def main() -> int:
             print(f"Bytecode cache cleanup skipped: {type(exc).__name__}", file=sys.stderr)
 
     runtime = task_runtime.shared()
-    runtime.submit("disk", runtime.scope(), _initialize_install_store)
-    runtime.submit("disk", runtime.scope(), prune_stale_bytecode)
+    runtime.submit("disk", runtime.scope(deadline=300.0), _initialize_install_store)
+    runtime.submit("disk", runtime.scope(deadline=300.0), prune_stale_bytecode)
 
     # GTK startup is never delayed by a network-based git pull.
     # The first visible window schedules a non-blocking update check.

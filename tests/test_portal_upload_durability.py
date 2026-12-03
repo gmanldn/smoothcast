@@ -278,3 +278,15 @@ def test_restart_preserves_expiry_and_removes_abandoned_metadata_temp(tmp_path):
     assert (tmp_path / f"{upload_id}.partial").read_bytes() == b"abc"
     recovered.close()
     first.close()
+
+
+def test_negotiate_chunk_size_bounds():
+    import portal_uploads as pu
+    assert pu.negotiate_chunk_size() == pu.CHUNK_SIZE
+    for bad in (True, "9", -1, 0, float("nan"), float("inf"), 1e15):
+        assert pu.negotiate_chunk_size(None, bad) == pu.CHUNK_SIZE
+    assert pu.negotiate_chunk_size(20, 1_000_000) == pu.MIN_CHUNK_SIZE
+    assert pu.negotiate_chunk_size(20, 1_000_000_000) == pu.CHUNK_SIZE
+    mid = pu.negotiate_chunk_size(20, 20_000_000)
+    assert pu.MIN_CHUNK_SIZE < mid < pu.CHUNK_SIZE and mid % pu.READ_SIZE == 0
+    assert pu.negotiate_chunk_size(500, 20_000_000) > mid

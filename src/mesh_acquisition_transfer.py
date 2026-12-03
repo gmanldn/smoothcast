@@ -201,7 +201,8 @@ def fetch(host: str, port: int, job: str, token: str, destination: Path, *,
                 mode = "ab" if response.status == 206 else "wb"
                 if response.status == 200:
                     have = 0
-                fd = os.open(part, os.O_WRONLY | os.O_CREAT | (os.O_APPEND if mode == "ab" else os.O_TRUNC), 0o600)
+                fd = os.open(part, os.O_WRONLY | os.O_CREAT | getattr(os, "O_BINARY", 0)
+                             | (os.O_APPEND if mode == "ab" else os.O_TRUNC), 0o600)
                 with os.fdopen(fd, mode) as out:
                     while chunk := response.read(CHUNK):
                         have += len(chunk)

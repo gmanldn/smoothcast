@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+from collections import OrderedDict
 from pathlib import Path
 import re
 import shutil
@@ -30,7 +31,9 @@ _SHA = re.compile(r"[0-9a-f]{40}")
 _BAD_SIGNATURE = {"invalid", "malformed_signature"}
 
 
-_CACHE: dict[str, tuple[str, bytes]] = {}   # url -> (etag, body); a 304 answer is free of the API limit
+# url -> (etag, body), least recently used first. Only saves bandwidth: an unauthenticated 304 still
+# counts against the API rate limit, and the cache is per process.
+_CACHE: OrderedDict[str, tuple[str, bytes]] = OrderedDict()
 _CACHE_MAX = 32
 
 
@@ -56,8 +59,8 @@ def _json(url: str, opener, timeout: float = 15.0):
         response = _open(url, opener, "application/vnd.github+json", timeout, cached[0] if cached else "")
     except FetchError as exc:
         if cached and getattr(exc.__cause__, "code", None) == 304:
-            raw = cached[1]
-            return _decode(raw)
+            _CACHE.move_to_end(url)
+            return _decode(cached[1])
         raise
     with response:
         raw = response.read(MAX_JSON + 1)
@@ -65,8 +68,11 @@ def _json(url: str, opener, timeout: float = 15.0):
     if len(raw) > MAX_JSON:
         raise FetchError("API answer too large")
     data = _decode(raw)
-    if etag and len(_CACHE) < _CACHE_MAX:
+    if etag:
         _CACHE[url] = (etag, raw)
+        _CACHE.move_to_end(url)
+        while len(_CACHE) > _CACHE_MAX:
+            _CACHE.popitem(last=False)
     return data
 
 

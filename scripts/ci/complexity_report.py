@@ -63,13 +63,16 @@ def _digest_next_bytes(root: Path) -> int | None:
 
 
 def measure(root: Path = ROOT, *, with_git: bool = True,
-            with_issue_digest: bool = False) -> dict:
+            with_issue_digest: bool = False, with_ast: bool = True) -> dict:
+    """``with_ast=False`` skips function/import parsing (the baseline ratchet only needs line counts)."""
     src = root / "src"
     lines: dict[str, int] = {}
     funcs: list[tuple[str, int]] = []
     imports: dict[str, int] = {}
     for path in sorted(src.glob("*.py")):
         lines[path.name] = _line_count(path)
+        if not with_ast:
+            continue
         try:
             tree = ast.parse(path.read_text(encoding="utf-8"))
         except SyntaxError:

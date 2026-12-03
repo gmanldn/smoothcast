@@ -50,6 +50,7 @@ def _atomic_write(path: Path, payload: dict, hook: Callable[[str], None]) -> Non
     data = json.dumps(payload, sort_keys=True).encode("utf-8")
     tmp = path.with_name(f".{path.name}.{secrets.token_hex(6)}.tmp")
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    flags |= getattr(os, "O_BINARY", 0)
     try:
         fd = os.open(tmp, flags, 0o600)
         with os.fdopen(fd, "wb") as out:
