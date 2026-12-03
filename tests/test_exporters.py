@@ -116,3 +116,17 @@ def test_surrogate_and_control_text_never_crashes_or_corrupts_export(tmp_path):
 def test_queue_path_that_is_not_valid_text_is_a_clean_export_error():
     with pytest.raises(exporters.ExportError):
         exporters.bundle(config={}, queue=["/m/a\udcffb.mp4"])
+
+
+def test_export_write_leaves_no_temp_and_failure_keeps_old_file(tmp_path, monkeypatch):
+    exporters.export(tmp_path, config={}, queue=["/m/ok.mp4"])
+    assert not [p for p in tmp_path.iterdir() if p.name.endswith(".tmp")]
+    old = (tmp_path / "queue.m3u8").read_bytes()
+
+    def boom(*_a, **_k):
+        raise OSError("disk full")
+    monkeypatch.setattr(exporters.store, "_replace", boom)
+    with pytest.raises(exporters.ExportError):
+        exporters.export(tmp_path, config={}, queue=["/m/other.mp4"])
+    assert (tmp_path / "queue.m3u8").read_bytes() == old
+    assert not [p for p in tmp_path.iterdir() if p.name.endswith(".tmp")]

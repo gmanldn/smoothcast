@@ -11,7 +11,6 @@ from __future__ import annotations
 import argparse
 from collections.abc import Iterable, Mapping
 import json
-import os
 from pathlib import Path
 import re
 import sys
@@ -22,6 +21,7 @@ from xml.etree import ElementTree
 
 import cache_policy
 import room_checkpoint
+import store
 import watch_history
 
 FILES = ("queue.m3u8", "queue.xspf", "history.json", "rooms.json", "preferences.json")
@@ -144,12 +144,7 @@ def history(config: Mapping) -> dict:
 
 
 def _write_atomic(path: Path, text: str) -> None:
-    temp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    try:
-        temp.write_text(text, encoding="utf-8")
-        temp.replace(path)
-    finally:
-        temp.unlink(missing_ok=True)
+    store.replace_bytes(path, text.encode("utf-8"))
 
 
 def bundle(*, config: Mapping, queue: Iterable[str],
