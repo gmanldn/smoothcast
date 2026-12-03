@@ -447,3 +447,86 @@ def test_build_marker_opened_with_o_binary(tmp_path, monkeypatch):
     mg.stage_local_snapshot(root, source, COMMIT, files)
     flags = [f for p, f in seen if p.endswith(".smoothcast-build")]
     assert flags and all(f & 0x8000 for f in flags)
+
+
+def _two_files(tmp_path):
+    source, root, files = sample(tmp_path)
+    extra = b"print('second')\n"
+    (source / "src" / "second.py").write_bytes(extra)
+    files["src/second.py"] = {"size": len(extra), "sha256": hashlib.sha256(extra).hexdigest()}
+    return source, root, files
+
+
+def test_injected_read_failure_midway_leaves_no_generation_or_scratch(tmp_path, monkeypatch):
+    source, root, files = _two_files(tmp_path)
+    good = mg.stage_local_snapshot(root, source, "b" * 40, files)
+    before = (good / "stage-manifest.json").read_bytes()
+    real_open = mg._open_source_file
+
+    def flaky(path):
+        if path.name == "second.py":
+            raise OSError(5, "Input/output error")
+        return real_open(path)
+
+    monkeypatch.setattr(mg, "_open_source_file", flaky)
+    with pytest.raises(mg.StageError, match="Cannot stage"):
+        mg.stage_local_snapshot(root, source, COMMIT, files)
+    assert not (root / "releases" / COMMIT).exists()
+    assert not list((root / "releases").glob(".staging-*"))
+    assert (good / "stage-manifest.json").read_bytes() == before
+    assert (root / "current").read_text() == "old-verified-generation"
+
+
+def test_injected_write_failure_enospc_leaves_no_generation_or_scratch(tmp_path, monkeypatch):
+    import errno
+    source, root, files = _two_files(tmp_path)
+    real_copy = mg._copy_one
+    calls = []
+
+    def full_disk(src, dest, size, digest):
+        calls.append(dest.name)
+        if len(calls) == 2:
+            raise mg.StageError("Cannot stage candidate file: " + os.strerror(errno.ENOSPC))
+        return real_copy(src, dest, size, digest)
+
+    monkeypatch.setattr(mg, "_copy_one", full_disk)
+    with pytest.raises(mg.StageError, match="Cannot stage"):
+        mg.stage_local_snapshot(root, source, COMMIT, files)
+    assert len(calls) == 2
+    assert not (root / "releases" / COMMIT).exists()
+    assert not list((root / "releases").glob(".staging-*"))
+    assert (root / "previous").read_text() == "previous-verified-generation"
+
+
+def test_corrupted_source_after_manifest_is_refused_and_cleaned(tmp_path):
+    source, root, files = _two_files(tmp_path)
+    (source / "src" / "second.py").write_bytes(b"print('tampered')\n")
+    with pytest.raises(mg.StageError):
+        mg.stage_local_snapshot(root, source, COMMIT, files)
+    assert not (root / "releases" / COMMIT).exists()
+    assert not list((root / "releases").glob(".staging-*"))
+
+
+def test_high_concurrency_distinct_and_duplicate_commits_stay_isolated(tmp_path):
+    source, root, files = sample(tmp_path)
+    commits = [f"{i:x}" * 40 for i in range(1, 7)] * 2  # each commit raced twice
+    barrier = Barrier(len(commits))
+
+    def stage(commit):
+        barrier.wait(timeout=10)
+        try:
+            return mg.stage_local_snapshot(root, source, commit, files)
+        except Exception as exc:
+            return exc
+
+    with ThreadPoolExecutor(max_workers=len(commits)) as pool:
+        outcomes = list(pool.map(stage, commits))
+
+    published = sorted(o for o in outcomes if isinstance(o, Path))
+    assert published == sorted({root / "releases" / c for c in commits})
+    for path in published:
+        manifest = json.loads((path / "stage-manifest.json").read_text())
+        assert manifest["commit"] == path.name
+        assert (path / "src" / "entry.py").read_bytes() == (source / "src" / "entry.py").read_bytes()
+    assert sorted(p.name for p in (root / "releases").iterdir()) == sorted({c for c in commits})
+    assert (root / "current").read_text() == "old-verified-generation"
