@@ -14,6 +14,7 @@ class LinkSetupMixin:
         reason = link_setup.link_provision.unsupported_reason()
         self.link_setup_row = Adw.ActionRow(title="Set up link isolation")
         self.link_setup_row.set_subtitle_lines(0)
+        self.link_setup_row.set_use_markup(False)  # shows setup output text
         self.link_setup_row.set_subtitle(
             "Installs the bundled launcher and attack-tests it. Nothing is enabled for guests." if not reason
             else "Not available here: " + reason + ".")
