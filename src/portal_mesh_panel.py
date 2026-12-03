@@ -19,13 +19,13 @@ _PANEL = r"""
 #meshPanel .mesh-sum{font-weight:650;margin:.2rem 0 .6rem}
 #meshPanel .mesh-head{display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap}
 #meshPanel .mesh-head h2{margin-bottom:6px}
-#meshPanel .mesh-feed{border:1px solid var(--line);border-radius:8px;padding:5px 9px;font-size:.75rem;color:var(--muted)}
+#meshPanel .mesh-feed{border:1px solid var(--line);border-radius:var(--sc-radius-sm);padding:5px 9px;font-size:.75rem;color:var(--muted)}
 #meshPanel .mesh-heartbeat{font-size:.82rem;color:var(--text);margin:.1rem 0 .6rem;overflow-wrap:anywhere}
 #meshPanel .mesh-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(105px,1fr));gap:8px;margin:12px 0}
-#meshPanel .mesh-metric{background:var(--input);border:1px solid var(--line);border-radius:11px;padding:10px;min-width:0}
+#meshPanel .mesh-metric{background:var(--input);border:1px solid var(--line);border-radius:var(--sc-radius-sm);padding:10px;min-width:0}
 #meshPanel .mesh-metric strong{display:block;font-size:1.55rem;font-variant-numeric:tabular-nums;line-height:1.2}
 #meshPanel .mesh-metric span{font-size:.76rem;color:var(--muted)}
-#meshPanel .mesh-room{background:var(--input);border:1px solid var(--line);border-radius:12px;padding:12px;margin:10px 0}
+#meshPanel .mesh-room{background:var(--input);border:1px solid var(--line);border-radius:var(--sc-radius-sm);padding:12px;margin:10px 0}
 #meshPanel .mesh-room strong,#meshPanel .mesh-room p{overflow-wrap:anywhere;margin:.3rem 0}
 #meshPanel .mesh-stream{display:grid;gap:4px;padding:9px 0;border-top:1px solid var(--line)}
 #meshPanel .mesh-stream strong{font-size:.88rem}#meshPanel .mesh-stream span{font-size:.76rem}#meshPanel .mesh-stream progress{height:6px;width:100%}
@@ -48,7 +48,7 @@ _PANEL = r"""
 #meshPanel .s{font-size:.8rem;color:var(--muted);grid-column:2}
 #meshPanel .st{font-size:.8rem;grid-column:3;grid-row:1;text-align:right}
 #meshPanel .why{font-size:.78rem;color:var(--danger);grid-column:2 / 4}
-#meshPanel .badge{font-size:.68rem;border:1px solid var(--border);border-radius:999px;padding:1px 7px;margin-left:6px;vertical-align:middle}
+#meshPanel .badge{font-size:.68rem;border:1px solid var(--border);border-radius:var(--sc-radius-pill);padding:1px 7px;margin-left:6px;vertical-align:middle}
 #meshPanel h3{font-size:.9rem;margin:12px 0 2px;color:var(--muted)}
 #meshPanel .conn{font-size:.8rem;color:var(--danger);min-height:1.2em}
 @media(prefers-reduced-motion:no-preference){#meshPanel li.row{animation:meshin .2s ease-out}}
@@ -64,7 +64,7 @@ _PANEL = r"""
 <div class="mesh-metric"><strong id="meshBusyCount">—</strong><span>Reported in use</span></div>
 <div class="mesh-metric"><strong id="meshUnavailableCount">—</strong><span>Stale / unreachable</span></div>
 </div>
-<section id="meshDiagramBox" aria-labelledby="meshDiagramHeading"><h3 id="meshDiagramHeading">Network map</h3><p class="mesh-note">Room participants appear under this host. Client names on other computers stay private.</p><p id="meshDiagramStatus" class="mesh-note" role="status" aria-live="polite">Waiting for device details…</p><img id="meshDiagram" hidden alt="Map of SmoothCast computers, their receivers, clients, and named people in this room" style="width:100%;max-width:640px;height:auto;background:var(--input);border:1px solid var(--line);border-radius:12px"><ul id="meshProfiles" aria-label="Detail for each device"></ul></section>
+<section id="meshDiagramBox" aria-labelledby="meshDiagramHeading"><h3 id="meshDiagramHeading">Network map</h3><p class="mesh-note">Room participants appear under this host. Client names on other computers stay private.</p><p id="meshDiagramStatus" class="mesh-note" role="status" aria-live="polite">Waiting for device details…</p><img id="meshDiagram" hidden alt="Map of SmoothCast computers, their receivers, clients, and named people in this room" style="width:100%;max-width:640px;height:auto;background:var(--input);border:1px solid var(--line);border-radius:var(--sc-radius-sm)"><ul id="meshProfiles" aria-label="Detail for each device"></ul></section>
 <section id="meshReceiverInventory" aria-labelledby="meshTargetsHeading"><h3 id="meshTargetsHeading">Casting targets across the mesh</h3><p class="field-hint">Receiver observations, not a cast command. A ready report does not reserve a receiver.</p><ul id="meshTargets" aria-label="Playback targets"></ul><p id="meshNoTargets" class="muted" hidden>No receivers reported yet. Check whether your TV or speaker is awake.</p></section>
 <div class="mesh-room" aria-labelledby="meshRoomHeading"><h3 id="meshRoomHeading">This host · room control</h3>
 <strong id="meshRoomTitle">Waiting for room state…</strong><p id="meshRoomReceiver" class="muted">Receiver status unavailable</p>
