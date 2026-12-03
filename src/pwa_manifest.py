@@ -8,9 +8,10 @@ from __future__ import annotations
 
 import json
 
-SHELL_ASSETS = ("/static/app.css", "/static/app.js", "/static/icon-192.png", "/static/icon-512.png", "/offline.html")
+SHELL_ASSETS = ("/static/icon-192.png", "/static/icon-512.png", "/offline.html")
 NEVER_CACHE_PREFIXES = ("/api/", "/pair", "/login", "/media", "/stream", "/queue", "/history", "/events", "/status")
 CACHE_VERSION = 1
+PUBLIC_PATHS = frozenset(("/manifest.webmanifest", "/sw.js", *SHELL_ASSETS))
 
 
 def manifest(name: str = "SmoothCast Remote", start_url: str = "/") -> str:
@@ -48,4 +49,5 @@ self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(k=>Promise.al
 self.addEventListener('fetch',e=>{{const u=new URL(e.request.url);
 if(e.request.method!=='GET'||u.origin!==location.origin||u.search||!OK.has(u.pathname))return;
 e.respondWith(caches.match(e.request).then(r=>r||fetch(e.request)))}});
+self.addEventListener('fetch',e=>{{if(e.request.mode==='navigate')e.respondWith(fetch(e.request).catch(()=>caches.match('/offline.html')))}});
 """

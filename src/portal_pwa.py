@@ -1,0 +1,65 @@
+"""Serve the installable-remote shell: manifest, service worker, icons, offline page (#341).
+
+Public and read-only. Nothing here carries a room name, PIN, session, queue or
+status; the offline page is a static notice. The page registers the worker only
+in a secure HTTPS context, so plain-HTTP LAN browsers keep working unchanged.
+"""
+from __future__ import annotations
+
+import struct
+import zlib
+from functools import lru_cache
+
+import pwa_manifest
+
+REGISTER_HEAD = ('<link rel="manifest" href="/manifest.webmanifest">'
+                 '<script>if("serviceWorker"in navigator&&window.isSecureContext&&location.protocol==="https:")'
+                 'addEventListener("load",function(){navigator.serviceWorker.register("/sw.js",{scope:"/"}).catch(function(){})});'
+                 '</script>')
+
+OFFLINE_HTML = (b'<!doctype html><html lang="en"><head><meta charset="utf-8">'
+                b'<meta name="viewport" content="width=device-width,initial-scale=1"><title>SmoothCast offline</title></head>'
+                b'<body style="font:16px system-ui,sans-serif;background:#101418;color:#eee;padding:24px">'
+                b'<h1>SmoothCast is not reachable</h1><p>Check that this phone is on the same Wi-Fi as the computer, '
+                b'then reload. Playback controls and room status are not available offline.</p></body></html>')
+
+
+def _chunk(kind: bytes, data: bytes) -> bytes:
+    return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+
+
+@lru_cache(maxsize=4)
+def icon_png(size: int) -> bytes:
+    """A solid dark square with a light play triangle; deterministic, no assets."""
+    bg, fg = (16, 20, 24), (238, 242, 246)
+    rows = bytearray()
+    left, right, mid = size * 0.36, size * 0.70, size / 2
+    for y in range(size):
+        rows.append(0)
+        half = (y - mid) / (size * 0.20)         # triangle half-height fraction
+        for x in range(size):
+            inside = abs(half) <= 1 and left <= x <= left + (right - left) * (1 - abs(half))
+            rows.extend(fg if inside else bg)
+    return (b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 2, 0, 0, 0))
+            + _chunk(b"IDAT", zlib.compress(bytes(rows), 9)) + _chunk(b"IEND", b""))
+
+
+def _files() -> dict[str, tuple[bytes, str]]:
+    return {
+        "/manifest.webmanifest": (pwa_manifest.manifest().encode(), "application/manifest+json"),
+        "/sw.js": (pwa_manifest.service_worker().encode(), "text/javascript; charset=utf-8"),
+        "/offline.html": (OFFLINE_HTML, "text/html; charset=utf-8"),
+        "/static/icon-192.png": (icon_png(192), "image/png"),
+        "/static/icon-512.png": (icon_png(512), "image/png"),
+    }
+
+
+def route(handler, method: str, path: str) -> bool:
+    if path not in pwa_manifest.PUBLIC_PATHS:
+        return False
+    if method != "GET":
+        handler._error(405, "Method not allowed")
+        return True
+    body, content_type = _files()[path]
+    handler._send(200, body, content_type=content_type, extra_headers={"Service-Worker-Allowed": "/"})
+    return True
