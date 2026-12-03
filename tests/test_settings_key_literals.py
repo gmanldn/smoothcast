@@ -44,11 +44,11 @@ BASELINE = {
     "src/preferences_ui.py": 4,
     "src/preferences_update_ui.py": 3,
     "src/queue_prewarm_ui.py": 3,
-    "src/queue_selection.py": 1,  # moved from cast_queue.py (#1992)
+    "src/queue_selection.py": 0,  # moved from cast_queue.py (#1992)
     "src/streamer.py": 0,
     "src/update_facts.py": 1,
     "src/video_settings.py": 1,
-    "src/watch_history.py": 2,
+    "src/watch_history.py": 1,
 }
 
 
