@@ -222,6 +222,15 @@ Codes are never translated. See [UX copy](UX_COPY.md) for the voice.
   1. No action is needed.
   2. Use Copy diagnostics if this keeps happening.
 
+<a id="errors-app-build-identity-unpublished"></a>
+## `app.build_identity_unpublished`
+
+- Severity: info; retryable: yes
+- Message: SmoothCast could not record which build is running. Playback is not affected.
+- Try:
+  1. No action is needed.
+  2. Check that the SmoothCast cache folder is writable.
+
 <a id="errors-ffmpeg-probe-missing"></a>
 ## `ffmpeg.probe_missing`
 
