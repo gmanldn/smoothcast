@@ -138,6 +138,17 @@ muted media in `Gtk.Video` (play, seek, pause/resume, EOS, replay). They need
 Xvfb/xauth and private XDG state. Never run inside pytest or on the active
 desktop. Audible output and receiver handoff need device testing.
 
+**MAJOR-release browser journeys (#2354):** a MAJOR transition (v3 first) is
+not signed off until `python3 scripts/ci/major_browser_smoke.py` passes on the
+exact SHA. It drives headless Chromium through `tests/test_major_browser_journeys*.py`
+against a loopback room (production page, command fence and queue mixin;
+`tests/browser_journeys.py`) and fails closed: missing Playwright/Chromium,
+zero journeys or any skip is FAIL. It prints SHA, version and counts and writes
+JUnit. Journeys are `e2e` + `major_browser`, skip in routine runs, abort
+off-origin requests and assert host state plus page convergence. Needs
+`python3 -m playwright install chromium`. `release_class.py` prints
+`major=true|false`; MINOR/PATCH do not need it. Workflow wiring is owner-directed.
+
 **Real-device tests:** need an intentionally available receiver and clear scope.
 Never report Chromecast/DLNA, macOS or Windows native playback as verified from
 portable CI alone; check device ownership, playlist lifecycle, subtitles and

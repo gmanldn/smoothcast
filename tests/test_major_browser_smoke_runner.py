@@ -1,0 +1,131 @@
+"""The MAJOR-release browser gate fails closed (#2354): skips and gaps are never a pass."""
+from __future__ import annotations
+
+import importlib.util
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+SPEC = importlib.util.spec_from_file_location(
+    "smoothcast_major_browser_smoke", ROOT / "scripts" / "ci" / "major_browser_smoke.py")
+smoke = importlib.util.module_from_spec(SPEC)
+sys.modules[SPEC.name] = smoke  # dataclasses resolve their module
+SPEC.loader.exec_module(smoke)
+
+
+def _junit(tmp_path, *, tests, failures=0, errors=0, skipped=0, nested=True):
+    suite = (f'<testsuite name="pytest" tests="{tests}" failures="{failures}" '
+             f'errors="{errors}" skipped="{skipped}"></testsuite>')
+    path = tmp_path / "report.xml"
+    path.write_text(f"<testsuites>{suite}</testsuites>" if nested else suite, encoding="utf-8")
+    return smoke.parse_junit(path)
+
+
+@pytest.mark.parametrize("nested", [True, False])
+def test_all_journeys_passing_is_the_only_pass(tmp_path, nested):
+    counts = _junit(tmp_path, tests=6, nested=nested)
+    assert counts.passed == 6
+    assert smoke.verdict(0, counts) == (True, "6 of 6 journeys passed")
+
+
+@pytest.mark.parametrize("kwargs, returncode, reason", [
+    ({"tests": 6, "skipped": 6}, 0, "6 journey(s) skipped"),
+    ({"tests": 6, "skipped": 1}, 0, "1 journey(s) skipped"),
+    ({"tests": 0}, 5, "no journeys were collected"),
+    ({"tests": 6, "failures": 1}, 1, "1 failed, 0 errored"),
+    ({"tests": 6, "errors": 2}, 1, "0 failed, 2 errored"),
+    ({"tests": 6}, 2, "pytest exited 2"),
+])
+def test_skips_empty_runs_and_failures_never_pass(tmp_path, kwargs, returncode, reason):
+    ok, detail = smoke.verdict(returncode, _junit(tmp_path, **kwargs))
+    assert not ok and reason in detail
+
+
+def test_a_missing_report_fails():
+    assert smoke.verdict(0, None) == (False, "no JUnit report (pytest exit 0)")
+
+
+def test_a_missing_browser_fails_before_pytest_runs(monkeypatch, capsys):
+    monkeypatch.delenv("SMOOTHCAST_TEST_CONTEXT", raising=False)
+    monkeypatch.setattr(smoke, "browser_ready", lambda: "Playwright is not installed")
+    ran = []
+    monkeypatch.setattr(smoke.subprocess, "run", lambda *a, **k: ran.append(a) or
+                        type("R", (), {"stdout": "abc123\n", "returncode": 0})())
+    assert smoke.main([]) == 1
+    out = capsys.readouterr().out
+    assert "FAIL" in out and "Playwright is not installed" in out
+    assert all(cmd[0][0] == "git" for cmd in ran), "pytest must not start"
+
+
+def test_refuses_to_nest_inside_pytest(monkeypatch):
+    monkeypatch.setenv("SMOOTHCAST_TEST_CONTEXT", "1")
+    assert smoke.main([]) == 2
+
+
+def test_journey_files_exist_and_every_journey_is_gated():
+    files = sorted(ROOT.glob(smoke.JOURNEYS))
+    assert files, "the MAJOR gate has no journey files"
+    for path in files:
+        module = importlib.import_module(path.stem)
+        marks = {mark.name: mark for mark in module.pytestmark}
+        assert {"e2e", "major_browser", "skipif"} <= set(marks), path.name
+        assert "SMOOTHCAST_MAJOR_BROWSER" in marks["skipif"].kwargs["reason"], path.name
+
+
+class _Run:
+    """Stub subprocess.run: git identity, git status, then a pytest that writes JUnit."""
+
+    def __init__(self, *, dirty=False, tests=6, skipped=0):
+        self.dirty, self.tests, self.skipped, self.pytest_env = dirty, tests, skipped, None
+
+    def __call__(self, command, **kwargs):
+        if command[:2] == ["git", "rev-parse"]:
+            out = "0123456789abcdef0123456789abcdef01234567\n"
+        elif command[:2] == ["git", "status"]:
+            out = " M src/portal.py\n" if self.dirty else ""
+        else:
+            self.pytest_env = kwargs["env"]
+            junit = Path(next(a for a in command if a.startswith("--junitxml="))[len("--junitxml="):])
+            junit.write_text(f'<testsuite tests="{self.tests}" failures="0" errors="0" '
+                             f'skipped="{self.skipped}"/>', encoding="utf-8")
+            out = ""
+        return type("Done", (), {"stdout": out, "returncode": 0})()
+
+
+def _main(monkeypatch, tmp_path, run, argv=()):
+    monkeypatch.delenv("SMOOTHCAST_TEST_CONTEXT", raising=False)
+    monkeypatch.setattr(smoke, "browser_ready", lambda: None)
+    monkeypatch.setattr(smoke.subprocess, "run", run)
+    return smoke.main(["--junit", str(tmp_path / "r.xml"), *argv])
+
+
+def test_a_clean_full_run_is_sign_off_evidence(monkeypatch, tmp_path, capsys):
+    run = _Run()
+    assert _main(monkeypatch, tmp_path, run) == 0
+    assert "PASS sha=0123456789abcdef0123456789abcdef01234567" in capsys.readouterr().out
+    assert run.pytest_env["SMOOTHCAST_MAJOR_BROWSER"] == "1"
+    assert "DISPLAY" not in run.pytest_env and "WAYLAND_DISPLAY" not in run.pytest_env
+    assert run.pytest_env["PLAYWRIGHT_BROWSERS_PATH"]
+    assert "major-browser-profile-" in run.pytest_env["XDG_CONFIG_HOME"]
+
+
+@pytest.mark.parametrize("run, argv, reason", [
+    (_Run(dirty=True), (), "uncommitted or untracked changes"),
+    (_Run(), ("tests/test_major_browser_journeys.py::test_x",), "narrowed to selected journeys"),
+])
+def test_green_runs_that_cannot_sign_off_exit_three(monkeypatch, tmp_path, capsys, run, argv, reason):
+    assert _main(monkeypatch, tmp_path, run, argv) == 3
+    out = capsys.readouterr().out
+    assert "UNQUALIFIED" in out and reason in out and " PASS " not in out
+
+
+def test_skipped_journeys_fail_even_when_pytest_exits_zero(monkeypatch, tmp_path, capsys):
+    assert _main(monkeypatch, tmp_path, _Run(skipped=6)) == 1
+    assert "FAIL" in capsys.readouterr().out
+
+
+def test_unknown_sha_cannot_sign_off():
+    assert smoke.unqualified_reasons("unknown", [], False) == ["source SHA unknown"]
+    assert smoke.unqualified_reasons("abc", [], False) == []
