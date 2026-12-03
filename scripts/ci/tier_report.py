@@ -1,47 +1,74 @@
 #!/usr/bin/env python3
-"""Run each pytest tier and print count and wall time per tier (#699).
-
-Report only unless --budget TIER=SECONDS is given (repeatable), then exit 1 on overrun.
-    python3 scripts/ci/tier_report.py [--tiers unit,contract] [--budget unit=60] [-- pytest args]
-"""
+"""Profile pytest tiers in one collection, or measure separate wall-clock budgets (#3056)."""
 from __future__ import annotations
 
 import argparse
+import math
 import re
-import subprocess
 import sys
 import time
 from pathlib import Path
+
+from process_budget import run_bounded
 
 ROOT = Path(__file__).resolve().parents[2]
 TIERS = ("unit", "contract", "integration", "e2e")
 
 
-def run_tier(tier: str, extra: list[str]) -> tuple[int, int, float]:
+def command(tiers: list[str], extra: list[str], workers: int) -> list[str]:
+    # Zero workers means a single pytest process, with no xdist dependency.
+    parallel = ["-n", str(workers)] if workers else []
+    return [sys.executable, "-m", "pytest", "-m", " or ".join(tiers), "-q",
+            "-p", "no:cacheprovider", *parallel, *extra]
+
+
+def run_tiers(tiers: list[str], extra: list[str], workers: int, timeout: float):
     start = time.monotonic()
-    proc = subprocess.run(
-        [sys.executable, "-m", "pytest", "-m", tier, "-q", "-n", "auto", *extra],
-        cwd=ROOT, capture_output=True, text=True)
-    wall = time.monotonic() - start
-    m = re.search(r"(\d+) passed", proc.stdout)
-    return proc.returncode, int(m.group(1)) if m else 0, wall
+    result = run_bounded(command(tiers, extra, workers), cwd=ROOT, timeout=timeout, wait=30)
+    return result, time.monotonic() - start
 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--tiers", default="unit")
     ap.add_argument("--budget", action="append", default=[], metavar="TIER=SECONDS")
-    ap.add_argument("extra", nargs="*")
+    ap.add_argument("--workers", type=int, choices=range(3), default=0,
+                    help="xdist workers (default: one pytest process without xdist)")
+    ap.add_argument("--timeout", type=float, default=600, help="seconds per pytest invocation")
+    ap.add_argument("extra", nargs=argparse.REMAINDER)
     args = ap.parse_args(argv)
-    budgets = {k: float(v) for k, v in (b.split("=", 1) for b in args.budget)}
+    tiers = list(dict.fromkeys(part.strip() for part in args.tiers.split(",")))
+    if any(tier not in TIERS for tier in tiers):
+        ap.error("unknown or empty tier")
+    if not math.isfinite(args.timeout) or args.timeout <= 0:
+        ap.error("--timeout must be finite and positive")
+    budgets = {}
+    for entry in args.budget:
+        try:
+            tier, value = entry.split("=", 1)
+            seconds = float(value)
+        except ValueError:
+            ap.error("--budget requires TIER=SECONDS")
+        if tier not in tiers or tier in budgets or not math.isfinite(seconds) or seconds <= 0:
+            ap.error("budget requires a selected, unique tier and finite positive seconds")
+        budgets[tier] = seconds
+    extra = args.extra[1:] if args.extra[:1] == ["--"] else args.extra
+    # Budgets measure independent wall time, not aggregate per-test call seconds.
+    groups = [[tier] for tier in tiers] if budgets else [tiers]
     failed = False
-    for tier in args.tiers.split(","):
-        rc, count, wall = run_tier(tier, args.extra)
-        over = tier in budgets and wall > budgets[tier]
-        print(f"{tier:<12}{count:>6} passed{wall:>9.1f}s rc={rc}"
-              + (f"  OVER BUDGET {budgets[tier]:.0f}s" if over else ""))
-        failed = failed or over or rc not in (0, 5)
-    return 1 if failed else 0
+    for group in groups:
+        result, wall = run_tiers(group, extra, args.workers, args.timeout)
+        print(result.output, end="" if result.output.endswith("\n") else "\n")
+        label = ",".join(group)
+        match = re.search(r"(\d+) passed", result.output)
+        count = int(match.group(1)) if match else 0
+        over = label in budgets and wall > budgets[label]
+        print(f"{label}: {count} passed; {wall:.1f}s wall; {result.status}"
+              + (f"; OVER BUDGET {budgets[label]:g}s" if over else ""))
+        if result.status in ("timeout", "budget-wait"):
+            print(f"UNVERIFIED: {result.status}", file=sys.stderr)
+        failed = failed or over or result.status != "ok"
+    return int(failed)
 
 
 if __name__ == "__main__":
