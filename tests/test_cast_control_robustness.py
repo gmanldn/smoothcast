@@ -10,7 +10,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import pytest
 
 gi = pytest.importorskip("gi")
-from gi.repository import GLib  # noqa: E402
 
 
 def _handler_class():
