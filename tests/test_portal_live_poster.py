@@ -12,6 +12,7 @@ import json
 import os
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -204,3 +205,76 @@ def test_live_poster_in_a_real_browser():
             browser.close()
     finally:
         fake.close()
+
+
+def test_poster_markup_and_wiring_in_the_real_portal_page():
+    import portal
+
+    page = portal._HTML
+    assert page.count('<figure id="livePoster" hidden></figure>') == 1
+    assert page.index('id="livePoster"') < page.index('<div class="np-timeline">')
+    assert "__SC_LIVE_POSTER__" not in page and "window.scLivePoster={" in page
+    assert "window.scLivePoster&&window.scLivePoster.update(s,csrf,clientHeaders)" in page
+
+
+@pytest.mark.skipif(not OPT_IN, reason="explicit opt-in: installed Playwright Chromium")
+def test_live_poster_end_to_end_in_the_real_portal():
+    from playwright.sync_api import sync_playwright
+    from test_portal import PortalRig
+
+    rig = PortalRig()
+    rig.server.pin_required = False
+    token = "c" * 32
+    frames = []
+    jpeg = _jpeg(640, 360)
+
+    def dispatch(action, payload):
+        rig.calls.append((action, payload))
+        if action == "status":
+            return {"title": "Poster film.mkv", "state": "PLAYING", "queue": [], "active": True,
+                    "session_id": "s1", "duration": 5400.0, "position": 754.0,
+                    "can_seek": True, "can_preview": True, "preview_id": token}
+        return "accepted"
+
+    class Bridge:
+        def current(self, value):
+            return value == token
+
+        def request(self, value, position, *, exact=False):
+            frames.append((position, exact))
+            return SimpleNamespace(position=float(position), jpeg=jpeg)
+
+    rig.server.dispatch = dispatch
+    rig.server.preview_bridge = Bridge()
+    origin = f"http://{rig.host}"
+    try:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True,
+                                                 args=["--disable-background-networking"])
+            context = browser.new_context(viewport={"width": 390, "height": 844},
+                                          service_workers="block")
+            page = context.new_page()
+            errors = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.route("**/*", lambda route: route.continue_()
+                       if route.request.url.startswith(origin + "/") else route.abort())
+            page.goto(origin + "/", wait_until="domcontentloaded")
+            page.locator("#name").fill("Poster test")
+            page.locator("#loginForm button").click()
+            page.locator("#dashboard").wait_for()
+            page.locator("#livePoster canvas.on").wait_for(timeout=15000)
+            caption = page.locator("#livePoster figcaption").text_content()
+            assert caption.startswith("Live · 12:3"), caption
+            assert page.evaluate("""(() => {
+              const poster = document.getElementById('livePoster');
+              const line = document.querySelector('#playback .np-timeline');
+              return poster.parentNode.id === 'playback' && !poster.hidden &&
+                (poster.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0 &&
+                poster.getBoundingClientRect().height > 100;
+            })()""")
+            assert frames and all(not exact for _position, exact in frames)
+            assert not errors, errors
+            browser.close()
+    finally:
+        rig.server.shutdown()
+        rig.server.server_close()

@@ -42,18 +42,21 @@ SCRIPT = r"""
 (function(){
 "use strict";
 const REFRESH=__REFRESH__,MIN_GAP=__MIN_GAP__,MAX_BACKOFF=__MAX_BACKOFF__,TIMEOUT=5000,MAX_BYTES=262144;
-const fig=document.createElement("figure");
-fig.id="livePoster";fig.hidden=true;fig.dataset.empty="";
+// The page normally carries <figure id="livePoster" hidden> above the timeline; adopt it,
+// or build one, then mount it there on the first snapshot.
+const fig=document.getElementById("livePoster")||document.createElement("figure");
+fig.id="livePoster";fig.hidden=true;fig.dataset.empty="";fig.replaceChildren();
 fig.setAttribute("role","img");fig.setAttribute("aria-label","Current video frame");
 const layers=[document.createElement("canvas"),document.createElement("canvas")];
 const caption=document.createElement("figcaption");
 layers.forEach(c=>{c.setAttribute("aria-hidden","true");fig.appendChild(c)});fig.appendChild(caption);
-let token=null,csrf=null,headers={},snap=null,shown=null,lastAt=-Infinity,flight=null,timer=null,
+let observed=false,token=null,csrf=null,headers={},snap=null,shown=null,lastAt=-Infinity,flight=null,timer=null,
     failures=0,front=0,inView=true;
 function mount(){
   const card=document.getElementById("playback"),line=card&&card.querySelector(".np-timeline");
   if(!line)return false;
   if(fig.parentNode!==card)card.insertBefore(fig,line);
+  observed=true;
   if("IntersectionObserver" in window){
     new IntersectionObserver(e=>{inView=e.some(x=>x.isIntersecting);schedule()}).observe(fig);
   }
@@ -120,7 +123,7 @@ async function fetchFrame(){
 }
 window.scLivePoster={
   update(s,session,extraHeaders){
-    if(!fig.isConnected&&!mount())return;
+    if(!observed&&!mount())return;
     const next=s&&s.can_preview&&typeof s.preview_id==="string"?s.preview_id:null;
     if(next!==token){reset();token=next}
     fig.hidden=!next;
