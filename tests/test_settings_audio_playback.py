@@ -111,3 +111,10 @@ def test_gain_writeback_compares_against_the_validated_gain():
     src = (pathlib.Path(__file__).resolve().parents[1] / "src" / "cast_av.py").read_text(encoding="utf-8")
     assert 'w.cfg.get("audio_gain")' not in src
     assert st.AudioSettings.from_config({"audio_gain": "loud"}).gain == 6.0
+
+
+def test_capture_settings_validate_screenshot_dir():
+    assert st.Settings.from_config({}).capture.screenshot_dir == ""
+    for bad in (None, 5, ["/x"], True):
+        assert st.CaptureSettings.from_config({"screenshot_dir": bad}).screenshot_dir == ""
+    assert st.CaptureSettings.from_config({"screenshot_dir": " /shots "}).screenshot_dir == "/shots"
