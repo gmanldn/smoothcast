@@ -344,6 +344,20 @@ HOST_CONTROLS: dict[str, HostControl] = {
         "kind": "boolean", "default": True,
         "apply_timing": "Applies after a room restart.",
     },
+    "mesh_remote_acquisition": {
+        "group": "Shared room",
+        "title": "Use other rooms' workers to fetch links",
+        "description": "Lets this room hand authorised link downloads to trusted mesh peers.",
+        "kind": "boolean", "web_only": True, "default": True,
+        "apply_timing": "Applies to the next acquisition.",
+    },
+    "mesh_accept_acquisition": {
+        "group": "Shared room",
+        "title": "Fetch links for other rooms",
+        "description": "Lets trusted mesh peers use this computer's isolated worker to fetch authorised links.",
+        "kind": "boolean", "web_only": True, "default": True,
+        "apply_timing": "Applies to the next acquisition.",
+    },
     "idle_join_slate": {
         "group": "Shared room",
         "title": "Show join code on the TV when idle",
