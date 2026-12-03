@@ -530,3 +530,14 @@ def test_high_concurrency_distinct_and_duplicate_commits_stay_isolated(tmp_path)
         assert (path / "src" / "entry.py").read_bytes() == (source / "src" / "entry.py").read_bytes()
     assert sorted(p.name for p in (root / "releases").iterdir()) == sorted({c for c in commits})
     assert (root / "current").read_text() == "old-verified-generation"
+
+
+def test_accepts_only_the_byte_identical_build_marker(tmp_path):
+    """A downloaded stage's own exact marker is regenerated, never trusted (#2834)."""
+    source, root, files = sample(tmp_path)
+    data = (COMMIT + "\n2026-12-03 090000\n").encode("ascii")
+    (source / "src" / ".smoothcast-build").write_bytes(data)
+    files = {**files, "src/.smoothcast-build": {
+        "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}}
+    release = mg.stage_local_snapshot(root, source, COMMIT, files, commit_date="2026-12-03 090000")
+    assert (release / "src" / ".smoothcast-build").read_bytes() == data
