@@ -43,6 +43,7 @@ class LedgerStore:
         self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         tmp = self.directory / f".{NAME}.{secrets.token_hex(6)}.tmp"
         flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+        flags |= getattr(os, "O_BINARY", 0)
         try:
             with os.fdopen(os.open(tmp, flags, 0o600), "wb") as out:
                 out.write(data)
