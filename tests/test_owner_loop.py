@@ -111,6 +111,20 @@ def test_a_failing_callback_is_reported_and_the_owner_continues():
     assert seen == ["next"] and isinstance(errors[0], ZeroDivisionError)
 
 
+def test_a_raising_error_reporter_does_not_stop_the_owner(capsys):
+    def reporter(exc):
+        raise RuntimeError("reporter broke")
+
+    loop = OwnerLoop(on_error=reporter)
+    seen = []
+    failing = loop.idle_add(lambda: 1 / 0)
+    loop.idle_add(lambda: seen.append("next"))
+    assert loop.run_pending() == 2
+    assert seen == ["next"]
+    assert loop.source_remove(failing) is False  # bookkeeping finished
+    assert "reporter broke" in capsys.readouterr().err
+
+
 def test_extra_arguments_pass_through_like_glib():
     loop = OwnerLoop()
     seen = []
