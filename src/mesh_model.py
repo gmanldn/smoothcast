@@ -89,7 +89,7 @@ _CLIENT_ID = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 _TOKEN = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
 _EXTRA_KEY = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 _FORMAT = re.compile(r"^[a-z0-9][a-z0-9/.+-]{0,47}$")
-_VERSION = re.compile(r"^\d{1,4}\.\d{1,4}\.\d{1,4}$")
+_VERSION = re.compile(r"^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$")
 _LAN_NETWORKS = tuple(ipaddress.ip_network(block) for block in (
     "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
     "169.254.0.0/16", "127.0.0.0/8"))
@@ -572,7 +572,10 @@ def _reject_constant(name: str) -> Any:
 def decode_json(data: object, *, limit: int = MAX_RECORD_BYTES) -> Any:
     """Decode untrusted bytes/text to JSON within *limit* bytes, safely."""
     if isinstance(data, str):
-        data = data.encode("utf-8", "strict")
+        try:
+            data = data.encode("utf-8", "strict")
+        except UnicodeError as exc:
+            raise _fail("message is not valid text") from exc
     if not isinstance(data, (bytes, bytearray, memoryview)):
         raise _fail("message must be bytes or text")
     if len(data) > limit:
