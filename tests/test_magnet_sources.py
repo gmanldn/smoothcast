@@ -112,3 +112,12 @@ def test_http_announce_canonicalisation_and_explicit_empty_policy(tmp_path):
     assert magnet_sources.tracker_options(settings.read())[1] == "--bt-tracker=http://tracker.example.org/announce"
     settings.save({**policy, "trackers": []})
     assert settings.read()["trackers"] == []
+
+
+def test_magnet_settings_script_lives_in_its_module_and_is_spliced_into_the_page():
+    """First portal.py split slice (#2109): the page is unchanged, the source moved."""
+    import portal
+    script = magnet_sources.settings_script()
+    assert script.startswith("let magnetSettingsLoaded") and not script.endswith("\n")
+    assert "__SC_MAGNET_SCRIPT__" not in portal._HTML and script in portal._HTML
+    assert "function renderMagnetSettings" not in open(portal.__file__, encoding="utf-8").read()
