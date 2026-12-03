@@ -86,6 +86,17 @@ def test_bookmark_add_open_and_clear(monkeypatch):
     assert _call(w, op="bookmark_clear")["bookmarks"] == []
 
 
+@pytest.mark.parametrize("position", [10**400, -10**400, float("nan"), float("inf"), -1])
+def test_bookmark_add_rejects_hostile_positions_with_400(monkeypatch, position):
+    import cast_widgets
+    monkeypatch.setattr(cast_widgets, "save_config", lambda cfg: None)
+    w, calls = _bookmark_window()
+    with pytest.raises(PortalRequestError) as refused:
+        _call(w, op="bookmark_add", name="x", path="/films/a.mkv", position=position, digest=DIGEST)
+    assert refused.value.status == 400
+    assert not w.cfg.get("bookmarks")
+
+
 def test_bookmark_refusals_never_seek_or_save(monkeypatch):
     import cast_widgets
     monkeypatch.setattr(cast_widgets, "save_config", lambda cfg: None)
