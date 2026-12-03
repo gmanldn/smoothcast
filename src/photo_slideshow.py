@@ -97,7 +97,10 @@ def plan(names: list[str], seconds: float = DEFAULT_S, shuffle: bool = False, se
         ok = random.Random(seed).sample(ok, len(ok))
     over = max(0, len(ok) - MAX_PHOTOS)
     ok = ok[:MAX_PHOTOS]
-    s = max(MIN_S, min(MAX_S, float(seconds))) if seconds == seconds else DEFAULT_S
+    try:
+        s = max(MIN_S, min(MAX_S, float(seconds))) if seconds == seconds else DEFAULT_S
+    except OverflowError:  # huge int: clamp by sign like +/-inf
+        s = MAX_S if seconds > 0 else MIN_S
     return {"items": ok, "seconds": s, "skipped": skipped + over, "total_s": s * len(ok)}
 
 
