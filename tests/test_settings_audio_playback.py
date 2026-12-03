@@ -118,3 +118,10 @@ def test_capture_settings_validate_screenshot_dir():
     for bad in (None, 5, ["/x"], True):
         assert st.CaptureSettings.from_config({"screenshot_dir": bad}).screenshot_dir == ""
     assert st.CaptureSettings.from_config({"screenshot_dir": " /shots "}).screenshot_dir == "/shots"
+
+
+def test_auto_shutdown_is_a_strict_boolean():
+    assert st.Settings.from_config({}).playback.auto_shutdown is False
+    for bad in ("false", 1, None, [True]):
+        assert st.PlaybackSettings.from_config({"auto_shutdown": bad}).auto_shutdown is False
+    assert st.PlaybackSettings.from_config({"auto_shutdown": True}).auto_shutdown is True
