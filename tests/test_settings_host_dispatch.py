@@ -370,3 +370,22 @@ def test_hls_port_is_a_bounded_writable_web_control():
             settings_catalog.validate_host_setting(key, bad)
     assert settings_catalog.host_setting_values({})[key] == 8767
     assert f'id="hostSetting-{key}"' in settings_catalog.host_controls_html()
+
+
+def test_sleep_fade_seconds_is_a_bounded_writable_web_control():
+    import config_defaults
+    import sleep_fade
+
+    key = "sleep_fade_seconds"
+    for good in (0, 30, 600, "45", 12.0):
+        _key, value = settings_catalog.validate_host_setting(key, good)
+        assert type(value) is int and sleep_fade.valid_seconds(value) == value
+    for bad in (-1, 601, "x", True, float("nan")):
+        with pytest.raises(settings_catalog.HostSettingError):
+            settings_catalog.validate_host_setting(key, bad)
+    assert settings_catalog.HOST_CONTROLS[key]["default"] == config_defaults.DEFAULTS[key]
+    assert settings_catalog.host_setting_values({})[key] == 30
+    assert f'id="hostSetting-{key}" type="number" min="0" max="600" step="1"' in (
+        settings_catalog.host_controls_html())
+    assert key not in settings_catalog.HOST_LOCAL_ONLY
+    assert "Sleep timer fade" not in settings_catalog.host_local_html()
