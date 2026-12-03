@@ -63,6 +63,10 @@ class HeadlessOwner:
         if operation == "music_autogain":
             return portal_host_ops.music_autogain(
                 self.cfg, payload, save=lambda cfg: self.saved.append(dict(cfg)))
+        if operation == "upload_target":
+            return portal_host_ops.upload_target(
+                self.cfg, receiver="Den TV", host="192.0.2.9", state="IDLE",
+                has_info=True, active=False)
         raise AssertionError(operation)
 
 
@@ -103,6 +107,9 @@ except portal_dispatch.PortalRequestError as exc:
     assert exc.status == 400
 else:
     raise AssertionError("non-boolean autogain accepted")
+
+target = portal_dispatch.dispatch(owner, "upload_target", {}, scheduler=ImmediateScheduler())
+assert target["receiver"] == "Den TV" and len(target["target_id"]) == 64 and not target["active"]
 
 seen = []
 server = portal._PortalHTTPServer(("127.0.0.1", 0), "123456",
