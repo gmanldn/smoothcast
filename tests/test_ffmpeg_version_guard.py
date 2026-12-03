@@ -185,3 +185,14 @@ def test_verified_version_survives_a_restart_until_the_binary_changes(monkeypatc
     ffmpeg_compat._verified.clear()
     with pytest.raises(ffmpeg_compat.FFmpegVersionError):
         ffmpeg_compat.require_supported_ffmpeg()
+
+
+def test_unsaved_version_cache_is_logged_with_a_stable_code(monkeypatch, tmp_path):
+    import error_log
+    seen = []
+    monkeypatch.setattr(ffmpeg_compat, "_store_path", lambda: tmp_path / "v.json")
+    monkeypatch.setattr(ffmpeg_compat.store, "replace_bytes",
+                        lambda *a, **k: (_ for _ in ()).throw(OSError("disk full")))
+    monkeypatch.setattr(error_log, "log", lambda message, **kw: seen.append((message, kw.get("code"))))
+    ffmpeg_compat._persist(("/x", 1, 2), (7, 1))
+    assert seen == [("FFmpeg version cache not saved: OSError", "ffmpeg.version_cache_unsaved")]

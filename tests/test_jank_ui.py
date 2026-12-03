@@ -96,13 +96,15 @@ def test_main_thread_stack_names_the_calling_frame():
 def test_log_stall_records_a_line_and_an_all_thread_capture(monkeypatch):
     lines: list[str] = []
     dumps: list[str] = []
+    codes: list[str | None] = []
     monkeypatch.setattr(jank_ui.error_log, "log",
-                        lambda message, **kwargs: lines.append(message))
+                        lambda message, **kwargs: (lines.append(message), codes.append(kwargs.get("code"))))
     monkeypatch.setattr(jank_ui.stall_diagnostics, "dump",
                         lambda *, tag="", **kwargs: (dumps.append(tag), True)[1])
     stall = jank_watchdog.Stall(at=1.0, lag_ms=1234.0,
                                 stack=("main.py:7 in run", "loop.py:3 in tick"))
     jank_ui.log_stall(stall)
+    assert codes == ["ui.main_loop_stall"]
     assert lines and "1234 ms" in lines[0] and "main.py:7 in run" in lines[0]
     assert dumps == ["main-loop stall 1234 ms"]
 
