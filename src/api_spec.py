@@ -7,6 +7,7 @@ Served at ``GET /api/openapi.json`` and mirrored in ``docs/api/openapi.json``.
 from __future__ import annotations
 
 import json
+import re
 import settings_catalog
 
 API_VERSION = "1.9"  # bumped only when the HTTP contract changes
@@ -128,6 +129,9 @@ PATHS: dict[str, dict] = {
         csrf=True, tag="uploads")},
     "/api/uploads": {"post": _op("Start a resumable upload", csrf=True, method_body="UploadStart",
                                  tag="uploads")},
+    "/api/uploads/target": {"post": _op("Pick the receiver an upload will cast to", csrf=True, tag="uploads")},
+    "/api/uploads/announce": {"post": _op("Announce a browser file before its bytes upload", csrf=True,
+                                          tag="uploads")},
     "/api/uploads/{id}": {
         "put": _op("Send one chunk (Content-Range)", params=[_p("id", "path")], csrf=True, tag="uploads"),
         "delete": _op("Cancel an upload", params=[_p("id", "path")], csrf=True, tag="uploads")},
@@ -237,6 +241,8 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str | None] = {
     ("/api/browser-source/{id}/poll", "get"): "uploads:manage",
     ("/api/browser-source/{id}/{request}", "put"): "uploads:manage",
     ("/api/uploads", "post"): "uploads:create",
+    ("/api/uploads/target", "post"): "uploads:create",
+    ("/api/uploads/announce", "post"): "uploads:create",
     ("/api/uploads/{id}", "put"): "uploads:manage",
     ("/api/uploads/{id}", "delete"): "uploads:manage",
     ("/api/uploads/{id}/complete", "post"): "uploads:manage",
@@ -249,14 +255,31 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str | None] = {
 }
 
 
+def _template_pattern(path: str) -> re.Pattern:
+    return re.compile("^" + re.sub(r"\\\{[^}]+\\\}", "[^/]+", re.escape(path)) + "$")
+
+
+_TEMPLATES = tuple((_template_pattern(path), method, cap)
+                   for (path, method), cap in ROUTE_CAPABILITIES.items() if "{" in path)
+
+
 def required_capability(path: str, method: str) -> str | None:
     """The capability a caller must hold to invoke ``method`` on ``path``.
 
     ``None`` means the route is open to anyone who reaches the LAN listener
     (no session, no capability). State-changing routes additionally require the
-    session cookie and CSRF token already declared in ``PATHS``.
+    session cookie and CSRF token already declared in ``PATHS``. Concrete request
+    paths (``/api/uploads/abc/complete``) resolve through the ``{param}``
+    templates so a parameterised route cannot silently fall through to open.
     """
-    return ROUTE_CAPABILITIES.get((path, method.lower()))
+    method = method.lower()
+    exact = ROUTE_CAPABILITIES.get((path, method))
+    if exact is not None or (path, method) in ROUTE_CAPABILITIES:
+        return exact
+    for pattern, tmpl_method, cap in _TEMPLATES:
+        if tmpl_method == method and pattern.match(path):
+            return cap
+    return None
 
 
 SCHEMAS = {

@@ -2338,6 +2338,74 @@
         ]
       }
     },
+    "/api/uploads/announce": {
+      "post": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "csrf": []
+          }
+        ],
+        "summary": "Announce a browser file before its bytes upload",
+        "tags": [
+          "uploads"
+        ]
+      }
+    },
+    "/api/uploads/target": {
+      "post": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "csrf": []
+          }
+        ],
+        "summary": "Pick the receiver an upload will cast to",
+        "tags": [
+          "uploads"
+        ]
+      }
+    },
     "/api/uploads/{id}": {
       "delete": {
         "parameters": [
