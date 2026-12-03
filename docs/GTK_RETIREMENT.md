@@ -135,9 +135,26 @@ Status: SHIPPED = on develop; TARGET = not started.
    GTK probing); add `dbus-fast` to packaging. Retire `block_gui_launch.py` and the
    AGENTS.md "never launch the GUI" rule last.
 
+Step 2 progress (GTK-free services, all in `SERVICE_CORE`; no module has left
+`GTK_RUNTIME` yet because the window mixins still hold dialogs):
+- `portal_status_view.build(host, title=...)`: the portal `status` document
+  (was inline in `cast_portal._portal_handle`). Tested through `portal_dispatch`
+  with `gi` blocked in `tests/test_headless_portal_gi_free.py`.
+
 ## Open parity evidence before step 5
 
 - #2094 open items: per-series `language_overrides`, bookmark/speed/sleep UI polish,
   import/export controls (host import API landed in #2598), folder pickers.
 - Controls exist is not behaviour verified: no real-receiver or Xvfb comparison is on
   file. Mark as UNVERIFIED until a headless end-to-end cast test passes against fakecast.
+
+## Headless end-to-end harness (#3046)
+
+`python3 -m pytest -q tests/test_headless_e2e.py` starts `sc.py --core` with `gi`
+blocked, isolated HOME/XDG, loopback ports and a fakecast receiver, then drives the
+real portal over HTTP (helpers: `scripts/headless_e2e.py`). Passing today: `gi`
+blocked, daemon runs isolated, `queue.add` over the local socket, and the driver
+against an in-process portal host. Strict xfail ratchets (delete the marker when one
+XPASSes): login, add three, reorder, remove, setting, status (no portal in the daemon,
+step 3 / #1232); play and fake-receiver media reads (no receiver owner, step 3 / #1232).
+The daemon contract it expects is `Sandbox.service_env`.

@@ -68,8 +68,9 @@ def test_no_unconditional_visual_timers_and_close_cleans_sources():
     for text in (control, timers):
         assert "GLib.timeout_add(100, self._meter_tick)" not in text
         assert "GLib.timeout_add(500, self._tick)" not in text
-    lifecycle = (Path(__file__).parents[1] / "src/cast_lifecycle.py").read_text()
-    assert 'plan.run("ui_timers", w._stop_ui_timers)' in lifecycle
+    # The ordered close moved into the GTK-free lifecycle_core (#3070); same step.
+    lifecycle = (Path(__file__).parents[1] / "src/lifecycle_core.py").read_text()
+    assert 'plan.run("ui_timers", host._stop_ui_timers)' in lifecycle
 
 
 def test_real_window_timer_callbacks_under_fake_glib_clock():
