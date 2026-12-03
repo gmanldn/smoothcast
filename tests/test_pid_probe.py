@@ -64,3 +64,11 @@ def test_idle_exit_due_keeps_a_server_whose_app_is_alive(monkeypatch):
     monkeypatch.setattr(server, "_session_encoder_alive",
                         lambda root, proc=server.Path("/proc"): False)
     assert not server._idle_exit_due(stopped=False)
+
+
+def test_out_of_range_saved_pid_is_not_alive_and_does_not_kill_the_watchdog(tmp_path):
+    # A corrupt session.json ffmpeg_pid must read as "not running", not raise
+    # OverflowError out of the idle watchdog thread.
+    assert not pid_probe.alive(2 ** 70)
+    (tmp_path / "session.json").write_text('{"ffmpeg_pid": %d}' % 2 ** 70, encoding="utf-8")
+    assert not server._session_encoder_alive(tmp_path)
