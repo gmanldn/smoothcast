@@ -161,3 +161,10 @@ def test_unknown_formats_fail_with_a_clear_error(tmp_path, make, source, message
     make(path)
     with pytest.raises(importers.ImportError_, match=message):
         importers.PARSERS[source](path)
+
+
+def test_plex_oversized_csv_field_is_a_clean_import_error(tmp_path):
+    export = tmp_path / "plex.csv"
+    export.write_text("Title,Year\n" + "a" * 200_000 + ",2000\n", encoding="utf-8")
+    with pytest.raises(importers.ImportError_, match="not a valid Plex CSV"):
+        importers.parse_plex(export)
