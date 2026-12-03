@@ -17,12 +17,18 @@ import install_location
 # Linux /proc is how GUI discovery proves quiescence; a constant so tests do not
 # depend on the host OS having it.
 PROC_MARKER = Path("/proc/self/cmdline")
+MAX_VERSION_BYTES = 64 * 1024
 
 
 def read_version(root: Path) -> tuple[int, int, int] | None:
     try:
-        tree = ast.parse((root / "src" / "version.py").read_text(encoding="utf-8"))
-    except (OSError, ValueError, SyntaxError):
+        with (root / "src" / "version.py").open("rb") as stream:
+            raw = stream.read(MAX_VERSION_BYTES + 1)
+        if len(raw) > MAX_VERSION_BYTES:
+            return None
+        tree = ast.parse(raw.decode("utf-8"))
+    # Hostile nesting makes the parser raise RecursionError/MemoryError.
+    except (OSError, ValueError, SyntaxError, RecursionError, MemoryError):
         return None
     parts = {}
     for node in tree.body:

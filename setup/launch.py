@@ -176,8 +176,12 @@ def media_arguments_from_caller(args: list[str], caller: Path) -> list[str]:
 
 def app_identity() -> tuple[str, str]:
     """Read the application id and D-Bus object path without importing GTK."""
-    source = (ROOT / "src" / "smoothcast_assets" / "__init__.py").read_text(encoding="utf-8")
-    match = re.search(r'^APP_ID\s*=\s*"([^"]+)"', source, re.MULTILINE)
+    try:
+        with (ROOT / "src" / "smoothcast_assets" / "__init__.py").open("rb") as stream:
+            source = stream.read(1 << 20).decode("utf-8")
+    except (OSError, ValueError):  # half-installed or corrupt tree: use the default id
+        source = ""
+    match = re.search(r'^APP_ID\s*=\s*"([A-Za-z0-9_.-]+)"', source, re.MULTILINE)
     app_id = match.group(1) if match else "local.cast-control"
     # GApplication maps dots to path separators and dashes to underscores.
     return app_id, "/" + app_id.replace("-", "_").replace(".", "/")
@@ -445,7 +449,8 @@ def systemd_service_cgroup(pid: int) -> str | None:
     """Identify an enclosing service, excluding the user manager itself."""
     if not sys.platform.startswith("linux"):
         return None
-    for line in Path(f"/proc/{pid}/cgroup").read_text().splitlines():
+    for line in Path(f"/proc/{pid}/cgroup").read_text(
+            encoding="utf-8", errors="replace").splitlines():
         hierarchy, _, group = line.partition("::")
         if hierarchy == "0":
             for part in reversed(group.split("/")):
@@ -478,11 +483,11 @@ def run_managed(root: Path, command: list[str], env: dict[str, str]) -> int:
     except Exception:  # noqa: BLE001 - a corrupt journal is rolled back on recovery
         pass
     ready_dir = None
-    if pending is not None:
-        ready_dir = tempfile.mkdtemp(prefix="smoothcast-activation-")
-        os.chmod(ready_dir, 0o700)
-        env[managed_startup.READY_ENV] = str(Path(ready_dir) / "ready")
     try:
+        if pending is not None:
+            ready_dir = tempfile.mkdtemp(prefix="smoothcast-activation-")
+            os.chmod(ready_dir, 0o700)
+            env[managed_startup.READY_ENV] = str(Path(ready_dir) / "ready")
         if os.name != "nt":
             os.chdir(root)
         try:
