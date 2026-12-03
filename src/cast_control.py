@@ -14,7 +14,6 @@ import os
 from position_tracker import PositionTracker
 import pathlib
 import settings
-from video_settings import VideoSettings
 import sys
 import threading
 import task_runtime
@@ -713,7 +712,7 @@ class CastControlApp(AppLifecycleMixin, jank_ui.JankMonitorMixin,
         sc_core.start(window)
         # Benchmark FFmpeg only after first paint, off GTK and at low priority.
         import low_end_policy
-        low_end_policy.schedule_probe(enabled=VideoSettings.from_config(window.cfg).quality_auto)
+        low_end_policy.schedule_probe(enabled=bool(window.cfg.get("quality_auto", True)))
         self._mpris = mpris.start(window)
         if self._mpris is not None:
             window._sync_ui_timers()
