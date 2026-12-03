@@ -7,10 +7,11 @@ that remains; otherwise keep waiting (the finished file is cast as before).
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 
 MIB = 1024 * 1024
 FLOOR_BYTES = 16 * MIB     # start only with a real head buffered (~16 s at 8 Mbit/s)
-CAP_BYTES = 64 * MIB       # never wait longer than this for a slow link
+CAP_BYTES = 64 * MIB       # relax the safety margin, not the sustainability requirement
 SAFETY = 1.5               # transfer must finish 1.5x faster than playback needs
 UNKNOWN_BITRATE_BPS = 8_000_000  # assume ~8 Mbit/s when duration is unknown
 MIN_RATE_BPS = 1.0
@@ -28,7 +29,7 @@ def decide(received: int, size: int, rate_bps: float | None,
     """*rate_bps* is the smoothed acknowledged upload rate in bytes/s."""
     try:
         received, size = int(received), int(size)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return Decision(False, "invalid")
     if size <= 0 or received < 0:
         return Decision(False, "invalid")
@@ -37,15 +38,23 @@ def decide(received: int, size: int, rate_bps: float | None,
     floor = max(0, min(int(floor), size // 2))
     if received < floor:
         return Decision(False, "below_floor")
-    if received >= max(floor, int(cap)):
-        return Decision(True, "ok")  # bounded wait: the reader blocks if bytes run short
-    if not isinstance(rate_bps, (int, float)) or not rate_bps >= MIN_RATE_BPS:
+    if not _positive_finite(rate_bps) or rate_bps < MIN_RATE_BPS:
         return Decision(False, "no_rate")
-    bitrate = bitrate_bps if isinstance(bitrate_bps, (int, float)) and bitrate_bps > 0 \
-        else UNKNOWN_BITRATE_BPS
-    playback_bps = bitrate / 8.0  # bytes of media consumed per second of playback
-    transfer_s = (size - received) / float(rate_bps)
-    # Playback can run for (received / playback_bps) seconds before it needs more.
-    runway_s = received / playback_bps
-    return (Decision(True, "ok") if transfer_s * SAFETY <= runway_s + (size - received) / playback_bps
-            else Decision(False, "too_slow"))
+    bitrate = bitrate_bps if _positive_finite(bitrate_bps) else UNKNOWN_BITRATE_BPS
+    # At the soft cap reduce the safety margin, but never deliberately admit
+    # a transfer projected to run out of buffered bytes before playback ends.
+    margin = 1.0 if received >= max(floor, int(cap)) else SAFETY
+    # Compare rates using the remaining fraction rather than dividing by a
+    # potentially tiny bitrate or forming enormous absolute time estimates.
+    required_rate = ((size - received) / size) * (bitrate / 8.0) * margin
+    return Decision(rate_bps >= required_rate,
+                    "ok" if rate_bps >= required_rate else "too_slow")
+
+
+def _positive_finite(value: object) -> bool:
+    if type(value) not in (int, float):
+        return False
+    try:
+        return value > 0 and math.isfinite(value)
+    except OverflowError:
+        return False
