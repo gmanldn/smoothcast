@@ -217,3 +217,14 @@ def test_profile_exposes_reported_platform_and_gtk_description():
     ns = {"node_profile": node_profile}
     exec(compile(ast.Module(body=[method], type_ignores=[]), "<mesh describe>", "exec"), ns)
     assert "Platform: Linux" in ns["describe"](p)
+
+
+def test_long_legend_line_is_clipped_but_full_text_kept_in_title():
+    from mesh_diagram import render
+    from node_profile import NodeProfile
+    long = "T" * 300
+    p = NodeProfile("n1", "Host", "This device", "1", "linux", (), (), "", (long,), (), (), (), "h")
+    svg = render([p])
+    assert long in svg                      # full name preserved in <title>
+    assert "T" * 101 not in svg.split("<title>")[0].split("Host → receiver: ")[-1]
+    assert "…" in svg
