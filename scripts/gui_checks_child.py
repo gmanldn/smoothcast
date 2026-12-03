@@ -25,6 +25,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 import accent  # noqa: E402
 import cast_targets  # noqa: E402
+import config_persistence  # noqa: E402
 import castctl  # noqa: E402
 import cast_control  # noqa: E402
 import streamer  # noqa: E402
@@ -34,6 +35,13 @@ from gi.repository import Gio, GLib, Gtk  # noqa: E402
 
 SCENARIO = sys.argv[1] if len(sys.argv) > 1 else ""
 RESULTS: list[tuple[str, bool, str]] = []
+
+
+def flushed() -> None:
+    """Settings are written by a debounced background writer; a check that reads the file
+    must wait for that write rather than race it (flaky under load, #1987)."""
+    if not config_persistence.flush_config():
+        check("settings finished saving within 5s", False, "config writer did not flush")
 
 
 def check(name: str, condition: bool, detail: str = "") -> None:
@@ -290,6 +298,7 @@ def picture_options(app, window) -> None:
     config_file = Path(os.environ["XDG_CONFIG_HOME"]) / "cast-control" / "config.json"
 
     def saved() -> dict:
+        flushed()
         return json.loads(config_file.read_text()) if config_file.exists() else {}
 
     check("both options start off", video_policy.load_flags() == (False, False), repr(video_policy.load_flags()))
@@ -367,6 +376,7 @@ def accent_choice(app, window) -> None:
     config_file = Path(os.environ["XDG_CONFIG_HOME"]) / "cast-control" / "config.json"
 
     def saved() -> dict:
+        flushed()
         return json.loads(config_file.read_text()) if config_file.exists() else {}
 
     # A probe label that takes the accent through the stylesheet: .queue-row.current .queue-title
@@ -488,6 +498,7 @@ def density_choice(app, window) -> None:
     config_file = Path(os.environ["XDG_CONFIG_HOME"]) / "cast-control" / "config.json"
 
     def saved() -> dict:
+        flushed()
         return json.loads(config_file.read_text()) if config_file.exists() else {}
 
     settle, minwidth, find = _narrow_helpers(window)
@@ -616,6 +627,7 @@ def audio_delay_menu(app, window) -> None:
     config_file = Path(os.environ["XDG_CONFIG_HOME"]) / "cast-control" / "config.json"
 
     def saved() -> dict:
+        flushed()
         return json.loads(config_file.read_text()).get("audio_delay_by_file", {}) if config_file.exists() else {}
 
     def press(name: str) -> None:
