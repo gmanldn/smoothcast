@@ -34,12 +34,12 @@ HEADLESS_PROMPTS: dict[str, dict] = {
     "action_stop": {"kind": "web", "equivalent": "local_api stop", "ref": "stop"},
     "action_shortcuts": {"kind": "web", "equivalent": "portal page dialog#shortcutsHelp",
                          "ref": "shortcutsHelp"},
-    "action_custom_speed": {"kind": "auto", "signoff": True,
+    "action_custom_speed": {"kind": "auto", "signoff": False,  # owner-approved
                             "choice": "no speed dialog; keep the configured playback speed (no web speed control exists yet)"},
-    "action_about": {"kind": "auto", "signoff": True,
+    "action_about": {"kind": "auto", "signoff": False,  # owner-approved
                      "choice": "no about dialog; version is reported by `smoothcast --version` and diagnostics"},
-    "close_with_live_cast": {"kind": "auto", "signoff": True,
-                             "choice": "never stop the cast; refuse shutdown with reason live_cast"},
+    "close_with_live_cast": {"kind": "auto", "signoff": False,
+                             "choice": "user close never stops a live cast without consent (refused: live_cast); reason=signal (SIGTERM) cleanly stops it"},
     "close_while_cast_starting": {"kind": "auto", "signoff": False,
                                   "choice": "ask before teardown if the cast could be stopped; else wait for the attempt, then close"},
 }
@@ -107,13 +107,17 @@ def wants_session_stop(session, keep_streaming: bool, bounced: Callable[[], bool
     return not (session.mode in ("direct", "transcode") and bounced())
 
 
-def shutdown(host, ports: ShutdownPorts, view: Optional[ShutdownView] = None) -> bool:
+def shutdown(host, ports: ShutdownPorts, view: Optional[ShutdownView] = None, *,
+             reason: str = "close") -> bool:
     """Run the ordered exit. Returns True when the close must be held (cast starting).
 
     Returns False when finished. If a live cast would be stopped and ``confirm``
     refuses, nothing is torn down and ``host._shutdown_refused`` names why.
     """
     view = view or ShutdownView()
+    signalled = reason == "signal"   # OS shutdown: clean stop, no consent (owner ruling)
+    if signalled:
+        host._stop_consent = True
     session = host.session
     stops_if_live = session is not None and (session.mode == "dlna" or not (
         host.cfg["keep_streaming"]
@@ -167,7 +171,8 @@ def shutdown(host, ports: ShutdownPorts, view: Optional[ShutdownView] = None) ->
     # DLNA's local HTTP server is process-owned; unlike Chromecast's HLS
     # keep-streaming path it cannot survive closing this application.
     session = host.session
-    stop = wants_session_stop(session, bool(host.cfg["keep_streaming"]), ports.bounce_granted)
+    stop = wants_session_stop(
+        session, False if signalled else bool(host.cfg["keep_streaming"]), ports.bounce_granted)
     if stop and session_is_live(session) and not getattr(host, "_stop_consent", False):
         # Policy says stop but nobody agreed (e.g. a bounce grant that did not
         # materialise): never stop a live cast without consent.
