@@ -140,7 +140,7 @@ scripts/ticket_digest.py --next` through a bounded authenticated GitHub read;
 otherwise that field is `None`. The nightly workflow supplies a read-only token
 for it, and a failed fetch is reported as unmeasured, not zero bytes.
 `docs/complexity-baseline.json` is a ratchet: `tests/test_complexity_budget.py`
-fails only on unexplained growth (total +10%, a module +10%, a new module
+fails only on unexplained growth (total +25%, a module +25%, a new module
 over 1,200 lines). If growth is justified, refresh with `--write-baseline` and
 say why in the commit message. Prefer extending or deleting code over adding a
 module; see the strategy in #511.
