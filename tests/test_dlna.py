@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from http.client import HTTPConnection
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -1028,6 +1029,28 @@ class DlnaPreparedReuseTests(unittest.TestCase):
         remaining = self.published()
         self.assertEqual(len(remaining), 2)
         self.assertIn(Path(newest), remaining)
+
+    def test_cache_byte_bound_follows_the_configured_cap(self):
+        mb = 1024 * 1024
+        with mock.patch.object(dlna.cache_policy, "configured_cap_mb", return_value=2):
+            self.assertEqual(dlna.prepared_cache_byte_cap(), 2 * mb)
+        with mock.patch.object(dlna.cache_policy, "configured_cap_mb", return_value=0):
+            self.assertEqual(dlna.prepared_cache_byte_cap(), dlna.MAX_PREPARED_CACHE_BYTES)
+        with mock.patch.object(dlna.cache_policy, "configured_cap_mb", return_value=10**6):
+            self.assertEqual(dlna.prepared_cache_byte_cap(), dlna.MAX_PREPARED_CACHE_BYTES)
+
+    def test_prune_respects_a_small_configured_cap(self):
+        root = self.cache
+        root.mkdir(parents=True, exist_ok=True)
+        mb = 1024 * 1024
+        old, new = root / ("a" * 8 + ".mp4"), root / ("b" * 8 + ".mp4")
+        for index, path in enumerate((old, new)):
+            path.write_bytes(b"x" * mb)
+            os.utime(path, (1000 + index, 1000 + index))
+        with mock.patch.object(dlna.cache_policy, "configured_cap_mb", return_value=1):
+            dlna.prune_prepared_cache(root, keep=new)
+        self.assertFalse(old.exists())
+        self.assertTrue(new.exists())
 
 
 class DlnaSessionReplayTests(unittest.TestCase):
