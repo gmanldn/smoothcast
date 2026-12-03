@@ -512,3 +512,24 @@ def test_raising_datagram_handler_does_not_forfeit_the_rest_of_the_read_turn():
     finally:
         transport.close()
         loop.stop()
+
+
+def test_transport_on_a_stopped_loop_refuses_without_leaking_its_sockets(monkeypatch):
+    loop = mesh_udp.MeshLoop("smoothcast-udp-stopped")
+    loop.start()
+    loop.stop()
+    made = []
+    real = socket.socket
+
+    class Tracked(real):
+        pass
+
+    def factory(*args, **kwargs):
+        sock = Tracked(*args, **kwargs)
+        made.append(sock)
+        return sock
+
+    monkeypatch.setattr(mesh_udp.socket, "socket", factory)
+    with pytest.raises((OSError, ValueError, KeyError)):
+        mesh_udp.UdpTransport(loop, "127.0.0.1", 0, multicast=False)
+    assert made and all(sock.fileno() == -1 for sock in made)

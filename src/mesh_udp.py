@@ -390,10 +390,18 @@ class UdpTransport:
         except OSError:
             self._close_sockets()
             raise
-        self._loop.add_reader(self._unicast, lambda: self._read(self._unicast, False))
-        if self._group_sock is not None:
-            gsock = self._group_sock
-            self._loop.add_reader(gsock, lambda: self._read(gsock, True))
+        try:
+            self._loop.add_reader(self._unicast, lambda: self._read(self._unicast, False))
+            if self._group_sock is not None:
+                gsock = self._group_sock
+                self._loop.add_reader(gsock, lambda: self._read(gsock, True))
+        except (OSError, ValueError, KeyError):
+            # A stopped loop generation has a closed selector: do not leak the
+            # bound sockets (port stays held) when registration is refused.
+            self.closed = True
+            self._loop.remove_reader(self._unicast)
+            self._close_sockets()
+            raise
 
     def _setup_multicast(self) -> None:
         iface = socket.inet_aton(self._ip)
