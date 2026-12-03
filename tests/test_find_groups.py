@@ -30,3 +30,9 @@ def test_room_page_groups_results_by_kind_and_labels_unmeasured_seeds():
     html = portal._HTML
     assert "find-group-head" in html and "Seeds not measured" in html
     assert 'groups[result.kind]||groups.other' in html and "Add to queue" in html
+
+
+def test_search_results_use_compact_single_column_rows():
+    html = portal._HTML
+    assert "#findPanel #youtubeResults,#findPanel #magnetResults{grid-template-columns:1fr" in html
+    assert 'add.textContent="Add to queue"' in html

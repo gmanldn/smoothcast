@@ -2198,6 +2198,13 @@ main{max-width:1120px;padding:clamp(12px,3vw,28px)}
 #findPanel .find-list .queue-actions{justify-content:flex-start}
 #findPanel .find-list .queue-actions button{min-height:44px;padding:8px 12px;width:100%}
 #findPanel .find-list .field-hint:empty{display:none}
+#findPanel #youtubeResults,#findPanel #magnetResults{grid-template-columns:1fr;gap:0;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+#findPanel #youtubeResults .queue-item,#findPanel #magnetResults .queue-item{flex-direction:row;align-items:center;justify-content:space-between;gap:12px;border:0;border-radius:0;border-top:1px solid var(--line);padding:8px 12px}
+#findPanel #youtubeResults .queue-item:first-child,#findPanel #magnetResults>:first-child{border-top:0}
+#findPanel #youtubeResults .queue-item>div:first-child,#findPanel #magnetResults .queue-item>div:first-child{min-width:0;flex:1}
+#findPanel #youtubeResults .queue-actions,#findPanel #magnetResults .queue-actions{flex:0 0 auto;flex-wrap:nowrap}
+#findPanel #youtubeResults .queue-actions button,#findPanel #magnetResults .queue-actions button{width:auto;min-height:40px;white-space:nowrap}
+@media(max-width:520px){#findPanel #youtubeResults .queue-item,#findPanel #magnetResults .queue-item{flex-wrap:wrap}#findPanel #youtubeResults .queue-actions,#findPanel #magnetResults .queue-actions{width:100%}}
 #findPanel .find-list .find-group-head{grid-column:1/-1;list-style:none;margin:8px 0 0;font-weight:700;font-size:.9rem;letter-spacing:.02em;color:var(--muted)}
 #findPanel .find-availability{font-weight:650}
 #findPanel #youtubeResultsPanel{box-shadow:none;margin-top:12px}
@@ -5918,7 +5925,7 @@ function syncMediaSession(s){
         meta.textContent=[result.channel,Number.isFinite(result.duration)&&result.duration>0?clock(result.duration):""].filter(Boolean).join(" · ");
         info.append(title,meta);
         const actions=document.createElement("div");actions.className="queue-actions";
-        const add=document.createElement("button");add.className="tiny";add.type="button";add.textContent="Add to Up Next";
+        const add=document.createElement("button");add.className="tiny";add.type="button";add.textContent="Add to queue";
         add.setAttribute("aria-label","Add "+title.textContent+" to Up Next");
         const request_id="yt-"+Date.now()+"-"+Math.random().toString(36).slice(2);
         add.addEventListener("click",async()=>{
