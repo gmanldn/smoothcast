@@ -13,6 +13,7 @@ import socket
 import subprocess
 import tempfile
 import time
+import uuid
 
 from check_pr_identity import validate
 from ship_patch import MARKER, VERSION_PATH, shipment_source
@@ -26,7 +27,8 @@ FIELDS = "number,headRefName,headRefOid,baseRefName,isCrossRepository,isDraft,st
 
 
 LEASE_REF = "refs/sc-integration/lease"
-LEASE_TTL = 120          # seconds a silent holder keeps the lease; renewed every sweep
+LEASE_TTL = 120          # seconds a silent holder keeps the lease
+LEASE_REUSE_MARGIN = 90  # two 45-second remote command budgets; includes clock-skew margin
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 MIN_AVAILABLE_MIB = 768  # below this free memory the sweep is skipped, not started
 MAX_LOAD_PER_CPU = 1.5
@@ -347,6 +349,12 @@ def lease_acquire(holder, now=None, ttl=LEASE_TTL):
     now = time.time() if live_clock else now
     if data and data["holder"] != holder and data["expires"] > now:
         return False
+    # Ownership is read from the remote ref on every guard. Avoid a new
+    # commit and CAS push while the same process has ample lease remaining.
+    # Never reuse a cached read, another process's lease, or an expired lease.
+    if (old and data and data["holder"] == holder
+            and data["expires"] - now >= LEASE_REUSE_MARGIN):
+        return True
     new = _lease_commit(holder, now + ttl)
     expect = old or ""
     try:
@@ -370,7 +378,7 @@ def lease_release(holder, now=None):
 
 
 def holder_name():
-    return f"{socket.gethostname()}:{os.getpid()}"
+    return f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex}"
 
 
 @contextmanager
