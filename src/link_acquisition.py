@@ -1043,7 +1043,7 @@ class CommandProvider:
                 watch = lambda: frontier(*torrent_frontier.read_playable(  # noqa: E731
                     control, selected.offset, selected.size, TAIL_PROBE_BYTES))
             self._run(tool, bt_download_args(common, payload, selected.index, str(clean)),
-                      directory, cancelled, progress, deadline, watch)
+                      directory, cancelled, progress, deadline, **({"watch": watch} if watch else {}))
             path = _safe_media(payload, payload / selected.relative)
             book.record_use([u for u in ranked if u not in policy["trackers"]], success=True)
             if path.stat().st_size != selected.size:
