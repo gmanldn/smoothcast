@@ -267,7 +267,7 @@
   "operation_state.py": 13,
   "owner_loop.py": 168,
   "panel_ui.py": 422,
-  "participant_panel.py": 80,
+  "participant_panel.py": 113,
   "paths.py": 99,
   "peer_discovery.py": 230,
   "peer_discovery_ui.py": 64,
