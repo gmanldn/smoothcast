@@ -135,3 +135,10 @@ def test_favourites_menu_and_open_action_share_the_filtered_list():
     src = (pathlib.Path(__file__).resolve().parents[1] / "src" / "cast_ui.py").read_text(encoding="utf-8")
     assert 'self.cfg["favourites"][:16]' not in src
     assert 'if self.cfg["favourites"]:' not in src
+
+
+def test_verify_updates_is_a_strict_opt_in_boolean():
+    assert st.UpdateSettings.from_config({}).verify_updates is False
+    for bad in ("true", 1, None, [True]):
+        assert st.UpdateSettings.from_config({"verify_updates": bad}).verify_updates is False
+    assert st.UpdateSettings.from_config({"verify_updates": True}).verify_updates is True
