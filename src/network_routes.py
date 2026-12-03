@@ -179,6 +179,23 @@ def route_source6(
     return host.strip("[]"), None
 
 
+def route_source_for(
+    receiver: str, *, socket_factory=socket.socket,
+) -> tuple[str | None, str | None]:
+    """Source address from the real route, picking the family of *receiver* (#210).
+
+    IPv6 literals use the IPv6 route (global/ULA only); anything else uses IPv4.
+    """
+    text = str(receiver or "").strip().strip("[]")
+    try:
+        is_v6 = ipaddress.ip_address(text.split("%", 1)[0]).version == 6
+    except ValueError:
+        is_v6 = False
+    if is_v6:
+        return route_source6(text, socket_factory=socket_factory)
+    return route_source(receiver, socket_factory=socket_factory)
+
+
 def interface_name(
     receiver: str, source: str | None, *,
     os_name: str, run=subprocess.run,
