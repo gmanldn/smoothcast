@@ -14,11 +14,20 @@ def test_burst_needs_a_verified_ffmpeg_6_1(monkeypatch):
     assert ffmpeg_compat.initial_burst_args() == ["-readrate_initial_burst", "10"]
 
 
-def test_guest_uploads_never_burst(monkeypatch, tmp_path):
+def test_arriving_guest_uploads_never_burst_but_finished_ones_do(monkeypatch, tmp_path):
+    # #686 keeps a growing upload behind -readrate; #2389: a finished upload
+    # in the same folder is an ordinary file and gets the start-up burst.
+    import growing_http
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
     monkeypatch.setattr(streamer.paths, "config_dir", lambda: tmp_path / "config")
-    upload = tmp_path / streamer.paths.APP_DIR / "portal-uploads" / "a.mkv"
-    assert streamer._may_still_be_arriving(upload) is True
+    uploads = tmp_path / streamer.paths.APP_DIR / "portal-uploads"
+    assert streamer._may_still_be_arriving(uploads / "a.partial") is True
+    assert streamer._may_still_be_arriving(uploads / "a.mkv") is False
+    assert growing_http.register(uploads / "b.mkv", object())
+    try:
+        assert streamer._may_still_be_arriving(uploads / "b.mkv") is True
+    finally:
+        growing_http.unregister(uploads / "b.mkv")
     assert streamer._may_still_be_arriving(tmp_path / "Films" / "a.mkv") is False
 
 
@@ -33,6 +42,7 @@ def test_configured_guest_uploads_never_burst(monkeypatch, tmp_path):
         json.dumps({"storage_folder": str(requested)}), encoding="utf-8",
     )
 
-    upload = requested / "smoothcast-storage" / "portal-uploads" / "a.mkv"
+    upload = requested / "smoothcast-storage" / "portal-uploads" / "a.partial"
     assert streamer._may_still_be_arriving(upload) is True
+    assert streamer._may_still_be_arriving(upload.with_suffix(".mkv")) is False
     assert streamer._may_still_be_arriving(tmp_path / "Films" / "a.mkv") is False

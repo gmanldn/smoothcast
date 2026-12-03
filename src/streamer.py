@@ -788,9 +788,14 @@ def _may_still_be_arriving(path: pathlib.Path) -> bool:
     root = ((selected if selected is not None else pathlib.Path(cache) / paths.APP_DIR)
             / "portal-uploads")
     try:
-        return pathlib.Path(path).resolve().is_relative_to(root.resolve())
+        inside = pathlib.Path(path).resolve().is_relative_to(root.resolve())
     except (OSError, ValueError, RuntimeError):
         return True
+    if not inside:
+        return False
+    # Only the staging file (early cast) or a still-registered arriving source
+    # can grow; a finished upload bursts like any library file (#2389).
+    return pathlib.Path(path).suffix.lower() == ".partial" or growing_http.is_arriving(path)
 
 
 def require_compatible_ffmpeg() -> tuple[int, int]:
