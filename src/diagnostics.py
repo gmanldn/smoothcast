@@ -217,6 +217,15 @@ def _clean_receiver(receiver: object, home: str) -> dict:
     return clean
 
 
+_ENTRY_START = re.compile(r"^(?:\d{4}-\d\d-\d\dT|\{)")
+
+
+def error_code_counts(lines: list[str]) -> dict[str, int]:
+    """Entries per stable error code; traceback continuation lines are skipped."""
+    import error_log as _error_log
+    return _error_log.group_by_code([ln for ln in lines if _ENTRY_START.match(ln)])
+
+
 def collect(*, error_log=None, activity=None, config=None, home=None, server_log=None,
             receiver=None, reliability=None, receiver_learning=None) -> dict:
     """Assemble the redacted diagnostic document over known-safe inputs."""
@@ -232,6 +241,7 @@ def collect(*, error_log=None, activity=None, config=None, home=None, server_log
                    Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config"))
     learning_path = (Path(receiver_learning) if receiver_learning is not None else
                      config_home / paths.APP_DIR / receiver_memory.STATE_NAME)
+    error_lines = _tail(error_log, MAX_ERROR_LINES)
     payload: dict = {
         "smoothcast": {"version": __version__, "label": label()},
         "generated": int(time.time()),
@@ -239,8 +249,9 @@ def collect(*, error_log=None, activity=None, config=None, home=None, server_log
         "platform": redact(platform.platform(), home=home_value),
         "machine": platform.machine(),
         "tools": {},
-        "errors": [redact(line, home=home_value)
-                   for line in _tail(error_log, MAX_ERROR_LINES)],
+        "errors": [redact(line, home=home_value) for line in error_lines],
+        # Counts per stable [code:X] tag; uncoded entries stay visible (#694).
+        "error_groups": error_code_counts(error_lines),
         "activity": [redact(line, home=home_value)
                      for line in _tail(activity, MAX_ACTIVITY_LINES)],
         # HLS server errors (bad requests, bind failures, crashes), redacted.

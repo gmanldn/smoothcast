@@ -68,6 +68,13 @@ class CollectTests(unittest.TestCase):
         self.assertNotIn("10.0.0.", blob)
         self.assertIn("[ip]", blob)  # addresses were masked, not left raw
 
+    def test_groups_error_log_entries_by_code(self):
+        lines = ["2026-01-02T03:04:05  [code:E_A] boom", "Traceback (most recent call last):",
+                 "2026-01-02T03:04:06  [code:E_A] again", "2026-01-02T03:04:07  plain"]
+        with mock.patch.object(diagnostics, "tool_version", return_value=""):
+            payload = diagnostics.collect(error_log=lines)
+        self.assertEqual(payload["error_groups"], {"E_A": 2, "uncoded": 1})
+
     def test_reports_missing_error_log_without_failing(self):
         with mock.patch.object(diagnostics, "tool_version", return_value=""):
             payload = diagnostics.collect(error_log=Path("/does/not/exist/errors.log"))
