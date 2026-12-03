@@ -1324,6 +1324,26 @@ def cmd_heartbeat(a: argparse.Namespace) -> int:
     return 1
 
 
+def coordinator_live(now: float | None = None) -> bool:
+    """True while some machine holds an unexpired integration lease (#2313).
+
+    Ship then hands the source-only PR to the serial coordinator automatically, so agents
+    stop racing on src/version.py. With no live coordinator, ordinary shipping continues;
+    SC_INTEGRATION_QUEUE=0 forces the classic path and =1 forces the queue.
+    """
+    try:
+        probe = agent_network.remote_command(
+            ["fetch", "--no-tags", "origin", "+refs/sc-integration/lease:refs/sc-integration/seen"], cwd=ROOT)
+        if probe.returncode:
+            return False
+        body = subprocess.run(["git", "show", "-s", "--format=%B", "refs/sc-integration/seen"], cwd=ROOT,
+                              capture_output=True, text=True, timeout=15).stdout
+        expires = int(json.loads(body)["expires"])
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        return False
+    return expires > (time.time() if now is None else now)
+
+
 def local_agent_ids() -> set[str]:
     """Every agent identity created on this machine's checkout (one per ticket worktree)."""
     ids: set[str] = set()
@@ -2501,7 +2521,8 @@ def cmd_ship(a: argparse.Namespace) -> int:
         if a.dry_run:
             print(f"dry run ok: {len(changed)} files, rebased={rebased}")
             return 0
-        if getattr(a, "queue", False) or os.environ.get("SC_INTEGRATION_QUEUE") == "1":
+        if (getattr(a, "queue", False) or os.environ.get("SC_INTEGRATION_QUEUE") == "1"
+                or (os.environ.get("SC_INTEGRATION_QUEUE") != "0" and coordinator_live())):
             receipt = {"queued": True, "sha": git("rev-parse", "HEAD").strip(),
                        "remote_sha": remote_branch_sha, "files": changed,
                        "verification": shipment_verification(a.skip_checks, checks_run, unverified_checks),
