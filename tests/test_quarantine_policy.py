@@ -42,7 +42,10 @@ def test_live_entry_excuses_only_its_own_test(monkeypatch, tmp_path):
 
 
 def test_entry_expiring_today_is_still_live(monkeypatch, tmp_path):
-    _root_with(tmp_path, monkeypatch, {"tests/a.py::t": _entry(expires=TODAY.isoformat())})
+    # Read the date here, not at import: the suite runs for minutes and a run that crosses
+    # midnight would compare yesterday's import-time TODAY with agent.py's current date.
+    today = datetime.date.today().isoformat()
+    _root_with(tmp_path, monkeypatch, {"tests/a.py::t": _entry(expires=today)})
     assert agent.unquarantined(["tests/a.py::t"]) == []
 
 
