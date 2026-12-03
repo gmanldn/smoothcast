@@ -44,6 +44,17 @@ class BenchmarkTests(unittest.TestCase):
         for args in (([], 30.0), ([float("nan")], 30.0), ([True], 30.0), ([30], 0), ([30], None)):
             self.assertFalse(benchmark.gate_regression(*args)["ok"])
 
+    def test_committed_baseline_drives_gate_regression(self):
+        import json
+        base = json.loads((ROOT / "docs/reliability-baseline-ubuntu-24.04.json").read_text())
+        ms = base["median_playing_ms"]
+        self.assertGreater(ms, 0)
+        ok = benchmark.gate_regression([ms, ms * 1.05, ms * 0.9], ms, 0.10, higher_is_better=False)
+        self.assertTrue(ok["ok"], ok)
+        bad = benchmark.gate_regression([ms * 1.5] * 3, ms, 0.10, higher_is_better=False)
+        self.assertFalse(bad["ok"], bad)
+        self.assertFalse(benchmark.gate_regression([], ms, 0.10, higher_is_better=False)["ok"])
+
     def test_probe_command_is_bounded_and_synthetic(self):
         command = benchmark.probe_command(seconds=3, height=720)
         self.assertEqual(command[0], "ffmpeg")
