@@ -496,3 +496,45 @@ def test_zero_budget_shutdown_ignores_completed_futures():
     assert future is not None
     future.result(2)
     assert rt.shutdown(budget=0.0)
+
+
+def test_shutdown_under_load_cancels_every_scope_within_budget():
+    """Window close: many running + queued tasks across scopes all end inside the budget."""
+    baseline = {t.ident for t in threading.enumerate()}
+    rt = tr.Runtime(limits={"network": 2, "disk": 2})
+    started, delivered, ran = threading.Event(), [], []
+    lock = threading.Lock()
+
+    def cooperative(scope):
+        with lock:
+            ran.append(1)
+        started.set()
+        while not scope.wait(0.05):  # wakes at once on cancel
+            pass
+        raise tr.Cancelled()
+
+    scopes = [rt.scope(deadline=30) for _ in range(10)]
+    futures = [rt.submit(cls, scope, cooperative, lambda r, e: delivered.append((r, e)))
+               for scope in scopes for cls in ("network", "disk") for _ in range(10)]
+    daemon_scope = rt.scope()
+    rt.spawn_daemon("loop", daemon_scope, lambda s: [None for _ in iter(lambda: s.wait(0.05), True)])
+    assert all(f is not None for f in futures)
+    assert started.wait(1)
+
+    t0 = time.monotonic()
+    assert rt.shutdown(budget=1.0)
+    assert time.monotonic() - t0 < 1.0
+    assert rt.last_shutdown_overdue == ()
+    assert all(s.cancelled for s in scopes) and daemon_scope.cancelled
+    assert all(f.done() for f in futures)
+    assert len(ran) <= 4  # queued work never started
+    assert rt.submit("network", rt.scope(), cooperative) is None
+    assert delivered == []  # nothing reaches the closed window
+
+    end = time.monotonic() + 1.0
+    while time.monotonic() < end and any(
+            t.ident not in baseline and t.is_alive() and t.name.startswith("sc-")
+            for t in threading.enumerate()):
+        time.sleep(0.01)
+    assert not [t.name for t in threading.enumerate()
+                if t.ident not in baseline and t.is_alive() and t.name.startswith("sc-")]
