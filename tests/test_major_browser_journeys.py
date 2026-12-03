@@ -336,3 +336,26 @@ def test_guest_upload_to_up_next_reaches_the_host_and_every_guest():
             ben.assert_clean()
     finally:
         room.close()
+
+
+def test_searching_for_something_missing_says_so_and_clearing_resets_find():
+    room = Room(TRACKS[:1])
+    room.server.library_search_stream = lambda text, limit: iter(
+        [("results", {"groups": [], "pending_origins": []}), ("done", {})])
+    try:
+        with chromium() as browser:
+            ann = Guest(browser, room, "Ann", (390, 844))
+            ann.open("findPanel")
+            ann.page.locator("#findEmpty").wait_for(state="visible")
+            ann.page.locator("#findInput").fill("zzz-no-such-title")
+            ann.page.locator("#findSubmit").click()
+            status = ann.page.locator("#findStatus")
+            status.filter(has_text="No shared library matches").wait_for(timeout=8000)
+            assert ann.page.locator("#findResults > *").count() == 0
+            ann.page.locator("#findClear").click()
+            ann.page.locator("#findEmpty").wait_for(state="visible")
+            assert ann.page.locator("#findInput").input_value() == ""
+            assert room.app.queue == TRACKS[:1], "searching must not edit Up Next"
+            ann.assert_clean()
+    finally:
+        room.close()
