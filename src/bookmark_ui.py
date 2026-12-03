@@ -4,12 +4,14 @@ from __future__ import annotations
 import pathlib
 import time
 
-from gi.repository import Adw, Gio, GLib, Gtk
+from gi_lazy import Adw, Gio, GLib, Gtk  # desktop-only namespaces, loaded on first use (#961)
 
 import bookmarks
 import fingerprint
 import watch_history
-from cast_widgets import Async, fmt_time, save_config
+from ui_async import Async
+from castctl import fmt_time
+from config_persistence import save_config
 from settings import TrackSettings
 
 

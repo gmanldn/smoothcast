@@ -2,16 +2,12 @@
 """Load and save the shared queue as an .m3u playlist."""
 from __future__ import annotations
 
-import gi
-
-gi.require_version("Gtk", "4.0")
-
-from gi.repository import Gio, GLib, Gtk
+from gi_lazy import Gio, GLib, Gtk  # desktop-only namespaces, loaded on first use (#961)
 import pathlib
 
 import playlist_control
 
-from cast_widgets import Async
+from ui_async import Async
 
 
 class PlaylistController:

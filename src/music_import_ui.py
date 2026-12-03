@@ -4,15 +4,12 @@ from __future__ import annotations
 import threading
 from pathlib import Path
 
-import gi
-gi.require_version("Gtk", "4.0")
-gi.require_version("Adw", "1")
-from gi.repository import Adw, Gdk, Gio, GLib, Gtk
+from gi_lazy import Adw, Gdk, Gio, GLib, Gtk  # desktop-only namespaces, loaded on first use (#961)
 
 import music_import
 import streamer
 
-from cast_widgets import Async
+from ui_async import Async
 
 
 class MusicImportController:

@@ -35,21 +35,21 @@ SRC = Path(__file__).resolve().parents[1] / "src"
 
 # Shrink-only. Remove a name when its module stops needing GTK at import time.
 GTK_DEPENDENT = frozenset({
-    "bookmark_ui", "cast_control", "cast_ui", "cast_widgets", "find_ui", "library_folders_ui",
-    "music_import_ui", "network_activity_ui", "panel_ui", "picture_check", "playlist_ui",
-    "preferences_diagnose_ui", "preferences_picture_ui", "preferences_room_ui",
-    "preferences_tracks_ui", "preferences_ui", "queue_row_ui",
+    "cast_control", "cast_ui", "cast_widgets", "find_ui", "panel_ui", "preferences_ui",
+    "queue_row_ui",
 })
 
 # Shrink-only. Every module that still calls GTK at some point (see docstring).
 GTK_RUNTIME = GTK_DEPENDENT | frozenset({
-    "cast_app_lifecycle", "cast_av", "cast_discovery", "cast_lifecycle_actions", "cast_portal",
-    "cast_portal_host", "cast_portal_room", "cast_queue", "cast_remote_url",
-    "cast_settings", "cast_subtitle_files", "cli", "error_banner_ui",
-    "gui_link_add", "idle_chrome", "interaction_benchmark", "jank_ui", "mesh_heartbeat_ui",
-    "mesh_ui", "mpris", "peer_discovery_ui", "portal_dispatch", "portal_upload_recovery",
-    "preferences_link_ui", "preferences_update_ui", "queue_selection", "selftest_hold", "text_fit",
-    "update_button",
+    "bookmark_ui", "cast_app_lifecycle", "cast_av", "cast_discovery", "cast_lifecycle_actions",
+    "cast_portal", "cast_portal_host", "cast_portal_room", "cast_queue", "cast_remote_url",
+    "cast_settings", "cast_subtitle_files", "cli", "error_banner_ui", "gui_link_add",
+    "idle_chrome", "interaction_benchmark", "jank_ui", "library_folders_ui", "mesh_heartbeat_ui",
+    "mesh_ui", "mpris", "music_import_ui", "network_activity_ui", "peer_discovery_ui",
+    "picture_check", "playlist_ui", "portal_dispatch", "portal_upload_recovery",
+    "preferences_diagnose_ui", "preferences_link_ui", "preferences_picture_ui",
+    "preferences_room_ui", "preferences_tracks_ui", "preferences_update_ui", "queue_selection",
+    "selftest_hold", "text_fit", "update_button",
 })
 
 # Grow-only. The headless service path; none of these may need GTK.
@@ -163,6 +163,19 @@ def test_gi_free_controllers_import_with_gi_blocked():
     result = _import_with_gi_blocked(GI_FREE_CONTROLLERS)
     assert result.returncode == 0, result.stderr[-2000:]
 
+
+
+def test_every_gi_lazy_module_outside_gtk_dependent_really_imports_without_gtk():
+    """The static model cannot see a gi_lazy name used at import time (a widget base class,
+    a decorator, a default argument); only a real import with gi blocked proves it (#961)."""
+    lazy = sorted(path.stem for path in SRC.glob("*.py")
+                  if path.stem != "gi_lazy" and path.stem not in GTK_DEPENDENT
+                  and "from gi_lazy import" in path.read_text(encoding="utf-8"))
+    assert lazy
+    result = _import_with_gi_blocked(lazy)
+    assert result.returncode == 0, (
+        "a module left GTK_DEPENDENT through gi_lazy but still needs GTK to import; "
+        "keep it in GTK_DEPENDENT:\n" + result.stderr[-2000:])
 
 def test_queue_checkpoint_path_matches_the_desktop_owner():
     import pytest

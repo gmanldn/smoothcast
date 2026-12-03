@@ -5,8 +5,8 @@ import time
 
 import castctl
 import network_activity
-from cast_widgets import Async
-from gi.repository import Gtk
+from ui_async import Async
+from gi_lazy import Gtk  # desktop-only namespaces, loaded on first use (#961)
 
 
 class NetworkActivityController:

@@ -1,15 +1,10 @@
 """Preferences > Library page: choose, label and share media folders (#407)."""
 from __future__ import annotations
 
-import gi
-
-gi.require_version("Gtk", "4.0")
-gi.require_version("Adw", "1")
-
-from gi.repository import Adw, Gtk
+from gi_lazy import Adw, Gtk  # desktop-only namespaces, loaded on first use (#961)
 
 import library_folders
-from cast_widgets import save_config
+from config_persistence import save_config
 
 KIND_LABELS = ("Auto", "Films & TV", "Music", "Photos & home video")
 
