@@ -206,6 +206,9 @@
             "maxItems": 8,
             "type": "array"
           },
+          "use_harvested_trackers": {
+            "type": "boolean"
+          },
           "webtorrent": {
             "type": "boolean"
           }

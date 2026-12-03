@@ -469,6 +469,7 @@ py-modules = [
     "thumb_strip",
     "tone_knobs",
     "track_choices",
+    "tracker_book",
     "transfer_metrics",
     "transfer_progress",
     "transfer_session",

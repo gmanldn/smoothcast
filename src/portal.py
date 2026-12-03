@@ -68,6 +68,7 @@ import portal_screens_http
 import portal_uploads
 import link_acquisition
 import magnet_sources
+import tracker_book
 import shortcut_map
 import version
 
@@ -1630,7 +1631,14 @@ class _Handler(BaseHTTPRequestHandler):
             return portal_room_access.respond(self, body)
         if handler_name == "magnet_settings_update":
             try:
-                magnet_sources.Policy().save(body)
+                body = dict(body) if isinstance(body, dict) else body
+                harvested = body.pop("use_harvested_trackers", None) if isinstance(body, dict) else None
+                clean = magnet_sources.validate_policy(body)
+                if harvested is not None and type(harvested) is not bool:
+                    raise ValueError("Harvested trackers must be on or off.")
+                magnet_sources.Policy().save(clean)
+                if harvested is not None and not tracker_book.Book().set_enabled(harvested):
+                    raise OSError("tracker book")
             except ValueError as exc:
                 return self._error(400, str(exc))
             except OSError:
@@ -4193,6 +4201,8 @@ function renderMagnetSettings(data){
   $("magnetSettingDht").checked=policy.dht;
   $("magnetSettingLimit").value=String(policy.result_limit);
   $("magnetSettingTrackers").value=policy.trackers.join("\n");
+  if(data.tracker_book){$("magnetSettingHarvested").checked=data.tracker_book.enabled;
+    $("magnetBookStatus").textContent=data.tracker_book.count+" of "+data.tracker_book.capacity+" public trackers kept, refreshed daily from published lists and ranked by uptime and use. The best "+data.tracker_book.active_limit+" are tried in order for new downloads after yours. Each tracker learns your IP and the selected infohash."}
   renderMagnetHealth(health);
 }
 function renderMagnetHealth(health){
@@ -4233,7 +4243,8 @@ $("magnetSettingsForm").addEventListener("submit",async event=>{
   save.disabled=true;status.textContent="Saving magnet settings…";
   const policy={archive:$("magnetSettingArchive").checked,webtorrent:$("magnetSettingWebtorrent").checked,
     dht:$("magnetSettingDht").checked,result_limit:Number($("magnetSettingLimit").value),
-    trackers:$("magnetSettingTrackers").value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean)};
+    trackers:$("magnetSettingTrackers").value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean),
+    use_harvested_trackers:$("magnetSettingHarvested").checked};
   try{
     const data=await post("/api/settings/magnets",policy);
     if(session===csrf&&lastRoom?.can_rename===true){renderMagnetSettings(data);status.textContent="Saved. Applies to new searches and acquisitions on this computer."}

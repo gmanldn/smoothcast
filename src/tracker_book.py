@@ -1,0 +1,309 @@
+"""Managed, ranked book of public BitTorrent announce trackers (#2270).
+
+Candidates come only from the fixed ``SOURCES`` registry of published tracker
+lists, fetched through the qualified egress launcher. Every harvested line is
+untrusted input: it must pass ``canonical`` before it is stored or ever reaches
+a worker's argv. Trackers widen peer discovery for a chosen authorised magnet;
+they are not title search, a licence or a seed observation.
+"""
+from __future__ import annotations
+
+import ipaddress
+import math
+import re
+import threading
+import time
+from pathlib import Path
+from urllib.parse import urlsplit
+
+import paths
+from store import Store
+
+MAX_BOOK = 100            # trackers kept at all times
+MAX_ACTIVE = 40           # trackers handed to one worker; each learns the infohash and IP
+MAX_LIST_BYTES = 256 * 1024
+REFRESH_SECONDS = 24 * 3600
+RETRY_SECONDS = 3600      # after a failed refresh
+STALE_SECONDS = 14 * 86400
+MAX_FAILURES = 8
+MAX_BACKOFF = 6 * 3600
+
+# name -> (https URL, weight). Weight rewards upstream liveness measurement.
+SOURCES = {
+    "newtrackon-stable": ("https://newtrackon.com/api/stable", 3.0),
+    "ngosang-best": ("https://raw.githubusercontent.com/ngosang/trackerslist/master/trackers_best.txt", 2.0),
+    "ngosang-all": ("https://raw.githubusercontent.com/ngosang/trackerslist/master/trackers_all.txt", 1.0),
+}
+_MAX_WEIGHT = sum(w for _, w in SOURCES.values())
+_HOST = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\Z", re.ASCII)
+_PATH = re.compile(r"/[A-Za-z0-9._/-]{0,64}\Z", re.ASCII)
+_PRIVATE_SUFFIX = (".local", ".localhost", ".internal", ".lan", ".home", ".onion", ".i2p")
+_SCHEMES = {"http": 80, "https": 443, "udp": None}
+
+
+def canonical(item: object) -> str | None:
+    """Return a safe canonical announce URL, or None. Never raises, no DNS lookup."""
+    if (not isinstance(item, str) or not 1 <= len(item) <= 256
+            or any(ord(c) <= 32 or ord(c) >= 127 for c in item)
+            or any(c in item for c in (",", "\\", "%", "@", "?", "#", "[", "]"))):
+        return None
+    try:
+        url = urlsplit(item)
+        host = (url.hostname or "").lower()
+        port = url.port
+    except ValueError:
+        return None
+    if url.scheme not in _SCHEMES or url.username or url.password or url.query or url.fragment:
+        return None
+    if not host:
+        return None
+    if _HOST.fullmatch(host):
+        if host.endswith(_PRIVATE_SUFFIX):
+            return None
+    else:
+        try:
+            address = ipaddress.IPv4Address(host)
+        except ValueError:
+            return None
+        if not address.is_global:
+            return None
+    default = _SCHEMES[url.scheme]
+    if port is None:
+        if default is None:
+            return None  # a UDP tracker needs an explicit port
+        port = default
+    if not 1 <= port <= 65535:
+        return None
+    path = url.path or ("/announce" if url.scheme == "udp" else "")
+    if url.scheme != "udp" and not path:
+        return None
+    if not _PATH.fullmatch(path or "/"):
+        return None
+    shown = "" if port == default else ":" + str(port)
+    return f"{url.scheme}://{host}{shown}{path}"
+
+
+def parse_list(text: object) -> list[str]:
+    """Canonical, de-duplicated trackers from a newline/blank-line separated list."""
+    if not isinstance(text, str):
+        return []
+    seen: dict[str, None] = {}
+    for line in text.splitlines()[:5000]:
+        value = canonical(line.strip())
+        if value:
+            seen.setdefault(value)
+    return list(seen)
+
+
+def _num(value: object) -> float:
+    if type(value) not in (int, float):
+        return 0.0
+    value = float(value)
+    return value if math.isfinite(value) and value >= 0 else 0.0
+
+
+def _int(value: object, high: int = 10**9) -> int:
+    return min(high, max(0, value)) if type(value) is int else 0
+
+
+def _entry(old: object) -> dict:
+    old = old if isinstance(old, dict) else {}
+    sources = old.get("sources")
+    sources = {k: _num(v) for k, v in sources.items() if k in SOURCES} if isinstance(sources, dict) else {}
+    return {"first_seen": _num(old.get("first_seen")), "last_seen": _num(old.get("last_seen")),
+            "sources": sources, "uses": _int(old.get("uses")),
+            "last_use": _num(old.get("last_use")), "last_success": _num(old.get("last_success")),
+            "last_failure": _num(old.get("last_failure")),
+            "failures": _int(old.get("failures"), MAX_FAILURES)}
+
+
+def score(entry: dict, now: float) -> float:
+    """Priority score: upstream liveness, freshness, our own usage, minus failures."""
+    listed = sum(SOURCES[k][1] for k, seen in entry["sources"].items()
+                 if now - seen < STALE_SECONDS)
+    liveness = 50.0 * listed / _MAX_WEIGHT
+    age = max(0.0, now - entry["last_seen"])
+    fresh = 20.0 * max(0.0, 1.0 - age / STALE_SECONDS)
+    used = 20.0 * min(1.0, math.log1p(entry["uses"]) / math.log1p(50))
+    proven = 10.0 if entry["last_success"] and now - entry["last_success"] < 7 * 86400 else 0.0
+    return liveness + fresh + used + proven - 12.0 * entry["failures"]
+
+
+class Book:
+    """Persisted tracker ranking. Advisory: it never relaxes ``canonical``."""
+
+    def __init__(self, path: Path | None = None, *, clock=time.time):
+        self.store = Store(path if path is not None else paths.state_dir() / "magnet-trackers.json")
+        self.clock = clock
+
+    # -- reads ---------------------------------------------------------
+    def _rows(self, data: dict) -> dict[str, dict]:
+        rows = data.get("trackers")
+        rows = rows if isinstance(rows, dict) else {}
+        return {u: _entry(v) for u, v in rows.items() if isinstance(u, str) and canonical(u) == u}
+
+    def enabled(self) -> bool:
+        return self.store.read().get("enabled", True) is True
+
+    def ready(self, row: dict, now: float) -> bool:
+        failures = row["failures"]
+        if not failures:
+            return True
+        delay = min(MAX_BACKOFF, 600 * 2 ** (failures - 1))
+        elapsed = now - row["last_failure"]
+        return elapsed < 0 or elapsed >= delay  # a clock reset never mutes a tracker forever
+
+    def ranked(self) -> list[tuple[str, float]]:
+        now = self.clock()
+        rows = self._rows(self.store.read())
+        ordered = sorted(rows.items(), key=lambda kv: (-score(kv[1], now), kv[0]))
+        return [(u, round(score(r, now), 2)) for u, r in ordered]
+
+    def ordered(self, owner: list[str] | tuple[str, ...] = (), *, limit: int = MAX_ACTIVE,
+                schemes=("http", "https", "udp")) -> list[str]:
+        """Owner-entered trackers first, then the best harvested ones in priority order."""
+        result: list[str] = []
+        for url in owner:
+            if url not in result:
+                result.append(url)
+        data = self.store.read()
+        if data.get("enabled", True) is True:
+            now = self.clock()
+            rows = self._rows(data)
+            for url, row in sorted(rows.items(), key=lambda kv: (-score(kv[1], now), kv[0])):
+                if len(result) >= limit:
+                    break
+                if (urlsplit(url).scheme in schemes and url not in result
+                        and self.ready(row, now)):
+                    result.append(url)
+        return result[:max(limit, len(owner))]
+
+    def due(self) -> bool:
+        data = self.store.read()
+        now = self.clock()
+        attempt, success = _num(data.get("last_attempt")), _num(data.get("last_success"))
+        if now < success or now < attempt:
+            return True
+        if attempt > success:  # last try failed
+            return now - attempt >= RETRY_SECONDS
+        return now - success >= REFRESH_SECONDS
+
+    # -- writes --------------------------------------------------------
+    def set_enabled(self, value: bool) -> bool:
+        if type(value) is not bool:
+            raise ValueError("Harvested trackers must be on or off.")
+        return self.store.update(lambda data: data.__setitem__("enabled", value))
+
+    def ingest(self, lists: dict[str, list[str]]) -> int:
+        """Merge freshly parsed lists (source name -> canonical URLs); keep the best MAX_BOOK."""
+        now = self.clock()
+
+        def update(data):
+            rows = self._rows(data)
+            for name, urls in lists.items():
+                if name not in SOURCES:
+                    continue
+                for url in urls[:2000]:
+                    row = rows.setdefault(url, _entry(None))
+                    row["first_seen"] = row["first_seen"] or now
+                    row["last_seen"] = now
+                    row["sources"][name] = now
+            for url in [u for u, r in rows.items() if now - r["last_seen"] > STALE_SECONDS]:
+                del rows[url]
+            keep = sorted(rows.items(), key=lambda kv: (-score(kv[1], now), kv[0]))[:MAX_BOOK]
+            data["trackers"] = dict(keep)
+            data["last_attempt"] = data["last_success"] = now
+
+        self.store.update(update)
+        return len(self._rows(self.store.read()))
+
+    def note_failed_refresh(self) -> None:
+        now = self.clock()
+        self.store.update(lambda data: data.__setitem__("last_attempt", now))
+
+    def record_use(self, urls, *, success: bool | None = None) -> None:
+        """Count a worker launch with these trackers; success=True credits a finished download."""
+        now = self.clock()
+
+        def update(data):
+            rows = self._rows(data)
+            for url in urls:
+                if url not in rows:
+                    continue
+                row = rows[url]
+                if success is None:
+                    row["uses"] = min(10**9, row["uses"] + 1)
+                    row["last_use"] = now
+                elif success:
+                    row["last_success"] = now
+                    row["failures"] = 0
+            if rows:
+                data["trackers"] = rows
+
+        self.store.update(update)
+
+    def record_failure(self, url: str) -> None:
+        now = self.clock()
+
+        def update(data):
+            rows = self._rows(data)
+            if url in rows:
+                rows[url]["last_failure"] = now
+                rows[url]["failures"] = min(MAX_FAILURES, rows[url]["failures"] + 1)
+                data["trackers"] = rows
+
+        self.store.update(update)
+
+    def snapshot(self) -> dict:
+        data = self.store.read()
+        ranked = self.ranked()
+        return {"enabled": data.get("enabled", True) is True, "count": len(ranked),
+                "capacity": MAX_BOOK, "active_limit": MAX_ACTIVE,
+                "last_refresh": _num(data.get("last_success")),
+                "top": [{"url": u, "score": s} for u, s in ranked[:10]]}
+
+
+def refresh(fetch, book: Book | None = None) -> int:
+    """Fetch every registered source with ``fetch(url, limit) -> bytes`` and merge them.
+
+    One failing source never blocks the others; if none answers the book is untouched
+    and the next attempt waits ``RETRY_SECONDS``.
+    """
+    book = book or Book()
+    lists: dict[str, list[str]] = {}
+    for name, (url, _weight) in SOURCES.items():
+        try:
+            raw = fetch(url, MAX_LIST_BYTES)
+            urls = parse_list(raw.decode("utf-8", "ignore") if isinstance(raw, bytes) else None)
+        except Exception:  # noqa: BLE001 - egress failure of one source is advisory
+            continue
+        if urls:
+            lists[name] = urls
+    if not lists:
+        book.note_failed_refresh()
+        return -1
+    return book.ingest(lists)
+
+
+_REFRESH_LOCK = threading.Lock()
+
+
+def refresh_in_background(fetch, book: Book | None = None) -> bool:
+    """Start a daemon refresh if one is due and none is running; never blocks the caller."""
+    book = book or Book()
+    if not book.due() or not _REFRESH_LOCK.acquire(blocking=False):
+        return False
+
+    def run():
+        try:
+            if book.due():
+                refresh(fetch, book)
+        finally:
+            _REFRESH_LOCK.release()
+
+    try:
+        threading.Thread(target=run, name="tracker-refresh", daemon=True).start()
+    except RuntimeError:
+        _REFRESH_LOCK.release()
+        return False
+    return True

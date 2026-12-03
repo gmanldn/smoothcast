@@ -31,6 +31,7 @@ from urllib.parse import parse_qs, quote, urlencode, urlsplit
 from typing import Callable
 import media_tools
 import magnet_sources
+import tracker_book
 import task_runtime
 
 MAX_LINK = 1500
@@ -882,8 +883,20 @@ class CommandProvider:
         policy = magnet_sources.Policy().read()
         if not any(policy[key] for key in magnet_sources.ORIGINS):
             raise LinkError(503, "Both magnet catalogues are disabled in host Settings.")
+        self._refresh_trackers()
         return _archive_search_command(self.launcher, str(self.archive_curl), text, cancelled,
                                        registry=magnet_sources.Registry(), policy=policy)
+
+    def _refresh_trackers(self) -> None:
+        """Lazily re-harvest the tracker book (at most daily) without delaying the search."""
+        if not tracker_book.Book().enabled():
+            return
+        launcher, curl = self.launcher, str(self.archive_curl)
+
+        def fetch(url: str, limit: int) -> bytes:
+            return _archive_fetch(launcher, curl, url, limit, lambda: False, time.monotonic() + 8)
+
+        tracker_book.refresh_in_background(fetch)
 
     def readiness_text(self, kind: str) -> str:
         row = self.readiness()[kind]
@@ -985,9 +998,13 @@ class CommandProvider:
         else:
             # Do not pass guest-supplied trackers/webseeds to the worker.
             # First download only metadata, authenticate and inspect it.
+            policy = magnet_sources.Policy().read()
+            book = tracker_book.Book()
+            ranked = book.ordered(policy["trackers"]) if book.enabled() else list(policy["trackers"])
+            book.record_use([u for u in ranked if u not in policy["trackers"]])
             common = [
                 "--no-conf=true", "--enable-rpc=false", "--seed-time=0",
-                *magnet_sources.tracker_options(magnet_sources.Policy().read()),
+                *magnet_sources.tracker_options(policy, ranked),
                 "--enable-dht6=false", "--bt-enable-lpd=false",
                 "--enable-peer-exchange=false", "--file-allocation=none",
                 "--bt-max-peers=32", "--max-overall-download-limit=8M",
@@ -1016,6 +1033,7 @@ class CommandProvider:
                              "--check-integrity=true", "--", str(clean)],
                       directory, cancelled, progress, deadline)
             path = _safe_media(payload, payload / selected.relative)
+            book.record_use([u for u in ranked if u not in policy["trackers"]], success=True)
             if path.stat().st_size != selected.size:
                 raise LinkError(422, "Torrent media size does not match verified metadata.")
         stage("verifying")
