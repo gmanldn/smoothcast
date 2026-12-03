@@ -195,3 +195,16 @@ def test_hostile_stored_rel_path_is_not_resolved(tmp_path, rel):
     idx._conn.execute("UPDATE entries SET rel_path=? WHERE content_key=?", (rel, key))
     assert idx.resolve_path(key) is None
     assert idx.revalidate(key) is None
+
+
+def test_non_utf8_filename_is_skipped_without_aborting_the_scan(tmp_path):
+    idx, _f, lib = make(tmp_path)
+    (lib / "a.mkv").write_bytes(b"x" * 10)
+    try:
+        with open(os.path.join(os.fsencode(lib), b"bad\xff.mkv"), "wb") as handle:
+            handle.write(b"y" * 10)
+    except OSError:
+        pytest.skip("filesystem rejects non-UTF-8 names")
+    (lib / "z.mkv").write_bytes(b"z" * 10)
+    result = idx.scan_all()
+    assert result["added"] == 2 and result["skipped"] == 1 and idx.count() == 2

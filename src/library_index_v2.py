@@ -386,6 +386,11 @@ class LibraryIndexer:
         for rel, info in found:
             if self._stop.is_set():
                 return result
+            try:
+                rel.encode("utf-8")
+            except UnicodeEncodeError:  # non-UTF-8 filename: sqlite cannot store it
+                result["skipped"] += 1
+                continue
             seen.add(rel)
             old = known.get(rel)
             if old and old[:3] == (info.st_size, info.st_mtime_ns, str(info.st_ino)):
