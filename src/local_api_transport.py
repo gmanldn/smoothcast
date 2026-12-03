@@ -17,7 +17,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from src import local_api
+import local_api
 
 Handler = Callable[[str, dict], Any]
 READ_TIMEOUT = 5.0
