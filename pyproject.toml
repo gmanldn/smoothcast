@@ -305,6 +305,7 @@ py-modules = [
     "notifications",
     "offline_rules",
     "operation_state",
+    "owner_loop",
     "panel_ui",
     "participant_panel",
     "paths",

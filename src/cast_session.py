@@ -2,7 +2,7 @@
 """Cast sessions, transport, seeking and window modes."""
 from __future__ import annotations
 
-from gi_lazy import GLib  # desktop main-loop timers, loaded on first use (#2007)
+import owner_loop  # the state owner's timers: GLib on the desktop, OwnerLoop headless (#2007)
 import pathlib
 
 from cast_ab_repeat_ui import AbRepeatUiMixin
@@ -400,7 +400,7 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
         self._deferred_seek_attempt = getattr(self, "_playback_attempt", None)
         self._deferred_seek_ticks = 0
         if not getattr(self, "_deferred_seek_timer", 0):
-            self._deferred_seek_timer = GLib.timeout_add(100, self._retry_deferred_seek)
+            self._deferred_seek_timer = owner_loop.timeout_add(100, self._retry_deferred_seek)
 
     def _retry_deferred_seek(self) -> bool:
         target = getattr(self, "_deferred_seek", None)
@@ -673,7 +673,7 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
                     failed=lambda msg: self._cast_failed(f"Queue cleanup: {msg}"),
                 )
             else:
-                GLib.idle_add(lambda: (advance(), False)[1])
+                owner_loop.idle_add(lambda: (advance(), False)[1])
             return
 
         if session is not None:
@@ -696,7 +696,7 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
                 done=cleaned, failed=failed,
             )
         elif self.cfg.get("auto_shutdown"):
-            GLib.idle_add(lambda: (self.close(), False)[1])
+            owner_loop.idle_add(lambda: (self.close(), False)[1])
         self.tracker.clear()
         self.now_playing = None
         self.toast("Finished")

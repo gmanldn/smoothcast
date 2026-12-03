@@ -52,7 +52,7 @@ def fixture(mode="direct", *, paused=False, real_deferred_seek=False, real_resta
         "dlna": dlna,
         "pathlib": pathlib,
         "fmt_time": lambda seconds: str(int(seconds)),
-        "GLib": SimpleNamespace(timeout_add=lambda _ms, callback: timers.append(callback) or len(timers)),
+        "owner_loop": SimpleNamespace(timeout_add=lambda _ms, callback: timers.append(callback) or len(timers)),
     }
     namespace.update(handler_globals())
     exec(compile(source, "<transport-serialization>", "exec"), namespace)
