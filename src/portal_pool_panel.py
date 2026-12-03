@@ -32,7 +32,7 @@ _PANEL = r"""
 #mediaPanel #mediaSearch{min-height:48px;margin:0}
 #mediaPanel #mediaList{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:8px;margin:10px 0 0;padding:0;list-style:none}
 #mediaPanel .media-item{display:grid;grid-template-columns:44px minmax(0,1fr);gap:4px 12px;align-items:start;padding:12px;border:var(--hair);border-radius:var(--r-md);background:var(--input);min-width:0}
-#mediaPanel .media-glyph{grid-row:1/3;display:grid;place-items:center;width:44px;height:44px;border-radius:12px;background:color-mix(in srgb,var(--accent) 16%,transparent);color:var(--accent)}
+#mediaPanel .media-glyph{grid-row:1/3;display:grid;place-items:center;width:44px;height:44px;border-radius:var(--sc-radius-sm);background:color-mix(in srgb,var(--accent) 16%,transparent);color:var(--accent)}
 #mediaPanel .media-glyph svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 #mediaPanel .media-item strong{font-size:.95rem;line-height:1.3;overflow-wrap:anywhere}
 #mediaPanel .media-meta{grid-column:2;font-size:.78rem;color:var(--muted);line-height:1.45;overflow-wrap:anywhere}

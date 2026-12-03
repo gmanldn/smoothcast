@@ -237,6 +237,7 @@ def test_library_pool_pages_shared_files_by_title_without_paths(tmp_path):
 def test_media_pool_panel_radii_use_shared_web_tokens():
     html = portal_pool_panel.panel_html()
     assert "999px" not in html and "border-radius:14px" not in html
+    assert "border-radius:12px" not in html
     assert "var(--sc-radius-pill)" in html and "var(--sc-radius-md)" in html
 
 
