@@ -103,6 +103,32 @@ LINUX_PACKAGES = {
 }
 
 
+LINUX_CORE_PACKAGES = {
+    "apt-get": ("python3-venv", "ffmpeg"),
+    "dnf": ("python3-pip", "ffmpeg-free"),
+    "pacman": ("ffmpeg",),
+}
+
+
+def gtk_required(env: dict[str, str] | None = None) -> bool:
+    """GTK4/libadwaita/PyGObject is an opt-in extra (legacy native GUI only).
+
+    The web UI, updates and the sc-core daemon never need it. Set
+    SMOOTHCAST_REQUIRE_GTK=1 to demand the native GUI stack (legacy path).
+    """
+    value = (env if env is not None else os.environ).get("SMOOTHCAST_REQUIRE_GTK", "")
+    return value.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def gui_ok(python: Path | str, *, env: dict[str, str] | None = None) -> bool:
+    """True when GTK is importable, or when GTK is not required (optional extra)."""
+    return (not gtk_required(env)) or works(python, GUI_CHECK, env=env)
+
+
+def linux_packages(manager: str) -> tuple[str, ...]:
+    return LINUX_PACKAGES[manager] if gtk_required() else LINUX_CORE_PACKAGES[manager]
+
+
 class SetupError(RuntimeError):
     pass
 
@@ -219,11 +245,11 @@ def venv_supported(python: Path | str) -> bool:
 def pick_runtime(candidates: list[Path | str], *,
                  env: dict[str, str] | None = None) -> Path:
     for candidate in candidates:
-        if python_ok(candidate) and works(candidate, GUI_CHECK, env=env):
+        if python_ok(candidate) and gui_ok(candidate, env=env):
             return Path(candidate)
     raise SetupError(
-        "No Python 3.10+ interpreter with GTK4 and libadwaita bindings "
-        "was found after installing native packages."
+        "No usable Python 3.10+ interpreter was found after installing native "
+        "packages (GTK4/libadwaita required only with SMOOTHCAST_REQUIRE_GTK=1)."
     )
 
 
@@ -245,7 +271,7 @@ def install_linux(*, check: bool = False) -> tuple[Path, dict[str, str]]:
     candidates = [Path("/usr/bin/python3"), Path(sys.executable)]
     missing = check_tools()
     ready = next((p for p in candidates
-                  if python_ok(p) and works(p, GUI_CHECK)), None)
+                  if python_ok(p) and gui_ok(p)), None)
     manager = manager_for_linux()
     venv_ready = bool(ready) and (
         manager != "apt-get" or venv_supported(ready)
@@ -259,7 +285,7 @@ def install_linux(*, check: bool = False) -> tuple[Path, dict[str, str]]:
                 "(on Debian/Ubuntu install python3-venv)"
             )
         return Path(ready), dict(os.environ)
-    if not ready or missing or not venv_ready or (manager is not None and not linux_media_ready(manager)):
+    if not ready or missing or not venv_ready or (manager is not None and gtk_required() and not linux_media_ready(manager)):
         if not manager:
             raise SetupError(
                 "Unsupported Linux package manager; supported: apt-get, dnf, pacman."
@@ -271,7 +297,7 @@ def install_linux(*, check: bool = False) -> tuple[Path, dict[str, str]]:
             command += ["-y"]
         elif manager == "pacman":
             command = [manager, "-S", "--needed", "--noconfirm"]
-        command += list(LINUX_PACKAGES[manager])
+        command += list(linux_packages(manager))
         checked_run(privileged(command))
     return pick_runtime(candidates), dict(os.environ)
 
@@ -335,7 +361,7 @@ def install_macos(*, check: bool = False) -> tuple[Path, dict[str, str]]:
     candidates = [Path(prefix) / "bin" / "python3", Path(sys.executable)]
     missing = check_tools(env)
     good = next((p for p in candidates
-                 if python_ok(p) and works(p, GUI_CHECK, env=env)), None)
+                 if python_ok(p) and gui_ok(p, env=env)), None)
     if not check and (good is None or missing):
         checked_run([brew, "install", "python", "pygobject3", "gtk4",
                      "libadwaita", "ffmpeg", "gstreamer"], env=env)
@@ -454,7 +480,7 @@ def install_windows(*, check: bool = False) -> tuple[Path, dict[str, str]]:
     root = msys2_root()
     native_python = root / "ucrt64" / "bin" / "python.exe"
     env = windows_env(root)
-    ready = python_ok(native_python) and works(native_python, GUI_CHECK, env=env)
+    ready = python_ok(native_python) and gui_ok(native_python, env=env)
     packages_ready = windows_packages_ready(root, env)
     missing = check_tools(env)
     if check:
@@ -620,8 +646,8 @@ def ensure_venv(python: Path, env: dict[str, str], *,
                 check: bool = False) -> Path:
     installed = venv_python()
     if check:
-        if not installed.is_file() or not works(installed, GUI_CHECK, env=env):
-            raise SetupError("SmoothCast virtual environment is missing or cannot load GTK.")
+        if not installed.is_file() or not gui_ok(installed, env=env):
+            raise SetupError("SmoothCast virtual environment is missing or cannot load GTK (required by SMOOTHCAST_REQUIRE_GTK).")
         if not works(installed, CAST_DEPENDENCIES_CHECK, env=env) or not works(
                 installed, PROJECT_DEPENDENCIES_CHECK, env=env):
             raise SetupError("SmoothCast runtime packages are missing or invalid "
@@ -638,7 +664,7 @@ def ensure_venv(python: Path, env: dict[str, str], *,
     backup: Path | None = None
     incompatible = (
         original_exists and (
-            not installed.is_file() or not works(installed, GUI_CHECK, env=env)
+            not installed.is_file() or not gui_ok(installed, env=env)
         )
     )
     with _DeferredInterrupt() as interrupt:
@@ -654,7 +680,7 @@ def ensure_venv(python: Path, env: dict[str, str], *,
                              str(VENV)], env=env)
                 interrupt.checkpoint()
             installed = venv_python()
-            if not works(installed, GUI_CHECK, env=env):
+            if not gui_ok(installed, env=env):
                 raise SetupError(
                     f"{installed} cannot import GTK4/libadwaita after rebuild. "
                     "Review the native Python/PyGObject installation."
@@ -780,7 +806,7 @@ def main(argv: list[str] | None = None) -> int:
         if not args.check and not args.no_shortcuts:
             checked_run([str(isolated), str(ROOT / "setup" / "shortcuts.py"),
                          "--target", args.target], env=env)
-        say(f"Verified Python/GTK4/libadwaita/catt/FFmpeg: {isolated}")
+        say(f"Verified Python/{'GTK4/libadwaita/' if gtk_required() else ''}catt/FFmpeg (GTK optional): {isolated}")
         if not args.check:
             initialize_install_state(isolated, env)
             say(f"Installed. Launch with: {isolated} {ROOT / 'sc.py'}")

@@ -17,7 +17,9 @@ a crashed worker can never leak a permit and no expiry clock is needed.
 from __future__ import annotations
 
 import argparse
+import math
 import os
+import random
 from pathlib import Path
 import signal
 import subprocess
@@ -35,6 +37,7 @@ except ImportError:  # Windows
 MAX_SLOTS = 8
 WORKER_MIB = 600       # memory budgeted per concurrent heavy process
 POLL_SECONDS = 0.1
+MAX_POLL_SECONDS = 0.5
 
 
 class BudgetWaitExceeded(TimeoutError):
@@ -88,15 +91,27 @@ def _unlock(handle) -> None:
 
 
 class Permit:
-    """One held slot; a context manager. Closing the handle frees the lock."""
+    """An all-or-nothing reservation; the kernel owns each constituent lock."""
 
     def __init__(self, handle, index: int):
-        self._handle, self.index = handle, index
+        self._handles = [(handle, index)]
+        self.index = index
+
+    @property
+    def indices(self) -> tuple[int, ...]:
+        return tuple(index for _, index in self._handles)
 
     def release(self) -> None:
-        handle, self._handle = self._handle, None
-        if handle is not None:
-            _unlock(handle)
+        handles, self._handles = self._handles, []
+        # Closing every file releases its kernel lock even if explicit unlock fails.
+        error = None
+        for handle, _ in handles:
+            try:
+                _unlock(handle)
+            except OSError as exc:
+                error = exc
+        if error is not None:
+            raise error
 
     def __enter__(self) -> "Permit":
         return self
@@ -105,21 +120,52 @@ class Permit:
         self.release()
 
 
-def acquire(slots: int | None = None, wait: float = 60.0, root: Path | None = None) -> Permit:
-    """Take one of *slots* host-wide permits, waiting at most *wait* seconds."""
-    slots = slots or default_slots()
+def acquire(slots: int | None = None, wait: float = 60.0, root: Path | None = None,
+            *, weight: int = 1) -> Permit:
+    """Reserve *weight* slots together; never wait while holding a partial reservation."""
+    slots = default_slots() if slots is None else slots
+    if type(slots) is not int or not 1 <= slots <= MAX_SLOTS:
+        raise ValueError(f"slots must be in 1..{MAX_SLOTS}")
+    if type(weight) is not int or not 1 <= weight <= MAX_SLOTS:
+        raise ValueError(f"weight must be in 1..{MAX_SLOTS}")
+    if not math.isfinite(wait) or wait < 0:
+        raise ValueError("wait must be finite and nonnegative")
+    if weight > slots:
+        raise BudgetWaitExceeded(f"requested {weight} permits but capacity is {slots}")
     root = Path(root) if root else default_root()
     root.mkdir(parents=True, exist_ok=True)
-    deadline = time.monotonic() + max(0.0, wait)
+    deadline = time.monotonic() + wait
+    delay = POLL_SECONDS
     while True:
-        for index in range(slots):
-            handle = open(root / f"slot-{index}.lock", "a+b")
-            if _try_lock(handle):
-                return Permit(handle, index)
-            handle.close()
-        if time.monotonic() >= deadline:
-            raise BudgetWaitExceeded(f"no free permit among {slots} within {wait:g}s")
-        time.sleep(min(POLL_SECONDS, max(0.0, deadline - time.monotonic())))
+        reservation = None
+        complete = False
+        try:
+            for index in range(slots):
+                handle = open(root / f"slot-{index}.lock", "a+b")
+                try:
+                    locked = _try_lock(handle)
+                except BaseException:
+                    handle.close()
+                    raise
+                if not locked:
+                    handle.close()
+                    continue
+                if reservation is None:
+                    reservation = Permit(handle, index)
+                else:
+                    reservation._handles.append((handle, index))
+                if len(reservation.indices) == weight:
+                    complete = True
+                    return reservation
+        finally:
+            if reservation is not None and not complete:
+                reservation.release()
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise BudgetWaitExceeded(f"no {weight} free permit(s) among {slots} within {wait:g}s")
+        # Desynchronise dozens of agents and avoid a constant open/flock storm.
+        time.sleep(min(remaining, random.uniform(delay / 2, delay)))
+        delay = min(MAX_POLL_SECONDS, delay * 1.5)
 
 
 class Result(NamedTuple):
@@ -144,10 +190,10 @@ def _kill_group(proc: subprocess.Popen) -> None:
 
 
 def run_bounded(cmd: list[str], *, timeout: float, wait: float = 60.0, slots: int | None = None,
-                root: Path | None = None, cwd: Path | None = None) -> Result:
+                root: Path | None = None, cwd: Path | None = None, weight: int = 1) -> Result:
     """Run *cmd* under a host-wide permit; the whole process group dies on timeout."""
     try:
-        permit = acquire(slots, wait, root)
+        permit = acquire(slots, wait, root, weight=weight)
     except BudgetWaitExceeded as exc:
         return Result("budget-wait", None, str(exc))
     with permit:
@@ -172,7 +218,8 @@ def run_bounded(cmd: list[str], *, timeout: float, wait: float = 60.0, slots: in
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--slots", type=int)
+    parser.add_argument("--slots", type=int, choices=range(1, MAX_SLOTS + 1))
+    parser.add_argument("--weight", type=int, choices=range(1, MAX_SLOTS + 1), default=1)
     parser.add_argument("--wait", type=float, default=60.0)
     parser.add_argument("--timeout", type=float, default=600.0)
     parser.add_argument("cmd", nargs=argparse.REMAINDER)
@@ -180,7 +227,9 @@ def main(argv: list[str] | None = None) -> int:
     cmd = args.cmd[1:] if args.cmd[:1] == ["--"] else args.cmd
     if not cmd:
         parser.error("command required after --")
-    result = run_bounded(cmd, timeout=args.timeout, wait=args.wait, slots=args.slots)
+    if not math.isfinite(args.wait) or args.wait < 0 or not math.isfinite(args.timeout) or args.timeout <= 0:
+        parser.error("wait must be finite and nonnegative; timeout must be finite and positive")
+    result = run_bounded(cmd, timeout=args.timeout, wait=args.wait, slots=args.slots, weight=args.weight)
     sys.stdout.write(result.output)
     if result.status in ("timeout", "budget-wait"):
         print(f"UNVERIFIED: {result.status}", file=sys.stderr)
