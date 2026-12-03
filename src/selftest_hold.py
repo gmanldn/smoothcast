@@ -10,8 +10,15 @@ import os
 import time
 from pathlib import Path
 
+import store
+
 MAX_HOLD_SECONDS = 60
 SCALE_PX_SLACK = 2  # sub-pixel rounding is not clipping
+
+
+def _write_marker(path: str, text: str, encoding: str = "utf-8") -> None:
+    """Publish a walker handshake file atomically; the walker never reads a partial one."""
+    store.replace_bytes(path, text.encode(encoding), durable=False)
 
 
 def clipped_labels(window, gtk, checked: list | None = None) -> list[str]:
@@ -47,7 +54,7 @@ def _scale_probe(app, prefix: str, gtk) -> None:
         Gdk.Display.get_default(), provider, gtk.STYLE_PROVIDER_PRIORITY_USER)
     window = app.get_active_window() or (app.get_windows() or [None])[0]
     if window is None:
-        Path(prefix + ".scale").write_text(json.dumps({"error": "no window"}), encoding="ascii")
+        _write_marker(prefix + ".scale", json.dumps({"error": "no window"}), "ascii")
         return
     ctx = GLib_ctx()
 
@@ -67,7 +74,7 @@ def _scale_probe(app, prefix: str, gtk) -> None:
     result = {"scale": scale, "clipped": clipped, "checked": len(checked), "window_width": width,
               "min_width": window.get_width(), "min_height": window.get_height(),
               "min_clipped": clipped_labels(window, gtk)}
-    Path(prefix + ".scale").write_text(json.dumps(result), encoding="utf-8")
+    _write_marker(prefix + ".scale", json.dumps(result))
 
 
 def GLib_ctx():
@@ -84,8 +91,8 @@ def quit_when_released(app) -> None:
     try:
         _scale_probe(app, prefix, Gtk)
     except Exception as exc:  # noqa: BLE001 - report to the walker, never break the smoke itself
-        Path(prefix + ".scale").write_text('{"error": %r}' % str(exc)[:200], encoding="utf-8")
-    Path(prefix + ".ready").write_text("1", encoding="ascii")
+        _write_marker(prefix + ".scale", '{"error": %r}' % str(exc)[:200])
+    _write_marker(prefix + ".ready", "1", "ascii")
     deadline = time.monotonic() + MAX_HOLD_SECONDS
 
     def poll() -> bool:
