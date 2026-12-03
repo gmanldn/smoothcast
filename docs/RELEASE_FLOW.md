@@ -228,3 +228,7 @@ they do not retroactively gate integration. Agents never push to `develop` or
 `main`, tag, publish, force-update another branch, or rewrite a colleague's
 ticket branch. `ship` may use `--force-with-lease` only on its own ticket branch
 when rebasing an open PR onto current `develop`.
+
+### Automatic queue use (#2313)
+
+`agent.py ship` checks `refs/sc-integration/lease` and, while some machine holds an unexpired lease, hands the source-only PR to the coordinator automatically (no agent-side PATCH). With no live coordinator it ships the classic way, so a stopped coordinator never stalls work. `SC_INTEGRATION_QUEUE=0` forces classic shipping and `=1` forces the queue.
