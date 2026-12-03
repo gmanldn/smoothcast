@@ -324,7 +324,6 @@ def test_unsupported_methods_and_malformed_routes_are_rejected(rig):
     cookie, csrf = rig.login()
     screen = rig.register(cookie, csrf)
     for method, path in [("PUT", f"/api/screens/{screen['id']}"),
-                         ("GET", f"/api/screens/{screen['id']}"),
                          ("GET", f"/api/screens/{screen['id']}/command")]:
         assert rig.request(method, path, cookie=cookie, csrf=csrf)[0] in {404, 405, 401, 403}
     assert rig.request("GET", "/api/screens/ZZZZZZZZ/poll", cookie=cookie)[0] == 404
@@ -878,3 +877,14 @@ def test_screen_poll_omits_queue_hint_when_unknown_or_snapshot_fails(tmp_path, s
         assert polled["ok"] is True and "queue_empty" not in polled
     finally:
         rig.close()
+
+
+def test_get_single_screen_serves_its_public_row_and_404s_unknown(rig):
+    assert rig.request("GET", "/api/screens/abcdef01")[0] in {401, 403}
+    cookie, csrf = rig.login("Sam")
+    screen = rig.register(cookie, csrf)
+    status, body, _h = rig.request("GET", f"/api/screens/{screen['id']}", cookie=cookie)
+    assert status == 200
+    row = json.loads(body)["screen"]
+    assert row["id"] == screen["id"] and "owner" not in row and "key" not in row
+    assert rig.request("GET", "/api/screens/abcdef01", cookie=cookie)[0] == 404
