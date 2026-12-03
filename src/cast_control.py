@@ -900,6 +900,23 @@ class CastControlApp(AppLifecycleMixin, jank_ui.JankMonitorMixin,
         return 0
 
 
+def _initialize_install_store(_scope) -> None:
+    """Open the optional per-install database off the GTK thread.
+
+    Storage failures never delay playback or UI. Every launch starts the
+    activity recorder so cast/transcode events are kept, not only update
+    activations (#2402).
+    """
+    try:
+        import cast_app_lifecycle
+        import install_store
+        install_store.initialize()
+        install_store.start_activity_recorder(
+            after_drain=cast_app_lifecycle._sample_developer_commands)
+    except Exception as exc:  # noqa: BLE001 - the optional install database must never delay playback
+        print(f"Install state database unavailable: {exc}", file=sys.stderr)
+
+
 def main() -> int:
     if sys.argv[1:] in (["--version"], ["-V"]):
         print(f"{APP_NAME} {version.label()}")
@@ -919,15 +936,6 @@ def main() -> int:
     argv = [arg for arg in sys.argv if arg != "--self-test"]
     startup_timeline.mark("main")   # module imports done; GTK work starts (#2373)
 
-    # The per-install diagnostics database is optional runtime state. Initialize
-    # off the GTK thread and keep storage failures from delaying playback/UI.
-    def initialize_install_store(_scope) -> None:
-        try:
-            import install_store
-            install_store.initialize()
-        except Exception as exc:  # noqa: BLE001 - the optional install database must never delay playback
-            print(f"Install state database unavailable: {exc}", file=sys.stderr)
-
     # Bytecode of retired generations is derived cache: drop it off the
     # startup path (the first run after an upgrade may delete many files).
     def prune_stale_bytecode(_scope) -> None:
@@ -938,7 +946,7 @@ def main() -> int:
             print(f"Bytecode cache cleanup skipped: {type(exc).__name__}", file=sys.stderr)
 
     runtime = task_runtime.shared()
-    runtime.submit("disk", runtime.scope(), initialize_install_store)
+    runtime.submit("disk", runtime.scope(), _initialize_install_store)
     runtime.submit("disk", runtime.scope(), prune_stale_bytecode)
 
     # GTK startup is never delayed by a network-based git pull.
