@@ -68,3 +68,13 @@ def test_ephemeral_end_keep_startup_crash_cleanup(tmp_path):
     # crash: s3 and the traversal dir were never ended
     assert ps.Ephemeral(tmp_path).cleanup_startup(live=set()) >= 2 and not (tmp_path / "s3").exists() and (tmp_path / "s2").exists()
     assert "removed from this computer" in ps.PRIVACY_NOTE
+
+
+def test_plan_seconds_hostile_numbers():
+    names = ["a.jpg"]
+    assert ps.plan(names, 10**400)["seconds"] == ps.MAX_S
+    assert ps.plan(names, -10**400)["seconds"] == ps.MIN_S
+    assert ps.plan(names, float("inf"))["seconds"] == ps.MAX_S
+    assert ps.plan(names, float("-inf"))["seconds"] == ps.MIN_S
+    assert ps.plan(names, float("nan"))["seconds"] == ps.DEFAULT_S
+    assert ps.plan(names, -3)["seconds"] == ps.MIN_S
