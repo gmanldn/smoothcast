@@ -45,13 +45,15 @@ def test_overdue_shutdown_is_named_in_the_error_log(monkeypatch):
     logged: list[str] = []
     import error_log
 
-    monkeypatch.setattr(error_log, "log", lambda message, **_kwargs: logged.append(message))
+    codes: list[str | None] = []
+    monkeypatch.setattr(error_log, "log", lambda message, **kw: (logged.append(message), codes.append(kw.get("code"))))
     release = threading.Event()
     rt = tr.Runtime()
     try:
         rt.submit("cpu", rt.scope(), lambda _scope: release.wait(5))
         time.sleep(0.15)
         assert rt.shutdown(budget=0.05) is False
+        assert codes == ["runtime.shutdown_budget_missed"]
         assert any("Task runtime shutdown budget missed" in line and "pool:cpu" in line
                    for line in logged), logged
     finally:

@@ -211,7 +211,8 @@ class Runtime:
         try:
             import error_log
 
-            error_log.log(f"Task runtime shutdown budget missed: {detail}", exc_info=False)
+            error_log.log(f"Task runtime shutdown budget missed: {detail}", exc_info=False,
+                          code="runtime.shutdown_budget_missed")
         except Exception:  # noqa: BLE001 - logging must never change shutdown behaviour
             pass
 
