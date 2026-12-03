@@ -555,9 +555,15 @@ def stage_installed(stage_root: Path, tip: str) -> Path:
     """Installed-copy staging: the pinned HTTPS archive, no git needed; a clone only as a fallback (#1695)."""
     import managed_fetch
     try:
-        return managed_fetch.fetch_stage(stage_root, tip)
+        stage = managed_fetch.fetch_stage(stage_root, tip)
     except managed_fetch.FetchError:
         return stage_candidate(stage_root, tip)
+    try:
+        os.utime(stage)     # a reused stage is the newest, never the one pruned
+    except OSError:
+        pass
+    prune(stage_root)    # archive stages were never pruned: one directory per tip, forever
+    return stage
 
 
 def _verify_stage(work: Path, tip: str, run) -> None:
