@@ -288,3 +288,20 @@ def test_unknown_format_value_falls_back_to_plain_text(tmp_path, monkeypatch):
     log = error_log.ErrorLog(tmp_path / "errors.log")
     log.add("hello")
     assert not (tmp_path / "errors.log").read_text("utf-8").startswith("{")
+
+
+def test_code_prefix_and_grouping(tmp_path):
+    el = error_log.ErrorLog(tmp_path / "errors.log")
+    el.add("encoder stalled", code="ffmpeg.encoder_stalled")
+    el.add("encoder stalled again", code="ffmpeg.encoder_stalled")
+    el.add("boom")
+    assert "[code:ffmpeg.encoder_stalled] encoder stalled" in el.read()[0]
+    assert error_log.group_by_code(el.read()) == {
+        "ffmpeg.encoder_stalled": 2, error_log.UNCODED: 1}
+
+
+def test_code_grouping_survives_jsonl_format(tmp_path, monkeypatch):
+    monkeypatch.setenv(error_log.FORMAT_ENV, "jsonl")
+    el = error_log.ErrorLog(tmp_path / "errors.log")
+    el.add("x", code="cast.failed")
+    assert error_log.group_by_code(el.read()) == {"cast.failed": 1}
