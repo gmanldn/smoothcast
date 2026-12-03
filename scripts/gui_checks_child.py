@@ -16,6 +16,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import traceback
 from urllib.parse import parse_qs, urlsplit
 
@@ -1087,17 +1088,36 @@ class CheckApp(cast_control.CastControlApp):
             SCENARIOS[SCENARIO](self, self.window)
         except Exception:
             check("scenario ran without an exception", False, traceback.format_exc().strip().splitlines()[-1])
-        for name, ok, detail in RESULTS:
-            print(f"CHECK|{SCENARIO}|{name}|{'PASS' if ok else 'FAIL'}|{detail}", flush=True)
         self.selftest_failed = not all(ok for _n, ok, _d in RESULTS) or not RESULTS
-        self.quit()
+        try:
+            for name, ok, detail in RESULTS:
+                print(f"CHECK|{SCENARIO}|{name}|{'PASS' if ok else 'FAIL'}|{detail}", flush=True)
+        except OSError:  # the runner is gone (broken pipe); still quit instead of idling forever (#2336)
+            self.selftest_failed = True
+        finally:
+            self.quit()
         return False
+
+
+def start_deadline_watchdog(environ=os.environ) -> threading.Timer | None:
+    """Hard-exit past the runner's deadline, so a killed runner never leaves this child behind (#2336)."""
+    try:
+        seconds = float(environ.get("SMOOTHCAST_GUI_CHECK_DEADLINE", ""))
+    except ValueError:
+        return None
+    if seconds <= 0:
+        return None
+    timer = threading.Timer(seconds, os._exit, (124,))
+    timer.daemon = True
+    timer.start()
+    return timer
 
 
 def main() -> int:
     if SCENARIO not in SCENARIOS:
         print(f"unknown scenario {SCENARIO!r}", file=sys.stderr)
         return 2
+    start_deadline_watchdog()
     app = CheckApp(selftest=True)
     app.run([sys.argv[0]])
     return 1 if app.selftest_failed else 0
