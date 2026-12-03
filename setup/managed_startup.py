@@ -13,6 +13,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import stat
+import sys
 import threading
 import time
 
@@ -183,6 +184,12 @@ def active_launch(root: Path) -> tuple[Path, Path] | None:
     try:
         active = ma.read_active(root)
     except ma.ActivationError:
+        return None
+    if ma.generation_shadowed(root):
+        # The installer's explicit marker says the flat tree was installed after
+        # the last activation: run it, and say so once.
+        print("SmoothCast: running the installed application, not the older "
+              "managed generation (a manual install is newer).", file=sys.stderr)
         return None
     for commit in (active["current"], active["previous"]):
         target = _generation_launch(root, commit, active["runtime"])
