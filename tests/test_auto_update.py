@@ -2294,3 +2294,28 @@ def test_prepare_generation_stages_a_https_archive_stage_without_git(tmp_path):
     (stage_other / managed_fetch.MARKER).write_text("c" * 40 + "\n", encoding="utf-8")
     assert not A.prepare_generation(installed, stage_other, "b" * 40, log=logs.append)
     assert "does not match" in logs[-1]
+
+
+def test_manual_lock_retries_only_acquisition(tmp_path, monkeypatch):
+    from contextlib import contextmanager
+    import install_location
+
+    attempts = []
+    now = [0.0]
+
+    @contextmanager
+    def lock(_):
+        attempts.append(1)
+        if len(attempts) < 3:
+            raise install_location.InstallBusy("timer busy")
+        yield
+
+    monkeypatch.setattr(install_location, "update_lock", lock)
+    with A.manual_update_lock(tmp_path, clock=lambda: now[0],
+                              sleep=lambda delay: now.__setitem__(0, now[0] + delay)):
+        assert len(attempts) == 3
+    assert now[0] == 0.5
+    with pytest.raises(install_location.InstallBusy):
+        with A.manual_update_lock(tmp_path, clock=lambda: now[0]):
+            raise install_location.InstallBusy("body failure")
+    assert len(attempts) == 4

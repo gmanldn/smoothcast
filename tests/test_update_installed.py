@@ -838,3 +838,43 @@ def test_unknown_playback_state_and_failed_helper_cleanup_require_recheck():
     assert r.snapshot()["state"] == "failed"
     assert not r.apply()["ok"]
     assert ev == [("stage", TIP)]
+
+
+def test_fresh_busy_receipt_keeps_update_retryable(tmp_path, monkeypatch):
+    import json
+    import error_log
+
+    codes = []
+    monkeypatch.setattr(error_log, "log", lambda message, **kw: codes.append(kw["code"]))
+    monkeypatch.setattr(U.time, "time", lambda: 1796341000)
+    runner, events = make()
+    path = tmp_path / "last-manual-update.json"
+    runner._outcome_path = path
+    runner.check()
+
+    def spawn(*_):
+        path.write_text(json.dumps({"schema": 1, "target": TIP,
+                                   "phase": "transaction_unavailable", "at": 1796341000}))
+        path.chmod(0o600)
+        return False
+
+    runner._spawn = spawn
+    result = runner.apply()
+    assert not result["ok"] and "Another update" in result["message"]
+    assert runner.snapshot()["can_update"] and ("quit",) not in events
+    assert codes == ["app.update_transaction_busy"]
+
+
+def test_stale_or_wrong_target_receipt_does_not_explain_failure(tmp_path, monkeypatch):
+    import json
+    import error_log
+
+    codes = []
+    monkeypatch.setattr(error_log, "log", lambda message, **kw: codes.append(kw["code"]))
+    monkeypatch.setattr(U.time, "time", lambda: 1796341000)
+    path = tmp_path / "last-manual-update.json"
+    for target, at in ((TIP, 1796340999), ("b" * 40, 1796341000)):
+        path.write_text(json.dumps({"schema": 1, "target": target, "phase": "health_refused", "at": at}))
+        path.chmod(0o600)
+        assert U._report_start_failure(path, TIP, None, 1796341000) is None
+    assert codes == ["app.update_helper_failed"] * 2
