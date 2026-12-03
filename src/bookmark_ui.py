@@ -12,19 +12,19 @@ import watch_history
 from ui_async import Async
 from castctl import fmt_time
 from config_persistence import save_config
-from settings import TrackSettings
+from settings import HistorySettings, RoomSettings, TrackSettings
 
 
 class BookmarkUiMixin:
     def _build_bookmarks_menu(self) -> Gio.Menu:
         markers = Gio.Menu()
         markers.append("Add bookmark at current position…", "app.bookmark-add")
-        for index, item in enumerate(bookmarks.clean(self.cfg.get("bookmarks"))):
+        for index, item in enumerate(bookmarks.clean(HistorySettings.from_config(self.cfg).bookmarks)):
             markers.append(
                 f"{item['name']} — {item['media']} ({fmt_time(item['position'])})",
                 f"app.bookmark-{index}",
             )
-        if self.cfg.get("bookmarks"):
+        if HistorySettings.from_config(self.cfg).bookmarks:
             markers.append("Clear bookmarks", "app.clear-bookmarks")
         return markers
 
@@ -84,7 +84,7 @@ class BookmarkUiMixin:
         self, path: str, media: str, position: float, digest: str,
     ) -> None:
         entry = Gtk.Entry()
-        entry.set_text(f"Bookmark {len(bookmarks.clean(self.cfg.get('bookmarks'))) + 1}")
+        entry.set_text(f"Bookmark {len(bookmarks.clean(HistorySettings.from_config(self.cfg).bookmarks)) + 1}")
         entry.set_max_length(bookmarks.MAX_LABEL)
         entry.set_activates_default(True)
         entry.update_property([Gtk.AccessibleProperty.LABEL], ["Bookmark name"])
@@ -104,7 +104,7 @@ class BookmarkUiMixin:
                 return
             try:
                 self.cfg["bookmarks"] = bookmarks.add(
-                    self.cfg.get("bookmarks"), digest, entry.get_text(), media,
+                    HistorySettings.from_config(self.cfg).bookmarks, digest, entry.get_text(), media,
                     position, time.time(),
                 )
             except ValueError:
@@ -118,7 +118,7 @@ class BookmarkUiMixin:
         dialog.present(self)
 
     def _open_bookmark(self, index: int) -> None:
-        item = bookmarks.at(self.cfg.get("bookmarks"), index)
+        item = bookmarks.at(HistorySettings.from_config(self.cfg).bookmarks, index)
         if item is None:
             return
         path, _ = self._bookmark_current()
@@ -165,7 +165,7 @@ class BookmarkUiMixin:
         stamp = watch_history.fingerprint(path)
         content_key = fingerprint.KEYS.get(path)   # non-blocking; None until hashed
         history = watch_history.record(
-            self.cfg.get("watch_history"), path, event, position, time.time(),
+            HistorySettings.from_config(self.cfg).watch_history, path, event, position, time.time(),
             source=source, duration=duration, fingerprint=stamp, tracks=tracks,
             content_key=content_key,
         )
@@ -189,7 +189,7 @@ class BookmarkUiMixin:
         self.menu_button.set_menu_model(self._build_menu())
         self.toast("Favourites cleared")
     def _open_favourite(self, index: int) -> None:
-        favourites = self.cfg.get("favourites", [])
+        favourites = RoomSettings.from_config(self.cfg).media_favourites
         if not 0 <= index < len(favourites):
             return
         path = pathlib.Path(favourites[index])

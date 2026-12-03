@@ -97,3 +97,9 @@ def test_shuffle_seed_falls_back_when_corrupt_and_is_bounded():
         assert st.PlaybackSettings.from_config({"shuffle_seed": bad}).shuffle_seed == 1
     assert st.PlaybackSettings.from_config({"shuffle_seed": 77}).shuffle_seed == 77
     assert st.PlaybackSettings.from_config({"shuffle_seed": 10**9}).shuffle_seed == 9999
+
+
+def test_history_group_accepts_only_lists():
+    assert st.Settings.from_config({"bookmarks": "x", "watch_history": 3}).history == st.HistorySettings()
+    got = st.HistorySettings.from_config({"bookmarks": [{"a": 1}], "watch_history": []})
+    assert got.bookmarks == [{"a": 1}] and got.watch_history == []

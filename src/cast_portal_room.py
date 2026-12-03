@@ -12,7 +12,7 @@ import hashlib
 from portal_errors import PortalRequestError
 import portal_commands
 import portal_join
-from settings import TargetSettings
+from settings import RoomSettings, TargetSettings
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -120,9 +120,10 @@ class PortalRoomController:
         """Rename the existing room without restarting its services."""
         w = self.w
         from portal_room import clean_room_name
+        from settings import RoomSettings
 
         name = clean_room_name(value)
-        if w.cfg.get("room_name") != name:
+        if RoomSettings.from_config(w.cfg).name != name:
             w.cfg["room_name"] = name
             self.save(w.cfg)
             w._publish_portal_status()
@@ -134,7 +135,7 @@ class PortalRoomController:
         from portal_room import clean_room_name
 
         label = getattr(w, "portal_room_name_label", None)
-        name = clean_room_name(w.cfg.get("room_name"))
+        name = clean_room_name(RoomSettings.from_config(w.cfg).name)
         if label is not None and label.get_text() != name:
             label.set_text(name)
         snapshot = getattr(w, "_portal_status", None)
@@ -143,7 +144,7 @@ class PortalRoomController:
         current = getattr(w, "_portal", None)
         room = getattr(getattr(current, "server", None), "room", None)
         if room is not None:
-            room.set_name(w.cfg.get("room_name"))
+            room.set_name(RoomSettings.from_config(w.cfg).name)
         try:
             state = w._portal_handle("status", {})
         except Exception as exc:  # noqa: BLE001 - a failed status publish is logged to the console
