@@ -18,7 +18,6 @@ from concurrent.futures import Future
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 import json
-import os
 import platform
 from pathlib import Path
 import random
@@ -42,6 +41,7 @@ import mesh_state
 import mesh_sync
 import mesh_udp
 import mesh_visibility as mv
+import store
 from mesh_rpc import RpcRouter
 from mesh_state import MeshView, Subscription
 import task_runtime
@@ -94,13 +94,8 @@ def load_identity(path: Path) -> str:
 def new_identity(path: Path) -> str:
     node_id = secrets.token_hex(16)
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"node_id": node_id}))
-    try:
-        os.chmod(tmp, 0o600)
-    except OSError:
-        pass
-    tmp.replace(path)
+    # Shared atomic, fsynced, owner-only writer (#701); never leave a torn identity.
+    store.replace_bytes(path, json.dumps({"node_id": node_id}).encode("utf-8"))
     return node_id
 
 
