@@ -4,8 +4,6 @@ from __future__ import annotations
 from types import SimpleNamespace
 from unittest import mock
 
-import playback_state
-import progress_model
 import cast_session
 
 
