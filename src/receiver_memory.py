@@ -130,14 +130,10 @@ class ReceiverMemory:
         self._lock = threading.RLock()
 
     # Deliberate Store exemption: reads enforce MAX_FILE_BYTES before parsing
-    # and validate this nested, digest-only schema. Until Store can run those
-    # checks inside a bounded read-modify-write transaction, this paired
-    # quarantine and writer must remain together to preserve corrupt evidence.
+    # and validate this nested, digest-only schema; corrupt evidence is moved
+    # aside with the shared store.quarantine and writes use store.replace_bytes.
     def _quarantine(self) -> None:
-        try:
-            os.replace(self.path, self.path.with_name(self.path.name + ".corrupt"))
-        except OSError:
-            pass
+        store.quarantine(self.path, ".corrupt")  # best effort; False on failure is ignored
 
     def _read(self) -> Store:
         try:

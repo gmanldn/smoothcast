@@ -11,9 +11,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 ALLOWED = {
-    # Config saves merge per-key edits under the cross-process lock, preserve
-    # corrupt/newer-schema files, and fsync the directory after replacement.
-    "config_control.py": 1,
     # 1 = the prepared-DLNA-cache publish: an atomic media-file move (staging ->
     #     cached MP4), not persistent state, so store.Store framing does not apply (#818).
     "dlna.py": 1,
@@ -27,9 +24,6 @@ ALLOWED = {
     # checkpoint writer, which needs O_NOFOLLOW, short-write handling, a compact ASCII
     # record the recovery reader parses and directory-fsync ordering that Store lacks (#568).
     "portal_uploads.py": 2,
-    # Receiver memory keeps a pre-parse byte cap plus nested digest validation;
-    # its semantic quarantine and read-modify-write need a bounded Store hook.
-    "receiver_memory.py": 1,
     # 1 = _replace, the one Windows sharing-violation retry that every Store
     # write goes through (#2142); 2 = the quarantine renames in replace_bytes and
     # Store._load, the audited primitive for exact-byte records (#2163).
