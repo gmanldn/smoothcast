@@ -10,6 +10,10 @@ Exemptions (#701; allowlist in tests/test_store.py): ``install_store`` (SQLite,
 ``user_version``), ``exporters`` (user-owned export files via ``replace_bytes``),
 the HLS migration marker, the demo config and media/upload renames. Private JSON
 (room checkpoint etc.) reaches Store via ``cache_privacy.write_private_json_atomic``.
+``cache_privacy`` writers (loudness, restart_intent, version, link_acquisition) use Store unframed
+(``schema=None``) by design. ``config_control`` is a deliberate exemption: its own
+``schema_version`` + MIGRATIONS + ``.lock`` + ``.bak``, refuses writes on a newer schema, and a
+Store frame would break reads by the previous version.
 ``set_aside_notice()`` tells the user once at start-up about ``.corrupt``/``.future`` files.
 """
 from __future__ import annotations
@@ -178,6 +182,51 @@ def replace_bytes(path: Path | str, payload: bytes, *, durable: bool = True,
         raise
 
 
+def create_exclusive(path: Path | str, payload: bytes, *, mode: int = 0o600,
+                     durable: bool = True) -> None:
+    """Create *path* with *payload* only if it does not exist (#701).
+
+    Exclusive-create for secrets and markers where a second creator must lose,
+    not overwrite. The bytes go to a private temp file, then ``os.link`` publishes
+    them under the target name, so the target never exists half-written and exactly
+    one concurrent creator wins. Raises ``FileExistsError`` when the target exists;
+    the temp file is always removed. Without hard-link support it falls back to a
+    plain ``O_EXCL`` create.
+    """
+    target = Path(path)
+    fd, name = tempfile.mkstemp(prefix=f".{target.name}-", suffix=".tmp", dir=target.parent)
+    try:
+        try:
+            pending = memoryview(payload)
+            while pending:
+                written = os.write(fd, pending)
+                if written <= 0:
+                    raise OSError(errno.EIO, "exclusive create made no progress")
+                pending = pending[written:]
+            if durable:
+                os.fsync(fd)
+        finally:
+            os.close(fd)
+        os.chmod(name, mode)
+        try:
+            os.link(name, target)
+        except (FileExistsError, IsADirectoryError):
+            raise
+        except OSError as exc:
+            if exc.errno not in (errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS):
+                raise
+            out = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), mode)
+            with os.fdopen(out, "wb") as handle:
+                handle.write(payload)
+    finally:
+        try:
+            os.unlink(name)
+        except OSError:
+            pass
+    if durable:
+        _fsync_dir(target.parent)
+
+
 def quarantine(path: Path | str, suffix: str) -> bool:
     """Move an unreadable record aside, never deleting user data. False if it failed."""
     source = Path(path)
@@ -307,7 +356,12 @@ class Store:
             if self.path.name not in QUARANTINED:
                 QUARANTINED.append(self.path.name)
         except OSError:
-            pass
+            return
+        try:
+            import errors
+            errors.record("app.store_corrupt_set_aside", {"file": self.path.name})
+        except Exception:  # noqa: BLE001 - diagnostics must never block start-up
+            logging.getLogger(__name__).debug("could not record app.store_corrupt_set_aside", exc_info=True)
 
     def write(self, data: dict[str, Any], *, raise_errors: bool = False) -> bool:
         """Atomically replace the file; optionally propagate I/O errors to the caller."""

@@ -130,6 +130,12 @@ _REAL_FFMPEG_PROBE_MODULES = {"test_ffmpeg_version_guard", "test_streamer_startu
 
 
 @pytest.fixture(autouse=True)
+def _no_real_owner_checkout_sync(monkeypatch):
+    """Lifecycle tests must never fast-forward the developer's real checkout (#2961)."""
+    monkeypatch.setenv("SMOOTHCAST_NO_OWNER_SYNC", "1")
+
+
+@pytest.fixture(autouse=True)
 def _no_real_cast_status_connection():
     """A failed fake catt read must never open a real PyChromecast socket.
 

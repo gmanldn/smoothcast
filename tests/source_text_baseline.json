@@ -24,7 +24,7 @@
   "test_discovery_identity.py",
   "test_dlna_discovery_budget.py",
   "test_dlna_gui.py",
-  "test_duplicate_finish_events.py",
+  "test_error_codes_694_cast_control.py",
   "test_ffmpeg_version_guard.py",
   "test_film_screenshot_selection.py",
   "test_gui_a11y_walk.py",
@@ -44,7 +44,6 @@
   "test_motion_video.py",
   "test_network_route_gui.py",
   "test_panel_ui.py",
-  "test_paused_progress_labels.py",
   "test_player_action_safety.py",
   "test_playhead_projection.py",
   "test_playlist_chooser.py",
@@ -61,7 +60,6 @@
   "test_restart_settings.py",
   "test_room_checkpoint_ui.py",
   "test_room_store.py",
-  "test_screenshot_source_clock.py",
   "test_selftest_hygiene.py",
   "test_service_reload.py",
   "test_setup_bootstrap.py",
@@ -83,7 +81,6 @@
   "test_url_cast_ownership.py",
   "test_verified_hls_adoption.py",
   "test_video_policy.py",
-  "test_volume_feedback.py",
   "test_web_desktop_parity.py"
  ]
 }

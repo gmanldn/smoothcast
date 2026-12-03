@@ -2984,6 +2984,7 @@ function syncMediaSession(s){
     status.textContent=busy?"Waiting for the previous search…":"Searching open torrents…";
     void drain();
   }
+  const groupOpen={};
   async function drain(){
     if(busy||!pending)return;
     const job=pending;pending=null;busy=true;
@@ -2993,7 +2994,8 @@ function syncMediaSession(s){
       status.textContent="Searching trusted open-media sources…";
       const response=await post("/api/search/magnets",{q:job.q});
       if(!current())return;
-      const results=Array.isArray(response.results)?response.results.slice(0,8):[];
+      const seedRank=r=>Number.isSafeInteger(r.seeders)&&r.seeders>=0&&r.seeders_observed_at?r.seeders:-1;
+      const results=(Array.isArray(response.results)?response.results.slice(0,8):[]).map((r,i)=>[r,i]).sort((a,b)=>(a[0]&&b[0]?seedRank(b[0])-seedRank(a[0]):0)||a[1]-b[1]).map(x=>x[0]);
       const groups={film:[],show:[],music:[],book:[],other:[]};
       for(const result of results){
         if(!result||typeof result.id!=="string"||!/^[a-f0-9]{40}$/.test(result.id))continue;
@@ -3036,8 +3038,11 @@ function syncMediaSession(s){
       const heads={film:"Films",show:"TV shows",music:"Music",book:"Books",other:"Other"};
       for(const kind of Object.keys(groups)){
         const rows=groups[kind];if(!rows.length)continue;
-        const head=document.createElement("li");head.className="find-group-head";head.setAttribute("role","presentation");head.textContent=heads[kind]+" ("+rows.length+")";
-        out.append(head,...rows);
+        const item=document.createElement("li"),box=document.createElement("details"),head=document.createElement("summary"),list=document.createElement("ul");
+        item.className="find-group";box.open=groupOpen[kind]!==false;list.className="find-list";list.setAttribute("aria-label",heads[kind]);
+        head.className="find-group-head";head.textContent=heads[kind]+" ("+rows.length+")";
+        box.addEventListener("toggle",()=>{groupOpen[kind]=box.open});
+        list.append(...rows);box.append(head,list);item.append(box);out.append(item);
       }
       const shown=out.querySelectorAll(".queue-item").length;
       status.textContent=shown?shown+" compatible open torrents. Check the licence and "+(linkCapabilities.magnet?"choose a download or copy a magnet.":"copy a magnet; no qualified download worker available."):"No compatible openly licensed torrents found.";

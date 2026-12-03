@@ -6,8 +6,6 @@ from gi_lazy import Adw, Gtk  # desktop dialogs only, loaded on first use (#2007
 import error_log
 import latency_stats
 import paths
-import library_folders
-import settings
 import shutdown_plan
 import peer_discovery_ui
 import portal_uploads
@@ -37,8 +35,6 @@ class PortalHostController:
             "subs": ("subs_dropdown", "choice"),
             "autonext": ("autonext_switch", "boolean"),
         }
-        if key == "quality":
-            w.cfg["quality_auto"] = False
         target = getattr(w, widgets.get(key, ("", ""))[0], None)
         if target is None:
             return
@@ -67,10 +63,7 @@ class PortalHostController:
             return
         from pathlib import Path
         import owner_loop  # the state owner's timers (#2007)
-        import update_action
-        import version
-        cfg = getattr(w, "cfg", {}) or {}
-        channel = settings.UpdateSettings.from_config(cfg).channel
+        import portal_update_runner
 
         def busy() -> bool:
             stream = getattr(w, "stream", None)
@@ -82,68 +75,9 @@ class PortalHostController:
             if app is not None:
                 owner_loop.idle_add(app.quit)
 
-        root = Path(__file__).resolve().parents[1]
-
-        import os
-        import paths
-        import restart_intent
-        import update_managed
-        intent = (lambda: restart_intent.write(paths.cache_dir(), os.getpid()),
-                  lambda: restart_intent.clear(paths.cache_dir()))
-        frozen = update_action.frozen_runner(channel)
-        if frozen is not None:               # MSI build: a newer installer, never git (#533)
-            server.update_runner = w.update_runner = frozen
-            return
-        if not (root / ".git").exists():     # installed copy: stage from GitHub, install on click (#138)
-            # Load the updater's setup/ modules by path instead of mutating
-            # sys.path (#690). The deps are auto_update's transitive sibling
-            # imports; none runs code on import.
-            try:
-                auto_update = update_managed._load_setup_module(
-                    root / "setup", "auto_update", "bootstrap", "checkout_refresh",
-                    "install_location", "install_summary", "launch",
-                    "managed_activation", "managed_archive", "managed_generations",
-                    "managed_fetch", "managed_probe", "managed_source", "managed_startup", "native_runtime")
-                import update_installed
-                install_location = update_managed._load_setup_module(root / "setup", "install_location")
-                # A loaded release directory is immutable. The scheduler and
-                # manual update must lock and activate the same installation.
-                install_root = version.installation_root(root)
-                stage_root = paths.cache_dir() / "staged-develop"
-                server.update_runner = w.update_runner = update_installed.InstalledRunner(
-                    install_root, stage_root=stage_root,
-                    channel=channel,
-                    installed_rev=lambda _root: version.RUNNING_REVISION,
-                    latest=lambda: auto_update.update_tip(install_root, stage_root, version.RUNNING_REVISION),
-                    stage=auto_update.stage_installed, busy=busy, intent=intent, quit_app=quit_app,
-                    transaction=lambda: install_location.update_lock(install_root),
-                    outcome_path=paths.state_dir() / "last-manual-update.json",
-                    preserve=lambda: auto_update.qualified_handoff(install_root),
-                    qualified=lambda tip: auto_update.update_eligible(install_root, tip),
-                    preflight=lambda tip: (
-                        auto_update.validate_staged(stage_root / tip[:12], tip, version.RUNNING_REVISION)
-                        and auto_update.health_probe(stage_root / tip[:12], installed=install_root)),
-                    spawn_apply=lambda tip, pid: update_installed.spawn_apply(
-                        install_root, tip, pid, code_root=root))
-            except Exception:  # noqa: BLE001 - failed installed bootstrap must not fall back to checkout mutation
-                server.update_runner = w.update_runner = update_action.UnavailableRunner(
-                    channel, "The installed update service is unavailable. Reopen SmoothCast or repair the installation.")
-            return
-        repo, bounce = root, None
-
-        def preserve() -> bool:
-            import importlib.util
-            spec = importlib.util.spec_from_file_location("sc_bounce", repo / "bounce.py")
-            if spec is None or spec.loader is None:
-                return False
-            mod = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(mod)
-            return bool(mod.qualified_handoff())
-
-        server.update_runner = w.update_runner = update_action.UpdateRunner(
-            repo, channel=channel,
-            verify=settings.UpdateSettings.from_config(cfg).verify_updates, busy=busy, quit_app=quit_app,
-            preserve=preserve, intent=intent, bounce=bounce)
+        server.update_runner = w.update_runner = portal_update_runner.build_runner(
+            getattr(w, "cfg", {}) or {}, root=Path(__file__).resolve().parents[1],
+            busy=busy, quit_app=quit_app)
 
     def _portal_timing(self) -> tuple[float | None, float]:
         """Position and total runtime for guests; external media uses the receiver's own length."""
@@ -200,46 +134,35 @@ class PortalHostController:
     def _ensure_library_indexer(self, folders=None) -> None:
         """Start the shared-library indexer once folders exist (#408)."""
         w = self.w
-        import library_index_v2          # sqlite + search stack: only when folders exist (#463)
-        import library_replication
-        if not settings.PortalSettings.from_config(w.cfg).library_indexer:
-            return
-        folders = library_folders.load(w.cfg) if folders is None else folders
-        indexer = getattr(w, "_library_indexer", None)
-        if indexer is None and folders:
-            try:
-                indexer = library_index_v2.LibraryIndexer(
-                    busy=lambda: bool(getattr(w, "session", None) and w.busy))
-            except Exception:  # noqa: BLE001 - library indexing is optional; run without it
-                return
-            w._library_indexer = indexer
-            indexer.start()
-        if indexer is not None:
-            indexer.set_folders(folders)
-            current = getattr(w, "_portal", None)
-            if current is not None:
-                current.server.library_search = indexer.search
-                self._ensure_mesh_library(indexer, current)
-                if current.server.library_replication is None:
-                    current.server.library_replication = library_replication.Replication(indexer)
+        import portal_library_attach
+        handles = self._library_handles()
+        try:
+            portal_library_attach.ensure_indexer(
+                w.cfg, getattr(getattr(w, "_portal", None), "server", None), handles, folders,
+                busy=self._library_busy)
+        finally:
+            w._library_indexer, w._mesh_library = handles.indexer, handles.mesh
 
     def _ensure_mesh_library(self, indexer, current) -> None:
         """House-wide search: replicas of peers' shared libraries (#411, #412)."""
         w = self.w
-        import mesh_library
-        mesh = getattr(w, "_mesh_library", None)
-        if mesh is None:
-            try:
-                mesh = mesh_library.MeshLibrary(
-                    indexer, busy=lambda: bool(getattr(w, "session", None) and w.busy))
-            except Exception:  # noqa: BLE001 - mesh library is optional; run without it
-                return
-            w._mesh_library = mesh
-            mesh.start()
-        current.server.library_search = mesh.search_service.search
-        current.server.library_search_stream = mesh.search_service.stream
-        current.server.mesh_files = mesh.files
-        current.server.library_browser = mesh
+        import portal_library_attach
+        handles = self._library_handles()
+        try:
+            portal_library_attach.ensure_mesh(
+                current.server, handles, indexer, busy=self._library_busy)
+        finally:
+            w._mesh_library = handles.mesh
+
+    def _library_handles(self):
+        import portal_library_attach
+        w = self.w
+        return portal_library_attach.LibraryHandles(
+            getattr(w, "_library_indexer", None), getattr(w, "_mesh_library", None))
+
+    def _library_busy(self) -> bool:
+        w = self.w
+        return bool(getattr(w, "session", None) and w.busy)
 
     def on_library_folders_changed(self, folders) -> None:
         self._ensure_library_indexer(folders)

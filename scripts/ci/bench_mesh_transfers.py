@@ -798,6 +798,7 @@ def explain(report_path: Path) -> dict:
             "route": run.get("scenario"), "size": run.get("size_label"),
             "mib_s": summary.get("mib_s"), "link_fraction": summary.get("link_fraction"),
             "retransmitted": summary.get("retransmitted"),
+            "latency_ms": summary.get("operation_ms"),
             "bottleneck": run.get("bottleneck_hypothesis"),
             "fallback": ("retried after injected disconnect"
                          if (summary.get("retransmitted") or 0) else "none used"),

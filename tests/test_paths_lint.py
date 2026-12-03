@@ -30,6 +30,64 @@ def _counts():
     return found
 
 
+ROOT = SRC.parent
+# XDG/home fallbacks rebuilt outside paths.py. Every entry is justified; the
+# count may only go down.
+XDG_PATTERN = re.compile(r"XDG_CONFIG_HOME|XDG_CACHE_HOME|expanduser\(.~.\)")
+XDG_ALLOWLIST = {
+    # Run before ``paths`` is importable (bootstrap/installer, no src on sys.path).
+    "setup/auto_update.py": 2,
+    "setup/install_location.py": 1,
+    # Demo sandbox: reads the profile's own XDG_CONFIG_HOME and must fail
+    # closed rather than fall back to the real home (docstring + one read).
+    "src/demo_mode.py": 2,
+    # Demo sandbox: writes the isolated profile's XDG_* env for the child.
+    "src/demo_session.py": 2,
+    # Env scrub list naming the variables to clear in GUI tests (not a path).
+    "src/gui_test_safety.py": 2,
+    # Leftovers: bare XDG root (no cast-control suffix) for non-app locations.
+    "src/preferences_update_ui.py": 1,  # systemd user-unit root
+    "src/portal_uploads.py": 1,  # held by another lease (#2819); migrate later
+    "src/streamer.py": 1,  # stream owner file; plan-first module, leave
+}
+
+
+def _xdg_counts():
+    found = {}
+    for base in (ROOT / "src", ROOT / "setup"):
+        for path in sorted(base.rglob("*.py")):
+            if path.name == "paths.py":
+                continue
+            n = len(XDG_PATTERN.findall(path.read_text(encoding="utf-8")))
+            if n:
+                found[path.relative_to(ROOT).as_posix()] = n
+    return found
+
+
+def test_no_new_xdg_or_home_fallbacks():
+    found = _xdg_counts()
+    grown = {k: v for k, v in found.items() if v > XDG_ALLOWLIST.get(k, 0)}
+    assert not grown, f"use paths.py instead of rebuilding XDG/home fallbacks: {grown}"
+
+
+def test_xdg_allowlist_has_no_stale_entries():
+    found = _xdg_counts()
+    stale = {k: v for k, v in XDG_ALLOWLIST.items() if found.get(k, 0) < v}
+    assert not stale, f"lower these XDG_ALLOWLIST entries: {stale}"
+
+
+def test_redaction_modules_use_paths_home(monkeypatch, tmp_path):
+    """jank_watchdog/failure_boundary scrub the same home folder paths.home() names."""
+    import sys
+    sys.path.insert(0, str(SRC))
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    import failure_boundary
+    import jank_watchdog
+    assert jank_watchdog.scrub_frames([f"{tmp_path}/x.py"]) == ("~/x.py",)
+    assert failure_boundary.redact(f"{tmp_path}/x.py").startswith("~")
+
+
 def test_no_new_hardcoded_paths():
     found = _counts()
     grown = {k: v for k, v in found.items() if v > BASELINE.get(k, 0)}

@@ -7,12 +7,12 @@ from __future__ import annotations
 
 import paths
 
-import hashlib
 
 from portal_errors import PortalRequestError
 import portal_commands
+import portal_host_ops
 import portal_join
-from settings import RoomSettings, TargetSettings
+from settings import RoomSettings
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -104,10 +104,7 @@ class PortalRoomController:
         w._portal_activity_period = period
         w._portal_activity_timer = self.glib.timeout_add(period, w._refresh_portal_activity)
     def _portal_apply_music_autogain(self, value: bool) -> str:
-        w = self.w
-        w.cfg["music_autogain"] = value
-        self.save(w.cfg)
-        return "Music autogain enabled." if value else "Music autogain disabled."
+        return portal_host_ops.set_music_autogain(self.w.cfg, value, save=self.save)
     def _portal_apply_command(self, envelope: portal_commands.MutationEnvelope):
         """Reject stale commands before GTK dispatch, then run one mutation."""
         w = self.w
@@ -119,15 +116,12 @@ class PortalRoomController:
     def _rename_portal_room(self, value: object) -> None:
         """Rename the existing room without restarting its services."""
         w = self.w
-        from portal_room import clean_room_name
-        from settings import RoomSettings
 
-        name = clean_room_name(value)
-        if RoomSettings.from_config(w.cfg).name != name:
-            w.cfg["room_name"] = name
-            self.save(w.cfg)
+        def changed() -> None:
             w._publish_portal_status()
             w.toast("Room name updated")
+
+        portal_host_ops.rename_room(w.cfg, value, save=self.save, changed=changed)
 
     def _publish_portal_status(self) -> None:
         """Publish GTK-owned status for HTTP threads without dispatch waits."""
@@ -199,16 +193,6 @@ class PortalRoomController:
         """Read GTK-owned selection/status only; never perform network I/O here."""
         w = self.w
         receiver = w._device()
-        host = w._device_host(receiver)
-        # A unique discovery route is enough to offer confirmation while the
-        # first playback poll runs. A manual IP has no discovery proof.
-        targets = TargetSettings.from_config(w.cfg)
-        manual = receiver in targets.cast_targets
-        if (not receiver or not host or w.device_state == "OFFLINE"
-                or (manual and not w.device_info)):
-            raise PortalRequestError(409, "No reachable room receiver. Ask the host to select a TV or speaker.")
-        # Target confirmation is read-only and remains available during
-        # preparation of another stream. Actual cast commands still check busy.
-        identity = "\\0".join((receiver, host, targets.device_uuid))
-        return {"receiver": receiver, "target_id": hashlib.sha256(identity.encode()).hexdigest(),
-                "active": bool(w.session is not None or w.external or w.busy)}
+        return portal_host_ops.upload_target(
+            w.cfg, receiver=receiver, host=w._device_host(receiver), state=w.device_state,
+            has_info=bool(w.device_info), active=bool(w.session is not None or w.external or w.busy))

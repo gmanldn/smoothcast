@@ -13,6 +13,7 @@ import socket
 import subprocess
 import tempfile
 import time
+import uuid
 
 from check_pr_identity import validate
 from ship_patch import MARKER, VERSION_PATH, shipment_source
@@ -26,7 +27,8 @@ FIELDS = "number,headRefName,headRefOid,baseRefName,isCrossRepository,isDraft,st
 
 
 LEASE_REF = "refs/sc-integration/lease"
-LEASE_TTL = 120          # seconds a silent holder keeps the lease; renewed every sweep
+LEASE_TTL = 120          # seconds a silent holder keeps the lease
+LEASE_REUSE_MARGIN = 90  # two 45-second remote command budgets; includes clock-skew margin
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 MIN_AVAILABLE_MIB = 768  # below this free memory the sweep is skipped, not started
 MAX_LOAD_PER_CPU = 1.5
@@ -36,6 +38,10 @@ BUSY_POLL, IDLE_POLL_MAX = 5, 60
 
 class Refused(RuntimeError):
     pass
+
+
+class StaleBase(Refused):
+    """A confirmed develop advance: safe to re-fetch and allocate again."""
 
 
 class LeaseLost(Refused):
@@ -184,6 +190,34 @@ def refresh():
     return identity(git("rev-parse", "origin/develop"))
 
 
+def refresh_ticket(branch, head):
+    """Fetch both immutable inputs in one atomic ref transaction.
+
+    Use an isolated ref, not FETCH_HEAD (which contains multiple entries).
+    Never accept a ticket that moved since the authoritative PR observation.
+    """
+    if not BRANCH.fullmatch(branch):
+        raise Refused("not a managed ticket branch")
+    identity(head)
+    ticket_ref = "refs/sc-integration/candidate"
+    git("fetch", "--atomic", "--no-tags", "origin",
+        "+refs/heads/develop:refs/remotes/origin/develop",
+        f"+refs/heads/{branch}:{ticket_ref}")
+    if identity(git("rev-parse", ticket_ref)) != head:
+        raise Refused("ticket head changed during fetch")
+    return identity(git("rev-parse", "origin/develop"))
+
+
+def remote_base():
+    """Read the remote tip without negotiating/downloading Git objects."""
+    rows = git("ls-remote", "--exit-code", "--refs", "origin",
+               "refs/heads/develop").splitlines()
+    fields = rows[0].split() if len(rows) == 1 else []
+    if len(fields) != 2 or fields[1] != "refs/heads/develop":
+        raise Refused("cannot establish remote develop identity")
+    return identity(fields[0])
+
+
 def require_lease(holder):
     if not holder or not lease_acquire(holder):
         raise LeaseLost("integration lease unavailable; stop this sweep")
@@ -231,23 +265,24 @@ def integrate(number, apply, holder=None):
         require_lease(holder)
     row = inspect(number)
     branch, head = row["headRefName"], row["headRefOid"]
-    base = refresh()
-    git("fetch", "--no-tags", "origin", f"refs/heads/{branch}")
-    if git("rev-parse", "FETCH_HEAD") != head:
-        raise Refused("ticket head changed during fetch")
+    base = refresh_ticket(branch, head)
     candidate = prepare(base, head, branch)
     if not apply:
         print(f"PR #{number}: candidate {candidate[:12]} (dry run)", flush=True)
         return True
-    if inspect(number)["headRefOid"] != head or refresh() != base:
-        raise Refused("PR/base changed before publication; retry next sweep")
     if candidate != head:
+        if inspect(number)["headRefOid"] != head:
+            raise Refused("PR head changed before publication; preserve branch")
+        if remote_base() != base:
+            raise StaleBase("develop advanced before publication")
         # Object preparation and remote inspection may outlive the lease.
         require_lease(holder)
         git("push", f"--force-with-lease=refs/heads/{branch}:{head}",
             "origin", f"{candidate}:refs/heads/{branch}")
-    if inspect(number)["headRefOid"] != candidate or refresh() != base:
-        raise Refused("PR/base changed before merge; retry next sweep")
+    if inspect(number)["headRefOid"] != candidate:
+        raise Refused("PR head changed or publication not yet visible; preserve branch")
+    if remote_base() != base:
+        raise StaleBase("develop advanced before merge")
     # No --auto or --admin: only this lane requests the immediate merge.
     # Pending mandatory checks retain this exact head for the next sweep.
     require_lease(holder)
@@ -259,7 +294,7 @@ def integrate(number, apply, holder=None):
             print(f"PR #{number}: merged (acknowledgement recovered)", flush=True)
             return True
         if current_base != base:
-            raise Refused("develop advanced during merge; retry on a fresh base")
+            raise StaleBase("develop advanced during merge")
         failed = required_check_failures(number, candidate)
         if failed:
             # Do not change the failed head or its handoff label. The next
@@ -339,6 +374,12 @@ def lease_acquire(holder, now=None, ttl=LEASE_TTL):
     now = time.time() if live_clock else now
     if data and data["holder"] != holder and data["expires"] > now:
         return False
+    # Ownership is read from the remote ref on every guard. Avoid a new
+    # commit and CAS push while the same process has ample lease remaining.
+    # Never reuse a cached read, another process's lease, or an expired lease.
+    if (old and data and data["holder"] == holder
+            and data["expires"] - now >= LEASE_REUSE_MARGIN):
+        return True
     new = _lease_commit(holder, now + ttl)
     expect = old or ""
     try:
@@ -362,7 +403,7 @@ def lease_release(holder, now=None):
 
 
 def holder_name():
-    return f"{socket.gethostname()}:{os.getpid()}"
+    return f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex}"
 
 
 @contextmanager
@@ -384,6 +425,19 @@ def exclusive():
         yield  # OS releases lock on exit, including process crash.
 
 
+def integrate_with_retry(number, apply, holder=None):
+    """Retry only a confirmed base advance; never retry uncertain head or lease."""
+    for attempt in range(3):
+        try:
+            return integrate(number, apply, holder)
+        except StaleBase:
+            if not apply or attempt == 2 or pressure():
+                raise
+            print(f"PR #{number}: develop advanced; refreshing source and PATCH "
+                  f"(retry {attempt + 1}/2)", flush=True)
+    raise AssertionError("unreachable")
+
+
 def sweep(apply, limit, holder=None):
     rows = queue_numbers(_json(gh("pr", "list", "--base", "develop", "--state", "open",
                                   "--label", LABEL, "--limit", "100", "--json", "number")))
@@ -393,7 +447,7 @@ def sweep(apply, limit, holder=None):
             print(f"standing down between tickets: {reason}", flush=True)
             break
         try:
-            if not integrate(number, apply, holder):
+            if not integrate_with_retry(number, apply, holder):
                 break  # keep the allocated head stable while required checks run
         except LeaseLost:
             raise  # do not continue publishing other PRs after losing ownership

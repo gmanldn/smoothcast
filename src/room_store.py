@@ -105,6 +105,7 @@ class RoomStore:
     events: list[Event] = field(default_factory=list)
     _seen: dict = field(default_factory=dict)
     journal: object | None = None       # optional durable committed-event log (#1231)
+    recovery_notice: str | None = None  # user-visible note when a bad journal tail was quarantined (#2817)
 
     @property
     def revision(self) -> int:

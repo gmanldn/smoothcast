@@ -25,7 +25,7 @@ class Observation:
         key = self._key
         if key is None:
             return None
-        _receiver, _identity, _session, query, youtube_id = key
+        _receiver, _identity, _session, query, youtube_id, network = key
         cancelled = lambda: generation != self.generation  # noqa: E731
         seconds = None
         if youtube_id and callable(getattr(self.provider, "youtube_duration", None)):
@@ -33,7 +33,13 @@ class Observation:
                 seconds = self.provider.youtube_duration(youtube_id, cancelled)
             except (OSError, ValueError, TimeoutError):
                 pass  # provider failure must not prevent the next qualified stage
-        if seconds is None and query and not cancelled():
+        local = getattr(self.provider, "library_duration", None)
+        if seconds is None and query and callable(local) and not cancelled():
+            try:
+                seconds = local(query, cancelled)  # local library: no third party, no consent
+            except (OSError, ValueError, TimeoutError):
+                pass
+        if seconds is None and query and network and not cancelled():
             lookup = getattr(self.provider, "title_duration", None)
             if callable(lookup):
                 seconds = lookup(query, cancelled)
@@ -48,10 +54,11 @@ class Observation:
 
     def observe(self, info, receiver, *, enabled, title_enabled=False, request=True):
         youtube_id = external_video_identity(info) if enabled else None
-        query = external_title_query(info) if title_enabled else None
+        local = callable(getattr(self.provider, "library_duration", None))
+        query = external_title_query(info) if (title_enabled or local) else None
         identity = youtube_id or (external_title_identity(info) if query else None)
         media_session = info.get("media_session_id") if isinstance(info, dict) else None
-        key = (receiver, identity, media_session, query, youtube_id) if identity else None
+        key = (receiver, identity, media_session, query, youtube_id, bool(title_enabled)) if identity else None
         if key != self._key:
             self._key = key
             self.generation += 1

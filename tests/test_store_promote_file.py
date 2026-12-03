@@ -93,3 +93,55 @@ def test_replace_bytes_mode_applied_and_failure_leaves_no_temp(tmp_path):
         store.replace_bytes(target, b"other", mode=0o755, before_replace=boom)
     assert target.read_bytes() == b"#!/bin/sh\n"
     assert [p.name for p in tmp_path.iterdir()] == ["launcher"]
+
+
+def test_promote_keep_source_leaves_partial_on_failure(tmp_path, monkeypatch):
+    src, dst = tmp_path / "a.part", tmp_path / "a"
+    src.write_bytes(b"x")
+    monkeypatch.setattr(store, "_replace", lambda *_a, **_k: (_ for _ in ()).throw(OSError("no")))
+    with pytest.raises(OSError):
+        store.promote_file(src, dst, durable=False, keep_source=True)
+    assert src.read_bytes() == b"x" and not dst.exists()
+
+
+def test_create_exclusive_writes_owner_only_and_leaves_no_temp(tmp_path):
+    target = tmp_path / "marker"
+    store.create_exclusive(target, b"secret", mode=0o600)
+    assert target.read_bytes() == b"secret"
+    if os.name == "posix":
+        assert stat.S_IMODE(target.stat().st_mode) == 0o600
+    assert [p.name for p in tmp_path.iterdir()] == ["marker"]
+
+
+def test_create_exclusive_refuses_existing_and_keeps_original(tmp_path):
+    target = tmp_path / "marker"
+    target.write_bytes(b"first")
+    with pytest.raises(FileExistsError):
+        store.create_exclusive(target, b"second")
+    assert target.read_bytes() == b"first"
+    assert [p.name for p in tmp_path.iterdir()] == ["marker"]
+
+
+def test_create_exclusive_two_creators_race_has_one_winner(tmp_path):
+    import threading
+    target = tmp_path / "marker"
+    barrier = threading.Barrier(8)
+    results = []
+
+    def create(i):
+        barrier.wait()
+        try:
+            store.create_exclusive(target, f"creator-{i}".encode())
+            results.append(i)
+        except FileExistsError:
+            results.append(None)
+
+    threads = [threading.Thread(target=create, args=(i,)) for i in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    winners = [r for r in results if r is not None]
+    assert len(winners) == 1 and len(results) == 8
+    assert target.read_bytes() == f"creator-{winners[0]}".encode()
+    assert [p.name for p in tmp_path.iterdir()] == ["marker"]

@@ -1,6 +1,6 @@
 """Top-level module names must not shadow the stdlib or well-known packages (#107)."""
+import re
 import sys
-import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -13,8 +13,11 @@ GENERIC_RISKY = GENERIC_ALLOWED | {
 
 
 def _modules():
-    data = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    return set(data["tool"]["setuptools"]["py-modules"])
+    # Regex, not tomllib: the project supports Python 3.10, which has no tomllib.
+    text = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    block = re.search(r"^py-modules\s*=\s*\[(.*?)\]", text, re.S | re.M)
+    assert block, "pyproject.toml has no py-modules list"
+    return set(re.findall(r'"([^"]+)"', re.sub(r"#.*", "", block.group(1))))
 
 
 def test_no_module_shadows_stdlib():

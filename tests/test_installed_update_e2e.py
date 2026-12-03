@@ -16,10 +16,8 @@ import io
 import json
 import os
 import stat
-import subprocess
 import sys
 import tarfile
-import urllib.request
 from pathlib import Path
 
 import pytest
@@ -204,7 +202,7 @@ def _stage_generation(root: Path, sha: str, files: dict[str, bytes], tmp: Path) 
 @pytest.fixture
 def world(tmp_path, monkeypatch, decoy):
     web = FakeWeb()
-    monkeypatch.setattr(urllib.request, "urlopen", web)       # the only network door
+    monkeypatch.setattr(managed_fetch, "default_open", web)    # the only network door
     monkeypatch.setattr(managed_probe, "default_probe", lambda *a, **k: True)  # no GTK/ffmpeg
     root = tmp_path / "installed"
     root.mkdir(mode=0o700)
@@ -339,11 +337,16 @@ def test_7_refresh_dispatch_never_forwards_checkout_state(world, tmp_path, monke
     """The cold-start dispatcher spawns only the installed updater, with no decoy in argv/env/cwd."""
     seen = {}
 
-    def fake_run(argv, **kwargs):
-        seen.update(argv=argv, env=kwargs["env"], cwd=kwargs.get("cwd"))
-        return subprocess.CompletedProcess(argv, 0)
+    class _Done:
+        def wait(self, timeout=None):
+            return 0
 
-    monkeypatch.setattr(installed_update.subprocess, "run", fake_run)
+    def fake_spawn(argv, env):
+        seen.update(argv=argv, env=env, cwd=None)
+        return _Done()
+
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "boot-cache"))
+    monkeypatch.setattr(installed_update, "_spawn", fake_spawn)
     assert installed_update.refresh(world.root, "linux", lambda: []) == 0
     assert seen["argv"][1:] == [str(world.root / "setup/auto_update.py"), "--run",
                                 "--installed", str(world.root)]

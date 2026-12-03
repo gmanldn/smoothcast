@@ -35,7 +35,7 @@ import re
 import unicodedata
 from typing import Any
 
-import egress
+import lan_address
 
 PROTOCOL_VERSION = 1
 SUPPORTED_PROTOCOLS: tuple[int, ...] = (1,)
@@ -190,7 +190,7 @@ def clean_text(value: object, limit: int, *, fallback: str = "") -> str:
 def is_lan_address(value: object) -> bool:
     """True for a numeric dotted IPv4 address in a private, link-local or loopback range.
 
-    Delegates to ``egress.is_lan_address`` (IPv4 only: the mesh wire format has no IPv6),
+    Delegates to ``lan_address.is_lan_address`` (IPv4 only: the mesh wire format has no IPv6),
     so the cloud metadata address is refused here too.
     """
     if not isinstance(value, str):
@@ -199,7 +199,7 @@ def is_lan_address(value: object) -> bool:
         ipaddress.IPv4Address(value)  # strict dotted quad: no zero-padding, no shorthand
     except ValueError:
         return False
-    return egress.is_lan_address(value, ipv6=False)
+    return lan_address.is_lan_address(value, ipv6=False)
 
 
 # ---------------------------------------------------------------------------

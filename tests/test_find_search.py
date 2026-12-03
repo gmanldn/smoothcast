@@ -88,23 +88,15 @@ def find_window(monkeypatch):
                            idle_add=timers.idle_add,
                            source_remove=timers.source_remove,
                            markup_escape_text=lambda value: value)
-    gi = ModuleType("gi")
-    gi.require_version = lambda *_args: None
-    gi_repository = ModuleType("gi.repository")
-    gi_repository.Adw = adw
-    gi_repository.GLib = glib
-    gi_repository.Gtk = gtk
-    monkeypatch.setitem(sys.modules, "gi", gi)
-    monkeypatch.setitem(sys.modules, "gi.repository", gi_repository)
     monkeypatch.setitem(sys.modules, "find_results", ModuleType("find_results"))
-    monkeypatch.setitem(sys.modules, "portal", ModuleType("portal"))
-    cast_widgets = ModuleType("cast_widgets")
-    cast_widgets.Async = async_jobs
-    monkeypatch.setitem(sys.modules, "cast_widgets", cast_widgets)
 
     spec = importlib.util.spec_from_file_location("_find_ui_under_test", ROOT / "src/find_ui.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    module.Adw = adw
+    module.GLib = glib
+    module.Gtk = gtk
+    module.Async = async_jobs
     owner = SimpleNamespace(searches=[], _house_search=lambda query: owner.searches.append(query))
     window = object.__new__(module.FindWindow)
     window.owner = owner

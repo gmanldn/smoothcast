@@ -15,22 +15,16 @@ player inside one page scroller. Keep this module free of playback logic.
 """
 from __future__ import annotations
 
-import gi
-
-gi.require_version("Gtk", "4.0")
-gi.require_version("Adw", "1")
-
-from gi.repository import Adw, Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango
-
 import demo_mode
+from gi_lazy import Adw, Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango
 import idle_chrome
 import responsive_layout
 import smoothcast_assets
+from smoothcast_assets import APP_NAME
 import text_fit
 import version
 import ui_tokens
 import update_button
-from cast_widgets import APP_NAME
 
 # (key, title, icon). Alt+<position> jumps to a tab.
 PANEL_TABS = ui_tokens.gtk_panel_tabs()

@@ -1129,6 +1129,7 @@ def create_issue(title: str, labels: str = "P1") -> int:
 def cmd_start(a: argparse.Namespace) -> int:
     """Pick or resume a ticket with a fresh private checkout and durable context."""
     git("fetch", "-q", "origin", "develop")
+    sync_owner_quietly()
     if getattr(a, "new", ""):
         if a.number is not None:
             raise SystemExit("start --new creates its own issue; do not also give a number")
@@ -1243,7 +1244,7 @@ def _start_ticket(a: argparse.Namespace, number: int) -> int:
         else:
             target = worktree_pool() / f"smoothcast-issue-{number}-{uuid.uuid4().hex[:8]}"
             branch = f"sc/issue-{number}-{uuid.uuid4().hex[:10]}"
-            run = subprocess.run(["git", "worktree", "add", "-b", branch, str(target), "origin/develop"],
+            run = subprocess.run(["git", "worktree", "add", "--no-track", "-b", branch, str(target), "origin/develop"],
                                  cwd=ROOT, capture_output=True, text=True)
             if run.returncode:
                 raise RuntimeError((run.stderr or run.stdout).strip()[:500])
@@ -2580,10 +2581,127 @@ def resume_queued_shipment(task: dict) -> int:
         return 7
 
 
+GENERATED_METADATA = ("src/version.py", "CHANGELOG.md")
+
+
+def _git_rc(*args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True)
+
+
+def remote_branch_tip(branch: str) -> tuple[str, str]:
+    """('ok', sha) / ('absent', '') / ('error', '') from ``git ls-remote`` (#2988)."""
+    probe = _git_rc("ls-remote", "--exit-code", "origin", f"refs/heads/{branch}")
+    if probe.returncode == 2:
+        return "absent", ""
+    if probe.returncode:
+        return "error", ""
+    words = probe.stdout.split()
+    return ("ok", words[0]) if words else ("error", "")
+
+
+def merge_origin_develop(issue: int) -> tuple[bool, list[str]]:
+    """Bring HEAD up to date with origin/develop by MERGE, never rebase or reset (#2988).
+
+    A pushed ticket branch may then only grow by fast-forward. Generated release
+    metadata (src/version.py, CHANGELOG.md) always resolves to develop's content
+    so the final PATCH allocator starts from the canonical base. Any other
+    conflict aborts the merge and leaves the branch untouched.
+    """
+    if _git_rc("merge-base", "--is-ancestor", "origin/develop", "HEAD").returncode == 0:
+        return True, []
+    _git_rc("merge", "--no-commit", "--no-ff", "origin/develop")
+    unmerged = [f for f in _git_rc("diff", "--name-only", "--diff-filter=U").stdout.split() if f]
+    other = [f for f in unmerged if f not in GENERATED_METADATA]
+    if other or _git_rc("rev-parse", "-q", "--verify", "MERGE_HEAD").returncode:
+        _git_rc("merge", "--abort")
+        return False, other
+    for path in GENERATED_METADATA:
+        if _git_rc("cat-file", "-e", f"origin/develop:{path}").returncode == 0:
+            _git_rc("checkout", "origin/develop", "--", path)
+    done = _git_rc("commit", "--no-edit", "-m", f"Merge origin/develop into ticket branch (Refs #{issue})")
+    if done.returncode:
+        _git_rc("merge", "--abort")
+        return False, ["(merge commit failed: " + (done.stderr or done.stdout).strip()[:160] + ")"]
+    return True, []
+
+
+def merge_conflict_help(conflicted: list[str]) -> str:
+    return "\n".join([
+        f"MERGE CONFLICT with origin/develop in {', '.join(conflicted) or '?'}; merge aborted, "
+        "your branch is untouched (ship never rebases or resets).",
+        "To resolve: git merge origin/develop ; edit ; git add <file> ; git commit ; rerun 'agent.py ship'.",
+        "Re-read the upstream text first; keep other agents' wording and re-apply only your change."])
+
+
+def adopt_remote_branch(branch: str, remote_sha: str, issue: int) -> int | None:
+    """Reconcile an existing remote ticket branch with HEAD without rewriting anything (#2988).
+
+    Returns None to continue shipping, or an exit code. A remote tip that is an
+    ancestor of HEAD is normal; one that descends from HEAD is adopted by
+    fast-forward; a true divergence is reported with the non-force recovery.
+    """
+    if _git_rc("fetch", "-q", "origin", branch).returncode:
+        print("cannot fetch this ticket's existing PR branch; preserving worktree")
+        return 5
+    if _git_rc("merge-base", "--is-ancestor", remote_sha, "HEAD").returncode == 0:
+        return None
+    if _git_rc("merge-base", "--is-ancestor", "HEAD", remote_sha).returncode == 0:
+        ff = _git_rc("merge", "--ff-only", remote_sha)
+        if ff.returncode:
+            print(f"cannot fast-forward to the pushed ticket branch: {(ff.stderr or ff.stdout).strip()[:200]}")
+            return 5
+        print(f"adopted remote ticket branch tip {remote_sha[:12]} (fast-forward); continuing")
+        return None
+    print("remote ticket branch has commits absent from this worktree; refusing overwrite")
+    _benign, report = remote_divergence_report(branch, remote_sha, remote_only_commits(remote_sha), issue)
+    print("\n".join(report))
+    print(f"  non-force recovery: python3 scripts/agent.py recover {issue}  "
+          "(merges the remote tip into this branch), then rerun 'agent.py ship'")
+    return 5
+
+
+def cmd_recover(a: argparse.Namespace) -> int:
+    """Non-force recovery of a diverged pushed ticket branch: merge the remote tip in (#2988)."""
+    task = private_task()
+    if task is None or task.get("issue") != a.number:
+        print(f"run recover from issue #{a.number}'s private worktree")
+        return 2
+    branch = task.get("branch")
+    if not isinstance(branch, str) or not branch.startswith(f"sc/issue-{a.number}-"):
+        print("ticket worktree has no safe issue branch")
+        return 2
+    if git("status", "--porcelain", "--untracked-files=no").strip():
+        print("tracked files are uncommitted: commit them first (stage by name).")
+        return 2
+    state, remote_sha = remote_branch_tip(branch)
+    if state != "ok":
+        print("remote ticket branch is absent or unreadable; nothing to recover")
+        return 0 if state == "absent" else 5
+    if _git_rc("fetch", "-q", "origin", branch).returncode:
+        print("cannot fetch the remote ticket branch; preserving worktree")
+        return 5
+    if _git_rc("merge-base", "--is-ancestor", remote_sha, "HEAD").returncode == 0:
+        print("local branch already contains the remote tip; nothing to recover")
+        return 0
+    if _git_rc("merge-base", "--is-ancestor", "HEAD", remote_sha).returncode == 0:
+        merged = _git_rc("merge", "--ff-only", remote_sha)
+    else:
+        merged = _git_rc("merge", "--no-edit", "-m",
+                         f"Merge remote ticket branch {branch} (Refs #{a.number})", remote_sha)
+    if merged.returncode:
+        _git_rc("merge", "--abort")
+        print("recovery merge conflicted and was aborted; resolve by hand "
+              f"(git merge {remote_sha[:12]}), never force-push")
+        return 4
+    print(f"merged remote tip {remote_sha[:12]} into {branch}; rerun 'agent.py ship'")
+    return 0
+
+
 def cmd_ship(a: argparse.Namespace) -> int:
     if refusal := primary_checkout_refusal():
         print(refusal)
         return 2
+    sync_owner_quietly()
     task = private_task()
     if task is not None and git("branch", "--show-current").strip() != task.get("branch"):
         print("refusing to ship: switch to this ticket's private branch/worktree")
@@ -2659,24 +2777,14 @@ def cmd_ship(a: argparse.Namespace) -> int:
             return 5
         remote_branch_sha = remote_branch.stdout.split()[0] if remote_branch.stdout.split() else ""
         if remote_branch.returncode == 0:
-            fetched = subprocess.run(["git", "fetch", "-q", "origin", branch], cwd=ROOT,
-                                     capture_output=True, text=True)
-            if fetched.returncode:
-                print("cannot fetch this ticket's existing PR branch; preserving worktree")
-                return 5
-            if subprocess.run(["git", "merge-base", "--is-ancestor", remote_branch_sha, "HEAD"],
-                              cwd=ROOT, capture_output=True).returncode:
-                print("remote ticket branch has commits absent from this worktree; refusing overwrite")
-                _benign, report = remote_divergence_report(
-                    branch, remote_branch_sha, remote_only_commits(remote_branch_sha), task["issue"])
-                print("\n".join(report))
-                return 5
-        # Check the existing remote branch against the original local history
-        # BEFORE dropping obsolete generated commits. The exact remote SHA
-        # remains the force-with-lease fence for publishing our rewritten branch.
-        # A contested push may have left our own unpublished version commit.
-        # Remove ONLY that verified generated commit before rebasing the code.
-        if task is not None:
+            outcome = adopt_remote_branch(branch, remote_branch_sha, task["issue"])
+            if outcome is not None:
+                return outcome
+        # A contested push may have left our own *unpublished* version commit.
+        # Remove ONLY that verified generated commit; a commit already on the
+        # remote ticket branch is published and is never dropped.
+        published_head = bool(remote_branch_sha) and git("rev-parse", "HEAD").strip() == remote_branch_sha
+        if task is not None and not published_head:
             try:
                 changelog.recover(ROOT, remote_before)
                 ship_patch.recover_private_patch(ROOT, remote_before)
@@ -2684,12 +2792,9 @@ def cmd_ship(a: argparse.Namespace) -> int:
                 print(f"GENERATED METADATA RECOVERY REFUSED: {exc}")
                 return 6
         before = git("rev-parse", "HEAD").strip()
-        r = subprocess.run(["git", "-c", "rebase.autoStash=false", "rebase", "origin/develop"],
-                           cwd=ROOT, capture_output=True, text=True)
-        if r.returncode:
-            conflicted = git("diff", "--name-only", "--diff-filter=U", check=False).split()
-            git("rebase", "--abort", check=False)
-            print(conflict_help(conflicted, []))
+        merged_ok, conflicted = merge_origin_develop(task["issue"])
+        if not merged_ok:
+            print(merge_conflict_help(conflicted))
             return 4
         changed = [f for f in git("diff", "--name-only", "origin/develop...HEAD").split() if f]
         if not changed:
@@ -2703,7 +2808,7 @@ def cmd_ship(a: argparse.Namespace) -> int:
         if "CHANGELOG.md" in changed:
             print("RELEASE METADATA REFUSED: regenerate the journal outside ticket PRs.")
             return 6
-        if "src/version.py" in changed:
+        if "src/version.py" in changed and not published_head:
             print("RELEASE METADATA REFUSED: final PATCH is allocated by ship, not source edits.")
             return 6
         rebased = git("rev-parse", "HEAD").strip() != before
@@ -2787,11 +2892,14 @@ def cmd_ship(a: argparse.Namespace) -> int:
             if not queue_journal(task, receipt):
                 return 7
             return resume_queued_shipment(task)
-        try:
-            sha = ship_patch.assign_shipment_patch(ROOT, remote_before)
-        except ship_patch.PatchAllocationError as exc:
-            print(f"PATCH ALLOCATION REFUSED: {exc}; source work preserved")
-            return 6
+        if published_head and not rebased and ship_patch.is_generated_head(ROOT):
+            sha = git("rev-parse", "HEAD").strip()  # adopted pushed PATCH commit: reuse it
+        else:
+            try:
+                sha = ship_patch.assign_shipment_patch(ROOT, remote_before)
+            except ship_patch.PatchAllocationError as exc:
+                print(f"PATCH ALLOCATION REFUSED: {exc}; source work preserved")
+                return 6
         verification = shipment_verification(a.skip_checks, checks_run, unverified_checks)
         receipt = {"sha": sha, "files": changed,
                    "verification": verification, "next": a.next}
@@ -2822,6 +2930,10 @@ def cmd_ship(a: argparse.Namespace) -> int:
                 print(agent_network.failure_guidance("fetch", fetch))
                 return 5
             remote_now = git("rev-parse", f"refs/remotes/origin/{branch}", check=False).strip()
+            if remote_now != sha:
+                state, tip = remote_branch_tip(branch)  # re-verify before declaring failure
+                if state == "ok" and tip == sha:
+                    remote_now = sha
             if remote_now != sha:
                 print("ticket branch push is unconfirmed; worktree preserved")
                 print(agent_network.failure_guidance("push", push))
@@ -2976,6 +3088,7 @@ def cmd_done(a: argparse.Namespace) -> int:
 
 def cmd_finish(a: argparse.Namespace) -> int:
     """Durable, retry-safe ticket handover; closure only with explicit evidence."""
+    sync_owner_quietly()
     task = private_task()
     # 'finish' is an ownership-sensitive lifecycle operation. Standalone
     # historical evidence is still supported via the explicit 'done' command.
@@ -3494,6 +3607,84 @@ def sync_owner_checkout(owner: Path, remote_ref: str = "origin/develop") -> str:
     return "owner develop fast-forwarded" if not done.returncode else "owner develop fast-forward failed; left alone"
 
 
+def sync_owner_quietly(*, verbose: bool = False) -> str:
+    """Best-effort ``sync_owner_checkout`` of the owner's develop (#2961).
+
+    Uses the already fetched ``origin/develop`` (callers fetch first) and keeps
+    every guard of ``sync_owner_checkout``. Never raises and never changes a
+    lifecycle result. Set ``SMOOTHCAST_NO_OWNER_SYNC=1`` to disable.
+    """
+    if os.environ.get("SMOOTHCAST_NO_OWNER_SYNC"):
+        return "owner sync disabled"
+    try:
+        owner = owner_checkout()
+        if owner is None:
+            return "no owner checkout found"
+        note = sync_owner_checkout(owner)
+    except (OSError, subprocess.SubprocessError, SystemExit) as exc:
+        return f"owner checkout sync skipped ({type(exc).__name__})"
+    if verbose or note == "owner develop fast-forwarded":
+        print(f"note: {note}")
+    return note
+
+
+def cmd_sync(_a: argparse.Namespace) -> int:
+    """Fetch origin/develop and fast-forward the owner's clean develop."""
+    git("fetch", "-q", "origin", "develop")
+    print(sync_owner_quietly(verbose=True))
+    return 0
+
+
+TIDY_PROTECTED = ("develop", "main", "release/", "backup", "owner-wip")
+
+
+def cmd_tidy(a: argparse.Namespace) -> int:
+    """Dry-run by default: unset origin/develop upstreams and drop merged ticket branches.
+
+    Touches only local ``sc/issue-*`` branches. A branch is deleted only when its
+    tip is an ancestor of ``origin/develop`` and it is checked out in no worktree.
+    """
+    apply = bool(getattr(a, "apply", False))
+    git("fetch", "-q", "origin", "develop", check=False)
+    remote = "origin/develop"
+    if subprocess.run(["git", "rev-parse", "--verify", "-q", remote], cwd=ROOT,
+                      capture_output=True).returncode:
+        print("origin/develop is unavailable; nothing to tidy")
+        return 2
+    checked_out = set()
+    for block in git("worktree", "list", "--porcelain").split("\n\n"):
+        for line in block.splitlines():
+            if line.startswith("branch refs/heads/"):
+                checked_out.add(line.split("refs/heads/", 1)[1])
+    rows = git("for-each-ref", "--format=%(refname:short)\t%(objectname)\t%(upstream:short)",
+               "refs/heads/sc/issue-*").splitlines()
+    unset: list[str] = []
+    delete: list[str] = []
+    for row in rows:
+        name, tip, upstream = (row.split("\t") + ["", ""])[:3]
+        if not name.startswith("sc/issue-") or name.startswith(TIDY_PROTECTED):
+            continue
+        merged = subprocess.run(["git", "merge-base", "--is-ancestor", tip, remote],
+                                cwd=ROOT, capture_output=True).returncode == 0
+        if merged and name not in checked_out:
+            delete.append(name)
+        elif upstream == remote:
+            unset.append(name)
+    verb = ("", "") if apply else ("would ", "")
+    for name in delete:
+        if apply:
+            subprocess.run(["git", "branch", "-D", "--", name], cwd=ROOT, capture_output=True, text=True)
+        print(f"{verb[0]}delete merged branch {name}")
+    for name in unset:
+        if apply:
+            subprocess.run(["git", "branch", "--unset-upstream", name], cwd=ROOT,
+                           capture_output=True, text=True)
+        print(f"{verb[0]}unset upstream {remote} on {name}")
+    print(f"tidy {'applied' if apply else 'dry-run'}: {len(delete)} merged branch(es) to delete, "
+          f"{len(unset)} upstream(s) to unset" + ("" if apply else "; rerun with --apply"))
+    return 0
+
+
 def reclaim_issue_worktrees(number: int) -> None:
     """Best-effort reclaim of one ticket's merged duplicate worktrees.
 
@@ -3827,6 +4018,9 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--skip-checks", action="store_true",
                    help="publish the ticket branch without optional checks (UNVERIFIED)")
     s.set_defaults(fn=cmd_ship)
+    rec = sub.add_parser("recover", help="non-force recovery: merge the pushed remote ticket branch into this worktree")
+    rec.add_argument("number", type=int)
+    rec.set_defaults(fn=cmd_recover)
     d = sub.add_parser("done")
     d.add_argument("number", type=int)
     d.add_argument("--why", required=True)
@@ -3857,6 +4051,10 @@ def build_parser() -> argparse.ArgumentParser:
     reconcile.add_argument("--close-tested", action="store_true",
                            help="close every finished candidate whose required tests passed in the green run")
     reconcile.set_defaults(fn=cmd_reconcile)
+    sub.add_parser("sync", help="fast-forward the owner's clean develop to origin/develop").set_defaults(fn=cmd_sync)
+    tidy = sub.add_parser("tidy", help="unset origin/develop upstreams on ticket branches; drop merged ones")
+    tidy.add_argument("--apply", action="store_true", help="make the changes (default is a dry run)")
+    tidy.set_defaults(fn=cmd_tidy)
     prune = sub.add_parser("prune", help="remove merged, clean agent worktrees; keep unmerged, dirty or leased ones")
     prune.add_argument("--dry-run", action="store_true",
                        help="report what would be reclaimed without removing anything")

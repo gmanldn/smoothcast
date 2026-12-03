@@ -34,14 +34,18 @@ class Net:
     def __init__(self, archive=None, reason="valid", sha=TIP, status="ahead"):
         self.urls, self.archive = [], make_archive() if archive is None else archive
         self.reason, self.sha, self.status = reason, sha, status
+        self.history = None   # newest-first SHAs the commit list serves; None = derived from status
 
     def __call__(self, request, timeout=0):
         url = request.full_url
         self.urls.append(url)
         if url.startswith("https://codeload.github.com/"):
             body = self.archive
-        elif "/compare/" in url:
-            body = json.dumps({"status": self.status}).encode()
+        elif "&page=" in url:
+            page = int(url.rsplit("&page=", 1)[1])
+            history = self.history if self.history is not None else (
+                [TIP, "c" * 40] + ([OLD] if self.status in ("ahead", "identical") else []))
+            body = json.dumps([{"sha": sha} for sha in history[(page - 1) * 100:page * 100]]).encode()
         else:
             body = json.dumps({"sha": self.sha, "commit": {
                 "committer": {"date": "2026-12-03T10:20:30Z"},
@@ -112,7 +116,7 @@ def test_tip_and_forward_ancestry_come_from_github():
 def test_installed_updater_works_with_no_git_and_no_checkout(tmp_path, monkeypatch):
     """Tip, stage and forward re-validation succeed with git absent from the machine."""
     net = Net()
-    monkeypatch.setattr(mf.urllib.request, "urlopen", net)
+    monkeypatch.setattr(mf, "default_open", net)
     assert A.latest_tip(run=no_git) == TIP
     monkeypatch.setattr(A.subprocess, "run", no_git)
     stage = A.stage_installed(tmp_path, TIP)
@@ -130,16 +134,19 @@ def test_newest_green_commit_is_chosen_without_git(tmp_path, monkeypatch):
         url = request.full_url
         if "/commits?sha=develop" in url:
             return io.BytesIO(json.dumps([{"sha": s} for s in history]).encode())
+        if "&page=" in url:   # ancestry walk from the candidate named in the URL
+            start = history.index(url.split("sha=")[1].split("&")[0])
+            return io.BytesIO(json.dumps([{"sha": s} for s in history[start:]]).encode())
         return io.BytesIO(json.dumps({"status": "ahead"}).encode())
 
-    monkeypatch.setattr(mf.urllib.request, "urlopen", fake)
+    monkeypatch.setattr(mf, "default_open", fake)
     monkeypatch.setattr(A, "_sync_cache", no_git)
     got = A.latest_qualified_tip(tmp_path, OLD, tip_fn=lambda: TIP,
                                  verdict_fn=lambda sha: sha == mid,
                                  fetch=lambda url: {"workflow_runs": [
                                      {"head_sha": mid, "status": "completed", "conclusion": "success"}]})
     assert got == mid
-    monkeypatch.setattr(mf.urllib.request, "urlopen", lambda *a, **k: (_ for _ in ()).throw(OSError("offline")))
+    monkeypatch.setattr(mf, "default_open", lambda *a, **k: (_ for _ in ()).throw(OSError("offline")))
     assert A.latest_qualified_tip(tmp_path, OLD, tip_fn=lambda: TIP, verdict_fn=lambda s: False,
                                   fetch=lambda url: {"workflow_runs": [
                                       {"head_sha": mid, "status": "completed", "conclusion": "success"}]}) == TIP
@@ -202,3 +209,111 @@ def test_corrupt_stage_marker_is_a_fetch_error(tmp_path):
     (final / mf.MARKER).write_bytes(b"\xff\xfe\x00bad")
     with pytest.raises(mf.FetchError):
         mf.verify_stage(final, TIP)
+
+
+def test_official_url_rejects_other_hosts_userinfo_and_schemes():
+    assert mf.official_url("https://api.github.com/repos/x")
+    assert mf.official_url("https://codeload.github.com/o/r/tar.gz/abc")
+    for bad in ("http://api.github.com/x", "https://evil.example/x", "https://api.github.com@evil.example/x",
+                "https://evil.example#@api.github.com/", "https://evil.example?@api.github.com/",
+                "https://api.github.com.evil.example/x", "https://127.0.0.1/x",
+                "https://169.254.169.254/latest/meta-data", "file:///etc/passwd", None, 5):
+        assert not mf.official_url(bad), bad
+
+
+def test_redirect_hops_stay_on_official_hosts():
+    import urllib.error
+    import urllib.request
+    handler = mf._OfficialRedirects()
+    request = urllib.request.Request("https://api.github.com/repos/o/r/tarball/abc")
+    ok = handler.redirect_request(request, None, 302, "Found", {}, "https://codeload.github.com/o/r/tar.gz/abc")
+    assert ok is not None and ok.full_url == "https://codeload.github.com/o/r/tar.gz/abc"
+    for bad in ("http://codeload.github.com/x", "https://evil.example/x", "https://169.254.169.254/",
+                "https://[::1]/", "https://codeload.github.com@evil.example/"):
+        with pytest.raises(urllib.error.URLError):
+            handler.redirect_request(request, None, 302, "Found", {}, bad)
+
+
+def test_default_opener_installs_the_redirect_guard():
+    assert any(isinstance(h, mf._OfficialRedirects) for h in mf._OPENER.handlers)
+
+
+def test_verdict_payload_refuses_non_official_hosts():
+    with pytest.raises(ValueError):
+        A._verdict_payload("https://evil.example/repos/x/actions/runs")
+
+
+def _history_net(count, installed_at=None):
+    """A develop of ``count`` commits (newest first, TIP first); OLD sits at ``installed_at``."""
+    net = Net()
+    net.history = [TIP] + [f"{i:040x}" for i in range(1, count)]
+    if installed_at is not None:
+        net.history[installed_at] = OLD
+    return net
+
+
+def test_is_forward_walks_a_1400_commit_gap_in_small_bounded_pages():
+    """#2985/#3003: no single large compare answer; 15 pages of <=100 commits each."""
+    net = _history_net(1500, installed_at=1400)
+    assert mf.is_forward(OLD, TIP, net) is True
+    assert len(net.urls) == 15 and all("/compare/" not in u for u in net.urls)
+    assert all("per_page=100" in u for u in net.urls)
+
+
+def test_is_forward_stops_as_soon_as_the_installed_commit_is_found():
+    net = _history_net(500, installed_at=3)
+    assert mf.is_forward(OLD, TIP, net) is True and len(net.urls) == 1
+
+
+def test_is_forward_refuses_a_commit_that_is_not_an_ancestor():
+    net = _history_net(250)
+    assert mf.is_forward(OLD, TIP, net) is False and len(net.urls) == 3   # history ended
+
+
+def test_is_forward_gives_up_after_the_page_budget_instead_of_walking_forever():
+    net = _history_net(5000)
+    assert mf.is_forward(OLD, TIP, net, max_pages=4) is False and len(net.urls) == 4
+
+
+def test_is_forward_gives_up_after_the_time_budget():
+    ticks = iter(range(0, 1000, 20))
+    net = _history_net(5000)
+    assert mf.is_forward(OLD, TIP, net, budget_s=30, clock=lambda: next(ticks)) is False
+    assert len(net.urls) <= 3
+
+
+def test_is_forward_rejects_an_oversized_page_and_malformed_pages():
+    huge = io.BytesIO(b'[{"sha":"' + b"x" * (mf.MAX_PAGE_JSON + 10) + b'"}]')
+    assert mf.is_forward(OLD, TIP, lambda *_a, **_k: huge) is False
+    for body in (b"{}", b"[1]", b"[]", b'[{"sha":"short"}]', json.dumps([{"sha": OLD}]).encode(),
+                 json.dumps([{"sha": TIP}] + [{"sha": OLD}] * 100).encode()):
+        assert mf.is_forward(OLD, TIP, lambda *_a, _b=body, **_k: io.BytesIO(_b)) is False, body
+
+
+def test_is_forward_offline_fails_closed():
+    def offline(*_a, **_k):
+        raise OSError("offline")
+    assert mf.is_forward(OLD, TIP, offline) is False
+
+
+def test_ancestry_pages_are_not_kept_in_the_etag_cache():
+    mf._CACHE.clear()
+    mf.is_forward(OLD, TIP, _history_net(120, installed_at=110))
+    assert not any("&page=" in url for url in mf._CACHE)
+
+
+def test_other_api_answers_keep_the_one_mebibyte_cap():
+    huge = io.BytesIO(b'{"sha":"' + b"x" * (mf.MAX_JSON + 10) + b'"}')
+    assert mf.latest_tip(lambda *_a, **_k: huge) is None
+
+
+def test_archive_staging_prunes_old_stages(tmp_path, monkeypatch):
+    import os
+    for index in range(5):
+        old = tmp_path / f"{index:012d}"
+        old.mkdir()
+        os.utime(old, (1000 + index, 1000 + index))
+    monkeypatch.setattr(mf, "fetch_stage", lambda root, tip: (Path(root) / tip[:12]).mkdir() or Path(root) / tip[:12])
+    stage = A.stage_installed(tmp_path, TIP)
+    names = sorted(p.name for p in tmp_path.iterdir() if p.is_dir())
+    assert stage.name in names and len(names) == A.KEEP_STAGED

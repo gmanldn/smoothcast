@@ -5,7 +5,6 @@ import guest_messages
 import media_names
 import pathlib
 import time
-from typing import Any
 from concurrent.futures import TimeoutError as FutureTimeoutError
 
 import action_state
@@ -18,16 +17,46 @@ import portal_status
 import recovery_view
 import portal_commands
 import portal_dispatch
+import portal_host_ops
 import portal_picture
 import portal_service
 import portal_tracks
 import portal_track_choices
 import settings
-import settings_catalog
 import peer_discovery_ui
 import network_activity
 import task_runtime
 from config_persistence import save_config
+
+
+class _WindowSettingsEffects:
+    """Desktop adapter: apply a web host setting to the live GTK window (#2007)."""
+
+    def __init__(self, window) -> None:
+        self.w = window
+
+    def color_scheme(self, value: object) -> None:
+        from gi.repository import GLib  # desktop app only
+        self.w.app.scheme_action.set_state(GLib.Variant("s", value))
+        self.w._apply_color_scheme()
+
+    def auto_theme(self) -> None:
+        self.w._apply_color_scheme()
+
+    def accent(self, value: object) -> None:
+        self.w.app.apply_accent(value)
+
+    def density(self, value: object) -> None:
+        self.w.app.apply_density(value)
+        self.w._refresh_responsive_layout()
+
+    def widget(self, key: str, value: object) -> None:
+        self.w._sync_host_setting_widgets(key, value)
+
+    def saved(self) -> None:
+        preferences = getattr(self.w, "_preferences_window", None)
+        if preferences is not None:
+            preferences.sync_from_owner()
 
 
 def _status_log(message: str) -> None:
@@ -241,48 +270,21 @@ class PortalController:
             if current is None or not current.server.session_key_active(session_key):
                 raise PortalRequestError(401, guest_messages.ACCESS_REMOVED)
         if operation == "room_rename":
-            current = getattr(w, "_portal", None)
-            if (current is None or session_key is None
-                    or not current.server.session_key_is_host(session_key)):
-                raise PortalRequestError(403, "Only the host computer can rename this room")
+            portal_host_ops.require_host(
+                getattr(getattr(w, "_portal", None), "server", None), session_key,
+                portal_host_ops.HOST_ONLY_RENAME)
             from portal_room import clean_room_name
             name = clean_room_name(payload.get("name"))
             w._rename_portal_room(name)
             return {"name": name}
         if operation in {"settings_read", "settings_update"}:
-            owner: Any = w  # the window supplies this mixin's GTK owner fields
             current = getattr(w, "_portal", None)
-            if (current is None or session_key is None
-                    or not current.server.session_key_is_host(session_key)):
-                raise PortalRequestError(403, "Only the host computer can change these settings")
+            portal_host_ops.require_host(
+                getattr(current, "server", None), session_key, portal_host_ops.HOST_ONLY_SETTINGS)
             if operation == "settings_read":
-                return settings_catalog.host_setting_values(owner.cfg)
-            try:
-                key, value = settings_catalog.validate_host_setting(
-                    payload.get("key"), payload.get("value"))
-            except settings_catalog.HostSettingError as exc:
-                raise PortalRequestError(400, exc.message) from exc
-            owner.cfg[key] = value
-            if key == "color_scheme":
-                # Selecting a fixed scheme ends time-of-day switching just as
-                # it does in desktop Preferences.
-                owner.cfg["auto_theme"] = False
-                from gi.repository import GLib  # desktop app only
-                owner.app.scheme_action.set_state(GLib.Variant("s", value))
-                owner._apply_color_scheme()
-            elif key == "auto_theme":
-                owner._apply_color_scheme()
-            elif key == "accent":
-                owner.app.apply_accent(value)
-            elif key == "density":
-                owner.app.apply_density(value)
-                owner._refresh_responsive_layout()
-            owner._sync_host_setting_widgets(key, value)
-            save_config(owner.cfg)
-            preferences = getattr(w, "_preferences_window", None)
-            if preferences is not None:
-                preferences.sync_from_owner()
-            return settings_catalog.host_setting_values(owner.cfg)
+                return portal_host_ops.settings_read(w.cfg)
+            return portal_host_ops.settings_update(
+                w.cfg, payload, save=save_config, effects=_WindowSettingsEffects(w))
         if operation == "upload_target":
             return w._portal_upload_target()
         if operation == "music_autogain":

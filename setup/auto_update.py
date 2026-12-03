@@ -30,6 +30,11 @@ JITTER_S = 60.0
 MAX_BACKOFF_S = 3600.0
 QUIET_S = 120.0          # an upload/transfer file touched this recently means "in flight"
 KEEP_STAGED = 2
+MAX_STAGE_BYTES = 1 << 30        # unreferenced stages beyond this total are pruned oldest first (#3002)
+MAX_STAGE_AGE_S = 7 * 86400.0    # an unreferenced stage older than this is pruned (#3002)
+ORPHAN_SCRATCH_AGE_S = 3600.0    # a .fetch-*/.stage-* scratch directory older than this is abandoned
+PRUNE_MAX_ENTRIES = 2000         # bound on directory entries and files one prune will look at
+PRUNE_BUDGET_S = 10.0            # wall-clock bound on one prune
 _SHA = re.compile(r"[0-9a-f]{40}")
 _TRANSFER_GLOBS = ("*.partial", ".*.upload.tmp")
 REGRESSION_WORKFLOW = "develop-regressions.yml"
@@ -363,12 +368,15 @@ def _verdict_payload(url: str) -> object:
     """One bounded anonymous GET of the public Actions API; never sends credentials."""
     import json
     import urllib.request
+    import managed_fetch                   # official-host check + redirect re-check (#2890)
+    if not managed_fetch.official_url(url):
+        raise ValueError("verdict endpoint is not an official host")
     request = urllib.request.Request(url, headers={
         "Accept": "application/vnd.github+json",
         "User-Agent": "smoothcast-updater",
         "X-GitHub-Api-Version": "2022-11-28",
     })
-    with urllib.request.urlopen(request, timeout=VERDICT_TIMEOUT) as response:
+    with managed_fetch.default_open(request, VERDICT_TIMEOUT) as response:
         if getattr(response, "status", 200) != 200:
             raise ValueError("verdict endpoint refused the request")
         raw = response.read(MAX_VERDICT_BYTES + 1)
@@ -552,9 +560,18 @@ def stage_installed(stage_root: Path, tip: str) -> Path:
     """Installed-copy staging: the pinned HTTPS archive, no git needed; a clone only as a fallback (#1695)."""
     import managed_fetch
     try:
-        return managed_fetch.fetch_stage(stage_root, tip)
+        stage = managed_fetch.fetch_stage(stage_root, tip)
     except managed_fetch.FetchError:
         return stage_candidate(stage_root, tip)
+    try:
+        os.utime(stage)     # a reused stage is the newest, never the one pruned
+    except OSError:
+        pass
+    state = _stage_state(stage_root)
+    if state.get("commit") != tip:      # the archive path never recorded the candidate (#3002)
+        _write_stage_state(stage_root, {"commit": tip, "staged_at": int(time.time())})
+    prune(stage_root)    # archive stages were never pruned: one directory per tip, forever
+    return stage
 
 
 def _verify_stage(work: Path, tip: str, run) -> None:
@@ -606,15 +623,126 @@ def _verify_signature_if_present(work: Path, tip: str, run) -> None:
         raise StageError("candidate has a bad signature; refusing")
 
 
-def prune(stage_root: Path, keep: int = KEEP_STAGED) -> None:
-    """Keep the newest ``keep`` staged builds (bounded disk use)."""
+def _referenced_stages(stage_root: Path, installed: Path | None) -> set[str]:
+    """sha12 names the staged/running/active state points at; unreadable state protects nothing extra."""
+    names: set[str] = set()
+
+    def add(value: object) -> None:
+        if isinstance(value, str) and _SHA.fullmatch(value):
+            names.add(value[:12])
+
+    add(_stage_state(stage_root).get("commit"))
+    add((_read_json_object(Path(stage_root).parent / "running-build.json") or {}).get("revision"))
+    if installed is not None:
+        active = _read_json_object(Path(installed) / "active.json") or {}
+        add(active.get("current"))
+        add(active.get("previous"))
+    return names
+
+
+def _tree_bytes(path: Path, deadline: float, budget: list[int]) -> int:
+    """Apparent size without following symlinks; bounded by entry count and time."""
+    total = 0
+    pending = [path]
+    while pending:
+        current = pending.pop()
+        try:
+            with os.scandir(current) as it:
+                for entry in it:
+                    budget[0] -= 1
+                    if budget[0] <= 0 or time.monotonic() > deadline:
+                        return total
+                    try:
+                        if entry.is_symlink():
+                            continue
+                        if entry.is_dir(follow_symlinks=False):
+                            pending.append(Path(entry.path))
+                        else:
+                            total += entry.stat(follow_symlinks=False).st_size
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    return total
+
+
+def _remove_child(root: Path, child: Path) -> None:
+    """Delete one direct child of ``root``; a symlink or anything resolving elsewhere is refused."""
     try:
-        dirs = sorted((p for p in Path(stage_root).iterdir() if p.is_dir() and not p.name.startswith(".")),
-                      key=lambda p: p.stat().st_mtime, reverse=True)
-    except OSError:
+        if child.is_symlink() or child.resolve().parent != root:
+            return
+        shutil.rmtree(child, ignore_errors=True)
+    except (OSError, RuntimeError):
+        pass
+
+
+def prune(stage_root: Path, keep: int = KEEP_STAGED, *, installed: Path | None = None,
+          max_bytes: int = MAX_STAGE_BYTES, max_age: float = MAX_STAGE_AGE_S,
+          now: float | None = None) -> None:
+    """Bound the staging cache (#3002); best-effort, bounded in time and entries, never raises.
+
+    Always kept: every stage ``staged.json``, ``running-build.json`` or ``active.json`` (current/previous)
+    names, plus the newest two. Any further stage inside ``keep`` is kept unless older than ``max_age``
+    or the total exceeds ``max_bytes`` (oldest first); every other stage is removed. Abandoned ``.fetch-*``/``.stage-*`` scratch directories
+    older than an hour are removed; a younger one may be a fetch in progress and is never touched.
+    """
+    try:
+        root = Path(stage_root).resolve()
+        now = time.time() if now is None else now
+        deadline = time.monotonic() + PRUNE_BUDGET_S
+        entries = []
+        with os.scandir(root) as it:
+            for index, entry in enumerate(it):
+                if index >= PRUNE_MAX_ENTRIES:
+                    break
+                entries.append(entry)
+        stages: list[tuple[float, Path]] = []
+        for entry in entries:
+            try:
+                if entry.is_symlink() or not entry.is_dir(follow_symlinks=False):
+                    continue
+                mtime = entry.stat(follow_symlinks=False).st_mtime
+            except OSError:
+                continue
+            path = root / entry.name
+            if entry.name.startswith(".fetch-") or entry.name.startswith(".stage-"):
+                if now - mtime > ORPHAN_SCRATCH_AGE_S:
+                    _remove_child(root, path)
+            elif not entry.name.startswith("."):
+                stages.append((mtime, path))
+        stages.sort(key=lambda item: item[0], reverse=True)
+        referenced = _referenced_stages(root, installed)
+        hard = {p.name for _, p in stages[:min(max(0, keep), KEEP_STAGED)]}   # never aged out
+        soft = {p.name for _, p in stages[KEEP_STAGED:max(0, keep)]}          # only when ``keep`` > 2
+        budget = [PRUNE_MAX_ENTRIES * 50]
+        sizes = {p: _tree_bytes(p, deadline, budget) for _, p in stages}
+        total = sum(sizes.values())
+        for mtime, path in reversed(stages):          # oldest first
+            if path.name in referenced or path.name in hard or time.monotonic() > deadline:
+                continue
+            # outside the newest ``keep``: always; inside it: only when too old or over the byte bound
+            if path.name not in soft or now - mtime > max_age or total > max_bytes:
+                _remove_child(root, path)
+                total -= sizes.get(path, 0)
+    except Exception:  # noqa: BLE001 - housekeeping never affects an update cycle
         return
-    for old in dirs[keep:]:
-        shutil.rmtree(old, ignore_errors=True)
+
+
+def retire_old_releases(installed: Path) -> list[str]:
+    """Best-effort retirement of superseded managed generations from the daemon cycle (#3002).
+
+    The launcher retires after an acknowledged activation; this covers a launcher that never got to
+    (killed, crashed, activation settled by recovery). ``retire_generations`` refuses during an open
+    transaction, a live lease or an unknowable live set, so it is safe to call every cycle.
+    """
+    try:
+        import managed_retire
+        import managed_startup
+        if not managed_startup.activated(Path(installed)):
+            return []
+        return managed_retire.retire_generations(Path(installed))
+    except Exception:  # noqa: BLE001
+        return []
 
 
 def transfers_busy(roots, *, now: float | None = None, quiet_s: float = QUIET_S) -> bool | None:
@@ -731,6 +859,8 @@ def run_once(installed: Path, *, stage_root: Path, facts, flip, apply, enabled: 
     except StageError as exc:
         log(f"SmoothCast update: {exc}")
         return "none"
+    prune(Path(stage_root), installed=Path(installed))   # now that active.json is known (#3002)
+    retire_old_releases(Path(installed))
     if scope_fn is not None:
         try:
             scope_fn(stage, tip)     # advisory restart scope; never affects the cycle

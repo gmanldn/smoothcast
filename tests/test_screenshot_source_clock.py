@@ -3,13 +3,11 @@ from __future__ import annotations
 
 from pathlib import Path
 from types import SimpleNamespace
-import pathlib
-import textwrap
+from unittest import mock
 import unittest
 
-from gui_source import main_window_methods
+import cast_lifecycle
 import screenshot as screenshot_module
-import settings
 
 
 FILM = str(Path("/fixtures/film.mkv"))
@@ -34,15 +32,16 @@ class CaptureClockTests(unittest.TestCase):
             capture_frame=lambda source, position, output, *, video_stream_index:
                 invocations.append((str(source), position, video_stream_index)) or Path("saved.png")
         )
-        namespace = {"Async": FakeAsync, "pathlib": pathlib, "settings": settings, "screenshot": SimpleNamespace(
+        fake = SimpleNamespace(
             capture_frame=screenshot.capture_frame,
             owned_frame_time=screenshot_module.owned_frame_time,
             FramePositionError=screenshot_module.FramePositionError,
-        )}
-        code = main_window_methods()["_screenshot"]
-        exec(compile("class Window:\n" + textwrap.indent(code, "    "),
-                     "<screenshot-window>", "exec"), namespace)
-        win = namespace["Window"]()
+        )
+        for name, value in (("Async", FakeAsync), ("screenshot", fake)):
+            patcher = mock.patch.object(cast_lifecycle, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        win = SimpleNamespace()
         win.media = SimpleNamespace(path=Path(FILM),
                                     video_stream_index=3)
         win.cfg = {"screenshot_dir": "/virtual/screens"}
@@ -55,6 +54,7 @@ class CaptureClockTests(unittest.TestCase):
         win.tracker = SimpleNamespace(value=lambda: 155.0)
         notices = []
         win.toast = lambda msg, error=False: notices.append((msg, error))
+        win._screenshot = cast_lifecycle.LifecycleController(win)._screenshot
         return win, invocations, notices
 
     def test_scrubbed_still_uses_local_preview_position_not_tv_tracker(self):

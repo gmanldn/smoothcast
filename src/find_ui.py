@@ -1,29 +1,23 @@
 """Desktop "Find in the house" window: search every shared library (#413)."""
 from __future__ import annotations
 
-import gi
-
-gi.require_version("Gtk", "4.0")
-gi.require_version("Adw", "1")
-
-from gi.repository import Adw, GLib, Gtk
-
 import find_results
+from gi_lazy import Adw, GLib, Gtk
 from portal_errors import PortalRequestError
-from cast_widgets import Async
+from ui_async import Async
 
 DEBOUNCE_MS = 150
 RENDER_BATCH_SIZE = 50
 
 
-class FindWindow(Adw.Window):
+class FindWindow:
     def __init__(self, owner) -> None:
-        super().__init__(transient_for=owner, modal=False, title="Find in the house")
+        self.window = Adw.Window(transient_for=owner, modal=False, title="Find in the house")
         self.owner = owner
         self._timer = 0
         self._ticket = 0
         self._render_source = 0
-        self.set_default_size(560, 600)
+        self.window.set_default_size(560, 600)
         self.entry = Gtk.SearchEntry(placeholder_text="Search films, shows and music in every computer")
         self.entry.update_property([Gtk.AccessibleProperty.LABEL], ["Search every computer"])
         self.entry.connect("search-changed", self._queue_search)
@@ -41,8 +35,14 @@ class FindWindow(Adw.Window):
         view = Adw.ToolbarView()
         view.add_top_bar(Adw.HeaderBar())
         view.set_content(box)
-        self.set_content(view)
+        self.window.set_content(view)
         self.entry.grab_focus()
+
+    def get_visible(self) -> bool:
+        return self.window.get_visible()
+
+    def present(self) -> None:
+        self.window.present()
 
     def _queue_search(self, _entry) -> None:
         self._ticket += 1

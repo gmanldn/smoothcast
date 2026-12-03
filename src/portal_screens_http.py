@@ -116,6 +116,8 @@ def route(handler, method: str, path: str) -> bool:
         elif verb == "command" and method == "POST":
             _guarded(handler, lambda: _command(handler, screen_id), method=method,
                      path=path, csrf=True)
+        elif verb is None and method == "GET":
+            _guarded(handler, lambda: _show(handler, screen_id), method=method, path=path)
         elif verb is None and method == "DELETE":
             _guarded(handler, lambda: _remove(handler, screen_id), method=method,
                      path=path, csrf=True)
@@ -321,6 +323,15 @@ def _command(handler, screen_id: str) -> None:
     handler.server.room.record(_participant(handler), "screen",
                                {"action": action, "screen": screen_id})
     handler._send(202, receipt)
+
+
+def _show(handler, screen_id: str) -> None:
+    """One screen's public state (the same row ``GET /api/screens`` lists)."""
+    for row in handler.server.screens.snapshot():
+        if row.get("id") == screen_id:
+            handler._send(200, {"ok": True, "screen": row})
+            return
+    raise portal_screens.ScreenError(404, "That screen is no longer registered")
 
 
 def _remove(handler, screen_id: str) -> None:

@@ -19,6 +19,8 @@ from pathlib import Path
 import re
 import shutil
 import tempfile
+import time
+import urllib.error
 import urllib.request
 
 REPO = "gmanldn/smoothcast"
@@ -27,6 +29,13 @@ ARCHIVE = f"https://codeload.github.com/{REPO}/tar.gz/{{sha}}"
 HOSTS = ("api.github.com", "codeload.github.com")
 MAX_BYTES = 256 * 1024 * 1024
 MAX_JSON = 1024 * 1024
+# Ancestry (#3003, #2985): never a single large GitHub `compare` answer (it grows with the gap and
+# its `files` list is unbounded). Walk the tip's commit list in fixed-size pages instead; every
+# page is small, individually capped and counted, and the whole walk has a page and time budget.
+WALK_PAGE = 100                      # commits per page (GitHub maximum)
+MAX_WALK_PAGES = 30                  # 3000 commits behind; further is "not provably forward"
+MAX_PAGE_JSON = 2 * 1024 * 1024      # 100 commits are ~0.3 MiB; 2 MiB is generous, not unbounded
+WALK_BUDGET_S = 30.0                 # whole walk, however many pages
 MARKER = Path("src") / ".smoothcast-build"
 _SHA = re.compile(r"[0-9a-f]{40}")
 _BAD_SIGNATURE = {"invalid", "malformed_signature"}
@@ -42,20 +51,45 @@ class FetchError(RuntimeError):
     """The archive could not be fetched, bounded or verified."""
 
 
+def official_url(url: object) -> bool:
+    """True for an https URL on an official host, with no userinfo (egress model, #2890)."""
+    if not isinstance(url, str) or not url.startswith("https://"):
+        return False
+    authority = url[8:].split("/", 1)[0].split("?", 1)[0].split("#", 1)[0]
+    return authority in HOSTS
+
+
+class _OfficialRedirects(urllib.request.HTTPRedirectHandler):
+    """Re-check every redirect hop against the official-host allow-list (#2890)."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not official_url(newurl):
+            raise urllib.error.URLError("refusing a redirect outside the official hosts")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_OPENER = urllib.request.build_opener(_OfficialRedirects)
+
+
+def default_open(request, timeout: float):
+    """The updater's only network opener: official hosts, redirect hops re-checked."""
+    return _OPENER.open(request, timeout=timeout)
+
+
 def _open(url: str, opener, accept: str, timeout: float, etag: str = ""):
-    if not url.startswith("https://") or url.split("/")[2] not in HOSTS:
+    if not official_url(url):
         raise FetchError("refusing a URL outside the official hosts")
     request = urllib.request.Request(url, headers={
         "Accept": accept, "User-Agent": "smoothcast-updater", "X-GitHub-Api-Version": "2022-11-28",
         **({"If-None-Match": etag} if etag else {})})
     try:
-        return (opener or urllib.request.urlopen)(request, timeout=timeout)
+        return (opener or default_open)(request, timeout=timeout)
     except (OSError, http.client.HTTPException) as exc:
         raise FetchError(f"{type(exc).__name__} fetching {url.split('/')[2]}") from exc
 
 
-def _json(url: str, opener, timeout: float = 15.0):
-    cached = _CACHE.get(url)
+def _json(url: str, opener, timeout: float = 15.0, limit: int = MAX_JSON, cache: bool = True):
+    cached = _CACHE.get(url) if cache else None
     try:
         response = _open(url, opener, "application/vnd.github+json", timeout, cached[0] if cached else "")
     except FetchError as exc:
@@ -65,14 +99,14 @@ def _json(url: str, opener, timeout: float = 15.0):
         raise
     try:
         with response:
-            raw = response.read(MAX_JSON + 1)
+            raw = response.read(limit + 1)
             etag = (getattr(response, "headers", None) or {}).get("ETag") or ""
     except (OSError, http.client.HTTPException) as exc:
         raise FetchError(f"{type(exc).__name__} reading {url.split('/')[2]}") from exc
-    if len(raw) > MAX_JSON:
+    if len(raw) > limit:
         raise FetchError("API answer too large")
     data = _decode(raw)
-    if etag:
+    if etag and cache:
         _CACHE[url] = (etag, raw)
         _CACHE.move_to_end(url)
         while len(_CACHE) > _CACHE_MAX:
@@ -109,17 +143,39 @@ def recent_history(count: int, opener=None, branch: str = "develop") -> list[str
     return shas
 
 
-def is_forward(installed: str | None, tip: str, opener=None) -> bool:
-    """``installed`` is an ancestor of (or equal to) ``tip``; unknown installed allowed."""
+def is_forward(installed: str | None, tip: str, opener=None, *, max_pages: int = MAX_WALK_PAGES,
+               budget_s: float = WALK_BUDGET_S, clock=time.monotonic) -> bool:
+    """``installed`` is an ancestor of (or equal to) ``tip``; unknown installed allowed.
+
+    Bounded: pages of ``WALK_PAGE`` commits reachable from ``tip`` are read newest first until
+    ``installed`` appears (ancestor: True) or the history ends (not an ancestor: False). Running out
+    of pages, time or answer size is "not provably forward" and fails closed.
+    """
     if not installed:
         return True
     if not (_SHA.fullmatch(installed) and _SHA.fullmatch(tip)):
         return False
-    try:
-        data = _json(f"{API}/compare/{installed}...{tip}", opener)
-        return isinstance(data, dict) and data.get("status") in ("ahead", "identical")
-    except FetchError:
-        return False
+    if installed == tip:
+        return True
+    started = clock()
+    for page in range(1, max(0, max_pages) + 1):
+        if clock() - started > budget_s:
+            return False
+        try:
+            data = _json(f"{API}/commits?sha={tip}&per_page={WALK_PAGE}&page={page}", opener,
+                         limit=MAX_PAGE_JSON, cache=False)
+        except FetchError:
+            return False
+        shas = [item.get("sha") for item in data if isinstance(item, dict)] if isinstance(data, list) else []
+        if (len(shas) != len(data) or len(shas) > WALK_PAGE
+                or not all(isinstance(x, str) and _SHA.fullmatch(x) for x in shas)
+                or (page == 1 and (not shas or shas[0] != tip))):
+            return False
+        if installed in shas:
+            return True
+        if len(shas) < WALK_PAGE:
+            return False
+    return False
 
 
 def _field(value: object, *keys: str) -> object:

@@ -74,6 +74,45 @@ def test_play_from_up_next_then_pause_seek_and_stop_reach_the_host():
         room.close()
 
 
+def test_browser_reload_and_disconnect_preserve_playback_and_queue():
+    paths = TRACKS[:3]
+    room = Room(paths)
+    try:
+        with chromium() as browser:
+            guest = Guest(browser, room, "Ann", (1280, 900))
+            guest.open("queuePanel")
+            guest.page.get_by_role("button", name="Play track1.mp3 now").click()
+            wait_until(lambda: room.app.now_playing == paths[1], "the host to start track1")
+            guest.open("homePanel")
+            _state_shows(guest, "Playing")
+            before = room.app.status()
+            action_count = len(room.app.actions)
+
+            guest.page.reload(wait_until="domcontentloaded")
+            guest.open("homePanel")
+            guest.page.locator("#title").filter(has_text="track1.mp3").wait_for()
+            _state_shows(guest, "Playing")
+            guest.assert_clean()
+            guest.context.close()
+
+            replacement = Guest(browser, room, "Ben", (390, 844))
+            replacement.open("homePanel")
+            replacement.page.locator("#title").filter(has_text="track1.mp3").wait_for()
+            _state_shows(replacement, "Playing")
+            after = room.app.status()
+            for key in ("session_id", "revision", "queue_revision"):
+                assert after[key] == before[key], key
+            assert room.app.now_playing == paths[1]
+            assert room.app.queue == paths
+            assert set(room.app.actions[action_count:]) <= {"settings_read", "host_playback", "host_folders"}
+
+            replacement.page.get_by_role("button", name="Stop", exact=True).click()
+            wait_until(lambda: room.app.state == "STOPPED", "the new guest to stop playback")
+            replacement.assert_clean()
+    finally:
+        room.close()
+
+
 def test_two_guests_edit_up_next_and_both_converge_on_the_host_order():
     room = Room(TRACKS)
     try:
