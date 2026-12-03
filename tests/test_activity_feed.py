@@ -51,3 +51,12 @@ def test_text_is_clamped():
     f = ActivityFeed()
     f.note("x\n" * 200)
     assert len(f.snapshot()[0]["text"]) <= 140
+
+
+def test_pct_ignores_nan_inf_and_huge_progress_numbers():
+    from activity_feed import _pct
+    huge = 10 ** 400
+    for received, size in ((float("inf"), float("inf")), (float("nan"), 5), (1, float("nan")),
+                           (huge, 5), (5, huge), (float("inf"), 5), (1, float("inf"))):
+        assert _pct(received, size) is None
+    assert _pct(50, 100) == 50 and _pct(500, 100) == 100 and _pct(-5, 100) == 0
