@@ -134,13 +134,15 @@ class PlaybackSettings:
     sleep_deadline: float = 0.0    # 0 = unarmed; wall-clock expiry (#268)
     loop: bool = False
     loop_all: bool = False
+    shuffle_seed: int = 1          # 1..9999; advances on every queue shuffle
 
     @classmethod
     def from_config(cls, cfg: dict) -> "PlaybackSettings":
         return cls(speed=_number(cfg, "playback_speed", 1.0, 0.25, 4.0),
                    sleep_fade_seconds=int(_number(cfg, "sleep_fade_seconds", 30, 0, 600)),
                    sleep_deadline=_deadline(cfg, "sleep_timer_deadline"),
-                   loop=_flag(cfg, "loop", False), loop_all=_flag(cfg, "loop_all", False))
+                   loop=_flag(cfg, "loop", False), loop_all=_flag(cfg, "loop_all", False),
+                   shuffle_seed=int(_number(cfg, "shuffle_seed", 1, 1, 9999)))
 
 
 def _track_map(value: object) -> dict[str, int]:
