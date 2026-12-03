@@ -18,6 +18,7 @@ import json
 import os
 from pathlib import Path
 import secrets
+import store
 from typing import Callable, Iterator
 
 from demo_session import DemoSession, isolated_demo_profile
@@ -57,7 +58,7 @@ def _register_target(session: DemoSession, host: str, port: int) -> None:
     config["device"] = DEMO_DEVICE_NAME
     config["cast_targets"] = [{"name": DEMO_DEVICE_NAME, "host": host, "port": port}]
     config["library_folders"] = [str(session.media_dir)]
-    path.write_text(json.dumps(config, sort_keys=True) + "\n", encoding="utf-8")
+    store.replace_bytes(path, (json.dumps(config, sort_keys=True) + "\n").encode("utf-8"))
 
 
 @contextmanager
