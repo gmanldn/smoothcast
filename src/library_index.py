@@ -29,6 +29,23 @@ class IndexError(RuntimeError):
     """An index input cannot be safely processed."""
 
 
+def _db_text(value: object) -> str:
+    """Text sqlite can bind: valid names unchanged, lone surrogates escaped.
+
+    Non-UTF-8 filenames decode with surrogateescape and cannot be bound. Such
+    names get a reversible, injective escape (U+FDD0 marker, backslashes
+    doubled, each surrogate as \\uXXXX), so distinct names never collide.
+    """
+    text = str(value)
+    try:
+        text.encode("utf-8")
+        return text
+    except UnicodeEncodeError:
+        return "\ufdd0" + "".join(
+            f"\\u{ord(c):04x}" if 0xD800 <= ord(c) <= 0xDFFF
+            else "\\\\" if c == "\\" else c for c in text)
+
+
 def _sqlite_file_id(value: int) -> int | str:
     """Store full Windows 64/128-bit file IDs without SQLite integer overflow.
 
@@ -138,7 +155,7 @@ def scan(root: Path, db: Path, *, probe: bool = False, max_files: int = 10000,
     root = Path(root).expanduser().resolve(strict=True)
     if not root.is_dir():
         raise IndexError("Scan root must be a directory")
-    root_key = str(root)
+    root_key = _db_text(root)
     ident = uuid.uuid4().hex
     counts = dict(hashed=0, reused=0, probed=0, errors=0, removed=0, skipped_symlinks=0,
                   files_seen=0, directories_seen=0, complete=True)
@@ -171,6 +188,7 @@ def scan(root: Path, db: Path, *, probe: bool = False, max_files: int = 10000,
                             if not entry.is_file(follow_symlinks=False):
                                 continue
                             path = Path(entry.path)
+                            path_key = _db_text(path)
                             if path.suffix.lower() not in EXTENSIONS:
                                 continue
                             if counts["files_seen"] >= max_files:
@@ -188,7 +206,7 @@ def scan(root: Path, db: Path, *, probe: bool = False, max_files: int = 10000,
                                 continue
                             prior = connection.execute(
                                 "SELECT size,mtime_ns,ctime_ns,dev,inode,sha256,metadata,probed FROM media WHERE path=? AND root=?",
-                                (str(path), root_key)).fetchone()
+                                (path_key, root_key)).fetchone()
                             disk_id = (_sqlite_file_id(info.st_dev),
                                        _sqlite_file_id(info.st_ino))
                             unchanged = (prior is not None and prior[:5] == (
@@ -215,7 +233,7 @@ def scan(root: Path, db: Path, *, probe: bool = False, max_files: int = 10000,
                                 dev=excluded.dev,inode=excluded.inode,sha256=excluded.sha256,
                                 metadata=excluded.metadata,probed=excluded.probed,
                                 scan_id=excluded.scan_id,indexed_at=excluded.indexed_at""",
-                                (str(path), root_key, info.st_size, info.st_mtime_ns,
+                                (path_key, root_key, info.st_size, info.st_mtime_ns,
                                  info.st_ctime_ns, *disk_id, digest,
                                  json.dumps(metadata, separators=(",", ":")),
                                  int(bool(probed)), ident, datetime.now(timezone.utc).isoformat()))
