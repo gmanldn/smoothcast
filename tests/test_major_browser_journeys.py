@@ -36,7 +36,7 @@ def test_play_from_up_next_then_pause_seek_and_stop_reach_the_host():
             ann = Guest(browser, room, "Ann", (1280, 900))
             ann.open("queuePanel")
             ann.page.get_by_role("button", name="Play track1.mp3 now").click()
-            wait_until(lambda: room.host.now_playing == TRACKS[1], "the host to start track1")
+            wait_until(lambda: room.app.now_playing == TRACKS[1], "the host to start track1")
             ann.open("homePanel")
             ann.page.locator("#title").filter(has_text="track1.mp3").wait_for(timeout=8000)
             _state_shows(ann, "Playing")
@@ -44,7 +44,7 @@ def test_play_from_up_next_then_pause_seek_and_stop_reach_the_host():
             toggle = ann.page.locator('#playback [data-action="play_pause"]')
             toggle.filter(has_text="Pause").wait_for(timeout=8000)
             toggle.click()
-            wait_until(lambda: room.host.state == "PAUSED", "the host to pause")
+            wait_until(lambda: room.app.state == "PAUSED", "the host to pause")
             _state_shows(ann, "Paused")
             toggle.filter(has_text="Resume").wait_for(timeout=8000)
 
@@ -52,19 +52,19 @@ def test_play_from_up_next_then_pause_seek_and_stop_reach_the_host():
             forward.wait_for(state="visible")
             wait_until(forward.is_enabled, "+10 s to enable for a seekable session")
             forward.click()
-            wait_until(lambda: room.host.position == 10.0, "a +10 s seek on the host")
+            wait_until(lambda: room.app.position == 10.0, "a +10 s seek on the host")
 
             seek = ann.page.locator("#seek")
             seek.wait_for(state="visible")
             seek.evaluate("(el) => { el.value = '300'; el.dispatchEvent(new Event('input', {bubbles: true}));"
                           " el.dispatchEvent(new Event('change', {bubbles: true})); }")
-            wait_until(lambda: abs(room.host.position - 300.0) < 1.0, "a slider seek to 5:00")
+            wait_until(lambda: abs(room.app.position - 300.0) < 1.0, "a slider seek to 5:00")
 
             ann.page.get_by_role("button", name="Stop", exact=True).click()
-            wait_until(lambda: room.host.state == "STOPPED" and room.host.now_playing is None,
+            wait_until(lambda: room.app.state == "STOPPED" and room.app.now_playing is None,
                        "the host to stop")
             ann.page.locator("#title").filter(has_text="Nothing playing").wait_for(timeout=8000)
-            assert room.host.queue == TRACKS[:3], "transport must not edit Up Next"
+            assert room.app.queue == TRACKS[:3], "transport must not edit Up Next"
             ann.assert_clean()
     finally:
         room.close()
@@ -82,7 +82,7 @@ def test_two_guests_edit_up_next_and_both_converge_on_the_host_order():
 
             ann.page.get_by_role("button", name="Move track1.mp3 later in Up Next").click()
             expected = _names([TRACKS[0], TRACKS[2], TRACKS[1], TRACKS[3], TRACKS[4]])
-            wait_until(lambda: _names(room.host.queue) == expected, "the host to apply the move")
+            wait_until(lambda: _names(room.app.queue) == expected, "the host to apply the move")
             for guest in (ann, ben):
                 guest.page.wait_for_function("(want) => JSON.stringify([...document.querySelectorAll("
                                              "'#queue .queue-item strong')].map(e => e.textContent.trim()))"
@@ -90,12 +90,12 @@ def test_two_guests_edit_up_next_and_both_converge_on_the_host_order():
 
             ben.page.get_by_role("button", name="Remove track3.mp3 from Up Next").click()
             expected.remove("track3.mp3")
-            wait_until(lambda: _names(room.host.queue) == expected, "the host to apply the removal")
+            wait_until(lambda: _names(room.app.queue) == expected, "the host to apply the removal")
             for guest in (ann, ben):
                 guest.page.wait_for_function("(n) => document.querySelectorAll('#queue .queue-item')"
                                              ".length === n", arg=len(expected), timeout=8000)
                 assert _titles(guest.page) == expected
-            assert room.host.now_playing is None, "queue edits must not start playback"
+            assert room.app.now_playing is None, "queue edits must not start playback"
             ann.assert_clean()
             ben.assert_clean()
     finally:
@@ -111,10 +111,10 @@ def test_host_setting_saves_to_the_host_and_survives_a_reload():
             box = host.page.locator("#hostSetting-auto_crop")
             box.wait_for(state="attached")
             wait_until(box.is_enabled, "host settings to load")
-            before = room.host.settings["auto_crop"]
+            before = room.app.settings["auto_crop"]
             assert box.is_checked() is before
             box.set_checked(not before)
-            wait_until(lambda: room.host.settings["auto_crop"] is (not before),
+            wait_until(lambda: room.app.settings["auto_crop"] is (not before),
                        "the host to store auto_crop")
             host.page.locator("#hostSettingsStatus").filter(has_text="Saved").wait_for(timeout=8000)
 

@@ -71,7 +71,14 @@ def test_journey_files_exist_and_every_journey_is_gated():
         module = importlib.import_module(path.stem)
         marks = {mark.name: mark for mark in module.pytestmark}
         assert {"e2e", "major_browser", "skipif"} <= set(marks), path.name
-        assert "SMOOTHCAST_MAJOR_BROWSER" in marks["skipif"].kwargs["reason"], path.name
+        assert "SMOOTHCAST_BROWSER_SMOKE" in marks["skipif"].kwargs["reason"], path.name
+
+
+def test_the_gate_runs_the_existing_browser_suites_too():
+    files = smoke.gate_files()
+    assert files[0].startswith("tests/test_major_browser_journeys")
+    for suite in smoke.EXISTING_BROWSER_SUITES:
+        assert suite in files and (ROOT / suite).is_file(), suite
 
 
 class _Run:
@@ -105,7 +112,7 @@ def test_a_clean_full_run_is_sign_off_evidence(monkeypatch, tmp_path, capsys):
     run = _Run()
     assert _main(monkeypatch, tmp_path, run) == 0
     assert "PASS sha=0123456789abcdef0123456789abcdef01234567" in capsys.readouterr().out
-    assert run.pytest_env["SMOOTHCAST_MAJOR_BROWSER"] == "1"
+    assert run.pytest_env["SMOOTHCAST_BROWSER_SMOKE"] == "1"
     assert "DISPLAY" not in run.pytest_env and "WAYLAND_DISPLAY" not in run.pytest_env
     assert run.pytest_env["PLAYWRIGHT_BROWSERS_PATH"]
     assert "major-browser-profile-" in run.pytest_env["XDG_CONFIG_HOME"]

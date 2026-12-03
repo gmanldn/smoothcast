@@ -27,7 +27,15 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 JOURNEYS = "tests/test_major_browser_journeys*.py"
-OPT_IN_ENV = "SMOOTHCAST_MAJOR_BROWSER"
+# The existing real-browser suites join the gate whole: every case must pass, none may skip.
+EXISTING_BROWSER_SUITES = (
+    "tests/test_portal_queue_browser.py",
+    "tests/test_portal_refresh_browser.py",
+    "tests/test_portal_screens_browser.py",
+    "tests/test_portal_guest_upload_smoke.py",
+    "tests/test_portal_live_poster.py",
+)
+OPT_IN_ENV = "SMOOTHCAST_BROWSER_SMOKE"
 DISPLAY_KEYS = ("DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS")
 
 
@@ -83,6 +91,12 @@ def browser_ready() -> str | None:
         return ("headless Chromium could not start (python3 -m playwright install chromium): "
                 + first)
     return None
+
+
+def gate_files() -> list[str]:
+    """Journeys plus the existing browser suites, in a fixed order."""
+    journeys = sorted(str(p.relative_to(ROOT)) for p in ROOT.glob(JOURNEYS))
+    return journeys + list(EXISTING_BROWSER_SUITES)
 
 
 def browsers_path() -> str:
@@ -143,14 +157,14 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     junit = args.junit or Path(tempfile.mkdtemp(prefix="major-browser-")) / f"major-browser-{sha[:12]}.xml"
     junit.parent.mkdir(parents=True, exist_ok=True)
-    targets = args.selectors or sorted(str(p.relative_to(ROOT)) for p in ROOT.glob(JOURNEYS))
+    targets = args.selectors or gate_files()
     env = {key: value for key, value in os.environ.items() if key not in DISPLAY_KEYS}
     env[OPT_IN_ENV] = "1"
     env.setdefault("PLAYWRIGHT_BROWSERS_PATH", browsers_path())
     profile = Path(tempfile.mkdtemp(prefix="major-browser-profile-"))
     for key in ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"):
         env[key] = str(profile / key.lower())
-    command = [sys.executable, "-m", "pytest", "-m", "major_browser", "-rA",
+    command = [sys.executable, "-m", "pytest", "-rA",
                "-p", "no:cacheprovider", f"--junitxml={junit}", *targets]
     returncode = subprocess.run(command, cwd=ROOT, env=env, check=False).returncode
     counts = parse_junit(junit) if junit.is_file() else None

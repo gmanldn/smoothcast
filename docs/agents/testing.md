@@ -138,16 +138,16 @@ muted media in `Gtk.Video` (play, seek, pause/resume, EOS, replay). They need
 Xvfb/xauth and private XDG state. Never run inside pytest or on the active
 desktop. Audible output and receiver handoff need device testing.
 
-**MAJOR-release browser journeys (#2354):** a MAJOR transition (v3 first) is
-not signed off until `python3 scripts/ci/major_browser_smoke.py` passes on the
-exact SHA. It drives headless Chromium through `tests/test_major_browser_journeys*.py`
-against a loopback room (production page, command fence and queue mixin;
-`tests/browser_journeys.py`) and fails closed: missing Playwright/Chromium,
-zero journeys or any skip is FAIL. It prints SHA, version and counts and writes
-JUnit. Journeys are `e2e` + `major_browser`, skip in routine runs, abort
-off-origin requests and assert host state plus page convergence. Needs
-`python3 -m playwright install chromium`. `release_class.py` prints
-`major=true|false`; MINOR/PATCH do not need it. Workflow wiring is owner-directed.
+**MAJOR-release browser gate (#2354, #2423):** a MAJOR version enters `main`
+only after `python3 scripts/ci/major_browser_smoke.py` prints PASS from a clean
+checkout of the exact SHA. It runs every existing real-browser suite
+(`SMOOTHCAST_BROWSER_SMOKE` opt-in: queue, refresh, screens, guest upload, live
+poster) plus `tests/test_major_browser_journeys*.py`, whose room builds on
+`PortalRig` (`tests/browser_journeys.py`). Missing Playwright/Chromium, zero
+tests or any skip is FAIL; a dirty tree or narrowed run is UNQUALIFIED (exit 3).
+Record the PASS line as `browser-journeys` evidence in
+[release qualification](../RELEASE_QUALIFICATION.md); it is mandatory only when
+MAJOR rises above `main`. Needs `python3 -m playwright install chromium`.
 
 **Real-device tests:** need an intentionally available receiver and clear scope.
 Never report Chromecast/DLNA, macOS or Windows native playback as verified from

@@ -59,6 +59,13 @@ also require a model and notes. Optional unsupported hardware may be set to
 marked unsupported. Unknown keys or invalid evidence cause an error rather than
 an optimistically green dashboard.
 
+**MAJOR releases (#2423):** `browser-journeys` is mandatory only when the
+release's MAJOR is greater than `--main-ref`'s (default `origin/main`; an
+unreadable ref makes it mandatory). Its `pass` needs the usual exact commit and
+dated HTTPS evidence, and `notes` must quote the clean-run line
+`major-browser-smoke: PASS sha=<commit>` from `scripts/ci/major_browser_smoke.py`;
+an UNQUALIFIED or FAIL run never qualifies.
+
 To record a known issue separately from check status:
 
 ```json

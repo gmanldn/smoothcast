@@ -27,8 +27,9 @@ import portal_host_playback
 import portal_uploads
 from cast_portal_queue import PortalQueueMixin
 from portal_errors import PortalRequestError
+from test_portal import PortalRig
 
-OPT_IN_ENV = "SMOOTHCAST_MAJOR_BROWSER"
+OPT_IN_ENV = "SMOOTHCAST_BROWSER_SMOKE"  # the existing browser-smoke opt-in
 OPT_IN = os.environ.get(OPT_IN_ENV) == "1"
 SKIP_REASON = f"MAJOR-release browser journey: set {OPT_IN_ENV}=1 (run scripts/ci/major_browser_smoke.py)"
 DURATION = 600.0
@@ -158,27 +159,29 @@ class RoomHost(PortalQueueMixin):
             return self._revision * 1000 + self._portal_observe_queue(), self.status()
 
 
-class Room:
-    """A loopback portal server over a ``RoomHost``."""
+class Room(PortalRig):
+    """The shared ``PortalRig`` loopback server, over a ``RoomHost`` instead of a call log."""
 
     def __init__(self, paths: list[str]) -> None:
-        self.host = RoomHost(paths)
+        self.app = RoomHost(paths)
+        self.calls: list = []
+        self.queue: list = []
         self.scratch = tempfile.mkdtemp(prefix="smoothcast-major-browser-")
         uploads = portal_uploads.UploadManager(os.path.join(self.scratch, "uploads"))
-        self.server = portal._PortalHTTPServer(("127.0.0.1", 0), "1234", self.host.dispatch,
+        self.server = portal._PortalHTTPServer(("127.0.0.1", 0), "1234", self.app.dispatch,
                                                uploads=uploads, clock=time.monotonic,
-                                               fence=self.host.fence)
+                                               fence=self.app.fence)
         self.server.pin_required = False
-        self.server.status_peek = self.host.peek
-        self.origin = f"http://127.0.0.1:{self.server.server_address[1]}"
-        self._thread = threading.Thread(target=self.server.serve_forever,
+        self.server.status_peek = self.app.peek
+        self.port = self.server.server_address[1]
+        self.origin = f"http://{self.host}"
+        self.thread = threading.Thread(target=self.server.serve_forever,
                                         kwargs={"poll_interval": 0.02}, daemon=True)
-        self._thread.start()
+        self.thread.start()
+
 
     def close(self) -> None:
-        self.server.shutdown()
-        self.server.server_close()
-        self._thread.join(3)
+        super().close()
         shutil.rmtree(self.scratch, ignore_errors=True)
 
 
