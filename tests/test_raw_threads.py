@@ -24,7 +24,7 @@ ALLOWED = {
     "portal_dispatch.py": 1,  # the single room-owner thread; deliberate, not a task pool
     "shutdown_plan.py": 0,
     "streamer.py": 0,
-    "supervisor.py": 0,
+    "supervisor.py": 1,  # _spawn fallback only: stop() must run after the runtime is shut down
 }
 
 
