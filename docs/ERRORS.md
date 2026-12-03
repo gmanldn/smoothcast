@@ -276,6 +276,15 @@ Codes are never translated. See [UX copy](UX_COPY.md) for the voice.
   1. Run the command again; if it keeps failing, copy the private error log details.
   2. Use Copy diagnostics and include it in a bug report.
 
+<a id="errors-runtime-background-job-failed"></a>
+## `runtime.background_job_failed`
+
+- Severity: info; retryable: yes
+- Message: A background job in SmoothCast failed. Playback is not affected.
+- Try:
+  1. No action is needed.
+  2. Use Copy diagnostics and include it in a bug report if it keeps happening.
+
 <a id="errors-runtime-shutdown-slow"></a>
 ## `runtime.shutdown_slow`
 
