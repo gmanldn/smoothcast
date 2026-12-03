@@ -299,6 +299,15 @@ class VirginEntrypointTests(unittest.TestCase):
         self.assertEqual(commit.group(1), bootstrap.HOMEBREW_INSTALL_COMMIT)
         self.assertEqual(digest.group(1), bootstrap.HOMEBREW_INSTALL_SHA256)
 
+    def test_macos_script_removes_installer_temp_before_exec(self):
+        # exec replaces the shell, so an EXIT trap never fires on the success path.
+        script = (ROOT / "setup" / "macsetup.sh").read_text(encoding="utf-8")
+        run = script.index('NONINTERACTIVE=1 /bin/bash "$temp/install.sh"')
+        final = script.index('exec "$python"')
+        between = script[run:final]
+        self.assertIn('rm -rf "$temp"', between)
+        self.assertIn("trap - EXIT", between)
+
     def test_terminal_symlink_install_destination_is_rejected(self):
         if os.name == "nt":
             self.skipTest("Creating directory symlinks may require Windows developer mode")
