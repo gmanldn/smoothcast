@@ -190,7 +190,8 @@ class MediaCatalogue:
         """Incrementally identify one regular, non-symlink file."""
         digest = hashlib.sha256()
         length = 0
-        fd = os.open(Path(path), os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        fd = os.open(Path(path), os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+                     | getattr(os, "O_BINARY", 0))  # text mode drops CR/0x1A on Windows
         try:
             if not stat.S_ISREG(os.fstat(fd).st_mode):
                 raise ValueError("media source must be a regular file")
