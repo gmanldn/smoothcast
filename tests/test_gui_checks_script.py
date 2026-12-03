@@ -177,3 +177,9 @@ def test_a_scenario_with_no_checks_or_a_bad_exit_code_fails(monkeypatch, capsys)
         monkeypatch.setattr(gui_checks, "run_scenario", lambda name, result=result: result)
         assert gui_checks.main(["accent"]) == 1
     capsys.readouterr()
+
+
+def test_subtitle_smoke_checks_pass_headless(tmp_path):
+    results = gui_checks.subtitle_smoke_checks(tmp_path)
+    assert len(results) == 2
+    assert all(ok for _scenario, _name, ok, _detail in results), results
