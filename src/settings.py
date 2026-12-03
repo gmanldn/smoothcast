@@ -57,13 +57,15 @@ class UpdateSettings:
     channel: str = "develop"
     check_releases: bool = False   # opt-in; legacy auto_update is ignored (#138)
     verify_release: bool = True    # a non-boolean value never weakens verification
+    verify_updates: bool = False   # opt-in git-channel verification of the update runner
 
     @classmethod
     def from_config(cls, cfg: dict) -> "UpdateSettings":
         channel = cfg.get("update_channel")
         return cls(channel=channel if channel in UPDATE_CHANNELS else "develop",
                    check_releases=cfg.get("check_release_updates") is True,
-                   verify_release=cfg.get("release_check_verify") is not False)
+                   verify_release=cfg.get("release_check_verify") is not False,
+                   verify_updates=cfg.get("verify_updates") is True)
 
 
 @dataclass(frozen=True)

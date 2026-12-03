@@ -142,7 +142,7 @@ class PortalHostController:
 
         server.update_runner = w.update_runner = update_action.UpdateRunner(
             repo, channel=channel,
-            verify=cfg.get("verify_updates") is True, busy=busy, quit_app=quit_app,
+            verify=settings.UpdateSettings.from_config(cfg).verify_updates, busy=busy, quit_app=quit_app,
             preserve=preserve, intent=intent, bounce=bounce)
 
     def _portal_timing(self) -> tuple[float | None, float]:

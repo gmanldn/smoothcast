@@ -15,7 +15,7 @@ from pathlib import Path
 SRC = Path(__file__).resolve().parents[1] / "src"
 SETTINGS = SRC / "settings.py"
 KEY = re.compile(r"""\bcfg\.get\(\s*["']([A-Za-z0-9_]+)["']""")
-# Legacy key intentionally ignored for consent (#138); it has no schema default.
+# Opt-in legacy key with no schema default (#138); only settings.UpdateSettings reads it.
 UNDECLARED = {"verify_updates"}
 
 BASELINE = {
@@ -26,7 +26,7 @@ BASELINE = {
     "src/cast_lifecycle.py": 0,
     "src/cast_path.py": 3,
     "src/cast_portal.py": 1,
-    "src/cast_portal_host.py": 1,
+    "src/cast_portal_host.py": 0,
     "src/cast_portal_room.py": 0,
     "src/cast_retry_ui.py": 4,
     "src/cast_session.py": 2,
@@ -110,7 +110,7 @@ def test_baseline_only_shrinks():
 
 
 def test_settings_groups_only_read_declared_defaults():
-    unknown = sorted(set(_code_literal_keys(SETTINGS)) - _defaults())
+    unknown = sorted(set(_code_literal_keys(SETTINGS)) - _defaults() - UNDECLARED)
     assert not unknown, f"settings.py reads undeclared defaults: {unknown}"
 
 
