@@ -1,11 +1,7 @@
 """Idle-aware UI timers and resize reflow for the main window (#443)."""
 from __future__ import annotations
 
-import gi
-
-gi.require_version("Gtk", "4.0")
-
-from gi.repository import GLib
+from gi_lazy import GLib  # desktop main-loop timers, loaded on first use (#2007)
 
 import time
 
@@ -17,7 +13,8 @@ import settings
 import sleep_fade
 import stream_watchdog
 import streamer
-from cast_widgets import Async, save_config
+from config_persistence import save_config
+from ui_async import Async
 
 
 class UiTimerController:

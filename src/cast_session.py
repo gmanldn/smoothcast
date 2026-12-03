@@ -2,13 +2,7 @@
 """Cast sessions, transport, seeking and window modes."""
 from __future__ import annotations
 
-
-import gi
-
-gi.require_version("Gtk", "4.0")
-gi.require_version("Adw", "1")
-
-from gi.repository import GLib
+from gi_lazy import GLib  # desktop main-loop timers, loaded on first use (#2007)
 import pathlib
 
 from cast_ab_repeat_ui import AbRepeatUiMixin
@@ -48,7 +42,9 @@ import reliability_metrics
 
 import cast_failure_code
 
-from cast_widgets import save_config, fmt_time, Async
+from castctl import fmt_time
+from config_persistence import save_config
+from ui_async import Async
 
 
 class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteUrlCastMixin):
