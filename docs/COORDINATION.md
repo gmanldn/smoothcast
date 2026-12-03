@@ -124,7 +124,10 @@ commit messages or use a private runner result as a public deployment verdict.
   version metadata manually. Finish with SHA, checks and specific remaining
   work; defer test-only closure and release before picking the next slot task.
 - Forty slots; disjoint fallback scope unions, at most one unknown discovery lane
-  per snapshot, idle surplus slots. Establish a concrete lease before editing.
+  per snapshot (labelled `(scope discovery only)` in `agent.py fleet`), idle
+  surplus slots. A ticket that is the sole open prerequisite for N others shows
+  `unlocks N` and gains 15 rank points per ticket (cap 60); blocked tickets are
+  listed, never assigned. Establish a concrete lease before editing.
   Snapshots can diverge; live claim arbitration remains authoritative.
   On uncertain claims stop and resolve ownership; on definite contention
   choose the next assigned alternative or refresh the snapshot. Do not spin.
