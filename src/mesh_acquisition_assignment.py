@@ -29,6 +29,8 @@ PROTOCOL_VERSION = 1  # 0 or absent on a peer means "no acquisition extension"
 STAGES = ("pending", "resolving", "metadata", "downloading", "verifying", "transfer", "queued")
 TERMINAL = frozenset({"queued", "cancelled", "failed"})
 MAX_JOBS = 256
+MAX_TERMINAL = 256  # finished jobs kept for status; older ones are pruned (snapshot must stay restorable)
+MAX_TRACKED = 4096  # executor fence entries kept for jobs that are not running
 MAX_BYTES = 1 << 40
 _ID = re.compile(r"[A-Za-z0-9_-]{8,64}\Z")
 _NODE = re.compile(r"[A-Za-z0-9_.:-]{1,128}\Z")
@@ -129,10 +131,18 @@ class AssignmentLedger:
                 return job.job_id  # one download per source, however often submitted
         if job_id in self.jobs:
             raise LedgerError("job id already used")
+        self._prune()
         if sum(j.state not in TERMINAL for j in self.jobs.values()) >= MAX_JOBS:
             raise LedgerError("too many active jobs")
         self.jobs[job_id] = Job(job_id, key, seen_at=now)
         return job_id
+
+    def _prune(self) -> None:
+        """Drop the oldest finished jobs beyond MAX_TERMINAL so the ledger and its
+        snapshot stay bounded (restore refuses oversized snapshots)."""
+        done = [j for j, job in self.jobs.items() if job.state in TERMINAL]
+        for job_id in done[:max(0, len(done) - MAX_TERMINAL)]:
+            del self.jobs[job_id]
 
     def _job(self, job_id: str) -> Job:
         job = self.jobs.get(job_id)
@@ -277,15 +287,23 @@ class AssignmentLedger:
                 job = Job(**row)
             except TypeError:
                 raise LedgerError("unreadable ledger snapshot") from None
+            counter = lambda v: type(v) is int and 0 <= v <= MAX_BYTES  # noqa: E731
             if not (_ID.fullmatch(str(job.job_id)) and _KEY.fullmatch(str(job.key))
                     and job.state in STAGES + ("cancelled", "failed")
                     and type(job.generation) is int and job.generation >= 0
+                    and job.job_id not in ledger.jobs
                     and all(isinstance(v, (int, float)) and math.isfinite(v)
-                            for v in (job.lease_until, job.seen_at))):
+                            for v in (job.lease_until, job.seen_at))
+                    and counter(job.received) and counter(job.total)
+                    and (job.node is None or (isinstance(job.node, str) and _NODE.fullmatch(job.node)))
+                    and (job.content_key is None
+                         or (isinstance(job.content_key, str) and _KEY.fullmatch(job.content_key)))
+                    and type(job.ambiguous) is bool and type(job.enqueued) is bool):
                 raise LedgerError("unreadable ledger snapshot")
             if job.state not in TERMINAL and job.state != "pending":
                 job.ambiguous = True
             ledger.jobs[job.job_id] = job
+        ledger._prune()
         return ledger
 
 
@@ -315,17 +333,29 @@ class ExecutorGuard:
         stop = [job_id] if running and generation > running[0] else []
         if not running and len(self.running) >= self.slots:
             return "busy", []
+        self.highest.pop(job_id, None)  # re-insert: most recently used last
         self.highest[job_id] = generation
         self.running[job_id] = (generation, key)
+        self._trim()
         return "accepted", stop
 
     def cancel(self, job_id: str, generation: int) -> bool:
         """Stop if the fence is current or newer; a stale cancel is ignored."""
         if generation < self.highest.get(job_id, 0):
             return False
-        self.cancelled[job_id] = max(generation, self.cancelled.get(job_id, 0))
-        self.highest[job_id] = max(generation, self.highest.get(job_id, 0))
-        return self.running.pop(job_id, None) is not None
+        self.cancelled[job_id] = max(generation, self.cancelled.pop(job_id, 0))
+        self.highest[job_id] = max(generation, self.highest.pop(job_id, 0))
+        stopped = self.running.pop(job_id, None) is not None
+        self._trim()
+        return stopped
+
+    def _trim(self) -> None:
+        """Bound fence memory: forget the oldest jobs that are not running. A peer
+        cycling job ids must not grow these maps without limit."""
+        for table in (self.highest, self.cancelled):
+            excess = len(table) - MAX_TRACKED
+            for job_id in [j for j in table if j not in self.running][:max(0, excess)]:
+                del table[job_id]
 
     def done(self, job_id: str, generation: int) -> bool:
         running = self.running.get(job_id)
