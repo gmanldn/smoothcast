@@ -179,3 +179,36 @@ def test_move_many_rejects_unknown_path_without_partial_change():
     assert not store.submit("missing", "move_many", ["b", "gone"], "earlier")
     assert store.snapshot().items == ("a", "b", "c")
     assert store.revision == revision
+
+
+def test_add_rejects_bare_string_and_skips_non_path_entries():
+    store = QueueStore(["a"])
+    with pytest.raises(ValueError):
+        store.submit("bare", "add", "xy")
+    assert store.snapshot().items == ("a",)
+    events = store.submit("mixed", "add", ["", None, 7, "b", "b"])
+    assert [e.data for e in events] == [("b",)]
+    assert store.snapshot().items == ("a", "b")
+    assert replay(store.log).items == ["a", "b"]
+    assert not store.submit("junk", "add", ["", None])
+
+
+def test_index_commands_ignore_bool_and_non_int_indices():
+    store = QueueStore(["a", "b", "c"])
+    assert not store.submit("t", "remove", True)
+    assert not store.submit("s", "remove", "0")
+    assert not store.submit("f", "move", 0.0, 1)
+    assert not store.submit("b", "move", False, 2)
+    assert store.snapshot().items == ("a", "b", "c")
+
+
+def test_remove_many_and_move_many_reject_bare_string_and_ignore_non_paths():
+    store = QueueStore(["a", "b", "c"])
+    with pytest.raises(ValueError):
+        store.submit("rm", "remove_many", "abc")
+    with pytest.raises(ValueError):
+        store.submit("mv", "move_many", "abc", "earlier")
+    assert not store.submit("rm2", "remove_many", [None, 3, "zz"])
+    assert store.snapshot().items == ("a", "b", "c")
+    assert store.submit("rm3", "remove_many", [None, "b"])
+    assert store.snapshot().items == ("a", "c")
