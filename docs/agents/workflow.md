@@ -1,35 +1,27 @@
 # SmoothCast agent workflow — ticket branches and automatic PR integration
 
-**Authority:** [GitHub Issues](../ISSUES.md). `develop` is the only active development
-branch and the only integration branch. Agents never check out, commit to, or
-push to `develop`; every ticket gets a private worktree on its own
-`sc/issue-N-*` branch and a PR targeting `develop`. `main` remains
-owner-controlled.
+**Authority:** [GitHub Issues](../ISSUES.md). Work in a private worktree on an
+`sc/issue-N-*` branch with a PR to `develop`. Never check out, commit to or
+push to `develop`.
 
 ## Start and work
 
-1. `python3 scripts/agent.py start [ISSUE]` claims the highest-ranked ready
-   ticket: it creates a ticket branch and private worktree from the latest
-   `origin/develop`, writes a scoped brief and records the lease. Never run
-   ticket implementation from the owner checkout. Up to forty concurrent CLI
-   workers pass different `start --worker-slot 1`..`40` to prefer independent
-   scopes within the top 120 ready candidates. Whole fallback lane scopes are
-   disjoint; excess slots idle instead of sharing another lane. One unknown-scope
-   discovery lane may be assigned if capacity remains; establish a concrete scope
-   before editing. `agent.py fleet` previews all 40 slots once.
-   The open-issue ranking inputs share a 10-second single-flight snapshot in
-   the Git common directory; refresh contention waits at most 20 seconds.
-   Claims, pending PRs and shipment fences remain live, never cached.
-   This is advisory: live claims plus an explicit issue or `--files` win.
-   `start --files a,b` without an issue number claims the best-ranked ready
-   ticket whose predicted files intersect `a,b`; if none does it claims nothing,
-   prints `start --new "title" --files a,b` and exits 3. It never takes an
-   unrelated ticket and relabels it with your scope.
-   `agent.py scope-check a,b` is a read-only preflight listing paths held by
-   another live lease and free ones; exit 1 when any path is held. Docs and
-   tests are shared. A definite contention retries only its assigned lane
-   (at most three attempts); uncertain claims stop. Default leases are 30/45/60
-   minutes by production scope size; explicit `--ttl` retains 30–180 minute bounds.
+1. `python3 scripts/agent.py start [ISSUE]` leases the specified or highest-ranked
+   ready ticket, creates a private worktree from current `origin/develop` and
+   writes a scoped brief. Use a unique `start --worker-slot N` (1–40) for
+   disjoint fallback scopes from the top 120 ready candidates. Excess slots
+   idle, with at most one unknown-scope lane. Set a concrete scope before
+   editing. `agent.py fleet` previews all 40 slots.
+   Workers share a 10-second ranking snapshot in the Git common directory
+   (refresh wait up to 20 seconds). Claims, pending PRs and shipment fences
+   stay live. Explicit issue or `--files` selection overrides slot advice.
+   `start --files a,b` without an issue number claims only the best-ranked
+   ticket with matching predicted paths. If none matches, it prints
+   `start --new "title" --files a,b` and exits 3.
+   Read-only `agent.py scope-check a,b` lists held and free paths, exiting 1
+   for overlap. Docs and tests are shared. Definite contention retries only
+   its assigned lane (up to three attempts). Uncertain claims stop. Leases
+   default to 30/45/60 minutes by scope; `--ttl` permits 30–180 minutes.
 2. Keep the change small, stage **named files** and commit via
    `python3 scripts/agent.py ship --message "fix: concrete outcome (Refs #N)"`.
    **Lazy, risk-weighted CI**: skip optional checks that delay a coherent slice

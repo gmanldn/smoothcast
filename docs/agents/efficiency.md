@@ -30,9 +30,8 @@ setting is required.
 - [Caveman](../../.kilo/skills/caveman/SKILL.md) — report results, handovers and
   reviews in short factual prose.
 
-Ponytail bounds the change; Caveman bounds the report.
-`agent.py start` repeats this in every private brief;
-`python3 scripts/agent_context.py skills` prints the paths.
+`agent.py start` links both skills in its brief.
+`python3 scripts/agent_context.py skills` prints their paths.
 
 **Precedence:** correctness, safety, explicit scope, tests and evidence beat
 brevity. Never compress negations, versions, paths, commands, errors, security
@@ -64,11 +63,9 @@ telemetry. Do not install those from this repository.
    focused test; don't spawn an agent for a tiny single-file task. Stop
    researching once acceptance is clear; use specialised agents only for
    substantial, narrow, evidence-backed investigations.
-5. **Constrain changed code, not correctness.** Apply
-   [Ponytail](../../.kilo/skills/ponytail/SKILL.md) for the smallest complete
-   diff and [Caveman](../../.kilo/skills/caveman/SKILL.md) for succinct
-   reports. Retain validation, tests, compatibility, protocol ownership and
-   safety.
+5. **Keep changes focused.** Use the bundled skills for a small, complete
+   diff and concise evidence. Preserve validation, tests, compatibility,
+   protocol ownership and safety.
 6. **Manage conversation context.** Start fresh for an unrelated task, compact
    long sessions and avoid repeated model swaps when prompt caching matters.
    These are client behaviours, not runtime operations.
@@ -88,12 +85,11 @@ reconciliation or explicit selection.
 
 ## Measurement, not estimated promises
 
-The advisory control-plane CI uses the cumulative diff from a successful
-ancestor to avoid reinstalling dependencies and rerunning fleet tests for
-routine generated PATCH metadata. A missing ancestor, manual run, changed
-coordinator input or substantive version code runs the focused suite. The
-independent version history and exact-SHA release gates are unchanged.
-
+Advisory control-plane CI skips dependency setup and fleet tests when the
+cumulative diff from a successful ancestor is only generated PATCH metadata.
+Manual runs, missing ancestors and changes to coordinator inputs or version
+logic run the focused suite. Version history and exact-SHA release gates run
+independently.
 
 Run `python3 scripts/ci/fleet_flow.py --days 2` once per fleet review (not
 per worker). The read-only bounded REST report distinguishes daily issue
