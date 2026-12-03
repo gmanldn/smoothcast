@@ -121,3 +121,21 @@ def test_stop_all_hung_services_share_one_deadline():
     states = sup.stop_all()
     assert time.monotonic() - t0 < 0.8
     assert set(states.values()) == {STUCK}
+
+
+def test_hung_health_probe_cannot_hold_the_tick_and_counts_as_unhealthy():
+    class HungProbe(Fake):
+        def healthy(self):
+            self.release.wait(5)
+            return True
+
+    svc = HungProbe()
+    s = sv.Supervisor()
+    s.add("portal", svc, graceful=0.05, hard=0.5)
+    s.start("portal")
+    t0 = time.monotonic()
+    states = s.tick()
+    assert time.monotonic() - t0 < 2
+    assert states["portal"] == sv.FAILED
+    assert svc.stops == 1
+    svc.release.set()
