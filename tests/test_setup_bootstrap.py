@@ -290,6 +290,18 @@ class SetupContractTests(unittest.TestCase):
             bootstrap.install_linux(check=False)
         self.assertEqual(run.call_count, 1)
         self.assertIn("ffmpeg", run.call_args.args[0])
+        self.assertNotIn("gir1.2-adw-1", run.call_args.args[0])  # GTK is optional
+
+    def test_linux_legacy_gtk_opt_in_installs_gtk_packages(self):
+        with mock.patch.dict(os.environ, {"SMOOTHCAST_REQUIRE_GTK": "1"}), \
+             mock.patch.object(bootstrap, "check_tools", return_value=["ffmpeg"]), \
+             mock.patch.object(bootstrap, "python_ok", return_value=True), \
+             mock.patch.object(bootstrap, "works", return_value=True), \
+             mock.patch.object(bootstrap, "manager_for_linux", return_value="apt-get"), \
+             mock.patch.object(bootstrap, "venv_supported", return_value=True), \
+             mock.patch.object(bootstrap, "privileged", side_effect=lambda x: x), \
+             mock.patch.object(bootstrap, "checked_run") as run:
+            bootstrap.install_linux(check=False)
         self.assertIn("gir1.2-adw-1", run.call_args.args[0])
 
     def test_linux_readonly_check_refuses_incomplete_install(self):
