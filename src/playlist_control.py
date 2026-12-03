@@ -9,6 +9,8 @@ import os
 import re
 from pathlib import Path
 
+import store
+
 
 class PlaylistError(ValueError):
     """Unable to read or save a local playlist."""
@@ -69,7 +71,6 @@ def save_playlist(path: Path, items: list[str]) -> None:
         path = Path(path).expanduser().resolve()
     except UnicodeEncodeError:
         raise PlaylistError("Playlist path cannot be saved as UTF-8 text") from None
-    temp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
     entries: list[str] = []
     for item in items:
         # M3U is line-oriented: a newline in one source path would inject
@@ -97,12 +98,9 @@ def save_playlist(path: Path, items: list[str]) -> None:
     except UnicodeEncodeError:
         raise PlaylistError("Media path cannot be saved as UTF-8 text") from None
     try:
-        temp.write_bytes(payload)
-        temp.replace(path)
+        store.replace_bytes(path, payload)
     except OSError as exc:
         raise PlaylistError(f"Cannot save playlist: {exc}") from exc
-    finally:
-        temp.unlink(missing_ok=True)
 
 
 _DIGITS = re.compile(r"(\d+)")

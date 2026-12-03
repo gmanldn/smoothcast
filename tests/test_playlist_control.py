@@ -119,6 +119,22 @@ class PlaylistTests(unittest.TestCase):
                 playlist_control.save_playlist(file, [])
             self.assertEqual(file.read_text(), "previous data")
 
+    def test_save_leaves_no_temp_and_failure_keeps_old_file(self):
+        with TemporaryDirectory() as folder:
+            base = Path(folder).resolve()
+            film = base / "film.mkv"
+            film.touch()
+            playlist = base / "p.m3u"
+            playlist_control.save_playlist(playlist, [str(film)])
+            self.assertEqual([p.name for p in base.iterdir() if p.name.endswith(".tmp")], [])
+            old = playlist.read_bytes()
+            with mock.patch.object(playlist_control.store, "_replace",
+                                   side_effect=OSError("disk full")):
+                with self.assertRaises(playlist_control.PlaylistError):
+                    playlist_control.save_playlist(playlist, [str(film), str(film) + "2"])
+            self.assertEqual(playlist.read_bytes(), old)
+            self.assertEqual([p.name for p in base.iterdir() if p.name.endswith(".tmp")], [])
+
     def test_search_matches_casefolded_terms_without_reordering(self):
         paths = [
             "/films/Drama/The Grand Film.mkv",
