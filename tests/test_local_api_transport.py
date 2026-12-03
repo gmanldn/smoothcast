@@ -129,3 +129,38 @@ def test_transient_accept_error_does_not_end_serving(server, monkeypatch):
     assert transport.request(srv.path, "status")["ok"] is True
     assert not failures
     srv._sock = real
+
+
+def test_second_server_on_live_socket_is_refused_and_leaves_owner_serving(server):
+    srv, _ = server
+    rival = transport.LocalApiServer(srv.path, lambda c, a: {"rival": True})
+    with pytest.raises(transport.AlreadyRunning):
+        rival.start()
+    rival.close()  # a refused rival must not unlink the live owner's socket
+    assert srv.path.is_socket()
+    assert transport.request(srv.path, "play", {"media": "a.mp4"})["result"]["echo"] == "play"
+
+
+def test_stale_socket_left_by_dead_owner_is_replaced(tmp_path):
+    path = tmp_path / "run" / "core.sock"
+    path.parent.mkdir(mode=0o700)
+    dead = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    dead.bind(str(path))
+    dead.close()  # socket file remains, nobody listens, no lock held
+    srv = transport.LocalApiServer(path, lambda c, a: {"fresh": True}).start()
+    try:
+        assert transport.request(path, "play", {"media": "a.mp4"})["result"] == {"fresh": True}
+    finally:
+        srv.close()
+    assert not path.exists()
+
+
+def test_non_socket_file_at_path_is_never_deleted(tmp_path):
+    path = tmp_path / "run" / "core.sock"
+    path.parent.mkdir(mode=0o700)
+    path.write_text("user data")
+    srv = transport.LocalApiServer(path, lambda c, a: None)
+    with pytest.raises(OSError):
+        srv.start()
+    srv.close()
+    assert path.read_text() == "user data"

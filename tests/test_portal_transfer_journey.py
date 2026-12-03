@@ -63,6 +63,7 @@ const el={transferSteps:{children:steps},uploadQueue:{checked:true},
 const $=id=>el[id];
 let batchCastTargetName=null;  // selected cast target; declared later on the real page
 function localUploadProgress(){}  // list painting lives outside the extracted slice
+let pendingUpload=null;  // page-level resume record, declared outside the extracted slice
 """
     checks = """
 transferView("choose");
@@ -140,6 +141,7 @@ const performance = {now:()=>0};
 const elements = {};
 const $ = id => elements[id] ||= {textContent:"",value:0,checked:true};
 function localUploadProgress(){}  // list painting lives outside the extracted slice
+let pendingUpload=null;  // page-level resume record, declared outside the extracted slice
 """
     checks = """
 transferView("choose");
