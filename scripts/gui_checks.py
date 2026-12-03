@@ -159,8 +159,10 @@ def run_scenario(name: str) -> tuple[int, list[tuple[str, str, bool, str]]]:
                 out, err = process.communicate()
                 print(f"[{name}] exceeded {limit}s; terminated", file=sys.stderr)
                 return 124, parse_checks(out)
-            if process.returncode not in (0, 1) and err.strip():
-                print(f"[{name}] child stderr:\n{err.strip()[-1500:]}", file=sys.stderr)
+            if process.returncode not in (0, 1):
+                # A signal death (negative code) with an empty stderr used to be silent.
+                print(f"[{name}] child exited {process.returncode}"
+                      + (f":\n{err.strip()[-1500:]}" if err.strip() else " with no stderr"), file=sys.stderr)
             checks = parse_checks(out)
             if name == "demo-failed-receiver":
                 checks += failed_wire_checks(holder["receiver"].calls, name)
@@ -191,7 +193,11 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     failures = 0
     for name in chosen:
-        code, checks = run_scenario(name)
+        try:
+            code, checks = run_scenario(name)
+        except Exception as exc:  # one broken scenario (setup, demo runtime) must not hide the rest
+            print(f"[{name}] runner error: {type(exc).__name__}: {exc}", file=sys.stderr)
+            code, checks = 3, []
         for _scenario, check, passed, detail in checks:
             print(f"  {'PASS' if passed else 'FAIL'}  [{name}] {check}" + ("" if passed or not detail else f"  -> {detail}"))
         bad = [c for c in checks if not c[2]]

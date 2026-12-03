@@ -145,3 +145,35 @@ def test_runner_kills_the_whole_child_session_on_any_exit():
         group_alive = False
     assert not group_alive
     gui_checks._kill_group_if_running(process)  # already gone: harmless
+
+
+def test_a_crashing_scenario_is_reported_and_the_rest_still_run(monkeypatch, capsys):
+    """A setup error in one scenario must fail that scenario, not abort the whole run (#1987)."""
+    monkeypatch.delenv("SMOOTHCAST_TEST_CONTEXT", raising=False)
+    monkeypatch.setattr(gui_checks.sys, "platform", "linux")
+    monkeypatch.setattr(gui_checks.shutil, "which", lambda name: "/usr/bin/" + name)
+    ran = []
+
+    def fake(name):
+        ran.append(name)
+        if name == "accent":
+            raise OSError("no space left")
+        return 0, [(name, "ok", True, "")]
+
+    monkeypatch.setattr(gui_checks, "run_scenario", fake)
+    assert gui_checks.main(["accent", "density"]) == 1
+    out = capsys.readouterr()
+    assert ran == ["accent", "density"]
+    assert "runner error: OSError: no space left" in out.err
+    assert "[accent] FAILED" in out.out and "[density] ok" in out.out
+    assert "GUI checks FAILED" in out.out
+
+
+def test_a_scenario_with_no_checks_or_a_bad_exit_code_fails(monkeypatch, capsys):
+    monkeypatch.delenv("SMOOTHCAST_TEST_CONTEXT", raising=False)
+    monkeypatch.setattr(gui_checks.sys, "platform", "linux")
+    monkeypatch.setattr(gui_checks.shutil, "which", lambda name: "/usr/bin/" + name)
+    for result in ((0, []), (124, [("a", "x", True, "")]), (-9, [("a", "x", True, "")])):
+        monkeypatch.setattr(gui_checks, "run_scenario", lambda name, result=result: result)
+        assert gui_checks.main(["accent"]) == 1
+    capsys.readouterr()
