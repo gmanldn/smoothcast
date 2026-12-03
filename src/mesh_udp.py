@@ -42,6 +42,9 @@ MAX_READ_PER_TURN = 64
 # dropped so a flooding peer cannot monopolise the loop or starve other peers (#1230).
 MAX_READ_PER_PEER = MAX_READ_PER_TURN // 4
 MAX_URGENT_PENDING = 16
+# Pending-timer ceiling (#1230). At the cap, cancelled entries are compacted away first;
+# if the heap is still full the new timer is refused (returned already cancelled) and counted.
+MAX_PENDING_TIMERS = 8192
 MAX_URGENT_PER_TURN = 8
 HEALTH_STALL_S = 5.0
 _LATENCY_BUCKETS_MS = (10, 50, 100, 250)
@@ -119,6 +122,8 @@ class MeshLoop:
         self._closed = False
         self._last_progress = time.monotonic()
         self.errors = 0
+        self.timers_refused = 0
+        self.timers_compacted = 0
 
     # -- Clock port ----------------------------------------------------------
     def monotonic(self) -> float:
@@ -133,6 +138,15 @@ class MeshLoop:
             if self._closed or (self._thread is not None and not self._running):
                 timer.cancel()
                 return timer
+            if len(self._heap) >= MAX_PENDING_TIMERS:
+                live = [e for e in self._heap if not e[2].cancelled]
+                self.timers_compacted += len(self._heap) - len(live)
+                heapq.heapify(live)
+                self._heap[:] = live
+                if len(self._heap) >= MAX_PENDING_TIMERS:
+                    self.timers_refused += 1
+                    timer.cancel()
+                    return timer
             heapq.heappush(self._heap, (time.monotonic() + max(0.0, delay),
                                         next(self._counter), timer, callback))
         self._wake()
