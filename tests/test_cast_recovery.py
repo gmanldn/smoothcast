@@ -209,8 +209,10 @@ def test_cast_failed_observes_before_the_tracker_is_cleared():
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from gui_source import main_window_methods
 
-    body = main_window_methods()["_cast_failed"]
-    observe = body.index("cast_recovery.plan_for_window(self, message)")
-    assert observe < body.index("self.tracker.clear()") and observe < body.index("self._stop_monitor()")
-    assert "cast_recovery.summary_line(self._recovery_plan)" in body
-    assert body.count("toast(") == 1  # observation only: still exactly the original toast
+    from ast_lint import calls, first_line, parse_method
+
+    tree = parse_method(main_window_methods()["_cast_failed"])
+    observe = first_line(tree, "cast_recovery.plan_for_window")
+    assert observe < first_line(tree, "self.tracker.clear") and observe < first_line(tree, "self._stop_monitor")
+    assert calls(tree, "cast_recovery.summary_line")
+    assert len(calls(tree, "toast")) == 1  # observation only: still exactly the original toast
