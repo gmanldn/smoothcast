@@ -76,3 +76,11 @@ def test_leftover_retired_directory_is_cleaned(tmp_path):
     stale.mkdir()
     mr.retire_generations(root, live=set())
     assert not stale.exists()
+
+
+def test_default_keeps_current_previous_and_three_rollbacks(tmp_path):
+    """#3002: the default retention is current + previous + 3 rollbacks."""
+    root = make(tmp_path, current=C[8], previous=C[7])
+    assert mr.DEFAULT_KEEP == 5
+    kept = set(C) - set(mr.retirement_candidates(root, live=set()))
+    assert kept == set(C[4:])
