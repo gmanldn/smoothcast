@@ -2172,3 +2172,43 @@ def test_validate_staged_refuses_undecodable_archive_version(tmp_path, monkeypat
     (tmp_path / "src").mkdir()
     (tmp_path / "src" / "version.py").write_bytes(b"MAJOR = \xff\xfe\n")
     assert A.validate_staged(tmp_path, TIP, installed) is False
+
+
+def _marker_root(tmp_path):
+    (tmp_path / "src").mkdir()
+    return tmp_path, tmp_path / "src" / ".smoothcast-build"
+
+
+def test_build_marker_regular_and_symlink_work(tmp_path):
+    root, marker = _marker_root(tmp_path)
+    sha = "a" * 40
+    real = tmp_path / "real-marker"
+    real.write_text(sha + "\n", encoding="ascii")
+    marker.symlink_to(real)
+    assert A._snapshot_revision(root) == sha
+
+
+@pytest.mark.parametrize("kind", ["fifo", "zero", "huge", "nonascii", "dir"])
+def test_build_marker_hostile_reads_as_absent(tmp_path, kind):
+    root, marker = _marker_root(tmp_path)
+    if kind == "fifo":
+        os.mkfifo(marker)
+    elif kind == "zero":
+        if not Path("/dev/zero").exists():
+            pytest.skip("no /dev/zero")
+        marker.symlink_to("/dev/zero")
+    elif kind == "huge":
+        marker.write_bytes(("a" * 40 + "\n").encode() + b"x" * (A.MAX_MARKER_BYTES + 10))
+    elif kind == "nonascii":
+        marker.write_bytes(b"\xff\xfe" + b"a" * 40)
+    else:
+        marker.mkdir()
+    assert A._snapshot_revision(root) is None
+
+
+def test_restore_install_refuses_fifo_marker(tmp_path):
+    snap, marker = _marker_root(tmp_path / "snap") if (tmp_path / "snap").mkdir() is None else (None, None)
+    os.mkfifo(marker)
+    logs = []
+    assert A.restore_install(tmp_path / "inst", snap, "a" * 40, log=logs.append) is False
+    assert logs
