@@ -52,3 +52,23 @@ def test_ranks_priority_then_now_then_small_scope_and_honours_limit_and_lane():
 def test_landed_numbers_reads_fix_and_close_phrases_only():
     text = "fix(x): thing (Fixes #12)\nCloses #13 and resolved #14\nRefs #99 mentions only"
     assert pick.landed_numbers(text) == {12, 13, 14}
+
+
+def test_normalize_issues_drops_unusable_rows_and_tolerates_null_fields():
+    text = ('[null, 3, {"number": "7"}, {"number": true}, {"number": 8, "title": null, "body": null,'
+            ' "labels": null}, {"number": 9, "title": "t", "labels": [null, {"name": 4}, {"name": "now"}, "x"]}]')
+    rows = pick.normalize_issues(text)
+    assert [r["number"] for r in rows] == [8, 9]
+    assert rows[0]["title"] == "" and rows[0]["labels"] == [] and rows[0]["body"] == ""
+    assert rows[1]["labels"] == ["now"]
+    picks, _ = pick.triage(rows, [], set(), "me", files_of=lambda issue: set())
+    assert [p["number"] for p in picks] == [9, 8]
+
+
+def test_normalize_issues_exits_cleanly_on_malformed_or_non_list_json():
+    import pytest
+    for bad in ("{not json", '{"number": 1}', '"text"'):
+        with pytest.raises(SystemExit) as info:
+            pick.normalize_issues(bad)
+        assert "gh issue list" in str(info.value)
+    assert pick.normalize_issues("") == []
