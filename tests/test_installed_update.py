@@ -104,7 +104,9 @@ def test_refresh_skips_non_linux_or_live_install(tmp_path, monkeypatch, target, 
 
 def test_unavailable_updater_preserves_the_current_install(tmp_path, capsys):
     assert updater.refresh(tmp_path, "linux", lambda: []) == 0
-    assert "updater unavailable" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "updater unavailable" in err and "keeping the installed build" in err
+    assert "no local checkout is used" in err
 
 
 @pytest.mark.parametrize("failure", [OSError("offline"), subprocess.TimeoutExpired("updater", 1)])
@@ -112,4 +114,22 @@ def test_updater_failure_keeps_existing_runtime_startable(tmp_path, monkeypatch,
     installed = _installed(tmp_path)
     monkeypatch.setattr(updater.subprocess, "run", Mock(side_effect=failure))
     assert updater.refresh(installed, "linux", lambda: []) == 0
-    assert "loading installed build" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "keeping the installed build" in err and "installer" in err
+
+
+@pytest.mark.parametrize("code", [1, 2, 137])
+def test_nonzero_updater_exit_never_falls_back_to_checkout(tmp_path, monkeypatch, code, capsys):
+    installed = _installed(tmp_path)
+    checkout = tmp_path / "checkout"
+    (checkout / ".git").mkdir(parents=True)
+    monkeypatch.setenv("SMOOTHCAST_LAUNCH_SOURCE", str(checkout))
+    run = Mock(return_value=subprocess.CompletedProcess([], code, "", ""))
+    monkeypatch.setattr(updater.subprocess, "run", run)
+
+    assert updater.refresh(installed, "linux", lambda: []) == 0
+
+    run.assert_called_once()  # no second, checkout-sourced attempt
+    err = capsys.readouterr().err
+    assert f"exited {code}" in err and "keeping the installed build" in err
+    assert str(checkout) not in err
