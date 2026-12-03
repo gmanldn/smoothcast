@@ -24,6 +24,10 @@ owner-controlled.
    ticket whose predicted files intersect `a,b`; if none does it claims nothing,
    prints `start --new "title" --files a,b` and exits 3. It never takes an
    unrelated ticket and relabels it with your scope.
+   Before claiming, `agent.py scope-check a,b` is a read-only preflight: it lists
+   which paths are under another agent's live lease (ticket, holder, minutes
+   left), the free ones, and ready tickets in the same directory lane; exit 1
+   when any path is held. Docs and tests are shared, never reported as held.
    A definite contention retries only its assigned lane (at most 20 attempts);
    exhausted lanes refresh start, uncertain claims stop.
 2. Keep the change small, stage **named files** and commit via
