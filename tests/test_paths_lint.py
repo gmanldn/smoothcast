@@ -14,13 +14,9 @@ BASELINE = {
     "src/castctl.py": 4,
     "src/demo_session.py": 1,
     "src/diagnostics.py": 2,
-    "src/library_index.py": 1,
-    "src/library_index_v2.py": 1,
     "src/link_sandbox_probe.py": 1,
-    "src/mesh_library.py": 1,
     "src/portal_uploads.py": 1,
     "src/preferences_update_ui.py": 1,
-    "src/replica_store.py": 1,
     "src/server.py": 0,
     "src/smoothcast_assets/__init__.py": 1,
     "src/streamer.py": 1,
@@ -48,3 +44,15 @@ def test_baseline_has_no_stale_entries():
     found = _counts()
     stale = {k: v for k, v in BASELINE.items() if found.get(k, 0) < v}
     assert not stale, f"lower these BASELINE entries: {stale}"
+
+
+def test_cache_db_locations_unchanged(tmp_path, monkeypatch):
+    """Migrated cache DB defaults keep their pre-#701 on-disk location."""
+    import importlib
+    import sys
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    monkeypatch.syspath_prepend(str(SRC))
+    for name, leaf in (("library_index", "library.sqlite3"), ("library_index_v2", "library_v2.sqlite3"),
+                       ("replica_store", "replicas.sqlite3")):
+        mod = importlib.reload(importlib.import_module(name)) if name in sys.modules else importlib.import_module(name)
+        assert mod.DEFAULT_DB == tmp_path / "smoothcast" / leaf
