@@ -1,8 +1,9 @@
 """Windowless sc-core daemon: coordinator plus authenticated local API (#1232). GTK-free.
 
 Runs ``ScCore`` without a window and serves ``status`` on a private Unix socket.
-Playback commands are refused honestly until a receiver owner is attached; this
-module never opens a receiver connection, so it cannot become a second owner.
+Playback commands go to ``headless_owner.HeadlessOwner``; they are refused
+honestly until a ``ReceiverPort`` is attached. This module never opens a
+receiver connection itself, so it cannot become a second owner.
 """
 from __future__ import annotations
 
@@ -15,6 +16,7 @@ from collections.abc import Mapping
 from typing import Any
 
 import local_api
+import headless_owner
 import local_api_transport
 import sc_core
 
@@ -34,12 +36,15 @@ def make_ports(stop: threading.Event) -> sc_core.CorePorts:
     )
 
 
-def make_handler(core: sc_core.ScCore):
+def make_handler(core: sc_core.ScCore, owner: headless_owner.HeadlessOwner | None = None):
+    owner = owner if owner is not None else headless_owner.HeadlessOwner()
+
     def handle(command: str, args: dict) -> Any:
         if command == "status":
-            return core.snapshot()
-        return {"accepted": False, "reason": "no_receiver_owner",
-                "command": command if command in local_api.COMMANDS else "unknown"}
+            return {**core.snapshot(), "room": owner.snapshot()}
+        if command in local_api.COMMANDS:
+            return owner.handle(command, args)
+        return {"accepted": False, "reason": "unknown_command", "command": "unknown"}
     return handle
 
 
