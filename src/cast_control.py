@@ -76,6 +76,10 @@ from preview_state import PreviewField, PreviewState
 import room_events
 
 
+def _log_glib_failure(message, **kw):
+    error_log.log(message, code="runtime.glib_callback_failed", **kw)
+
+
 class MainWindow(UiMixin, SessionMixin, Adw.ApplicationWindow):
     def __init__(self, app) -> None:
         super().__init__(application=app)
@@ -460,7 +464,7 @@ class CastControlApp(AppLifecycleMixin, jank_ui.JankMonitorMixin,
         # failures on the GTK main context. Never touch widgets from workers.
         self._failure_bridge = desktop_failure_notice.DesktopFailureBridge(
             schedule=GLib.idle_add, present=self._present_unexpected_failure,
-            alive=self._failure_notice_available, log_glib=error_log.log,
+            alive=self._failure_notice_available, log_glib=_log_glib_failure,
         )
         self._failure_bridge.install_hooks()
         # Stop accepting queued work and discard callbacks after GTK exits.
@@ -764,7 +768,7 @@ class CastControlApp(AppLifecycleMixin, jank_ui.JankMonitorMixin,
             window.reload_house_services()
             window.toast("Services restarted; playback continues")
         except Exception as exc:  # a failed bounce must never disturb the session  # noqa: BLE001 - a failed service bounce must never disturb the session
-            error_log.log(f"Service restart failed: {exc}")
+            error_log.log(f"Service restart failed: {exc}", code="runtime.service_restart_failed")
         self._restart_mpris()
         return False
 
