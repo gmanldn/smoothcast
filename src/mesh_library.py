@@ -15,11 +15,11 @@ import time
 from typing import Callable
 from urllib.parse import urlencode, urlsplit
 
+import egress
 import federated_search
 import house_fetch
 import lan_budget
 import library_browse
-import lan_guard
 import mesh_files
 import paths
 import replica_manager
@@ -83,8 +83,8 @@ class PeerFetcher:
             raise OSError("unknown peer")
         parts = urlsplit(url)
         host = parts.hostname or ""
-        if not lan_guard.is_lan_address(host):
-            raise OSError("peer is not on the home LAN")
+        egress.check_url(url, schemes=("http",), allow_lan=True, allow_loopback=True,
+                         allow_public=False)  # EgressDenied is an OSError: not on the home LAN
         conn = HTTPConnection(host, parts.port or 80, timeout=TIMEOUT)
         try:
             conn.request("GET", f"{path}?{urlencode(params)}",

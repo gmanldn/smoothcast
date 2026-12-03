@@ -104,3 +104,45 @@ def test_redirect_hops_are_rechecked():
             egress.check_redirect(base, loc, 1)
     with pytest.raises(egress.EgressDenied):
         egress.check_redirect(base, "/next", egress.MAX_REDIRECTS + 1)
+
+
+# -- shared LAN predicate (lan_guard / mesh_model delegate here) -----------
+
+BAD_LAN = ("169.254.169.254", "::ffff:169.254.169.254", "fd00:ec2::254", "100.100.100.200",
+           "169.254.170.2", "64:ff9b::a00:1", "64:ff9b::c0a8:1", "64:ff9b:1::1",
+           "2002:c0a8:101::1", "2001:0:4136:e378:8000:63bf:3fff:fdd2", "0.0.0.0", "::",
+           "224.0.0.1", "ff02::1", "8.8.8.8", "1.2.3", "", None, 7)
+
+
+def test_shared_lan_predicate_denies_metadata_and_wrappers():
+    import lan_guard
+    import mesh_model
+    for bad in BAD_LAN:
+        assert not egress.is_lan_address(bad), bad
+        assert not lan_guard.is_lan_address(bad), bad
+        assert not mesh_model.is_lan_address(bad), bad
+
+
+def test_shared_lan_predicate_keeps_legitimate_lan():
+    import lan_guard
+    import mesh_model
+    for ok in ("127.0.0.1", "10.1.2.3", "172.16.0.9", "192.168.1.50", "169.254.3.4"):
+        assert egress.is_lan_address(ok) and lan_guard.is_lan_address(ok) and mesh_model.is_lan_address(ok)
+    for ok in ("::1", "fe80::1%eth0", "fd12:3456::1", "::ffff:192.168.0.2"):
+        assert egress.is_lan_address(ok) and lan_guard.is_lan_address(ok)
+        assert not mesh_model.is_lan_address(ok)  # mesh wire format is dotted IPv4 only
+    assert not egress.is_lan_address("::1", ipv6=False)
+
+
+def test_mesh_fetchers_refuse_non_lan_peers():
+    import mesh_files
+    import mesh_library
+    files = mesh_files.MeshFiles(lambda _k: None, lambda _k: [], lambda _k: None)
+    fetcher = mesh_library.PeerFetcher()
+    for url in ("http://169.254.169.254/mesh/file/x", "http://[64:ff9b::a00:1]:80/", "http://8.8.8.8/",
+                "https://192.168.1.5/", "http://user@192.168.1.5/", "http://peer.local/"):
+        with pytest.raises(OSError):
+            files._open(url, "k", None, False)
+        fetcher.set_peers([{"id": "p", "url": url}])
+        with pytest.raises(OSError):
+            fetcher("p", "/mesh/library", {})

@@ -611,7 +611,7 @@ def test_proxy_rejects_encoded_media_before_downstream_headers(
     ("http://[::1]:8080", "[::1]:8080"),
     ("http://[::1]", "[::1]"),
 ])
-def test_proxy_host_header_is_well_formed(url, host_header, monkeypatch):
+def test_proxy_host_header_is_well_formed(url, host_header):
     seen = {}
 
     class Connection:
@@ -627,7 +627,6 @@ def test_proxy_host_header_is_well_formed(url, host_header, monkeypatch):
         def close(self):
             pass
 
-    monkeypatch.setattr(mesh_files.lan_guard, "is_lan_address", lambda _h: True)
     proxy = mesh_files.MeshFiles(lambda _k: None, lambda _k: [],
                                  lambda _k: None, connect=Connection)
     proxy._open(url, "qh:" + "b" * 32, None, False)
