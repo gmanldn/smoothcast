@@ -86,3 +86,13 @@ def test_write_bundle_failure_keeps_old_file_and_leaves_no_temp(tmp_path, monkey
         pass
     assert dest.read_text() == "old"
     assert [p.name for p in tmp_path.iterdir()] == ["diag.json"]
+
+
+def test_activity_summary_values_are_redacted(tmp_path):
+    out = db.write_bundle(tmp_path, tmp_path / "d.json", activity_summary={
+        "total": 1, "by_type": {"cast_start": 1},
+        "last_error": "open /home/alice/secret.mkv token=SECRET1"})
+    text = out.read_text()
+    assert json.loads(text)["activity_summary"]["total"] == 1
+    for secret in ("alice", "SECRET1"):
+        assert secret not in text
