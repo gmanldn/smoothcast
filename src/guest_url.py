@@ -11,6 +11,8 @@ import ipaddress
 import re
 from urllib.parse import urlsplit, urlunsplit
 
+import link_egress
+
 MAX_LEN = 2048
 ALLOWED_PORTS = {None, 80, 443, 8000, 8080, 8443}
 _BAD_HOSTS = {"localhost", "metadata", "metadata.google.internal"}
@@ -19,7 +21,8 @@ _CTRL = re.compile(r"[\x00-\x20\x7f\\]")
 
 
 def _addr_ok(ip) -> bool:
-    return ip.is_global and not ip.is_multicast
+    # One egress address policy (#702): also rejects NAT64, 6to4, Teredo and mapped wrappers.
+    return link_egress.is_public_address(str(ip))
 
 
 def validate(url: str) -> tuple[str | None, str]:
