@@ -213,6 +213,15 @@ Codes are never translated. See [UX copy](UX_COPY.md) for the voice.
   1. No action is needed.
   2. Use Copy diagnostics and include it in a bug report if it keeps happening.
 
+<a id="errors-cast-backend-failure"></a>
+## `cast.backend_failure`
+
+- Severity: info; retryable: yes
+- Message: A Cast backend step failed. SmoothCast retries or reports it separately.
+- Try:
+  1. No action is needed.
+  2. Use Copy diagnostics and include it in a bug report if it keeps happening.
+
 <a id="errors-portal-dispatch-cleanup-failed"></a>
 ## `portal.dispatch_cleanup_failed`
 
