@@ -139,3 +139,37 @@ def test_hung_health_probe_cannot_hold_the_tick_and_counts_as_unhealthy():
     assert states["portal"] == sv.FAILED
     assert svc.stops == 1
     svc.release.set()
+
+
+def test_restart_budget_is_restored_after_a_stable_run():
+    now = [0.0]
+    fake = Fake(healthy=False)
+    s = sv.Supervisor(clock=lambda: now[0])
+    s.add("mesh", fake, max_restarts=1, stable_after=60.0)
+    s.start("mesh")
+    s.tick()                       # unhealthy -> FAILED
+    now[0] = 5.0
+    fake.ok = True
+    assert s.tick()["mesh"] == sv.RUNNING and fake.starts == 2   # budget (1) now spent
+    now[0] = 30.0
+    s.tick()
+    assert s._services["mesh"].restarts == 1                     # not yet stable
+    now[0] = 70.0
+    s.tick()
+    assert s._services["mesh"].restarts == 0                     # stable: budget restored
+    fake.ok = False
+    s.tick()
+    now[0] = 80.0
+    assert s.tick()["mesh"] == sv.RUNNING and fake.starts == 3   # can restart again
+
+
+def test_flapping_service_does_not_regain_budget():
+    now = [0.0]
+    fake = Fake(healthy=False)
+    s = sv.Supervisor(clock=lambda: now[0])
+    s.add("mesh", fake, max_restarts=2, stable_after=60.0)
+    s.start("mesh")
+    for t in (1, 5, 20, 60, 100, 200):
+        now[0] = float(t)
+        s.tick()
+    assert fake.starts == 3        # initial + 2 restarts, then given up
