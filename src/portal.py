@@ -80,6 +80,7 @@ PIN_DIGITS = "0123456789"
 PIN_LENGTH = 6
 FRIENDLY_NAME_MAX = 32
 MAX_BODY = 2048
+IMPORT_MAX_BODY = 12 * 1024 * 1024  # base64 of a watched-state export (#2094)
 SESSION_SECONDS = 8 * 60 * 60
 MAX_SESSIONS = 128
 ATTEMPT_WINDOW_SECONDS = 60
@@ -1185,7 +1186,7 @@ class _Handler(BaseHTTPRequestHandler):
         except Exception:  # noqa: BLE001 - search failure becomes a 503
             return self._error(503, "Search is unavailable right now.")
 
-    def _body(self, *, allow_queue_batch: bool = False) -> dict:
+    def _body(self, *, allow_queue_batch: bool = False, max_bytes: int | None = None) -> dict:
         raw_length = self.headers.get("Content-Length")
         try:
             length = int(raw_length or "0")
@@ -1193,7 +1194,7 @@ class _Handler(BaseHTTPRequestHandler):
             raise PortalRequestError(400, "Request could not be read. Retry the action.") from exc
         if length < 0:
             raise PortalRequestError(400, "Request could not be read. Retry the action.")
-        if length > (16_384 if allow_queue_batch else MAX_BODY):
+        if length > (max_bytes or (16_384 if allow_queue_batch else MAX_BODY)):
             raise PortalRequestError(413, "Request is too large")
         try:
             value = json.loads(self.rfile.read(length).decode("utf-8") if length else "{}")
@@ -1201,7 +1202,7 @@ class _Handler(BaseHTTPRequestHandler):
             raise PortalRequestError(400, "Request must be JSON") from exc
         if not isinstance(value, dict):
             raise PortalRequestError(400, "Request must be a JSON object")
-        if length > MAX_BODY and not (
+        if length > MAX_BODY and not max_bytes and not (
                 allow_queue_batch and value.get("action") in ("queue_move", "queue_remove")
                 and "ids" in value):
             raise PortalRequestError(413, "Request is too large")
@@ -1377,6 +1378,27 @@ class _Handler(BaseHTTPRequestHandler):
             return
         return self._send(200, {"ok": True, **magnet_sources.settings_snapshot()})
 
+    def _post_state_import(self, body: dict) -> None:
+        """Host-only watched-state import; dry run unless ``apply`` is true (#2094, #435)."""
+        import base64
+        import binascii
+        import importers
+        source, data, apply_changes = body.get("source"), body.get("data"), body.get("apply", False)
+        if (source not in importers.PARSERS or not isinstance(data, str)
+                or type(apply_changes) is not bool):
+            return self._error(400, "Choose a source and attach its export file")
+        try:
+            payload = base64.b64decode(data, validate=True)
+        except (binascii.Error, ValueError):
+            return self._error(400, "The export file could not be read")
+        try:
+            result = importers.run_upload(source, payload, apply_changes=apply_changes)
+        except importers.ImportError_ as exc:
+            return self._error(400, str(exc))
+        except OSError:
+            return self._error(503, "Import is unavailable")
+        return self._send(200, {"ok": True, **result})
+
     def _get_export(self) -> None:
         """Host-only plain-file export (#2094, #435); same secret scrubbing as the CLI."""
         if not self._authorized("/api/export", "GET") or self._throttle("read"):
@@ -1459,7 +1481,7 @@ class _Handler(BaseHTTPRequestHandler):
         if handler_name == "preview":
             portal_preview.route(self, "POST", path)
             return
-        if (handler_name in {"login", "action", "profile", "room_rename", "room_access", "host_receivers", "settings_update",
+        if (handler_name in {"login", "action", "profile", "room_rename", "room_access", "host_receivers", "settings_update", "state_import",
                              "link_jobs", "link_jobs_cancel", "link_jobs_retry", "magnet_settings_update",
                              "search_youtube", "search_magnets"}
                 or path.startswith("/api/uploads")) and not self._client_compatible():
@@ -1585,7 +1607,8 @@ class _Handler(BaseHTTPRequestHandler):
         if not self._safe_origin(required=True):
             return self._error(403, guest_messages.WRONG_ORIGIN)
         try:
-            body = self._body(allow_queue_batch=handler_name == "action")
+            body = self._body(allow_queue_batch=handler_name == "action",
+                              max_bytes=IMPORT_MAX_BODY if handler_name == "state_import" else None)
         except PortalRequestError as exc:
             return self._exception_error(exc)
         if handler_name == "pool_action":
@@ -1661,6 +1684,8 @@ class _Handler(BaseHTTPRequestHandler):
             except OSError:
                 return self._error(503, "Could not save magnet discovery settings.")
             return self._send(200, {"ok": True, **magnet_sources.settings_snapshot()})
+        if handler_name == "state_import":
+            return self._post_state_import(body)
         if handler_name == "settings_update":
             try:
                 key, value = settings_catalog.validate_host_setting(
