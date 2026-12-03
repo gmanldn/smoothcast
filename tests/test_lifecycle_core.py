@@ -10,7 +10,6 @@ from unittest import mock
 
 import lifecycle_core as core
 import shutdown_plan
-import task_runtime
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 
