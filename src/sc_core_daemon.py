@@ -20,6 +20,8 @@ import headless_owner
 import local_api_transport
 import sc_core
 
+ALREADY_RUNNING = 3  # exit status when another live core owns this user's socket
+
 
 def socket_path(env: Mapping[str, str] | None = None) -> Path:
     source: Mapping[str, str] = os.environ if env is None else env
@@ -50,10 +52,17 @@ def make_handler(core: sc_core.ScCore, owner: headless_owner.HeadlessOwner | Non
 
 def run(path: Path | None = None, stop: threading.Event | None = None) -> int:
     stop = stop or threading.Event()
-    core = sc_core.ScCore(ports=make_ports(stop)).start()
+    core = sc_core.ScCore(ports=make_ports(stop))
     server = local_api_transport.LocalApiServer(path or socket_path(), make_handler(core))
     try:
+        # Take the per-user singleton lock before the coordinator (and its
+        # liveness beat) starts, so a refused duplicate never runs one.
         server.start()
+    except local_api_transport.AlreadyRunning:
+        print("smoothcast core is already running for this user", file=sys.stderr)
+        return ALREADY_RUNNING
+    try:
+        core.start()
         stop.wait()
     finally:
         server.close()
