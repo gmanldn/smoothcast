@@ -1027,10 +1027,7 @@ class CommandProvider:
             payload.mkdir(mode=0o700)
             stage("downloading")
             progress(0, selected.size)
-            download_options = [opt for opt in common if not opt.startswith("--dir=")]
-            self._run(tool, [*download_options, "--dir=" + str(payload),
-                             "--select-file=" + str(selected.index),
-                             "--check-integrity=true", "--", str(clean)],
+            self._run(tool, bt_download_args(common, payload, selected.index, str(clean)),
                       directory, cancelled, progress, deadline)
             path = _safe_media(payload, payload / selected.relative)
             book.record_use([u for u in ranked if u not in policy["trackers"]], success=True)
@@ -1050,6 +1047,19 @@ class CommandProvider:
         if result.returncode or not {b"audio", b"video"} & set(result.stdout.splitlines()):
             raise LinkError(422, "The acquired file has no readable audio or video stream.")
         return path
+
+
+# aria2 fetches a torrent rarest-first, so a partial file is not a playable prefix. Head and tail
+# pieces first bring the first seconds and the container index (MP4 moov at the end, MKV Cues)
+# in before the bulk; true sequential streaming is #2364's next slice.
+BT_STREAM_ORDER = ("--bt-prioritize-piece=head=8M,tail=8M",)
+
+
+def bt_download_args(common: list[str], payload: Path, file_index: int, torrent: str) -> list[str]:
+    """aria2c arguments for the verified single-file download (metadata options reused)."""
+    options = [opt for opt in common if not opt.startswith("--dir=")]
+    return [*options, *BT_STREAM_ORDER, "--dir=" + str(payload),
+            "--select-file=" + str(file_index), "--check-integrity=true", "--", torrent]
 
 
 @dataclass
