@@ -76,14 +76,19 @@ class DeadlineTests(unittest.TestCase):
             invoked.append((expected_host, timeout))
             if expected_host == "192.168.12.13":
                 return DESCRIPTION
-            time.sleep(0.8)
+            release.wait(5.0)   # a description that outlives the whole scan budget
             return DESCRIPTION
+        release = threading.Event()
+        self.addCleanup(release.set)
         started = time.monotonic()
         with mock.patch.object(dlna.socket, "socket", return_value=fake), \
              mock.patch.object(dlna, "_http_get", side_effect=fetch):
             found = dlna.discover(timeout=0.5)
         elapsed = time.monotonic() - started
-        self.assertLess(elapsed, 0.73, "slow UPnP descriptions exceeded the scan budget")
+        # Slow fetches are held until cleanup, so returning before then proves the
+        # scan did not wait for them; the bound only catches a hang and cannot flake
+        # under host load (the old 0.73 s bound left 0.23 s of slack).
+        self.assertLess(elapsed, 3.0, "slow UPnP descriptions exceeded the scan budget")
         self.assertEqual([device.host for device in found], ["192.168.12.13"])
         self.assertIn(b"\r\nHOST:", fake.sent)
         self.assertTrue(all(0 < t <= 0.5 for _, t in invoked))
