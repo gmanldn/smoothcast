@@ -147,3 +147,13 @@ def test_find_page_has_accessible_chips_and_the_libraries_browser():
     assert '<details id="libraries" class="help"><summary>Browse libraries on the network</summary>' in html
     find_js = html[html.index('const input=$("findInput")'):]
     assert "innerHTML" not in find_js and "/api/libraries/" in find_js
+
+
+@pytest.mark.parametrize("raw", ["9" * 30, "-5", "-" + "9" * 30, "1_0", "١٢"])
+def test_browse_hostile_cursor_never_raises_or_goes_negative(world, raw):
+    import base64
+    cursor = base64.urlsafe_b64encode(raw.encode()).decode()
+    page = world.browse("local", "Films", "Kids", cursor, limit=1)
+    assert page is not None
+    if page["next"]:
+        assert int(base64.urlsafe_b64decode(page["next"]).decode()) > 0
