@@ -43,6 +43,8 @@ invariants: exact digest, zero corrupt bytes, no leaked slots, files or FDs.
 The manual/weekly `mesh-transfer-perf.yml` workflow uploads a full
 runner-labelled JSON report. Use `--baseline` with `--tolerance` for
 regressions and `--explain REPORT` for a redacted bottleneck summary.
+`docs/mesh-transfer-baseline.json` is a dev-machine reference for
+`--baseline` (2m, 1 ms RTT, 100 Mbit/s cap); it is not a CI gate.
 Physical 1GbE or Wi-Fi 6 runs are optional and unverified until dated.
 
 ## Fake receiver benchmark
