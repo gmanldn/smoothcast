@@ -93,3 +93,11 @@ def test_modules_on_gi_lazy_are_still_scanned():
     unscanned = [name for name in lazy if not _GI.search((SRC / name).read_text(encoding="utf-8"))]
     assert not unscanned, unscanned
     assert "Update and restart" in native_buttons()  # update_button.py builds it through gi_lazy
+
+
+def test_parity_doc_open_gaps_match_known_gaps():
+    """docs/WEB_DESKTOP_PARITY.md must not name button gaps the ratchet has closed (#2156)."""
+    doc = (SRC.parent / "docs" / "WEB_DESKTOP_PARITY.md").read_text(encoding="utf-8")
+    if KNOWN_GAPS:
+        return
+    assert "Open gaps:" not in doc, "KNOWN_GAPS is empty; drop the stale 'Open gaps' list from the parity doc"

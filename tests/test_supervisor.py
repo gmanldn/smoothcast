@@ -31,6 +31,58 @@ def test_start_and_clean_stop():
     assert s.stop("portal") == sv.STOPPED
 
 
+def test_explicit_stop_failure_is_visible_without_restarting_service():
+    class FailingStop(Fake):
+        def stop(self):
+            super().stop()
+            if self.stops == 1:
+                raise OSError("encoder is still running")
+
+    fake = FailingStop()
+    s = sv.Supervisor(backoff_base=0.0)
+    s.adopt("encoder", fake)
+    assert s.stop_all() == {"encoder": sv.STUCK}
+    snapshot = s.snapshot()
+    assert snapshot["problems"] == ["encoder"]
+    assert snapshot["services"]["encoder"]["last_error"] == "encoder is still running"
+
+    assert s.tick() == {"encoder": sv.STUCK}
+    assert s.tick() == {"encoder": sv.STUCK}
+    assert (fake.stops, fake.starts) == (1, 0)
+    assert s.start("encoder") == sv.STUCK
+    assert fake.starts == 0
+    assert s.stop("encoder") == sv.STOPPED
+    assert s.snapshot()["services"]["encoder"]["last_error"] == ""
+    assert s.start("encoder") == sv.RUNNING
+
+
+def test_inflight_probe_cannot_retire_service_after_explicit_stop_and_start():
+    probing = threading.Event()
+    release = threading.Event()
+
+    class SlowProbe(Fake):
+        def healthy(self):
+            probing.set()
+            release.wait(2)
+            return False
+
+    s = sv.Supervisor()
+    fake = SlowProbe()
+    s.adopt("encoder", fake, graceful=2)
+    tick = threading.Thread(target=s.tick)
+    tick.start()
+    try:
+        assert probing.wait(1)
+        assert s.stop("encoder") == sv.STOPPED
+        assert s.start("encoder") == sv.RUNNING
+    finally:
+        release.set()
+        tick.join(timeout=3)
+    assert not tick.is_alive()
+    assert s.states() == {"encoder": sv.RUNNING}
+    assert (fake.stops, fake.starts) == (1, 1)
+
+
 def test_hung_stop_is_abandoned_within_the_hard_deadline():
     fake = Fake(hang=True)
     s = sv.Supervisor()

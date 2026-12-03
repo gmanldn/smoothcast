@@ -533,3 +533,27 @@ def test_transport_on_a_stopped_loop_refuses_without_leaking_its_sockets(monkeyp
     with pytest.raises((OSError, ValueError, KeyError)):
         mesh_udp.UdpTransport(loop, "127.0.0.1", 0, multicast=False)
     assert made and all(sock.fileno() == -1 for sock in made)
+
+
+def test_call_later_compacts_cancelled_timers_then_refuses_past_cap(monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(mesh_udp, "MAX_PENDING_TIMERS", 4)
+    monkeypatch.setattr(mesh_udp, "time", SimpleNamespace(monotonic=lambda: 100.0))
+    loop = mesh_udp.MeshLoop("smoothcast-timer-cap")
+    try:
+        timers = [loop.call_later(1.0 + i, lambda: None) for i in range(4)]
+        assert len(loop._heap) == 4
+        # Full of live timers: refused, counted, returned already cancelled.
+        refused = loop.call_later(0.0, lambda: None)
+        assert refused.cancelled and loop.timers_refused == 1 and len(loop._heap) == 4
+        # Cancelled entries are compacted to make room.
+        timers[0].cancel()
+        timers[2].cancel()
+        kept = loop.call_later(0.5, lambda: None)
+        assert not kept.cancelled and loop.timers_compacted == 2
+        assert len(loop._heap) == 3 and loop.timers_refused == 1
+        # Heap order survives compaction: earliest deadline is first.
+        assert loop._heap[0][2] is kept
+    finally:
+        loop.stop()

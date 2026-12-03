@@ -197,8 +197,63 @@ def upload_recovery_smoke_checks(root: Path, name: str = "upload-recovery-smoke"
     ]
 
 
+def failed_receiver_smoke_checks(root: Path, name: str = "failed-receiver-smoke") -> list[tuple[str, str, bool, str]]:
+    """Headless refused-LOAD recovery against an in-process fake receiver; no GUI, display or socket."""
+    sys.path.insert(0, str(ROOT / "src"))
+    import json
+    import struct
+    import cast_recovery
+    from fakecast.receiver import CastMessage, FakeCastReceiver, NS_MEDIA
+    root.mkdir(parents=True, exist_ok=True)
+
+    class Wire:  # records what the receiver sends back; never a real connection
+        def __init__(self) -> None:
+            self.frames: list[bytes] = []
+
+        def sendall(self, frame: bytes) -> None:
+            self.frames.append(frame)
+
+    def load(receiver: FakeCastReceiver, wire: Wire) -> dict:
+        data = {"type": "LOAD", "requestId": 7, "media": {
+            "contentId": "http://127.0.0.1:9/film.mp4", "contentType": "video/mp4", "streamType": "BUFFERED"}}
+        message = CastMessage()
+        message.protocol_version = CastMessage.CASTV2_1_0
+        message.source_id, message.destination_id = "sender-0", "receiver-0"
+        message.payload_type = CastMessage.STRING
+        message.namespace = NS_MEDIA
+        message.payload_utf8 = json.dumps(data)
+        seen = len(wire.frames)
+        receiver._handle(wire, message, data)
+        reply = CastMessage()
+        reply.ParseFromString(wire.frames[seen][4:4 + struct.unpack(">I", wire.frames[seen][:4])[0]])
+        return json.loads(reply.payload_utf8)
+
+    queue = [str(root / "a.mp4"), str(root / "b.mp4"), str(root / "c.mp4")]
+    before = list(queue)
+    state = {"session": None, "busy": True, "feedback": None}
+    receiver, wire = FakeCastReceiver(), Wire()
+    receiver.error_command("LOAD", "Demo receiver refused the media")
+    reply = load(receiver, wire)
+    refused = reply.get("type") == "ERROR" and bool(str(reply.get("reason", "")).strip())
+    if refused:  # what the UI does: surface the reason, drop busy, keep the queue
+        state.update(busy=False, feedback={"state": "failed", "message": reply["reason"]})
+    surfaced = state["feedback"] is not None and state["feedback"]["state"] == "failed" and state["feedback"]["message"]
+    code = cast_recovery.classify_message(str(reply.get("reason", "")))
+    receiver.command_errors.clear()  # the receiver recovers; the same queue head is retried
+    retry = load(receiver, wire)
+    return [
+        (name, "refused LOAD is a protocol ERROR with a reason, never a ready status", refused,
+         f"{reply.get('type')}: {reply.get('reason')}"),
+        (name, "the failure is surfaced and busy/session state is released", bool(surfaced)
+         and not state["busy"] and state["session"] is None, f"feedback={state['feedback']} code={code}"),
+        (name, "the queue is intact and a retry after recovery is accepted",
+         queue == before and retry.get("type") != "ERROR", f"queue={len(queue)} retry={retry.get('type')}"),
+    ]
+
+
 # Scenarios that need no Xvfb/GTK: run in-process against temp dirs (#1987).
-HEADLESS = {"subtitle-smoke": subtitle_smoke_checks, "upload-recovery-smoke": upload_recovery_smoke_checks}
+HEADLESS = {"subtitle-smoke": subtitle_smoke_checks, "upload-recovery-smoke": upload_recovery_smoke_checks,
+            "failed-receiver-smoke": failed_receiver_smoke_checks}
 
 
 def run_scenario(name: str) -> tuple[int, list[tuple[str, str, bool, str]]]:

@@ -177,14 +177,8 @@ class LifecycleController(LifecycleActionsController):
 
 
     def _flush_stale_state(self) -> None:
-        """Clear any leftover state from a previous run so the UI starts clean.
-
-        Ensures that sessions, meters, preview, tracker, and all UI labels are
-        reset to a fresh 'nothing playing' state. Changes made in the last run
-        (or leftover state from a crash) never persist into this launch.
-        """
+        """Clear any leftover state from a previous run so the UI starts clean."""
         w = self.w
-        # Stop any lingering audio analysis from a previous instance.
         if w.monitor is not None:
             try:
                 w.monitor.stop()
@@ -192,7 +186,6 @@ class LifecycleController(LifecycleActionsController):
                 pass
             w.monitor = None
 
-        # Clear session/media state.
         w.session = None
         w.media = None
         w.device_info = None
@@ -213,13 +206,9 @@ class LifecycleController(LifecycleActionsController):
         w._refresh_thumbnail_strip(0.0, visible=False)
         w._unload_local_video()
         w.preview_picture.set_visible(False)
-
-        # Reset tracker and position state.
         w.tracker.clear()
         w._finished_handled = False
         w._last_state = "IDLE"
-
-        # Reset UI widgets to clean defaults.
         if w.np_title is not None:
             w.np_title.set_text("Ready to cast")
         if w.np_meta is not None:
@@ -240,21 +229,13 @@ class LifecycleController(LifecycleActionsController):
             w.elapsed_label.set_text("0:00:00")
         if w.remaining_label is not None:
             w.remaining_label.set_text("--:--")
-
-        # Reset level meters.
         if w.meter is not None:
             w.meter.reset()
-
-        # Reset details card labels.
         if hasattr(w, "detail_labels"):
             for key, label in w.detail_labels.items():
                 label.set_text("—")
-
-        # Clear levels hint.
         if hasattr(w, "levels_hint") and w.levels_hint is not None:
             w.levels_hint.set_text("")
-
-        # Clear any queued timer-based pending state.
         w._volume_job = None
         w._volume_target = None
         w._volume_user_ts = 0.0

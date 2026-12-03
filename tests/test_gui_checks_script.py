@@ -191,10 +191,24 @@ def test_upload_recovery_smoke_checks_pass_headless(tmp_path):
     assert all(ok for _scenario, _name, ok, _detail in results), results
 
 
+def test_failed_receiver_smoke_checks_pass_headless(tmp_path):
+    results = gui_checks.failed_receiver_smoke_checks(tmp_path)
+    assert len(results) == 3
+    assert all(ok for _scenario, _name, ok, _detail in results), results
+
+
+def test_failed_receiver_smoke_checks_fail_when_the_receiver_accepts(tmp_path, monkeypatch):
+    from fakecast.receiver import FakeCastReceiver
+    monkeypatch.setattr(FakeCastReceiver, "error_command", lambda self, command, message: None)
+    results = gui_checks.failed_receiver_smoke_checks(tmp_path)
+    assert not results[0][2], results  # an accepted LOAD is never reported as a refusal
+
+
 def test_headless_scenarios_run_from_the_cli_without_xvfb(monkeypatch, capsys):
     monkeypatch.delenv("SMOOTHCAST_TEST_CONTEXT", raising=False)
     monkeypatch.setattr(gui_checks.shutil, "which", lambda name: None)  # no Xvfb at all
-    assert gui_checks.main(["subtitle-smoke", "upload-recovery-smoke"]) == 0
+    assert gui_checks.main(["subtitle-smoke", "upload-recovery-smoke", "failed-receiver-smoke"]) == 0
     out = capsys.readouterr().out
     assert "[subtitle-smoke] ok (2 checks)" in out
     assert "[upload-recovery-smoke] ok (2 checks)" in out
+    assert "[failed-receiver-smoke] ok (3 checks)" in out

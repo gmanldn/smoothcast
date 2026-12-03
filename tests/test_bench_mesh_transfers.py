@@ -143,12 +143,14 @@ def test_explain_is_read_only_and_redacted(tmp_path):
     report = tmp_path / "r.json"
     report.write_text(json.dumps({"machine": "host 192.168.1.5", "runs": [{
         "scenario": "node-copy", "size_label": "2m",
-        "summary": {"mib_s": 1.0, "retransmitted": 5},
+        "summary": {"mib_s": 1.0, "retransmitted": 5,
+                    "operation_ms": {"p50": 1, "p95": 2, "p99": 3}},
         "bottleneck_hypothesis": "see 'movie night.mp4' on 10.0.0.2",
         "invariants": []}]}), encoding="utf-8")
     out = bench.explain(report)
     text = json.dumps(out)
     assert "192.168" not in text and "10.0.0.2" not in text and "movie" not in text
+    assert out["runs"][0]["latency_ms"] == {"p50": 1, "p95": 2, "p99": 3}
     assert out["runs"][0]["fallback"] == "retried after injected disconnect"
 
 
