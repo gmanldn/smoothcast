@@ -365,3 +365,24 @@ def test_completed_ordinary_calls_hold_admission_until_delivery(rpc):
     assert seen[-1] == (None, "busy")
     transport.request("127.0.0.1:8888", b"sync\n{}", lambda *args: seen.append(args))
     assert len(transport._runtime.tasks["network"]) == mesh_http.MAX_CLIENT_PENDING + 1
+
+
+def test_queue_delay_is_attributed_to_the_urgent_and_routine_lanes(rpc, monkeypatch):
+    from types import SimpleNamespace
+    transport, loop = rpc
+    now = [100.0]
+    monkeypatch.setattr(mesh_http, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    monkeypatch.setattr(mesh_http, "SERVE_TIMEOUT_S", 0)
+    transport.set_handler(lambda *args: b"{}")
+    assert transport._call("127.0.0.1", b"sync\n{}") is None   # queued behind the loop
+    assert transport._call("127.0.0.1", b"ping\n{}") is None
+    now[0] += 0.3
+    loop.drain()
+    delay = transport.queue_delay.snapshot()
+    assert delay["routine"]["max_ms"] == pytest.approx(300.0)
+    assert delay["urgent"]["max_ms"] == pytest.approx(300.0)
+    assert transport.queue_delay.slow == 2
+    now[0] += 5
+    assert transport._call("127.0.0.1", b"ping\n{}") is None
+    loop.drain()
+    assert transport.queue_delay.snapshot()["urgent"]["count"] == 2   # waited 0: still counted
