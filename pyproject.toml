@@ -153,6 +153,7 @@ py-modules = [
     "early_cast_policy",
     "encode_plan",
     "encoder_ladder",
+    "encoder_supervised",
     "energy_aware",
     "entry_name",
     "equalizer",
