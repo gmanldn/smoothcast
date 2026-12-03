@@ -168,8 +168,11 @@ class FakeProvider:
         return path
 
 
-def _wait_for(predicate):
-    end = time.monotonic() + 3
+def _wait_for(predicate, timeout=30):
+    # A generous ceiling, not a latency budget: it returns as soon as the state is
+    # reached, and only a hung worker ever waits it out. A 3s bound failed under
+    # host load (#699).
+    end = time.monotonic() + timeout
     while time.monotonic() < end:
         if predicate():
             return
@@ -897,6 +900,10 @@ def test_retained_media_survives_a_room_restart_and_is_reused_by_content(tmp_pat
     deliveries = []
     jobs, provider, first = _ready_job(tmp_path, deliveries)
     jobs.close()
+    # "ready" is published before the worker thread exits, and the journal's OS
+    # lock is deliberately held until it does: wait for that hand-over, otherwise
+    # the restarted room can find the journal busy and start without history.
+    _wait_for(lambda: jobs._journal is None)
     provider2 = FakeProvider()
     provider2.resume.set()
     restarted = acquisition.LinkJobs(tmp_path, provider2,
