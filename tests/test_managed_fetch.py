@@ -143,3 +143,23 @@ def test_newest_green_commit_is_chosen_without_git(tmp_path, monkeypatch):
     assert A.latest_qualified_tip(tmp_path, OLD, tip_fn=lambda: TIP, verdict_fn=lambda s: False,
                                   fetch=lambda url: {"workflow_runs": [
                                       {"head_sha": mid, "status": "completed", "conclusion": "success"}]}) == TIP
+
+
+def test_unchanged_answers_are_revalidated_with_etag_not_refetched():
+    import urllib.error
+    mf._CACHE.clear()
+    seen = []
+
+    class Reply(io.BytesIO):
+        headers = {"ETag": '"abc"'}
+
+    def fake(request, timeout=0):
+        seen.append(request.get_header("If-none-match"))
+        if request.get_header("If-none-match"):
+            raise urllib.error.HTTPError(request.full_url, 304, "Not Modified", {}, None)
+        return Reply(json.dumps({"sha": TIP}).encode())
+
+    assert mf.latest_tip(fake) == TIP
+    assert mf.latest_tip(fake) == TIP
+    assert seen == [None, '"abc"']
+    mf._CACHE.clear()
