@@ -14,17 +14,16 @@ push to `develop`.
    preferentially disjoint scopes from the top 120 ready candidates. Fill spare
    slots with distinct overlapping known-scope tickets before idling, with at
    most one unknown-scope lane. Set a concrete advisory scope before editing. `agent.py fleet` previews all 40 slots.
-   Workers share a 10-second ranking snapshot in the Git common directory
-   (refresh wait up to 20 seconds). Claims, pending PRs and shipment fences
-   stay live. Explicit issue or `--files` selection overrides slot advice.
+   Workers share a 10-second ranking snapshot; claims, pending PRs and
+   shipment fences stay live. Explicit issue or `--files` overrides slot advice.
    `start --files a,b` without an issue number claims only the best-ranked
    ticket with matching predicted paths. If none matches, it prints
    `start --new "title" --files a,b` and exits 3.
    Read-only `agent.py scope-check a,b` lists held and free paths, exiting 1
    for exclusive overlap (legacy/manual claims). Advisory work scopes never
    block different tickets. Docs and tests are shared. Definite contention retries only
-   its assigned lane (up to three attempts). Uncertain claims stop. Leases
-   default to 30/45/60 minutes by scope; `--ttl` permits 30–180 minutes.
+   its assigned lane (up to three attempts); uncertain claims stop. Leases
+   default to 30/45/60 minutes; `--ttl` permits 30–180.
 2. Keep the change small, stage **named files** and commit via
    `python3 scripts/agent.py ship --message "fix: concrete outcome (Refs #N)"`.
    **Lazy, risk-weighted CI**: skip optional checks that delay a coherent slice
@@ -32,12 +31,11 @@ push to `develop`.
    checks stay required. A reproduced baseline failure is recorded (with its
    test ID) but does not block unrelated integration; new or unclassified
    failures still do, and nothing red counts as acceptance. A failing check
-   prints a bounded summary; full unredacted output stays private in
+   prints a bounded summary; full output stays private in
    `<git dir>/sc-agent-logs/` and is never committed.
 3. `ship` pushes only the issue branch, creates or reuses its PR, and requests
    automatic merge into `develop`, fenced to the exact reviewed head SHA. It never pushes `develop`. GitHub merges the
-   PR when repository merge rules permit; if checks or a conflict prevent
-   immediate merge, the PR and worktree remain available for recovery. A confirmed
+   PR when merge rules permit; otherwise the PR and worktree remain for recovery. A confirmed
    stale `develop` tip is retried in the same shipment (up to five attempts):
    reconcile the exact pending SHA first, recover only generated metadata,
    rebase source and allocate the next PATCH. A current PR waiting for checks
@@ -50,9 +48,8 @@ push to `develop`.
    the original worktree and PR; never use `--fresh` to escape a version conflict.
    Open same-repository `sc/issue-N-*` PRs to develop are excluded from automatic
    coding, including `--include-skipped`. Fleet reports pending delivery; recover
-   on the original host with explicit `start N` (unique matching clean managed
-   worktree) or the serial integration lane. The PR feed is rechecked under the
-   lease before any new checkout; missing or ambiguous ownership stops work.
+   on the original host with explicit `start N` or the serial integration lane.
+   The PR feed is rechecked under the lease; ambiguous ownership stops work.
 5. Once the PR is merged, record the handover with `agent.py finish`. Close an
    issue only with demonstrated acceptance evidence; a merged PR alone is not
    acceptance. Keep real-device checks in #208.
@@ -65,7 +62,7 @@ contract: [COORDINATION](../COORDINATION.md#fleet-operating-contract).
 
 ## Lazy test-to-close reconciliation
 
-Keep coding while tests run; do not keep leases merely to poll CI.
+Keep coding while tests run; never hold leases just to poll CI.
 
 - Partial implementation: normal `finish --next "specific remaining work"`.
 - Fully implemented and acceptance already tested: `finish --close` with
@@ -77,8 +74,8 @@ Keep coding while tests run; do not keep leases merely to poll CI.
   the lease is released. Do not queue missing features, hardware acceptance,
   native installer checks or owner decisions as if they only need CI.
 
-At the start/end of an engineering cycle, spend one bounded pass reviewing the
-queue instead of repeatedly checking every job:
+At the start/end of a cycle, spend one bounded pass reviewing the queue instead
+of polling every job:
 
 ```sh
 # Close every finished ticket (a --defer-close receipt whose source, acceptance
@@ -92,8 +89,7 @@ python3 scripts/agent.py reconcile 123 --tested-sha FULL_TESTED_SHA --close \
 ```
 
 `--check-tests` verifies the named cases in the exact run's Linux, macOS and
-Windows JUnit; missing, skipped or failed cases block closure and CI alone never
-proves acceptance. Sweep order, selector syntax and receipt invalidation:
+Windows JUnit; missing, skipped or failed cases block closure. Sweep order, selector syntax and receipt invalidation:
 [COORDINATION](../COORDINATION.md#reconciliation-details).
 
 
@@ -109,8 +105,8 @@ checks, then appends one version-only commit with subject
 version file and the full SHA of the immediately preceding source commit. The
 BUILD_ALLOCATION marker binds the increment to that source; concurrent
 same-PATCH candidates conflict rather than merge silently. Recover only a
-provably generated unmerged tail, rebase and reallocate. Every integrated slice
-gets a fresh PATCH, even for the same issue. Never regenerate the tracked
+provably generated unmerged tail, rebase and reallocate. Every slice gets a
+fresh PATCH, even for the same issue. Never regenerate the tracked
 changelog in a ticket PR; generate the journal with
 `python3 scripts/ci/changelog.py --revision origin/develop`.
 
@@ -139,16 +135,14 @@ content is merged and accepted.
   durable comment: lease (free/held) and next action. A recorded SHA that is
   not on `develop` marks prior test evidence STALE — re-read the changed files
   and re-run; never trust green from an older tree.
-- Keep the private worktree after failed pushes, PR creation failures, merge
-  conflicts, uncertain outcomes or pending handovers. Never discard a delivery
-  receipt without checking the remote branch and PR state.
+- Keep the private worktree after failed pushes, PR failures, merge conflicts,
+  uncertain outcomes or pending handovers. Never discard a delivery receipt
+  without checking the remote branch and PR state.
 - `python3 scripts/agent.py prune` removes only clean issue worktrees whose
   branch head is already merged into `origin/develop` and whose issue has no
-  active claim. It preserves dirty, unmerged, leased, owner, Kilo, Claude and
-  manual worktrees.
-- The hosted GitHub connector must follow the same branch → PR → merge path.
-  Connector code that attempts to update `develop` directly is retired and
-  must fail closed.
+  active claim. It preserves dirty, unmerged, leased, owner, Kilo, Claude and manual worktrees.
+- The hosted GitHub connector follows the same branch → PR → merge path;
+  connector code that updates `develop` directly must fail closed.
 
 See [coordination](../COORDINATION.md), [testing](testing.md), and
 [sandbox networking](sandbox-network.md) for detailed claim, check and
