@@ -146,7 +146,8 @@ class AppLifecycleMixin:
 
         def work(_scope) -> None:
             try:
-                install_store.initialize()
+                # The launch already recorded application_start; only ensure the store (#2351).
+                install_store.initialize(record_start=False)
                 install_store.start_activity_recorder(after_drain=_sample_developer_commands)
                 install_store.record_successful_activation(build_revision=commit)
             except Exception as exc:  # noqa: BLE001 - a failed store must not undo activation
