@@ -295,3 +295,32 @@ def test_reattaching_transport_preserves_live_ledger_and_routes_through_new_brid
         assert sent == [(WORKER, {"probe": True})]
     finally:
         srv.close()
+
+
+def test_ledger_capacity_refusal_is_a_link_error_not_a_crash(tmp_path, monkeypatch):
+    remote, _provider, _ex, srv = make(tmp_path)
+    try:
+        def full(*_a, **_k):
+            raise core.LedgerError("too many active jobs")
+        monkeypatch.setattr(remote.host, "submit", full)
+        with pytest.raises(links.LinkError) as err:
+            remote.acquire(links.Source("youtube", VIDEO), tmp_path / "job", Stage(),
+                           lambda r, t: None, lambda: False)
+        assert err.value.status == 503
+    finally:
+        srv.close()
+
+
+def test_unpersistable_ledger_refuses_and_leaves_no_blocking_job(tmp_path, monkeypatch):
+    remote, provider, _ex, srv = make(tmp_path)
+    try:
+        def broken(_ledger):
+            raise core.LedgerError("cannot persist ledger: disk full")
+        monkeypatch.setattr(remote.store, "save", broken)
+        with pytest.raises(links.LinkError) as err:
+            remote.acquire(links.Source("youtube", VIDEO), tmp_path / "job", Stage(),
+                           lambda r, t: None, lambda: False)
+        assert err.value.status == 503
+        assert all(j.state in core.TERMINAL for j in remote.ledger.jobs.values())
+    finally:
+        srv.close()
