@@ -694,9 +694,12 @@ class CastControlApp(AppLifecycleMixin, jank_ui.JankMonitorMixin,
         self._start_jank_monitor()
         self._run_interaction_benchmark()
         import store
-        notice = store.set_aside_notice()  # say so once instead of silently resetting a setting
-        if notice:
-            window.toast(notice, error=True)
+        import store_notice
+        failure = store_notice.set_aside_failure()  # say so once instead of silently resetting
+        if failure:
+            error_banner_ui.present(window, failure)  # catalogued banner: Details / Fix it
+        elif store.set_aside_notice():
+            window.toast(store.set_aside_notice(), error=True)
         GLib.idle_add(self._guard_glib(self._start_optional_services), window,
                       priority=GLib.PRIORITY_LOW)
         return False
