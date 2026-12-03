@@ -130,6 +130,8 @@ def _installed_version(root: Path) -> str | None:
         try:
             active = managed_activation.read_active(root)
             commit = active["current"]
+            if managed_activation.generation_shadowed(root):
+                commit = None  # a newer manual install runs instead (#3106)
             if commit is not None:
                 managed_activation.verify_release(root, commit)
                 runtime = active["runtime"]
@@ -161,8 +163,6 @@ def _launch_installed(root: Path, args: list[str], *, updated: bool = False) -> 
     try:
         # Mark the hand-off so two launchers can never bounce between each other.
         env = {**os.environ, "SMOOTHCAST_HANDOFF": "1"}
-        if not updated and (ROOT / ".git").exists():
-            env["SMOOTHCAST_LAUNCH_SOURCE"] = str(ROOT.resolve())
         if updated:
             env["SMOOTHCAST_UPDATE_APPLIED"] = "1"
         return subprocess.call([sys.executable, str(script), *args], env=env)
@@ -294,8 +294,6 @@ def _main(argv: list[str] | None = None) -> int:
             import checkout_refresh
             import installed_update
 
-            if (ROOT / ".git").exists():
-                os.environ["SMOOTHCAST_LAUNCH_SOURCE"] = str(ROOT.resolve())
             code = installed_update.refresh(
                 installed, target, lambda: launch.gui_instances(all_installations=True))
             if code:

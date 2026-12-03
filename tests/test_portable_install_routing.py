@@ -53,7 +53,7 @@ def test_installed_wins_even_if_checkout_runtime_exists(entry, tmp_path, monkeyp
 
     def refresh(root, target, _running):
         assert root == installed and target == "linux"
-        assert os.environ["SMOOTHCAST_LAUNCH_SOURCE"] == str(module.ROOT.resolve())
+        assert "SMOOTHCAST_LAUNCH_SOURCE" not in os.environ  # #3057: no checkout path to installed
         os.environ["SMOOTHCAST_LATEST_DEVELOP_TIP"] = "b" * 40
         return 0
 
@@ -341,7 +341,7 @@ def test_handoff_child_receives_marker_and_arguments(monkeypatch, tmp_path):
     assert module._launch_installed(tmp_path, ["a b.mkv"]) == 0
     cmd, kw = calls[0]
     assert cmd[-1] == "a b.mkv" and kw["env"]["SMOOTHCAST_HANDOFF"] == "1"
-    assert kw["env"]["SMOOTHCAST_LAUNCH_SOURCE"] == str(module.ROOT.resolve())
+    assert "SMOOTHCAST_LAUNCH_SOURCE" not in kw["env"]  # #3057
 
 
 def test_updater_child_can_launch_under_parent_update_lock(entry, tmp_path, monkeypatch):
