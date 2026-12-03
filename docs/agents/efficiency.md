@@ -88,6 +88,14 @@ reconciliation or explicit selection.
 
 ## Measurement, not estimated promises
 
+Run `python3 scripts/ci/fleet_flow.py --days 2` once per fleet review (not
+per worker). The read-only bounded REST report distinguishes daily issue
+open/latest closure counts, merged ticket PRs, distinct tickets, pending
+PR age and verification/serial-queue labels. `--json` supports comparison;
+`--max-pages` increases the refusal bound. Current snapshots are not an event
+ledger or qualification evidence; reopen history and repeated slices do not
+establish duplicate work. Pair with the usage report below.
+
 `python3 scripts/ci/usage_report.py --input usage.jsonl [--cohort A]
 [--baseline B] [--json]`
 aggregates explicitly supplied redacted JSONL usage records offline (full
