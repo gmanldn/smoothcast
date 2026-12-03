@@ -270,7 +270,11 @@ def _safe_name(value: object) -> tuple[str, str, bool]:
     if not isinstance(value, str):
         raise UploadError(400, "Choose an audio or video file to upload")
     name = unicodedata.normalize("NFC", value.strip()).replace("\\", "/").rsplit("/", 1)[-1]
-    if (not name or len(name.encode("utf-8")) > 240
+    try:
+        too_long = len(name.encode("utf-8")) > 240
+    except UnicodeEncodeError:  # lone surrogate (JSON \ud800 escape)
+        too_long = True
+    if (not name or too_long
             or any(ord(char) < 32 or ord(char) == 127 for char in name)):
         raise UploadError(400, "Rename this file and try uploading it again.")
     suffix = Path(name).suffix.lower()
