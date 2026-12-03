@@ -432,6 +432,7 @@ py-modules = [
     "room_journal",
     "room_layout",
     "room_playback",
+    "room_policy",
     "room_queues",
     "room_service",
     "room_store",
