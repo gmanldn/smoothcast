@@ -12,6 +12,7 @@ import sys
 from pathlib import Path
 
 import attempt_log
+import store
 
 
 def _redact_tree(value):
@@ -49,11 +50,8 @@ def write_bundle(root: Path, dest: Path, **kwargs) -> Path:
     """Write the bundle to ``dest`` (0600) and return it; the caller tells the user where it is."""
     dest = Path(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_text(json.dumps(collect(Path(root), **kwargs), indent=2, sort_keys=True), encoding="utf-8")
-    try:
-        dest.chmod(0o600)
-    except OSError:
-        pass
+    text = json.dumps(collect(Path(root), **kwargs), indent=2, sort_keys=True)
+    store.replace_bytes(dest, text.encode("utf-8"))   # atomic, owner-only (#701)
     return dest
 
 

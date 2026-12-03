@@ -64,3 +64,25 @@ def test_activity_summary_is_included_and_defaults_to_empty(tmp_path):
         tmp_path, tmp_path / "e.json",
         activity_summary={"total": 3, "by_type": {"cast_start": 3}}).read_text())
     assert supplied["activity_summary"] == {"total": 3, "by_type": {"cast_start": 3}}
+
+
+def test_write_bundle_is_atomic_owner_only_and_leaves_no_temp(tmp_path):
+    dest = tmp_path / "out" / "diag.json"
+    dest.parent.mkdir()
+    dest.write_text("old")
+    db.write_bundle(tmp_path, dest)
+    assert json.loads(dest.read_text())["attempts"] == {}
+    assert dest.stat().st_mode & 0o077 == 0
+    assert [p.name for p in dest.parent.iterdir()] == ["diag.json"]
+
+
+def test_write_bundle_failure_keeps_old_file_and_leaves_no_temp(tmp_path, monkeypatch):
+    dest = tmp_path / "diag.json"
+    dest.write_text("old")
+    monkeypatch.setattr(db.store, "_replace", lambda *a: (_ for _ in ()).throw(OSError("boom")))
+    try:
+        db.write_bundle(tmp_path, dest)
+    except OSError:
+        pass
+    assert dest.read_text() == "old"
+    assert [p.name for p in tmp_path.iterdir()] == ["diag.json"]
