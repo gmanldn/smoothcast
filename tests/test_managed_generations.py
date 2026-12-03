@@ -431,3 +431,19 @@ def test_marker_preserves_second_precision(tmp_path):
     stamp = "2026-12-01 031501"
     released = mg.stage_local_snapshot(root, source, COMMIT, files, commit_date=stamp)
     assert (released / "src" / ".smoothcast-build").read_text() == COMMIT + "\n" + stamp + "\n"
+
+
+def test_build_marker_opened_with_o_binary(tmp_path, monkeypatch):
+    # Windows text-mode fds rewrite the marker's trailing 0x0A and break its digest (#2400).
+    monkeypatch.setattr(mg.os, "O_BINARY", 0x8000, raising=False)
+    original, seen = mg.os.open, []
+
+    def spy(path, flags, *rest, **kw):
+        seen.append((os.fspath(path), flags))
+        return original(path, flags & ~0x8000, *rest, **kw)
+
+    monkeypatch.setattr(mg.os, "open", spy)
+    source, root, files = sample(tmp_path)
+    mg.stage_local_snapshot(root, source, COMMIT, files)
+    flags = [f for p, f in seen if p.endswith(".smoothcast-build")]
+    assert flags and all(f & 0x8000 for f in flags)

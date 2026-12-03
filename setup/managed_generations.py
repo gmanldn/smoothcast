@@ -288,7 +288,8 @@ def stage_local_snapshot(root: Path, source: Path, commit: str, entries: object,
         marker_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         # The build marker is part of the verified generation, not just
         # metadata. Flush its bytes before publishing the release directory.
-        with os.fdopen(os.open(marker_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as output:
+        with os.fdopen(os.open(marker_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL
+                                    | getattr(os, "O_BINARY", 0), 0o600), "wb") as output:
             output.write(marker)
             output.flush()
             os.fsync(output.fileno())
