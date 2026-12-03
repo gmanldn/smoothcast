@@ -939,6 +939,12 @@ def test_select_controls_meet_the_touch_target_size_used_by_buttons_and_inputs()
     assert 'id="activityFilter"' in html and html.count("<select") == html.count("</select>")
 
 
+def test_tiny_buttons_keep_a_44px_touch_target():
+    """#709/#319: queue toolbar, find and library buttons were 32px on phones."""
+    assert ".tiny{min-height:44px;" in portal._HTML
+    assert ".tiny{min-height:32px" not in portal._HTML
+
+
 def test_front_page_contribution_links_reuse_existing_controls():
     page = room_html()
     by_id = {a["id"]: (tag, a) for tag, a in page.elements if "id" in a}
