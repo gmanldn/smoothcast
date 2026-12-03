@@ -15,6 +15,78 @@ Codes are never translated. See [UX copy](UX_COPY.md) for the voice.
   2. Check that it is on the same network as this computer.
   3. Choose the receiver again from the list.
 
+<a id="errors-app-update-helper-failed"></a>
+## `app.update_helper_failed`
+
+- Severity: warning; retryable: yes
+- Message: The update helper did not acknowledge readiness.
+- Try:
+  1. Check for updates again.
+  2. Use Copy diagnostics if it keeps happening.
+
+<a id="errors-app-update-transaction-busy"></a>
+## `app.update_transaction_busy`
+
+- Severity: warning; retryable: yes
+- Message: Another update is finishing.
+- Try:
+  1. Check for updates again.
+  2. Use Copy diagnostics if it keeps happening.
+
+<a id="errors-app-update-qualification-refused"></a>
+## `app.update_qualification_refused`
+
+- Severity: warning; retryable: yes
+- Message: The downloaded update did not pass safety qualification.
+- Try:
+  1. Check for updates again.
+  2. Use Copy diagnostics if it keeps happening.
+
+<a id="errors-app-update-stage-missing"></a>
+## `app.update_stage_missing`
+
+- Severity: warning; retryable: yes
+- Message: The downloaded build was missing.
+- Try:
+  1. Check for updates again.
+  2. Use Copy diagnostics if it keeps happening.
+
+<a id="errors-app-update-health-refused"></a>
+## `app.update_health_refused`
+
+- Severity: warning; retryable: yes
+- Message: The downloaded build failed its health check.
+- Try:
+  1. Check for updates again.
+  2. Use Copy diagnostics if it keeps happening.
+
+<a id="errors-app-update-revision-refused"></a>
+## `app.update_revision_refused`
+
+- Severity: warning; retryable: yes
+- Message: The update revision or forward ancestry could not be verified.
+- Try:
+  1. Check for updates again.
+  2. Use Copy diagnostics if it keeps happening.
+
+<a id="errors-app-update-prepare-failed"></a>
+## `app.update_prepare_failed`
+
+- Severity: warning; retryable: yes
+- Message: The update could not prepare a recovery copy or new generation.
+- Try:
+  1. Check for updates again.
+  2. Use Copy diagnostics if it keeps happening.
+
+<a id="errors-app-update-readiness-failed"></a>
+## `app.update_readiness_failed`
+
+- Severity: warning; retryable: yes
+- Message: The update helper could not coordinate the restart.
+- Try:
+  1. Check for updates again.
+  2. Use Copy diagnostics if it keeps happening.
+
 <a id="errors-app-save-failed"></a>
 ## `app.save_failed`
 

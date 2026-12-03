@@ -12,6 +12,7 @@ when present, is still checked and a *bad* one rejects; an unsigned one is accep
 """
 from __future__ import annotations
 
+from contextlib import contextmanager, ExitStack
 import os
 import random
 import re
@@ -2152,6 +2153,26 @@ def signal_systemd_ready() -> None:
         notifier.sendall(b"READY=1")
 
 
+@contextmanager
+def manual_update_lock(installed: Path, *, timeout: float = 20.0,
+                       clock=time.monotonic, sleep=time.sleep):
+    """Wait briefly for a timer/boot check, without retrying the transaction body."""
+    import install_location
+    deadline = clock() + timeout
+    with ExitStack() as stack:
+        while True:
+            try:
+                stack.enter_context(install_location.update_lock(installed))
+            except install_location.InstallBusy:
+                remaining = deadline - clock()
+                if remaining <= 0:
+                    raise
+                sleep(min(0.25, remaining))
+            else:
+                break
+        yield
+
+
 def main(argv: list[str] | None = None) -> int:
     import argparse
     import sys
@@ -2201,7 +2222,8 @@ def main(argv: list[str] | None = None) -> int:
                 os.close(args.ready_fd)
 
         try:
-            with install_location.update_lock(installed):
+            lock = manual_update_lock(installed) if args.apply else install_location.update_lock(installed)
+            with lock:
                 if args.apply:
                     import launch
                     pre_attempt = selected_revision(installed)   # before the install moves it
