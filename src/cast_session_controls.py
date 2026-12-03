@@ -41,7 +41,7 @@ class SessionControlsMixin:
     def _toggle_auto_shutdown(self) -> None:
         from cast_widgets import save_config
 
-        self.cfg["auto_shutdown"] = not self.cfg.get("auto_shutdown", False)
+        self.cfg["auto_shutdown"] = not settings.PlaybackSettings.from_config(self.cfg).auto_shutdown
         save_config(self.cfg)
         self.toast("Auto-shutdown " + ("on" if self.cfg["auto_shutdown"] else "off"))
 

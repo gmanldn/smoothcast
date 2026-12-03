@@ -689,7 +689,7 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
             device = self._device()
             def cleaned(_result):
                 self.busy = False
-                if self.cfg.get("auto_shutdown"):
+                if settings.PlaybackSettings.from_config(self.cfg).auto_shutdown:
                     self.close()
                 else:
                     self._refresh_controls()
@@ -704,7 +704,7 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
                 lambda: session.stop(device, send_stop=False),
                 done=cleaned, failed=failed,
             )
-        elif self.cfg.get("auto_shutdown"):
+        elif settings.PlaybackSettings.from_config(self.cfg).auto_shutdown:
             owner_loop.idle_add(lambda: (self.close(), False)[1])
         self.tracker.clear()
         self.now_playing = None

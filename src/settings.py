@@ -135,6 +135,7 @@ class PlaybackSettings:
     loop: bool = False
     loop_all: bool = False
     shuffle_seed: int = 1          # 1..9999; advances on every queue shuffle
+    auto_shutdown: bool = False    # close the app once playback is cleaned up
 
     @classmethod
     def from_config(cls, cfg: dict) -> "PlaybackSettings":
@@ -142,7 +143,8 @@ class PlaybackSettings:
                    sleep_fade_seconds=int(_number(cfg, "sleep_fade_seconds", 30, 0, 600)),
                    sleep_deadline=_deadline(cfg, "sleep_timer_deadline"),
                    loop=_flag(cfg, "loop", False), loop_all=_flag(cfg, "loop_all", False),
-                   shuffle_seed=int(_number(cfg, "shuffle_seed", 1, 1, 9999)))
+                   shuffle_seed=int(_number(cfg, "shuffle_seed", 1, 1, 9999)),
+                   auto_shutdown=_flag(cfg, "auto_shutdown", False))
 
 
 def _track_map(value: object) -> dict[str, int]:
