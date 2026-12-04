@@ -49,6 +49,17 @@ def test_headless_close_never_stops_a_live_cast_and_tears_nothing_down():
     host.session.stop.assert_not_called()
 
 
+def test_window_close_still_stops_the_portal_off_the_main_loop():
+    """The portal stop (room, mesh goodbye, server) must survive the lifecycle
+    refactor: it runs as a threaded, deadline-bounded plan step (#1849)."""
+    host = make_host(session=False)
+    stopped = []
+    host._stop_portal = lambda: stopped.append(threading.current_thread())
+    assert run(host, core.allow_confirm) is False
+    assert len(stopped) == 1 and stopped[0] is not threading.main_thread()
+    assert host.finished == 1
+
+
 def test_confirmed_close_stops_session_once():
     host = make_host()
     session = host.session
