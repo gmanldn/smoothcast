@@ -5,16 +5,18 @@ These tests deliberately avoid importing GTK or opening a desktop window.
 from __future__ import annotations
 
 from pathlib import Path
+import inspect
 import re
 import sys
 import unittest
 
-from gui_source import main_window_methods_legacy as main_window_methods
+from gui_source import main_window_methods_legacy as main_window_methods, requires_gui_modules
 
 ROOT = Path(__file__).resolve().parents[1]
 METHODS = main_window_methods()
 sys.path.insert(0, str(ROOT / "src"))
 import castctl
+import queue_core
 from playback_state import playback_ended
 
 
@@ -87,6 +89,7 @@ class ReceiverSafetyTests(unittest.TestCase):
         self.assertLess(finished.index("self._finished_handled = True"),
                         finished.index("self._on_finished()"))
 
+    @requires_gui_modules("doomed")
     def test_receiver_swap_discards_pending_debounced_volume(self):
         changes = METHODS["_on_device_selected"]
         self.assertIn("owner_loop.source_remove(self._volume_job)", changes)
@@ -100,6 +103,7 @@ class ReceiverSafetyTests(unittest.TestCase):
         self.assertIn("device = target", commit)
         self.assertNotIn("device = self._device()", commit)
 
+    @requires_gui_modules("doomed")
     def test_rejected_volume_change_is_not_displayed_as_confirmed(self):
         commit = METHODS["_commit_volume"]
         reject = METHODS["_reject_volume"]
@@ -121,6 +125,7 @@ class ReceiverSafetyTests(unittest.TestCase):
         self.assertGreater(reject.index("finally:"),
                            reject.index("self.volume_scale.set_value(known)"))
 
+    @requires_gui_modules("doomed")
     def test_cc_toggle_persists_acknowledged_state_and_reverts_failures(self):
         toggle = METHODS["_on_cc_toggled"]
         restore = METHODS["_restore_cc_toggle"]
@@ -138,6 +143,7 @@ class ReceiverSafetyTests(unittest.TestCase):
         self.assertIn('self.cfg["subs"] != "off"', refresh)
         self.assertIn("subtitle_burned", refresh)
 
+    @requires_gui_modules("doomed")
     def test_active_receiver_media_not_replaced_by_queue_selection(self):
         selection = METHODS["set_selection"]
         self.assertIn("self.session is not None or self.external or self.busy", selection)
@@ -146,6 +152,7 @@ class ReceiverSafetyTests(unittest.TestCase):
         self.assertLess(guard, media_change)
         self.assertIn("self._refresh_controls()", selection[:media_change])
 
+    @requires_gui_modules("doomed")
     def test_delete_preview_clears_local_only_not_cast(self):
         retire = METHODS["_retire_unqueued_preview"]
         self.assertIn("self.session is not None or self.external", retire)
@@ -154,8 +161,8 @@ class ReceiverSafetyTests(unittest.TestCase):
         self.assertIn("self._unload_local_video()", retire)
         self.assertIn("self._preview_path = None", retire)
         self.assertIn("self.seekbar.set_state(0.0, 0.0, 0.0)", retire)
-        self.assertIn("self._retire_unqueued_preview()", METHODS["_remove_queue"])
-        self.assertIn("self._retire_unqueued_preview()", METHODS["clear_queue"])
+        self.assertIn("host._retire_unqueued_preview()", inspect.getsource(queue_core.remove))
+        self.assertIn("host._retire_unqueued_preview()", inspect.getsource(queue_core.clear))
 
 
 if __name__ == "__main__":

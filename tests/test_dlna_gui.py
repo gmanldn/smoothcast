@@ -1,32 +1,43 @@
 """GTK-free checks that device dispatch does not mix DLNA and Google Cast."""
 from __future__ import annotations
 
+import inspect
 import unittest
+from types import SimpleNamespace
+from pathlib import Path
 
-from gui_source import main_window_methods_legacy as main_window_methods
+import lifecycle_core
+
+from gui_source import main_window_methods_legacy as main_window_methods, requires_gui_modules
 
 METHODS = main_window_methods()
 
 
 class DlnaGuiContracts(unittest.TestCase):
+    @requires_gui_modules("doomed")
     def test_both_discovery_protocols_are_present_and_async(self):
         scan = METHODS["scan_devices"]
         self.assertRegex(scan, r"castctl\.scan\b")
         self.assertRegex(scan, r"dlna\.discover\b")
-        self.assertIn("Async.run(work", scan)
+        self.assertIn("Async.run", scan)
         self.assertIn("task_runtime.shared()", scan)
-        self.assertIn('runtime.scope(deadline=31.0)', scan)
-        self.assertIn('runtime.submit("network", scope', scan)
-        self.assertIn("scope.cancel()", scan)
+        # The bounded parallel scan itself moved to the GTK-free core (#2007 7a).
+        core = (Path(__file__).resolve().parents[1] / "src" / "device_discovery_core.py").read_text("utf-8")
+        self.assertIn('runtime.scope(deadline=31.0)', core)
+        self.assertIn('runtime.submit("network", scope', core)
+        self.assertIn("scope.cancel()", core)
+        self.assertIn("domain=\"discovery\"", core)
         done = METHODS["_scan_done"]
         self.assertIn("self._dlna_by_key", done)
         self.assertIn("DLNA FOUND", done)
 
+    @requires_gui_modules("doomed")
     def test_dlna_targets_identified_without_guessing_from_device_name(self):
         self.assertIn("self._dlna_by_key.get(", METHODS["_dlna_renderer"])
         self.assertIn("dlna.Renderer", METHODS["_dlna_renderer"])
         self.assertIn("renderer.host", METHODS["_device_host"])
 
+    @requires_gui_modules("doomed")
     def test_volume_and_mute_follow_optional_renderer_capability(self):
         refresh = METHODS["_refresh_controls"]
         self.assertIn("self._volume_control_available()", refresh)
@@ -43,6 +54,7 @@ class DlnaGuiContracts(unittest.TestCase):
         self.assertIn("This DLNA receiver does not provide volume control", volume)
         self.assertIn("This DLNA receiver does not provide mute control", mute)
 
+    @requires_gui_modules("doomed")
     def test_transport_actions_never_use_catt_on_dlna(self):
         play = METHODS["toggle_play"]
         self.assertIn("dlna.play(renderer)", play)
@@ -65,15 +77,21 @@ class DlnaGuiContracts(unittest.TestCase):
         self.assertIn("session.start_direct(", cast)
         self.assertIn("previous.stop(device, send_stop=previous.mode ==", cast)
 
+    @requires_gui_modules("doomed")
     def test_dlna_receiver_subtitle_toggle_disabled(self):
         self.assertIn("not dlna_active", METHODS["_refresh_controls"])
         self.assertIn("if self._dlna_renderer() is not None:", METHODS["_on_cc_toggled"])
 
     def test_dlna_session_shutdown_requires_server_cleanup(self):
-        close = METHODS["_on_close"]
-        self.assertIn('self.session.mode == "dlna"', close)
-        self.assertIn("session.stop(device)", close)
+        # The close ordering moved to the GTK-free lifecycle_core; the window only delegates.
+        self.assertIn("lifecycle_core.shutdown(", METHODS["_on_close"])
+        core = inspect.getsource(lifecycle_core)
+        self.assertIn('session.mode == "dlna"', core)
+        self.assertIn("stale.stop(device)", core)
+        dlna = SimpleNamespace(mode="dlna")
+        self.assertTrue(lifecycle_core.wants_session_stop(dlna, True, lambda: True))
 
+    @requires_gui_modules("doomed")
     def test_remote_url_does_not_send_catt_command_to_dlna_target(self):
         remote = METHODS["_cast_remote_url"]
         self.assertIn("if self._dlna_renderer() is not None:", remote)
@@ -81,6 +99,7 @@ class DlnaGuiContracts(unittest.TestCase):
                         remote.index("self.session = None"))
         self.assertIn("castctl.command(device", remote)
 
+    @requires_gui_modules("doomed")
     def test_polling_uses_same_device_state_model(self):
         poll = METHODS["_poll_device"]
         self.assertIn("dlna.info(renderer)", poll)

@@ -168,3 +168,85 @@ def test_link_setup_unsupported_platform_is_refused(monkeypatch):
     handler = _Handler()
     hm.link_setup_response(handler)
     assert handler.errors == [(409, "Not available here: bwrap is missing.")]
+
+
+def test_console_is_host_only_redacted_bounded_and_coalesced(monkeypatch):
+    import console_log
+    log = console_log.ConsoleLog(clock=lambda: 1000.0)
+    monkeypatch.setattr(console_log, "_SHARED", log)
+    guest = _Handler(host=False)
+    guest._body_cache = {}
+    hm.console_response(guest)
+    assert guest.errors == [(403, "Only the host computer can use this")] and not guest.sent
+    log.add("Cast failed: [Errno 2] No such file: '/home/me/My Film.mkv' via http://192.168.1.5:8009/x?token=abc")
+    log.add("Retry")
+    log.add("Retry")
+    for n in range(300):
+        log.add(f"line {n}")
+    host = _Handler()
+    host._body_cache = {"since": "bad"}
+    hm.console_response(host)
+    (status, body), = host.sent
+    assert status == 200 and len(body["lines"]) == console_log.VISIBLE_LINES
+    assert body["lines"][-1]["text"].endswith("line 299")
+    blob = repr(host.sent)
+    assert "/home" not in blob and "My Film" not in blob and "192.168" not in blob and "token=abc" not in blob
+    log2 = console_log.ConsoleLog()
+    log2.add("Cast failed: [Errno 2] No such file: '/home/me/My Film.mkv' via http://192.168.1.5:8009/x?token=abc")
+    text = log2.snapshot()["lines"][0]["text"]
+    assert "/home" not in text and "192.168" not in text and "http" not in text and "abc" not in text
+    assert "Preflight/cast ok" == console_log.redact("Preflight/cast ok")
+    assert console_log.redact(r"Cannot open C:\Users\me\v.mkv failed") == "Cannot open [path]"
+    assert console_log.redact("No such file: /home/me/My Videos/Film.mkv") == "No such file: [path]"
+
+
+def test_console_repeats_coalesce_and_clear_bumps_revision():
+    import console_log
+    log = console_log.ConsoleLog(clock=lambda: 5.0)
+    for _ in range(3):
+        log.add("Retry")
+    snap = log.snapshot()
+    assert [(r["text"], r["count"]) for r in snap["lines"]] == [("Retry", 3)]
+    assert console_log.format_line(snap["lines"][0]).endswith("Retry (x3)")
+    log.clear()
+    assert log.snapshot(snap["revision"])["lines"] == [] and log.snapshot()["revision"] > snap["revision"]
+
+
+def test_panel_exposes_stable_console_ids_and_action_is_routed():
+    html = hm.panel_html()
+    for ident in ("hostConsole", "hostConsoleLog", "hostConsoleEmpty", "hostConsoleRefresh"):
+        assert f'id="{ident}"' in html
+    assert hm.ACTIONS["console"] == "console_response" and hasattr(hm, "console_response")
+
+
+def test_signal_meter_is_host_only_clamped_and_goes_stale(monkeypatch):
+    import signal_meter_log as sm
+    now = [100.0]
+    meter = sm.SignalMeter(clock=lambda: now[0])
+    monkeypatch.setattr(sm, "_SHARED", meter)
+    guest = _Handler(host=False)
+    hm.signal_response(guest)
+    assert guest.errors == [(403, "Only the host computer can use this")] and not guest.sent
+    host = _Handler()
+    hm.signal_response(host)
+    assert host.sent[0][1]["active"] is False and host.sent[0][1]["levels"] is None
+    sample = SimpleNamespace(in_l=-20.04, in_r=-18.0, out_l=-9.0, out_r=float("nan"), x=1)
+    meter.publish(sample, "Local preview   Dialogue")
+    snap = meter.snapshot()
+    assert snap["active"] and snap["hint"] == "Local preview Dialogue"
+    assert snap["levels"] == {"in_l": -20.0, "in_r": -18.0, "out_l": -9.0, "out_r": -60.0,
+                              "master": -9.0, "gain": 9.0}
+    meter.publish(SimpleNamespace(in_l=-99, in_r=-99, out_l=40, out_r=0), "")
+    assert meter.snapshot()["levels"]["in_l"] == -60.0 and meter.snapshot()["levels"]["out_l"] == 6.0
+    now[0] += sm.STALE_AFTER + 0.1
+    assert meter.snapshot()["active"] is False and meter.snapshot()["hint"] == ""
+    meter.publish(sample)
+    meter.publish(None)
+    assert meter.snapshot()["levels"] is None
+
+
+def test_panel_exposes_signal_meter_and_action_is_routed():
+    html = hm.panel_html()
+    for ident in ("hostSignal", "hostSignalBars", "hostSignalHint"):
+        assert f'id="{ident}"' in html
+    assert hm.ACTIONS["signal"] == "signal_response"

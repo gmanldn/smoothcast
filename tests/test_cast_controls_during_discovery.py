@@ -7,7 +7,7 @@ from __future__ import annotations
 import ast
 import pathlib
 
-from gui_source import main_window_methods
+from gui_source import main_window_methods, requires_gui_modules
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -22,6 +22,7 @@ def _method_node(path: pathlib.Path, class_name: str, method_name: str) -> ast.F
                 and node.name == method_name)
 
 
+@requires_gui_modules("cast_control.py", "cast_discovery.py")
 def test_initial_controls_refresh_before_optional_services_start_discovery():
     init = _method_node(ROOT / "src" / "cast_control.py", "MainWindow", "__init__")
     calls = [(node.lineno, node.func.attr) for node in ast.walk(init)
@@ -44,6 +45,7 @@ def test_initial_controls_refresh_before_optional_services_start_discovery():
     assert "self._start_optional_services" in idle
 
 
+@requires_gui_modules("cast_ui.py")
 def test_slow_discovery_does_not_gate_cast_or_play_entry_points():
     controls = main_window_methods()["_refresh_controls"]
     assert "self.cast_button.set_sensitive(not busy)" in controls
@@ -56,8 +58,10 @@ def test_slow_discovery_does_not_gate_cast_or_play_entry_points():
     scan = _method_node(ROOT / "src" / "cast_discovery.py", "DeviceDiscoveryController",
                         "scan_devices")
     scan_source = ast.unparse(scan)
-    assert "Async.run(work" in scan_source
-    assert "w.scan_busy = True" in scan_source
+    assert "Async.run" in scan_source
+    # The busy flag is set by the GTK-free scheduler (#2007 7a).
+    core_source = (ROOT / "src" / "device_discovery_core.py").read_text(encoding="utf-8")
+    assert "w.scan_busy = True" in core_source
     # The pending state belongs to discovery; refresh controls do not wait for
     # it to clear before offering media selection or a cast attempt.
     assert "scan_busy" in discovery

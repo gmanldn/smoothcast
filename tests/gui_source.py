@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import ast
 import atexit
+import os
 import shutil
 import tempfile
 from functools import lru_cache
@@ -39,7 +40,9 @@ GUI_MODULES = (
     "preferences_room_ui.py",
     "library_folders_ui.py",
     "cast_queue.py",
+    "queue_preview.py",
     "queue_selection.py",
+    "watch_recorder.py",
     "queue_visibility.py",
     "cast_discovery.py",
     "queue_row_ui.py",
@@ -69,11 +72,79 @@ GUI_MODULES = (
 )
 
 # Mixin classes that contribute MainWindow methods.
-MIXIN_CLASSES = ("UiMixin", "PanelMixin", "BookmarkUiMixin", "SettingsCardMixin", "SettingsCardController", "PortalHostController", "PortalController", "UiTimerController", "PortalQueueController", "LifecycleController", "AvController", "QueueController", "QueueSelectionController", "PlaylistController", "QueueRowController", "QueuePrewarmController", "MusicImportController", "DeviceDiscoveryController", "LifecycleActionsController", "QueueMixin", "QueueRowMixin", "PlaylistMixin", "AbRepeatUiMixin", "CastPathMixin", "SessionMixin", "SessionControlsMixin", "AvMixin", "SubtitleFileMixin", "LifecycleMixin", "LifecycleActionsMixin", "UiTimerMixin", "FindMixin", "RoomCheckpointUiMixin", "PortalUploadRecoveryMixin", "PortalMixin", "PortalRoomMixin", "PortalHostMixin", "PortalQueueMixin", "SubtitleMixin", "AudioSyncMixin", "RetryMixin", "DeviceDiscoveryMixin", "RemoteUrlCastMixin")
+MIXIN_CLASSES = ("UiMixin", "PanelMixin", "BookmarkUiMixin", "SettingsCardMixin", "SettingsCardController", "PortalHostController", "PortalController", "UiTimerController", "PortalQueueController", "LifecycleController", "AvController", "QueueController", "QueuePreviewController", "QueueSelectionController", "WatchRecorder", "PlaylistController", "QueueRowController", "QueuePrewarmController", "MusicImportController", "DeviceDiscoveryController", "LifecycleActionsController", "QueueMixin", "QueueRowMixin", "PlaylistMixin", "AbRepeatUiMixin", "CastPathMixin", "SessionMixin", "SessionControlsMixin", "AvMixin", "SubtitleFileMixin", "LifecycleMixin", "LifecycleActionsMixin", "UiTimerMixin", "FindMixin", "RoomCheckpointUiMixin", "PortalUploadRecoveryMixin", "PortalMixin", "PortalRoomMixin", "PortalHostMixin", "PortalQueueMixin", "SubtitleMixin", "AudioSyncMixin", "RetryMixin", "DeviceDiscoveryMixin", "RemoteUrlCastMixin")
+
+
+# GUI_MODULES the retirement manifest (docs/GTK_DELETION_MANIFEST.md, A1/A2) deletes or
+# moves out: every entry not classed ENGINE.  The ENGINE modules are GTK-free and survive.
+SURVIVING_GUI_MODULES = frozenset({
+    "cast_session.py", "cast_path.py", "cast_session_controls.py", "cast_lifecycle.py",
+    "cast_subtitle_files.py", "cast_subtitles.py", "cast_audio_sync.py", "cast_ui_timers.py",
+    "queue_visibility.py", "room_checkpoint_ui.py", "portal_upload_recovery.py",
+    "cast_portal_queue.py", "portal_dispatch.py",
+})
+DOOMED_GUI_MODULES = frozenset(GUI_MODULES) - SURVIVING_GUI_MODULES
+# Native modules (manifest A1) that tests read directly rather than through GUI_MODULES.
+OTHER_NATIVE_MODULES = frozenset(['cast_app_lifecycle.py', 'error_banner_ui.py', 'gui_link_add.py', 'idle_chrome.py', 'interaction_benchmark.py', 'jank_ui.py', 'mesh_heartbeat_ui.py', 'mesh_ui.py', 'mpris.py', 'music_import_ui.py', 'network_activity_ui.py', 'peer_discovery_ui.py', 'picture_check.py', 'preferences_diagnose_ui.py', 'preferences_link_ui.py', 'preferences_picture_ui.py', 'preferences_tracks_ui.py', 'preferences_update_ui.py', 'selftest_hold.py', 'text_fit.py', 'update_button.py'])
+NATIVE_MODULES = frozenset(GUI_MODULES) | OTHER_NATIVE_MODULES
+
+# Simulate the deletion without touching a file: ``SMOOTHCAST_GUI_ABSENT=doomed`` hides every
+# DOOMED_GUI_MODULES entry, a comma list hides just those names.  Real missing files count too.
+ABSENT_ENV = "SMOOTHCAST_GUI_ABSENT"
+# requires_gui_modules(ANY_DOOMED): the assertions scan combined source text; skip if any doomed module is gone.
+ANY_DOOMED = "doomed"
+
+
+def absent_modules() -> frozenset[str]:
+    """GUI modules a test must treat as gone: simulated through the env var, or missing on disk."""
+    raw = os.environ.get(ABSENT_ENV, "").strip()
+    simulated = (DOOMED_GUI_MODULES | OTHER_NATIVE_MODULES if raw == "doomed"
+                 else frozenset(n.strip() for n in raw.split(",") if n.strip()))
+    unknown = simulated - NATIVE_MODULES
+    if unknown:
+        raise ValueError(f"{ABSENT_ENV} names modules outside the native set: {sorted(unknown)}")
+    return simulated | {name for name in NATIVE_MODULES if not (ROOT / "src" / name).exists()}
+
+
+def requires_gui_modules(*names: str):
+    """Greppable tolerance mark: SKIP (never silently pass) once a named GUI module is gone.
+
+    Use as ``pytestmark = requires_gui_modules("cast_ui.py", ...)`` or as a decorator.  While every
+    named module exists the test asserts in full.  No names declares the test reads only
+    surviving ENGINE modules and needs no tolerance (checked under simulated deletion).
+    """
+    import pytest
+    unknown = [name for name in names if name not in NATIVE_MODULES and name != ANY_DOOMED]
+    if unknown:
+        raise ValueError(f"requires_gui_modules names modules outside the native set: {unknown}")
+    wanted = set(names)
+    if ANY_DOOMED in wanted:  # source text spread across the native modules: any loss may break it
+        wanted = (wanted - {ANY_DOOMED}) | DOOMED_GUI_MODULES
+    gone = sorted(wanted & absent_modules())
+    reason = (f"native GUI source {', '.join(gone)} no longer exists (GTK retired); this test guards "
+              "native-window source text only (gui_source.requires_gui_modules)")
+    return pytest.mark.skipif(bool(gone), reason=reason)
+
+
+def read_native_source(name: str) -> str:
+    """Source text of a native module a test reads directly, or "" once it is gone.
+
+    Pair it with ``requires_gui_modules(name)`` so the emptiness never reaches an assertion.
+    """
+    path = ROOT / "src" / name
+    return "" if name in absent_modules() or not path.exists() else path.read_text(encoding="utf-8")
 
 
 def gui_paths() -> tuple[Path, ...]:
-    return tuple(ROOT / "src" / name for name in GUI_MODULES)
+    gone = absent_modules()
+    return tuple(ROOT / "src" / name for name in GUI_MODULES if name not in gone)
+
+
+def reset_caches() -> None:
+    """Drop every cached snapshot (the env var or file set changed)."""
+    for fn in (_module_sources, _cached_main_window_method_nodes, _cached_main_window_source,
+               _cached_main_window_methods):
+        fn.cache_clear()
 
 
 def module_sources() -> list[str]:
@@ -179,6 +250,7 @@ def handler_globals() -> dict:
     from concurrent.futures import ThreadPoolExecutor, wait as wait_futures
 
     import capability_gate
+    import command_trace
     import fingerprint
     import install_store
     import low_end_policy
@@ -186,6 +258,7 @@ def handler_globals() -> dict:
     import receiver_memory
     import room_events
     import secrets
+    import session_plan
     import settings
     import task_runtime
     from queue_component import QueueComponent
@@ -194,6 +267,7 @@ def handler_globals() -> dict:
     atexit.register(shutil.rmtree, config_dir, ignore_errors=True)
     return {
         "capability_gate": capability_gate,
+        "command_trace": command_trace,
         "fingerprint": fingerprint,
         "install_store": install_store,
         "room_events": room_events,
@@ -201,6 +275,7 @@ def handler_globals() -> dict:
         "low_end_policy": low_end_policy,
         "picture_adjustments": picture_adjustments,
         "receiver_memory": receiver_memory,
+        "session_plan": session_plan,
         "settings": settings,
         "task_runtime": task_runtime,
         "QueueComponent": QueueComponent,

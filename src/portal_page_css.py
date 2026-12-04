@@ -404,7 +404,7 @@ body:has(#dashboard:not([hidden])[data-room-blade]:not([data-room-blade="homePan
 #playback .np-transport{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--sc-space-sm)}
 #homePanel #playback .np-transport button{min-width:0;padding:var(--sc-space-sm) var(--sc-space-xs);min-height:44px;border-radius:var(--sc-radius-sm);font-size:.85rem;white-space:normal}
 #homePanel #playback .np-transport button[data-action="play_pause"]{min-height:44px;font-size:.95rem;border-radius:var(--sc-radius-sm)}
-#playback .np-secondary{margin-top:var(--sc-space-sm);display:grid;grid-template-columns:repeat(auto-fit,minmax(86px,1fr));gap:var(--sc-space-sm)}
+#playback .np-secondary{margin-top:var(--sc-space-sm);display:grid;grid-template-columns:repeat(auto-fit,minmax(86px,1fr));gap:var(--sc-space-sm)}#playback #abRepeatRow:not([hidden]){margin-top:var(--sc-space-sm);display:grid;grid-template-columns:repeat(auto-fit,minmax(86px,1fr));gap:var(--sc-space-sm)}
 #playback .np-secondary button{min-width:0;font-size:.8rem;padding:var(--sc-space-sm) var(--sc-space-xs)}
 #playback .np-audio{margin-top:var(--sc-space-lg);padding-top:var(--sc-space-md);border-top:1px solid var(--line)}
 #playback .np-audio label{margin:0;font-size:.85rem;color:var(--muted)}
@@ -673,7 +673,7 @@ input[type="file"]::file-selector-button{font:inherit;font-weight:650;min-height
 /* All control kinds reserve the same column width. */
 @media(max-width:480px){#hostSettingsControls .host-setting{grid-template-columns:minmax(0,1fr) minmax(0,140px)}}
 #hostLocalSettings ul{grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:6px var(--sc-space-xl)}
-/* Refresh-only first paint; no external asset or animation. */
+/* Inline first paint and readiness fade; no external asset or forced minimum. */
 #scBoot[hidden]{display:none}
 #scBoot{position:fixed;inset:0;z-index:2147483647;display:grid;place-content:center;text-align:center;color:var(--boot-title);background:radial-gradient(ellipse at top left,var(--boot-glow-from),transparent 45%),radial-gradient(ellipse at bottom right,var(--boot-glow-to),transparent 40%),var(--boot-bg);font-family:system-ui,sans-serif}
 #scBoot svg{width:clamp(76px,18vw,132px);height:auto;margin:0 auto var(--sc-space-md)}
@@ -681,4 +681,8 @@ input[type="file"]::file-selector-button{font:inherit;font-weight:650;min-height
 #scBoot span{color:var(--boot-text);font-size:clamp(1rem,3vw,1.45rem);max-width:min(90vw,42rem);margin-inline:auto;text-wrap:balance}
 html.sc-boot body>:not(#scBoot):not(script){visibility:hidden}
 html.sc-boot #scBoot{visibility:visible}
+#scBoot.sc-boot-fade{opacity:0;pointer-events:none;transition:opacity 150ms ease-out}
+#scBootHint{color:var(--boot-text);max-width:min(85vw,30rem);margin:var(--sc-space-lg) auto 0}
+#scBootRetry{justify-self:center;margin-top:var(--sc-space-md)}
+@media(prefers-reduced-motion:reduce){#scBoot.sc-boot-fade{transition:none}}
 """

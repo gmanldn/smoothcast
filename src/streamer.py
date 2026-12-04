@@ -801,6 +801,13 @@ class MediaInfo:
         return f"{self.bitrate / 1_000_000:.1f} Mbps"
 
 
+def _is_loopback_ipv4(value: str) -> bool:
+    try:
+        return ipaddress.IPv4Address(value).is_loopback
+    except ipaddress.AddressValueError:
+        return False
+
+
 def _usable_ipv4(value: str) -> bool:
     try:
         addr = ipaddress.IPv4Address(value)
@@ -848,6 +855,10 @@ def host_ip(device_host: str | None = None) -> str:
         # The demo receiver is loopback-only and refuses non-loopback media
         # URLs (#1987). A device-less prewarm must still advertise 127.0.0.1,
         # never this host's LAN address.
+        return "127.0.0.1"
+    if device_host and _is_loopback_ipv4(device_host):
+        # A loopback receiver (the headless e2e fake, #3225) can only reach
+        # loopback media URLs; this host's LAN address would be refused.
         return "127.0.0.1"
     if device_host and _usable_ipv4(device_host):
         try:
@@ -1501,6 +1512,11 @@ def _server_probe(port: int = PORT, *, deadline: float | None = None
             return False, None, None
         pid = response.getheader("X-SmoothCast-Pid", "")
         bound = response.getheader("X-SmoothCast-Bind") if body == hls_server.HEALTH_BODY else None
+        root = response.getheader("X-SmoothCast-Root")
+        if root != hls_server.root_fingerprint(ROOT):
+            # Another profile's server (or one too old to say which cache it
+            # serves): never reuse it, it may serve a different directory.
+            bound = None
         return True, bound, int(pid) if pid.isdigit() else None
     except (OSError, ValueError, HTTPException):
         return False, None, None
@@ -1508,9 +1524,15 @@ def _server_probe(port: int = PORT, *, deadline: float | None = None
         connection.close()
 
 
-def _server_healthy(port: int = PORT) -> bool:
-    """Verify our HLS server is listening; never mistake another app for it."""
-    return _server_probe(port)[0]
+def _server_healthy(port: int = PORT, *, ours: bool = False) -> bool:
+    """Verify our HLS server is listening; never mistake another app for it.
+
+    ``ours`` additionally requires it to serve this profile's cache directory,
+    so a server another process won the bind race for is not taken for the
+    one just spawned (its playlists would 404).
+    """
+    healthy, bound, _pid = _server_probe(port)
+    return healthy and (bound is not None or not ours)
 
 
 @dataclass
@@ -2021,7 +2043,7 @@ class Session:
                 raise StreamPreparationError(
                     "The SmoothCast streaming server exited during startup",
                     code="cast.stream_server_failed")
-            if _server_healthy(self.port):
+            if _server_healthy(self.port, ours=True):
                 return
             time.sleep(0.1)
         _terminate(self.server)

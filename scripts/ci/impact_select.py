@@ -1,0 +1,272 @@
+#!/usr/bin/env python3
+"""Map changed files to the tests that can observe them (#2314).
+
+    python3 scripts/ci/impact_select.py [--base REF | FILE ...] [--json]
+
+A static import graph (AST, transitive) over src/, scripts/, setup/ and tests/
+gives, per test file, every repo file it can reach. A change selects every test
+whose reach includes it. Parsing is cached by git blob SHA, so only edited files
+are re-parsed. Over-approximation costs speed only; anything the graph cannot
+reason about (conftest, pytest config, unparsable source) fails closed to the
+full suite, so a skip is always justified by the map.
+"""
+from __future__ import annotations
+
+import argparse
+import ast
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+from typing import NamedTuple
+
+ROOT = Path(__file__).resolve().parents[2]
+SCAN_DIRS = ("src", "scripts", "setup", "tests")
+SKIP_DIRS = {"__pycache__", ".git", "node_modules", ".venv", "venv", "build", "dist"}
+CACHE_VERSION = 1
+FULL_TRIGGERS = ("conftest.py", "pyproject.toml", "pytest.ini", "setup.cfg", "tox.ini")
+_STR_OK = re.compile(r"^\S{1,200}$")
+
+
+def blob_sha(path: Path) -> str:
+    """Git blob object id of a file (no subprocess)."""
+    data = path.read_bytes()
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+
+_STAMP_LINE = re.compile(r'^[+-](PATCH = \d+|BUILD_ALLOCATION = "[0-9a-f]{40}")$')
+_STAMP_META = re.compile(r"^(index |--- a/src/version\.py$|\+\+\+ b/src/version\.py$|@@ )")
+VERSION_TESTS = ("tests/test_version_integrity.py",)
+VERSION_SCRIPTS = ("scripts/ci/check_version_history.py",)
+
+
+def version_stamp_only(diff: str) -> bool:
+    """True only for the generated PATCH/BUILD_ALLOCATION stamp in src/version.py and nothing else.
+
+    *diff* is ``git show -U0 --format= <sha>`` output. Any other file, header kind (new, deleted,
+    renamed, mode) or body line returns False, so unsure means the normal full selection.
+    """
+    lines = diff.splitlines()
+    if not lines or lines[0] != "diff --git a/src/version.py b/src/version.py":
+        return False
+    body = 0
+    for line in lines[1:]:
+        if _STAMP_LINE.match(line):
+            body += 1
+        elif not _STAMP_META.match(line):
+            return False
+    return body > 0
+
+
+def _is_test(rel: str) -> bool:
+    return rel.startswith("tests/") and "/" not in rel[6:] and Path(rel).name.startswith("test_") and rel.endswith(".py")
+
+
+_DYNAMIC_IMPORTS = {"import_module", "__import__", "reload"}
+
+
+def _call_name(node: ast.Call) -> str:
+    f = node.func
+    return f.id if isinstance(f, ast.Name) else f.attr if isinstance(f, ast.Attribute) else ""
+
+
+def _parse(path: Path) -> dict | None:
+    """Imports and path-like string constants of one file, or None if unparsable."""
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8", errors="replace"))
+    except (SyntaxError, ValueError):
+        return None
+    names: set[str] = set()
+    strings: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for a in node.names:
+                names.update((a.name.split(".")[0], a.name.split(".")[-1]))
+        elif isinstance(node, ast.ImportFrom):
+            if node.module:
+                names.update((node.module.split(".")[0], node.module.split(".")[-1]))
+            names.update(a.name for a in node.names if a.name != "*")
+        elif isinstance(node, ast.Call) and _call_name(node) in _DYNAMIC_IMPORTS and node.args:
+            arg = node.args[0]
+            if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+                names.update((arg.value.split(".")[0], arg.value.split(".")[-1]))
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str) and _STR_OK.match(node.value):
+            strings.add(node.value)
+    return {"names": sorted(names), "strings": sorted(strings)}
+
+
+def _walk(root: Path):
+    for top in SCAN_DIRS:
+        for dirpath, dirnames, filenames in os.walk(root / top):
+            dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
+            for fn in filenames:
+                if fn.endswith(".py"):
+                    yield (Path(dirpath) / fn).relative_to(root).as_posix()
+
+
+def default_cache_path(root: Path = ROOT) -> Path | None:
+    try:
+        out = subprocess.run(["git", "rev-parse", "--git-common-dir"], cwd=root, capture_output=True,
+                             text=True, timeout=20, check=True).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return (root / out).resolve() / "sc-impact-index.json"
+
+
+class Index:
+    def __init__(self, root: Path, records: dict[str, dict], parsed: int):
+        self.root, self.records, self.parsed = root, records, parsed
+        self.broken = sorted(r for r, v in records.items() if v.get("names") is None)
+        self.tests = sorted(r for r in records if _is_test(r))
+        stems: dict[str, set[str]] = {}
+        names: dict[str, set[str]] = {}
+        for rel in records:
+            stems.setdefault(Path(rel).stem, set()).add(rel)
+            names.setdefault(Path(rel).name, set()).add(rel)
+        self._deps: dict[str, set[str]] = {}
+        for rel, rec in records.items():
+            deps: set[str] = set()
+            for n in rec.get("names") or ():
+                deps |= stems.get(n, set())
+            for s in rec.get("strings") or ():
+                if s in records:
+                    deps.add(s)
+                if s.endswith(".py"):  # "src/x.py" or Path(...) / "x.py"
+                    deps |= names.get(s.rsplit("/", 1)[-1], set())
+            deps -= {r for r in deps if Path(r).name == "conftest.py"}  # implicit: FULL_TRIGGERS
+            deps.discard(rel)
+            self._deps[rel] = deps
+        self._reach: dict[str, set[str]] = {}
+
+    def dependencies(self, rel: str) -> set[str]:
+        """Every repo file reachable from *rel* through imports (transitive, excludes itself)."""
+        if rel not in self._reach:
+            seen: set[str] = set()
+            stack = [rel]
+            while stack:
+                for d in self._deps.get(stack.pop(), ()):
+                    if d not in seen:
+                        seen.add(d)
+                        stack.append(d)
+            seen.discard(rel)
+            self._reach[rel] = seen
+        return self._reach[rel]
+
+    def blob_of(self, rel: str) -> str:
+        return self.records[rel]["sha"]
+
+    def mentions(self, test: str, basename: str) -> bool:
+        return any(basename in s for s in self.records[test].get("strings") or ())
+
+
+def build_index(root: Path = ROOT, cache_path: Path | None = None) -> Index:
+    cached: dict[str, dict] = {}
+    if cache_path is not None:
+        try:
+            blob = json.loads(cache_path.read_text())
+            if blob.get("version") == CACHE_VERSION:
+                cached = blob["blobs"]
+        except (OSError, ValueError, KeyError, AttributeError):
+            cached = {}
+    records: dict[str, dict] = {}
+    blobs: dict[str, dict] = {}
+    parsed = 0
+    for rel in _walk(root):
+        sha = blob_sha(root / rel)
+        hit = cached.get(sha)
+        if hit is None:
+            hit = _parse(root / rel) or {"names": None, "strings": []}
+            parsed += 1
+        blobs[sha] = hit
+        records[rel] = {**hit, "sha": sha}
+    if cache_path is not None and (parsed or len(blobs) != len(cached)):
+        try:
+            tmp = cache_path.with_suffix(f".{os.getpid()}.tmp")
+            tmp.write_text(json.dumps({"version": CACHE_VERSION, "blobs": blobs}))
+            os.replace(tmp, cache_path)
+        except OSError:
+            pass
+    return Index(root, records, parsed)
+
+
+class Selection(NamedTuple):
+    tests: list[str]      # run now (impacted within max_depth, nearest first)
+    full: bool
+    reason: str
+    deferred: list[str] = []  # impacted but farther than max_depth: owed to the batch certifier
+
+
+def select(changed: list[str], root: Path = ROOT, cache_path: Path | None = None,
+           max_depth: int | None = None, stamp_only: bool = False, idx: Index | None = None) -> Selection:
+    """Impacted tests for *changed*. ``max_depth`` bounds import distance (1 = direct importers);
+    tests beyond it are returned as ``deferred`` so the batch certifier still owes them."""
+    idx = idx or build_index(root, cache_path)
+    trigger = [c for c in changed if Path(c).name in FULL_TRIGGERS]
+    if trigger:
+        return Selection(idx.tests, True, f"fail-closed: {trigger[0]} affects every test")
+    if idx.broken:
+        return Selection(idx.tests, True, f"fail-closed: cannot parse {idx.broken[0]}")
+    stamp = stamp_only and changed == ["src/version.py"]
+    if stamp:  # generated stamp: only the version-history gate and integrity test can observe it
+        changed = [f for f in VERSION_SCRIPTS if f in idx.records]
+    rdeps: dict[str, set[str]] = {}
+    for rel, deps in idx._deps.items():
+        for d in deps:
+            rdeps.setdefault(d, set()).add(rel)
+    dist: dict[str, int] = {}
+    frontier = [c for c in changed if c in idx.records]
+    for c in frontier:
+        dist[c] = 0
+    depth = 0
+    while frontier:
+        depth += 1
+        nxt = []
+        for f in frontier:
+            for r in rdeps.get(f, ()):
+                if r not in dist:
+                    dist[r] = depth
+                    nxt.append(r)
+        frontier = nxt
+    for rel in changed:
+        if not rel.endswith(".py"):
+            for t in idx.tests:
+                if idx.mentions(t, Path(rel).name):
+                    dist[t] = min(dist.get(t, 1), 1)
+    for t in VERSION_TESTS if stamp else ():
+        if t in idx.records:
+            dist[t] = 1
+    hit = sorted((dist[t], t) for t in idx.tests if t in dist)
+    near = [t for d, t in hit if max_depth is None or d <= max_depth]
+    far = [t for d, t in hit if max_depth is not None and d > max_depth]
+    why = ("version stamp only; " if stamp else "") + f"{len(near)} run + {len(far)} deferred of {len(idx.tests)} tests reach {len(changed)} changed file(s)"
+    return Selection(near, False, why, far)
+
+
+def changed_since(base: str, root: Path = ROOT) -> list[str]:
+    out = subprocess.run(["git", "diff", "--name-only", f"{base}...HEAD"], cwd=root, capture_output=True,
+                         text=True, timeout=60, check=True).stdout
+    return [line for line in out.splitlines() if line]
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("files", nargs="*")
+    parser.add_argument("--base", help="diff base ref instead of explicit files")
+    parser.add_argument("--max-depth", type=int, help="import distance bound; farther tests are deferred")
+    parser.add_argument("--json", action="store_true")
+    args = parser.parse_args(argv)
+    changed = changed_since(args.base) if args.base else args.files
+    sel = select(changed, ROOT, default_cache_path(), args.max_depth)
+    if args.json:
+        print(json.dumps(sel._asdict()))
+    else:
+        print("\n".join(sel.tests))
+        print(f"# {'FULL' if sel.full else 'impacted'}: {sel.reason}", file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

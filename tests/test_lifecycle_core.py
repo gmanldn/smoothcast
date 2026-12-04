@@ -49,6 +49,17 @@ def test_headless_close_never_stops_a_live_cast_and_tears_nothing_down():
     host.session.stop.assert_not_called()
 
 
+def test_window_close_still_stops_the_portal_off_the_main_loop():
+    """The portal stop (room, mesh goodbye, server) must survive the lifecycle
+    refactor: it runs as a threaded, deadline-bounded plan step (#1849)."""
+    host = make_host(session=False)
+    stopped = []
+    host._stop_portal = lambda: stopped.append(threading.current_thread())
+    assert run(host, core.allow_confirm) is False
+    assert len(stopped) == 1 and stopped[0] is not threading.main_thread()
+    assert host.finished == 1
+
+
 def test_confirmed_close_stops_session_once():
     host = make_host()
     session = host.session
@@ -67,6 +78,40 @@ def test_keep_streaming_and_bounce_keep_cast_without_asking():
     assert not asked and host.session is not None
 
 
+def test_shutdown_detaches_retained_encoder_before_supervisor_shutdown():
+    host = make_host(keep=True)
+    events = []
+    with mock.patch.object(
+            core.app_supervisor, "release", side_effect=lambda *_: events.append("release")), \
+            mock.patch.object(
+                core.app_supervisor, "shutdown", side_effect=lambda *_: events.append("shutdown")):
+        assert core.shutdown(host, core.ShutdownPorts(confirm=core.deny_confirm)) is False
+    assert events == ["release", "shutdown"]
+
+    host = make_host(keep=True)
+    events = []
+    with mock.patch.object(
+            core.app_supervisor, "release", side_effect=lambda *_: events.append("release")), \
+            mock.patch.object(
+                core.app_supervisor, "shutdown", side_effect=lambda *_: events.append("shutdown")):
+        assert core.shutdown(
+            host, core.ShutdownPorts(confirm=core.deny_confirm), reason="signal",
+        ) is False
+    assert events == ["shutdown"]
+
+    host = make_host()
+    events = []
+    with mock.patch.object(
+            core.app_supervisor, "release", side_effect=lambda *_: events.append("release")), \
+            mock.patch.object(
+                core.app_supervisor, "shutdown", side_effect=lambda *_: events.append("shutdown")):
+        assert core.shutdown(
+            host,
+            core.ShutdownPorts(confirm=core.deny_confirm, bounce_pending=lambda: True),
+        ) is False
+    assert events == ["release", "shutdown"]
+
+
 def test_dlna_cannot_survive_exit_so_headless_refuses_even_with_keep_streaming():
     host = make_host(mode="dlna", keep=True)
     assert run(host, core.deny_confirm) is True
@@ -76,6 +121,14 @@ def test_dlna_cannot_survive_exit_so_headless_refuses_even_with_keep_streaming()
 def test_no_session_closes_without_prompt():
     host = make_host(session=False)
     assert run(host, core.deny_confirm) is False and host.finished == 1
+
+
+def test_close_saves_then_flushes_the_debounced_config_writer():
+    host = make_host(session=False)
+    calls = []
+    assert run(host, core.deny_confirm, save_config=lambda cfg: calls.append(("save", cfg)),
+               flush_config=lambda: calls.append("flush")) is False
+    assert calls == [("save", host.cfg), "flush"]
 
 
 def test_cast_starting_defers_close_via_view_hook():

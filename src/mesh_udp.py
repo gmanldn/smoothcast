@@ -317,9 +317,12 @@ class MeshLoop:
         """
         with self._lock:
             pending = {"urgent": len(self._urgent), "normal": len(self._heap)}
+            timer_admission = {"refused": self.timers_refused,
+                               "compacted": self.timers_compacted}
         with self._timing_lock:
             return {"bucket_upper_ms": list(_LATENCY_BUCKETS_MS),
                     "pending": pending,
+                    "timer_admission": timer_admission,
                     "histograms": {lane: {"counts": list(counts),
                                           "max_ms": self._timing_max[lane]}
                                    for lane, counts in self._timing.items()},

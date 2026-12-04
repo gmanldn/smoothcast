@@ -14,7 +14,7 @@ from unittest import mock
 
 import pytest
 
-from gui_source import handler_globals, main_window_methods
+from gui_source import handler_globals, main_window_methods, requires_gui_modules
 import audio_delay
 import castctl
 import playback_state
@@ -79,7 +79,7 @@ def window(*names, playing=True):
             self.tracker.start(10.0, 200.0, playing)
             if "_restart_at" not in names:
                 self._restart_at = mock.Mock()
-            for name in ("_update_audio_choices", "_start_monitor",
+            for name in ("_update_audio_choices", "_start_monitor", "_sync_encoder_supervision",
                          "_set_levels_hint", "_refresh_controls", "_poll_device",
                          "_cast_failed", "toast"):
                 setattr(self, name, mock.Mock())
@@ -124,6 +124,7 @@ def test_restart_applies_current_preferences_not_stale_session_settings():
     assert kwargs["audio_track_index"] == -1
 
 
+@requires_gui_modules("cast_discovery.py")
 def test_takeover_before_queued_restart_work_prevents_receiver_commands():
     w, jobs, _ = window("_restart_at", "_detect_external")
     w.external = False

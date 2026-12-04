@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import secrets
 import threading
+from collections.abc import Callable
 from typing import Protocol
 
 from room_service import RoomService
@@ -35,10 +36,20 @@ def _refuse(reason: str, command: str) -> dict:
     return {"accepted": False, "reason": reason, "command": command}
 
 
+def run_in_thread(work: Callable[[], None]) -> None:
+    threading.Thread(target=work, name="sc-owner-load", daemon=True).start()
+
+
 class HeadlessOwner:
-    def __init__(self, room: RoomService | None = None, port: ReceiverPort | None = None) -> None:
+    """``spawn`` runs ``port.load`` off the caller: a slow LOAD (encoder start, HLS
+    verification) must not hold the owner scheduler. Without it, play is synchronous."""
+
+    def __init__(self, room: RoomService | None = None, port: ReceiverPort | None = None,
+                 spawn: Callable[[Callable[[], None]], None] | None = None) -> None:
         self.room = room if room is not None else RoomService()
         self._port = port
+        self._spawn = spawn
+        self.last_error = ""
         self._lock = threading.Lock()
 
     @property
@@ -63,7 +74,15 @@ class HeadlessOwner:
     def snapshot(self) -> dict:
         snap = self.room.snapshot()
         snap["receiver"] = getattr(self._port, "name", None)
+        snap["last_error"] = self.last_error
         return snap
+
+    def receiver_view(self) -> dict:
+        """Host, state, has_info and active of the bound receiver (an offline stub if none)."""
+        view = getattr(self._port, "view", None)
+        if self._port is None or view is None:
+            return {"host": "", "state": "OFFLINE", "has_info": False, "active": False}
+        return view()
 
     # -- commands -----------------------------------------------------------
     def handle(self, command: str, args: dict) -> dict:
@@ -139,11 +158,29 @@ class HeadlessOwner:
         return {"accepted": True, "command": command} if ok else _refuse("receiver_rejected", command)
 
     def _play(self, port: ReceiverPort, media: str) -> dict:
+        if self.room.snapshot()["playback"]["owner"] == OWNER_ID:
+            self._send("release")  # switching media: we already own the receiver
         claim = self._send("claim", receiver=getattr(port, "name", ""))
         if not claim["ok"]:
             return _refuse(claim["reason"] or "receiver_busy", "play")
+        self.last_error = ""
+        if self._spawn is not None:
+            self._send("play", item=media)  # accepted now; a failed LOAD releases below
+            getattr(port, "begin_load", lambda: None)()
+            self._spawn(lambda: self._finish_load(port, media))
+            return {"accepted": True, "command": "play"}
         if port.load(media):
             self._send("play", item=media)
             return {"accepted": True, "command": "play"}
         self._send("release")  # never leave ownership held for media that did not start
         return _refuse("receiver_rejected", "play")
+
+    def _finish_load(self, port: ReceiverPort, media: str) -> None:
+        try:
+            ok = port.load(media)
+        except Exception:  # noqa: BLE001 - a port failure is a refused LOAD, never a crashed worker
+            ok = False
+        state = self.room.snapshot()["playback"]
+        if not ok and state["owner"] == OWNER_ID and state["item"] == media:
+            self.last_error = "The receiver did not accept the media."
+            self._send("release")

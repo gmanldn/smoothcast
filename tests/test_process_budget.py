@@ -210,3 +210,78 @@ def test_impossible_weight_does_not_launch(tmp_path):
 def test_invalid_capacity_rejected(tmp_path, kwargs):
     with pytest.raises(ValueError):
         pb.acquire(root=tmp_path, **kwargs)
+
+
+def test_timeout_output_drain_is_bounded_and_preserves_partial_output(monkeypatch, tmp_path):
+    from unittest.mock import Mock
+
+    proc = Mock()
+    proc.communicate.side_effect = [
+        pb.subprocess.TimeoutExpired("test", 1, output=b"before"),
+        pb.subprocess.TimeoutExpired("test", pb.CLEANUP_SECONDS, output=b"before after"),
+    ]
+    proc.wait.side_effect = pb.subprocess.TimeoutExpired("test", pb.CLEANUP_SECONDS)
+    monkeypatch.setattr(pb.subprocess, "Popen", lambda *args, **kwargs: proc)
+    monkeypatch.setattr(pb, "_kill_group", lambda p: None)
+    result = pb.run_bounded(["test"], timeout=1, slots=1, root=tmp_path)
+    assert result.status == "timeout" and result.returncode is None
+    assert result.output.startswith("before after\n")
+    assert "UNVERIFIED: process output cleanup incomplete" in result.output
+    assert proc.communicate.call_count == 2
+    assert proc.communicate.call_args.kwargs == {"timeout": pb.CLEANUP_SECONDS}
+    proc.wait.assert_called_once_with(timeout=pb.CLEANUP_SECONDS)
+    proc.kill.assert_called_once()
+    pb.acquire(1, 0, tmp_path).release()
+
+
+def test_windows_taskkill_timeout_still_attempts_leader_kill(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    proc = Mock(pid=123)
+    kill = Mock(side_effect=pb.subprocess.TimeoutExpired("taskkill", pb.CLEANUP_SECONDS))
+    monkeypatch.setattr(pb, "os", SimpleNamespace(name="nt"))
+    monkeypatch.setattr(pb.subprocess, "run", kill)
+    pb._kill_group(proc)
+    assert kill.call_args.kwargs["timeout"] == pb.CLEANUP_SECONDS
+    proc.kill.assert_called_once()
+
+
+def test_waiters_are_served_in_arrival_order(tmp_path):
+    """FIFO: with one slot, early waiters win even if a later one polls at a luckier moment."""
+    import threading
+    first = pb.acquire(slots=1, wait=5, root=tmp_path)
+    order, threads = [], []
+
+    def waiter(name):
+        with pb.acquire(slots=1, wait=20, root=tmp_path):
+            order.append(name)
+            time.sleep(0.05)
+
+    for name in "BCDE":
+        t = threading.Thread(target=waiter, args=(name,))
+        t.start()
+        threads.append(t)
+        time.sleep(0.15)  # distinct arrival times
+    first.release()
+    for t in threads:
+        t.join(30)
+    assert order == list("BCDE")
+
+
+def test_dead_waiter_does_not_block_the_queue(tmp_path):
+    """A waiter that crashed (ticket lock gone) is skipped, never a head-of-line blocker."""
+    (tmp_path / "q-00000000000000000001-1-dead").write_text("")  # no live lock holder
+    with pb.acquire(slots=1, wait=5, root=tmp_path):
+        pass
+    assert not list(tmp_path.glob("q-*dead"))
+
+
+def test_timed_out_waiter_leaves_no_ticket(tmp_path):
+    held = pb.acquire(slots=1, wait=5, root=tmp_path)
+    try:
+        pb.acquire(slots=1, wait=0.3, root=tmp_path)
+    except pb.BudgetWaitExceeded:
+        pass
+    held.release()
+    assert not list(tmp_path.glob("q-*"))

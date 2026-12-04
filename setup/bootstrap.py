@@ -89,6 +89,9 @@ WINDOWS_PACKAGES = (
     "mingw-w64-ucrt-x86_64-ffmpeg",
     "mingw-w64-ucrt-x86_64-gcc",  # pip may build pure/native dependencies
 )
+_WINDOWS_GTK_PREFIXES = ("python-gobject", "gtk4", "libadwaita", "gstreamer", "gst-")
+_MACOS_CORE = ("python", "ffmpeg")
+_MACOS_GTK = ("pygobject3", "gtk4", "libadwaita", "gstreamer")
 LINUX_PACKAGES = {
     "apt-get": (
         "python3-gi", "python3-gi-cairo", "gir1.2-gtk-4.0",
@@ -118,6 +121,19 @@ def gtk_required(env: dict[str, str] | None = None) -> bool:
     """
     value = (env if env is not None else os.environ).get("SMOOTHCAST_REQUIRE_GTK", "")
     return value.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def windows_packages(env: dict[str, str] | None = None) -> tuple[str, ...]:
+    """MSYS2 package set: GTK/PyGObject/GStreamer only for the opt-in legacy GUI."""
+    if gtk_required(env):
+        return WINDOWS_PACKAGES
+    return tuple(p for p in WINDOWS_PACKAGES
+                 if not p.removeprefix("mingw-w64-ucrt-x86_64-").startswith(_WINDOWS_GTK_PREFIXES))
+
+
+def macos_packages(env: dict[str, str] | None = None) -> tuple[str, ...]:
+    """Homebrew formulae: GTK only for the opt-in legacy GUI."""
+    return _MACOS_CORE + (_MACOS_GTK if gtk_required(env) else ())
 
 
 def gui_ok(python: Path | str, *, env: dict[str, str] | None = None) -> bool:
@@ -273,8 +289,13 @@ def install_linux(*, check: bool = False) -> tuple[Path, dict[str, str]]:
     ready = next((p for p in candidates
                   if python_ok(p) and gui_ok(p)), None)
     manager = manager_for_linux()
+    installed = venv_python()
+    # A repair can reuse this runtime. Probe venv creation only if setup may
+    # need to build a replacement, since ensurepip is slow on a busy host.
     venv_ready = bool(ready) and (
-        manager != "apt-get" or venv_supported(ready)
+        manager != "apt-get"
+        or (installed.is_file() and python_ok(installed) and gui_ok(installed))
+        or venv_supported(ready)
     )
     if check:
         if not ready or missing or not venv_ready:
@@ -363,8 +384,7 @@ def install_macos(*, check: bool = False) -> tuple[Path, dict[str, str]]:
     good = next((p for p in candidates
                  if python_ok(p) and gui_ok(p, env=env)), None)
     if not check and (good is None or missing):
-        checked_run([brew, "install", "python", "pygobject3", "gtk4",
-                     "libadwaita", "ffmpeg", "gstreamer"], env=env)
+        checked_run([brew, "install", *macos_packages()], env=env)
     if check and (good is None or missing):
         raise SetupError(f"macOS prerequisites missing: GTK={not bool(good)}, "
                          f"tools={', '.join(missing) or 'none'}")
@@ -467,7 +487,7 @@ def windows_packages_ready(root: Path, env: dict[str, str]) -> bool:
     try:
         result = subprocess.run(
             [str(shell), "--noprofile", "--norc", "-c",
-             "pacman -Q " + " ".join(WINDOWS_PACKAGES)],
+             "pacman -Q " + " ".join(windows_packages())],
             env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL, timeout=20, check=False,
         )
@@ -514,7 +534,7 @@ def install_windows(*, check: bool = False) -> tuple[Path, dict[str, str]]:
             checked_run([str(shell), "-lc", " ".join(update)], env=env, timeout=1800)
         checked_run([
             str(shell), "-lc",
-            "pacman -S --needed --noconfirm " + " ".join(WINDOWS_PACKAGES),
+            "pacman -S --needed --noconfirm " + " ".join(windows_packages()),
         ], env=env, timeout=1800)
     if not windows_packages_ready(root, env):
         raise SetupError("Windows UCRT64 package installation incomplete; rerun setup.")

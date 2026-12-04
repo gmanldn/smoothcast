@@ -553,6 +553,8 @@ def test_call_later_compacts_cancelled_timers_then_refuses_past_cap(monkeypatch)
         kept = loop.call_later(0.5, lambda: None)
         assert not kept.cancelled and loop.timers_compacted == 2
         assert len(loop._heap) == 3 and loop.timers_refused == 1
+        assert loop.timing_diagnostics()["timer_admission"] == {
+            "refused": 1, "compacted": 2}
         # Heap order survives compaction: earliest deadline is first.
         assert loop._heap[0][2] is kept
     finally:

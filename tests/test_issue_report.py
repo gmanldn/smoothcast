@@ -12,7 +12,7 @@ from urllib.parse import parse_qs, urlsplit
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 import issue_report as ir
-from gui_source import combined_source
+from gui_source import combined_source, requires_gui_modules
 
 
 def query(url):
@@ -55,6 +55,7 @@ def test_template_exists_with_the_prefilled_field_ids():
     assert "blank_issues_enabled: false" in (ROOT / ".github" / "ISSUE_TEMPLATE" / "config.yml").read_text(encoding="utf-8")
 
 
+@requires_gui_modules("doomed")
 def test_menu_action_and_handler_are_wired_without_sending_anything():
     source = combined_source()
     assert 'help_menu.append("Report a problem…", "app.report-problem")' in source

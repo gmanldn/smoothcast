@@ -310,9 +310,12 @@ jobs:
           SMOOTHCAST_PERF_SLACK: '3'
         run: python -m pytest -q tests/perf -s -p no:cacheprovider
 
+  # GTK LANE (#961): non-blocking; DELETE or retarget to sc_core_daemon at cutover
+  # (docs/GTK_DELETION_MANIFEST.md C2, step 8).
   import-budget:
-    name: Startup import budget
+    name: Startup import budget (GTK, non-blocking)
     needs: [scope]
+    continue-on-error: true
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:

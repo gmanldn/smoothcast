@@ -14,11 +14,15 @@ import sys
 import tempfile
 
 import bootstrap
+import daemon_default
 import managed_startup
 import native_runtime
 
 ROOT = Path(__file__).resolve().parents[1]
 VENV = ROOT / ".venv"
+# Packaging entries (desktop entry, SmoothCast.bat, macOS app) pass this once the launcher
+# lists it (setup/web_first.py); the daemon launch drops it, the GTK path ignores it.
+WEB_ENTRY_FLAG = "--web"
 RUNTIME_CHECK = bootstrap.CAST_DEPENDENCIES_CHECK
 if bootstrap.gtk_required():  # legacy native GUI opt-in
     RUNTIME_CHECK = bootstrap.GUI_CHECK + "; " + RUNTIME_CHECK
@@ -629,6 +633,20 @@ def main(argv: list[str] | None = None, *, prechecked: bool = False) -> int:
     if args[:1] == ["--core"]:
         # Windowless GTK-free sc-core daemon (#1232): no display, no second receiver owner.
         return subprocess.call([sys.executable, str(ROOT / "src" / "sc_core_daemon.py"), *args[1:]])
+    if daemon_default.selected(args) and "--self-test" not in args \
+            and os.environ.get("SMOOTHCAST_TEST_CONTEXT") != "1":
+        # Supervised GTK-free daemon, web UI in the browser (#2007 slice 9).
+        args = [a for a in args if a not in (daemon_default.FLAG, WEB_ENTRY_FLAG)]
+        try:
+            try:
+                interpreter = python_path()
+            except FileNotFoundError:
+                interpreter = Path(sys.executable)  # the daemon needs no GUI runtime
+            return daemon_default.run(args, python=interpreter, root=ROOT,
+                                      env=runtime_environment())
+        except (OSError, RuntimeError) as exc:
+            print(f"SmoothCast could not start: {exc}", file=sys.stderr, flush=True)
+            return 1
     # Native desktop shortcuts and direct launcher calls are not GUI test
     # harnesses. Refuse before starting another GTK process.
     if "--self-test" in args or os.environ.get("SMOOTHCAST_TEST_CONTEXT") == "1":

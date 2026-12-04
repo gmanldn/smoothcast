@@ -1,12 +1,15 @@
 """The windowless core hosts the real portal over the shared room queue (#2007 step 3)."""
 import http.client
 import json
+import os
+import time
 
 import pytest
 
 import headless_owner
 import headless_portal as hp
 import portal
+import portal_uploads
 from portal_errors import PortalRequestError
 
 
@@ -75,3 +78,37 @@ def test_served_portal_logs_in_and_publishes_status_after_a_local_command():
     finally:
         served.close()
     assert served.host._closing is True
+
+
+def test_served_portal_retention_pins_the_current_playback(tmp_path, monkeypatch):
+    managers = []
+    original = portal_uploads.UploadManager
+
+    def isolated_manager(*, active_playback_path):
+        manager = original(tmp_path, disk_usage=lambda p: None,
+                           active_playback_path=active_playback_path)
+        managers.append(manager)
+        return manager
+
+    monkeypatch.setattr(hp.portal_uploads, "UploadManager", isolated_manager)
+    served = hp.HostedPortal(hp.HeadlessPortalHost(
+        headless_owner.HeadlessOwner(), cfg={}, save=lambda cfg: None),
+        ("127.0.0.1", 0), "246810")
+    try:
+        path = tmp_path / ("J" * 32 + ".mkv")
+        path.write_bytes(b"stale but playing")
+        old = time.time() - 20 * 24 * 3600
+        os.utime(path, (old, old))
+        room = served.host.owner.room
+        assert room.command({"kind": "claim", "key": "c1", "owner": "core"})["ok"]
+        assert room.command({"kind": "play", "key": "p1", "owner": "core", "item": str(path)})["ok"]
+        assert served.host.now_playing == str(path)
+        managers[0].sweep_stale(force=True)
+        assert path.exists()
+
+        assert room.command({"kind": "stop", "key": "s1", "owner": "core"})["ok"]
+        assert served.host.now_playing is None
+        managers[0].sweep_stale(force=True)
+        assert not path.exists()
+    finally:
+        served.close()

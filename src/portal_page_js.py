@@ -13,17 +13,23 @@ function showUpdateNotice(){
   roomEvents.stop();
   void syncRemoteWakeLock();
   document.getElementById("updateNotice").hidden=false;
-  document.getElementById("dashboard").hidden=true;
-  document.getElementById("uploadCard").hidden=true;
   document.getElementById("login").hidden=true;
-  document.getElementById("reloadNow").focus?.({preventScroll:true});
-  // Never destroy an active upload or a local file selection on automatic reload.
-  if(!uploading&&!casting&&!document.getElementById("videoFile")?.files?.length){
+  // A new build cannot recreate File objects or safely replay draft writes.
+  // Keep the old page available for copying input and explicit recovery.
+  if(!uploading&&!casting&&!document.getElementById("videoFile")?.files?.length&&!window.scHasDrafts?.()){
+    window.scSaveDrafts?.();
+    window.scBootShow?.();
     location.reload();return;
   }
+  document.getElementById("reloadNow").focus?.({preventScroll:true});
   if(window.scBootReady)window.scBootReady();
 }
-document.getElementById("reloadNow").addEventListener("click",()=>location.reload());
+window.scReloadAfterUpdate=showUpdateNotice;
+document.getElementById("reloadNow").addEventListener("click",()=>{
+  if((uploading||casting||document.getElementById("videoFile")?.files?.length||window.scHasDrafts?.())&&
+      !window.confirm("Reloading may discard selected files or unsaved changes. Reload anyway?"))return;
+  window.scSaveDrafts?.();window.scBootShow?.();location.reload();
+});
 function reloadForChangedBuild(data){
   // Error responses without build metadata (including older hosts) are not
   // proof of a version change. A same-build expiry must still require login.
@@ -147,36 +153,61 @@ $("loginForm").addEventListener("submit",async e=>{
   }catch(err){showError("error",err.message);if(window.scBootReady)window.scBootReady()}
   finally{loginButton.disabled=false}
 });
-// A fresh load that lands while an update restarts the portal retries behind the splash
-// (bounded, ~6.5s, inside the 8s splash watchdog) instead of showing the join panel (#2279).
+// Only an authoritative 401 can resolve to Join Room. Offline, malformed
+// and transient HTTP responses keep the readiness barrier and retry.
 const SESSION_RESTORE_RETRY_MS=[500,1000,2000,3000];
+let lastRestoreEpoch="",restoreInFlight=false,restoreTimer=null;
+async function fetchSession(){
+  const controller=new AbortController(),deadline=setTimeout(()=>controller.abort(),5000);
+  try{
+    const response=await fetch("/api/session",{credentials:"same-origin",cache:"no-store",signal:controller.signal});
+    return {response,data:await response.json()};
+  }finally{clearTimeout(deadline)}
+}
 (()=>{
   async function restoreSession(){
     for(let attempt=0;;attempt++){
-      let response=null,data=null;
       try{
-        response=await fetch("/api/session",{credentials:"same-origin",cache:"no-store"});
-        if(response.status<500)data=await response.json();
-      }catch(_){if(response&&response.status<500)return false}
-      if(!data){
-        if(attempt>=SESSION_RESTORE_RETRY_MS.length)return false;
-        await new Promise(resolve=>setTimeout(resolve,SESSION_RESTORE_RETRY_MS[attempt]));
-        continue;
-      }
-      if(reloadForChangedBuild(data))return true;
-      if(!response.ok)return false;
-      if(!data.ok||!data.csrf||!data.participant)return false;
-      if(!matchingBuild(data))return true;
-      enterRoom(data);
-      return true;
+        const {response,data}=await fetchSession();
+        if(data&&reloadForChangedBuild(data))return true;
+        if(response.status===401&&data){
+          lastRestoreEpoch=typeof data.stream_epoch==="string"?data.stream_epoch:"";
+          return false;
+        }
+        if(response.ok&&data?.ok&&data.csrf&&data.participant){
+          if(!matchingBuild(data))return true;
+          enterRoom(data);return true;
+        }
+      }catch(_){}
+      if(attempt>=SESSION_RESTORE_RETRY_MS.length)return null;
+      await new Promise(resolve=>setTimeout(resolve,SESSION_RESTORE_RETRY_MS[attempt]));
     }
   }
-  restoreSession().then(restored=>{
-    if(restored)return;
-    let saved="";try{saved=localStorage.getItem("sc_name")||""}catch(_){}
-    if(!PIN_REQUIRED&&saved){$("name").value=saved;loginButton.click()}
-    else if(window.scBootReady)window.scBootReady();
-  });
+  function restore(){
+    clearTimeout(restoreTimer);
+    if(restoreInFlight||csrf||stalePage)return;
+    if(document.hidden){restoreTimer=setTimeout(restore,4000);return}
+    restoreInFlight=true;
+    restoreSession().then(async restored=>{
+      if(restored===true)return;
+      if(restored===null){restoreTimer=setTimeout(restore,4000);return}
+      let saved="",epoch="";
+      try{saved=localStorage.getItem("sc_name")||"";epoch=sessionStorage.getItem("sc_room_epoch")||""}catch(_){}
+      // Preserve the existing open-room autojoin for older clients; a known
+      // same-run expiry/revocation must never silently recreate access.
+      if(!PIN_REQUIRED&&saved&&(!epoch||(lastRestoreEpoch&&epoch!==lastRestoreEpoch))){
+        try{
+          const d=await post("/api/login",{pin:"",name:saved});
+          if(matchingBuild(d))enterRoom(d);
+          return;
+        }catch(_){restoreTimer=setTimeout(restore,4000);return}
+      }
+      $("login").hidden=false;
+      if(window.scBootReady)window.scBootReady();
+    }).finally(()=>{restoreInFlight=false});
+  }
+  window.scRetrySession=restore;
+  restore();
 })();
 // An update restarts the portal and drops every session. A tab that was already joined to an
 // open room rejoins with its saved name instead of asking again; an expiry or host revoke
@@ -189,14 +220,16 @@ async function rejoinAfterRestart(saved){
   rejoining=true;
   const held=csrf;csrf="";
   try{
-    const probe=await fetch("/api/session",{credentials:"same-origin",cache:"no-store"});
-    const info=await probe.json();
-    if(probe.ok||typeof info.stream_epoch!=="string"||info.stream_epoch===roomSnapshotEpoch){csrf=held;return false}
+    const {response:probe,data:info}=await fetchSession();
+    if(reloadForChangedBuild(info))return true;
+    if(probe.ok&&info?.ok&&info.csrf&&info.participant){enterRoom(info);return true}
+    if(probe.status!==401||typeof info?.stream_epoch!=="string"){csrf=held;return null}
+    if(info.stream_epoch===roomSnapshotEpoch){csrf=held;return false}
     const d=await post("/api/login",{pin:"",name:saved});
     if(!matchingBuild(d))return true;
     enterRoom(d);
     return true;
-  }catch(_){csrf=held;return false}
+  }catch(_){csrf=held;return null}
   finally{rejoining=false}
 }
 function expireSession(){
@@ -560,7 +593,7 @@ function renderQueue(items,revision=queueRevision){
   }
   announceQueueMove();
 }
-let statusRequest=null,statusTimer=null,statusFailures=0;
+let statusRequest=null,statusTimer=null,statusFailures=0,lastRoomStatusAt=0;
 function scheduleRefresh(){
   clearTimeout(statusTimer);
   if(!csrf||stalePage||document.hidden||roomEvents.healthy())return;
@@ -645,6 +678,7 @@ function showJoinedRoom(){
   if(entering)$("login").hidden=true;
   if($("uploadCard").hidden)$("uploadCard").hidden=false;
   if(entering&&!location.hash)$("homeHeading").focus({preventScroll:true});
+  window.scRestoreDrafts?.();
   if(window.scBootReady)window.scBootReady();
 }
 const linkForm=$("linkForm");
@@ -1045,6 +1079,7 @@ function applyStatus(d){
   if(!matchingBuild(d))return false;
   if(!acceptRoomSnapshot(d))return true;
     const s=d.state||{};
+    if(!d.state||typeof d.state!=="object")return false;
     renderStreamHealth(s.stream_health);
     syncScrubPreview(s);
     window.scLivePoster&&window.scLivePoster.update(s,csrf,clientHeaders);
@@ -1066,6 +1101,7 @@ function applyStatus(d){
       b.disabled=typeof allowed==="boolean"?!allowed:!!s.busy||!s.active;
     });
     {const al=$("activityLog"),a=Array.isArray(s.activity)?s.activity:[],sig=a.map(x=>x.seq+":"+x.text).join("|");if(al&&al.dataset.sig!==sig){al.dataset.sig=sig;const stick=al.scrollTop+al.clientHeight>=al.scrollHeight-4;al.replaceChildren(...a.map(x=>{const li=document.createElement("li");li.dataset.level=x.level;li.textContent=new Date(x.at*1000).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit",second:"2-digit"})+"  "+x.text;return li}));if(stick)al.scrollTop=al.scrollHeight}}
+    {const rc=$("recoverCast"),o=s.cast_recovery;if(rc){const on=!!(o&&typeof o.token==="number"&&o.label);rc.hidden=!on;rc.disabled=!on;rc.dataset.token=on?String(o.token):"";const text=on?String(o.label):"";if(rc.textContent!==text)rc.textContent=text;rc.title=on&&o.reason?String(o.reason):""}}
     {const rb=$("recoveryBanner"),r=s.recovery;if(rb){const on=!!(r&&r.show);rb.hidden=!on;rb.dataset.level=on?r.level:"";rb.textContent=on?r.title+" — "+r.detail:""}}
     monitorText("state",playbackFeedback(s)||(!s.active&&s.preparing?"Preparing playback":s.state_label||"State unavailable"));
     const titleCopy=s.active?(s.title||"Media title unavailable"):s.preparing?"Preparing playback…":"Nothing playing";
@@ -1107,7 +1143,9 @@ $("musicAutogain").checked=!!s.music_autogain;
 renderQueueDestination(s);
 window.scRenderScreens&&window.scRenderScreens(s);
 if(statusFailures)showError("errorDash","");
-statusFailures=0;showJoinedRoom();
+statusFailures=0;lastRoomStatusAt=Date.now();
+try{if(roomSnapshotEpoch)sessionStorage.setItem("sc_room_epoch",roomSnapshotEpoch)}catch(_){}
+showJoinedRoom();
   return true;
 }
 let homePeopleKey=null;
@@ -1134,7 +1172,17 @@ async function refresh(){
     const r=await fetch("/api/status",{credentials:"same-origin",cache:"no-store",signal:controller.signal});
     const d=await r.json();
     if(controller.signal.aborted)return;
-    if(r.status===401){if(!reloadForChangedBuild(d)){const saved=rejoinName();if(saved)rejoinAfterRestart(saved).then(ok=>{if(!ok)expireSession()});else expireSession()}return}
+    if(r.status===401){
+      if(reloadForChangedBuild(d))return;
+      const saved=rejoinName();
+      if(saved){
+        window.scBootShow?.();roomEvents.stop();
+        const recovered=await rejoinAfterRestart(saved);
+        if(recovered===false)expireSession();
+        else if(recovered===null)statusFailures=Math.min(statusFailures+1,4);
+      }else if(!rejoining)expireSession();
+      return;
+    }
     if(r.status===429){const seconds=Math.max(1,Number(r.headers.get("Retry-After"))||1);rateDelayUntil=Date.now()+seconds*1000;throw Error("Room updates are busy. Retrying shortly…")}
     if(!r.ok)throw Error(d.error||"Connection lost");
     if(applyStatus(d)===false)return;
@@ -1143,7 +1191,7 @@ async function refresh(){
     if(!busy&&!document.hidden&&controller.signal.reason!=="superseded"){
       statusFailures=Math.min(statusFailures+1,4);
       showError("errorDash",err.name==="AbortError"?"Room update timed out. Retrying…":err.message);
-      if(window.scBootPending&&window.scBootPending())showJoinedRoom();
+      window.scBootShow?.();roomEvents.stop();
     }
   }finally{
     clearTimeout(deadline);
@@ -1659,7 +1707,8 @@ function queueScrubPreview(position,exact=false){
 }
 function scrubAt(position){
   if(!previewToken||!Number.isFinite(position)||position<0)return;
-  previewPanel.open=true;queueScrubPreview(position,false);
+  if(!previewPanel.open)return; // the live pane window shows scrub stills; this extra panel only follows when the user opened it
+  queueScrubPreview(position,false);
   clearTimeout(previewSettle);
   previewSettle=setTimeout(()=>queueScrubPreview(position,true),300);
 }
@@ -1737,6 +1786,7 @@ $("seek").addEventListener("pointerdown",()=>{seekCanceled=false});
 $("seek").addEventListener("input",()=>{
   if(!seekCanceled)$("elapsed").textContent=clock(Number($("seek").value));
   if(!seekCanceled)scrubAt(Number($("seek").value));
+  if(!seekCanceled&&window.scLivePoster)window.scLivePoster.scrub(Number($("seek").value));
 });
 $("seek").addEventListener("pointercancel",cancelSeekPreview);
 $("seek").addEventListener("keydown",event=>{
@@ -1824,6 +1874,7 @@ async function saveRoomName(event){
   finally{if(roomRenameEdit===request){roomRenameEdit=null;button.disabled=false}}
 }
 $("roomNameForm").addEventListener("submit",saveRoomName);
+$("recoverCast").addEventListener("click",()=>{const token=Number($("recoverCast").dataset.token);if(Number.isInteger(token)&&token>0)act("recover",undefined,{token})});
 $("musicAutogain").addEventListener("change",()=>act("music_autogain",$("musicAutogain").checked));
 // A bounded, in-page diagnostic trail. Never log cookies, CSRF, upload IDs
 // or paths. Host ACKs and browser send progress are deliberately separate.
@@ -2661,11 +2712,21 @@ document.addEventListener("visibilitychange",()=>{
   void syncRemoteWakeLock();
   if(document.hidden){stopPlayhead();clearTimeout(statusTimer);statusRequest?.abort("superseded");roomEvents.stop();return}
   statusFailures=0;
-  if(csrf&&!stalePage){paintPlayhead();schedulePlayhead()}
-  if(!csrf)void checkUnjoinedBuild();
+  if(csrf&&!stalePage){
+    // Healthy short tab switches stay instant; long-hidden tabs validate before paint.
+    if(!lastRoomStatusAt||Date.now()-lastRoomStatusAt>15000)window.scBootShow?.();
+    paintPlayhead();schedulePlayhead();
+  }
+  if(!csrf){if(window.scBootPending?.())window.scRetrySession?.();else void checkUnjoinedBuild()}
   refresh();
 });
-window.addEventListener("online",()=>{statusFailures=0;refresh()});
+window.addEventListener("online",()=>{statusFailures=0;if(!csrf&&window.scBootPending?.())window.scRetrySession?.();else refresh()});
+$("scBootRetry")?.addEventListener("click",()=>{
+  statusFailures=0;
+  if(csrf&&!stalePage)refresh();
+  else if(!stalePage)window.scRetrySession?.();
+  else window.scReloadAfterUpdate?.();
+});
 
 const MEDIA={audio:null,bound:false};
 function lockControlsOn(){try{return localStorage.getItem("sc_lockscreen")!=="0"}catch(_){return true}}
@@ -3120,7 +3181,10 @@ function syncMediaSession(s){
       }
     }
   }
-  window.scBootRoute=()=>{if(location.hash&&!dash.hidden)syncRoomBlade(true)};
+  window.scBootRoute=()=>{
+    if(location.hash&&!dash.hidden)syncRoomBlade(true);
+    window.scRestoreScroll?.();
+  };
   window.addEventListener("hashchange",()=>syncRoomBlade(true));
   syncRoomBlade();
   const goHome=event=>{
@@ -3269,4 +3333,37 @@ function syncMediaSession(s){
   document.addEventListener("visibilitychange",()=>{if(!document.hidden){last=-Infinity;window.updateTick()}});
   window.addEventListener("online",()=>{last=-Infinity;window.updateTick()});
 })();
+
+// Session-local restoration of harmless navigation state. File handles and
+// unsaved settings are not serializable: block auto reload rather than replay.
+(()=>{
+  const key="sc_reload_draft_v1",find=$("findInput");
+  let restored=null,read=false,dirty=false;
+  document.addEventListener("input",event=>{
+    const t=event.target;
+    if(t?.matches?.('#advancedPanel input,#advancedPanel select,#advancedPanel textarea,#linkInput'))dirty=true;
+  });
+  window.scHasDrafts=()=>dirty||!!$("linkInput")?.value?.trim();
+  window.scSaveDrafts=()=>{
+    try{sessionStorage.setItem(key,JSON.stringify({find:(find?.value||"").slice(0,512),
+      hash:location.hash,scroll:Math.max(0,window.scrollY||0)}))}catch(_){}
+  };
+  window.scRestoreDrafts=()=>{
+    if(read)return;read=true;
+    try{
+      const value=JSON.parse(sessionStorage.getItem(key)||"null");sessionStorage.removeItem(key);
+      if(!value||value.hash!==location.hash)return;
+      restored=value;
+      if(find&&typeof value.find==="string"&&value.find){find.value=value.find.slice(0,512);find.dispatchEvent(new Event("input"))}
+    }catch(_){}
+  };
+  window.scRestoreScroll=()=>{
+    if(restored&&Number.isFinite(restored.scroll))window.scrollTo({top:Math.max(0,restored.scroll),behavior:"instant"});
+    restored=null;
+  };
+})();
 """
+
+import portal_music_folder  # noqa: E402
+
+JS += portal_music_folder.SCRIPT  # folder import with order review (#3063)

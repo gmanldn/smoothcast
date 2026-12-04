@@ -157,6 +157,7 @@ def test_unconfirmed_push_is_verified_with_ls_remote(monkeypatch, tmp_path):
     from test_agent_lifecycle import commit as lc_commit, github_pr, run as lc_run, seed_git, ticket
     monkeypatch.setenv("SC_WORKTREE_POOL", str(tmp_path / "worktrees"))
     monkeypatch.setattr(agent, "ensure_task_scope", lambda task, changed: True)
+    monkeypatch.setattr(agent, "begin_ship_lease", lambda task, changed: True)
     monkeypatch.setattr(agent, "open_ticket_prs", lambda: {})
     monkeypatch.setattr(agent, "primary_checkout_refusal", lambda: "")
     remote, _seed, worker = seed_git(tmp_path)
@@ -165,7 +166,7 @@ def test_unconfirmed_push_is_verified_with_ls_remote(monkeypatch, tmp_path):
     task = ticket(worker)
     monkeypatch.setattr(agent, "private_task", lambda: task)
     monkeypatch.setattr(agent, "gh", lambda *args: {"state": "open"})
-    monkeypatch.setattr(agent, "ensure_live_task_claim", lambda task: True)
+    monkeypatch.setattr(agent, "ensure_live_task_claim", lambda task, *_a, **_k: True)
     monkeypatch.setattr(agent, "persist_private_task", lambda task: True)
     monkeypatch.setattr(agent, "publish_ship_handover", lambda *args: True)
     github_pr(monkeypatch, worker, remote)

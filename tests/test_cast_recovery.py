@@ -166,6 +166,10 @@ def test_legacy_free_text_is_classified_conservatively(message, code):
 
 # -- live-window observation (#13) -------------------------------------------
 from types import SimpleNamespace  # noqa: E402
+from gui_source import requires_gui_modules
+
+# Reads only surviving engine modules: verified under SMOOTHCAST_GUI_ABSENT=doomed.
+pytestmark = requires_gui_modules()
 
 
 def _window(**over):

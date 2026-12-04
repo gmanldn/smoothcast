@@ -295,6 +295,19 @@ def _main(argv: list[str] | None = None) -> int:
         if label:
             print(f"SmoothCast v{label}")
             return 0
+    # A new operator launch must not delegate freshness to a stale installed
+    # updater or reactivate the old primary before selecting the remote build.
+    # Internal activation/handoff children must never repeat this transaction.
+    if (installed is not None and not portable and not _headless(args)
+            and not os.environ.get("SMOOTHCAST_HANDOFF")
+            and not os.environ.get("SMOOTHCAST_UPDATE_APPLIED")):
+        import explicit_launch
+
+        outcome = explicit_launch.refresh(installed, target, ROOT)
+        if outcome is not None:
+            if outcome:
+                return outcome
+            return _launch_installed(installed, args, updated=True)
     if installed is not None and installed != ROOT.resolve():
         if not _headless(args) and not portable and not os.environ.get("SMOOTHCAST_UPDATE_APPLIED"):
             import checkout_refresh
@@ -320,12 +333,14 @@ def _main(argv: list[str] | None = None) -> int:
     if target is None:
         print("SmoothCast supports Linux, macOS and Windows 10/11 x64.", file=sys.stderr)
         return 1
-    # Activating the already-running primary must not wait for dependency
-    # probes, bootstrap, installs or desktop registration (#540).
-    guarded = launch.ensure_single_instance(
-        args, reclaim=lambda pids: fresh_start.reset(pids, ROOT / "src", keep_streaming=True))
-    if guarded is not None:
-        return guarded
+    # The daemon has its own singleton/owner arbitration. Never forward a
+    # service launch to an existing GTK window or run native activation first.
+    daemon_mode = launch.daemon_default.selected(args)
+    if not daemon_mode:
+        guarded = launch.ensure_single_instance(
+            args, reclaim=lambda pids: fresh_start.reset(pids, ROOT / "src", keep_streaming=True))
+        if guarded is not None:
+            return guarded
     if installed == ROOT.resolve() and not os.environ.pop("SMOOTHCAST_UPDATE_APPLIED", None):
         import checkout_refresh
         import installed_update
@@ -338,6 +353,11 @@ def _main(argv: list[str] | None = None) -> int:
         os.environ.pop("SMOOTHCAST_LAUNCH_SOURCE", None)
         if checkout_refresh.installed_revision(ROOT) != before:
             return _launch_installed(ROOT, args, updated=True)
+    if daemon_mode:
+        # Freshness and installed-copy routing above still apply. The daemon
+        # launcher selects its interpreter and owns service readiness; probing
+        # GTK here would unnecessarily bootstrap a desktop runtime.
+        return launch.main(args, prechecked=True)
     if not launch.runtime_ready():
         if portable:
             code = _bootstrap(target, portable=True)

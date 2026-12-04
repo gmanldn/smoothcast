@@ -9,7 +9,6 @@ from __future__ import annotations
 from contextlib import contextmanager
 from datetime import datetime, timezone
 import hashlib
-import json
 import os
 from pathlib import Path
 import re
@@ -181,11 +180,6 @@ def _record_source_revision(source: Path, destination: Path, before: str | None)
             marker.write_text(
                 before + "\n" + (commit_date + "\n" if commit_date else ""),
                 encoding="ascii")
-            # Local installation provenance only. It is not remote trust
-            # evidence and is never copied from another installed tree.
-            (marker.parent / SOURCE_MARKER).write_text(
-                json.dumps(str(source.resolve())) + "\n", encoding="utf-8",
-            )
 
 
 class InstallBusy(OSError):
@@ -310,7 +304,7 @@ def _installed_sources(source: Path, destination: Path):
     destination.parent.mkdir(parents=True, exist_ok=True)
     if first:
         # Do not adopt a directory created by another installer after our check.
-        destination.mkdir()
+        destination.mkdir(mode=0o700)  # Managed staging requires a private root.
     backup = Path(tempfile.mkdtemp(prefix=".smoothcast-install-backup-",
                                    dir=destination.parent))
     saved: list[str] = []

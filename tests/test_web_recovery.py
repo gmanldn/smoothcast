@@ -81,3 +81,13 @@ def test_recover_is_a_fenced_registered_action_with_validated_token():
     for bad in ({}, {"token": "1"}, {"token": True}, {"token": 0}, {"token": 2**40}):
         with pytest.raises(portal_commands.CommandError):
             portal_commands._payload("recover", bad)
+
+
+def test_room_page_renders_and_sends_the_recovery_offer():
+    import portal
+    import portal_page_js
+    page = portal._page().decode("utf-8")
+    assert 'id="recoverCast"' in page
+    script = portal_page_js.JS
+    assert "s.cast_recovery" in script
+    assert 'act("recover",undefined,{token})' in script

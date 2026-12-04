@@ -143,12 +143,18 @@ class VoterConfig:
     voters: frozenset[str]
 
     def __post_init__(self) -> None:
-        if (not isinstance(self.room_id, str) or not self.room_id
+        if (not _valid_room_id(self.room_id)
                 or type(self.epoch) is not int or not 1 <= self.epoch <= 2**53 - 1
                 or not isinstance(self.voters, frozenset) or not self.voters
                 or len(self.voters) > 64
-                or any(not isinstance(v, str) or not v for v in self.voters)):
+                or any(not _valid_room_id(voter) for voter in self.voters)):
             raise ValueError("invalid voter configuration")
+
+
+def _valid_room_id(value: object) -> bool:
+    """Match the stable 128-bit, lowercase hex identity used on the wire."""
+    return (type(value) is str and len(value) == 32
+            and all(char in "0123456789abcdef" for char in value))
 
 
 @dataclass(frozen=True)

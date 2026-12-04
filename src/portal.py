@@ -65,6 +65,7 @@ import portal_pool
 import portal_pool_panel
 import portal_queue_http
 import portal_browser_ranges
+import portal_cover
 import portal_preview
 from browser_range_transport import RangeRegistry
 from growing_file import Stalled
@@ -1045,7 +1046,7 @@ class _Handler(BaseHTTPRequestHandler):
         fields = tuple(state.get(k) for k in (
             "title", "state", "receiver", "duration", "volume", "can_seek", "active", "busy",
             "session_id", "revision", "queue_revision", "queue_total", "music_autogain",
-            "preview_id", "can_preview",
+            "preview_id", "can_preview", "cover_id", "cover_title", "cover_year",
             "can_delay_subtitles", "can_toggle_subtitles",
             "length_label", "media_size", "media_details", "media_kind",
             "preparing", "cast_feedback", "cast_recovery", "library_copies",
@@ -1475,6 +1476,9 @@ class _Handler(BaseHTTPRequestHandler):
         handler_name = route.handler
         if handler_name == "preview":
             portal_preview.route(self, "POST", path)
+            return
+        if handler_name == "cover":
+            portal_cover.route(self, "POST", path)
             return
         if (handler_name in {"login", "action", "profile", "room_rename", "room_access", "host_receivers", "settings_update", "state_import",
                              "link_jobs", "link_jobs_cancel", "link_jobs_retry", "magnet_settings_update",
@@ -2203,31 +2207,48 @@ _HTML = r"""<!doctype html>
 __SC_PAGE_CSS__
 </style><script id="scBootInit">
 (function(){
-  const nav=typeof performance.getEntriesByType==="function"?performance.getEntriesByType("navigation")[0]:null;
-  if(!nav||nav.type!=="reload")return;
-  document.documentElement.classList.add("sc-boot");
-  const start=performance.now();
-  let done=false,timer;
-  window.scBootPending=()=>!done;
-  window.scBootReady=()=>{
-    if(done||timer)return;
-    timer=setTimeout(reveal,Math.max(0,1000-(performance.now()-start)));
-  };
-  function reveal(){
-    if(done)return;
-    done=true;clearTimeout(timer);clearTimeout(watchdog);
-    const splash=document.getElementById("scBoot");
-    if(splash)splash.hidden=true;
-    document.documentElement.classList.remove("sc-boot");
-    if(window.scBootRoute)window.scBootRoute();
+  const root=document.documentElement;
+  let pending=false,noticeTimer=null,recoveryTimer=null,fadeTimer=null,routed=false;
+  const node=id=>document.getElementById(id);
+  const clear=()=>{clearTimeout(noticeTimer);clearTimeout(recoveryTimer);clearTimeout(fadeTimer)};
+  function paint(){
+    const splash=node("scBoot");
+    if(splash){splash.hidden=false;splash.classList.remove("sc-boot-fade")}
+    const hint=node("scBootHint"),retry=node("scBootRetry");
+    if(hint){hint.hidden=true;hint.textContent=""}
+    if(retry)retry.hidden=true;
   }
-  const watchdog=setTimeout(()=>{
-    const login=document.getElementById("login"),dash=document.getElementById("dashboard"),error=document.getElementById("error");
-    if(login&&dash&&dash.hidden){login.hidden=false;if(error&&!error.textContent)error.textContent="Room is taking longer than expected. Reload to retry or join again.";}
-    reveal();
-  },8000);
+  window.scBootPending=()=>pending;
+  window.scBootShow=()=>{
+    if(pending)return;
+    pending=true;clear();root.classList.add("sc-boot");paint();
+    noticeTimer=setTimeout(()=>{
+      if(!pending)return;
+      const hint=node("scBootHint");
+      if(hint){hint.textContent="Connecting to your SmoothCast room…";hint.hidden=false}
+    },3000);
+    recoveryTimer=setTimeout(()=>{
+      if(!pending)return;
+      const hint=node("scBootHint"),retry=node("scBootRetry");
+      if(hint){hint.textContent="Still reconnecting. Check that the SmoothCast computer is online.";hint.hidden=false}
+      if(retry)retry.hidden=false;
+    },30000);
+  };
+  window.scBootReady=()=>{
+    if(!pending)return;
+    pending=false;clear();
+    // Select the correct pane and restore its scroll before revealing the room.
+    if(!routed){routed=true;if(window.scBootRoute)window.scBootRoute()}
+    root.classList.remove("sc-boot");
+    const splash=node("scBoot");
+    if(!splash)return;
+    if(typeof matchMedia==="function"&&matchMedia("(prefers-reduced-motion: reduce)").matches){splash.hidden=true;return}
+    splash.classList.add("sc-boot-fade");
+    fadeTimer=setTimeout(()=>{if(!pending)splash.hidden=true},150);
+  };
+  window.scBootShow();
 })();
-</script></head><body><div id="scBoot" hidden role="status" aria-label="Loading SmoothCast">__SC_BOOT_BRAND__<strong>SmoothCast</strong><span>__SC_TAGLINE__</span></div><script id="scBootPaint">if(window.scBootPending&&window.scBootPending())document.getElementById("scBoot").hidden=false;</script><noscript><p style="margin:0;padding:14px 16px;text-align:center;font:16px/1.4 system-ui,sans-serif">SmoothCast needs JavaScript to work. Turn it on in your browser settings, then reload this page.</p></noscript><header class="app-bar" id="appBar"><a class="home-btn" id="homeButton" href="#roomTop" title="Back to the top of the room"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M12 3.2 2.6 11a1 1 0 0 0 1.3 1.5l.8-.7V20a1 1 0 0 0 1 1h4.3v-5.5h4v5.5h4.3a1 1 0 0 0 1-1v-8.2l.8.7a1 1 0 1 0 1.3-1.5z"/></svg><span>Home</span></a><div class="brand"><a class="site-mark" id="homeLogo" href="#roomTop" aria-label="SmoothCast home" title="SmoothCast home">__SC_HEADER_BRAND__</a><div class="brand-text"><h1>SmoothCast</h1><span class="sc-version" id="scVersion" aria-label="Host version __SC_VERSION__">__SC_VERSION__</span></div><!--SC_DEMO--></div><button type="button" class="update-btn" id="updateBtn" hidden></button><a class="bar-now" id="barNow" href="#playback" hidden><span class="bar-dot" aria-hidden="true"></span><span class="bar-now-text"><span class="bar-now-label">Now playing</span> <span id="barNowTitle"></span></span></a></header><main><p class="update-status" id="updateStatus" role="status" hidden></p><p class="site-tagline">__SC_TAGLINE__</p><p class="site-intro" id="roomTop" tabindex="-1">Watch, listen and build the queue together, on your own Wi-Fi.</p>
+</script></head><body><div id="scBoot" hidden role="status" aria-label="Loading SmoothCast">__SC_BOOT_BRAND__<strong>SmoothCast</strong><span>__SC_TAGLINE__</span><p id="scBootHint" aria-live="polite" hidden></p><button id="scBootRetry" type="button" hidden>Retry connection</button></div><script id="scBootPaint">if(window.scBootPending&&window.scBootPending())document.getElementById("scBoot").hidden=false;</script><noscript><p style="margin:0;padding:14px 16px;text-align:center;font:16px/1.4 system-ui,sans-serif">SmoothCast needs JavaScript to work. Turn it on in your browser settings, then reload this page.</p></noscript><header class="app-bar" id="appBar"><a class="home-btn" id="homeButton" href="#roomTop" title="Back to the top of the room"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M12 3.2 2.6 11a1 1 0 0 0 1.3 1.5l.8-.7V20a1 1 0 0 0 1 1h4.3v-5.5h4v5.5h4.3a1 1 0 0 0 1-1v-8.2l.8.7a1 1 0 1 0 1.3-1.5z"/></svg><span>Home</span></a><div class="brand"><a class="site-mark" id="homeLogo" href="#roomTop" aria-label="SmoothCast home" title="SmoothCast home">__SC_HEADER_BRAND__</a><div class="brand-text"><h1>SmoothCast</h1><span class="sc-version" id="scVersion" aria-label="Host version __SC_VERSION__">__SC_VERSION__</span></div><!--SC_DEMO--></div><button type="button" class="update-btn" id="updateBtn" hidden></button><a class="bar-now" id="barNow" href="#playback" hidden><span class="bar-dot" aria-hidden="true"></span><span class="bar-now-text"><span class="bar-now-label">Now playing</span> <span id="barNowTitle"></span></span></a></header><main><p class="update-status" id="updateStatus" role="status" hidden></p><p class="site-tagline">__SC_TAGLINE__</p><p class="site-intro" id="roomTop" tabindex="-1">Watch, listen and build the queue together, on your own Wi-Fi.</p>
 <div id="updateNotice" role="alert" hidden><strong>SmoothCast was updated</strong><p>Reload to reconnect safely.</p><button id="reloadNow" type="button">Reload page</button></div>
 <section id="login" aria-labelledby="joinTitle"><p class="eyebrow">Welcome to the shared room</p><h2 id="joinTitle">Join the house</h2>
 <p>Use your phone or computer as a remote, add your own music or films, and help choose what's next. No app, account or cloud connection needed.</p>
@@ -2267,7 +2288,7 @@ __SC_ROOM_GLANCE__
 <div class="home-workspace"><div class="home-player-column">
 <section id="playback" aria-labelledby="playbackHeading">
 <div class="room-heading"><h2 id="playbackHeading" tabindex="-1">Now Playing</h2><span id="state" class="muted">—</span></div>
-<p id="recoveryBanner" role="status" aria-live="polite" hidden></p><p id="title" class="big">Nothing playing</p><p id="idleHint" class="field-hint">Nothing is playing yet. Choose something under Find something to play.</p><p id="nowDetails" class="muted" hidden></p><p id="receiver">Playing on: —</p>
+<p id="recoveryBanner" role="status" aria-live="polite" hidden></p><button type="button" id="recoverCast" class="secondary" hidden></button><p id="title" class="big">Nothing playing</p><p id="idleHint" class="field-hint">Nothing is playing yet. Choose something under Find something to play.</p><p id="nowDetails" class="muted" hidden></p><p id="receiver">Playing on: —</p>
 <figure id="livePoster" hidden></figure>__SC_LIVE_POSTER__
 <div class="np-timeline">
 <div class="row np-time-labels"><span id="elapsed">0:00</span><span id="duration">—</span></div>

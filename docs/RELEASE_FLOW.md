@@ -64,7 +64,7 @@ A cheap classify step checks the cumulative unqualified version history and
 classifies the same range. The full Linux/macOS/Windows suite and Windows
 artifact qualification run whenever that range changes MAJOR or MINOR, even
 if its newest push is a PATCH. Routine PATCH-class pushes qualify after the
-lightweight identity check (owner policy, 29 Nov 2026), not a full regression.
+lightweight identity check plus mandatory splash readiness/room recovery contract (`python3 tests/test_portal_refresh_splash.py`, Node required; owner decision #3155), not a full regression.
 An unreadable version history fails closed; an unreadable release class
 requires the full gate. Link the exact SHA, issue,
 tests, commands and actual results in the handover. New failures are defects, not
@@ -248,4 +248,4 @@ when rebasing an open PR onto current `develop`.
 
 ### Automatic queue use (#2313)
 
-`agent.py ship` checks `refs/sc-integration/lease` and, while some machine holds an unexpired lease, hands the source-only PR to the coordinator automatically (no agent-side PATCH). With no live coordinator it ships the classic way, so a stopped coordinator never stalls work. `SC_INTEGRATION_QUEUE=0` forces classic shipping and `=1` forces the queue.
+`agent.py ship` discovers `refs/sc-integration/lease` once per enrolled clone. A valid observation persists in the shared local Git ref, including after lease expiry or coordinator shutdown. Enrolled clones submit source-only PRs without a per-shipment network probe; a temporary outage leaves work queued, not racing for versions. Only the coordinator may mutate queued branches, under its live lease and exact-head fences. Unenrolled clones retain classic shipping until discovery succeeds. `SC_INTEGRATION_QUEUE=1` explicitly enrols submissions even before discovery; `SC_INTEGRATION_QUEUE=0` is an explicit emergency classic override for **new, unqueued** shipments only. Do not use the override while a coordinator or another classic writer is integrating. Existing queued receipts always resume in the queue. Restart the coordinator to drain pending work; do not redo source work.

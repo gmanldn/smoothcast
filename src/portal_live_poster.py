@@ -1,146 +1,179 @@
-"""Live poster for the web Now Playing card (#635, #2076). GTK-free.
+"""Preview window of the web live pane (#635, #2076, #3254). GTK-free.
 
-The desktop "preview" during a cast is a title slate; the browser can do
-better with the room's existing scrub-frame cache (``/api/preview``, #2071):
-it shows the real frame at the current playback position, refreshed every few
-seconds with a soft crossfade, and the exact frame when paused.
+OWNER CONTRACT (docs/WEB_DESKTOP_PARITY.md, tests/test_live_pane_contract.py): the window
+is NOT kept updated while playing. It changes only (1) when media loads: the host's
+cover art (``/api/cover``) inside a visible SmoothCast frame, or a bordered placeholder
+when there is none, and (2) when the user scrubs: a real still from the room's
+scrub-frame cache (``/api/preview``, #2071), shown WITHOUT the frame. Scrubbing never
+touches playback itself; the page's seek control does that. Stills stay until the next
+scrub or the next media. One request in flight per kind, bounded retries, frames drawn
+to canvases because the page CSP has no ``blob:``.
 
-Cost bounds: one request in flight per tab, at most one every
-``REFRESH_PLAYING_MS`` while playing, none while the tab is hidden, the card is
-off screen or another pane is open. The server answers from its bounded,
-shared cache (a nearby frame immediately, the exact slot decoded lazily), so
-several viewers share decodes. No new route, no new capability, no external
-asset: frames are drawn to canvases because the page CSP has no ``blob:``.
-
-The script mounts its figure above the Now Playing timeline itself, and the
-page feeds it room snapshots through ``window.scLivePoster.update``.
+The script mounts its figure above the Now Playing timeline itself, and the page feeds
+it room snapshots through ``window.scLivePoster.update`` and scrub positions through
+``window.scLivePoster.scrub``.
 """
 from __future__ import annotations
 
-REFRESH_PLAYING_MS = 5000
-MIN_GAP_MS = 2500
-MAX_BACKOFF_MS = 10000
-FADE_MS = 450
+SETTLE_MS = 250
+RETRY_MS = 500
+MAX_TRIES = 8
+FADE_MS = 300
 
 CSS = """
-#livePoster{position:relative;margin:10px 0 12px;aspect-ratio:16/9;width:100%;max-width:640px;
-border-radius:var(--sc-radius-md);overflow:hidden;background:#0b111a;box-shadow:0 8px 28px rgba(0,0,0,.28)}
+#livePoster{position:relative;margin:10px 0 12px;aspect-ratio:16/9;width:100%;max-width:360px;box-sizing:border-box;
+border-radius:var(--sc-radius-md);overflow:hidden;background:#0b111a;box-shadow:0 8px 28px rgba(0,0,0,.28);border:0 solid transparent}
 #livePoster[hidden]{display:none}
+#livePoster[data-kind="art"],#livePoster[data-kind="placeholder"]{border:3px solid var(--accent,#3b82f6)}
 #livePoster canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;opacity:0;
 transition:opacity __FADE__ms ease}
 #livePoster canvas.on{opacity:1}
-#livePoster figcaption{position:absolute;left:10px;bottom:10px;display:flex;gap:6px;align-items:center;
-padding:3px 9px;border-radius:var(--sc-radius-pill);background:rgba(8,12,18,.62);color:#eef3fa;font-size:.78rem;
-font-variant-numeric:tabular-nums;backdrop-filter:blur(6px)}
-#livePoster figcaption::before{content:"";width:7px;height:7px;border-radius:50%;background:#e5484d}
-#livePoster[data-paused] figcaption::before{background:#9aa6b2}
-#livePoster[data-empty] figcaption{display:none}
+#livePoster .lp-card{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
+gap:4px;padding:12px;text-align:center;color:#eef3fa;background:linear-gradient(160deg,#16243a,#0b111a)}
+#livePoster .lp-card[hidden]{display:none}
+#livePoster .lp-card strong{font-size:1.05rem;overflow-wrap:anywhere}
+#livePoster .lp-card span{font-size:.8rem;opacity:.75}
+#livePoster figcaption{position:absolute;left:8px;bottom:8px;display:flex;gap:6px;align-items:center;
+padding:3px 9px;border-radius:var(--sc-radius-pill);background:rgba(8,12,18,.7);color:#eef3fa;font-size:.74rem;
+font-variant-numeric:tabular-nums}
 @media (prefers-reduced-motion:reduce){#livePoster canvas{transition:none}}
 """.replace("__FADE__", str(FADE_MS))
 
 SCRIPT = r"""
 (function(){
 "use strict";
-const REFRESH=__REFRESH__,MIN_GAP=__MIN_GAP__,MAX_BACKOFF=__MAX_BACKOFF__,TIMEOUT=5000,MAX_BYTES=262144;
-// The page normally carries <figure id="livePoster" hidden> above the timeline; adopt it,
-// or build one, then mount it there on the first snapshot.
+const SETTLE=__SETTLE__,RETRY=__RETRY__,MAX_TRIES=__TRIES__,TIMEOUT=5000,MAX_FRAME=262144,MAX_ART=1572864;
 const fig=document.getElementById("livePoster")||document.createElement("figure");
-fig.id="livePoster";fig.hidden=true;fig.dataset.empty="";fig.replaceChildren();
-fig.setAttribute("role","img");fig.setAttribute("aria-label","Current video frame");
+fig.id="livePoster";fig.hidden=true;fig.dataset.kind="";fig.replaceChildren();
+fig.setAttribute("role","img");fig.setAttribute("aria-label","Preview");
 const layers=[document.createElement("canvas"),document.createElement("canvas")];
+const card=document.createElement("div"),cardTitle=document.createElement("strong"),cardNote=document.createElement("span");
 const caption=document.createElement("figcaption");
-layers.forEach(c=>{c.setAttribute("aria-hidden","true");fig.appendChild(c)});fig.appendChild(caption);
-let observed=false,token=null,csrf=null,headers={},snap=null,shown=null,lastAt=-Infinity,flight=null,timer=null,
-    failures=0,front=0,inView=true;
+card.className="lp-card";card.append(cardTitle,cardNote);
+layers.forEach(c=>{c.setAttribute("aria-hidden","true");fig.appendChild(c)});fig.append(card,caption);
+let observed=false,key=null,frameToken=null,coverToken=null,csrf=null,headers={},wanted=null,coverFlight=null,
+    frameFlight=null,retryTimer=null,settleTimer=null,front=0,coverTries=0;
 function lpMount(){
-  const card=document.getElementById("playback"),line=card&&card.querySelector(".np-timeline");
+  const host=document.getElementById("playback"),line=host&&host.querySelector(".np-timeline");
   if(!line)return false;
-  if(fig.parentNode!==card)card.insertBefore(fig,line);
-  observed=true;
-  if("IntersectionObserver" in window){
-    new IntersectionObserver(e=>{inView=e.some(x=>x.isIntersecting);lpSchedule()}).observe(fig);
-  }
-  return true;
+  if(fig.parentNode!==host)host.insertBefore(fig,line);
+  observed=true;return true;
 }
 function lpClock(s){s=Math.floor(Math.max(0,s));const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60;
   return h?h+":"+String(m).padStart(2,"0")+":"+String(x).padStart(2,"0"):m+":"+String(x).padStart(2,"0")}
-function lpPosition(now){
-  if(!snap)return null;
-  const p=snap.playing?snap.position+(now-snap.at)/1000:snap.position;
-  return Math.max(0,Number.isFinite(snap.duration)?Math.min(p,snap.duration):p);
+function lpKind(kind,label){
+  fig.dataset.kind=kind;delete fig.dataset.exact;
+  card.hidden=kind!=="placeholder";
+  if(kind!=="placeholder")layers[1-front].classList.remove("on");
+  if(kind==="placeholder")layers.forEach(c=>c.classList.remove("on"));
+  caption.textContent=kind==="frame"?label:"SmoothCast · cover art";
+  fig.setAttribute("aria-label",kind==="frame"?"Video frame at "+label:"Cover art for "+cardTitle.textContent);
 }
-function lpVisible(){
-  const dash=document.getElementById("dashboard"),blade=dash&&dash.dataset.roomBlade;
-  return !!(token&&csrf&&snap&&!fig.hidden&&!document.hidden&&inView&&(!blade||blade==="homePanel"));
+function lpPaint(bitmap,maxWidth){
+  const back=layers[1-front],w=Math.min(maxWidth,bitmap.width);
+  back.width=w;back.height=Math.max(1,Math.round(bitmap.height*w/bitmap.width));
+  back.getContext("2d").drawImage(bitmap,0,0,back.width,back.height);
+  back.classList.add("on");layers[front].classList.remove("on");front=1-front;
 }
-function lpDueIn(now){
-  if(failures)return Math.max(0,lastAt+Math.min(MAX_BACKOFF,1500*failures)-now);
-  const gap=Math.max(0,lastAt+MIN_GAP-now);
-  if(shown===null)return gap;
-  if(snap.playing)return Math.max(gap,lastAt+REFRESH-now);
-  return Math.abs(lpPosition(now)-shown)>1.5?gap:null; // paused: only after a seek
+function lpAbort(){
+  clearTimeout(retryTimer);clearTimeout(settleTimer);retryTimer=settleTimer=null;wanted=null;
+  if(coverFlight)coverFlight.abort();if(frameFlight)frameFlight.abort();coverFlight=frameFlight=null;coverTries=0;
 }
-function lpSchedule(){
-  if(timer!==null||flight||!lpVisible())return;
-  const wait=lpDueIn(performance.now());
-  if(wait===null)return;
-  timer=setTimeout(()=>{timer=null;void lpFetchFrame()},wait);
+function lpPost(url,body,controller){
+  return fetch(url,{method:"POST",credentials:"same-origin",signal:controller.signal,
+    headers:Object.assign({"Content-Type":"application/json","X-CSRF-Token":csrf},headers),body:JSON.stringify(body)});
 }
-function lpReset(){
-  clearTimeout(timer);timer=null;if(flight)flight.abort();flight=null;
-  shown=null;failures=0;lastAt=-Infinity;fig.dataset.empty="";delete fig.dataset.paused;
-  layers.forEach(c=>{c.classList.remove("on");c.width=c.height=0});
+async function lpFetchCover(){
+  const tk=coverToken,session=csrf;if(!tk||!session||coverFlight)return;
+  const controller=new AbortController(),deadline=setTimeout(()=>controller.abort(),TIMEOUT);
+  coverFlight=controller;
+  const current=()=>tk===coverToken&&session===csrf&&!controller.signal.aborted;
+  let again=false;
+  try{
+    const r=await lpPost("/api/cover",{cover_id:tk},controller);
+    if(!current())return;
+    if(r.status===202){again=++coverTries<MAX_TRIES;return}
+    const type=r.headers.get("Content-Type");
+    if(r.status!==200||(type!=="image/jpeg"&&type!=="image/png"))return; // 404 none, 409 stale: keep the placeholder
+    const blob=await r.blob();
+    if(!current()||blob.size>MAX_ART||typeof createImageBitmap!=="function")return;
+    const bitmap=await createImageBitmap(blob);
+    try{
+      if(!current()||fig.dataset.kind==="frame")return; // a scrubbed still outranks late art
+      lpPaint(bitmap,480);lpKind("art");
+    }finally{bitmap.close()}
+  }catch(_){}
+  finally{
+    clearTimeout(deadline);if(coverFlight===controller)coverFlight=null;
+    if(again&&current())retryTimer=setTimeout(()=>{retryTimer=null;void lpFetchCover()},RETRY*coverTries);
+  }
+}
+function lpPump(){
+  if(!wanted||frameFlight||retryTimer!==null)return;
+  void lpFetchFrame();
 }
 async function lpFetchFrame(){
-  if(!lpVisible()||flight)return;
-  const now=performance.now(),wanted=lpPosition(now),exact=!snap.playing,tk=token,session=csrf;
+  const want=wanted,tk=frameToken,session=csrf;if(!want||!tk||!session||frameFlight)return;
   const controller=new AbortController(),deadline=setTimeout(()=>controller.abort(),TIMEOUT);
-  flight=controller;lastAt=now;
-  const current=()=>tk===token&&session===csrf&&!controller.signal.aborted;
+  frameFlight=controller;
+  const current=()=>tk===frameToken&&session===csrf&&!controller.signal.aborted;
   try{
-    const r=await fetch("/api/preview",{method:"POST",credentials:"same-origin",signal:controller.signal,
-      headers:Object.assign({"Content-Type":"application/json","X-CSRF-Token":session},headers),
-      body:JSON.stringify({preview_id:tk,position:Math.round(wanted*1000)/1000,exact})});
+    const r=await lpPost("/api/preview",{preview_id:tk,position:Math.round(want.position*1000)/1000,exact:want.exact},controller);
     if(!current())return;
-    if(r.status===409)return; // a newer snapshot carries the new token
-    if(r.status!==200||r.headers.get("Content-Type")!=="image/jpeg"){failures++;return}
+    if(r.status===202||r.status===429){
+      if(wanted===want&&++want.tries>=MAX_TRIES)wanted=null;
+      return;
+    }
+    if(r.status!==200||r.headers.get("Content-Type")!=="image/jpeg"){if(wanted===want)wanted=null;return}
     const stamp=Number(r.headers.get("X-Preview-Position")),blob=await r.blob();
-    if(!current()||!Number.isFinite(stamp)||blob.size>MAX_BYTES||typeof createImageBitmap!=="function"){failures++;return}
+    if(!current()||!Number.isFinite(stamp)||blob.size>MAX_FRAME||typeof createImageBitmap!=="function"){
+      if(wanted===want)wanted=null;return}
     const bitmap=await createImageBitmap(blob);
     try{
       if(!current())return;
-      const back=layers[1-front];
-      back.width=bitmap.width;back.height=bitmap.height;
-      back.getContext("2d").drawImage(bitmap,0,0);
-      back.classList.add("on");layers[front].classList.remove("on");front=1-front;
-      shown=stamp;failures=0;delete fig.dataset.empty;
-      if(snap.playing)delete fig.dataset.paused;else fig.dataset.paused="";
-      caption.textContent=(snap.playing?"Live":"Paused")+" · "+lpClock(stamp);
-      fig.setAttribute("aria-label","Video frame at "+lpClock(stamp));
+      lpPaint(bitmap,320);lpKind("frame",lpClock(stamp));
+      if(want.exact||wanted===want&&Math.abs(stamp-want.position)<=0.05)fig.dataset.exact="1";
+      if(wanted===want&&(want.exact||Math.abs(stamp-want.position)<=0.05))wanted=null;
     }finally{bitmap.close()}
-  }catch(_){if(current())failures++}
-  finally{clearTimeout(deadline);if(flight===controller)flight=null;lpSchedule()}
+  }catch(_){if(current()&&wanted===want)wanted=null}
+  finally{
+    clearTimeout(deadline);if(frameFlight===controller)frameFlight=null;
+    if(wanted&&current()){retryTimer=setTimeout(()=>{retryTimer=null;lpPump()},wanted.tries?RETRY:0)}
+  }
+}
+function lpReset(s){
+  lpAbort();
+  layers.forEach(c=>{c.classList.remove("on");c.width=c.height=0});
+  cardTitle.textContent=String((s&&(s.cover_title||s.title))||"");
+  cardNote.textContent=s&&s.cover_year?String(s.cover_year):"";
+  lpKind("placeholder");
 }
 window.scLivePoster={
   update(s,session,extraHeaders){
     if(!observed&&!lpMount())return;
-    const next=s&&s.can_preview&&typeof s.preview_id==="string"?s.preview_id:null;
-    if(next!==token){lpReset();token=next}
-    fig.hidden=!next;
     csrf=session||null;headers=extraHeaders||{};
-    const p=Number(s&&s.position);
-    snap=next&&Number.isFinite(p)?{position:Math.max(0,p),playing:s.state==="PLAYING",
-      duration:Number(s.duration),at:performance.now()}:null;
-    if(snap&&!snap.playing&&shown!==null&&Math.abs(snap.position-shown)>1.5){clearTimeout(timer);timer=null}
-    lpSchedule();
+    const active=!!(s&&s.active);
+    const nextCover=active&&typeof s.cover_id==="string"?s.cover_id:null;
+    frameToken=active&&s.can_preview&&typeof s.preview_id==="string"?s.preview_id:null;
+    const next=active?(nextCover||frameToken||"t:"+String(s.title||"")):null;
+    if(next===key)return; // the same media: never repaint, whatever the status says
+    key=next;coverToken=nextCover;
+    if(next===null){lpAbort();fig.hidden=true;fig.dataset.kind="";return}
+    fig.hidden=false;lpReset(s);
+    if(coverToken)void lpFetchCover();
   },
-  // Read-only view for tests and diagnostics; never used to drive playback.
-  _debug(){return {token,shown,failures,inView,flight:!!flight,timer:timer!==null}}
+  // The user moved the scrubber to `position`: show the still there (latest wins, exact one settles).
+  scrub(position){
+    if(!frameToken||!csrf||!Number.isFinite(position)||position<0)return;
+    wanted={position,exact:false,tries:0};clearTimeout(retryTimer);retryTimer=null;lpPump();
+    clearTimeout(settleTimer);
+    settleTimer=setTimeout(()=>{settleTimer=null;if(frameToken){wanted={position,exact:true,tries:0};
+      clearTimeout(retryTimer);retryTimer=null;lpPump()}},SETTLE);
+  },
+  _debug(){return {key,kind:fig.dataset.kind,frameToken,coverToken,frame:!!frameFlight,cover:!!coverFlight}}
 };
-document.addEventListener("visibilitychange",lpSchedule);
 })();
-""".replace("__REFRESH__", str(REFRESH_PLAYING_MS)).replace(
-    "__MIN_GAP__", str(MIN_GAP_MS)).replace("__MAX_BACKOFF__", str(MAX_BACKOFF_MS))
+""".replace("__SETTLE__", str(SETTLE_MS)).replace("__RETRY__", str(RETRY_MS)).replace("__TRIES__", str(MAX_TRIES))
 
 
 def panel_html() -> str:

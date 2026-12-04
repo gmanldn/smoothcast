@@ -12,7 +12,7 @@ import time
 from types import SimpleNamespace
 from unittest import mock
 
-from gui_source import main_window_methods
+from gui_source import main_window_methods, requires_gui_modules
 import castctl
 import idle_slate
 import playback_state
@@ -99,7 +99,7 @@ def window(*names):
                 submit_queue=lambda _request, _action, paths: self.queue.extend(paths))
             self.tracker = mock.Mock()
             self.tracker.value.return_value = None
-            for name in ("_refresh_controls", "_poll_device", "_rebuild_queue",
+            for name in ("_refresh_controls", "_poll_device", "_rebuild_queue", "_sync_encoder_supervision",
                          "_start_monitor", "_set_levels_hint",
                          "_set_now_playing_labels", "_stop_monitor",
                          "_console", "toast", "_cast_failed", "_record_watch"):
@@ -240,6 +240,7 @@ def test_unavailable_receiver_does_not_discard_saved_session():
     clear.assert_not_called()
 
 
+@requires_gui_modules("cast_discovery.py")
 def test_external_detector_requires_exact_saved_url_even_when_encoder_alive():
     w, _ = window("_detect_external")
     w.session = PendingSession()
@@ -251,6 +252,7 @@ def test_external_detector_requires_exact_saved_url_even_when_encoder_alive():
         assert w.external is is_external
 
 
+@requires_gui_modules("cast_discovery.py")
 def test_external_native_clock_shows_total_length_not_negative_remaining():
     w, _ = window("_detect_external")
 
@@ -387,6 +389,7 @@ def test_direct_restart_requires_persisted_exact_identity():
             w.tracker.start.assert_not_called()
 
 
+@requires_gui_modules("cast_discovery.py")
 def test_direct_poll_never_claims_same_title_different_content():
     w, _ = window("_detect_external")
     w.session = PendingSession()

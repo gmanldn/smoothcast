@@ -193,7 +193,53 @@ ACTIONS = {
     "diagnostics": "diagnostics_response",
     "browse": "browse_response",
     "folders": "folders_response",
+    "console": "console_response",
+    "signal": "signal_response",
+    "music_order": "music_order_response",
+    "threads": "threads_response",
 }
+
+
+def threads_response(handler) -> None:
+    """``POST /api/update {action: threads}``: host-only thread liveness (#3187)."""
+    import portal_host_threads
+    portal_host_threads.threads_response(handler)
+
+
+def music_order_response(handler) -> None:
+    """``POST /api/update {action: music_order}``: pure ordering, any paired session (#3063)."""
+    import portal_music_folder
+    portal_music_folder.music_order_response(handler)
+
+
+def console_response(handler) -> None:
+    """Answer ``POST /api/update {action: console}``: the redacted live casting console.
+
+    Host session only. Read-only, bounded to the newest 60 lines, no new polling:
+    the page asks when the panel opens, on Refresh and when the activity log changes.
+    """
+    if not _is_host(handler):
+        handler._error(403, "Only the host computer can use this")
+        return
+    import console_log
+    since = handler._body_cache.get("since")
+    since = since if isinstance(since, int) and not isinstance(since, bool) and since >= 0 else 0
+    snap = console_log.shared().snapshot(since)
+    handler._send(200, {"ok": True, "revision": snap["revision"],
+                        "lines": [{"seq": r["seq"], "at": r["at"], "count": r["count"],
+                                   "text": console_log.format_line(r)} for r in snap["lines"]]})
+
+
+def signal_response(handler) -> None:
+    """Answer ``POST /api/update {action: signal}``: the live audio-signal meter (#3064).
+
+    Host session only and read-only. The page asks only while its panel is open.
+    """
+    if not _is_host(handler):
+        handler._error(403, "Only the host computer can use this")
+        return
+    import signal_meter_log
+    handler._send(200, {"ok": True, **signal_meter_log.shared().snapshot()})
 
 
 def diagnostics_response(handler) -> None:
@@ -259,7 +305,15 @@ _PANEL = r"""<section id="hostMaintenance" class="preference-map" hidden aria-la
 <div class="host-setting"><strong>Save diagnostics bundle</strong>
 <button id="hostDiagnosticsSave" type="button" class="secondary">Save</button>
 <span class="field-hint">Writes recent cast attempts and timings to the home folder on the SmoothCast computer with media paths and tokens removed. Nothing is sent anywhere.</span></div>
-<details id="hostReleaseNotes" class="host-setting"><summary><strong>What's new</strong> <span class="field-hint">Recent changes in this build</span></summary>
+<details id="hostConsole" class="host-setting"><summary><strong>Casting console</strong> <span class="field-hint">Recent casting events, newest last</span></summary>
+<p id="hostConsoleEmpty" class="field-hint" role="status">No casting activity yet.</p>
+<ol id="hostConsoleLog" aria-label="Casting console" aria-live="off" tabindex="0" style="list-style:none;margin:6px 0;padding:6px 10px;max-height:12em;overflow-y:auto;font:12px/1.5 ui-monospace,monospace"></ol>
+<button id="hostConsoleRefresh" type="button" class="secondary">Refresh</button>
+<span class="field-hint">Paths, links, addresses and tokens are hidden. Use Clear activity to empty it.</span></details>
+<details id="hostSignal" class="host-setting"><summary><strong>Audio signal</strong> <span class="field-hint">Real-time input, processed output and headroom</span></summary>
+<p id="hostSignalHint" class="field-hint" role="status">Meter becomes active while analysing audio.</p>
+<div id="hostSignalBars" role="group" aria-label="Audio signal levels" style="display:grid;grid-template-columns:7em 1fr 5em;gap:4px 8px;align-items:center;margin:6px 0"></div></details>
+__THREADS_PANEL__<details id="hostReleaseNotes" class="host-setting"><summary><strong>What's new</strong> <span class="field-hint">Recent changes in this build</span></summary>
 <ul id="hostReleaseNotesList"><li class="empty">Loading…</li></ul></details>
 <p id="hostMaintenanceStatus" class="field-hint" role="status" aria-live="polite"></p>
 <script type="text/javascript">
@@ -386,10 +440,11 @@ async function loadPlayback(){
 function addDesktopShortcuts(){
   if(window.__scDesktopKeys)return;window.__scDesktopKeys=true;
   const click=sel=>{const b=document.querySelector(sel);if(b&&!b.disabled)b.click()};
-  const seekBy=(delta,absolute)=>{
+  const seekBy=(delta,absolute,fraction)=>{
     const state=shortcutState;
     if(busy||stalePage||!csrf||!state||!state.active||!state.can_seek||!Number.isFinite(state.duration)||state.duration<=0||
       typeof state.session_id!=="string"||!Number.isSafeInteger(state.revision))return;
+    if(fraction!==undefined)absolute=state.duration*fraction;  // digits 1-9: that tenth of the film, as on the desktop
     const at=Math.max(0,Math.min(state.duration,absolute===undefined?Number(document.getElementById("seek").value)+delta:absolute));
     if(!Number.isFinite(at))return;
     void act("seek",undefined,{client_id:extraTransportClient,command_id:"control-"+(++extraTransportSequence),
@@ -413,6 +468,7 @@ function addDesktopShortcuts(){
     else if(key===",")seekBy(-1);
     else if(key===".")seekBy(1);
     else if(key==="Home")seekBy(0,0);
+    else if(/^[1-9]$/.test(key))seekBy(0,undefined,Number(key)/10);
     else if(key==="g")click('[data-subtitle-delay="-1"]');
     else if(key==="h")click('[data-subtitle-delay="1"]');
     else if(key==="/"){const box=document.getElementById("findInput");if(box&&!box.closest("[hidden]"))box.focus();else handled=false}
@@ -491,6 +547,63 @@ linkButton.addEventListener("click",async()=>{
   }catch(error){linkStatus.textContent=error.message||"Could not start link isolation setup."}
   finally{loadUpdate()}
 });
+(()=>{
+  const box=document.getElementById("hostConsole"),log=document.getElementById("hostConsoleLog"),empty=document.getElementById("hostConsoleEmpty");
+  const refresh=document.getElementById("hostConsoleRefresh");
+  if(!box||!log||!empty||!refresh)return;
+  let revision=-1,timer=0,busy=false;
+  async function load(){
+    if(busy||!box.open)return;busy=true;
+    try{
+      const d=await post("/api/update",{action:"console"});
+      if(d.revision!==revision){
+        revision=d.revision;const stick=log.scrollTop+log.clientHeight>=log.scrollHeight-4;
+        log.replaceChildren(...d.lines.map(l=>{const li=document.createElement("li");li.textContent=l.text;return li}));
+        empty.textContent="No casting activity yet.";empty.hidden=d.lines.length>0;if(stick)log.scrollTop=log.scrollHeight;
+      }
+    }catch(error){empty.hidden=false;empty.textContent=error.message||"The casting console is unavailable."}
+    finally{busy=false}
+  }
+  const soon=()=>{clearTimeout(timer);timer=setTimeout(load,1000)};
+  box.addEventListener("toggle",()=>{if(box.open)void load()});
+  refresh.addEventListener("click",()=>void load());
+  const feed=document.getElementById("activityLog");
+  if(feed)new MutationObserver(()=>{if(box.open)soon()}).observe(feed,{childList:true});
+  document.getElementById("hostActivityClear")?.addEventListener("click",()=>{revision=-1;setTimeout(load,300)});
+})();
+(()=>{
+  const box=document.getElementById("hostSignal"),bars=document.getElementById("hostSignalBars"),hint=document.getElementById("hostSignalHint");
+  if(!box||!bars||!hint)return;
+  const rows=[["in_l","Input L"],["in_r","Input R"],["out_l","Output L"],["out_r","Output R"],["master","Master / 0 dBFS"]];
+  const fills={},texts={};
+  for(const [key,label] of rows){
+    const name=document.createElement("span");name.textContent=label;
+    const track=document.createElement("div");track.setAttribute("role","meter");track.setAttribute("aria-label",label);
+    track.setAttribute("aria-valuemin","-60");track.setAttribute("aria-valuemax","6");
+    track.style.cssText="height:10px;background:rgba(127,127,127,.25);border-radius:5px;overflow:hidden";
+    const fill=document.createElement("div");fill.style.cssText="height:100%;width:0;background:#3dc75c";track.append(fill);
+    const text=document.createElement("span");text.className="field-hint";text.textContent="\u2212\u221e";
+    fills[key]=[fill,track];texts[key]=text;bars.append(name,track,text);
+  }
+  let timer=0,busy=false;
+  function paint(d){
+    for(const [key] of rows){
+      const v=d.levels?d.levels[key]:null,[fill,track]=fills[key];
+      const pct=v===null?0:Math.max(0,Math.min(100,(v+60)/66*100));
+      fill.style.width=pct+"%";fill.style.background=v!==null&&v>-1?"#ed473d":v!==null&&v>-12?"#facc29":"#3dc75c";
+      track.setAttribute("aria-valuenow",v===null?"-60":String(v));
+      texts[key].textContent=v===null?"\u2212\u221e":v.toFixed(1)+" dB";
+    }
+    hint.textContent=d.active?(d.hint||"Analysing audio."):"Meter becomes active while analysing audio.";
+  }
+  async function tick(){
+    clearTimeout(timer);if(!box.open||document.hidden)return;
+    if(!busy){busy=true;try{paint(await post("/api/update",{action:"signal"}))}catch(error){hint.textContent=error.message||"The meter is unavailable."}finally{busy=false}}
+    timer=setTimeout(tick,500);
+  }
+  box.addEventListener("toggle",()=>{if(box.open)void tick();else clearTimeout(timer)});
+  document.addEventListener("visibilitychange",()=>{if(box.open&&!document.hidden)void tick()});
+})();
 const save=document.getElementById("hostDiagnosticsSave");
 save.addEventListener("click",async()=>{
   save.disabled=true;status.textContent="Saving diagnostics bundle…";
@@ -501,4 +614,13 @@ save.addEventListener("click",async()=>{
   finally{save.disabled=false}
 });
 })();
-</script></section>"""
+__THREADS_SCRIPT__</script></section>"""
+
+
+def _with_threads(html: str) -> str:
+    import portal_host_threads
+    return (html.replace("__THREADS_PANEL__", portal_host_threads.PANEL)
+                .replace("__THREADS_SCRIPT__", portal_host_threads.SCRIPT))
+
+
+_PANEL = _with_threads(_PANEL)
