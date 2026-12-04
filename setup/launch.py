@@ -258,6 +258,23 @@ def known_gui_script(candidate: str) -> bool:
         return False
 
 
+def _test_runtime_environment(env) -> bool:
+    """Only positive test markers exclude a process; a worktree alone is not evidence."""
+    return env.get("SMOOTHCAST_TEST_CONTEXT") == "1" or bool(env.get("PYTEST_CURRENT_TEST"))
+
+
+def isolated_test_process(entry: Path) -> bool:
+    """Inspect only matching candidates; never log the process environment."""
+    try:
+        with (entry / "environ").open("rb") as handle:
+            raw = handle.read(1024 * 1024)
+        return any(part == b"SMOOTHCAST_TEST_CONTEXT=1"
+                   or part.startswith(b"PYTEST_CURRENT_TEST=") and len(part) > len(b"PYTEST_CURRENT_TEST=")
+                   for part in raw.split(b"\0"))
+    except OSError:
+        return False  # unknown is not evidence of isolation
+
+
 def _portable_processes() -> list[tuple[int, list[str]]]:
     """Same-user (pid, argv) pairs where /proc does not exist (macOS, Windows).
 
@@ -275,6 +292,11 @@ def _portable_processes() -> list[tuple[int, list[str]]]:
             for process in psutil.process_iter(["pid", "cmdline", "username"]):
                 info = process.info
                 if info.get("username") == me and info.get("cmdline"):
+                    try:
+                        if _test_runtime_environment(process.environ()):
+                            continue
+                    except (OSError, AttributeError, psutil.Error):
+                        pass  # unknown context remains a possible primary
                     found.append((int(info["pid"]), list(info["cmdline"])))
         except Exception:  # AccessDenied and platform errors must not block launch.
             return []
@@ -364,7 +386,7 @@ def gui_instances(proc_root: Path = Path("/proc"),
                     for part in (entry / "cmdline").read_bytes().split(b"\0") if part]
         except OSError:
             continue
-        if ours(argv):
+        if ours(argv) and not isolated_test_process(entry):
             found.append(int(entry.name))
     return found
 

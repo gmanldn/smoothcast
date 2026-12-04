@@ -171,6 +171,7 @@ py-modules = [
     "encoder_supervised",
     "energy_aware",
     "entry_name",
+    "entry_redirect",
     "equalizer",
     "error_banner",
     "error_log",
