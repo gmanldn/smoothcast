@@ -121,7 +121,7 @@ desktop-only, delete with the window. **REVIEW** = decide per row at cutover.
 | `cast_subtitle_files` | ENGINE | `cast_control` |
 | `cast_subtitles` | ENGINE | `cast_control` |
 | `cast_ui_timers` | ENGINE | `cast_control` |
-| `desktop_failure_notice` | UI | `cast_control`, `error_banner` |
+| `desktop_failure_notice` | ENGINE | `cast_control`, `error_banner`; keep: the daemon's `portal_host_failures` drives it (#3413) |
 | `device_catalog_state` | ENGINE | `cast_control` |
 | `direct_probe` | ENGINE | `cast_path` |
 | `donate` | UI | `cast_lifecycle_actions` |
@@ -271,8 +271,8 @@ verify by running each file after PR 1 of section E).
 | `tests/test_block_gui_launch.py` | DELETE | GUI-launch hook; retire last (step 7) with scripts/claude_hooks/block_gui_launch.py |
 | `tests/test_build_windows_msi.py` | KEEP-EDIT | MSYS2/UCRT64 prerequisite checks change (native Windows build needed) |
 | `tests/test_claude_code_config.py` | KEEP-EDIT | CLAUDE.md shape and hook; edit when the hook is retired |
-| `tests/test_desktop_failure_notice.py` | DELETE | second-order desktop_failure_notice bridge (GLib guard); notifications are dropped |
-| `tests/test_desktop_failure_notice_coverage.py` | DELETE | same module as above |
+| `tests/test_desktop_failure_notice.py` | KEEP | the bridge stays: the daemon reports escaped failures to the host page through it (#3413) |
+| `tests/test_desktop_failure_notice_coverage.py` | KEEP | same module as above |
 | `tests/test_desktop_integration.py` | KEEP-EDIT | GTK dock/app-id integration: keep the desktop-entry/launcher checks, drop GApplication id coupling |
 | `tests/test_dlna_gui.py` | KEEP-EDIT | gui_source: DLNA vs Cast dispatch; result in B3 |
 | `tests/test_flatpak_manifest.py` | KEEP-EDIT | update to the new runtime/smoke command (step 7) |
@@ -467,5 +467,5 @@ a test that asserts GTK behaviour is deleted with its module, a test that assert
 6. **dbus-fast.** New runtime dependency: Linux-only behaviour, must be absent-safe on Windows/macOS and with no session bus (one log line, per the plan), and must be carried by the spec, the Flatpak lock and bootstrap.
 7. **Skips hide breakage.** `tests/conftest.py:366-408` converts GTK import failures into skips on runners without PyGObject, so a test that still needs `gi` can look green. Remove the policy only after PR 6 and run the full suite once on a runner without PyGObject.
 8. **CI selectors by test id.** `portal-security.yml:123` names a test containing `gtk_thread`; renaming or deleting it while porting `test_portal_activity.py` turns a CI job red with a "not found" error.
-9. **Dropped integrations leave data.** No tray or shell-notification code exists; removing the in-app Toast policy (`notifications`, `desktop_failure_notice`) removes the only desktop error surface, so errors must reach the portal banner (`store_notice`, `error_banner`) first. In-window queue drag reorder is covered by the web `move` command (`src/room_service.py:277`); folder pickers and the `add_files` chooser are not (GTK_RETIREMENT open parity items #2094).
+9. **Dropped integrations leave data.** No tray or shell-notification code exists; removing the in-app Toast policy (`notifications`) removes the only desktop error surface, so errors must reach the portal banner (`store_notice`, `error_banner`) first; unexpected failures already do through `portal_host_failures` (#3413), which keeps `desktop_failure_notice`. In-window queue drag reorder is covered by the web `move` command (`src/room_service.py:277`); folder pickers and the `add_files` chooser are not (GTK_RETIREMENT open parity items #2094).
 10. **UNVERIFIED by this PR:** every verdict in A1/A2 and B1/B2 was derived statically (AST imports, greps, docstrings, a heuristic for B3); none was executed against a daemon. Real-receiver parity is unproven (fakecast only), and installer behaviour on Windows/macOS/Flatpak needs native builds.
