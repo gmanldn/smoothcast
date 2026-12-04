@@ -38,8 +38,8 @@ SCRIPT = r"""(()=>{
 
 def threads_response(handler) -> None:
     """Answer ``POST /api/update {action: threads}`` for the host session only."""
-    import portal_host_maintenance as hm
-    if not hm._is_host(handler):
+    import portal_host_session
+    if not portal_host_session.is_host(handler):
         handler._error(403, "Only the host computer can use this")
         return
     rows = async_jobs.thread_inventory()
