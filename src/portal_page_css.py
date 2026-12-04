@@ -8,7 +8,8 @@ CSS = r"""
 h1{font-size:1.4rem;margin:.2rem 0}h2{font-size:1.05rem;margin:0 0 var(--sc-space-md)}p{color:var(--muted);margin:.35rem 0}
 section{background:var(--card);border-radius:var(--sc-radius-md);padding:18px;margin:14px 0;box-shadow:0 8px 26px var(--shadow)}
 label{display:block;margin:var(--sc-space-md) 0 6px}select{font:inherit;min-height:44px;max-width:100%;padding:0 10px;border-radius:var(--sc-radius-sm);border:1px solid var(--border);background:var(--input);color:inherit}input,button{font:inherit;min-height:44px;border-radius:var(--sc-radius-sm);border:1px solid var(--border);padding:var(--sc-space-sm) var(--sc-space-md)}
-input{width:100%;color:inherit;background:var(--input)}button{background:var(--accent);color:white;border:0;font-weight:650;cursor:pointer}
+input{width:100%;color:inherit;background:var(--input)}
+::placeholder{color:var(--muted);opacity:1}button{background:var(--accent);color:white;border:0;font-weight:650;cursor:pointer}
 #musicAutogain{width:auto;min-height:0;margin-right:var(--sc-space-sm)}
 dialog#shortcutsHelp{background:var(--card);color:var(--text);border:1px solid var(--border);border-radius:var(--sc-radius-md);max-width:min(92vw,480px);width:100%;padding:20px}
 dialog#shortcutsHelp::backdrop{background:var(--scrim)}
