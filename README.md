@@ -1,6 +1,6 @@
 # SmoothCast
 
-**Media Engineered Beautifully - Automatically**
+**Media — Seamless & Beautiful Through Design**
 
 A Chromecast and DLNA media companion with live compressor metering, dialogue auto-fix, and zero flicker. The web room is the primary interface and is being brought to full parity (#2007, #2094, #2156); the GTK4/libadwaita desktop window is legacy and still ships today as the host app that starts the web room. Owner decision: the end state is a headless daemon by default, with MPRIS ported and the tray, notifications, global shortcuts and desktop drag-drop dropped, and no `--gtk` opt-in or automatic fallback (plan: [GTK retirement](docs/GTK_RETIREMENT.md), #2007; not yet shipped).
 
