@@ -19,6 +19,15 @@ _STATES = {
     "blocked": ("Updates need attention", "warn", None),
 }
 _ACTION_LABELS = {"check": "Check for updates"}
+# No updater attached (the headless daemon, #3412): say so plainly, neutral tone, no action.
+# Never "up to date": nothing was checked.
+UNAVAILABLE = "Updating from this page isn't available yet in this version."
+
+
+def unavailable_home() -> dict:
+    """Home status block for an install whose page has no updater attached."""
+    return {"state": "unavailable", "headline": UNAVAILABLE, "detail": "", "tone": "info",
+            "action": None, "action_label": "", "restarts": False, "busy": False}
 
 
 def _clean(value: object, limit: int = 240) -> str:

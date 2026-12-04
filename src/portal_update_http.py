@@ -3,7 +3,8 @@
 Only the host's own browser (loopback) may start an update unless the app sets
 ``server.update_allow_remote``; everyone with a paired session may read the
 status. A host-only ``action: stash_update`` stashes a dirty checkout's edits after
-confirmation (#2889). 503 until the app attaches an ``UpdateRunner`` as ``server.update_runner``.
+confirmation (#2889). Until the app attaches an ``UpdateRunner`` as ``server.update_runner``, GET answers
+``state: "unavailable"`` (never "up to date") and POST is 503 (#3412).
 """
 from __future__ import annotations
 
@@ -50,6 +51,15 @@ def route(handler, method: str, path: str) -> bool:
         return True
     runner = getattr(handler.server, "update_runner", None)
     if runner is None:
+        if method == "GET":  # a definite answer, not an outage: no amber, no fake "up to date" (#3412)
+            import portal_host_maintenance
+            import portal_update_status
+            handler._send(200, {"ok": True, "state": "unavailable", "can_update": False,
+                                "can_start": False, "message": portal_update_status.UNAVAILABLE,
+                                "notes": portal_host_maintenance.release_notes(),
+                                "link_setup": portal_host_maintenance.link_setup_status(),
+                                "home": portal_update_status.unavailable_home()})
+            return True
         handler._error(503, "Updates are not available on this install")
         return True
     host = _is_host(handler)
