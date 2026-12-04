@@ -7,15 +7,15 @@ import time
 from gi_lazy import Adw, Gio, GLib, Gtk  # desktop-only namespaces, loaded on first use (#961)
 
 import bookmarks
-import fingerprint
 import watch_history
 from ui_async import Async
 from castctl import fmt_time
 from config_persistence import save_config
-from settings import HistorySettings, RoomSettings, TrackSettings
+from settings import HistorySettings, RoomSettings
+from watch_recorder import WatchRecorder
 
 
-class BookmarkUiMixin:
+class BookmarkUiMixin(WatchRecorder):
     def _build_bookmarks_menu(self) -> Gio.Menu:
         markers = Gio.Menu()
         markers.append("Add bookmark at current position…", "app.bookmark-add")
@@ -146,37 +146,6 @@ class BookmarkUiMixin:
         save_config(self.cfg)
         self.menu_button.set_menu_model(self._build_menu())
         self.toast("Bookmarks cleared")
-
-    def _record_watch(self, event: str) -> None:
-        """Append a bounded watch-state entry for the current film."""
-        previewing = self.session is None and self._preview_path is not None
-        path = self._preview_path if previewing else self.now_playing
-        if not path:
-            return
-        source = "preview" if previewing else "cast"
-        position = self._preview_position if previewing else (self.tracker.value() or 0.0)
-        duration = self.tracker.duration or (self.media.duration if self.media else 0.0)
-        if not duration and previewing:
-            duration = self.queue_durations.get(path, 0.0)
-        tracks = {
-            "audio": TrackSettings.from_config(self.cfg).audio_by_file.get(path),
-            "subtitle": TrackSettings.from_config(self.cfg).subtitle_by_file.get(path),
-        }
-        stamp = watch_history.fingerprint(path)
-        content_key = fingerprint.KEYS.get(path)   # non-blocking; None until hashed
-        history = watch_history.record(
-            HistorySettings.from_config(self.cfg).watch_history, path, event, position, time.time(),
-            source=source, duration=duration, fingerprint=stamp, tracks=tracks,
-            content_key=content_key,
-        )
-        if event == "start" and position:
-            history = watch_history.record(
-                history, path, "resumed", position, time.time(), source=source,
-                duration=duration, fingerprint=stamp, tracks=tracks, content_key=content_key,
-            )
-        self.cfg["watch_history"] = history
-        save_config(self.cfg)
-
 
     def _clear_watch_history(self) -> None:
         self.cfg["watch_history"] = watch_history.clear()
