@@ -546,6 +546,7 @@ py-modules = [
     "ui_tokens",
     "update_action",
     "update_button",
+    "update_button_state",
     "update_control",
     "update_facts",
     "update_installed",
