@@ -145,7 +145,7 @@ def certify(commits: list[str], changed: dict[str, list[str]], *, tip: str, repo
     cache = cache if cache is not None else rc.ResultCache(None)
     per: dict[str, list[str]] = {}
     for sha in commits:
-        sel = imp.select(changed.get(sha, []), repo, stamp_only=sha in stamp_only)
+        sel = imp.select(changed.get(sha, []), repo, stamp_only=sha in stamp_only, idx=idx)
         per[sha] = sel.tests
     union = sorted({t for ts in per.values() for t in ts})
     todo = [t for t in union if not cache.hit(t, idx)]

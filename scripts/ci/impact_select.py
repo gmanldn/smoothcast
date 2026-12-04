@@ -200,10 +200,10 @@ class Selection(NamedTuple):
 
 
 def select(changed: list[str], root: Path = ROOT, cache_path: Path | None = None,
-           max_depth: int | None = None, stamp_only: bool = False) -> Selection:
+           max_depth: int | None = None, stamp_only: bool = False, idx: Index | None = None) -> Selection:
     """Impacted tests for *changed*. ``max_depth`` bounds import distance (1 = direct importers);
     tests beyond it are returned as ``deferred`` so the batch certifier still owes them."""
-    idx = build_index(root, cache_path)
+    idx = idx or build_index(root, cache_path)
     trigger = [c for c in changed if Path(c).name in FULL_TRIGGERS]
     if trigger:
         return Selection(idx.tests, True, f"fail-closed: {trigger[0]} affects every test")
