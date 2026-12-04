@@ -49,17 +49,19 @@ def test_unit_is_noninteractive_and_backs_off():
 
 
 def test_boot_already_enabled():
-    with patch.object(service, "run", return_value="yes") as run:
+    with patch.object(service.os, "getuid", return_value=1000, create=True), \
+            patch.object(service, "run", return_value="yes") as run:
         service.ensure_boot()
-    run.assert_called_once_with("loginctl", "show-user", str(service.os.getuid()),
+    run.assert_called_once_with("loginctl", "show-user", "1000",
                                 "--property=Linger", "--value")
 
 
 def test_enable_boot_and_verify():
-    with patch.object(service, "run", side_effect=["no", "", "yes"]) as run:
+    with patch.object(service.os, "getuid", return_value=1000, create=True), \
+            patch.object(service, "run", side_effect=["no", "", "yes"]) as run:
         service.ensure_boot()
     assert run.call_args_list[1].args == (
-        "loginctl", "--no-ask-password", "enable-linger", str(service.os.getuid())
+        "loginctl", "--no-ask-password", "enable-linger", "1000"
     )
     assert run.call_args_list[0] == run.call_args_list[2]
 
@@ -69,7 +71,8 @@ def test_enable_boot_and_verify():
     ["no", "", "no"],
 ])
 def test_boot_failure_instructs_owner(replies):
-    with patch.object(service, "run", side_effect=replies):
+    with patch.object(service.os, "getuid", return_value=1000, create=True), \
+            patch.object(service, "run", side_effect=replies):
         with pytest.raises(RuntimeError, match="sudo loginctl enable-linger"):
             service.ensure_boot()
 
