@@ -235,8 +235,10 @@ class HttpRpc:
             if probe:
                 if not self._loop.call_soon_urgent(run):
                     raise _InboundBusy()
-            else:
-                self._loop.call_soon_threadsafe(run)
+            elif self._loop.call_soon_threadsafe(run) is False:
+                # A saturated timer heap returns a cancelled handle, not an
+                # exception. No callback will retire this admission charge.
+                raise _InboundBusy()
         except Exception:  # noqa: BLE001 - release inbound capacity, then preserve the scheduling failure
             release_slot()
             raise

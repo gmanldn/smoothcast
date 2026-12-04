@@ -152,8 +152,9 @@ class MeshLoop:
         self._wake()
         return timer
 
-    def call_soon_threadsafe(self, callback: Callable[[], None]) -> None:
-        self.call_later(0.0, callback)
+    def call_soon_threadsafe(self, callback: Callable[[], None]) -> bool:
+        """Return False on admission refusal; callers may safely retry undispatched work."""
+        return not self.call_later(0.0, callback).cancelled
 
     def call_soon_urgent(self, callback: Callable[[], None]) -> bool:
         """Bounded reserved lane; False means not admitted, never silently queued."""

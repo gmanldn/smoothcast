@@ -559,3 +559,16 @@ def test_call_later_compacts_cancelled_timers_then_refuses_past_cap(monkeypatch)
         assert loop._heap[0][2] is kept
     finally:
         loop.stop()
+
+
+def test_immediate_admission_reports_full_and_closed_timer_heap(monkeypatch):
+    monkeypatch.setattr(mesh_udp, "MAX_PENDING_TIMERS", 1)
+    loop = mesh_udp.MeshLoop("smoothcast-admission-refusal")
+    try:
+        assert loop.call_soon_threadsafe(lambda: None) is True
+        assert loop.call_soon_threadsafe(lambda: pytest.fail("refused work ran")) is False
+        assert loop.timers_refused == 1
+        assert loop.call_soon_urgent(lambda: None) is True
+    finally:
+        loop.stop()
+    assert loop.call_soon_threadsafe(lambda: pytest.fail("closed loop ran")) is False
