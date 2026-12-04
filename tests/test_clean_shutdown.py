@@ -175,7 +175,7 @@ def test_headless_core_quits_inside_the_budget_and_leaves_nothing_behind(tmp_pat
 
 
 def test_lifecycle_close_uses_named_steps_and_records_a_clean_exit():
-    # The sequencing moved verbatim from cast_lifecycle._on_close into the GTK-free core (#3070).
+    # The sequencing lives in the GTK-free core (#3070).
     text = (Path(__file__).resolve().parents[1] / "src" / "lifecycle_core.py").read_text(encoding="utf-8")
     body = text.split("def shutdown", 1)[1].split("def flush_stale_state", 1)[0]
     steps = [line.split('"')[1] for line in body.splitlines() if "plan.run(" in line]
@@ -193,15 +193,17 @@ def test_lifecycle_close_uses_named_steps_and_records_a_clean_exit():
     timers = (Path(__file__).resolve().parents[1] / "src" / "cast_ui_timers.py").read_text(encoding="utf-8")
     stop_timers = timers.split("def _stop_ui_timers", 1)[1].split("def ", 1)[0]
     assert "_portal_activity_timer" in stop_timers and "owner_loop.source_remove" in stop_timers
-    # The clean-exit record moved into the GTK-free portal_host_core (#2007 slice 4);
-    # both the desktop and the headless host must finish through it.
+    # The clean-exit record lives in the GTK-free portal_host_core (#2007 slice 4);
+    # every windowless host must finish through it.
     src = Path(__file__).resolve().parents[1] / "src"
     core = (src / "portal_host_core.py").read_text(encoding="utf-8")
     finish = core.split("def finish_shutdown", 1)[1].split("\ndef ", 1)[0]
     assert "ShutdownLedger().end(report)" in finish
-    for name, owner in (("cast_portal_host.py", "self.w"), ("cast_host.py", "self")):
-        host = (src / name).read_text(encoding="utf-8")
-        method = host.split("def _finish_shutdown(", 1)[1].split("\n    def ", 1)[0]
-        assert f"portal_host_core.finish_shutdown({owner})" in method, name
-    control = (Path(__file__).resolve().parents[1] / "src" / "cast_control.py").read_text(encoding="utf-8")
-    assert "shutdown_plan.begin_ledger()" in control
+    host = (src / "cast_host.py").read_text(encoding="utf-8")
+    method = host.split("def _finish_shutdown(", 1)[1].split("\n    def ", 1)[0]
+    assert "portal_host_core.finish_shutdown(self)" in method
+    daemon_exit = (src / "headless_lifecycle.py").read_text(encoding="utf-8")
+    record = daemon_exit.split("def record_clean(", 1)[1].split("\n\n\n", 1)[0]
+    assert "portal_host_core.finish_shutdown(self)" in record
+    daemon = (src / "sc_core_daemon.py").read_text(encoding="utf-8")
+    assert "shutdown_plan.begin_ledger()" in daemon
