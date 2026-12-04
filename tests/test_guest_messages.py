@@ -37,7 +37,7 @@ def test_every_message_is_plain_complete_and_actionable():
 
 
 def test_each_message_is_used_and_old_wording_is_gone():
-    code = {p.name: p.read_text("utf-8") for p in SRC.glob("*.py") if p.name != "guest_messages.py"}
+    code = {p.name: p.read_text("utf-8") for p in sorted(SRC.glob("*.py")) if p.name != "guest_messages.py"}
     for name in (n for n in dir(guest_messages) if n.isupper() and n != "ALL"):
         assert any(f"guest_messages.{name}" in text for text in code.values()), name
     for old in RETIRED:

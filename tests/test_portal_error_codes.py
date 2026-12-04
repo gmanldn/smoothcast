@@ -85,7 +85,7 @@ def test_known_upload_failures_have_stable_codes(tmp_path):
 def test_every_catalogue_style_code_literal_exists():
     """AST-based guard for stable dotted codes; internal client schema is separate."""
     seen = set()
-    for path in (ROOT / "src").glob("*.py"):
+    for path in sorted((ROOT / "src").glob("*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         for node in ast.walk(tree):
             if not isinstance(node, ast.Call):

@@ -16,7 +16,7 @@ _MUTATION = re.compile(r"sys\.path\s*(?:\.\s*(?:insert|append|extend)\s*\(|\+=|\
 def test_sys_path_mutation_never_grows():
     found = {}
     for folder in ("src", "setup"):
-        for path in (ROOT / folder).rglob("*.py"):
+        for path in sorted((ROOT / folder).rglob("*.py")):
             count = len(_MUTATION.findall(path.read_text(encoding="utf-8", errors="replace")))
             if count:
                 found[str(path.relative_to(ROOT))] = count
