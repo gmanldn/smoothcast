@@ -45,7 +45,6 @@ class HeadlessPortalHost(PortalQueueMixin):
 
     busy = False
     selected_index = None
-    now_playing: str | None = None
 
     def __init__(self, owner: HeadlessOwner, *, cfg: dict | None = None,
                  save: Callable[[dict], object] = save_config) -> None:
@@ -92,14 +91,36 @@ class HeadlessPortalHost(PortalQueueMixin):
         extra = {} if expected_revision is None else {"base_revision": expected_revision}
         return self._queue_command("clear", **extra)
 
-    # -- playback: refused until a receiver is attached ---------------------
+    # -- playback: through the receiver owner; refused while none is attached ---
+    @property
+    def now_playing(self) -> str | None:
+        state = self.owner.room.snapshot()["playback"]
+        return state["item"] if state["owner"] == "core" and state["status"] != "idle" else None
+
     def _cast_path(self, path, start: float) -> str | None:
-        return NO_RECEIVER_REASON
+        reply = self.owner.handle("play", {"media": str(path)})
+        self._publish_portal_status()
+        if reply.get("accepted"):
+            return None
+        return NO_RECEIVER_REASON if reply.get("reason") == "no_receiver_owner" else (
+            "The receiver did not accept this media. Check the TV and try again.")
+
+    def _step(self, offset: int) -> None:
+        queue, current = self.queue, self.now_playing
+        if current not in queue:
+            raise PortalRequestError(409, "There is no item in that direction")
+        index = queue.index(current) + offset
+        if not 0 <= index < len(queue):
+            raise PortalRequestError(409, "There is no item in that direction")
+        reason = self._cast_path(queue[index], 0.0)
+        if reason is not None:
+            raise PortalRequestError(409, reason)
 
     def on_next(self) -> None:
-        raise PortalRequestError(409, NO_RECEIVER_REASON)
+        self._step(1)
 
-    on_prev = on_next
+    def on_prev(self) -> None:
+        self._step(-1)
 
     # -- status ---------------------------------------------------------------
     def status(self) -> dict:
@@ -111,6 +132,7 @@ class HeadlessPortalHost(PortalQueueMixin):
                 "title": os.path.basename(room["item"] or ""), "state": room["status"].upper(),
                 "state_label": room["status"].title(), "active": active,
                 "receiver": self.owner.snapshot()["receiver"] or "",
+                "busy": False, "last_error": self.owner.last_error,
                 "position": room["position"], "queue": queue, "queue_total": len(queue),
                 "queue_revision": self._portal_observe_queue()}
 
@@ -140,7 +162,10 @@ class HeadlessPortalHost(PortalQueueMixin):
         if operation == "music_autogain":
             return portal_host_ops.music_autogain(self.cfg, payload, save=self._save)
         if operation == "upload_target":
-            raise PortalRequestError(409, portal_host_ops.NO_RECEIVER)
+            view = self.owner.receiver_view()
+            return portal_host_ops.upload_target(
+                self.cfg, receiver=self.owner.snapshot()["receiver"] or "", host=view["host"],
+                state=view["state"], has_info=view["has_info"], active=view["active"])
         if operation == "status":
             return self.status()
         handled = self._portal_queue_action(operation, payload)

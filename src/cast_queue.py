@@ -15,11 +15,10 @@ import streamer
 import playlist_control
 import room_events
 import secrets
-import queue_metadata
 import queue_splice
 import queue_visibility
 import paths
-import room_checkpoint
+import queue_core
 from config_persistence import save_config
 from queue_selection import QueueSelectionController
 from ui_async import Async
@@ -156,73 +155,25 @@ class QueueController:
 
     def clear_queue(self, *, expected_revision: int | None = None) -> bool:
         w = self.w
-        events = self._submit_queue("clear", expected_revision=expected_revision)
-        if expected_revision is not None and w.queue and not events:
-            return False
-        w._cancel_queue_prewarm()
-        w.selected_index = None
-        w._retire_unqueued_preview()
-        w._rebuild_queue()
-        w.toast("Queue cleared")
-        return True
+        return queue_core.clear(w, self._queue_ports(), expected_revision=expected_revision)
 
+
+    def _queue_ports(self) -> "queue_core.QueuePorts":
+        return queue_core.QueuePorts(
+            submit=self._submit_queue, pin_paths=self._pin_upload_paths,
+            release_pins=self._release_upload_pins, run_async=Async.run,
+            duration_of=lambda path: streamer.ffprobe(pathlib.Path(path)).duration,
+            warm_key=fingerprint.KEYS.get)
 
     def _enqueue(self, paths: list[str]) -> None:
         w = self.w
-        added = 0
-        before = set(w.queue)
-        if not self._pin_upload_paths(paths):
-            w.toast("Uploaded media is no longer available", error=True)
-            return
-        events = self._submit_queue("add", paths)
-        for path in [p for e in events for p in e.data if p not in before]:
-            record = getattr(w, "_portal_record_contribution", None)
-            if callable(record):
-                record(path, "Host", "local")
-            added += 1
-            fingerprint.KEYS.get(path)         # warm the content key in the background
-        if not added:
-            self._release_upload_pins()
-            return
-        w._rebuild_queue()
-        w.toast(f"Added {added} media item{'s' if added != 1 else ''} to the queue")
-        if (w.now_playing is None and w.selected_index is None and w.queue
-                and not w.busy and w.session is None and not w.external):
-            w.set_selection(w.queue[0])
-
-        duration_paths = w._queue_duration_paths(paths)
-
-        def probe():
-            return queue_metadata.inspect(
-                duration_paths, lambda path: streamer.ffprobe(pathlib.Path(path)).duration,
-            )
-
-        def done(durations):
-            queue_metadata.publish(w.queue_durations, w.queue, durations)
-            w._rebuild_queue()
-
-        if duration_paths:
-            Async.run(probe, done=done, domain="media", valid=lambda: not w._closing)
+        queue_core.enqueue(w, self._queue_ports(), paths)
 
 
     def _remove_queue(self, index: int, *, expected_revision: int | None = None) -> bool:
         w = self.w
-        removed = w.queue[index] if 0 <= index < len(w.queue) else None
-        if removed is not None:
-            events = self._submit_queue("remove", index, expected_revision=expected_revision)
-            if expected_revision is not None and not events:
-                return False
-            w.selected_index = playlist_control.selection_after_remove(
-                w.selected_index, index, len(w.queue))
-            if removed == w.now_playing and not (
-                w.session and w.session.state is not None
-            ):
-                w.now_playing = None
-            w._retire_unqueued_preview()
-            w._rebuild_queue()
-            w._prewarm_queue_media()
-            return True
-        return False
+        return queue_core.remove(w, self._queue_ports(), index,
+                                 expected_revision=expected_revision)
 
 
     def _rebuild_queue(self) -> None:
@@ -278,35 +229,7 @@ class QueueController:
 
     def _save_room_checkpoint(self) -> None:
         w = self.w
-        if (getattr(getattr(w, "app", None), "selftest", False)
-                or getattr(w, "_portal", None) is None):
-            return
-        checkpoint = getattr(w, "_room_checkpoint_file", ROOM_CHECKPOINT_FILE)
-        items = tuple(w.queue)
-        names = room_checkpoint.queue_display_names(items, getattr(w, "_portal_queue_display_names", {}))
-        if (items == getattr(w, "_room_checkpoint_last", None)
-                and names == getattr(w, "_room_checkpoint_names_last", ())):
-            uploads = getattr(getattr(getattr(w, "_portal", None), "server", None), "uploads", None)
-            confirm = getattr(uploads, "confirm_queue_checkpoint", None)
-            if callable(confirm):
-                confirm()
-            return
-        if not items and not checkpoint.exists():
-            return
-        try:
-            room_checkpoint.write_checkpoint(checkpoint, items, display_names=dict(names))
-        except (OSError, ValueError) as exc:
-            if not getattr(w, "_room_checkpoint_error_shown", False):
-                w._room_checkpoint_error_shown = True
-                w.toast("Shared room recovery could not be saved", error=True)
-                w._console(f"Room queue checkpoint failed: {exc}")
-            return
-        w._room_checkpoint_last = items
-        w._room_checkpoint_names_last = names
-        uploads = getattr(getattr(getattr(w, "_portal", None), "server", None), "uploads", None)
-        confirm = getattr(uploads, "confirm_queue_checkpoint", None)
-        if callable(confirm):
-            confirm()
+        queue_core.save_checkpoint(w, ROOM_CHECKPOINT_FILE)
 
 
     def _refresh_queue_visibility(self) -> None:
@@ -457,4 +380,4 @@ class QueueController:
         return controller
 
 
-QUEUE_CONTROLLER_METHODS = ('add_files', '_files_chosen', '_file_chosen', 'open_paths', 'open_video', 'open_recent', '_add_recent', '_clear_recents', 'clear_queue', '_enqueue', '_remove_queue', '_rebuild_queue', '_save_room_checkpoint', '_refresh_queue_visibility', '_on_queue_search', '_on_queue_bulk_selection_changed', '_refresh_bulk_queue_remove', '_remove_selected_queue_items', '_on_queue_selected', '_on_queue_activated', '_submit_queue', '_pin_upload_paths', '_release_upload_pins')
+QUEUE_CONTROLLER_METHODS = ('add_files', '_files_chosen', '_file_chosen', 'open_paths', 'open_video', 'open_recent', '_add_recent', '_clear_recents', 'clear_queue', '_queue_ports', '_enqueue', '_remove_queue', '_rebuild_queue', '_save_room_checkpoint', '_refresh_queue_visibility', '_on_queue_search', '_on_queue_bulk_selection_changed', '_refresh_bulk_queue_remove', '_remove_selected_queue_items', '_on_queue_selected', '_on_queue_activated', '_submit_queue', '_pin_upload_paths', '_release_upload_pins')
