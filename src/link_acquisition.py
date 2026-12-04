@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 from collections import OrderedDict
 from dataclasses import dataclass, field
+import find_query
 import guest_messages
 import hashlib
 import json
@@ -473,11 +474,11 @@ def archive_candidates(raw: bytes, query: str) -> list[dict]:
                             _archive_field(row.get("description"), 1024)))
         title_terms = set(title_phrase.split())
         context_terms = set(re.findall(r"[^\W_]+", context.casefold()))
-        overlap = len(terms & (title_terms | context_terms))
+        overlap = find_query.count_matches(terms, title_terms | context_terms)
         if not overlap:
             continue
         exact = int(bool(phrase) and title_phrase == phrase)
-        title_overlap = len(terms & title_terms)
+        title_overlap = find_query.count_matches(terms, title_terms)
         kind = {"movies": "film", "audio": "music"}.get(_archive_field(row.get("mediatype"), 16), "unknown")
         downloads = row.get("downloads")
         downloads = downloads if type(downloads) is int and 0 <= downloads <= 10**12 else 0
@@ -600,7 +601,7 @@ def _archive_search_results(launcher: str, curl: str, text: str, cancelled,
     if not terms:
         return []
     fields = ("title", "creator", "subject", "description")
-    clauses = ["(" + " OR ".join(f'{field}:"{term}"' for field in fields) + ")"
+    clauses = ["(" + " OR ".join(find_query.archive_clause(field, term) for field in fields) + ")"
                for term in terms]
     query = ('format:"Archive BitTorrent" AND mediatype:(movies OR audio) '
              'AND licenseurl:* AND ' + " AND ".join(clauses))
