@@ -112,3 +112,16 @@ def test_registered_service_prevents_older_updater_dispatch(world, monkeypatch):
     monkeypatch.setattr(auto_update, "dispatch_managed_timer",
                         lambda _: pytest.fail("must not dispatch old managed updater"))
     assert auto_update.main(["--run", "--installed", str(root)]) == 0
+
+
+def test_partial_registration_recovery_requires_positive_absence(world):
+    root, config, _, _ = world
+    marker = root / install_location.BOOT_SERVICE_MARKER
+    marker.write_bytes(boot_service.MARKER)
+    with pytest.raises(OSError, match="keeping maintenance fence"):
+        boot_service.disable(root, config=config, run=lambda *a, **kw:
+                             SimpleNamespace(stdout="LoadState=loaded\nActiveState=active\n"))
+    assert marker.is_file()
+    boot_service.disable(root, config=config, run=lambda *a, **kw:
+                         SimpleNamespace(stdout="LoadState=not-found\nActiveState=inactive\n"))
+    assert not marker.exists()
