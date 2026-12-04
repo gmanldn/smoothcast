@@ -204,6 +204,8 @@ class HeadlessOwner(ReceiverStatusMixin):
             return {"accepted": True, "command": "play"}
         self._send("release")  # never leave ownership held for media that did not start
         _record("cast_failed")
+        self.last_error = "The receiver did not accept the media."
+        self._offer_recovery(port, media)
         return _refuse("receiver_rejected", "play")
 
     def _finish_load(self, port: ReceiverPort, media: str) -> None:
@@ -218,3 +220,4 @@ class HeadlessOwner(ReceiverStatusMixin):
         if not ok and state["owner"] == OWNER_ID and state["item"] == media:
             self.last_error = "The receiver did not accept the media."
             self._send("release")
+            self._load_failed(port, media)
