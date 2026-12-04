@@ -177,6 +177,7 @@ def test_find_open_torrents_are_explicit_and_use_existing_acquisition():
     assert 'id="magnetSearch" type="button" aria-describedby=' in html
     assert 'input.addEventListener("sc-youtube-miss",fallback)' in html
     assert 'input.addEventListener("sc-local-miss",()=>request(true))' in html
+    assert 'input.addEventListener("sc-local-hit",fallback)' in html
     assert 'sc_magnet_fallback' in html
     assert 'post("/api/search/magnets",{q:job.q})' in html
     assert 'url:"magnet:?xt=urn:btih:"+result.id' in html
@@ -198,14 +199,16 @@ let kind="",availableOnly=false,live=true,external=false;
 let lastRequested=null,lastAutomatic=null;
 const auto={checked:false},linkCapabilities={magnet_search:true};
 const current=()=>live&&csrf===session;
-const input={value:typed,dispatchEvent(e){assert.equal(e.type,"sc-local-miss");events++;fallback()}};
+const input={value:typed,dispatchEvent(e){assert.ok(["sc-local-miss","sc-local-hit"].includes(e.type));events++;fallback()}};
 function request(){requests++;lastRequested=input.value.trim()}
 """
     checks = r"""
 complete();assert.equal(events,0);
 localReceived=true;complete();assert.equal(events,0);assert.equal(requests,0);
 external=true;complete();assert.equal(events,1);assert.equal(requests,0);
-auto.checked=true;localHit=true;complete();assert.equal(requests,0);
+auto.checked=false;localHit=true;complete();assert.equal(requests,0);
+auto.checked=true;complete();assert.equal(requests,1);
+lastRequested=null;lastAutomatic=null;requests=0;
 localHit=false;complete();complete();assert.equal(requests,1);
 lastRequested=null;lastAutomatic=null;typed="artist:local";input.value=typed;
 complete();assert.equal(requests,1);
