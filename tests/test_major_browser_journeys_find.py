@@ -7,6 +7,8 @@ fixture, so no catalogue, peer, tracker or download is ever contacted. Run throu
 """
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from browser_journeys import OPT_IN, SKIP_REASON, Guest, Room, chromium
@@ -190,6 +192,99 @@ def test_find_kind_chips_filter_loaded_torrent_groups_without_a_new_query():
             status.filter(has_text="3 of 6 open torrents match this filter").wait_for(timeout=8000)
             assert _visible_heads(page) == ["Films (3)"]
             assert provider.queries == ["sherlock homes", "sherlock homes"]
+            assert room.app.queue == [], "searching must not edit Up Next"
+            ann.assert_clean()
+    finally:
+        room.close()
+
+
+class SlowFixtureProvider(FixtureProvider):
+    """Serves ``rows`` (mutable), and holds a reply until ``release`` is set when ``hold`` is on."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        import threading
+        self.rows = [dict(row) for row in FIXTURE]
+        self.hold = False
+        self.release = threading.Event()
+
+    def search_magnets(self, value, cancelled) -> list[dict]:
+        self.queries.append(value)
+        if self.hold:
+            assert self.release.wait(10), "test never released the provider"
+        return [dict(row) for row in self.rows]
+
+
+def test_repeat_search_updates_seed_counts_in_place_without_losing_focus_or_state():
+    room = Room([])
+    provider = SlowFixtureProvider()
+    room.server.link_readiness_provider = provider
+    room.server.library_search_stream = lambda text, limit: iter(
+        [("results", {"groups": [], "pending_origins": []}), ("done", {})])
+    try:
+        with chromium() as browser:
+            ann = Guest(browser, room, "Ann", (390, 844))
+            ann.page.evaluate("localStorage.setItem('sc_magnet_fallback','0')")
+            ann.open("findPanel")
+            page = ann.page
+            page.locator("#findInput").fill("sherlock homes")
+            _search(ann)
+            films = page.locator("#magnetResults ul[aria-label='Films'] .queue-item strong")
+            assert films.all_inner_texts() == ["Sherlock Holmes film, 100 seeds",
+                                               "Sherlock Holmes film, zero seeds",
+                                               "Sherlock Holmes film, unknown seeds"]
+            _group(page, "Music").locator("summary").click()  # collapsed by the user
+            page.locator("#findChips button[data-kind='film']").click()  # filtered by the user
+            assert _visible_heads(page) == ["Films (3)"]
+            page.evaluate("document.querySelector('#magnetResults .find-group[data-kind=film]')"
+                          ".dataset.probe = 'same-node'")
+
+            # New measurements arrive: the zero-seed film now leads, the 100-seed one drops.
+            for row in provider.rows:
+                if row["id"] == f"{6:040x}":
+                    row["seeders"] = 250
+                if row["id"] == f"{4:040x}":
+                    row["seeders"] = 3
+            provider.hold = True
+            page.locator("#magnetSearch").click()
+            assert page.locator("#magnetResults .queue-item").count() == 6, \
+                "results stay visible while counts refresh"
+            zero_copy = page.locator("#magnetResults .queue-item").filter(
+                has_text="zero seeds").get_by_role("button", name="Copy magnet")
+            zero_copy.focus()
+            page.evaluate("document.activeElement.dataset.probe = 'focused'")
+            provider.release.set()
+            page.locator("#magnetResults .queue-item").filter(has_text="zero seeds") \
+                .get_by_text("250 seeds").wait_for(timeout=8000)
+
+            assert provider.queries == ["sherlock homes", "sherlock homes"]
+            assert films.all_inner_texts() == ["Sherlock Holmes film, zero seeds",
+                                               "Sherlock Holmes film, 100 seeds",
+                                               "Sherlock Holmes film, unknown seeds"], \
+                "rows re-rank by the fresh counts"
+            assert page.locator("#magnetResults .queue-item").filter(
+                has_text="film, 100 seeds").get_by_text("3 seeds").is_visible()
+            assert page.evaluate("document.activeElement.dataset.probe") == "focused", \
+                "the focused control survives a count update"
+            assert page.evaluate("document.querySelector('#magnetResults .find-group[data-kind=film]')"
+                                 ".dataset.probe") == "same-node", "groups update in place, not re-render"
+            assert _visible_heads(page) == ["Films (3)"], "the kind filter survives a count update"
+            assert _group(page, "Music").evaluate("el => el.open") is False, \
+                "collapse state survives a count update"
+            page.locator("#magnetSearchStatus").filter(
+                has_text="3 of 6 open torrents match this filter").wait_for(timeout=8000)
+
+            # The kept row's buttons still work after the update.
+            page.keyboard.press("Enter")
+            page.locator("#magnetSearchStatus").filter(
+                has_text=re.compile("Magnet copied|Select and copy the magnet link")).wait_for(timeout=8000)
+            # A new query is a new result set: rows are rebuilt, not merged.
+            provider.hold = False
+            page.locator("#findInput").fill("sherlock holmes")
+            page.locator("#magnetSearch").click()
+            page.locator("#magnetSearchStatus").filter(has_text="open torrents").wait_for(timeout=8000)
+            assert page.evaluate("document.querySelector('#magnetResults .find-group[data-kind=film]')"
+                                 ".dataset.probe") is None
             assert room.app.queue == [], "searching must not edit Up Next"
             ann.assert_clean()
     finally:
