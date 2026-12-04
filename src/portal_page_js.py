@@ -3086,8 +3086,12 @@ function syncMediaSession(s){
     status=$("magnetSearchStatus"),out=$("magnetResults"),consent=$("magnetAuthorised");
   if(!input||!button||!auto||!panel||!status||!out||!consent)return;
   let generation=0,busy=false,pending=null,lastAutomatic=null,lastRequested=null;
+  // #2070: rows keyed by validated infohash, so a repeat search for the shown query
+  // updates seed counts in place (focus, collapse and filter survive) instead of re-rendering.
+  const rows=new Map(),groupItems=new Map();let shownQuery="";
+  function forget(){rows.clear();groupItems.clear();shownQuery="";out.replaceChildren()}
   function invalidate(){
-    generation++;pending=null;lastAutomatic=null;lastRequested=null;panel.hidden=true;out.replaceChildren();consent.checked=false;
+    generation++;pending=null;lastAutomatic=null;lastRequested=null;panel.hidden=true;forget();consent.checked=false;
   }
   try{auto.checked=localStorage.getItem("sc_magnet_fallback")!=="0"}catch(_){}
   function fallback(){
@@ -3102,7 +3106,8 @@ function syncMediaSession(s){
     if(!linkCapabilities.magnet_search){panel.hidden=false;status.textContent=$("magnetAvailability").textContent;return}
     if(q.length<3){panel.hidden=false;status.textContent="Enter at least three characters.";input.focus();return}
     lastRequested=q;pending={q,session,generation:++generation};
-    out.replaceChildren();consent.checked=false;panel.hidden=false;
+    if(q!==shownQuery)forget();
+    consent.checked=false;panel.hidden=false;
     status.textContent=busy?"Waiting for the previous search…":"Searching open torrents…";
     void drain();
   }
@@ -3119,6 +3124,50 @@ function syncMediaSession(s){
     else if(total&&lastStatus)status.textContent=lastStatus;
   }
   input.addEventListener("sc-find-kind",event=>{kindFilter=typeof event.detail==="string"?event.detail:"";applyKind()});
+  function metaText(result){
+    const downloads=Number.isSafeInteger(result.downloads)?result.downloads.toLocaleString()+" Archive downloads":"";
+    return [result.source||"Internet Archive",result.creator||"",downloads,(Number.isSafeInteger(result.seeders)&&result.seeders_observed_at?result.seeders+" seeds":"Seeds not measured"),Number.isFinite(result.size)?(result.size/1048576).toFixed(0)+" MiB":""].filter(Boolean).join(" · ");
+  }
+  // A row stays live while it is still the shown row for this hash and session, so its
+  // buttons keep working across in-place count updates and die when the query changes.
+  function makeRow(result,session){
+    const entry={kind:groupKind(result)},alive=()=>rows.get(result.id)===entry&&csrf===session;
+    const row=document.createElement("li");row.className="queue-item";
+    const info=document.createElement("div"),title=document.createElement("strong"),meta=document.createElement("div");
+    title.textContent=result.title||"Open media";meta.className="muted";
+    meta.textContent=metaText(result);
+    info.append(title,meta);
+    const source=document.createElement("a");
+    if(typeof result.archive_id==="string"&&/^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$/.test(result.archive_id)){
+      source.href="https://archive.org/details/"+encodeURIComponent(result.archive_id);source.target="_blank";source.rel="noopener noreferrer";source.textContent="Check source and licence";info.append(source);
+    }else if(result.source==="WebTorrent · Blender Foundation"){
+      source.href="https://webtorrent.io/free-torrents";source.target="_blank";source.rel="noopener noreferrer";source.textContent="Check source and licence";info.append(source);
+    }
+    const add=document.createElement("button");add.type="button";add.className="tiny";add.textContent="Add to queue";
+    const actions=document.createElement("div");actions.className="queue-actions";actions.append(add);
+    const copy=document.createElement("button");copy.type="button";copy.className="tiny secondary";copy.textContent="Copy magnet";
+    const link=document.createElement("input");link.type="text";link.readOnly=true;link.hidden=true;link.value="magnet:?xt=urn:btih:"+result.id;link.setAttribute("aria-label","Canonical magnet link");
+    copy.addEventListener("click",async()=>{
+      if(!alive())return;
+      try{if(!navigator.clipboard)throw Error("Clipboard unavailable");await navigator.clipboard.writeText(link.value);if(alive())status.textContent="Magnet copied."}
+      catch(_){if(alive()){link.hidden=false;link.focus();link.select();status.textContent="Select and copy the magnet link."}}
+    });
+    actions.append(copy);info.append(link);
+    const request_id="magnet-"+Date.now()+"-"+Math.random().toString(36).slice(2);
+    add.addEventListener("click",async()=>{
+      if(add.disabled||!alive())return;
+      if(!linkCapabilities.magnet||linkStorageAvailable===false){status.textContent="No eligible download worker or storage.";return}
+      if(!consent.checked){status.textContent="Confirm you have permission to download this media.";consent.focus();return}
+      add.disabled=true;add.textContent="Submitting…";
+      try{
+        const receipt=await post("/api/link-jobs",{url:"magnet:?xt=urn:btih:"+result.id,request_id,authorised:true});
+        if(alive()){add.textContent="Download requested";status.textContent=receipt.message||"Download requested; follow Queue."}
+        void refresh();
+      }catch(err){if(alive()){status.textContent=err.message;add.disabled=false;add.textContent="Retry download"}}
+    });
+    row.append(info,actions);entry.row=row;entry.meta=meta;entry.title=title;return entry;
+  }
+  const groupKind=result=>["book","film","music","show"].includes(result.kind)?result.kind:"other";
   async function drain(){
     if(busy||!pending)return;
     const job=pending;pending=null;busy=true;
@@ -3130,54 +3179,41 @@ function syncMediaSession(s){
       if(!current())return;
       const seedRank=r=>Number.isSafeInteger(r.seeders)&&r.seeders>=0&&r.seeders_observed_at?r.seeders:-1;
       const results=(Array.isArray(response.results)?response.results.slice(0,8):[]).map((r,i)=>[r,i]).sort((a,b)=>(a[0]&&b[0]?seedRank(b[0])-seedRank(a[0]):0)||a[1]-b[1]).map(x=>x[0]);
-      const groups={book:[],film:[],music:[],show:[],other:[]};
+      const active=document.activeElement,hadFocus=Boolean(active&&out.contains(active));
+      if(job.q!==shownQuery)forget();
+      shownQuery=job.q;
+      const groups={book:[],film:[],music:[],show:[],other:[]},seen=new Set();
       for(const result of results){
-        if(!result||typeof result.id!=="string"||!/^[a-f0-9]{40}$/.test(result.id))continue;
-        const row=document.createElement("li");row.className="queue-item";
-        const info=document.createElement("div"),title=document.createElement("strong"),meta=document.createElement("div");
-        title.textContent=result.title||"Open media";meta.className="muted";
-        const downloads=Number.isSafeInteger(result.downloads)?result.downloads.toLocaleString()+" Archive downloads":"";
-        meta.textContent=[result.source||"Internet Archive",result.creator||"",downloads,(Number.isSafeInteger(result.seeders)&&result.seeders_observed_at?result.seeders+" seeds":"Seeds not measured"),Number.isFinite(result.size)?(result.size/1048576).toFixed(0)+" MiB":""].filter(Boolean).join(" · ");
-        info.append(title,meta);
-        const source=document.createElement("a");
-        if(typeof result.archive_id==="string"&&/^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$/.test(result.archive_id)){
-          source.href="https://archive.org/details/"+encodeURIComponent(result.archive_id);source.target="_blank";source.rel="noopener noreferrer";source.textContent="Check source and licence";info.append(source);
-        }else if(result.source==="WebTorrent · Blender Foundation"){
-          source.href="https://webtorrent.io/free-torrents";source.target="_blank";source.rel="noopener noreferrer";source.textContent="Check source and licence";info.append(source);
-        }
-        const add=document.createElement("button");add.type="button";add.className="tiny";add.textContent="Add to queue";
-        const actions=document.createElement("div");actions.className="queue-actions";actions.append(add);
-        const copy=document.createElement("button");copy.type="button";copy.className="tiny secondary";copy.textContent="Copy magnet";
-        const link=document.createElement("input");link.type="text";link.readOnly=true;link.hidden=true;link.value="magnet:?xt=urn:btih:"+result.id;link.setAttribute("aria-label","Canonical magnet link");
-        copy.addEventListener("click",async()=>{
-          if(!current())return;
-          try{if(!navigator.clipboard)throw Error("Clipboard unavailable");await navigator.clipboard.writeText(link.value);if(current())status.textContent="Magnet copied."}
-          catch(_){if(current()){link.hidden=false;link.focus();link.select();status.textContent="Select and copy the magnet link."}}
-        });
-        actions.append(copy);info.append(link);
-        const request_id="magnet-"+Date.now()+"-"+Math.random().toString(36).slice(2);
-        add.addEventListener("click",async()=>{
-          if(add.disabled||!current())return;
-          if(!linkCapabilities.magnet||linkStorageAvailable===false){status.textContent="No eligible download worker or storage.";return}
-          if(!consent.checked){status.textContent="Confirm you have permission to download this media.";consent.focus();return}
-          add.disabled=true;add.textContent="Submitting…";
-          try{
-            const receipt=await post("/api/link-jobs",{url:"magnet:?xt=urn:btih:"+result.id,request_id,authorised:true});
-            if(current()){add.textContent="Download requested";status.textContent=receipt.message||"Download requested; follow Queue."}
-            void refresh();
-          }catch(err){if(current()){status.textContent=err.message;add.disabled=false;add.textContent="Retry download"}}
-        });
-        row.append(info,actions);(groups[result.kind]||groups.other).push(row);
+        if(!result||typeof result.id!=="string"||!/^[a-f0-9]{40}$/.test(result.id)||seen.has(result.id))continue;
+        seen.add(result.id);
+        let entry=rows.get(result.id);
+        if(entry&&entry.kind!==groupKind(result)){entry.row.remove();entry=null}
+        if(entry){entry.meta.textContent=metaText(result);entry.title.textContent=result.title||"Open media"}
+        else{entry=makeRow(result,job.session);rows.set(result.id,entry)}
+        groups[entry.kind].push(entry.row);
       }
+      for(const [id,entry] of rows)if(!seen.has(id)){entry.row.remove();rows.delete(id)}
       const heads={book:"Books",film:"Films",music:"Music",show:"TV Shows",other:"Other"};
+      const order=[];
       for(const kind of Object.keys(groups)){
-        const rows=groups[kind];if(!rows.length)continue;
-        const item=document.createElement("li"),box=document.createElement("details"),head=document.createElement("summary"),list=document.createElement("ul");
-        item.className="find-group";item.dataset.kind=kind;box.open=groupOpen[kind]!==false;list.className="find-list";list.setAttribute("aria-label",heads[kind]);
-        head.className="find-group-head";head.textContent=heads[kind]+" ("+rows.length+")";
-        box.addEventListener("toggle",()=>{groupOpen[kind]=box.open});
-        list.append(...rows);box.append(head,list);item.append(box);out.append(item);
+        const kindRows=groups[kind];let group=groupItems.get(kind);
+        if(!kindRows.length){if(group){group.item.remove();groupItems.delete(kind)}continue}
+        if(!group){
+          const item=document.createElement("li"),box=document.createElement("details"),head=document.createElement("summary"),list=document.createElement("ul");
+          item.className="find-group";item.dataset.kind=kind;box.open=groupOpen[kind]!==false;list.className="find-list";list.setAttribute("aria-label",heads[kind]);
+          head.className="find-group-head";
+          box.addEventListener("toggle",()=>{groupOpen[kind]=box.open});
+          box.append(head,list);item.append(box);group={item,head,list};groupItems.set(kind,group);
+        }
+        const label=heads[kind]+" ("+kindRows.length+")";if(group.head.textContent!==label)group.head.textContent=label;
+        // Move nodes only when the seed order really changed; moving a focused node blurs it.
+        const now=group.list.children;
+        if(now.length!==kindRows.length||kindRows.some((row,n)=>now[n]!==row))group.list.append(...kindRows);
+        order.push(group.item);
       }
+      const placed=out.children;
+      if(placed.length!==order.length||order.some((item,n)=>placed[n]!==item))out.append(...order);
+      if(hadFocus&&active.isConnected&&document.activeElement!==active)active.focus({preventScroll:true});
       const shown=out.querySelectorAll(".queue-item").length;
       status.textContent=lastStatus=shown?shown+" compatible open torrents. Check the licence and "+(linkCapabilities.magnet?"choose a download or copy a magnet.":"copy a magnet; no qualified download worker available."):"No compatible openly licensed torrents found.";
       applyKind();
