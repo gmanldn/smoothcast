@@ -184,7 +184,19 @@ required) in the runtime dir after the portal binds, persists `portal_port`, and
 live-build and activation receipts the updater waits for. `portal_environment` derives bind
 address, port and `house_pin_enabled` from the profile; `start`/`attach` are the launcher side.
 BLOCKER for the default flip: the daemon has no receiver discovery or selection (only
-`SMOOTHCAST_RECEIVER`), and `LocalApiServer` needs `os.getuid`/AF_UNIX (no Windows).
+`SMOOTHCAST_RECEIVER`).
+
+## Windows daemon (#3249)
+
+`src/ipc_platform.py` is the one module that splits by OS (Linux/macOS unchanged: Unix socket,
+0700/0600, SO_PEERCRED, `flock`). On Windows the endpoint file (`%LOCALAPPDATA%\...\runtime\core.sock`)
+holds `{port, token, pid}` for a 127.0.0.1-only TCP listener; the client sends the token first;
+singleton is `msvcrt.locking`; pid liveness is `OpenProcess` (never `os.kill(pid, 0)`, which
+terminates the process there). UNVERIFIED on a real Windows 10/11 host (tests fake `msvcrt`,
+`kernel32` and delete `getuid`; the loopback transport is real). Known gaps: the profile ACL
+(not an explicit DACL) is the privacy boundary; the daemon is spawned `DETACHED_PROCESS`, so
+`terminate()` is a hard kill with no state save (no graceful stop yet); macOS peer credentials
+and Windows MPRIS/`ps` discovery in `setup/launch.py` (`ps -U getuid`) belong to other tickets.
 
 ## Open parity evidence before step 5
 
