@@ -94,9 +94,46 @@ def test_socket_path_unchanged_by_the_move():
     assert str(long).startswith("/tmp/smoothcast-")
 
 
-def test_gtk_start_path_calls_arbitration_before_the_app():
-    text = (Path(__file__).resolve().parents[1] / "src" / "cast_control.py").read_text("utf-8")
-    assert text.index("owner_arbitration.claim_gtk()") < text.index("app = CastControlApp(")
+def _gtk_launch(monkeypatch, claimed: bool) -> tuple[int, list[str]]:
+    """Run ``cast_control.main`` with a fake app and arbitration; return its status and
+    the order in which the owner claim and the app construction happened."""
+    import types
+    cast_control = pytest.importorskip("cast_control")
+    events: list[str] = []
+
+    def claim_gtk() -> bool:
+        events.append("claim")
+        return claimed
+
+    class App:
+        fatal = False
+
+        def __init__(self, **_kw):
+            events.append("app")
+
+        def run(self, _argv):
+            return 0
+
+    runtime = types.SimpleNamespace(scope=lambda **kw: None, submit=lambda *a: None)
+    monkeypatch.delenv("SMOOTHCAST_TEST_CONTEXT", raising=False)
+    monkeypatch.setattr(sys, "argv", ["cast_control.py"])
+    monkeypatch.setattr(cast_control.demo_mode, "active", lambda: False)
+    monkeypatch.setattr(cast_control.owner_arbitration, "claim_gtk", claim_gtk)
+    monkeypatch.setattr(cast_control.task_runtime, "shared", lambda: runtime)
+    monkeypatch.setattr(cast_control, "CastControlApp", App)
+    return cast_control.main(), events
+
+
+def test_gtk_start_path_refuses_before_building_the_app_while_another_owner_is_live(
+        monkeypatch, capsys):
+    status, events = _gtk_launch(monkeypatch, claimed=False)
+    assert status == 3 and events == ["claim"]  # the app is never constructed
+    assert oa.REFUSE_GTK in capsys.readouterr().err
+
+
+def test_gtk_start_path_claims_ownership_before_the_app_is_built(monkeypatch):
+    status, events = _gtk_launch(monkeypatch, claimed=True)
+    assert status == 0 and events == ["claim", "app"]
 
 
 # -- per-profile owner lock: an owner in another runtime dir, same profile ------------------
