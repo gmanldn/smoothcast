@@ -97,3 +97,24 @@ def test_a_gtk_primary_beside_the_daemon_endpoint_is_not_mistaken_for_it():
         assert launch._only_the_daemon([5, 6]) is False
     with mock.patch.object(launch, "_daemon_endpoint", return_value=None):
         assert launch._only_the_daemon([5]) is False
+
+
+def test_windows_without_psutil_still_finds_the_daemon_through_its_endpoint():
+    endpoint = {"pid": 31, "url": "http://h:1/"}
+    with mock.patch.object(launch, "_portable_processes", return_value=[]), \
+         mock.patch.object(launch, "_daemon_endpoint", return_value=endpoint), \
+         mock.patch.object(launch.sys, "platform", "win32"), \
+         mock.patch.object(launch.os, "getpid", return_value=999):
+        assert launch.gui_instances(NO_PROC, all_installations=True) == [31]
+        assert launch.gui_instances(NO_PROC) == []   # a target probe never guesses
+    with mock.patch.object(launch, "_portable_processes", return_value=[]), \
+         mock.patch.object(launch, "_daemon_endpoint", return_value=None), \
+         mock.patch.object(launch.sys, "platform", "win32"):
+        assert launch.gui_instances(NO_PROC, all_installations=True) == []
+
+
+def test_macos_listing_failure_never_invents_an_instance():
+    with mock.patch.object(launch, "_portable_processes", return_value=[]), \
+         mock.patch.object(launch, "_daemon_endpoint", side_effect=AssertionError("not consulted")), \
+         mock.patch.object(launch.sys, "platform", "darwin"):
+        assert launch.gui_instances(NO_PROC, all_installations=True) == []
