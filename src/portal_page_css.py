@@ -43,6 +43,14 @@ main{max-width:1120px;padding:clamp(12px,3vw,28px)}
 #login .steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--sc-space-sm);padding:0;margin:var(--sc-space-xl) 0;list-style:none}
 #login .steps li{background:var(--input);border:1px solid var(--line);border-radius:var(--sc-radius-sm);padding:var(--sc-space-md);min-width:0;font-size:.88rem}
 .steps strong{display:block;margin-bottom:var(--sc-space-xs);color:var(--text)}
+.get-started-steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--sc-space-sm);padding:0;margin:var(--sc-space-md) 0;list-style:none}
+.get-started-steps li{display:flex;flex-direction:column;gap:var(--sc-space-xs);background:var(--input);border:1px solid var(--line);border-radius:var(--sc-radius-sm);padding:var(--sc-space-md);min-width:0;font-size:.88rem}
+.get-started-steps li[data-done="1"]{border-color:var(--accent)}
+.get-started-state{font-weight:700;font-size:.78rem;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
+.get-started-steps li[data-done="1"] .get-started-state{color:var(--accent)}
+.get-started-links{display:flex;flex-wrap:wrap;gap:var(--sc-space-sm);margin-top:auto}
+#getStarted .actions{display:flex;justify-content:flex-end}
+#getStarted .actions button{width:auto}
 .field-hint,.section-desc{font-size:.88rem;line-height:1.5;color:var(--muted);margin:0 0 var(--sc-space-md)}
 .field-hint{margin:6px 0}
 #activityLog{list-style:none;margin:6px 0;padding:6px 10px;max-height:7.5em;overflow-y:auto;font:12px/1.5 ui-monospace,monospace;border:1px solid rgba(128,128,128,.35);border-radius:var(--sc-radius-sm)}#activityLog:empty{display:none}#activityLog li[data-level="warn"]{color:var(--warn)}#activityLog li[data-level="error"]{color:var(--danger)}#activityLog li[data-level="ok"]{color:var(--ok)}#recoveryBanner{margin:var(--sc-space-sm) 0;padding:10px var(--sc-space-md);border-radius:var(--sc-radius-sm);border:1px solid currentColor;font-weight:600}
@@ -198,6 +206,7 @@ main{max-width:1120px;padding:clamp(12px,3vw,28px)}
 }
 @media(max-width:560px){
   #login .steps{grid-template-columns:1fr}
+  .get-started-steps{grid-template-columns:1fr}
   #login .steps li{padding:9px var(--sc-space-md)}
   .site-mark{width:42px;height:42px}
   .welcome{padding:14px}

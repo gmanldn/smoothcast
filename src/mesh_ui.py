@@ -285,7 +285,7 @@ def refresh(window: object) -> None:
         return
     if getattr(window, "_mesh_ui_flight", None) is not None:
         return
-    from cast_widgets import Async
+    from ui_async import Async
     import time
 
     token = object()

@@ -3253,6 +3253,8 @@ function syncMediaSession(s){
     const inst=d.install;
     if(line&&inst&&inst.available&&inst.restart_needed){line.hidden=false;line.dataset.tone=inst.tone||"";line.textContent=inst.headline+(inst.detail?" — "+inst.detail:"")}
     else if(line&&inst&&inst.available&&(inst.tone==="warn")&&(!h||h.state==="idle"||h.state==="current")){line.hidden=false;line.dataset.tone="warn";line.textContent=inst.headline+(inst.detail?" — "+inst.detail:"")}
+    // Old code still loaded outranks a remote candidate, as on the desktop (#3394).
+    const rt=d.runtime;if(line&&rt&&rt.stale&&typeof rt.headline==="string"){line.hidden=false;line.dataset.tone="warn";line.textContent=rt.headline+(typeof rt.detail==="string"&&rt.detail?" — "+rt.detail:"")}
     btn.title=d.message||"";
     delete btn.dataset.updateAction;
     if(!d.can_start&&line&&d.state==="available")line.textContent+=" — Open the browser on the SmoothCast computer to install.";
@@ -3367,3 +3369,7 @@ function syncMediaSession(s){
 import portal_music_folder  # noqa: E402
 
 JS += portal_music_folder.SCRIPT  # folder import with order review (#3063)
+
+import portal_first_run  # noqa: E402
+
+JS += portal_first_run.SCRIPT  # first-run Get started card (#2007, #211)

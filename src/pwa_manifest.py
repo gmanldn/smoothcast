@@ -18,10 +18,11 @@ def manifest(name: str = "SmoothCast Remote", start_url: str = "/") -> str:
     if not start_url.startswith("/") or start_url.startswith("//") or "?" in start_url or "#" in start_url:
         start_url = "/"                      # relative, no tokens or room secrets in the URL
     return json.dumps({
-        "name": name[:45], "short_name": "SmoothCast", "start_url": start_url, "scope": "/",
-        "display": "standalone", "background_color": "#101418", "theme_color": "#101418",
-        "icons": [{"src": "/static/icon-192.png", "sizes": "192x192", "type": "image/png"},
-                  {"src": "/static/icon-512.png", "sizes": "512x512", "type": "image/png"}]}, sort_keys=True)
+        "id": "/", "name": name[:45], "short_name": "SmoothCast", "start_url": start_url, "scope": "/",
+        "description": "Control SmoothCast playback, the shared queue and your TVs and speakers.",
+        "lang": "en", "categories": ["entertainment", "multimedia"], "display": "standalone", "background_color": "#101418", "theme_color": "#101418",
+        "icons": [{"src": f"/static/icon-{n}.png", "sizes": f"{n}x{n}", "type": "image/png", "purpose": purpose}
+                  for purpose in ("any", "maskable") for n in (192, 512)]}, sort_keys=True)
 
 
 def cacheable(path: str, method: str = "GET") -> bool:

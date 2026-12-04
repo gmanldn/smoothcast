@@ -60,10 +60,11 @@ def read_endpoint(path: Path | None = None) -> dict | None:
     """The published ``{pid, url[, pin]}``, or None when missing, malformed or stale."""
     target = path or endpoint_path()
     try:
+        ipc_platform.check_private_dir(target.parent, ipc_platform.current_user())
         with target.open("rb") as stream:
             raw = stream.read(MAX_ENDPOINT_BYTES + 1)
         data = json.loads(raw) if len(raw) <= MAX_ENDPOINT_BYTES else None
-    except (OSError, ValueError):
+    except (OSError, ValueError):  # includes PermissionError: an endpoint we cannot trust
         return None
     if not isinstance(data, dict):
         return None
