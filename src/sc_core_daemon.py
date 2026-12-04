@@ -54,6 +54,26 @@ def make_handler(core: sc_core.ScCore, owner: headless_owner.HeadlessOwner | Non
     return handle
 
 
+def start_mpris(portal_host: headless_portal.HostedPortal) -> object | None:
+    """Publish MPRIS2 over the portal's status and owner path; None when unavailable.
+
+    Commands take the portal's own serialized owner scheduler, so media keys and
+    the web room cannot race. ``mpris_service.start`` logs once and returns None
+    without dbus-fast or a session bus; any fault here is non-fatal.
+    """
+    import mpris_service  # deferred: pulls asyncio, which must not delay the socket
+
+    host = portal_host.host
+    send = host.dispatch(portal_host.scheduler)
+    try:
+        return mpris_service.start(mpris_service.Ports(
+            state=mpris_service.StatusState(lambda: host._portal_status.read()),
+            commands=mpris_service.PortalCommands(send)))
+    except Exception as exc:  # noqa: BLE001 - media keys are optional, never block the daemon
+        print(f"smoothcast core: MPRIS unavailable: {type(exc).__name__}", file=sys.stderr)
+        return None
+
+
 def run(path: Path | None = None, stop: threading.Event | None = None) -> int:
     stop = stop or threading.Event()
     core = sc_core.ScCore(ports=make_ports(stop))
@@ -88,9 +108,13 @@ def run(path: Path | None = None, stop: threading.Event | None = None) -> int:
         except (OSError, ValueError, portal.PortalError) as exc:
             print(f"smoothcast core could not host the portal: {exc}", file=sys.stderr)
             return 1
+        for portal_host in hosted:
+            start_mpris(portal_host)
         core.start()
         stop.wait()
     finally:
+        if "mpris_service" in sys.modules:
+            sys.modules["mpris_service"].stop()
         for portal_host in hosted:
             portal_host.close()
         server.close()
