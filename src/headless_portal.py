@@ -172,9 +172,11 @@ class HostedPortal:
         self.scheduler = portal_dispatch.BoundedOwnerScheduler()
         self.publish = host._publish_portal_status
         self.publish()
+        uploads = portal_uploads.UploadManager(
+            active_playback_path=lambda: host.now_playing)
         self.server, _fallback = portal.bind_room_server(
             address, pin, host.dispatch(self.scheduler),
-            uploads=portal_uploads.UploadManager(), status_snapshot=host._portal_status.read,
+            uploads=uploads, status_snapshot=host._portal_status.read,
             fence=host.fence, pin_required=True)
         self.server.status_peek = host._portal_status.peek
         host._portal = SimpleNamespace(server=self.server)

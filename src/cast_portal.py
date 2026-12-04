@@ -13,6 +13,7 @@ import portal_status_view
 import portal_commands
 import portal_dispatch
 import portal_host_ops
+import portal_uploads
 import portal_service
 import settings
 import peer_discovery_ui
@@ -109,7 +110,10 @@ class PortalController:
                     owner=w._device)
             commands = portal_commands.CommandDispatcher(w._portal_apply_command, fence=fence)
             pin, w._portal_reuse_pin = getattr(w, "_portal_reuse_pin", None), None
+            uploads = portal_uploads.UploadManager(
+                active_playback_path=lambda: w.now_playing)
             w._portal = portal.Portal(address, w._portal_dispatch, pin=pin,
+                                         uploads=uploads,
                                          status_snapshot=snapshot.read,
                                          status_peek=snapshot.peek,
                                          commands=commands, fence=fence,
