@@ -58,5 +58,25 @@ def test_a_failed_start_leaves_no_stale_session(monkeypatch):
     port, log = port_with(monkeypatch, [("one",), ("two", True)])
     assert port.load("a.wav")
     assert port.load("b.wav") is False
-    assert log == [("start", "one"), ("stop", "one", False), ("start", "two")]
+    assert log == [("start", "one"), ("stop", "one", False), ("start", "two"),
+                   ("stop", "two", False)]
     assert port._session is None
+    assert port.wait_loaded(0)
+
+
+def test_failed_initial_start_retires_candidate_without_remote_stop(monkeypatch):
+    port, log = port_with(monkeypatch, [("one", True)])
+    assert port.load("a.wav") is False
+    assert log == [("start", "one"), ("stop", "one", False)]
+    assert port._session is None and port.wait_loaded(0)
+
+
+def test_session_factory_failure_does_not_clean_up_a_nonexistent_candidate(monkeypatch):
+    port, log = port_with(monkeypatch, [])
+
+    def fail():
+        raise OSError("cannot allocate session")
+
+    port._session_factory = fail
+    assert port.load("a.wav") is False
+    assert log == [] and port._session is None and port.wait_loaded(0)

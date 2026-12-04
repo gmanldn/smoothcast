@@ -106,6 +106,7 @@ class CastReceiverPort:
             previous, self._session = self._session, None
         if previous is not None:
             self._stop_session(previous, send_stop=False)
+        session = None
         try:
             session = self._session_factory()
             cfg = self._cfg
@@ -115,6 +116,11 @@ class CastReceiverPort:
                 device_ip=self.host)
         except Exception:  # noqa: BLE001 - any engine failure is a refused LOAD, never a daemon crash
             error_log.log("Headless receiver load failed", exc_info=True, code="cast.backend_failure")
+            # Startup may have created an encoder, HLS server or helper before
+            # raising. Retire that candidate while this LOAD still owns cleanup;
+            # no remote STOP when the receiver's ownership is uncertain.
+            if session is not None:
+                self._stop_session(session, send_stop=False)
             return False
         with self._lock:
             self._session = session
@@ -155,17 +161,22 @@ class CastReceiverPort:
             self._stop_session(session, send_stop=False)
 
     def stop(self) -> bool:
+        if not self.wait_loaded():
+            return False  # never clear a session while its LOAD is still preparing
         with self._lock:
             session, self._session = self._session, None
         if session is not None:
-            self._stop_session(session, send_stop=True)
-        return self._command("stop") or session is not None
+            # Session.stop already sends STOP and returns its actual verdict.
+            # Never issue a second STOP after the receiver may have changed apps.
+            return self._stop_session(session, send_stop=True)
+        return self._command("stop")
 
-    def _stop_session(self, session, *, send_stop: bool) -> None:
+    def _stop_session(self, session, *, send_stop: bool) -> bool:
         try:
-            session.stop(self._device, send_stop=send_stop)
+            return bool(session.stop(self._device, send_stop=send_stop))
         except Exception:  # noqa: BLE001 - cleanup must not mask the operation result
             error_log.log("Headless receiver session stop failed", exc_info=True, code="cast.backend_failure")
+            return False
 
     # -- status view ----------------------------------------------------------
     def duration_for(self, media: str) -> float:
