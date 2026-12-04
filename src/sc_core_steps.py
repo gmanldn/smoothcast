@@ -10,6 +10,7 @@ import sys
 from typing import Any
 
 import daemon_launch
+import headless_lifecycle
 import headless_owner
 import headless_state
 import local_api
@@ -84,14 +85,18 @@ def claim(server: local_api_transport.LocalApiServer, path) -> bool:
 
 
 def shutdown(owner, hosted, server, core, checkpoint) -> None:
-    """Save the queue, drop the endpoint, then stop MPRIS, portals, receiver, API and core."""
-    checkpoint.save()  # before the portal closes: its uploads confirm their pins
+    """Signal exit: stop a live cast and save the queue, then drop the endpoint and stop
+    MPRIS, portals, receiver, API and core."""
+    # lifecycle_core's ordered exit with reason='signal' (owner ruling: SIGTERM/SIGINT stop a
+    # live cast cleanly without asking). It saves the queue while the portal (its upload
+    # pins) is still up.
+    headless_lifecycle.shutdown(owner, save_state=checkpoint.save, stop_core=core.stop)
     daemon_launch.clear_endpoint()
     mpris_service.stop()
     for portal_host in hosted:
         portal_host.close()
+    port = getattr(owner, "_port", None)  # read before detach() drops it
     owner.detach()
-    port = getattr(owner, "_port", None)
     if port is not None and hasattr(port, "close"):
         port.close()
     server.close()
