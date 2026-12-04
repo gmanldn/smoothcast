@@ -126,7 +126,7 @@ def shutdown(owner, *, save_state, stop_core, reason: str = "signal",
             return host
         if not session.accepted:
             return host
-    if not owner._load_idle.is_set():
+    if not owner._load_idle.is_set() or owner._detaching:
         return host
     host.complete = not any(step["abandoned"] or step["error"] for step in host._plan.report()["steps"])
     if not defer_ledger:
