@@ -214,6 +214,8 @@ def select(changed: list[str], root: Path = ROOT, cache_path: Path | None = None
     if trigger:
         return Selection(idx.tests, True, f"fail-closed: {trigger[0]} affects every test")
     if idx.broken:
+        print(f"WARNING: impact_select cannot parse {', '.join(idx.broken[:5])}; selecting the FULL suite "
+              "(unresolved conflict markers or a syntax error?)", file=sys.stderr)
         return Selection(idx.tests, True, f"fail-closed: cannot parse {idx.broken[0]}")
     stamp = stamp_only and changed == ["src/version.py"]
     if stamp:  # generated stamp: only the version-history gate and integrity test can observe it
