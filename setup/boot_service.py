@@ -119,7 +119,17 @@ def disable(root: Path, *, config: Path | None = None, run=subprocess.run) -> No
     validate_root(root)
     path = unit_path(config)
     _assert_unit_owner(path, root)
-    _call(run, "systemctl", "--user", "disable", "--now", UNIT)
+    if path.exists():
+        _call(run, "systemctl", "--user", "disable", "--now", UNIT)
+    elif install_location.boot_service_registered(root):
+        # Registration might have failed before writing the unit. Only clear
+        # its fence when the user manager positively reports no loaded unit.
+        state = _call(run, "systemctl", "--user", "show", UNIT,
+                      "--property=LoadState", "--property=ActiveState").stdout.splitlines()
+        if not {"LoadState=not-found", "ActiveState=inactive"}.issubset(state):
+            raise OSError("Cannot verify absent boot unit; keeping maintenance fence.")
+    else:
+        return
     # The daemon must actually have released both locks before maintenance.
     with install_location.boot_service_lock(root):
         marker = root / install_location.BOOT_SERVICE_MARKER
