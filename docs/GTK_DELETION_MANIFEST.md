@@ -314,7 +314,7 @@ retarget its tests (preferred) and then shrink the cap.
 Also named: `tests/gui_source.py` (helper, retire with the last user), `tests/test_gtk_deletion_manifest.py`
 (this ratchet; keep). Parity ratchets named in GTK_RETIREMENT (`tests/test_web_desktop_parity.py`,
 test_prefs_row_inventory, test_menu_item_inventory (deleted at cutover),
-`tests/test_native_button_inventory.py`) are never red on deletion by design for stale gap entries, but three of them
+the native button inventory test) are never red on deletion by design for stale gap entries, but three of them
 read the native source files directly (B2) and must be deleted in the cutover PR.
 
 ## C. Scripts and CI
