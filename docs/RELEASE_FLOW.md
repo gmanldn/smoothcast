@@ -173,6 +173,62 @@ author must stop shipping that branch and disable any existing auto-merge
 request first. Never label somebody else's live work without their agreement.
 Owner-driven release PRs and fork PRs are excluded.
 
+### Install on a new development PC
+
+The coordinator is optional engineering infrastructure, not a customer
+dependency. Run it on a trusted Linux machine with systemd, Python 3.10+,
+Git 2.38+ and GitHub CLI. One always-on host is normally sufficient;
+additional trusted Linux hosts may stand by under the distributed lease.
+macOS and Windows developers can submit queued PRs to the same coordinator
+without installing a local service. Native boot-service support is Linux only.
+
+For Debian/Ubuntu, as the ordinary developer account:
+
+```sh
+sudo apt install git gh python3
+gh auth login --hostname github.com --git-protocol https --web
+mkdir -p ~/Repos
+git clone --branch develop https://github.com/gmanldn/smoothcast.git ~/Repos/smoothcast
+cd ~/Repos/smoothcast
+python3 scripts/ci/install_integration_service.py
+```
+
+If the clone already exists, refresh its clean develop checkout with
+`git pull --ff-only origin develop` instead of cloning again. Never reset
+a dirty or divergent checkout. The installer creates a separate coordinator
+clone, enables the user service, and ensures user lingering so it starts at
+boot without a terminal or login. If policy prevents enabling lingering,
+run `sudo loginctl enable-linger "$USER"` as the service owner and rerun
+the installer. Never run the installer as root. The service does not open
+a GUI, start an AI agent or copy credentials. Output goes only to the
+system journal; startup failures retry after 60 seconds.
+
+Verify after installation and again after reboot:
+
+```sh
+loginctl show-user "$USER" --property=Linger --value
+systemctl --user is-enabled smoothcast-integration.service
+systemctl --user is-active smoothcast-integration.service
+journalctl --user -u smoothcast-integration.service -n 30 --no-pager
+systemd-run --user --wait --pipe --collect /usr/bin/env GH_PROMPT_DISABLED=1 gh api --hostname github.com repos/gmanldn/smoothcast --jq '.permissions.push'
+```
+
+Expected: `yes`, `enabled`, `active`, and `true` for the permission
+probe. An active service can be a standby or waiting for checks; inspect
+the journal and queue, not just process state. Credentials available only
+in an interactive shell or locked desktop keyring may not be available
+before login. Resolve authentication for the ordinary user; never put a
+token in the unit, repo or journal. An unavailable credential fails closed.
+On upgrade, rerun the installer from current develop to refresh the copied
+launcher and unit, and restart the service. To disable automatic startup:
+`systemctl --user disable --now smoothcast-integration.service`.
+Do not disable user lingering if other user services depend on it.
+
+On each agent-only PC, configure `SC_INTEGRATION_QUEUE=1` in its development
+shell and use the existing ticket workflow. No second coordinator is needed.
+
+### Manual queue operation
+
 Run from one trusted, dedicated, clean SmoothCast coordinator clone (Git 2.38+
 and authenticated GitHub CLI), using the current develop implementation:
 
