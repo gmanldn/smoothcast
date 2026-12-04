@@ -50,6 +50,9 @@ def apply(w, payload: dict) -> dict:
     if current is None or key is None or not current.server.session_key_is_host(key):
         raise PortalRequestError(403, "Only the host computer can change receivers")
     op = payload.get("op")
+    selector = getattr(w, "receivers", None)
+    if selector is not None and op in selector.OPS:  # headless daemon: list / select
+        return selector.apply(op, payload)
     if op == "scan":
         w.scan_devices()
         return {"scanning": True}
@@ -100,7 +103,7 @@ def respond(handler, body: dict) -> None:
     if not server.session_is_host(token):
         handler._error(403, "Only the host computer can change receivers")
         return
-    payload = {key: body[key] for key in ("op", "address") if key in body}
+    payload = {key: body[key] for key in ("op", "address", "id") if key in body}
     payload["_portal_auth_key"] = server._session_key(token or "")
     try:
         result = server.dispatch("host_receivers", payload)
@@ -134,6 +137,7 @@ _PANEL = r"""
 <input id="hostReceiverAddress" type="text" inputmode="decimal" maxlength="15" autocomplete="off" aria-label="Google Cast receiver IPv4 address" placeholder="192.168.1.40" required>
 <button type="submit" id="hostReceiverAdd">Add receiver</button>
 <button type="button" class="secondary" id="hostReceiverScan">Scan again</button></form>
+<ul id="hostReceiverList" class="queue-actions" hidden></ul>
 <p id="hostReceiverStatus" role="status" aria-live="polite"></p>
 <script type="text/javascript">
 (()=>{
@@ -156,6 +160,25 @@ scan.addEventListener("click",async()=>{
   catch(error){status.textContent=error.message||"Could not start a scan."}
   finally{setTimeout(()=>{scan.disabled=false},3000)}
 });
-setInterval(gate,2000);gate();
+const list=document.getElementById("hostReceiverList");
+async function receivers(){
+  if(box.hidden||!list)return;
+  try{
+    const d=await post("/api/receivers",{op:"list"});
+    list.replaceChildren(...(d.receivers||[]).map(r=>{
+      const li=document.createElement("li"),b=document.createElement("button");
+      b.type="button";b.className="secondary";b.disabled=!r.selectable||r.selected;
+      b.textContent=r.selected?r.name+" (in use)":r.name+(r.selectable?"":" (not available yet)");
+      if(r.note)b.title=r.note;
+      b.addEventListener("click",async()=>{
+        try{await post("/api/receivers",{op:"select",id:r.id});status.textContent="Using "+r.name+".";receivers()}
+        catch(error){status.textContent=error.message||"Could not switch receivers."}
+      });
+      li.append(b);return li}));
+    list.hidden=!(d.receivers||[]).length;
+  }catch(_){list.hidden=true}
+}
+setInterval(()=>{gate();receivers()},4000);gate();receivers();
+setInterval(gate,2000);
 })();
 </script></section>"""
