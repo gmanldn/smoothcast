@@ -2768,6 +2768,29 @@ def coordinator_tail(head: str, tip: str) -> bool:
             and git("show", "-s", "--format=%s", parents[0], check=False).strip() == INTEGRATION_MERGE)
 
 
+def only_coordinator_commits(head: str, tip: str, develop: str) -> bool:
+    """*tip* contains *head*, and everything else it adds beyond develop is the coordinator's (#3560).
+
+    The serial coordinator may merge develop into a waiting source more than once
+    before its PATCH commit. Allow only those object-only integration merges and
+    generated PATCH commits that touch nothing but the version file; any other
+    commit is someone's unreviewed work and fails closed.
+    """
+    if not _ancestor(head, tip):
+        return False
+    extra = git("rev-list", "--parents", tip, f"^{head}", f"^{develop}", check=False).splitlines()
+    for line in extra:
+        sha, *parents = line.split()
+        subject = git("show", "-s", "--format=%s", sha, check=False).strip()
+        if len(parents) == 2:
+            if subject != INTEGRATION_MERGE:
+                return False
+        elif (len(parents) != 1 or not subject.endswith(ship_patch.MARKER)
+              or git("diff", "--name-only", parents[0], sha, check=False).split() != ["src/version.py"]):
+            return False
+    return bool(extra) or head == tip
+
+
 def requeue_rebased_head(task: dict, receipt: dict, head: str) -> dict | None:
     """Re-point a queued receipt at the owner's rebased head (#3426, #3461); None fails closed.
 
@@ -2793,16 +2816,22 @@ def requeue_rebased_head(task: dict, receipt: dict, head: str) -> dict | None:
                          "mergeCommit")
     except (td.DigestError, SystemExit, OSError):
         return None
+    merged = isinstance(row, dict) and row.get("state") == "MERGED"
     if (not isinstance(row, dict) or row.get("number") != number
             or row.get("headRefName") != branch or row.get("baseRefName") != "develop"
             or row.get("isCrossRepository") is not False or row.get("isDraft") is not False
-            or not remote_tip or row.get("headRefOid") != remote_tip):
-        return None
+            or (remote_tip or not merged) and row.get("headRefOid") != remote_tip):
+        return None  # GitHub may delete a merged PR's branch; an open PR's must match
     develop = "origin/develop"
-    if row.get("state") == "MERGED":
+    if merged:
         merge = str((row.get("mergeCommit") or {}).get("oid") or "")
-        if (not re.fullmatch(r"[0-9a-f]{40}", merge)
-                or (remote_tip != head and not coordinator_tail(head, remote_tip))):
+        pr_head = str(row.get("headRefOid") or "")
+        if not re.fullmatch(r"[0-9a-f]{40}", merge) or not re.fullmatch(r"[0-9a-f]{40}", pr_head):
+            return None
+        # #3560: HEAD is already inside the merged PR (a follow-up the coordinator
+        # integrated, however many develop merges it took): nothing local is unshipped.
+        if not (head == pr_head or coordinator_tail(head, pr_head)
+                or only_coordinator_commits(head, pr_head, merge + "^1")):
             return None
         develop = merge + "^1"
     elif row.get("state") != "OPEN" or remote_tip != head:
