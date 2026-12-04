@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 def test_mesh_ui_refresh_coalesces_worker_and_fences_replacement(monkeypatch):
     pytest.importorskip("gi")
     try:
-        import cast_widgets
+        import ui_async
         import mesh_ui
     except ImportError as exc:
         pytest.skip(str(exc))
@@ -22,7 +22,7 @@ def test_mesh_ui_refresh_coalesces_worker_and_fences_replacement(monkeypatch):
         assert kwargs["domain"] == "background"
         return True
 
-    monkeypatch.setattr(cast_widgets.Async, "run", submit)
+    monkeypatch.setattr(ui_async.Async, "run", submit)
     view = SimpleNamespace(local_id="local", nodes=())
     def read(value):
         reads.append(value)
@@ -60,7 +60,7 @@ def test_mesh_ui_refresh_coalesces_worker_and_fences_replacement(monkeypatch):
 def test_mesh_ui_refresh_rejection_is_retryable(monkeypatch):
     pytest.importorskip("gi")
     try:
-        import cast_widgets
+        import ui_async
         import mesh_ui
     except ImportError as exc:
         pytest.skip(str(exc))
@@ -68,7 +68,7 @@ def test_mesh_ui_refresh_rejection_is_retryable(monkeypatch):
     def reject(*a, **kw):
         calls.append(1)
         return False
-    monkeypatch.setattr(cast_widgets.Async, "run", reject)
+    monkeypatch.setattr(ui_async.Async, "run", reject)
     window = SimpleNamespace(_mesh=SimpleNamespace(view=object()),
                              _mesh_ui=object(), _closing=False)
     mesh_ui.refresh(window)
