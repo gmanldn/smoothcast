@@ -456,10 +456,8 @@ def _session_bus_present() -> bool:
 
 
 def _note(message: str) -> None:
-    try:
-        error_log.log_throttled(_LOG, message, code=_LOG, interval=3600.0)
-    except Exception:  # noqa: BLE001 - logging must never break the daemon
-        pass
+    # log_throttled never raises, so logging cannot break the daemon.
+    error_log.log_throttled(_LOG, message, code=_LOG, interval=3600.0)
 
 
 def _build_interfaces(dbus_fast, service: "MprisService", types: dict, post):
@@ -672,7 +670,8 @@ class DbusFastBus:
             try:
                 bus.disconnect()
             except Exception:  # noqa: BLE001 - closing a dead connection is harmless
-                pass
+                error_log.log_throttled("mpris.disconnect", "MPRIS bus disconnect failed",
+                                        code="runtime.mpris_close_failed")
 
 
 # --- Public start/stop -------------------------------------------------------
@@ -732,4 +731,5 @@ def stop() -> None:
     try:
         active[1].close()
     except Exception:  # noqa: BLE001 - shutdown must finish
-        pass
+        error_log.log_throttled("mpris.stop", "MPRIS transport did not close cleanly",
+                                code="runtime.mpris_close_failed")
