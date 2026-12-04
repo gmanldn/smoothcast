@@ -121,7 +121,7 @@ class FakeStatus:
     def __init__(self, on_event):
         self.on_event, self.log = on_event, []
 
-    def arm(self, item): self.log.append(("arm", item))
+    def arm(self, item, *, generation=None): self.log.append(("arm", item))
     def disarm(self): self.log.append(("disarm",))
     def start(self, device): self.log.append(("start", device))
     def close(self): self.log.append(("close",))
@@ -352,3 +352,84 @@ def test_pending_load_prevents_overlapping_queue_navigation():
     assert o.step(1) == {"accepted": False, "reason": "loading", "command": "next"}
     assert len(work) == 1 and not r.calls
     assert o.snapshot()["playback"]["item"] == "a"
+
+
+def test_latest_pending_play_replaces_unstarted_plays():
+    work = []
+    r = FakeReceiver()
+    o = ho.HeadlessOwner(port=r, spawn=work.append)
+    for item in ("a", "b", "c"):
+        assert o.handle("play", {"media": item})["accepted"]
+    assert len(work) == 1 and not r.calls
+    work.pop()()
+    assert r.calls == [("load", "c")]
+    assert o.snapshot()["playback"]["item"] == "c"
+
+
+def test_inflight_load_is_serial_and_stale_failure_cannot_release_same_media():
+    import threading
+
+    started, release = threading.Event(), threading.Event()
+
+    class Blocked(FakeReceiver):
+        def load(self, media):
+            self.calls.append(("load", media))
+            if len(self.calls) == 1:
+                started.set()
+                assert release.wait(3)
+                return False
+            return True
+
+    work = []
+    r = Blocked()
+    o = ho.HeadlessOwner(port=r, spawn=work.append)
+    o.handle("play", {"media": "a"})
+    thread = threading.Thread(target=work.pop())
+    thread.start()
+    try:
+        assert started.wait(2)
+        o.handle("play", {"media": "b"})
+        o.handle("play", {"media": "a"})
+        assert not work and r.calls == [("load", "a")]
+    finally:
+        release.set()
+        thread.join(5)
+    assert not thread.is_alive()
+    assert r.calls == [("load", "a"), ("load", "a")]
+    assert o.snapshot()["playback"]["owner"] == "core"
+    assert o.snapshot()["last_error"] == "" and o.recovery_offer() is None
+
+
+def test_stale_same_item_status_event_cannot_finish_replay():
+    import receiver_watch as rw
+
+    work = []
+    r = WatchedReceiver()
+    o = ho.HeadlessOwner(port=r, spawn=work.append, status=FakeStatus)
+    o.handle("play", {"media": "a"})
+    work.pop()()
+    o._status.on_event(rw.WatchEvent(rw.FINISHED, "a", generation=1))
+    o.handle("play", {"media": "a"})
+    work.pop()()  # replacement LOAD
+    work.pop()()  # delayed finish from generation 1
+    assert o.snapshot()["playback"]["status"] == "playing"
+    assert ("retire",) not in r.calls
+
+
+def test_detach_invalidates_unstarted_load_and_refuses_reattach_until_worker_drains():
+    work = []
+    r = FakeReceiver()
+    o = ho.HeadlessOwner(port=r, spawn=work.append)
+    o.handle("play", {"media": "a"})
+    o.detach()
+    assert not o.attach(FakeReceiver())
+    work.pop()()
+    assert not r.calls and o.snapshot()["playback"]["owner"] is None
+    assert o.attach(FakeReceiver())
+
+
+def test_rejected_worker_does_not_leave_pending_play():
+    o = ho.HeadlessOwner(port=FakeReceiver(), spawn=lambda work: False)
+    assert o.handle("play", {"media": "a"}) == {
+        "accepted": False, "reason": "closing", "command": "play"}
+    assert o.snapshot()["playback"]["owner"] is None

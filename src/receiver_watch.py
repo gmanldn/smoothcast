@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import castctl
 import playback_state
@@ -41,6 +41,7 @@ class WatchEvent:
     kind: str  # FINISHED, FAILED or LOST
     item: str
     detail: str = ""
+    generation: int | None = None
 
 
 def next_item(item: str, queue: Sequence[str], cfg: dict) -> str | None:
@@ -61,6 +62,7 @@ class ReceiverWatch:
         self._miss_limit = miss_limit
         self._lock = threading.Lock()
         self._item: str | None = None
+        self._generation: int | None = None
         self._last: tuple[str, str] | None = None  # latest (state, content), armed or not
         self._reset()
 
@@ -77,10 +79,11 @@ class ReceiverWatch:
     def item(self) -> str | None:
         return self._item
 
-    def arm(self, item: str) -> None:
-        """Watch *item*; call when its play is accepted, before the LOAD is sent."""
+    def arm(self, item: str, *, generation: int | None = None) -> None:
+        """Watch the exact LOAD generation, not just the media path."""
         with self._lock:
             self._item = item
+            self._generation = generation
             self._reset()
 
     def disarm(self) -> None:
@@ -93,6 +96,7 @@ class ReceiverWatch:
         with self._lock:
             event = self._classify(info) if self._item is not None else None
             if event is not None:
+                event = replace(event, generation=self._generation)
                 self._item = None
             state = castctl.player_state(info)
             if state not in ("OFFLINE", "UNKNOWN"):
@@ -212,8 +216,8 @@ class ReceiverStatus:
         self._feed: StatusFeed | None = None
         self._lock = threading.Lock()
 
-    def arm(self, item: str) -> None:
-        self.watch.arm(item)
+    def arm(self, item: str, *, generation: int | None = None) -> None:
+        self.watch.arm(item, generation=generation)
 
     def disarm(self) -> None:
         self.watch.disarm()
