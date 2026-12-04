@@ -264,10 +264,11 @@ const listeners = new Map(), timers = new Map();
 const elements = new Map();
 function element(id) {
   if(!elements.has(id)){
-    elements.set(id, {files: [], hidden: false, textContent: "", className: "",
+    elements.set(id, {files: [], hidden: false, textContent: "", className: "", dataset: {},
                       addEventListener(){}, focus(){this.focused=true},
                       getAttribute(){return null}, setAttribute(){}, removeAttribute(){},
                       contains(){return false}, querySelectorAll(){return []},
+                      getContext(){return {clearRect(){}, drawImage(){}}},
                       classList: {add(){}, remove(){}, toggle(){}},
                       querySelector(){return element("loginButton")}});
   }
@@ -275,10 +276,12 @@ function element(id) {
 }
 const document = {
   hidden: false,
-  addEventListener(name, handler){listeners.set(name, handler)},
+  // Several independent features register visibilitychange handlers: keep all of them.
+  addEventListener(name, handler){listeners.set(name, [...(listeners.get(name) || []), handler])},
   getElementById: element,
   querySelectorAll(){return []},
 };
+const fire = name => (listeners.get(name) || []).forEach(handler => handler());
 const window = {addEventListener(){}};
 const location = {origin:"http://127.0.0.1:4321", hash:"", pathname:"/",
                   search:"", reload(){}}; // Browser globals for room-share and blade controls.
@@ -288,9 +291,11 @@ const setTimeout = (callback, delay) => {
   return timerId;
 };
 const clearTimeout = id => timers.delete(id);
+const setInterval = () => 0; // background pollers must not keep the harness alive
 const fetch = (_url, {signal}) => {
   if(_url==="/api/session")return Promise.resolve({status:401,ok:false,
     json:async()=>({ok:false,error:"Session expired"})});
+  if(_url!=="/api/status")return Promise.resolve({status:404,ok:false,json:async()=>({})}); // other features' polls are not under test
   requests++;
   return new Promise((resolve, reject) => {
     respond = resolve;
@@ -314,10 +319,10 @@ const fetch = (_url, {signal}) => {
   const retry = [...timers.values()][0];
   assert.ok(retry.delay >= 4000 && retry.delay <= 4500);
   document.hidden = true;
-  listeners.get("visibilitychange")();
+  fire("visibilitychange");
   assert.equal(timers.size, 0);
   document.hidden = false;
-  listeners.get("visibilitychange")();
+  fire("visibilitychange");
   assert.equal(requests, 2);
   pendingUpload = {path:"/api/uploads/stale"};
   uploading = true;
@@ -763,11 +768,15 @@ def test_desktop_wires_host_only_revoke_and_confirmed_end_access():
     methods = main_window_methods()
     assert "portal_guest_dropdown" in methods["_build_portal_card"]
     assert "portal_end_access_button" in methods["_build_portal_card"]
+    # The desktop controller delegates to the shared host core, which owns the
+    # portal calls (the logic moved out of the GTK methods).
+    import inspect
+    import portal_host_core
     assert "portal_host_core.revoke_selected_guest" in methods["_portal_revoke_selected"]
-    assert "current.revoke_guest(" in inspect.getsource(portal_host_core)
+    assert "current.revoke_guest(" in inspect.getsource(portal_host_core.revoke_selected_guest)
     assert "Adw.MessageDialog" in methods["_portal_confirm_end_access"]
     assert "portal_host_core.end_guest_access" in methods["_portal_end_guest_access"]
-    assert "current.end_guest_access()" in inspect.getsource(portal_host_core)
+    assert "current.end_guest_access()" in inspect.getsource(portal_host_core.end_guest_access)
 
 
 def test_host_can_revoke_one_guest_without_stopping_playback_or_others(rig):
@@ -928,7 +937,13 @@ def test_profile_edit_only_changes_the_authenticated_participant(rig):
     assert people == {first["participant"]["id"]: hostile,
                       second["participant"]["id"]: "Alex"}
     assert "textContent=person.name" in portal._HTML
-    assert "innerHTML" not in portal._HTML
+    # innerHTML is only allowed for fixed markup: every assignment must be a
+    # concatenation of single-quoted literals, never a variable or template.
+    page = portal._HTML
+    assert "outerHTML" not in page and "insertAdjacentHTML" not in page
+    static = re.compile(r"""\.innerHTML\s*=\s*'[^'\\$]*'(?:\s*\+\s*'[^'\\$]*')*\s*;""")
+    for match in re.finditer(r"innerHTML", page):
+        assert static.match(page, match.start() - 1), page[match.start() - 40:match.start() + 80]
 
 
 def test_room_rename_is_visible_and_available_only_to_host_session(rig):

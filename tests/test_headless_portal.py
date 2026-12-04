@@ -99,11 +99,15 @@ def test_served_portal_retention_pins_the_current_playback(tmp_path, monkeypatch
         path.write_bytes(b"stale but playing")
         old = time.time() - 20 * 24 * 3600
         os.utime(path, (old, old))
-        served.host.now_playing = str(path)
+        room = served.host.owner.room
+        assert room.command({"kind": "claim", "key": "c1", "owner": "core"})["ok"]
+        assert room.command({"kind": "play", "key": "p1", "owner": "core", "item": str(path)})["ok"]
+        assert served.host.now_playing == str(path)
         managers[0].sweep_stale(force=True)
         assert path.exists()
 
-        served.host.now_playing = None
+        assert room.command({"kind": "stop", "key": "s1", "owner": "core"})["ok"]
+        assert served.host.now_playing is None
         managers[0].sweep_stale(force=True)
         assert not path.exists()
     finally:
