@@ -280,7 +280,11 @@ def test_two_guests_see_the_same_queue_next_and_replay_is_idempotent():
         assert bob.action({**body, "queue_command_id": "next-2"})[0] == 409
         a, b = (guest.status()[1]["state"] for guest in (alice, bob))
         assert a["queue"] == b["queue"]
-        assert [item["title"] for item in b["queue"]] == ["one.mkv", "three.mkv", "two.mkv"]
+        # Up Next uses cleaned media titles (#3568); assert identity/order separately.
+        assert [item["id"] for item in b["queue"]] == [
+            state["queue"][i]["id"] for i in (0, 2, 1)
+        ]
+        assert [item["title"] for item in b["queue"]] == ["one", "three", "two"]
         assert a["queue_revision"] == b["queue_revision"] == state["queue_revision"] + 1
         assert [action for action, _ in room.calls].count("queue_next") == 2
     finally:
