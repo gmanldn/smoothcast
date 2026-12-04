@@ -169,18 +169,21 @@ class MediaArgumentForwardingTests(unittest.TestCase):
 
 
 class EarlyActivationTests(unittest.TestCase):
-    @unittest.skipIf(os.name == "nt", "POSIX launcher activates through D-Bus")
-    def test_existing_primary_is_checked_before_missing_runtime(self):
-        # A moved/broken venv must not prevent a live primary being activated,
-        # and a failed activation must not create a second competing GUI.
+    def test_launcher_starts_the_daemon_without_gtk_activation_or_a_venv_probe(self):
+        # Since the cutover the daemon (daemon_launch) owns the singleton: launch.main
+        # never activates a GTK primary and never probes the flat venv for a window.
         for outcome in (0, 3):
             with self.subTest(outcome=outcome), \
                  mock.patch.dict(os.environ, {"SMOOTHCAST_TEST_CONTEXT": ""}), \
-                 mock.patch.object(launch, "ensure_single_instance", return_value=outcome), \
+                 mock.patch.object(launch, "ensure_single_instance",
+                                   side_effect=AssertionError("no GTK activation")), \
                  mock.patch.object(launch, "python_path",
-                                   side_effect=AssertionError("do not probe missing venv")):
+                                   side_effect=AssertionError("do not probe missing venv")), \
+                 mock.patch.object(launch.managed_startup, "activated", return_value=False), \
+                 mock.patch.object(launch, "runtime_environment", return_value={}), \
+                 mock.patch.object(launch.daemon_default, "run", return_value=outcome) as service:
                 self.assertEqual(launch.main([], prechecked=False), outcome)
-
+                service.assert_called_once()
 
     def test_canonical_launcher_checks_singleton_before_runtime_bootstrap(self):
         source = (ROOT / "sc.py").read_text(encoding="utf-8")
@@ -197,18 +200,17 @@ class EarlyActivationTests(unittest.TestCase):
 
     @unittest.skipIf(os.name == "nt", "POSIX exec launcher")
     def test_secondary_launcher_skips_recheck_when_prechecked(self):
-        with mock.patch.object(launch, "python_path", return_value=Path("/fake/python")), \
-             mock.patch.object(launch, "media_arguments_from_caller", return_value=[]), \
-             mock.patch.object(launch, "runtime_environment", return_value={}), \
+        with mock.patch.object(launch, "runtime_environment", return_value={}), \
              mock.patch.object(launch, "ensure_single_instance",
                                side_effect=AssertionError("guard must run once")), \
              mock.patch.object(launch, "managed_target", return_value=None), \
-             mock.patch.object(launch.daemon_default, "run", return_value=1) as service, \
-             mock.patch.object(launch, "_desktop_exit", return_value=130) as recovery:
+             mock.patch.object(launch.managed_startup, "activated", return_value=False), \
+             mock.patch.object(launch.subprocess, "call") as spawn, \
+             mock.patch.object(launch.daemon_default, "run", return_value=1) as service:
             with mock.patch.dict(os.environ, {"SMOOTHCAST_TEST_CONTEXT": ""}):
-                self.assertEqual(launch.main([], prechecked=True), 130)
-            service.assert_called_once()  # the service start failed ...
-            recovery.assert_called_once_with(1)  # ... so the browser recovery path opens
+                self.assertEqual(launch.main([], prechecked=True), 1)
+            service.assert_called_once()  # the daemon start failed and is reported as is
+            spawn.assert_not_called()  # no desktop child is spawned in its place
 
 
 if __name__ == "__main__":
@@ -253,12 +255,14 @@ def test_failed_secondary_never_starts_another_recovery_server():
         recovery.assert_not_called()
 
 
-def test_missing_interpreter_enters_recovery_without_spawning_desktop():
+def test_missing_flat_runtime_falls_back_to_the_running_interpreter_for_the_daemon():
     with mock.patch.object(launch, "managed_target", return_value=None), \
-         mock.patch.object(launch, "python_path", side_effect=FileNotFoundError("missing")), \
-         mock.patch.object(launch, "_desktop_exit", return_value=130) as recovery, \
+         mock.patch.object(launch, "runtime_python", return_value=None), \
+         mock.patch.object(launch, "runtime_environment", return_value={}), \
+         mock.patch.object(launch.managed_startup, "activated", return_value=False), \
+         mock.patch.object(launch.daemon_default, "run", return_value=0) as service, \
          mock.patch.object(launch.subprocess, "call") as spawn, \
          mock.patch.dict(os.environ, {"SMOOTHCAST_TEST_CONTEXT": "0"}):
-        assert launch.main([], prechecked=True) == 130
-        recovery.assert_called_once_with(1)
+        assert launch.main([], prechecked=True) == 0
+        assert service.call_args.kwargs["python"] == Path(sys.executable)
         spawn.assert_not_called()
