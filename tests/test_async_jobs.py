@@ -261,7 +261,12 @@ def test_work_domains_are_inherited_by_the_owner_adapter_without_importing_gtk()
     assert "queue_core.enqueue(" in adapter_source and "run_async=Async.run" in adapter_source
     discovery_source = (root / "src" / "headless_discovery.py").read_text("utf-8")
     discovery_core = (root / "src" / "device_discovery_core.py").read_text("utf-8")
-    assert "device_discovery_core.ScanScheduler(" in discovery_source
+    # The daemon's scan scheduler runs on the directory's own background runner (never the owner
+    # thread) and its protocol scans go through the shared runtime's bounded "network" workers.
+    assert "device_discovery_core.ScanScheduler(\n            self, self._run," in discovery_source
+    assert "run: Callable[..., None] = _background" in discovery_source
+    assert "device_discovery_core.scan_receivers(" in discovery_source
+    assert 'runtime.submit("network"' in discovery_core
     assert 'domain="discovery"' in discovery_core
     for domain in ("transport", "status", "media", "cast_start"):
         assert f'domain="{domain}"' in session_source

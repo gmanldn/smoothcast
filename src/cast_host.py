@@ -489,6 +489,11 @@ class HeadlessHost(SessionMixin):
     def _dlna_renderer(self, device: str | None = None):
         return self._dlna_by_key.get(device or self._device())
 
+    def _volume_control_available(self) -> bool:
+        """Cast always has volume; a DLNA renderer only with RenderingControl."""
+        return not self._device().startswith("DLNA · ") or getattr(
+            self._dlna_renderer(), "supports_rendering_control", False)
+
     def _device_host(self, device: str) -> str | None:
         renderer = self._dlna_renderer(device)
         if renderer is not None:

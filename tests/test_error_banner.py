@@ -84,3 +84,11 @@ def test_unknown_diagnostic_code_uses_catalogue_fallback():
     text = error_banner.diagnostics_text(failure, recent=[])
     assert f"Code: {errors.FALLBACK.code}" in text
     assert "private.unknown" not in text
+
+
+def test_store_notice_no_longer_imports_the_gtk_glue():
+    import ast
+    import store_notice
+    tree = ast.parse(Path(store_notice.__file__).read_text(encoding="utf-8"))
+    imported = {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
+    assert "error_banner_ui" not in imported

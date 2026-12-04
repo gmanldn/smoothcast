@@ -47,16 +47,6 @@ def test_stale_early_casts_ignores_starting_and_playing_casts():
         {}, now=200.0, busy=False, now_playing=None, grace=5.0) == []
 
 
-def _require_usable_gi():
-    """Kept for the dispatch harness; the owner loop no longer needs PyGObject."""
-    try:
-        from gi.repository import GLib  # noqa: F401
-    except ImportError as exc:
-        if (exc.name or "").split(".")[0] != "gi":
-            raise
-        pytest.skip("requires a working PyGObject (gi)")
-
-
 @pytest.fixture(autouse=True)
 def _restore_portal_dispatch_globals():
     """_build_window points portal_dispatch at fakes; never leak them into later tests."""
@@ -262,7 +252,6 @@ def test_status_dispatch_reads_snapshot_without_idle_callback(tmp_path):
     ({"duration": None, "stream_type": "BUFFERED", "size_bytes": "unknown"}, "Length unknown", "Size unavailable"),
 ])
 def test_published_external_status_has_explicit_length_and_reported_size(tmp_path, info, expected, size):
-    _require_usable_gi()
     window, uploads, _idle = _build_window(tmp_path)
     window.external = True
     window.device_info = info

@@ -1,6 +1,7 @@
 """Host-only setting dispatch stays narrow and runs on the owner (#2007: windowless host)."""
 from __future__ import annotations
 
+import ast
 from types import SimpleNamespace
 
 import pytest
@@ -161,6 +162,66 @@ def test_host_control_choices_and_defaults_match_the_catalogue():
     assert 'type="number" min="0" max="24" step="1"' in html
     assert "Default: Comfortable" in html
     assert "Applies when the current item finishes." in html
+
+
+# Per-file/per-film storage keys written alongside a Preference whose own key is
+# already covered; they are not separate desktop Preferences rows.
+STORAGE_ONLY = {
+    "picture_by_file": "per-film colour presets for the picture_* controls",
+}
+
+
+def _desktop_preference_keys() -> set[str]:
+    """Config keys the GTK Preferences window binds, literal and indirect.
+
+    Rows bound through a sibling module's ``CONFIG_KEY`` constant (the buffering
+    and upload storage folder is one) must not slip past a literal-only scan.
+    """
+    import importlib
+
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    gtk_paths = (list((root / "src").glob("*preferences*ui.py"))
+                 + [root / "src/cast_settings.py", root / "src/join_slate_ui.py",
+                    root / "src/library_folders_ui.py"])
+    literals: set[str] = set()
+    indirect_modules: set[str] = set()
+    # The native pages were deleted at the GTK cutover (#2007); parity ratchets never fail on
+    # deletion, so only pages that still exist are scanned.
+    for path in (path for path in gtk_paths if path.is_file()):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                literals.add(node.value)
+            elif (isinstance(node, ast.Attribute) and node.attr == "CONFIG_KEY"
+                  and isinstance(node.value, ast.Name)):
+                indirect_modules.add(node.value.id)
+    keys = literals & set(config_defaults.DEFAULTS)
+    keys -= set(STORAGE_ONLY)
+    for name in sorted(indirect_modules):
+        # A ``CONFIG_KEY`` is a config key by construction, whether or not it has a
+        # ``config_defaults.DEFAULTS`` entry (upload storage does not).
+        key = getattr(importlib.import_module(name), "CONFIG_KEY", None)
+        if isinstance(key, str) and key not in STORAGE_ONLY:
+            keys.add(key)
+    return keys
+
+
+def test_every_desktop_preference_is_covered_by_the_web_catalogue():
+    """Parity ratchet (#635): no desktop Preferences key may silently vanish."""
+    desktop_keys = _desktop_preference_keys()
+    covered = set(settings_catalog.HOST_CONTROLS) | set(settings_catalog.HOST_LOCAL_ONLY)
+    missing = desktop_keys - covered
+    assert not missing, (
+        "desktop Preferences not exposed or reasoned in the web catalogue: "
+        + ", ".join(sorted(missing))
+    )
+    # Every exemption must name a real config key, never an invention: a declared
+    # default, or a key a dedicated module owns (upload storage is not a default).
+    import storage_folder
+
+    declared = set(config_defaults.DEFAULTS) | {storage_folder.CONFIG_KEY}
+    assert set(settings_catalog.HOST_LOCAL_ONLY) <= declared
 
 
 def test_every_host_local_exemption_names_a_real_config_key():

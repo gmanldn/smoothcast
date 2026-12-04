@@ -1,12 +1,19 @@
 """Receiver targeting on the windowless host (#691, #2007); no GTK.
 
-The desktop DeviceDiscoveryController (status polling, scan badges, the owned-clock
-estimator) was retired with the window. Its decisions now live in GTK-free owners that
-have their own contracts: ``tests/test_receiver_watch.py`` (stale, late and replaced
-status never end an item), ``tests/test_dlna_receiver_port.py`` (volume refused without
-RenderingControl), ``tests/test_playhead_projection.py`` (buffer/pause projection) and
-``tests/test_headless_discovery.py`` (scan results). What remains here is receiver
-host resolution, which the host still owns.
+The desktop DeviceDiscoveryController (scan badges, status polling, the owned-clock
+estimator) was retired with the window. Where its tests have a GTK-free owner they are
+ported there, never weakened:
+
+* scan failure keeps the last rows: ``test_headless_discovery.py::test_failed_scan_keeps_last_rows_and_never_raises``
+* stale, late and replaced status never end an item; a poll failure needs consecutive misses;
+  pushed status is never polled alongside: ``test_receiver_watch.py`` (stale, switching items,
+  drop needs consecutive reads, push only confirms)
+* volume refused without RenderingControl: ``test_dlna_receiver_port.py::test_volume_is_refused_without_rendering_control``
+* receiver host resolution and the volume gate: below (``HeadlessHost``)
+
+Dropped with no daemon equivalent (reported for owner sign-off): discarding an in-flight status
+after a stop from this app (``command_trace.receiver_mutation_after`` has no caller now) and the
+host-side owned-HLS clock estimator (the browser projects position, tests/test_playhead_projection.py).
 """
 from __future__ import annotations
 
@@ -47,3 +54,12 @@ def test_the_selected_receiver_is_the_configured_device(host):
     assert built._device() == "DLNA · A"
     assert built._dlna_renderer().host == "h"
     assert built._dlna_renderer("Other") is None
+
+
+def test_volume_needs_rendering_control_on_dlna_only(host):
+    assert host(device="TV")._volume_control_available() is True
+    quiet = host(device="DLNA · A", renderers={"DLNA · A": SimpleNamespace(host="h")})
+    assert quiet._volume_control_available() is False
+    loud = host(device="DLNA · A", renderers={
+        "DLNA · A": SimpleNamespace(host="h", supports_rendering_control=True)})
+    assert loud._volume_control_available() is True
