@@ -494,6 +494,7 @@ py-modules = [
     "share_target",
     "shortcut_map",
     "shutdown_plan",
+    "signal_meter_log",
     "skip_segments",
     "sleep_fade",
     "sleep_inhibit",
