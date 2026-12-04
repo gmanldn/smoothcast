@@ -86,6 +86,16 @@ assert.equal(media.dataset.done,"0");assert.match(text(media),/Nothing yet/);
 // Open browser screens are counted but do not count as chosen.
 shortcutState={...shortcutState,screens:[{id:"a"},{id:"b"}]};tick();
 assert.equal(target.dataset.done,"0");assert.match(text(target),/2 screens are open/);
+// Discovery rows from the daemon status are listed; health line follows scanning and emptiness.
+const health=find(card,"getStartedHealth");
+shortcutState={...shortcutState,screens:[],receivers:[],receivers_scanning:true};tick();
+assert.match(health.textContent,/Looking for TVs and speakers/);assert.equal(health.hidden,false);
+shortcutState={...shortcutState,receivers_scanning:false};tick();
+assert.match(health.textContent,/Nothing found on your network yet/);
+shortcutState={...shortcutState,receivers:[{name:"Kitchen speaker",selectable:true},{name:"Bedroom TV",selectable:false}]};tick();
+assert.match(text(target),/Found on your network: Kitchen speaker, Bedroom TV/);
+assert.equal(health.textContent,"");assert.equal(health.hidden,true);
+shortcutState={...shortcutState,receivers:undefined,screens:[{id:"a"},{id:"b"}]};tick();
 // Something queued, still no TV or speaker: stays, media step done.
 shortcutState={...shortcutState,queue_total:3};tick();
 assert.equal(card.hidden,false);assert.equal(media.dataset.done,"1");assert.match(text(media),/3 items are waiting/);
@@ -95,6 +105,7 @@ assert.equal(card.hidden,true);
 // Chosen but the queue emptied again: the next step is shown again.
 shortcutState={...shortcutState,queue_total:0};tick();
 assert.equal(card.hidden,false);assert.equal(target.dataset.done,"1");assert.match(text(target),/Living room TV/);
+shortcutState={...shortcutState,state_label:"Ready"};tick();assert.equal(health.textContent,"Connection: Ready.");
 // Anything playing hides it.
 shortcutState={...shortcutState,active:true};tick();
 assert.equal(card.hidden,true);
