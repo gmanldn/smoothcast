@@ -135,7 +135,11 @@ def test_every_lane_is_forced_to_run_and_skipped_or_cancelled_never_promotes():
     assert "uses: ./.github/workflows/verify.yml\n    with:\n      lane: full" in text
     assert "needs: [plan, regressions, verify]" in text
     assert "!contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped')" in text
-    assert '[ "$REGRESSIONS" = success ] && [ "$VERIFY" = success ]' in text
+    # Baseline-relative (#3697): failed lanes are judged by promote_test.py, never ignored.
+    assert '--lane "regressions=$REGRESSIONS" --lane "verify=$VERIFY"' in text
+    assert '--run-id "$GITHUB_RUN_ID" --evidence-dir "$EVIDENCE"' in text
+    assert "pattern: regressions-${{ github.sha }}-*" in text
+    assert 'if [ "$status" = 11 ]' in text
     gate = workflow("develop-regressions.yml")
     assert 'if [ "$FORCE_FULL" = true ]; then\n            echo "class=minor_major"' in gate
     assert gate.index("release_class.py --before") < gate.index('echo "class=minor_major"')
@@ -240,8 +244,8 @@ def test_green_runs_mark_covered_tickets_with_the_owner_token_and_never_turn_red
     assert "previous_test: ${{ steps.plan.outputs.previous_test }}" in plan
     mark = text.split("\n  mark:\n", 1)[1]
     assert "needs: [plan, regressions, verify, promote]" in mark
-    assert ("needs.regressions.result == 'success' && needs.verify.result == 'success' &&\n"
-            "      needs.promote.result == 'success'") in mark
+    assert "if: needs.promote.outputs.promoted == 'true'" in mark
+    assert '--known-red "${KNOWN_RED:-0}"' in mark
     assert "always()" not in mark
     assert "GH_TOKEN: ${{ secrets.SC_PATCH_TOKEN }}\n" in mark
     assert '--from "$PREVIOUS_TEST" --sha "$GITHUB_SHA"' in mark

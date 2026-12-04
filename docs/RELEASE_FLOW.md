@@ -98,10 +98,19 @@ gates, delays or reverts a `develop` push:
   delegates all full suites to this scheduler. New updaters accept the
   exact completed batch's required successful jobs; legacy clients can
   advance on a subsequent green PATCH after the batch is promoted.
-- **Every lane, no free pass.** The cycle forces the regression gate above for
-  every release class (three-OS suite, version history, Windows artifact) and
-  the full [Verify](../.github/workflows/verify.yml) lane. A skipped, cancelled
-  or failed lane never promotes. There is no known-failure allowlist.
+- **Every lane runs; green means no new failures (#3697).** The cycle forces the
+  regression gate above for every release class (three-OS suite, version
+  history, Windows artifact) and the full
+  [Verify](../.github/workflows/verify.yml) lane. A skipped or cancelled lane
+  never promotes. A failed lane promotes only when its JUnit failing test ids are
+  a subset of `docs/test-baseline.json` at the current `test` tip, per job
+  (`scripts/ci/qualify_baseline.py`). A crash, timeout, missing lane, or failed
+  job with no JUnit still blocks, as does any new failing id or a snapshot file
+  that grows the baseline. The baseline only shrinks; `--strict` (dispatch input
+  `strict`) restores all-green once it is empty. With no baseline at the tip the
+  strict rule applies; the owner seeds it once with dispatch input
+  `seed_baseline` after committing a baseline from a real run's JUnit
+  (`promote_test.py promote --baseline-out` writes the next file).
 - **Fast-forward promotion.** When all lanes pass, `promote_test.py` opens a
   `promote/test-<sha>` PR recording the range, journal and run evidence, then
   moves `test` to the tested commit with a non-forced ref update. GitHub records
