@@ -17,6 +17,7 @@ import uuid
 
 from check_pr_identity import validate
 from tmp_clean import disk_hint
+from temp_base import configured_temp
 from ship_patch import MARKER, VERSION_PATH, shipment_source
 
 REPO = "gmanldn/smoothcast"
@@ -479,9 +480,13 @@ def pressure(meminfo="/proc/meminfo", load=None, disk=None, clock=time.monotonic
         pass
     try:
         import shutil
-        free = (disk or shutil.disk_usage)(tempfile.gettempdir()).free
+        base = configured_temp()  # the same disk-backed base test runs use, not a hard-coded /tmp
+        usage = disk or shutil.disk_usage
+        free = usage(base).free
         if free // (1024 * 1024) < MIN_FREE_DISK_MIB:
-            return f"temp disk below {MIN_FREE_DISK_MIB} MiB ({disk_hint()})"
+            root = usage(Path(base.anchor or "/")).free // (1024 * 1024)
+            return (f"temp disk below {MIN_FREE_DISK_MIB} MiB at {base} "
+                    f"({free // (1024 * 1024)} MiB free; root disk has {root} MiB) ({disk_hint(base)})")
     except OSError:
         pass
     return ""

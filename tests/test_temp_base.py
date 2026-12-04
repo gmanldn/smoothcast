@@ -1,0 +1,73 @@
+"""The disk-backed temp base: SMOOTHCAST_TMPDIR, per-user default, CI unchanged (hermetic)."""
+from __future__ import annotations
+
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
+
+import temp_base  # noqa: E402
+
+
+def test_override_wins_and_is_created_private(tmp_path):
+    target = tmp_path / "a" / "b"
+    got = temp_base.base({"SMOOTHCAST_TMPDIR": str(target)})
+    assert got == target and target.is_dir() and (target.stat().st_mode & 0o077) == 0
+
+
+def test_empty_override_and_ci_leave_the_system_temp_alone(tmp_path):
+    assert temp_base.base({"SMOOTHCAST_TMPDIR": ""}) is None
+    assert temp_base.base({"CI": "true", "HOME": str(tmp_path)}) is None
+    assert temp_base.base({"GITHUB_ACTIONS": "true"}) is None
+
+
+def test_default_is_under_the_user_cache(monkeypatch, tmp_path):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("CI", raising=False)
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    assert temp_base.base({}) == tmp_path / ".cache" / "smoothcast" / "tmp"
+
+
+def test_unusable_base_falls_back(tmp_path):
+    blocker = tmp_path / "file"
+    blocker.write_text("x")
+    assert temp_base.base({"SMOOTHCAST_TMPDIR": str(blocker / "sub")}) is None
+
+
+def test_child_env_points_tmpdir_at_the_base(tmp_path):
+    env = temp_base.child_env({"SMOOTHCAST_TMPDIR": str(tmp_path / "t"), "X": "1"})
+    assert env["TMPDIR"] == str(tmp_path / "t") and env["X"] == "1"
+    assert "TMPDIR" not in temp_base.child_env({"SMOOTHCAST_TMPDIR": ""})
+
+
+def test_activate_redirects_tempfile_and_restores(monkeypatch, tmp_path):
+    monkeypatch.setenv("SMOOTHCAST_TMPDIR", str(tmp_path / "t"))
+    monkeypatch.setenv("TMPDIR", "/nonexistent")
+    saved = tempfile.tempdir
+    try:
+        assert temp_base.activate() == tmp_path / "t"
+        assert tempfile.gettempdir() == str(tmp_path / "t")
+    finally:
+        tempfile.tempdir = saved
+
+
+def test_activate_pins_the_base_so_a_later_home_swap_cannot_move_it(monkeypatch, tmp_path):
+    monkeypatch.delenv("SMOOTHCAST_TMPDIR", raising=False)
+    monkeypatch.delenv("CI", raising=False)
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path / "h1"))
+    saved = tempfile.tempdir
+    try:
+        first = temp_base.activate()
+        monkeypatch.setenv("HOME", str(tmp_path / "h2"))
+        assert temp_base.base() == first == tmp_path / "h1" / ".cache" / "smoothcast" / "tmp"
+    finally:
+        tempfile.tempdir = saved
+
+
+def test_the_test_session_itself_runs_on_the_base():
+    """pytest_permit activated it at session start (unless CI or opted out)."""
+    base = temp_base.base()
+    if base is not None:
+        assert tempfile.gettempdir() == str(base)

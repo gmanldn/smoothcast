@@ -26,6 +26,9 @@ import uuid
 import wave
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent / "ci"))
+import temp_base  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[1]
 PIN = "246810"
 BLOCKED_GI = 'raise ImportError("gi is blocked: the headless service must run without GTK")\n'
@@ -53,7 +56,7 @@ class Sandbox:
 
     def __init__(self) -> None:
         # Short path: AF_UNIX socket paths are limited to ~108 bytes.
-        self.root = Path(tempfile.mkdtemp(prefix="sc-e2e-"))
+        self.root = Path(tempfile.mkdtemp(prefix="sc-e2e-", dir=temp_base.configured_temp()))
         self.home = self.root / "home"
         self.block = self.root / "block"
         self.media = self.root / "media"
