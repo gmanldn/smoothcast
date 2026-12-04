@@ -22,6 +22,7 @@ import local_api_transport
 import owner_arbitration
 import sc_core
 import sc_core_steps
+import shutdown_plan
 
 MAX_SOCKET_PATH = owner_arbitration.MAX_SOCKET_PATH
 ALREADY_RUNNING = 3  # exit status when another live core owns this user's socket
@@ -48,6 +49,9 @@ def run(path: Path | None = None, stop: threading.Event | None = None) -> int:
     if not sc_core_steps.claim(server, path):
         return ALREADY_RUNNING
     owner_fd = sc_core_steps.claim_profile(owner, receiver_port, checkpoint)
+    # Only the claimed core classifies the previous exit and marks this run live: a crash
+    # or SIGKILL leaves it 'running', so the next start counts it unclean (#465).
+    shutdown_plan.begin_ledger()
     daemon_telemetry.start()  # only a claimed core counts a start (#3330)
     try:
         checkpoint.restore()  # only the profile owner reads the queue a previous run saved

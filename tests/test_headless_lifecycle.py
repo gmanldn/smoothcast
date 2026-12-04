@@ -73,3 +73,33 @@ def test_idle_signal_exit_saves_state_and_sends_nothing_to_the_receiver():
 def test_no_receiver_attached_still_runs_the_plan():
     host, events = _run(headless_owner.HeadlessOwner(), reason="signal")
     assert host.session is None and events.count("save") == 1 and "core" in events
+
+
+def test_a_finished_daemon_exit_is_recorded_clean_in_the_shutdown_ledger(tmp_path, monkeypatch):
+    import shutdown_plan
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    ledger = shutdown_plan.ShutdownLedger()
+    assert ledger.begin() == "none"
+    owner, _rx = _playing()
+    host, _events = _run(owner, reason="signal")
+    data = ledger._read()
+    assert data["state"] == "clean"
+    # finish_shutdown reports this exit's own plan (the one that ran the steps), not a fresh one.
+    assert host._shutdown_plan_obj is host._plan and host._plan.report()["steps"]
+    assert isinstance(data["last_ms"], float) and data["last_ms"] > 0
+    assert ledger.begin() == "clean"
+
+
+def test_a_failed_shutdown_sequence_leaves_the_run_unclean(tmp_path, monkeypatch):
+    import lifecycle_core
+    import shutdown_plan
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    ledger = shutdown_plan.ShutdownLedger()
+    ledger.begin()
+
+    def boom(*_a, **_k):
+        raise RuntimeError("sequence failed")
+    monkeypatch.setattr(lifecycle_core, "shutdown", boom)
+    owner, _rx = _playing()
+    _run(owner, reason="signal")
+    assert ledger.begin() == "unclean"
