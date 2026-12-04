@@ -3,10 +3,12 @@
 No GTK display is needed: inspect the exact MainWindow methods for unsafe
 side effects that have previously broken queue navigation and autoplay.
 """
+import inspect
 import pathlib
 import unittest
 
 from gui_source import main_window_methods
+import queue_core
 
 
 class PlayerActionSafetyTests(unittest.TestCase):
@@ -57,8 +59,8 @@ class PlayerActionSafetyTests(unittest.TestCase):
             self.methods["seek_to"],
         )
         self.assertIn(
-            "w.session and w.session.state is not None",
-            self.methods["_remove_queue"],
+            "host.session and host.session.state is not None",
+            inspect.getsource(queue_core.remove),
         )
         self.assertIn(
             "playback_state.hls_session_matches(",

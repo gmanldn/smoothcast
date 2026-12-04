@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import inspect
 import shutil
 import sys
 from tempfile import TemporaryDirectory
@@ -14,6 +15,7 @@ from gui_source import combined_source, legacy_self, main_window_methods
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import playlist_control
+import queue_core
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -235,8 +237,10 @@ class PlaylistTests(unittest.TestCase):
         self.assertNotIn("get_position()", selected)
         self.assertIn("playlist_control.selection_after_move(", methods["_move_queue"])
         # Removal goes through the room event store and the shared selection rule.
-        self.assertIn('"remove", index', methods["_remove_queue"])
-        self.assertIn("playlist_control.selection_after_remove(", methods["_remove_queue"])
+        removal = inspect.getsource(queue_core.remove)  # logic moved out of the window (#2007)
+        self.assertIn("queue_core.remove(", methods["_remove_queue"])
+        self.assertIn('"remove", index', removal)
+        self.assertIn("playlist_control.selection_after_remove(", removal)
 
     def test_actions_are_separate_and_load_uses_enqueue(self):
         source = combined_source()
