@@ -10,6 +10,7 @@ from __future__ import annotations
 import sys
 from typing import Any
 
+import command_trace
 import daemon_launch
 import headless_lifecycle
 import headless_owner
@@ -44,7 +45,8 @@ def make_handler(core: sc_core.ScCore, owner: headless_owner.HeadlessOwner | Non
         if command == "restart":
             return headless_restart.restart(owner, args["scope"])
         if command in local_api.COMMANDS:
-            reply = owner.handle(command, args)
+            with command_trace.scope("control_api", command):  # timed like the GTK control API
+                reply = owner.handle(command, args)
             if on_change is not None:
                 on_change()  # the portal's published status follows every operation
             return reply
