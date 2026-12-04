@@ -60,6 +60,7 @@ def test_conflict_is_commented_once_per_head_and_conflict_set(repo, monkeypatch,
     assert "`a.py`" in body and f"--force-with-lease=sc/issue-7-x:{source}" in body
     assert "git rebase origin/develop" in body and "agent.py ship" in body
     entry = json.loads(memo.read_text())["7"]
+    assert entry["paths"] == ["a.py"] and isinstance(entry["since"], int)
     assert entry["head"] == source and entry["blobs"] == {"a.py": _git(repo[0], "rev-parse", f"{base}:a.py")}
     q.remember_conflict(7, "sc/issue-7-x", "f" * 40, base, ["a.py"], True, memo)  # new head: new comment
     assert len(posted) == 2

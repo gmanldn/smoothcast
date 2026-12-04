@@ -379,7 +379,9 @@ def remember_conflict(number, branch, head, base, paths, apply, memo_path=None):
     key = str(number)
     old = memo.get(key) if isinstance(memo.get(key), dict) else {}
     commented = old.get("commented", []) if old.get("head") == head else []
-    entry = {"head": head, "blobs": path_blobs(base, paths), "commented": commented}
+    since = old.get("since") if old.get("head") == head and old.get("since") else int(time.time())
+    entry = {"head": head, "blobs": path_blobs(base, paths), "commented": commented,
+             "since": since, "paths": sorted(paths)}
     signature = ",".join(sorted(paths))
     if apply and signature not in commented:
         try:
