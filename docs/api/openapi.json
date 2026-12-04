@@ -57,13 +57,19 @@
             "maxLength": 64,
             "type": "string"
           },
+          "id": {
+            "maxLength": 128,
+            "type": "string"
+          },
           "op": {
             "enum": [
               "add",
               "scan",
               "check",
               "clear_activity",
-              "check_film"
+              "check_film",
+              "list",
+              "select"
             ],
             "type": "string"
           }
