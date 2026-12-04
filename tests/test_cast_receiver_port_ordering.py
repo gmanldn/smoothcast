@@ -33,6 +33,17 @@ def test_command_waits_for_the_pending_load(monkeypatch):
     assert result == [True] and seen == ["load", "pause"]
 
 
+def test_volume_level_is_sent_as_the_whole_percent_castctl_expects(monkeypatch):
+    port = cast_receiver_port.CastReceiverPort("127.0.0.1:1")
+    port._device = "dev"
+    sent = []
+    monkeypatch.setattr(cast_receiver_port.castctl, "command",
+                        lambda *a: (sent.append(a[1:]) or True, ""))
+    assert port.set_volume(0.25) and port.set_volume(1.7)
+    assert port.set_volume(float("nan")) is False
+    assert sent == [("volume", "25"), ("volume", "100")]
+
+
 def test_without_a_pending_load_commands_do_not_wait():
     port = cast_receiver_port.CastReceiverPort("127.0.0.1:1")
     assert port.pause() is False  # no device yet, answered at once

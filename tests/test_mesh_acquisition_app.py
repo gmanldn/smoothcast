@@ -230,7 +230,7 @@ def test_gui_owner_without_a_local_worker_adds_a_video_through_a_mesh_worker(tmp
     """GUI add on a machine with no yt-dlp: mesh worker downloads, GUI queues it once."""
     import time
 
-    import gui_link_add
+    import link_add
 
     remote, provider, ex, srv = make(tmp_path)
     portal = NS(server=_Server(), uploads=NS(root=tmp_path / "room"))
@@ -240,14 +240,14 @@ def test_gui_owner_without_a_local_worker_adds_a_video_through_a_mesh_worker(tmp
         remote.local_provider = jobs.provider           # the owner-enabled, tool-less provider
         jobs.provider = app.CompositeProvider(jobs.provider, remote)
         assert jobs.capabilities()["youtube"] is True
-        assert gui_link_add.attach(jobs, queued.append)
-        result = gui_link_add.submit(jobs, "https://youtu.be/" + VIDEO)
+        assert link_add.attach(jobs, queued.append)
+        result = link_add.submit(jobs, "https://youtu.be/" + VIDEO)
         assert result.ok
         end = time.monotonic() + 8
-        while time.monotonic() < end and not gui_link_add.describe(jobs, result.job_id)[1]:
+        while time.monotonic() < end and not link_add.describe(jobs, result.job_id)[1]:
             time.sleep(0.02)
         ex.join()
-        assert gui_link_add.describe(jobs, result.job_id) == ("Added to Up Next", True)
+        assert link_add.describe(jobs, result.job_id) == ("Added to Up Next", True)
         assert len(queued) == 1 and queued[0].read_bytes() == DATA
         assert provider.calls == [links.Source("youtube", VIDEO)]
         assert portal.server.dispatched == []           # GUI owner never uses the guest path

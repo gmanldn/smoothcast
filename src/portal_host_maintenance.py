@@ -197,7 +197,14 @@ ACTIONS = {
     "signal": "signal_response",
     "music_order": "music_order_response",
     "threads": "threads_response",
+    "store_notice": "store_notice_response",
 }
+
+
+def store_notice_response(handler) -> None:
+    """``POST /api/update {action: store_notice}``: host-only set-aside banner (#2094)."""
+    import portal_host_store_notice
+    portal_host_store_notice.store_notice_response(handler)
 
 
 def threads_response(handler) -> None:
@@ -452,7 +459,7 @@ function addDesktopShortcuts(){
   };
   window.addEventListener("keydown",event=>{
     if(event.defaultPrevented||event.repeat||event.isComposing||event.ctrlKey||event.metaKey||event.altKey)return;
-    if(event.target instanceof Element&&event.target.closest("input,textarea,select,button,[contenteditable],[role=textbox],[role=slider]"))return;
+    if(event.target instanceof Element&&event.target.closest("input,textarea,select,button,summary,[contenteditable],[role=textbox],[role=slider]"))return;
     if(document.querySelector("dialog[open]"))return;
     const key=event.key.length===1?event.key.toLowerCase():event.key,shift=event.shiftKey;
     let handled=true;
@@ -498,10 +505,11 @@ function addAbRepeat(){
   const row=document.getElementById("audioTrackRow");
   if(!row||document.getElementById("abRepeatRow"))return;
   const box=document.createElement("div");box.id="abRepeatRow";box.setAttribute("role","group");box.setAttribute("aria-label","A–B loop");
-  box.innerHTML='<button id="abMarkA" type="button" class="secondary" disabled title="Set the loop start at the current position">Mark A</button>'
-    +'<button id="abMarkB" type="button" class="secondary" disabled title="Set the loop end at the current position">Mark B</button>'
-    +'<button id="abClear" type="button" class="secondary" disabled title="Stop looping and forget both marks">Clear A–B</button>';
-  const markA=box.querySelector("#abMarkA"),markB=box.querySelector("#abMarkB"),clear=box.querySelector("#abClear");
+  const abButton=(id,label,title)=>{const b=document.createElement("button");b.id=id;b.type="button";b.className="secondary";b.disabled=true;b.title=title;b.textContent=label;return b};
+  const markA=abButton("abMarkA","Mark A","Set the loop start at the current position"),
+    markB=abButton("abMarkB","Mark B","Set the loop end at the current position"),
+    clear=abButton("abClear","Clear A–B","Stop looping and forget both marks");
+  box.append(markA,markB,clear);
   const send=op=>{
     const state=shortcutState;
     if(busy||stalePage||!csrf||!state||!state.active||typeof state.session_id!=="string"||!Number.isSafeInteger(state.revision))return;
@@ -624,3 +632,11 @@ def _with_threads(html: str) -> str:
 
 
 _PANEL = _with_threads(_PANEL)
+
+
+def _with_store_notice(html: str) -> str:
+    import portal_host_store_notice
+    return html + portal_host_store_notice.PANEL
+
+
+_PANEL = _with_store_notice(_PANEL)

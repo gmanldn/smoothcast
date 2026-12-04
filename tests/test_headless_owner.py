@@ -85,3 +85,31 @@ def test_playing_other_media_while_owning_the_receiver_switches_instead_of_refus
     assert owner.handle("play", {"media": "a"})["accepted"]
     assert owner.handle("play", {"media": "b"})["accepted"]
     assert owner.room.snapshot()["playback"]["item"] == "b"
+
+
+def test_a_command_waiting_for_a_pending_load_does_not_hold_the_owner_lock():
+    """#3343: pause right after play waits for the LOAD outside the owner lock, so other
+    commands are not serialised behind it; the pause still reaches the receiver after."""
+    import threading
+
+    gate = threading.Event()
+
+    class Loading(FakeReceiver):
+        def wait_loaded(self, timeout=60.0):
+            return gate.wait(timeout)
+
+    r = Loading()
+    o = ho.HeadlessOwner(port=r)
+    assert o.handle("play", {"media": "a"})["accepted"]
+    replies = []
+    pauser = threading.Thread(target=lambda: replies.append(o.handle("pause", {})))
+    pauser.start()
+    pauser.join(0.2)
+    assert pauser.is_alive() and not replies  # still waiting for the LOAD to settle
+    done = threading.Event()
+    threading.Thread(target=lambda: (o.handle("play", {"media": "b"}), done.set())).start()
+    assert done.wait(2), "play queued behind a pending LOAD's waiting pause"
+    gate.set()
+    pauser.join(2)
+    assert replies == [{"accepted": True, "command": "pause"}]
+    assert [c[0] for c in r.calls] == ["load", "load", "pause"]

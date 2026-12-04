@@ -69,6 +69,7 @@ from cast_session import SessionMixin
 from cast_av import AvController
 from cast_subtitle_files import SubtitleFileController
 from cast_lifecycle import LifecycleController
+from cast_lifecycle_actions import LifecycleActionsController
 from cast_ui_timers import UiTimerController
 from find_ui import FindController
 from cast_subtitles import SubtitleController
@@ -98,6 +99,7 @@ class MainWindow(UiMixin, SessionMixin, Adw.ApplicationWindow):
         self._retry = RetryController(self)
         self._portal_queue = PortalQueueController.install(self)
         self._lifecycle = LifecycleController.install(self)
+        self._lifecycle_actions = LifecycleActionsController.install(self)
         self._queue_ctl = QueueController.install(self, QueueItem)
         self._av = AvController.install(self)
         self._playlist_ctl = PlaylistController.install(self)
@@ -449,6 +451,7 @@ class CastControlApp(AppLifecycleMixin, jank_ui.JankMonitorMixin,
 
     def do_startup(self) -> None:
         Adw.Application.do_startup(self)
+        _start_install_store()  # primary only: forwarding launches never record a start (#3349)
         # Primary-only and before MainWindow; never stop the active user's cast.
         if not self.selftest and not demo_mode.active():
             # Demo skips recovery: it scans /proc and could stop the user's real helpers.
@@ -934,6 +937,12 @@ def _initialize_install_store(_scope) -> None:
         print(f"Install state database unavailable: {exc}", file=sys.stderr)
 
 
+def _start_install_store() -> None:
+    """Primary instance only: record application_start and start the recorder off-thread."""
+    runtime = task_runtime.shared()
+    runtime.submit("disk", runtime.scope(deadline=300.0), _initialize_install_store)
+
+
 def main() -> int:
     if sys.argv[1:] in (["--version"], ["-V"]):
         print(f"{APP_NAME} {version.label()}")
@@ -967,7 +976,8 @@ def main() -> int:
             print(f"Bytecode cache cleanup skipped: {type(exc).__name__}", file=sys.stderr)
 
     runtime = task_runtime.shared()
-    runtime.submit("disk", runtime.scope(deadline=300.0), _initialize_install_store)
+    # application_start is recorded in do_startup, not here: a forwarding launch
+    # (sc.py --action quit, a second click) never stops, so it must not start (#3349).
     runtime.submit("disk", runtime.scope(deadline=300.0), prune_stale_bytecode)
 
     # The first visible window schedules a non-blocking update check.

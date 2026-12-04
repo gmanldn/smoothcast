@@ -15,7 +15,18 @@ from pathlib import Path
 import bootstrap
 
 APP_ENTRY = "src/cast_control.py"
+DAEMON_ENTRY = "src/sc_core_daemon.py"  # the GTK-free launch target after the cutover (#2007)
+ENTRIES = (APP_ENTRY, DAEMON_ENTRY)
 VENV_PYTHONS = (".venv/bin/python", ".venv/bin/python3", ".venv/Scripts/python.exe")
+
+
+def entry_present(generation: Path) -> bool:
+    """True when the generation carries a launchable entry: the GTK app or the daemon.
+
+    Either one counts so a generation staged before, during and after the cutover
+    (and one that already dropped ``cast_control.py``) is probed the same way.
+    """
+    return any((Path(generation) / entry).is_file() for entry in ENTRIES)
 
 
 def install_runtime(root: Path) -> Path | None:
@@ -32,7 +43,7 @@ def install_runtime(root: Path) -> Path | None:
 def default_probe(generation: Path, *, fallback_python: Path | None = None) -> bool:
     """Return True only when the runtime satisfies the staged generation."""
     generation = Path(generation)
-    if not (generation / APP_ENTRY).is_file():
+    if not entry_present(generation):
         return False
     fallback = Path(fallback_python) if fallback_python is not None else Path(sys.executable)
     python = next((generation / part for part in VENV_PYTHONS

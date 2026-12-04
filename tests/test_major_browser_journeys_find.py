@@ -1,0 +1,139 @@
+"""#2070 Find torrent groups in a real headless browser: keyboard, mobile, all four kinds.
+
+Drives the production room page through the real ``/api/search/magnets`` route.
+Only the external provider is replaced, by a deterministic synthetic Sherlock
+fixture, so no catalogue, peer, tracker or download is ever contacted. Run through
+``scripts/ci/major_browser_smoke.py``; it fails closed on skips.
+"""
+from __future__ import annotations
+
+import pytest
+
+from browser_journeys import OPT_IN, SKIP_REASON, Guest, Room, chromium
+
+pytestmark = [pytest.mark.e2e, pytest.mark.major_browser,
+              pytest.mark.skipif(not OPT_IN, reason=SKIP_REASON)]
+
+OBSERVED = 1_796_000_000  # any non-empty observation time marks a measured count
+
+
+def _row(n: int, title: str, kind: str, seeders: int | None) -> dict:
+    return {"id": f"{n:040x}", "title": title, "kind": kind, "source": "Fixture catalogue",
+            "seeders": seeders, "seeders_observed_at": OBSERVED if seeders is not None else None,
+            "seed_provenance": "observed" if seeders is not None else "unknown"}
+
+
+# Provider order is deliberately not the display order: the page must group and seed-rank.
+FIXTURE = [
+    _row(1, "Sherlock Holmes film, unknown seeds", "film", None),
+    _row(2, "Sherlock Holmes show", "show", 12),
+    _row(3, "Sherlock Holmes music", "music", 7),
+    _row(4, "Sherlock Holmes film, 100 seeds", "film", 100),
+    _row(5, "Sherlock Holmes book", "book", 5),
+    _row(6, "Sherlock Holmes film, zero seeds", "film", 0),
+]
+
+
+class FixtureProvider:
+    """A read-only magnet discovery provider: magnet search only, no YouTube, no downloads."""
+
+    # The readiness fields the room status publishes (``portal`` reads them as flags only).
+    kinds = frozenset({"magnet"})
+    tools = {"magnet": "fixture"}
+    probe = launcher = None
+
+    def __init__(self) -> None:
+        self.queries: list[str] = []
+
+    def search_available(self) -> bool:
+        return False
+
+    def magnet_search_available(self) -> bool:
+        return True
+
+    def search_magnets(self, value, cancelled) -> list[dict]:
+        self.queries.append(value)
+        return [dict(row) for row in FIXTURE]
+
+
+def _heads(page) -> list[str]:
+    return page.evaluate("[...document.querySelectorAll('#magnetResults .find-group-head')]"
+                         ".map(e => e.textContent.trim())")
+
+
+def _group(page, name: str):
+    return page.locator("#magnetResults summary").filter(has_text=name).locator("xpath=..")
+
+
+def _search(ann: Guest) -> None:
+    ann.page.locator("#magnetSearch").click()
+    ann.page.locator("#magnetSearchStatus").filter(has_text="compatible open torrents").wait_for(timeout=8000)
+
+
+def test_find_torrent_groups_work_by_keyboard_on_a_320px_phone():
+    room = Room([])
+    provider = FixtureProvider()
+    room.server.link_readiness_provider = provider
+    room.server.library_search_stream = lambda text, limit: iter(
+        [("results", {"groups": [], "pending_origins": []}), ("done", {})])
+    try:
+        with chromium() as browser:
+            ann = Guest(browser, room, "Ann", (320, 640))
+            ann.page.evaluate("localStorage.setItem('sc_magnet_fallback','0')")
+            ann.open("findPanel")
+            ann.page.locator("#findInput").fill("sherlock homes")
+            _search(ann)
+            page = ann.page
+            assert provider.queries == ["sherlock homes"]
+
+            # All four owner categories, in owner order, each with its count.
+            assert _heads(page) == ["Books (1)", "Films (3)", "Music (1)", "TV Shows (1)"]
+            films = page.locator("#magnetResults ul[aria-label='Films'] .queue-item strong")
+            assert films.all_inner_texts() == ["Sherlock Holmes film, 100 seeds",
+                                               "Sherlock Holmes film, zero seeds",
+                                               "Sherlock Holmes film, unknown seeds"]
+            unknown = page.locator("#magnetResults .queue-item").filter(has_text="unknown seeds")
+            assert unknown.get_by_text("Seeds not measured").is_visible()
+            zero = page.locator("#magnetResults .queue-item").filter(has_text="zero seeds")
+            assert zero.get_by_text("0 seeds").is_visible(), "a measured zero is not unknown"
+
+            # Mobile: nothing in the Find pane spills sideways at 320 px.
+            overflow = page.evaluate(
+                "(() => { const w = document.documentElement.clientWidth;"
+                " return [...document.querySelectorAll('#findPanel *')]"
+                ".filter(e => e.getClientRects().length && e.getBoundingClientRect().right > w + 1)"
+                ".map(e => e.id || e.className || e.tagName); })()")
+            assert overflow == [], f"Find content wider than a 320px screen: {overflow}"
+            assert page.evaluate("document.documentElement.scrollWidth") <= 320
+
+            # Keyboard: Tab reaches each group heading; Enter collapses and expands it.
+            films_head = page.locator("#magnetResults summary").filter(has_text="Films")
+            films_head.focus()
+            assert page.evaluate("document.activeElement.textContent") == "Films (3)"
+            page.keyboard.press("Enter")
+            films_box = films_head.locator("xpath=..")
+            assert films_box.evaluate("el => el.open") is False
+            assert not films.first.is_visible()
+            page.keyboard.press("Tab")
+            assert page.evaluate("document.activeElement.textContent") == "Music (1)", \
+                "a collapsed group's rows must leave the tab order"
+            page.keyboard.press("Shift+Tab")
+            page.keyboard.press("Space")
+            assert films_box.evaluate("el => el.open") is True
+            assert films.first.is_visible()
+
+            # A collapsed group stays collapsed when results arrive again.
+            page.keyboard.press("Enter")
+            assert films_box.evaluate("el => el.open") is False
+            _search(ann)
+            assert provider.queries == ["sherlock homes", "sherlock homes"]
+            assert _group(page, "Films").evaluate("el => el.open") is False
+            assert _group(page, "Books").evaluate("el => el.open") is True
+
+            assert room.app.queue == [], "searching must not edit Up Next"
+            # The page's own start-up reads are fine; nothing may change the host.
+            assert set(room.app.actions) <= {"settings_read", "host_folders", "host_playback"}, \
+                f"searching must not drive the host: {room.app.actions}"
+            ann.assert_clean()
+    finally:
+        room.close()

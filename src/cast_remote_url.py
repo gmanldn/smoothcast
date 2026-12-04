@@ -1,11 +1,7 @@
 """Casting a remote URL or YouTube link straight to the receiver."""
 from __future__ import annotations
 from gi_lazy import Adw, Gtk  # desktop-only namespaces, loaded on first use
-import castctl
-import errors
-import failure_boundary
 import gui_link_add
-import playback_state
 import url_control
 from ui_async import Async
 
@@ -16,13 +12,9 @@ class RemoteUrlCastMixin:
         if self._dlna_renderer() is not None:
             self.toast("Open URL currently requires a Google Cast target; choose Cast or open a local film", error=True)
             return
-        try:
-            url = url_control.validate_media_url(value)
-        except ValueError as exc:
-            # The catalogue is the sole authority for public copy (#265): show its
-            # reviewed message, keep the validator's detail for the log.
-            failure = failure_boundary.describe(errors.coded(exc, "media.url_invalid"))
-            self.toast(failure.message, error=True)
+        url, problem = url_control.checked_media_url(value)
+        if problem:
+            self.toast(problem, error=True)
             return
         if self.busy:
             self.toast("Hold on — finishing the last command")
@@ -44,11 +36,7 @@ class RemoteUrlCastMixin:
         self.toast(f"Opening remote stream on {device}…")
 
         def work():
-            # Don't send remote URLs through local-file ffprobe.
-            ok, message = castctl.command(device, "cast", "--no-subs", url, timeout=60)
-            if not ok and message == castctl.COMMAND_TIMEOUT_MESSAGE:
-                # Ambiguous: reconcile observed content before deciding.
-                ok = playback_state.url_cast_matches(castctl.info(device), url)
+            ok, message = url_control.send_remote_url(device, url)
             if ok and previous is not None and current():
                 previous.stop(device, send_stop=False)  # never a speculative remote Stop
             return ok, message

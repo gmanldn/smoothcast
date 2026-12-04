@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Lifecycle menu actions (open/add/stop, shortcuts, speed, about, diagnostics).
 
-Extracted from ``cast_lifecycle.py`` unchanged so that module stays within its
-INV-011 read budget; the methods run on the same ``LifecycleMixin`` instance.
+GTK dialog glue for the native window only; ``MainWindow`` installs it beside the
+GTK-free ``LifecycleController`` and it is deleted with GTK (#2007).
 """
 from __future__ import annotations
 
@@ -149,3 +149,15 @@ class LifecycleActionsController:
             w.action_stop()
         elif name == "shortcuts":
             w.action_shortcuts()
+
+    @classmethod
+    def install(cls, window) -> "LifecycleActionsController":
+        """Bind every menu action onto ``window`` and return the controller."""
+        controller = cls(window)
+        for name in LIFECYCLE_ACTIONS_METHODS:
+            setattr(window, name, getattr(controller, name))
+        return controller
+
+
+LIFECYCLE_ACTIONS_METHODS = ('action_open', 'action_add_files', 'action_stop', 'action_shortcuts',
+                             'action_custom_speed', 'action_about', 'perform_action')

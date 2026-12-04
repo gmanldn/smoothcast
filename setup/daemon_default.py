@@ -36,9 +36,13 @@ def run(args: list[str], *, python: str | os.PathLike | None = None, root: Path,
     running = running or daemon_launch.core_running
     start = start or daemon_launch.start
     attach = attach or daemon_launch.attach
+    import start_minimised
     opener = browser_open.make_opener()
+    # The updater's quiet restart (--minimised) must not raise a browser over the user's
+    # work (#2100): the URL is still printed and the daemon serves as usual.
+    quiet = start_minimised.requested(args)
     if running():
-        return attach(opener=opener)
+        return attach(opener=opener, quiet=quiet)
     environment = dict(os.environ if env is None else env)
     command = [str(python or sys.executable), str(root / "src" / "sc_core_daemon.py")]
-    return start(command, cwd=root, env=environment, opener=opener)
+    return start(command, cwd=root, env=environment, opener=opener, quiet=quiet)
