@@ -15,6 +15,13 @@ import error_log
 OWNER_ID = "core"
 
 
+def _record_failure() -> None:
+    """Count the failure as ``headless_owner._record`` does (#3330), without importing
+    the owner: that module imports this one."""
+    import install_store  # deferred: keeps the owner importable without the store
+    install_store.record_event("cast_failed")
+
+
 class ReceiverStatusMixin:
     """Needs the owner's ``_port``, ``_lock``, ``_spawn``, ``room``, ``last_error``,
     ``_send`` and ``_play``; sets ``_status``, ``settings`` and ``on_change``."""
@@ -79,8 +86,7 @@ class ReceiverStatusMixin:
             else:
                 self.last_error = event.detail or "The receiver stopped playing."
                 if event.kind == receiver_watch.FAILED:
-                    import headless_owner  # deferred: the owner module imports this one
-                    headless_owner._record("cast_failed")
+                    _record_failure()
                 self._send("stop")
                 self._send("release")
         retire = getattr(port, "retire", None)
