@@ -3325,7 +3325,7 @@ function syncMediaSession(s){
 
 (function(){
   const btn=document.getElementById("updateBtn"),line=document.getElementById("updateStatus");if(!btn)return;
-  let busy=false,timer=0,stashFiles=[],loading=false,checkUntil=0;
+  let busy=false,timer=0,stashFiles=[],loading=false,checkUntil=0,updateFailures=0;
   function show(d){
     if(!d||!d.ok){
       btn.hidden=true;
@@ -3358,6 +3358,7 @@ function syncMediaSession(s){
   async function load(){
     if(document.hidden||stalePage||loading)return;
     loading=true;
+    let settle;window.scUpdateInflight=new Promise(done=>{settle=done});
     const controller=new AbortController();
     const deadline=setTimeout(()=>controller.abort(),8000);
     try{
@@ -3367,7 +3368,9 @@ function syncMediaSession(s){
         return;
       }
       const r=await fetch("/api/update",{credentials:"same-origin",cache:"no-store",headers:clientHeaders,signal:controller.signal});
+      updateFailures=0;
       const d=await r.json();
+      if(r.ok)window.scUpdateSnapshot={at:Date.now(),d};
       if(reloadForChangedBuild(d))return;
       show(r.ok?d:null);
       if(!r.ok){
@@ -3376,8 +3379,8 @@ function syncMediaSession(s){
         const config=await fetch("/api/config",{credentials:"same-origin",cache:"no-store",signal:controller.signal});
         if(config.ok)reloadForChangedBuild(await config.json());
       }
-    }catch(_){if(csrf&&!stalePage)show(null)}
-    finally{clearTimeout(deadline);loading=false}
+    }catch(_){updateFailures=Math.min(updateFailures+1,2);if(csrf&&!stalePage)show(null)}
+    finally{clearTimeout(deadline);loading=false;window.scUpdateInflight=null;settle()}
   }
   btn.addEventListener("click",async()=>{
     if(busy||btn.disabled||btn.hidden)return;
@@ -3408,10 +3411,11 @@ function syncMediaSession(s){
       busy=false;btn.disabled=false;
     }
   });
+  // An unreachable host is asked every 15 s, then 30 s, then 60 s; any answer resets it (#3478).
   let last=-Infinity;
   window.updateTick=function(){
     if(document.hidden||stalePage||loading)return;
-    const n=Date.now();if(n-last<15000)return;last=n;void load();
+    const n=Date.now();if(n-last<Math.min(60000,15000*2**updateFailures))return;last=n;void load();
   };
   // Independent of SSE traffic: an idle room and an unjoined tab both
   // discover changes, including after losing a session during restart.

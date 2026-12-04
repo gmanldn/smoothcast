@@ -226,14 +226,19 @@ _PANEL = r"""
     put("netLiveText",m.meshRunning?"Live · mesh running":"Live · mesh service off, showing this room and discovery");
     drawLink();
   }
+  // A failing host is retried with backoff (5 s doubling to 60 s), not every tick (#3478).
+  let failures=0,retryAt=0;
   async function poll(){
-    if(request||!visible()||typeof csrf==="undefined"||!csrf)return;
+    if(request||!visible()||typeof csrf==="undefined"||!csrf||Date.now()<retryAt)return;
     const controller=request=new AbortController(),session=csrf;
+    const failed=()=>{failures=Math.min(failures+1,4);retryAt=Date.now()+Math.min(60000,5000*2**failures)};
     try{
       const r=await fetch("/api/network",{credentials:"same-origin",cache:"no-store",signal:controller.signal});
-      if(!r.ok||csrf!==session)return;
+      if(!r.ok){failed();return}
+      failures=0;retryAt=0;
+      if(csrf!==session)return;
       net=await r.json();draw();
-    }catch(_error){/* The next tick retries; the map keeps its last facts. */}
+    }catch(error){if(error&&error.name!=="AbortError")failed()/* the map keeps its last facts */}
     finally{if(request===controller)request=null}
   }
   window.scRenderNetwork=function(state){if(state&&typeof state==="object"){room=state;draw()}};
