@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import unittest
+from pathlib import Path
 
 from gui_source import main_window_methods_legacy as main_window_methods
 
@@ -13,11 +14,14 @@ class DlnaGuiContracts(unittest.TestCase):
         scan = METHODS["scan_devices"]
         self.assertRegex(scan, r"castctl\.scan\b")
         self.assertRegex(scan, r"dlna\.discover\b")
-        self.assertIn("Async.run(work", scan)
+        self.assertIn("Async.run", scan)
         self.assertIn("task_runtime.shared()", scan)
-        self.assertIn('runtime.scope(deadline=31.0)', scan)
-        self.assertIn('runtime.submit("network", scope', scan)
-        self.assertIn("scope.cancel()", scan)
+        # The bounded parallel scan itself moved to the GTK-free core (#2007 7a).
+        core = (Path(__file__).resolve().parents[1] / "src" / "device_discovery_core.py").read_text("utf-8")
+        self.assertIn('runtime.scope(deadline=31.0)', core)
+        self.assertIn('runtime.submit("network", scope', core)
+        self.assertIn("scope.cancel()", core)
+        self.assertIn("domain=\"discovery\"", core)
         done = METHODS["_scan_done"]
         self.assertIn("self._dlna_by_key", done)
         self.assertIn("DLNA FOUND", done)
