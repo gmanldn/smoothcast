@@ -187,8 +187,16 @@ def test_observe_window_without_any_capability_resets():
     w._external_duration_label = "stale"
     assert edo.observe_window(w, YT, submit=lambda *a, **k: None) == (None, None)
     assert w._external_duration_label is None
-    w = make_window(cfg={edo.LOOKUP_KEY: False}, base=Stages(yt=1.0))  # capable but not opted in
+    # capable but both switches turned off (both default on since #2071)
+    w = make_window(cfg={edo.LOOKUP_KEY: False, edo.TITLE_LOOKUP_KEY: False}, base=Stages(yt=1.0))
     assert edo.observe_window(w, YT, submit=lambda *a, **k: None) == (None, None)
+
+
+def test_observe_window_lookups_default_on_when_unset():
+    """#2071: an unset config uses DEFAULTS, so a capable provider is observed."""
+    w = make_window(cfg={}, base=Stages(yt=1.0))
+    metadata, generation = edo.observe_window(w, YT, submit=lambda *a, **k: True)
+    assert metadata is None and generation is not None
 
 
 def test_observe_window_builds_wrapper_once_and_submits_background_work():
@@ -220,7 +228,9 @@ def test_observe_window_builds_wrapper_once_and_submits_background_work():
 def test_observe_window_local_indexer_alone_enables_observation():
     indexer = SimpleNamespace(search_rows=lambda name, n: [
         {"kind": "video", "title": "Alien", "year": 1979, "duration": 7000}])
-    w = make_window(base=None, indexer=indexer, device_info=dict(FILM))
+    # network stages off explicitly: they default on since #2071
+    w = make_window(cfg={edo.LOOKUP_KEY: False, edo.TITLE_LOOKUP_KEY: False},
+                    base=None, indexer=indexer, device_info=dict(FILM))
     jobs = []
     edo.observe_window(w, FILM, submit=lambda work, done, domain: jobs.append(work))
     jobs.pop()()
