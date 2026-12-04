@@ -48,10 +48,78 @@ def tiny_wav(path: Path, seconds: float = 0.2, rate: int = 48000) -> Path:
     return path
 
 
-class Sandbox:
-    """Isolated HOME/XDG state and a ``gi`` blocker; removed on ``close``."""
+def _owned_by(entry: Path, marker: bytes) -> bool:
+    """Whether a /proc entry runs out of the sandbox whose root is *marker*.
 
-    def __init__(self) -> None:
+    The daemon's command line is just ``python …/sc_core_daemon.py``: the sandbox
+    shows only in its working directory and environment (HOME, XDG_*), so all
+    three are checked (#3616).
+    """
+    try:
+        if marker in (entry / "cmdline").read_bytes():
+            return True
+    except OSError:
+        return False
+    try:
+        cwd = os.fsencode(os.readlink(entry / "cwd")).removesuffix(b" (deleted)")
+        if cwd == marker or cwd.startswith(marker + b"/"):
+            return True
+    except OSError:
+        pass
+    try:
+        return any(var.split(b"=", 1)[-1].startswith(marker + b"/")
+                   for var in (entry / "environ").read_bytes().split(b"\0")
+                   if var.startswith((b"HOME=", b"XDG_")))
+    except OSError:
+        return False
+
+
+def reap(root: Path, *, spare: int | None = None) -> list[int]:
+    """SIGKILL every process running out of *root* (Linux /proc; elsewhere a no-op)."""
+    import signal
+    marker = os.fsencode(str(root))
+    killed: list[int] = []
+    for entry in Path("/proc").glob("[0-9]*"):
+        pid = int(entry.name)
+        if pid in (os.getpid(), spare) or not _owned_by(entry, marker):
+            continue
+        try:
+            os.kill(pid, signal.SIGKILL)
+            killed.append(pid)
+        except OSError:
+            pass
+    return killed
+
+
+def _watch(parent: int, root: Path, interval: float = 1.0) -> None:
+    """Detached watchdog: once the test process is gone, reap and remove its sandbox.
+
+    A test killed by the OOM reaper or a CI timeout never runs ``close``; without
+    this its daemon (reparented to init) keeps running with the real profile's
+    reach. Exits quietly when ``close`` removed the sandbox first.
+    """
+    while root.exists():
+        try:
+            os.kill(parent, 0)
+        except ProcessLookupError:
+            reap(root)
+            shutil.rmtree(root, ignore_errors=True)
+            return
+        except OSError:
+            pass
+        time.sleep(interval)
+
+
+class Sandbox:
+    """Isolated HOME/XDG state and a ``gi`` blocker; removed on ``close``.
+
+    Nothing in it reaches the LAN: the portal and receiver are loopback, and the
+    house mesh (which would follow the host's LAN address and join the real house)
+    is off unless a mesh test asks for it with ``mesh=True`` (#3616). A detached
+    watchdog reaps the sandbox if the test process dies without ``close``.
+    """
+
+    def __init__(self, *, mesh: bool = False) -> None:
         # Short path: AF_UNIX socket paths are limited to ~108 bytes.
         self.root = Path(tempfile.mkdtemp(prefix="sc-e2e-"))
         self.home = self.root / "home"
@@ -66,7 +134,14 @@ class Sandbox:
         self.hls_port = free_port()
         cfg = self.root / "config" / "cast-control"
         cfg.mkdir()
-        (cfg / "config.json").write_text(json.dumps({"hls_port": self.hls_port}), encoding="utf-8")
+        config = {"hls_port": self.hls_port} if mesh else {
+            "hls_port": self.hls_port, "mesh_enabled": False}
+        (cfg / "config.json").write_text(json.dumps(config), encoding="utf-8")
+        self._watchdog = subprocess.Popen(
+            [sys.executable, str(Path(__file__).resolve()), "--reap-when-gone",
+             str(os.getpid()), str(self.root)],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            start_new_session=True) if Path("/proc/self").exists() else None
 
     def env(self) -> dict[str, str]:
         keep = {k: v for k, v in os.environ.items() if k in ("PATH", "LANG", "LC_ALL", "SYSTEMROOT")}
@@ -114,28 +189,16 @@ class Sandbox:
         group is not enough: without this they outlive the sandbox and keep
         its ports serving a deleted cache.
         """
-        import signal
-        marker = str(self.root).encode()
-        killed: list[int] = []
-        for entry in Path("/proc").glob("[0-9]*"):
-            pid = int(entry.name)
-            if pid == os.getpid():
-                continue
-            try:
-                cmdline = (entry / "cmdline").read_bytes()
-            except OSError:
-                continue
-            if marker in cmdline:
-                try:
-                    os.kill(pid, signal.SIGKILL)
-                    killed.append(pid)
-                except OSError:
-                    pass
-        return killed
+        watchdog = getattr(self, "_watchdog", None)
+        return reap(self.root, spare=watchdog.pid if watchdog is not None else None)
 
     def close(self) -> None:
         self.reap_strays()
         shutil.rmtree(self.root, ignore_errors=True)
+        watchdog = getattr(self, "_watchdog", None)
+        if watchdog is not None:  # it exits once the root is gone; never leave a zombie
+            watchdog.kill()
+            watchdog.wait(5)
 
 
 def stop_process(proc: subprocess.Popen, timeout: float = 5.0) -> str:
@@ -271,3 +334,7 @@ class PortalClient:
         status, data, _ = self.request("POST", "/api/settings", {"key": key, "value": value})
         assert status == 200, f"settings returned {status}: {data}"
         return data
+
+
+if __name__ == "__main__" and len(sys.argv) == 4 and sys.argv[1] == "--reap-when-gone":
+    _watch(int(sys.argv[2]), Path(sys.argv[3]))
