@@ -1,27 +1,13 @@
-"""What a launch does with the window (#2100, #2007); pure. Default: web UI."""
+"""Quiet start (#2100): the updater's relaunch must not raise a browser; pure.
+
+Since the GTK cutover (#2007) there is no window to minimise: ``--minimised`` only
+stops the launch from opening the web UI. The URL is still printed.
+"""
 from __future__ import annotations
-
-from collections.abc import Mapping
-
-import web_launch
 
 FLAGS = ("--minimised", "--minimized")
 
 
 def requested(args: list[str]) -> bool:
-    """True when the command line asks for a quiet, minimised start."""
+    """True when the command line asks for a quiet start."""
     return any(arg in FLAGS for arg in args)
-
-
-def intent(args: list[str], *, window_exists: bool,
-           env: Mapping[str, str] | None = None) -> str:
-    """Return what a launch should do with the window.
-
-    ``web``      leave the window unpresented, open the web UI (ordinary launch);
-    ``show``     present and focus it (``--native-window`` opt-in);
-    ``minimise`` build it and leave it minimised (first quiet launch);
-    ``keep``     quiet relaunch of a primary with a window: leave it as is.
-    """
-    if requested(args):
-        return "keep" if window_exists else "minimise"
-    return "show" if web_launch.native_requested(args, env) else "web"

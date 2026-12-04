@@ -9,7 +9,7 @@ import pytest
 import cast_portal
 import cast_portal_host
 import portal_host_core
-import cast_widgets
+import config_defaults
 import portal
 import preference_choices
 import settings_catalog
@@ -128,7 +128,7 @@ def test_host_control_choices_and_defaults_match_desktop_preferences():
     html = settings_catalog.host_controls_html()
     for key, descriptor in settings_catalog.HOST_CONTROLS.items():
         if not descriptor.get("web_only"):
-            assert cast_widgets.DEFAULTS[key] == descriptor["default"]
+            assert config_defaults.DEFAULTS[key] == descriptor["default"]
             assert descriptor["title"] in gtk_preferences
             assert descriptor["description"] in gtk_preferences
         assert descriptor["group"] in {group for page, groups in settings_catalog.PREFERENCES
@@ -181,11 +181,11 @@ def _desktop_preference_keys() -> set[str]:
             elif (isinstance(node, ast.Attribute) and node.attr == "CONFIG_KEY"
                   and isinstance(node.value, ast.Name)):
                 indirect_modules.add(node.value.id)
-    keys = literals & set(cast_widgets.DEFAULTS)
+    keys = literals & set(config_defaults.DEFAULTS)
     keys -= set(STORAGE_ONLY)
     for name in sorted(indirect_modules):
         # A ``CONFIG_KEY`` is a config key by construction, whether or not it has a
-        # ``cast_widgets.DEFAULTS`` entry (upload storage does not).
+        # ``config_defaults.DEFAULTS`` entry (upload storage does not).
         key = getattr(importlib.import_module(name), "CONFIG_KEY", None)
         if isinstance(key, str) and key not in STORAGE_ONLY:
             keys.add(key)
@@ -205,7 +205,7 @@ def test_every_desktop_preference_is_covered_by_the_web_catalogue():
     # default, or a key a dedicated module owns (upload storage is not a default).
     import storage_folder
 
-    declared = set(cast_widgets.DEFAULTS) | {storage_folder.CONFIG_KEY}
+    declared = set(config_defaults.DEFAULTS) | {storage_folder.CONFIG_KEY}
     assert set(settings_catalog.HOST_LOCAL_ONLY) <= declared
 
 
