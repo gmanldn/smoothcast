@@ -18,6 +18,11 @@ pytestmark = pytest.mark.skipif(not hasattr(os, "O_NOFOLLOW"), reason="POSIX sec
 SHA = "d" * 40
 
 
+# Linux-only path: installed_update.refresh runs the updater only where /proc exists.
+LINUX_PROC = pytest.mark.skipif(not Path("/proc/self/cmdline").is_file(),
+                                reason="Linux-only /proc update path")
+
+
 @pytest.fixture
 def world(tmp_path):
     installed = tmp_path / "installed"
@@ -82,6 +87,7 @@ def test_symlinked_updater_refused(world):
     assert target.is_symlink()
 
 
+@LINUX_PROC
 def test_launcher_repairs_before_spawn(world, monkeypatch, tmp_path):
     installed, target, source = world
     python = installed / ".venv/bin/python"

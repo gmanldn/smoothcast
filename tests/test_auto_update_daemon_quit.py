@@ -15,6 +15,11 @@ import managed_probe  # noqa: E402
 DAEMON_ARGV = ["/usr/bin/python3", "/opt/smoothcast/src/sc_core_daemon.py"]
 
 
+# Linux-only path: off Linux the endpoint alone decides (by design); /proc is Linux-only.
+LINUX_PROC = pytest.mark.skipif(not Path("/proc/self/cmdline").is_file(),
+                                reason="Linux-only /proc update path")
+
+
 def _endpoint(pid):
     return lambda: {"pid": pid, "url": "http://127.0.0.1:1/"}
 
@@ -66,6 +71,7 @@ def test_daemon_pid_verification_needs_endpoint_and_command(endpoint, argv, ok):
     assert A._verified_daemon_pid(10, read_endpoint=endpoint, cmdline=lambda pid: argv) is ok
 
 
+@LINUX_PROC
 def test_real_process_table_never_verifies_an_unrelated_pid(tmp_path):
     import os
     assert A._verified_daemon_pid(os.getpid(), read_endpoint=_endpoint(os.getpid())) is False
