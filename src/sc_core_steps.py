@@ -13,6 +13,7 @@ from typing import Any
 import daemon_launch
 import headless_lifecycle
 import headless_owner
+import headless_restart
 import headless_state
 import local_api
 import local_api_transport
@@ -40,6 +41,8 @@ def make_handler(core: sc_core.ScCore, owner: headless_owner.HeadlessOwner | Non
             if checkpoint is not None and checkpoint.offer:
                 room["checkpoint"] = checkpoint.offer  # what the restart recovered
             return {**core.snapshot(), "room": room}
+        if command == "restart":
+            return headless_restart.restart(owner, args["scope"])
         if command in local_api.COMMANDS:
             reply = owner.handle(command, args)
             if on_change is not None:
