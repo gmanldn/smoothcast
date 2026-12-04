@@ -257,6 +257,19 @@ class Permit:
         self.release()
 
 
+_TICKET_ATTEMPTS = 100
+
+
+def _is_same_file(handle, path: Path) -> bool:
+    """True while *path* still names the file *handle* has open (not reaped and unlinked)."""
+    try:
+        named = os.stat(path)
+    except OSError:
+        return False
+    held = os.fstat(handle.fileno())
+    return (named.st_dev, named.st_ino) == (held.st_dev, held.st_ino)
+
+
 class _Ticket:
     """A FIFO queue position: a ``q-<ns>-...`` file whose kernel lock is held while waiting.
 
@@ -265,11 +278,21 @@ class _Ticket:
     """
 
     def __init__(self, root: Path):
-        self.path = root / f"q-{time.time_ns():020d}-{os.getpid()}-{random.randrange(10**6):06d}"
-        self.handle = open(self.path, "a+b")
-        if not _try_lock(self.handle):  # a fresh unique name; cannot happen, but never queue unfairly
-            self.handle.close()
-            raise OSError(f"cannot lock ticket {self.path}")
+        # Between open() and the lock a new ticket looks exactly like a dead waiter's, so a
+        # concurrent is_head() may lock it and unlink it (#3598). Losing that race either
+        # fails our lock (the reaper holds it) or leaves us holding an unlinked file; both
+        # only mean "take a fresh ticket". Never queue on a file nobody else can see.
+        for _ in range(_TICKET_ATTEMPTS):
+            path = root / f"q-{time.time_ns():020d}-{os.getpid()}-{random.randrange(10**6):06d}"
+            handle = open(path, "a+b")
+            if not _try_lock(handle):
+                handle.close()
+                continue
+            if _is_same_file(handle, path):
+                self.path, self.handle = path, handle
+                return
+            _unlock(handle)
+        raise OSError(f"cannot take a queue ticket in {root} after {_TICKET_ATTEMPTS} attempts")
 
     def is_head(self, root: Path) -> bool:
         for other in sorted(root.glob("q-*")):
