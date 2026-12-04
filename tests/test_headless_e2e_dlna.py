@@ -8,6 +8,7 @@ Fake renderer only: UNVERIFIED against a real TV.
 """
 from __future__ import annotations
 
+import importlib
 import sys
 import time
 from pathlib import Path
@@ -78,7 +79,7 @@ def test_select_a_dlna_renderer_then_play_pause_seek_stop_through_the_portal(ser
 
     renderer = tv.renderer()
     with pytest.raises(ImportError):
-        import gi  # noqa: F401
+        importlib.import_module("gi")
     status, listed, _ = client.request("POST", "/api/receivers", {"op": "list"})
     row = next(r for r in listed["receivers"] if r["kind"] == "dlna")
     assert status == 200 and row["selectable"] and not row["selected"]
