@@ -3,12 +3,8 @@ from __future__ import annotations
 
 from gi_lazy import Adw, Gtk  # desktop dialogs only, loaded on first use (#2007)
 
-import error_log
-import latency_stats
-import paths
-import shutdown_plan
 import peer_discovery_ui
-import portal_uploads
+import portal_host_core
 from ui_async import Async
 
 
@@ -57,112 +53,37 @@ class PortalHostController:
 
     def _attach_update_runner(self) -> None:
         """Give the portal and the front page one shared one-click updater (#711)."""
-        w = self.w
-        server = w._portal.server
-        if getattr(server, "update_runner", None) is not None:
-            return
-        from pathlib import Path
-        import owner_loop  # the state owner's timers (#2007)
-        import portal_update_runner
-
-        def busy() -> bool:
-            stream = getattr(w, "stream", None)
-            return bool(getattr(w, "session", None) is not None
-                        or (stream is not None and stream.get_playing()))
-
-        def quit_app() -> None:
-            app = w.get_application()
-            if app is not None:
-                owner_loop.idle_add(app.quit)
-
-        server.update_runner = w.update_runner = portal_update_runner.build_runner(
-            getattr(w, "cfg", {}) or {}, root=Path(__file__).resolve().parents[1],
-            busy=busy, quit_app=quit_app)
+        portal_host_core.attach_update_runner(self.w)
 
     def _portal_timing(self) -> tuple[float | None, float]:
         """Position and total runtime for guests; external media uses the receiver's own length."""
-        w = self.w
-        if w.external:
-            clock = getattr(w, "_external_display_clock", None)
-            if clock is not None:
-                return clock.value(), clock.duration
-            return getattr(w, "_external_runtime", None) or (None, 0.0)
-        return w.tracker.value(), w.tracker.duration or (w.media.duration if w.media else 0.0)
+        return portal_host_core.portal_timing(self.w)
 
     def _shutdown_plan(self):
         """The one ordered, deadline-bounded shutdown plan for this window (#465)."""
-        w = self.w
-        plan = w.__dict__.get("_shutdown_plan_obj")
-        if plan is None:
-            plan = shutdown_plan.ShutdownPlan(
-                log=lambda msg: error_log.log(msg, code="runtime.shutdown_slow"))
-            w._shutdown_plan_obj = plan
-        return plan
+        return portal_host_core.shutdown_plan_for(self.w)
 
     def _finish_shutdown(self) -> None:
         """Record that this exit completed; the next start counts it as clean."""
-        plan = self._shutdown_plan()
-        report = plan.report()
-        if not report["within_budget"]:
-            error_log.log(f"Shutdown took {report['total_ms']:.0f} ms (budget "
-                          f"{report['budget_ms']:.0f} ms); slow steps: {', '.join(report['overruns']) or 'none'}",
-                          code="runtime.shutdown_slow")
-        shutdown_plan.ShutdownLedger().end(report)
-        try:
-            latency_stats.record_shutdown(report, paths.ensure_private(paths.cache_dir()))
-        except OSError:
-            pass          # latency history is best-effort; never block exit
+        portal_host_core.finish_shutdown(self.w)
 
     def _stop_house_services(self, *, keep_fingerprint: bool = False) -> None:
-        """Stop the library indexer and mesh-library threads; safe to call twice.
-
-        A service bounce passes ``keep_fingerprint`` so the process-wide content
-        key cache (used when casting and queueing) survives; only application
-        exit closes it.
-        """
-        w = self.w
-        mesh, w._mesh_library = getattr(w, "_mesh_library", None), None
-        indexer, w._library_indexer = getattr(w, "_library_indexer", None), None
-        if mesh is not None:
-            mesh.stop()
-        if indexer is not None:
-            indexer.stop(0.3)
-        if not keep_fingerprint:
-            import fingerprint
-            fingerprint.KEYS.close()
+        """Stop the library indexer and mesh-library threads; safe to call twice."""
+        portal_host_core.stop_house_services(self.w, keep_fingerprint=keep_fingerprint)
 
     def _ensure_library_indexer(self, folders=None) -> None:
         """Start the shared-library indexer once folders exist (#408)."""
-        w = self.w
-        import portal_library_attach
-        handles = self._library_handles()
-        try:
-            portal_library_attach.ensure_indexer(
-                w.cfg, getattr(getattr(w, "_portal", None), "server", None), handles, folders,
-                busy=self._library_busy)
-        finally:
-            w._library_indexer, w._mesh_library = handles.indexer, handles.mesh
+        portal_host_core.ensure_library_indexer(self.w, folders)
 
     def _ensure_mesh_library(self, indexer, current) -> None:
         """House-wide search: replicas of peers' shared libraries (#411, #412)."""
-        w = self.w
-        import portal_library_attach
-        handles = self._library_handles()
-        try:
-            portal_library_attach.ensure_mesh(
-                current.server, handles, indexer, busy=self._library_busy)
-        finally:
-            w._mesh_library = handles.mesh
+        portal_host_core.ensure_mesh_library(self.w, indexer, current)
 
     def _library_handles(self):
-        import portal_library_attach
-        w = self.w
-        return portal_library_attach.LibraryHandles(
-            getattr(w, "_library_indexer", None), getattr(w, "_mesh_library", None))
+        return portal_host_core.library_handles(self.w)
 
     def _library_busy(self) -> bool:
-        w = self.w
-        return bool(getattr(w, "session", None) and w.busy)
+        return portal_host_core.library_busy(self.w)
 
     def on_library_folders_changed(self, folders) -> None:
         self._ensure_library_indexer(folders)
@@ -170,15 +91,13 @@ class PortalHostController:
     def _portal_revoke_selected(self, *_args) -> None:
         """Only the local desktop host may eject an identified room guest."""
         w = self.w
-        current = getattr(w, "_portal", None)
         ids = getattr(w, "portal_guest_ids", ())
         dropdown = getattr(w, "portal_guest_dropdown", None)
         selected = dropdown.get_selected() if dropdown is not None else len(ids)
-        if current is None or selected >= len(ids):
+        outcome = portal_host_core.revoke_selected_guest(w, selected)
+        if outcome == "no_selection":
             w.toast("No guest is selected", error=True)
-            return
-        removed = current.revoke_guest(ids[selected])
-        if removed:
+        elif outcome == "revoked":
             w.toast("Guest access revoked; playback continues")
             self._refresh_portal_activity()
         else:
@@ -206,11 +125,10 @@ class PortalHostController:
 
     def _portal_end_guest_access(self) -> None:
         w = self.w
-        current = getattr(w, "_portal", None)
-        if current is None:
+        pin = portal_host_core.end_guest_access(w)
+        if pin is None:
             return
-        w.portal_pin_label.set_text(current.end_guest_access())
-        w.portal_guest_ids = ()
+        w.portal_pin_label.set_text(pin)
         self._refresh_portal_activity()
         w.toast("Everyone signed out. New room PIN ready; playback continues.")
 
@@ -221,10 +139,8 @@ class PortalHostController:
         server = getattr(getattr(w, "_portal", None), "server", None)
         if button is None or server is None:
             return
-        import portal_room_lock
-        Async.run(lambda: portal_room_lock.is_locked(server),
-                  done=lambda locked: self._show_room_lock(server, locked),
-                  failed=lambda _message=None: None, domain="background")
+        portal_host_core.read_room_lock(
+            server, lambda locked: self._show_room_lock(server, locked))
 
     def _show_room_lock(self, server, locked) -> None:
         w = self.w
@@ -244,7 +160,6 @@ class PortalHostController:
         if server is None:
             w.toast("The shared room is not running", error=True)
             return
-        import portal_room_lock
         if button is not None:
             button.set_sensitive(False)
 
@@ -260,8 +175,7 @@ class PortalHostController:
                 button.set_sensitive(True)
             w.toast("Could not change the room lock. Try again.", error=True)
 
-        if not Async.run(lambda: portal_room_lock.toggle(server), done=done,
-                         failed=failed, domain="background"):
+        if not portal_host_core.toggle_room_lock(server, done, failed):
             failed()
 
     def _sync_portal_guest_roster(self, participants) -> None:
@@ -270,14 +184,8 @@ class PortalHostController:
         dropdown = getattr(w, "portal_guest_dropdown", None)
         if dropdown is None:
             return
-        roster = tuple((person["id"], str(person.get("name") or "Guest"))
-                       for person in participants if isinstance(person, dict)
-                       and isinstance(person.get("id"), str))
-        online_names = tuple(str(person.get("name") or "Guest")
-                             for person in participants if isinstance(person, dict)
-                             and isinstance(person.get("id"), str)
-                             and person.get("online", True) is True)
-        ids = tuple(guest_id for guest_id, _ in roster)
+        view = portal_host_core.guest_roster(participants)
+        roster, ids, online_names = view.roster, view.ids, view.online_names
         prior = getattr(w, "portal_guest_ids", ())
         if ids == prior and roster == getattr(w, "_portal_guest_roster", None):
             if online_names != getattr(w, "portal_guest_online_names", None):
@@ -293,10 +201,8 @@ class PortalHostController:
         w.portal_guest_online_names = online_names
         dropdown.set_model(Gtk.StringList.new(
             [name for _, name in roster] or ["No guests connected"]))
-        # A departed selected guest must not silently select someone else.
-        index = ids.index(chosen) if chosen in ids else (
-            0 if not prior and ids else Gtk.INVALID_LIST_POSITION)
-        dropdown.set_selected(index)
+        index = portal_host_core.roster_selection(ids, prior, chosen)
+        dropdown.set_selected(Gtk.INVALID_LIST_POSITION if index is None else index)
         dropdown.set_sensitive(bool(ids))
         w.portal_revoke_button.set_sensitive(bool(ids))
         update_glance = getattr(w, "_sync_room_glance", None)
@@ -325,16 +231,7 @@ class PortalHostController:
         self._activity_flight = token
 
         def work():
-            server = getattr(portal, "server", None)
-            uploads = getattr(portal, "uploads", None)
-            room = getattr(server, "room", None)
-            screens = getattr(server, "screens", None)
-            peers = getattr(portal, "peers", None)
-            return (uploads.snapshot() if uploads is not None else [],
-                    room.snapshot() if room is not None else {},
-                    screens.snapshot() if screens is not None else [],
-                    peers.snapshot() if peers is not None else [],
-                    getattr(portal, "peer_discovery_available", False))
+            return portal_host_core.collect_activity(portal)
 
         def clear(_message=None):
             if self._activity_flight is token:
@@ -359,32 +256,14 @@ class PortalHostController:
         label = getattr(w, "portal_activity_label", None)
         if label is None or getattr(w, "_closing", False):
             return
-        activity, room_state, screen_rows, peer_list, available = result
-        participants = room_state.get("participants", [])
-        names = [person["name"] for person in participants if isinstance(person, dict)
-                 and isinstance(person.get("name"), str)]
-        roster = ", ".join(names[:4])
-        if len(names) > 4:
-            roster += f", +{len(names) - 4} more"
+        view = portal_host_core.activity_view(result)
+        participants, peer_list, screen_rows = view.participants, view.peers, view.screens
         self._sync_portal_guest_roster(participants)
         self._sync_room_lock()
-        summary = portal_uploads.format_portal_activity(activity)
-        presence = f"In room: {roster}" if roster else "No guests connected"
-        ready = [f"{row['name']} ({row['state']})" for row in screen_rows[:3]
-                 if isinstance(row, dict) and row.get("ready")]
-        shown = f" · Screens: {', '.join(ready)}" if ready else ""
-        room_name = room_state.get("name", "Your room")
-        activity_text = f"{room_name} · {presence} · {summary}{shown}"
-        if label.get_text() != activity_text:
-            label.set_text(activity_text)
-        peer_discovery_ui.refresh_peer_links(w, peer_list, available=available)
-        if getattr(w, "_portal", None) is not None:
-            w._portal.server.nodes_provider = lambda: peer_list
-            self._attach_update_runner()
-        mesh = getattr(w, "_mesh_library", None)
-        if mesh is not None:
-            Async.run(lambda: mesh.observe_peers(peer_list), domain="background")
-        w._reconcile_portal_casts()
+        if label.get_text() != view.text:
+            label.set_text(view.text)
+        peer_discovery_ui.refresh_peer_links(w, peer_list, available=view.available)
+        portal_host_core.apply_activity_effects(w, view)
         import cast_mesh
         try:
             import mesh_ui
